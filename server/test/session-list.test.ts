@@ -15,8 +15,6 @@ import { ApiError, ListSessionsResponse, type SessionSummary, sessionSummary } f
 import { type Response as WorkerResponse } from 'miniflare';
 import { z } from 'zod';
 
-import { createSession, getSession, gitWorker, send, settled } from './git-env.ts';
-import { FakeGitHub } from './github-fake.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
 import { type Call, headers, model, threadDatabases, waitFor } from './rig.ts';
@@ -128,37 +126,47 @@ test(
   },
 );
 
-test('a list row is the summary of the full session view, with two questions open', { timeout: 120_000 }, async () => {
-  const fake = await FakeGitHub.create();
-  await fake.repo('octo', 'hello');
-  const calls: Call[][] = [];
-  const worker = await gitWorker(fake, 8811, calls);
-  const { api } = worker;
+test(
+  'a list row is the summary of the full session view, with a question and a secret request open',
+  { timeout: 120_000 },
+  async () => {
+    const rig = await lifecycleRig();
 
-  try {
-    const session = await createSession(api, 'https://github.com/octo/hello');
+    try {
+      await rig.api('/v1/environments/dev', {}, 'PUT');
+      const session = await rig.create('dev');
 
-    calls.push([
-      { id: 'ask1', name: 'ask_user_question', arguments: { questions: [question] } },
-      { id: 'ask2', name: 'ask_user_question', arguments: { questions: [question] } },
-    ]);
-    await send(api, session.id, 'Ship it');
-    await settled(api, session.id);
+      // One request of each kind the row counts.
+      const calls: Call[] = [
+        { id: crypto.randomUUID(), name: 'ask_user_question', arguments: { questions: [question] } },
+        {
+          id: crypto.randomUUID(),
+          name: 'request_network_secret',
+          arguments: { name: 'KEY', hosts: ['api.example.test'], reason: 'For the API' },
+        },
+      ];
 
-    const row = await waitFor(async () => {
-      const { sessions } = ListSessionsResponse.parse(await (await api('/v1/sessions')).json());
-      const found = sessions.find(({ id }) => id === session.id);
+      for (const call of calls) {
+        await rig.accepted(await rig.send(session.id, 'Ship it', undefined, call));
+        await rig.settled(session.id);
+      }
 
-      return found?.openRequests === 2 && found.run.kind === 'completed' ? found : undefined;
-    });
+      const row = await waitFor(async () => {
+        const { sessions } = ListSessionsResponse.parse(await (await rig.api('/v1/sessions')).json());
+        const found = sessions.find(({ id }) => id === session.id);
 
-    const full = await getSession(api, session.id);
-    assert.equal(full.questions.length, 2);
-    assert.deepEqual(row, sessionSummary(full, row.preview));
-  } finally {
-    await worker.close();
-  }
-});
+        return found?.openRequests === 2 && found.run.kind === 'completed' ? found : undefined;
+      });
+
+      const full = await rig.session(session.id);
+      assert.equal(full.questions.length, 1);
+      assert.equal(full.secretRequests.length, 1);
+      assert.deepEqual(row, sessionSummary(full, row.preview));
+    } finally {
+      await rig.close();
+    }
+  },
+);
 
 const question = {
   question: 'Which cache?',

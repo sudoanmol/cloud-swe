@@ -1,6 +1,6 @@
 /**
  * Path: server/test/github-fake.ts
- * Used by: server/test/{egress.test,git-clone-access.test,git-env,git-proxy.test,initial-repo.test,session-list.test,two-clients.test}.ts.
+ * Used by: server/test/{egress.test,git-clone-access.test,git-env,git-proxy.test,initial-repo.test,two-clients.test}.ts.
  * Purpose: A fake GitHub backed by real git repositories, for the Git integration tests.
  */
 
