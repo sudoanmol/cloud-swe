@@ -757,3 +757,139 @@ test('background command rows read through the current code and project to the p
     },
   ]);
 });
+
+// Captured 2026-11-28 as the code before threads stored them: a rewound, renamed session, a user's message and a
+// server-written one, a cancellation, and a list row. Do not edit.
+const THREADLESS = {
+  session: {
+    id: '6f1c2b8e-3d4a-4f5b-9c6d-7e8f9a0b1c2d',
+    runtime: { conversationId: '231', rewoundAt: '2026-11-27T15:00:00.000Z' },
+    model: { provider: 'anthropic', id: 'claude-sonnet-5-5' },
+    workspace: { id: '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d' },
+    environment: 'dev',
+    title: 'Fix the login bug',
+    createdAt: '2026-11-27T14:00:00.000Z',
+    version: 1,
+  },
+  message: {
+    request: {
+      operationId: 'c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f',
+      mode: 'reject',
+      text: 'Fix the login bug',
+      attachments: ['4f5a6b7c-8d9e-4f0a-9b2c-3d4e5f6a7b8c'],
+    },
+    model: { provider: 'anthropic', id: 'claude-sonnet-5-5' },
+    receipt: {
+      operationId: 'c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f',
+      sessionId: '6f1c2b8e-3d4a-4f5b-9c6d-7e8f9a0b1c2d',
+      conversationId: '231',
+      runId: 'd2e3f4a5-b6c7-4d8e-9f0a-1b2c3d4e5f6a',
+      action: 'submit_message',
+      status: 'accepted',
+      acceptedAt: '2026-11-27T15:01:00.000Z',
+    },
+    state: 'accepted',
+    version: 1,
+  },
+  answer: {
+    request: {
+      operationId: 'e3f4a5b6-c7d8-4e9f-8a1b-2c3d4e5f6a7b',
+      mode: 'steer',
+      text: 'User has answered your questions: "Which cache?"="LRU". You can now continue with the user\'s answers in mind.',
+    },
+    model: { provider: 'anthropic', id: 'claude-sonnet-5-5' },
+    receipt: {
+      operationId: 'e3f4a5b6-c7d8-4e9f-8a1b-2c3d4e5f6a7b',
+      sessionId: '6f1c2b8e-3d4a-4f5b-9c6d-7e8f9a0b1c2d',
+      conversationId: '231',
+      runId: 'f4a5b6c7-d8e9-4f0a-9b2c-3d4e5f6a7b8c',
+      action: 'submit_message',
+      status: 'accepted',
+      acceptedAt: '2026-11-27T15:02:00.000Z',
+    },
+    state: 'accepted',
+    system: true,
+    version: 1,
+  },
+  cancel: {
+    request: {
+      operationId: 'a5b6c7d8-e9f0-4a1b-8c3d-4e5f6a7b8c9d',
+      runId: 'd2e3f4a5-b6c7-4d8e-9f0a-1b2c3d4e5f6a',
+    },
+    messageOperationIds: ['c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f', 'e3f4a5b6-c7d8-4e9f-8a1b-2c3d4e5f6a7b'],
+    withdrawnSystemIds: ['e3f4a5b6-c7d8-4e9f-8a1b-2c3d4e5f6a7b'],
+    receipt: {
+      operationId: 'a5b6c7d8-e9f0-4a1b-8c3d-4e5f6a7b8c9d',
+      sessionId: '6f1c2b8e-3d4a-4f5b-9c6d-7e8f9a0b1c2d',
+      conversationId: '231',
+      runId: 'd2e3f4a5-b6c7-4d8e-9f0a-1b2c3d4e5f6a',
+      action: 'cancel_run',
+      status: 'accepted',
+      acceptedAt: '2026-11-27T15:03:00.000Z',
+      restoredMessages: [],
+    },
+    state: 'accepted',
+    version: 1,
+  },
+  summary: {
+    sessionId: '6f1c2b8e-3d4a-4f5b-9c6d-7e8f9a0b1c2d',
+    activeConversationId: '231',
+    title: 'Fix the login bug',
+    preview: 'Fixed the token check.',
+    run: { kind: 'cancelled', runId: 'd2e3f4a5-b6c7-4d8e-9f0a-1b2c3d4e5f6a' },
+    openRequests: 1,
+    createdAt: '2026-11-27T14:00:00.000Z',
+    updatedAt: '2026-11-27T15:03:00.000Z',
+    version: 0,
+  },
+};
+
+test('rows from before threads read as one primary thread, with each message saying who wrote it', async () => {
+  const { session, message, answer, cancel, summary } = THREADLESS;
+
+  const rows = memoryStorage(
+    new Map<string, unknown>([
+      ['session', session],
+      [`message:${message.request.operationId}`, message],
+      [`message:${answer.request.operationId}`, answer],
+      [`cancel:${cancel.request.operationId}`, cancel],
+    ]),
+  );
+
+  // The conversation line, its rewind and its title move into the primary thread, whose ID is the session's.
+  const { runtime, title, ...kept } = session;
+  assert.deepEqual(await readSession(rows), {
+    ...kept,
+    threads: [
+      {
+        id: session.id,
+        kind: 'primary',
+        name: null,
+        parentThreadId: null,
+        conversationId: runtime.conversationId,
+        rewoundAt: runtime.rewoundAt,
+        title,
+        cwd: null,
+        worktree: null,
+        createdAt: session.createdAt,
+      },
+    ],
+    version: 2,
+  });
+
+  assert.deepEqual(await readMessage(rows, message.request.operationId), { ...message, source: 'user', version: 2 });
+  const { system: _system, ...written } = answer;
+  assert.deepEqual(await readMessage(rows, answer.request.operationId), { ...written, source: 'system', version: 2 });
+
+  assert.deepEqual(await readCancellation(rows, cancel.request.operationId), {
+    ...cancel,
+    request: { ...cancel.request, includeSubagents: false },
+    version: 2,
+  });
+
+  // A list row from before subagents counts none at work.
+  const catalog = memoryStorage(new Map([[`activity:${summary.updatedAt}:${summary.sessionId}`, summary]]));
+  const { sessions } = await listSummaries(catalog, undefined, 10);
+  const { sessionId: id, version: _version, ...shown } = summary;
+  assert.deepEqual(sessions, [{ id, ...shown, activeSubagents: 0 }]);
+});
