@@ -5,11 +5,9 @@
  */
 
 import type { Session, SessionSummarySource } from '@cloud-swe/protocol';
-import { pullRequestView, repoView, sessionView } from '@cloud-swe/protocol/storage';
+import { repoView, sessionView } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 
-import { approvalProjection } from '../git/approvals.ts';
-import { listPulls } from '../git/pull-store.ts';
 import { readRepos } from '../git/repos.ts';
 import { backgroundProjection } from '../sandbox/background.ts';
 import { commandRunState } from '../sandbox/command-lifecycle.ts';
@@ -49,7 +47,6 @@ async function sessionCore(host: ToolHost) {
     conversation,
     pending: native.pending,
     shown: {
-      approvals: await approvalProjection(host.storage),
       questions: await questionProjection(host.storage),
       secretRequests: await secretRequestProjection(host.storage),
       updatedAt,
@@ -70,7 +67,6 @@ export async function sessionProjection(host: ToolHost, workspace: Session['work
     ...(await compactionState(host.harness, saved.runtime.conversationId)),
     workspaceState: workspace,
     repos: (await readRepos(host.storage)).map(repoView),
-    pullRequests: (await listPulls(host.storage)).map(pullRequestView),
     todos: await readTodos(await host.harness.pi(), conversation.id),
     backgroundCommands: await backgroundProjection(host.storage),
     usage: await sessionUsage(host.harness),

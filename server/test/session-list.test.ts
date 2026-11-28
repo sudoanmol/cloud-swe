@@ -128,43 +128,37 @@ test(
   },
 );
 
-test(
-  'a list row is the summary of the full session view, with an approval and a question open',
-  { timeout: 120_000 },
-  async () => {
-    const fake = await FakeGitHub.create();
-    await fake.repo('octo', 'hello');
-    const calls: Call[][] = [];
-    const worker = await gitWorker(fake, 8811, calls);
-    const { api } = worker;
+test('a list row is the summary of the full session view, with two questions open', { timeout: 120_000 }, async () => {
+  const fake = await FakeGitHub.create();
+  await fake.repo('octo', 'hello');
+  const calls: Call[][] = [];
+  const worker = await gitWorker(fake, 8811, calls);
+  const { api } = worker;
 
-    try {
-      const session = await createSession(api, 'https://github.com/octo/hello');
-      const sha = await fake.advance('octo', 'hello', 'feature', 'a.txt', 'a\n');
+  try {
+    const session = await createSession(api, 'https://github.com/octo/hello');
 
-      calls.push([
-        { id: 'ref', name: 'git_request_ref_update', arguments: { sha, targetBranch: 'main' } },
-        { id: 'ask', name: 'ask_user_question', arguments: { questions: [question] } },
-      ]);
-      await send(api, session.id, 'Ship it');
-      await settled(api, session.id);
+    calls.push([
+      { id: 'ask1', name: 'ask_user_question', arguments: { questions: [question] } },
+      { id: 'ask2', name: 'ask_user_question', arguments: { questions: [question] } },
+    ]);
+    await send(api, session.id, 'Ship it');
+    await settled(api, session.id);
 
-      const row = await waitFor(async () => {
-        const { sessions } = ListSessionsResponse.parse(await (await api('/v1/sessions')).json());
-        const found = sessions.find(({ id }) => id === session.id);
+    const row = await waitFor(async () => {
+      const { sessions } = ListSessionsResponse.parse(await (await api('/v1/sessions')).json());
+      const found = sessions.find(({ id }) => id === session.id);
 
-        return found?.openRequests === 2 && found.run.kind === 'completed' ? found : undefined;
-      });
+      return found?.openRequests === 2 && found.run.kind === 'completed' ? found : undefined;
+    });
 
-      const full = await getSession(api, session.id);
-      assert.equal(full.approvals.length, 1);
-      assert.equal(full.questions.length, 1);
-      assert.deepEqual(row, sessionSummary(full, row.preview));
-    } finally {
-      await worker.close();
-    }
-  },
-);
+    const full = await getSession(api, session.id);
+    assert.equal(full.questions.length, 2);
+    assert.deepEqual(row, sessionSummary(full, row.preview));
+  } finally {
+    await worker.close();
+  }
+});
 
 const question = {
   question: 'Which cache?',
@@ -192,7 +186,6 @@ const routes: Array<[method: string, path: string, body?: object]> = [
   ['GET', `${conversation}/events`],
   ['GET', `${conversation}/history`],
   ['GET', `/v1/sessions/${id}/operations/${operationId}`],
-  ['POST', `/v1/sessions/${id}/approvals/${operationId}`, { decision: 'reject' }],
   ['POST', `/v1/sessions/${id}/questions/${operationId}`, { decline: true }],
   ['POST', `/v1/sessions/${id}/secret-requests/${operationId}`, { decline: true }],
 ];
