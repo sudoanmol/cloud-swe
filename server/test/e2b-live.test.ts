@@ -1,7 +1,7 @@
 /**
  * Path: server/test/e2b-live.test.ts
  * Used by: pnpm test.
- * Purpose: Exercises the real E2B adapter and its lifecycle, and the network token's refusal while a real sandbox is paused; runs only with pnpm test --e2b, and is billed.
+ * Purpose: Exercises the real E2B adapter and its lifecycle, the network token's refusal while a real sandbox is paused, and a background command across pauses and a stop while paused; runs only with pnpm test --e2b, and is billed.
  */
 
 import assert from 'node:assert/strict';
@@ -12,6 +12,7 @@ import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
 import { CreateSessionResponse, OperationReceipt, Session } from '@cloud-swe/protocol';
+import { BackgroundCommand, BackgroundOutput } from '@cloud-swe/protocol/background';
 import { SessionCreation, WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import type { ToolCall } from '@earendil-works/pi-ai';
 import { Sandbox } from 'e2b';
@@ -272,21 +273,19 @@ test(
       assert.match(long.output, /finished/);
       assert.equal(first.workspace.state, 'running');
 
-      // The finished run shortened the deadline to ten minutes, and the sandbox would pause rather than die.
-      let info = await Sandbox.getInfo(sandboxId, { apiKey });
-
-      for (let attempt = 0; info.endAt.getTime() - Date.now() <= 300_000; attempt++) {
-        if (attempt === 30) throw new Error('The finished run never set the idle deadline');
-        // E2B pushes no state changes, so poll it.
-        await setTimeout(500);
-        info = await Sandbox.getInfo(sandboxId, { apiKey });
-      }
-
-      assert.ok(info.endAt.getTime() - Date.now() <= 600_000, 'finished runs have the idle deadline');
+      // A finished run's deadline is never longer than a running one's (three 2 s intervals here), never the 10-minute
+      // idle one, and the sandbox pauses at it rather than dying. The margin covers clock skew with E2B.
+      const info = await Sandbox.getInfo(sandboxId, { apiKey });
+      assert.ok(info.endAt.getTime() - Date.now() <= 30_000, 'ending a run never extends the deadline');
       assert.equal(info.lifecycle?.onTimeout, 'pause');
 
-      // Idle and paused: the next message brings back files and the process left running.
-      assert.equal(await Sandbox.pause(sandboxId, { apiKey }), true);
+      // Idle and paused at its own deadline: the next message brings back files and the process left running.
+      for (let attempt = 0; (await Sandbox.getInfo(sandboxId, { apiKey })).state !== 'paused'; attempt++) {
+        if (attempt === 60) throw new Error('The idle sandbox never paused at its deadline');
+        // E2B pushes no state changes, so poll it.
+        await setTimeout(1000);
+      }
+
       calls.push([call('check', 'bash', { command: 'cat note.txt; kill -0 "$(cat sleeper.pid)" && echo alive' })]);
       await message('Check what survived');
 
@@ -407,6 +406,162 @@ test(
 
       await message('Resume');
       assert.equal(await net(), 200);
+    } finally {
+      if (sandboxId) await Sandbox.kill(sandboxId, { apiKey });
+      await mf.dispose();
+      await rm(storage, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'a background command never keeps a real sandbox awake, survives its pauses, and a stop while paused happens at the next wake-up',
+  { skip: !live, timeout: 300_000 },
+  async () => {
+    const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-e2b-bg-'));
+    // Short, so a run's final tick comes soon after it ends.
+    const KEEPALIVE_SECONDS = 20;
+    const ticker = 'echo $$ > /tmp/ticker.pid; i=0; while true; do echo tick-$i; i=$((i+1)); sleep 1; done';
+
+    const calls: ToolCall[][] = [
+      [{ type: 'toolCall', id: 'start', name: 'bash_background', arguments: { command: ticker } }],
+    ];
+
+    const bodies: string[] = [];
+
+    const mf = runtime(storage, {
+      bindings: {
+        WORKSPACE_BACKEND: 'e2b',
+        WORKSPACE_TEMPLATES: 'cloud-swe',
+        MODEL_ID: model.id,
+        ANTHROPIC_API_KEY: 'k',
+        KEEPALIVE_INTERVAL_SECONDS: String(KEEPALIVE_SECONDS),
+      },
+      dev: {
+        outboundService: {
+          type: 'fetcher',
+          handler: async (request) => {
+            if (new URL(request.url).hostname !== 'api.anthropic.com') return forwardOutbound(request);
+            bodies.push(await request.text());
+
+            return modelAnswer(model.id, calls.shift() ?? []);
+          },
+        },
+      },
+    });
+
+    let sandboxId: string | undefined;
+
+    try {
+      const base = await mf.ready;
+      const api = (path: string, method?: string, body?: Json) => callApi(base, path, method, body);
+      const read = async () => Session.parse(await (await api(`/v1/sessions/${session.id}`)).json());
+
+      const created = await api('/v1/sessions', 'POST', {
+        operationId: crypto.randomUUID(),
+        template: 'cloud-swe',
+        model,
+      });
+
+      assert.equal(created.status, 201, await created.clone().text());
+      const session = CreateSessionResponse.parse(await created.json()).session;
+
+      const message = async (text: string) => {
+        const path = `/v1/sessions/${session.id}/conversations/${session.activeConversationId}/messages`;
+        const sent = await api(path, 'POST', { operationId: crypto.randomUUID(), text });
+        assert.equal(sent.status, 202, await sent.clone().text());
+        const { runId } = OperationReceipt.parse(await sent.json());
+
+        const ended = await waitFor(read, (s) => runEnded(s) && 'runId' in s.run && s.run.runId === runId, 120_000);
+        assert.equal(ended.run.kind, 'completed', JSON.stringify(ended.run));
+      };
+
+      const output = async (commandId: string) => {
+        const response = await api(`/v1/sessions/${session.id}/background-commands/${commandId}/output`);
+        assert.equal(response.status, 200, await response.clone().text());
+
+        return BackgroundOutput.parse(await response.json());
+      };
+
+      const lastTick = (text: string) =>
+        Math.max(-1, ...[...text.matchAll(/tick-(\d+)/g)].map((match) => Number(match[1])));
+
+      for (let attempt = 0; !sandboxId; attempt++) {
+        if (attempt === 60) throw new Error('The session never got a sandbox');
+
+        const [found] = await Sandbox.list({
+          apiKey,
+          query: { metadata: { cloudSweWorkspace: session.workspace.id } },
+        }).nextItems();
+
+        sandboxId = found?.sandboxId;
+
+        // E2B lists a new sandbox a moment after creating it; each look is an API call.
+        if (!sandboxId) await setTimeout(1000);
+      }
+
+      await message('Start the ticker');
+      const afterRun = Date.now();
+      const [started] = (await read()).backgroundCommands;
+      assert.ok(started);
+
+      // Nothing reads the command after its run but the run's final tick, which refreshes it once more.
+      const refreshed = await waitFor(
+        read,
+        (s) => Date.parse(s.backgroundCommands[0]?.checkedAt ?? '') > afterRun,
+        KEEPALIVE_SECONDS * 3000,
+      );
+
+      assert.equal(refreshed.backgroundCommands[0]?.state, 'running');
+      // The final tick left a running sandbox's deadline (three intervals), and the refresh didn't extend it; a live
+      // output read would have pushed it to 5 minutes. The margin covers clock skew with E2B.
+      const info = await Sandbox.getInfo(sandboxId, { apiKey });
+      assert.ok(info.endAt.getTime() - Date.now() <= KEEPALIVE_SECONDS * 3000 + 30_000, 'the command kept no deadline');
+
+      // Asleep: the output route returns the saved tail and doesn't wake the sandbox.
+      assert.equal(await Sandbox.pause(sandboxId, { apiKey }), true);
+      const asleep = await output(started.id);
+      assert.equal(asleep.live, false);
+      assert.equal((await Sandbox.getInfo(sandboxId, { apiKey })).state, 'paused', 'reading never resumed it');
+
+      // A message wakes it, and the ticks continue from where the pause froze them.
+      calls.push([{ type: 'toolCall', id: 'read', name: 'bash_output', arguments: { id: started.id } }]);
+      await message('Read the ticker');
+      const result = toolResults(bodies.at(-1) ?? '').find(({ callId }) => callId === 'read');
+      assert.ok(result && !result.isError, result?.output);
+      assert.match(result.output, /: running\./);
+      assert.ok(lastTick(result.output) > lastTick(asleep.text), result.output);
+      // Asleep again: a stop is marked without waking it, and happens when the next message does.
+      assert.equal(await Sandbox.pause(sandboxId, { apiKey }), true);
+      const stopped = await api(`/v1/sessions/${session.id}/background-commands/${started.id}/stop`, 'POST', {});
+      assert.equal(stopped.status, 200, await stopped.clone().text());
+      const marked = BackgroundCommand.parse(await stopped.json());
+      assert.equal(marked.state === 'running' && marked.stopping, true);
+      assert.equal((await Sandbox.getInfo(sandboxId, { apiKey })).state, 'paused', 'the stop never resumed it');
+
+      await message('Wake up');
+      let ended = await output(started.id);
+
+      // Checked once a second: each live read is a call into the sandbox.
+      for (let attempt = 0; ended.command.state !== 'exited'; attempt++) {
+        if (attempt === 30) throw new Error(`The stop never landed: ${JSON.stringify(ended.command)}`);
+        // Once a second: each live read is a call into the sandbox.
+        await setTimeout(1000);
+        ended = await output(started.id);
+      }
+
+      assert.deepEqual(ended.command.state === 'exited' && [ended.command.termination, ended.command.stoppedBy], [
+        'stopped',
+        'user',
+      ]);
+
+      const sandbox = await Sandbox.connect(sandboxId, { apiKey });
+
+      const check = await sandbox.commands.run(
+        'kill -0 "$(cat /tmp/ticker.pid)" 2>/dev/null && echo alive || echo gone',
+      );
+
+      assert.equal(check.stdout.trim(), 'gone');
     } finally {
       if (sandboxId) await Sandbox.kill(sandboxId, { apiKey });
       await mf.dispose();
