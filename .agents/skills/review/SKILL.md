@@ -9,7 +9,7 @@ Review the requested code. Unless the user requests a read-only review, remove t
 
 ## Scope and evidence
 
-- Follow the user's scope. If none is given, review uncommitted changes, including staged and untracked files. If there are none, review the current branch against its base (`rewrite` unless the user names another). Ask for a target if neither provides a meaningful diff.
+- Follow the user's scope. If none is given, review uncommitted changes, including staged and untracked files. If there are none, review the current branch against its base (`main` unless the user names another). Ask for a target if neither provides a meaningful diff.
 - Read `AGENTS.md`, the docs it points to for the area touched, and surrounding code before judging a change. Trace affected callers, data flow, and relevant tests beyond the diff.
 - Verify suspected bugs with a concrete failing scenario or a focused check when practical. Distinguish confirmed findings from uncertainty. Never claim checks ran when they did not.
 

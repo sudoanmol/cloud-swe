@@ -6,7 +6,7 @@ argument-hint: "What should the agent build or fix?"
 
 # Ship a PR
 
-Finish one task in the current worktree, open a pull request against `rewrite` whose description follows `.github/pull_request_template.md`, and watch CI until it passes.
+Finish one task in the current worktree, open a pull request against `main` whose description follows `.github/pull_request_template.md`, and watch CI until it passes.
 
 At any step, if you need a question answered or a requirement clarified, ask the user and wait for the answer. Do not guess at behavior, scope, or product decisions.
 
@@ -58,10 +58,10 @@ Commit any remaining work, such as fixes from verification, in the same format.
 ## 6. Open the pull request
 
 ```sh
-git fetch origin rewrite
-git rebase origin/rewrite   # resolve conflicts, rerun step 4 if anything changed
+git fetch origin main
+git rebase origin/main   # resolve conflicts, rerun step 4 if anything changed
 git push -u origin HEAD
-gh pr create --base rewrite --title "<commit-style title>" --body-file <file>
+gh pr create --base main --title "<commit-style title>" --body-file <file>
 ```
 
 `--body-file` skips GitHub's template, so write the body from `.github/pull_request_template.md` yourself: every heading in its order, `None.` under one that doesn't apply, and the comments replaced by your text. Fill it from your step 3 notes:
@@ -83,4 +83,4 @@ On failure, read the logs with `gh run view <run-id> --log-failed`, reproduce lo
 
 ## 8. Report
 
-Reply with the PR URL, the final CI status, and the PR's **Mergeability**, **In short** and **Before you merge** sections as written. Do not merge the PR or remove the worktree: a push to `rewrite` or `main` deploys both Workers.
+Reply with the PR URL, the final CI status, and the PR's **Mergeability**, **In short** and **Before you merge** sections as written. Do not merge the PR or remove the worktree: a push to `main` deploys both Workers.

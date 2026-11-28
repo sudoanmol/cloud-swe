@@ -57,7 +57,7 @@ Never cross these. The reasoning is in [`docs/architecture.md`](docs/architectur
 - `pnpm lint`: type-aware oxlint with the vendored anti-slop plugins (`tools/oxlint/anti-slop/`, see its `UPSTREAM.md`) and this repo's own rules (`tools/oxlint/cloud-swe/`). Each rule's message says how to fix what it flags.
 - `pnpm typecheck` covers `protocol`, `server` and the lint rules. `pnpm fmt` / `pnpm fmt:check` run oxfmt, `pnpm knip` finds unused files, exports and dependencies, and `pnpm leaks` runs gitleaks over all history (`brew install gitleaks`; reviewed false positives go in `.gitleaksignore`).
 - Pre-commit runs gitleaks on staged changes, then oxfmt and `oxlint --fix` on staged files, then `pnpm lint` on everything, because a change to one file can make another file's `Used by:` stale.
-- CI (`.github/workflows/ci.yml`) runs lint, typecheck, format, knip, gitleaks and `pnpm test` on pull requests, `main` and `rewrite`. A push to either branch deploys both Workers once they pass, using the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets. Pull requests only run the checks; nothing deploys them. Worker secrets stay in Cloudflare; a deploy doesn't change them.
+- CI (`.github/workflows/ci.yml`) runs lint, typecheck, format, knip, gitleaks and `pnpm test` on pull requests and `main`. A push to `main` deploys both Workers once they pass, using the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets. Pull requests only run the checks; nothing deploys them. Worker secrets stay in Cloudflare; a deploy doesn't change them.
 - Local dev: `pnpm dev` loads the root `.env` (copy `.env.example`). Tests inject their own bindings and ignore `.env`.
 
 ## Lessons
