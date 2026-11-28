@@ -53,7 +53,13 @@ if (others.size > 0)
   throw new Error(`Another checkout is running pnpm test (${[...others].join(', ')}); wait for it to finish.`);
 
 try {
-  const result = spawnSync('docker', [...compose, 'run', '--build', '--rm', 'tests'], { stdio: 'inherit', env });
+  // Built first, by name: the other services run this image, and Compose would try to pull it before building it.
+  const built = spawnSync('docker', [...compose, 'build', 'sandbox'], { stdio: 'inherit', env });
+
+  if (built.error) throw built.error;
+
+  const result =
+    built.status === 0 ? spawnSync('docker', [...compose, 'run', '--rm', 'tests'], { stdio: 'inherit', env }) : built;
 
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
