@@ -109,10 +109,11 @@ async function quickTunnel() {
  */
 async function routed(url: string) {
   // A lookup made before Cloudflare publishes the hostname is remembered as "no such name" by this machine's resolvers
-  // for over a minute (measured 75 s; the record exists after 3), so ask over HTTPS, which caches nothing here.
+  // for over a minute (measured 75 s; the record exists after 3), so ask over HTTPS, which caches nothing here. By IP,
+  // since some networks' DNS (in-flight Wi-Fi, for one) refuses to resolve DNS-over-HTTPS hostnames.
   await waitFor(
     () =>
-      fetch(`https://cloudflare-dns.com/dns-query?type=A&name=${new URL(url).hostname}`, {
+      fetch(`https://1.1.1.1/dns-query?type=A&name=${new URL(url).hostname}`, {
         headers: { accept: 'application/dns-json' },
       })
         .then((response) => response.json())

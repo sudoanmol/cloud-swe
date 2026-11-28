@@ -65,7 +65,7 @@ Never cross these. The reasoning is in [`docs/architecture.md`](docs/architectur
 - `cloud-swe/file-header` has no fixer: after moving a file or changing an import, rewrite the `Used by:` line by hand; `pnpm lint` prints the expected text.
 - A subagent's isolated worktree starts at `main`, not at your branch: have it `git reset --hard <your tip>` before it reads or edits anything.
 - Each checkout builds its own `cloud-swe-tests-<hash>-*` images, so delete those when you remove a worktree.
-- Never look a cloudflared quick tunnel's hostname up before Cloudflare publishes it: the "not found" answer stays cached for over a minute. Wait for the record over DNS-over-HTTPS first, as `routed` in `server/test/github-live.test.ts` does.
+- Never look a cloudflared quick tunnel's hostname up before Cloudflare publishes it: the "not found" answer stays cached for over a minute. Wait for the record over DNS-over-HTTPS first, asked of `1.1.1.1` by IP, as `routed` in `server/test/github-live.test.ts` does: some networks' DNS (in-flight Wi-Fi, for one) refuses to resolve `cloudflare-dns.com`.
 - Never list `.env` names with `cut -d= -f1`: `GITHUB_APP_PRIVATE_KEY` spans many lines, and `cut` prints the lines without an `=` in full.
 - Effect's default logger prints a formatted string, which Workers Logs can't split into fields: log a plain object with `console.error`, as `logFault` does.
 - Each Catalog stamps its sandboxes with a random ID (`cloudSweCatalog`) kept in its storage, and its sweep deletes only those. Wiping a Catalog's storage (such as a reset local `.wrangler` state) gives it a new ID, so its old sandboxes are never swept: delete them by hand.
