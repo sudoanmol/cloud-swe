@@ -75,7 +75,7 @@ export async function sessionProjection(host: ToolHost, workspace: Session['work
   });
 }
 
-/** What the session's list row needs, without the repos, pull requests, todos, usage, model and compaction of the full view. */
+/** What the session's list row needs, without the repos, todos, background commands, usage, model and compaction of the full view. */
 export async function listProjection(host: ToolHost): Promise<SessionSummarySource> {
   const { saved, shown } = await sessionCore(host);
 
