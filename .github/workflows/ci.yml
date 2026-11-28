@@ -49,6 +49,11 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The server tests wait on timers, so two runners each take half the files (Node's --test-shard).
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The default Docker builder can't export a cache; the runtime action hands compose.ci.yaml the cache's URL and token.
@@ -58,6 +63,7 @@ jobs:
       - run: node scripts/test.mjs
         env:
           COMPOSE_FILE: compose.yaml:compose.ci.yaml
+          TEST_SHARD: ${{ matrix.shard }}/2
 
   deploy:
     if: github.event_name == 'push'

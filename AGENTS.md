@@ -57,14 +57,14 @@ Never cross these. The reasoning is in [`docs/architecture.md`](docs/architectur
 - `pnpm lint`: type-aware oxlint with the vendored anti-slop plugins (`tools/oxlint/anti-slop/`, see its `UPSTREAM.md`) and this repo's own rules (`tools/oxlint/cloud-swe/`). Each rule's message says how to fix what it flags.
 - `pnpm typecheck` covers `protocol`, `server` and the lint rules. `pnpm fmt` / `pnpm fmt:check` run oxfmt, `pnpm knip` finds unused files, exports and dependencies, and `pnpm leaks` runs gitleaks over all history (`brew install gitleaks`; reviewed false positives go in `.gitleaksignore`).
 - Pre-commit runs gitleaks on staged changes, then oxfmt and `oxlint --fix` on staged files, then `pnpm lint` on everything, because a change to one file can make another file's `Used by:` stale.
-- CI (`.github/workflows/ci.yml`) runs lint, typecheck, format, knip, gitleaks and `pnpm test` on pull requests and `main`. A push to `main` deploys both Workers once they pass, using the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets. Pull requests only run the checks; nothing deploys them. Worker secrets stay in Cloudflare; a deploy doesn't change them.
+- CI (`.github/workflows/ci.yml`) runs lint, typecheck, format, knip, gitleaks and `pnpm test` on pull requests and `main`. The test job runs on two runners, each taking half the server test files (`TEST_SHARD`, Node's `--test-shard`). A push to `main` deploys both Workers once they pass, using the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets. Pull requests only run the checks; nothing deploys them. Worker secrets stay in Cloudflare; a deploy doesn't change them.
 - Local dev: `pnpm dev` loads the root `.env` (copy `.env.example`). Tests inject their own bindings and ignore `.env`.
 
 ## Lessons
 
 - `cloud-swe/file-header` has no fixer: after moving a file or changing an import, rewrite the `Used by:` line by hand; `pnpm lint` prints the expected text.
 - A subagent's isolated worktree starts at `main`, not at your branch: have it `git reset --hard <your tip>` before it reads or edits anything.
-- Each checkout builds its own `cloud-swe-tests-<hash>-*` images, so delete those when you remove a worktree.
+- Each checkout builds its own `cloud-swe-tests-<hash>-sandbox` image, which all four Compose services run, so delete it when you remove a worktree.
 - Never look a cloudflared quick tunnel's hostname up before Cloudflare publishes it: whichever resolver was asked, a public DNS-over-HTTPS one included, keeps the "not found" answer for a minute or more. Wait for the record at the zone's own nameservers first, which cache nothing, as `routed` in `server/test/github-live.test.ts` does. That needs port 53 out to them.
 - Never list `.env` names with `cut -d= -f1`: `GITHUB_APP_PRIVATE_KEY` spans many lines, and `cut` prints the lines without an `=` in full.
 - Effect's default logger prints a formatted string, which Workers Logs can't split into fields: log a plain object with `console.error`, as `logFault` does.
