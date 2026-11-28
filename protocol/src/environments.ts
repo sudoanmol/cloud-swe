@@ -1,6 +1,6 @@
 /**
  * Path: protocol/src/environments.ts
- * Used by: the @cloud-swe/protocol/environments package export, protocol/src/{index,storage}.ts.
+ * Used by: the @cloud-swe/protocol/environments package export, protocol/src/{index,storage,threads,views}.ts.
  * Purpose: Environments: named account-level sets of normal secrets (variables) and write-only network secrets, their names, values, stored shapes and client views.
  */
 

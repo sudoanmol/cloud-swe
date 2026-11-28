@@ -1,28 +1,26 @@
 /**
  * Path: protocol/src/storage.ts
- * Used by: the @cloud-swe/protocol/storage package export.
+ * Used by: the @cloud-swe/protocol/storage package export, protocol/src/views.ts.
  * Purpose: Durable Object record schemas, each its kind's own shape rather than a public API schema, with a version and the steps that upgrade an older row. Never sent to clients.
  */
 
 import { z } from 'zod';
 
 import { ATTACHMENT_LIMITS, ImageMediaType } from './attachments.ts';
-import { EnvironmentName, SecretName, SecretRequest } from './environments.ts';
-import { BranchName, Repo } from './git.ts';
+import { EnvironmentName, SecretName } from './environments.ts';
+import { BranchName } from './git.ts';
 import {
+  AgentMessageSource,
   AttachmentId,
   CommandRecord,
   OperationId,
   PENDING_INPUTS_LIMIT,
   RunId,
-  Session,
   SessionId,
-  SessionSummary,
   TemplateName,
   Timestamp,
   WorkspaceId,
 } from './index.ts';
-import { Question } from './interaction.ts';
 
 /** Any stored record row: its version (a row without one is version 0) and whatever else it holds. */
 export const StoredRow = z.looseObject({ version: z.int().nonnegative().default(0) });
@@ -55,20 +53,67 @@ const MessageMode = z.enum(['reject', 'steer', 'followUp']);
 
 const WorkspaceProvider = z.enum(['docker', 'e2b']);
 
+// One conversation line of a session. The primary thread's ID is the session's.
+const StoredThread = z.object({
+  id: z.uuid(),
+  kind: z.enum(['primary', 'subagent']),
+  name: z.string().nullable(),
+  parentThreadId: z.uuid().nullable(),
+  // The active Pi conversation, `Thread.activeConversationId`: for the primary, the root until a rewind makes its fork
+  // active. `rewoundAt` is the time of the last rewind, which counts as activity; absent on a thread never rewound.
+  conversationId: z.string(),
+  rewoundAt: Timestamp.optional(),
+  title: z.string().nullable(),
+  cwd: z.string().nullable(),
+  worktree: z.object({ repoPath: z.string(), path: z.string(), branch: BranchName }).nullable(),
+  createdAt: Timestamp,
+});
+
+export type StoredThread = z.infer<typeof StoredThread>;
+
+// Version 1 kept the one conversation line on the session itself.
+const SessionV1 = z.looseObject({
+  id: z.string(),
+  runtime: z.looseObject({ conversationId: z.string(), rewoundAt: z.string().optional() }),
+  title: z.string().nullable(),
+  createdAt: z.string(),
+});
+
 export const StoredSession = storedRecord(
   {
     id: SessionId,
-    // The active Pi conversation, `Session.activeConversationId`: the root until a rewind makes its fork active.
-    // `rewoundAt` is the time of the last rewind, which counts as activity; absent on a session never rewound.
-    runtime: z.object({ conversationId: z.string(), rewoundAt: Timestamp.optional() }),
+    // The session's default model, which a new thread gets unless it names one.
     model: Model,
     workspace: z.object({ id: WorkspaceId }),
     environment: EnvironmentName.nullable().default(null),
-    title: z.string().nullable(),
+    // The primary thread first.
+    threads: z.array(StoredThread).min(1),
     createdAt: Timestamp,
   },
-  // 1: a title, which a session from before titles doesn't have until it is renamed.
-  [(row) => ({ ...row, title: null })],
+  [
+    // 1: a title, which a session from before titles doesn't have until it is renamed.
+    (row) => ({ ...row, title: null }),
+    // 2: the conversation line moves into the primary thread.
+    (row) => {
+      const { runtime: _runtime, title: _title, ...rest } = row;
+      const v1 = SessionV1.parse(row);
+
+      const primary = {
+        id: v1.id,
+        kind: 'primary',
+        name: null,
+        parentThreadId: null,
+        conversationId: v1.runtime.conversationId,
+        ...(v1.runtime.rewoundAt !== undefined && { rewoundAt: v1.runtime.rewoundAt }),
+        title: v1.title,
+        cwd: null,
+        worktree: null,
+        createdAt: v1.createdAt,
+      };
+
+      return { ...rest, threads: [primary] };
+    },
+  ],
 );
 
 export type StoredSession = z.infer<typeof StoredSession>;
@@ -165,21 +210,31 @@ export const MessageOperation = storedRecord(
     // Server-written context for the model, delivered as its own transcript entry before this message. Never part of
     // `request`, so operation identity and receipts stay based on what the client sent.
     notice: z.string().min(1).max(NOTICE_LIMIT).optional(),
-    // Written by the server (a question answer or a secret request's outcome), not typed by the user, so a cancellation
-    // never hands it back to the editor.
-    system: z.literal(true).optional(),
+    // Who wrote it. Only a user's message goes back to the editor on a cancellation; a server-written one (a question
+    // answer or a secret request's outcome) or another agent's is kept for the model as a notice.
+    source: z.enum(['user', 'system', 'agent']),
+    // The agent that sent it, when `source` is `agent`.
+    from: AgentMessageSource.optional(),
   },
-  // 1: the receipt names its conversation.
-  [inRootConversation],
+  [
+    // 1: the receipt names its conversation.
+    inRootConversation,
+    // 2: `system: true` becomes a source.
+    ({ system, ...row }) => ({ ...row, source: system === true ? 'system' : 'user' }),
+  ],
 );
 
 export type MessageOperation = z.infer<typeof MessageOperation>;
 
+// Version 1 cancelled one thread's runs only.
+const CancelV1 = z.looseObject({ request: z.looseObject({}) });
+
 export const CancelOperation = storedRecord(
   {
-    request: z.object({ operationId: OperationId, runId: RunId }),
+    request: z.object({ operationId: OperationId, runId: RunId, includeSubagents: z.boolean() }),
     messageOperationIds: z.array(OperationId).min(1).max(PENDING_INPUTS_LIMIT),
-    // Queued server-written messages the cancellation withdraws. Their text is kept as a notice for the model.
+    // Queued messages the user didn't write (server-written or another agent's) that the cancellation withdraws. Their
+    // text is kept as a notice for the model.
     withdrawnSystemIds: z.array(OperationId).max(PENDING_INPUTS_LIMIT),
     receipt: MessageReceipt.extend({
       action: z.literal('cancel_run'),
@@ -189,8 +244,16 @@ export const CancelOperation = storedRecord(
     }),
     state: z.enum(['prepared', 'accepted']),
   },
-  // 1: the receipt names its conversation.
-  [inRootConversation],
+  [
+    // 1: the receipt names its conversation.
+    inRootConversation,
+    // 2: a cancellation may take the thread's subagents with it.
+    (row) => {
+      const { request } = CancelV1.parse(row);
+
+      return { ...row, request: { ...request, includeSubagents: false } };
+    },
+  ],
 );
 
 export type CancelOperation = z.infer<typeof CancelOperation>;
@@ -356,16 +419,21 @@ export const SessionListPosition = z.string().regex(/^session:\d{4}-\d{2}-\d{2}T
 
 // The Catalog's copy of a session's list row, written by the session when its summary changes, so the list reads only
 // the Catalog. Kept by its own lenient schema like any record; `summaryView` makes the public row.
-export const StoredSessionSummary = storedRecord({
-  sessionId: SessionId,
-  activeConversationId: z.string(),
-  title: z.string().nullable(),
-  preview: z.string().nullable(),
-  run: z.looseObject({ kind: z.string() }),
-  openRequests: z.int().nonnegative(),
-  createdAt: Timestamp,
-  updatedAt: Timestamp,
-});
+export const StoredSessionSummary = storedRecord(
+  {
+    sessionId: SessionId,
+    activeConversationId: z.string(),
+    title: z.string().nullable(),
+    preview: z.string().nullable(),
+    run: z.looseObject({ kind: z.string() }),
+    openRequests: z.int().nonnegative(),
+    activeSubagents: z.int().nonnegative(),
+    createdAt: Timestamp,
+    updatedAt: Timestamp,
+  },
+  // 1: the subagents with a run under way, of which a session from before had none.
+  [(row) => ({ ...row, activeSubagents: 0 })],
+);
 
 export type StoredSessionSummary = z.infer<typeof StoredSessionSummary>;
 
@@ -396,44 +464,4 @@ export const StoredSignInCode = storedRecord({
 
 export type StoredSignInCode = z.infer<typeof StoredSignInCode>;
 
-// Projections: the public shape of each stored record. Each names the fields it passes, so a stored-only field never
-// reaches a client, and a public schema change fails here rather than in storage.
-
-export const questionView = (question: StoredQuestion['question']): Question => Question.parse(question);
-
-export const secretRequestView = (request: StoredSecretRequest['request']): SecretRequest =>
-  SecretRequest.parse(request);
-
-export const repoView = ({ url, path, base }: StoredRepo): Repo => Repo.parse({ url, path, base });
-
-export const summaryView = (row: StoredSessionSummary): SessionSummary =>
-  SessionSummary.parse({
-    id: row.sessionId,
-    title: row.title,
-    preview: row.preview,
-    run: row.run,
-    openRequests: row.openRequests,
-    activeConversationId: row.activeConversationId,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  });
-
-/** What the public session reads live rather than from its stored record. */
-export type SessionLive = Omit<
-  z.input<typeof Session>,
-  'id' | 'title' | 'activeConversationId' | 'workspace' | 'environment' | 'createdAt'
-> & {
-  workspaceState: Session['workspace']['state'];
-};
-
-export function sessionView(stored: StoredSession, { workspaceState, ...live }: SessionLive): Session {
-  return Session.parse({
-    ...live,
-    id: stored.id,
-    title: stored.title,
-    activeConversationId: stored.runtime.conversationId,
-    workspace: { id: stored.workspace.id, state: workspaceState },
-    environment: stored.environment,
-    createdAt: stored.createdAt,
-  });
-}
+export * from './views.ts';

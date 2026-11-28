@@ -1,6 +1,6 @@
 /**
  * Path: protocol/src/attachments.ts
- * Used by: the @cloud-swe/protocol/attachments package export, protocol/src/{index,native,storage,transcript}.ts.
+ * Used by: the @cloud-swe/protocol/attachments package export, protocol/src/{index,native,storage,threads,transcript}.ts.
  * Purpose: Image attachments: the upload and download route shapes and their limits. A message names uploads by ID.
  */
 

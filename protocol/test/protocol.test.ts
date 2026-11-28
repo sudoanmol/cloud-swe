@@ -43,6 +43,8 @@ import {
   SessionEvent,
   Snapshot,
   SubmitMessageRequest,
+  Thread,
+  ThreadSummary,
   ToolOutcome,
 } from '../src/index.ts';
 import { CancelOperation, HistoryPosition, MessageOperation, WorkspaceEntry, WorkspaceRecord } from '../src/storage.ts';
@@ -52,28 +54,49 @@ const now = '2026-10-29T12:00:00Z';
 
 const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
-const session = {
+const usage = { ...tokens, totalTokens: 0, cost: { ...tokens, total: 0 } };
+
+const primary = {
   id,
+  kind: 'primary',
+  name: null,
   title: null,
+  parentThreadId: null,
   activeConversationId: '1',
   model: { provider: 'anthropic', id: 'configured-model' },
-  workspace: { id, state: 'running' },
-  environment: null,
+  cwd: null,
+  worktree: null,
   run: { kind: 'idle' },
-  compaction: null,
-  compactionFailure: null,
-  pending: [],
-  repos: [],
-  questions: [],
-  secretRequests: [],
-  todos: [],
-  usage: { ...tokens, totalTokens: 0, cost: { ...tokens, total: 0 } },
   createdAt: now,
   updatedAt: now,
 };
 
+const session = {
+  id,
+  workspace: { id, state: 'running' },
+  environment: null,
+  repos: [],
+  backgroundCommands: [],
+  usage,
+  threads: [{ ...primary, openRequests: 0 }],
+  createdAt: now,
+  updatedAt: now,
+};
+
+const thread = {
+  ...primary,
+  sessionId: id,
+  compaction: null,
+  compactionFailure: null,
+  pending: [],
+  questions: [],
+  secretRequests: [],
+  todos: [],
+  usage,
+};
+
 test('creation rejects credentials and a client-chosen workspace', () => {
-  const request = { operationId: id, template: 'base', model: session.model };
+  const request = { operationId: id, template: 'base', model: primary.model };
   assert.ok(CreateSessionRequest.safeParse(request).success);
 
   for (const extra of [{ token: 'secret' }, { workspaceId: id }]) {
@@ -119,11 +142,37 @@ test('a session shows no engine, provider or capability internals', () => {
   assert.equal(Session.safeParse({ ...session, capabilities: {} }).success, false);
 });
 
+test('a session lists its threads, primary first, and keeps no conversation line of its own', () => {
+  assert.equal(Session.safeParse({ ...session, threads: [] }).success, false, 'a session always has its primary');
+
+  const moved = ['title', 'activeConversationId', 'model', 'run', 'pending', 'questions', 'todos'];
+
+  for (const [key, value] of Object.entries(thread).filter(([key]) => moved.includes(key))) {
+    assert.equal(Session.safeParse({ ...session, [key]: value }).success, false, key);
+  }
+
+  assert.ok(Thread.safeParse(thread).success);
+
+  const subagent = { ...primary, id: crypto.randomUUID(), kind: 'subagent', name: 'tests', parentThreadId: id };
+  assert.ok(ThreadSummary.safeParse({ ...subagent, openRequests: 0 }).success);
+
+  for (const name of ['Tests', '1tests', 'a/b', 'a'.repeat(33), '']) {
+    assert.equal(ThreadSummary.safeParse({ ...subagent, name, openRequests: 0 }).success, false, name);
+  }
+
+  // A queued message says who wrote it; one without a source is the user's.
+  const pending = { operationId: id, runId: id, mode: 'steer', status: 'queued', text: 'go' };
+  assert.equal(Thread.parse({ ...thread, pending: [pending] }).pending[0]?.source, 'user');
+  const from = { threadId: id, name: null, kind: 'task' };
+  assert.ok(Thread.safeParse({ ...thread, pending: [{ ...pending, source: 'agent', from }] }).success);
+  assert.equal(Thread.safeParse({ ...thread, pending: [{ ...pending, source: 'robot' }] }).success, false);
+});
+
 test('a title is the first line of the first message, trimmed and capped, and a rename follows the same limit', () => {
   assert.equal(sessionTitle('\n  Fix the login bug  \nIt fails on Safari'), 'Fix the login bug');
   assert.equal(sessionTitle('x'.repeat(SESSION_TITLE_LIMIT + 5)), 'x'.repeat(SESSION_TITLE_LIMIT));
-  assert.ok(Session.safeParse({ ...session, title: 'Fix the login bug' }).success);
-  assert.equal(Session.safeParse({ ...session, title: '' }).success, false);
+  assert.ok(Thread.safeParse({ ...thread, title: 'Fix the login bug' }).success);
+  assert.equal(Thread.safeParse({ ...thread, title: '' }).success, false);
 
   assert.deepEqual(RenameSessionRequest.parse({ title: '  Login  ' }), { title: 'Login' });
 
@@ -154,6 +203,7 @@ test('submission mode defaults to reject and explicitly selects native steering 
 
 test('cancellation targets a run, and a receipt means admission rather than completion', () => {
   assert.ok(CancelRunRequest.safeParse({ operationId: id, runId: id }).success);
+  assert.equal(CancelRunRequest.parse({ operationId: id, runId: id }).includeSubagents, false);
   assert.equal(CancelRunRequest.safeParse({ operationId: id }).success, false);
 
   const receipt = {
@@ -179,7 +229,7 @@ test('cancellation targets a run, and a receipt means admission rather than comp
 test('message intents retain text and model identity separately from confirmed admission', () => {
   const operation = {
     request: { operationId: id, mode: 'reject', text: 'hello' },
-    model: session.model,
+    model: primary.model,
     receipt: {
       operationId: id,
       sessionId: id,
@@ -190,9 +240,11 @@ test('message intents retain text and model identity separately from confirmed a
       acceptedAt: now,
     },
     state: 'prepared',
+    source: 'user',
   };
 
   assert.ok(MessageOperation.safeParse(operation).success);
+  assert.equal(MessageOperation.safeParse({ ...operation, source: undefined }).success, false);
   assert.ok(MessageOperation.safeParse({ ...operation, state: 'accepted' }).success);
   assert.equal(MessageOperation.safeParse({ ...operation, model: undefined }).success, false);
   assert.equal(
@@ -203,7 +255,7 @@ test('message intents retain text and model identity separately from confirmed a
 
 test('cancellation intents bind a receipt to a run and its native message operation', () => {
   const operation = {
-    request: { operationId: id, runId: id },
+    request: { operationId: id, runId: id, includeSubagents: false },
     messageOperationIds: [id],
     withdrawnSystemIds: [id],
     receipt: {
@@ -257,6 +309,7 @@ test('a snapshot with an uncertain tool outcome is a valid event as JSON', () =>
     snapshot: {
       conversationId: '1',
       session,
+      thread,
       history: { entries: [entry], nextCursor: null },
       live: { message: null, tools: [], toolsTruncated: false },
     },
@@ -265,35 +318,30 @@ test('a snapshot with an uncertain tool outcome is a valid event as JSON', () =>
   assert.ok(SessionEvent.safeParse(JSON.parse(JSON.stringify(event))).success);
 });
 
-test('a session list row counts what waits on the user and opens the active conversation', () => {
-  const question = {
-    id,
-    questions: [
-      {
-        question: 'Which cache?',
-        header: 'Cache',
-        options: [
-          { label: 'LRU', description: 'In process' },
-          { label: 'Redis', description: 'Shared' },
-        ],
-        multiSelect: false,
-      },
-    ],
-    createdAt: now,
-  };
-
+test('a session list row describes the primary thread and counts its subagents at work', () => {
   const parsed = Session.parse({
     ...session,
-    questions: [
-      { ...question, state: 'pending' },
-      { ...question, state: 'declined', decidedAt: now },
+    threads: [
+      { ...primary, title: 'Fix it', openRequests: 1 },
+      { ...primary, id: crypto.randomUUID(), kind: 'subagent', name: 'tests', parentThreadId: id, openRequests: 0 },
+      {
+        ...primary,
+        id: crypto.randomUUID(),
+        kind: 'subagent',
+        name: 'lint',
+        parentThreadId: id,
+        run: { kind: 'running', runId: id },
+        openRequests: 0,
+      },
     ],
   });
 
   const summary = sessionSummary(parsed, 'Fixed it');
 
+  assert.equal(summary.title, 'Fix it', 'the row describes the primary thread');
   assert.equal(summary.openRequests, 1);
   assert.equal(summary.activeConversationId, '1');
+  assert.equal(summary.activeSubagents, 1, 'only a subagent with a run under way counts');
   assert.ok(ListSessionsResponse.safeParse({ sessions: [summary], nextCursor: null }).success);
   assert.equal(SessionSummary.safeParse({ ...summary, preview: 'x'.repeat(SESSION_PREVIEW_LIMIT + 1) }).success, false);
   assert.equal(ListSessionsResponse.safeParse({ sessions: [parsed], nextCursor: null }).success, false);
@@ -325,6 +373,7 @@ test('the event stream resumes by entry ID and every delta event is well formed'
   const live = { message: null, tools: [], toolsTruncated: false };
   assert.ok(SessionEvent.safeParse({ kind: 'live', live }).success);
   assert.ok(SessionEvent.safeParse({ kind: 'session', session }).success);
+  assert.ok(SessionEvent.safeParse({ kind: 'thread', thread }).success);
   assert.equal(SessionEvent.safeParse({ kind: 'entries', after: '1', entries: [] }).success, false, 'never empty');
   assert.equal(SessionEvent.safeParse({ kind: 'live', live: { ...live, message: { content: [] } } }).success, false);
   assert.equal(
@@ -368,11 +417,11 @@ test('pagination validates URL query strings and bounds', () => {
 test('compaction progress and its last failure are optional, strict projections', () => {
   const compaction = { reason: 'overflow', blocking: true, attempt: 2, nextAttemptAt: now };
   const compactionFailure = { reason: 'threshold', code: 'unknown', message: 'Model request failed' };
-  assert.ok(Session.safeParse({ ...session, compaction, compactionFailure }).success);
-  assert.equal(Session.safeParse({ ...session, compaction: { ...compaction, attempt: 0 } }).success, false);
-  assert.equal(Session.safeParse({ ...session, compaction: { ...compaction, error: 'raw' } }).success, false);
+  assert.ok(Thread.safeParse({ ...thread, compaction, compactionFailure }).success);
+  assert.equal(Thread.safeParse({ ...thread, compaction: { ...compaction, attempt: 0 } }).success, false);
+  assert.equal(Thread.safeParse({ ...thread, compaction: { ...compaction, error: 'raw' } }).success, false);
   assert.equal(
-    Session.safeParse({ ...session, compactionFailure: { ...compactionFailure, error: 'raw' } }).success,
+    Thread.safeParse({ ...thread, compactionFailure: { ...compactionFailure, error: 'raw' } }).success,
     false,
   );
 });

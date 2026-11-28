@@ -6,7 +6,7 @@
 
 import { z } from 'zod';
 
-import { ConversationId, SessionId, Timestamp } from './primitives.ts';
+import { ConversationId, SessionId, ThreadId, Timestamp } from './primitives.ts';
 
 export const BACKGROUND_LIMITS = {
   // Running at once in one session; another start is refused.
@@ -28,6 +28,8 @@ const common = {
   cwd: z.string().min(1).max(4096),
   // The conversation whose agent started it.
   conversationId: ConversationId,
+  // The thread that conversation belongs to.
+  threadId: ThreadId,
   startedAt: Timestamp,
   // When the server last read it from the sandbox; null before the first read. State older than this is unknown.
   checkedAt: Timestamp.nullable(),

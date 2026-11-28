@@ -7,7 +7,15 @@
 import { z } from 'zod';
 
 import { ATTACHMENT_LIMITS, ImageMediaType } from './attachments.ts';
-import { AttachmentId, ToolCallId, ToolName, type ContentBlock } from './index.ts';
+import {
+  AgentMessageSource,
+  AttachmentId,
+  SubagentName,
+  ThreadId,
+  ToolCallId,
+  ToolName,
+  type ContentBlock,
+} from './index.ts';
 
 // Parse the Pi document/model boundary; unrecognized (or over-limit) blocks remain in the raw native payload.
 // Transforms must not throw: limits live in the schemas so a violation falls through to the catch-all.
@@ -52,6 +60,11 @@ export const NativeImageMessage = z.object({
     .min(1)
     .max(ATTACHMENT_LIMITS.perMessage),
 });
+
+// The data of a message another agent sent, placed with the entry kind `cloud-swe.agent-message`: who sent it and why.
+export const NativeAgentMessage = z
+  .object({ fromThreadId: ThreadId, fromName: SubagentName.nullable(), kind: AgentMessageSource.shape.kind })
+  .transform(({ fromThreadId, fromName, kind }) => ({ threadId: fromThreadId, name: fromName, kind }));
 
 // A settlement's detail is free JSON; only our own fixed text is ever read from it.
 export const NativeDetail = z.string().optional().catch(undefined);

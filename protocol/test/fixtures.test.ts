@@ -29,6 +29,7 @@ import {
   SessionEvent,
   sessionSummary,
   Snapshot,
+  Thread,
   ToolOutcome,
 } from '../src/index.ts';
 import { Question } from '../src/interaction.ts';
@@ -136,6 +137,7 @@ const background = {
   command: 'pnpm dev',
   cwd: '/home/user/hello',
   conversationId: '1',
+  threadId: sessionId,
   startedAt: at,
   checkedAt: later,
 };
@@ -159,20 +161,46 @@ const backgroundCommands = {
   },
 };
 
-const session = Session.parse({
+const usage = {
+  input: 1200,
+  output: 3400,
+  cacheRead: 52_000,
+  cacheWrite: 8000,
+  totalTokens: 64_600,
+  cost: { input: 0.0036, output: 0.051, cacheRead: 0.0156, cacheWrite: 0.03, total: 0.1002 },
+};
+
+const primary = {
   id: sessionId,
+  kind: 'primary',
+  name: null,
   title: 'Fix the login bug',
+  parentThreadId: null,
   activeConversationId: '1',
   model: { provider: 'anthropic', id: 'claude-sonnet-5-5' },
-  workspace: { id: workspaceId, state: 'running' },
-  environment: 'dev',
+  cwd: null,
+  worktree: null,
   run: runStates.running,
+  createdAt: at,
+  updatedAt: later,
+};
+
+const thread = Thread.parse({
+  ...primary,
+  sessionId,
   compaction: null,
   compactionFailure: null,
   pending: [
-    { operationId, runId, mode: 'followUp', status: 'queued', text: 'Then run lint', attachments: [attachmentId] },
+    {
+      operationId,
+      runId,
+      mode: 'followUp',
+      status: 'queued',
+      text: 'Then run lint',
+      attachments: [attachmentId],
+      source: 'user',
+    },
   ],
-  repos: [{ url: 'https://github.com/octo/hello', path: 'hello', base: true }],
   questions: [questions.pending],
   secretRequests: [secretRequest],
   todos: [
@@ -182,17 +210,20 @@ const session = Session.parse({
       activeForm: 'Fixing the token check',
       status: 'in_progress',
       blockedBy: [],
+      owner: null,
     },
   ],
+  usage,
+});
+
+const session = Session.parse({
+  id: sessionId,
+  workspace: { id: workspaceId, state: 'running' },
+  environment: 'dev',
+  repos: [{ url: 'https://github.com/octo/hello', path: 'hello', base: true }],
   backgroundCommands: [backgroundCommands.running],
-  usage: {
-    input: 1200,
-    output: 3400,
-    cacheRead: 52_000,
-    cacheWrite: 8000,
-    totalTokens: 64_600,
-    cost: { input: 0.0036, output: 0.051, cacheRead: 0.0156, cacheWrite: 0.03, total: 0.1002 },
-  },
+  usage,
+  threads: [{ ...primary, openRequests: 2 }],
   createdAt: at,
   updatedAt: later,
 });
@@ -204,7 +235,7 @@ const live = {
 };
 
 const history = { entries: Object.values(entries), nextCursor: 'eyJzZXNzaW9uSWQiOiIuLi4ifQ' };
-const snapshot = { conversationId: '1', session, history, live };
+const snapshot = { conversationId: '1', session, thread, history, live };
 const receipt = { operationId, sessionId, conversationId: '1', runId, status: 'accepted', acceptedAt: at };
 
 type Sample = readonly [z.ZodType, unknown];
@@ -215,6 +246,7 @@ const variants = <V>(name: string, schema: z.ZodType, values: Readonly<Record<st
 const FIXTURES = new Map<string, Sample>([
   ['ApiError', [ApiError, { error: { code: 'session_not_found', message: "That session doesn't exist." } }]],
   ['Session', [Session, session]],
+  ['Thread', [Thread, thread]],
   ['CreateSessionResponse', [CreateSessionResponse, { operationId, session }]],
   [
     'ListSessionsResponse',
@@ -294,6 +326,7 @@ const FIXTURES = new Map<string, Sample>([
   ...variants('SessionEvent', SessionEvent, {
     snapshot: { kind: 'snapshot', snapshot },
     session: { kind: 'session', session },
+    thread: { kind: 'thread', thread },
     entries: { kind: 'entries', after: '4', entries: [entries.tool] },
     live: { kind: 'live', live },
   }),

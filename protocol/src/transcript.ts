@@ -1,13 +1,23 @@
 /**
  * Path: protocol/src/transcript.ts
- * Used by: protocol/src/index.ts.
+ * Used by: protocol/src/{index,threads}.ts.
  * Purpose: What a conversation's transcript projects to: content blocks, tool activity, entries, history pages and the live layer.
  */
 
 import { z } from 'zod';
 
 import { ImageMediaType } from './attachments.ts';
-import { AttachmentId, Cursor, EntryId, OperationId, Timestamp, ToolCallId, ToolName } from './primitives.ts';
+import {
+  AttachmentId,
+  Cursor,
+  EntryId,
+  OperationId,
+  SubagentName,
+  ThreadId,
+  Timestamp,
+  ToolCallId,
+  ToolName,
+} from './primitives.ts';
 
 export const ContentBlock = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('text'), text: z.string() }),
@@ -62,6 +72,18 @@ export const ToolActivity = z.strictObject({
 
 export type ToolActivity = z.infer<typeof ToolActivity>;
 
+/**
+ * Who sent a message another agent wrote: the sending thread, its name (null for the primary thread), and why. `task`
+ * starts a subagent, `message` is one agent writing to another, and `report` is a subagent's result to its parent.
+ */
+export const AgentMessageSource = z.strictObject({
+  threadId: ThreadId,
+  name: SubagentName.nullable(),
+  kind: z.enum(['task', 'message', 'report']),
+});
+
+export type AgentMessageSource = z.infer<typeof AgentMessageSource>;
+
 const entryFields = { id: EntryId, createdAt: Timestamp, native: z.json().optional() };
 
 // A committed transcript entry. Its ID is stable, but its projection is not: a tool entry's outcome can change (an
@@ -74,6 +96,8 @@ export const Entry = z.discriminatedUnion('kind', [
     role: z.enum(['user', 'assistant']),
     content: z.array(ContentBlock).min(1),
     status: z.enum(['committed', 'interrupted']),
+    // Present only on a message another agent sent.
+    from: AgentMessageSource.optional(),
   }),
   z.strictObject({
     ...entryFields,

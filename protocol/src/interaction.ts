@@ -1,6 +1,6 @@
 /**
  * Path: protocol/src/interaction.ts
- * Used by: the @cloud-swe/protocol/interaction package export, protocol/src/{index,storage}.ts.
+ * Used by: the @cloud-swe/protocol/interaction package export, protocol/src/{threads,views}.ts.
  * Purpose: The contracts of ask_user_question and todo: questions, answers and how an answer reads to the model, and the todo list.
  */
 
@@ -168,7 +168,7 @@ export function answerMessage(question: Question): string {
   return `User has answered your questions: ${segments.join(' ')} You can now continue with the user's answers in mind.`;
 }
 
-export const TODO_LIMITS = { tasks: 100, subject: 500, description: 2000, activeForm: 200 } as const;
+export const TODO_LIMITS = { tasks: 100, subject: 500, description: 2000, activeForm: 200, owner: 64 } as const;
 
 export const TodoStatus = z.enum(['pending', 'in_progress', 'completed']);
 
@@ -182,6 +182,8 @@ export const Todo = z.strictObject({
   activeForm: z.string().max(TODO_LIMITS.activeForm).optional(),
   status: TodoStatus,
   blockedBy: z.array(z.int().positive()).max(TODO_LIMITS.tasks),
+  // The agent the task is assigned to, by name; null when unassigned.
+  owner: z.string().min(1).max(TODO_LIMITS.owner).nullable().default(null),
 });
 
 export type Todo = z.infer<typeof Todo>;

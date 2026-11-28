@@ -9,7 +9,7 @@ import test from 'node:test';
 
 import { ATTACHMENT_LIMITS } from '../src/attachments.ts';
 import { CommandRecord, Entry, ToolOutcome } from '../src/index.ts';
-import { NativeContent, NativeImageMessage, NativeToolResult } from '../src/native.ts';
+import { NativeAgentMessage, NativeContent, NativeImageMessage, NativeToolResult } from '../src/native.ts';
 import { CommandOperation, FileContent, ShellInput, ShellProgress } from '../src/tools.ts';
 
 const identity = {
@@ -138,5 +138,37 @@ test("Pi's image content projects only through the attachments its entry names, 
   assert.equal(
     NativeImageMessage.safeParse({ attachments: [{ ...attachment, mediaType: 'text/plain' }] }).success,
     false,
+  );
+});
+
+test("an agent's message entry names its sender as a message's `from`, and anything else names no one", () => {
+  const threadId = identity.operationId;
+  const data = { fromThreadId: threadId, fromName: 'tests', kind: 'report' };
+
+  assert.deepEqual(NativeAgentMessage.parse(data), { threadId, name: 'tests', kind: 'report' });
+  assert.deepEqual(NativeAgentMessage.parse({ ...data, fromName: null, kind: 'task' }), {
+    threadId,
+    name: null,
+    kind: 'task',
+  });
+
+  for (const bad of [
+    { ...data, fromName: 'Not A Name' },
+    { ...data, kind: 'chat' },
+    { ...data, fromThreadId: '1' },
+  ]) {
+    assert.equal(NativeAgentMessage.safeParse(bad).success, false);
+  }
+
+  assert.ok(
+    Entry.safeParse({
+      id: '4',
+      createdAt: '2026-11-28T00:00:00.000Z',
+      kind: 'message',
+      role: 'user',
+      content: [{ kind: 'text', text: 'Done: 12 tests pass.' }],
+      status: 'committed',
+      from: NativeAgentMessage.parse(data),
+    }).success,
   );
 });

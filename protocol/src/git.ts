@@ -1,6 +1,6 @@
 /**
  * Path: protocol/src/git.ts
- * Used by: the @cloud-swe/protocol/git package export, protocol/src/{index,storage}.ts.
+ * Used by: the @cloud-swe/protocol/git package export, protocol/src/{index,storage,threads,views}.ts.
  * Purpose: Repository URL validation and the session repo inventory. Standalone so index.ts can import it.
  */
 

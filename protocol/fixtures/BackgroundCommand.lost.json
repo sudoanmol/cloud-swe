@@ -3,6 +3,7 @@
   "command": "pnpm dev",
   "cwd": "/home/user/hello",
   "conversationId": "1",
+  "threadId": "0b9a5c1e-7d2f-4e8a-9b3c-5d6e7f8a9b0c",
   "startedAt": "2026-11-16T09:30:00.000Z",
   "checkedAt": "2026-11-16T09:31:00.000Z",
   "state": "lost",
