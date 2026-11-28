@@ -9,7 +9,7 @@ import test from 'node:test';
 
 import { ApiError, ApiErrorCode } from '@cloud-swe/protocol';
 
-import { API_ERRORS, logFault, renderMessage } from '../src/errors.ts';
+import { API_ERRORS, logEvent, logFault, renderMessage } from '../src/errors.ts';
 
 test('every API error code has a status and a complete, valid message', () => {
   for (const code of ApiErrorCode.options) {
@@ -33,5 +33,16 @@ test('a fault logs one object with its class and session, never its message', (t
   assert.deepEqual(
     error.mock.calls.map((call) => call.arguments),
     [[{ message: 'Sandbox replacement failed', error: 'TypeError', sessionId: 'session-1' }]],
+  );
+});
+
+test('an event logs one object with its fields', (t) => {
+  const error = t.mock.method(console, 'error', () => {});
+
+  logEvent('Orphan sandbox deleted', { sandboxId: 'sandbox-1' });
+
+  assert.deepEqual(
+    error.mock.calls.map((call) => call.arguments),
+    [[{ message: 'Orphan sandbox deleted', sandboxId: 'sandbox-1' }]],
   );
 });
