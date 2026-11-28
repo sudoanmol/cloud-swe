@@ -273,10 +273,18 @@ test(
       assert.match(long.output, /finished/);
       assert.equal(first.workspace.state, 'running');
 
-      // A finished run's deadline is never longer than a running one's (three 2 s intervals here), never the 10-minute
-      // idle one, and the sandbox pauses at it rather than dying. The margin covers clock skew with E2B.
-      const info = await Sandbox.getInfo(sandboxId, { apiKey });
-      assert.ok(info.endAt.getTime() - Date.now() <= 30_000, 'ending a run never extends the deadline');
+      // The run's last tool call left E2B's 5-minute connect deadline; the final tick then cuts it to a running
+      // sandbox's (three 2 s intervals here), never the 10-minute idle one, and the sandbox pauses at it rather than
+      // dying. The margin covers clock skew with E2B.
+      let info = await Sandbox.getInfo(sandboxId, { apiKey });
+
+      for (let attempt = 0; info.endAt.getTime() - Date.now() > 30_000; attempt++) {
+        if (attempt === 30) throw new Error('The finished run never shortened the deadline');
+        // E2B pushes no state changes, so poll it.
+        await setTimeout(500);
+        info = await Sandbox.getInfo(sandboxId, { apiKey });
+      }
+
       assert.equal(info.lifecycle?.onTimeout, 'pause');
 
       // Idle and paused at its own deadline: the next message brings back files and the process left running.
@@ -513,10 +521,11 @@ test(
       );
 
       assert.equal(refreshed.backgroundCommands[0]?.state, 'running');
-      // The final tick left a running sandbox's deadline (three intervals), and the refresh didn't extend it; a live
-      // output read would have pushed it to 5 minutes. The margin covers clock skew with E2B.
+      // The final tick cut the deadline to a running sandbox's (one minute here); its refresh of the command then
+      // connected, which E2B raises to at least 5 minutes. Nothing pushes it further, so it never gets the 10-minute
+      // idle deadline. The margin covers clock skew with E2B.
       const info = await Sandbox.getInfo(sandboxId, { apiKey });
-      assert.ok(info.endAt.getTime() - Date.now() <= KEEPALIVE_SECONDS * 3000 + 30_000, 'the command kept no deadline');
+      assert.ok(info.endAt.getTime() - Date.now() <= 330_000, 'the command kept no deadline');
 
       // Asleep: the output route returns the saved tail and doesn't wake the sandbox.
       assert.equal(await Sandbox.pause(sandboxId, { apiKey }), true);
