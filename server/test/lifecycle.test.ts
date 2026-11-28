@@ -332,6 +332,44 @@ test(
 
 const limitCode = async (response: Response) => ApiError.parse(await response.json()).error.code;
 
+test(
+  'a message for a running sandbox never shows it as starting while the Catalog checks it',
+  { timeout: 60_000 },
+  async () => {
+    const rig = await lifecycleRig();
+
+    try {
+      const session = await rig.create();
+
+      // The message's admission asks the provider whether the sandbox runs; hold that answer.
+      let asked = false;
+      const { promise: held, resolve: release } = Promise.withResolvers<void>();
+
+      rig.setIntercept(async ({ method, path }) => {
+        if (method !== 'GET' || !/^\/workspaces\/[^/]+$/.test(path) || asked) return undefined;
+        asked = true;
+        await held;
+
+        return undefined;
+      });
+
+      const sending = rig.send(session.id, 'go');
+      await waitFor(() => asked || undefined);
+
+      const during = (await rig.session(session.id)).workspace.state;
+      release();
+      await rig.accepted(await sending);
+      await rig.settled(session.id);
+
+      // A Git or network token is refused with 503 for a sandbox that is `starting`, so a call in flight (the initial
+      // clone, a background command's fetch) must not see that state just because a message arrived.
+      assert.equal(during, 'running');
+    } finally {
+      await rig.close();
+    }
+  },
+);
+
 test('creations that arrive together never go over MAX_SANDBOXES', { timeout: 60_000 }, async () => {
   const rig = await lifecycleRig({ MAX_SANDBOXES: '2' });
 

@@ -53,6 +53,9 @@ async function failure(effect: Effect.Effect<unknown, WorkspaceError>): Promise<
 export class WorkspaceLifecycle {
   private readonly checked = new Map<string, { state: State; at: number }>();
   private readonly resuming = singleFlight<ResumeResult>();
+  // Sandboxes a resume found stopped or still coming up. A resume of a running one only checks it, and its Git and
+  // network calls in flight must not be refused as `starting` meanwhile.
+  private readonly waking = new Set<string>();
   private readonly replacing = singleFlight<Replacement>();
   private readonly ctx: DurableObjectState;
   private readonly storage: DurableObjectStorage;
@@ -116,7 +119,7 @@ export class WorkspaceLifecycle {
   async state(entry: WorkspaceEntry, fresh: boolean): Promise<State> {
     if (entry.state === 'deleted') return 'deleted';
 
-    if (this.resuming.has(entry.id)) return 'starting';
+    if (this.waking.has(entry.id)) return 'starting';
     const hit = this.checked.get(entry.id);
 
     if (!fresh && hit && Date.now() - hit.at < FRESH_MS) return hit.state;
@@ -176,6 +179,16 @@ export class WorkspaceLifecycle {
       return { ok: true };
     }
 
+    this.waking.add(entry.id);
+
+    try {
+      return await this.wake(entry, live);
+    } finally {
+      this.waking.delete(entry.id);
+    }
+  }
+
+  private async wake(entry: WorkspaceEntry, live: State): Promise<ResumeResult> {
     if (live === 'stopped') {
       if (!(await this.hasRoom(entry.id))) return { ok: false, reason: 'limit' };
 
