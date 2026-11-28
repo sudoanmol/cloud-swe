@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createPrivateKey } from 'node:crypto';
+import { promises as dns } from 'node:dns';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
@@ -108,19 +109,20 @@ async function quickTunnel() {
  * returns the seconds it took. A clone sent before that gets the edge's error, and the creation clone is not retried.
  */
 async function routed(url: string) {
-  // A lookup made before Cloudflare publishes the hostname is remembered as "no such name" by this machine's resolvers
-  // for over a minute (measured 75 s; the record exists after 3), so ask over HTTPS, which caches nothing here. By IP,
-  // since some networks' DNS (in-flight Wi-Fi, for one) refuses to resolve DNS-over-HTTPS hostnames.
+  // A lookup made before Cloudflare publishes the hostname is remembered as "no such name" for a minute by whichever
+  // resolver was asked, this machine's and the public ones over HTTPS alike (measured: 63 s on 8.8.8.8, while the
+  // record existed after 5). The zone's own nameservers cache nothing, so ask them until the record exists.
+  const { hostname } = new URL(url);
+  const zone = new dns.Resolver({ timeout: 2000, tries: 1 });
+  const names = await dns.resolveNs(hostname.split('.').slice(-2).join('.'));
+  zone.setServers((await Promise.all(names.map((name) => dns.resolve4(name)))).flat());
+
   await waitFor(
     () =>
-      fetch(`https://1.1.1.1/dns-query?type=A&name=${new URL(url).hostname}`, {
-        headers: { accept: 'application/dns-json' },
-      })
-        .then((response) => response.json())
-        .then(
-          (answer) => z.object({ Answer: z.array(z.unknown()).min(1) }).safeParse(answer).success,
-          () => false,
-        ),
+      zone.resolve4(hostname).then(
+        () => true,
+        () => false,
+      ),
     Boolean,
     60_000,
   );

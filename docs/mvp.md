@@ -83,7 +83,7 @@ Moved here from the former `NEXT.md`.
 - [x] (2026-10-31) Installation tokens through the deployed Worker: clone of the private `CSE434_Socket_Project`, then push and draft PR on `bubbles` ([bubbles#3](https://github.com/sudoanmol/bubbles/pull/3), closed), each on the first attempt.
 - [ ] Sign-in as another account.
 - [x] (2026-11-02) Allowing an approval on real GitHub: a ref update and a merge, on E2B. Approvals were removed 2026-11-28.
-- [ ] `gh` on E2B: rebuild the template (`pnpm --filter server e2b:template`), then `pnpm test --e2b --github`. Real GitHub on the Docker double passed on 2026-11-28.
+- [x] (2026-11-28) `gh` on E2B: the template was rebuilt (`pnpm --filter server e2b:template`) and `pnpm test --e2b --github` passed. Real GitHub on the Docker double passed on 2026-11-28.
 - [x] (2026-11-02) A command past E2B's hour limit through the deployed Worker: `sleep 4200` finished in 70.1 minutes, ran once, and its output reached the agent. No redeploy during it.
 - [ ] A very long single model response on live Cloudflare. Local Docker covers an 11-minute stream, a 640 KB response and a restart mid-stream (retried once), but Miniflare enforces no platform limits.
 - [x] (2026-10-30) Web tools against live Firecrawl: search filters, page, PDF, question, large page, 404, DNS failure, bad key. A live agent also ran `web_search` and a two-URL `web_fetch`, then used `wc` and `grep` on the saved files.
