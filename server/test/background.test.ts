@@ -135,8 +135,11 @@ test(
       const after = () => progressReads(rig, running.id).filter((read) => rig.log.indexOf(read) > (final[0] ?? 0));
       await waitFor(after, (reads) => reads.length > 0);
 
-      // Live reads, right away: the final tick left a deadline of three intervals, and each read pushes it to 5 minutes.
-      // The window holds the newest 64 KB, and offsets slice it exactly.
+      // The final tick left a deadline of three intervals. On E2B each live read pushes it to 5 minutes; the double
+      // doesn't, so the test pushes it out itself before reading.
+      await rig.sandbox(id, '/ttl', JSON.stringify({ ttlSeconds: 60 }));
+
+      // Live reads: the window holds the newest 64 KB, and offsets slice it exactly.
       const whole = await waitFor(
         () => output(rig, session, running.id),
         (read) => read.outputBytes === LINES.length,
