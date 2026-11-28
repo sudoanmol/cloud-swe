@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
-import { Session, Snapshot } from '@cloud-swe/protocol';
+import { Snapshot, type Thread } from '@cloud-swe/protocol';
 import { Response as WorkerResponse } from 'miniflare';
 
 import { failureMessage } from '../src/sessions/failures.ts';
@@ -52,9 +52,11 @@ test(
     const api = (path: string, body?: Record<string, string>) => rig.api(path, body);
     const create = async () => '/v1/sessions/' + (await rig.create()).id;
 
-    const state = async (path: string) => Session.parse(await (await api(path)).json());
+    // The primary thread, whose conversation in these sessions is always the first.
+    const state = async (path: string) =>
+      Snapshot.parse(await (await api(path + '/conversations/1/snapshot')).json()).thread;
 
-    const until = (path: string, done: (session: Session) => boolean) => waitFor(() => state(path), done);
+    const until = (path: string, done: (thread: Thread) => boolean) => waitFor(() => state(path), done);
 
     const settled = (path: string) =>
       until(path, (s) => s.pending.length === 0 && ['completed', 'failed'].includes(s.run.kind));
@@ -107,7 +109,7 @@ test(
       );
 
       const snapshot = Snapshot.parse(await (await api(threshold + '/conversations/1/snapshot')).json());
-      assert.equal(snapshot.session.compaction?.reason, 'threshold');
+      assert.equal(snapshot.thread.compaction?.reason, 'threshold');
       const done = await settled(threshold);
       assert.equal(done.run.kind, 'completed');
       assert.equal(done.compaction, null);

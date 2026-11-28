@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { RunFailureCode, Session } from '@cloud-swe/protocol';
+import type { RunFailureCode, Thread } from '@cloud-swe/protocol';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow';
 import { isRetryableAssistantError } from '@earendil-works/pi-ai/utils/retry';
@@ -95,9 +95,9 @@ test(
         await rig.accepted(await rig.send(session.id, 'hello'));
       };
 
-      const until = (done: (run: Session['run']) => boolean) =>
+      const until = (done: (run: Thread['run']) => boolean) =>
         waitFor(
-          () => rig.session(session.id),
+          () => rig.thread(session.id),
           (current) => done(current.run),
         );
 

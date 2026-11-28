@@ -1,7 +1,7 @@
 /**
  * Path: server/test/stored-records.test.ts
  * Used by: pnpm test.
- * Purpose: Rows exactly as production stored them before records were versioned (version 0) read through the current code, upgrade on read, and project to the public shapes clients get.
+ * Purpose: Rows exactly as production stored them, from before records were versioned on, read through the current code, upgrade on read, and project to the public shapes clients get.
  */
 
 import assert from 'node:assert/strict';
@@ -16,6 +16,7 @@ import {
   StoredQuestion,
   StoredSecretRequest,
   StoredSessionSummary,
+  threadSummaryView,
 } from '@cloud-swe/protocol/storage';
 import type { z } from 'zod';
 
@@ -42,7 +43,7 @@ import {
 } from '../src/thread-store.ts';
 import { questionProjection } from '../src/tools/questions.ts';
 import { secretRequestProjection } from '../src/tools/secret-requests.ts';
-import { memoryStorage } from './fakes.ts';
+import { fakeSession, memoryStorage } from './fakes.ts';
 
 // Captured 2026-11-16 by parsing realistic inputs with the schemas the deployed code stores with. Do not edit: these
 // are what production holds.
@@ -340,16 +341,28 @@ function storage() {
 test('version-0 Thread and Catalog rows read through the current code', async () => {
   const rows = storage();
 
-  // Version 1 added the title; the public-only fields drop out.
+  // Version 1 added the title and version 2 moved the conversation line into the primary thread; the public-only
+  // fields drop out.
   assert.deepEqual(await readSession(rows), {
     id: sessionId,
-    runtime: V0.session.runtime,
     model: V0.session.model,
     workspace: { id: V0.session.workspace.id },
     environment: 'dev',
-    title: null,
+    threads: [
+      {
+        id: sessionId,
+        kind: 'primary',
+        name: null,
+        parentThreadId: null,
+        conversationId: V0.session.runtime.conversationId,
+        title: null,
+        cwd: null,
+        worktree: null,
+        createdAt: V0.session.createdAt,
+      },
+    ],
     createdAt: V0.session.createdAt,
-    version: 1,
+    version: 2,
   });
 
   // Version 1 lifted the template and model out of the request, which keeps what the client sent.
@@ -368,20 +381,36 @@ test('version-0 Thread and Catalog rows read through the current code', async ()
 
   assert.ok(creation && sameRequest(creation.request, SessionCreation.shape.request.parse(resent)));
 
-  // Version 1 put the conversation on receipts: before then every session had only Pi's root conversation.
+  // Version 1 put the conversation on receipts: before then every session had only Pi's root conversation. Version 2
+  // named who wrote each message.
   const root = { conversationId: '1' };
   const message = await readMessage(rows, op);
-  assert.deepEqual(message, { ...V0.message, receipt: { ...V0.message.receipt, ...root }, version: 1 });
+
+  assert.deepEqual(message, {
+    ...V0.message,
+    receipt: { ...V0.message.receipt, ...root },
+    source: 'user',
+    version: 2,
+  });
   assert.deepEqual(OperationReceipt.parse(message?.receipt), { ...V0.message.receipt, ...root });
 
+  const { system: _system, ...followUp } = V0.followUp;
+
   assert.deepEqual(await readMessage(rows, run), {
-    ...V0.followUp,
+    ...followUp,
     receipt: { ...V0.followUp.receipt, ...root },
-    version: 1,
+    source: 'system',
+    version: 2,
   });
 
   const cancel = await readCancellation(rows, run);
-  assert.deepEqual(cancel, { ...V0.cancel, receipt: { ...V0.cancel.receipt, ...root }, version: 1 });
+
+  assert.deepEqual(cancel, {
+    ...V0.cancel,
+    request: { ...V0.cancel.request, includeSubagents: false },
+    receipt: { ...V0.cancel.receipt, ...root },
+    version: 2,
+  });
 
   assert.deepEqual(CancelRunResponse.parse(cancel?.receipt), {
     ...V0.cancel.receipt,
@@ -394,12 +423,13 @@ test('an upgraded row is what the next write stores; a current row is not upgrad
   const rows = storage();
   const upgraded = await readSession(rows);
   assert.ok(upgraded);
-  await writeSession(rows, { ...upgraded, title: 'Named' });
+  const named = { ...upgraded, threads: upgraded.threads.map((thread) => ({ ...thread, title: 'Named' })) };
+  await writeSession(rows, named);
 
-  assert.deepEqual(rows.rows.get('session'), { ...upgraded, title: 'Named' });
-  assert.equal((await readSession(rows))?.title, 'Named');
+  assert.deepEqual(rows.rows.get('session'), named);
+  assert.equal((await readSession(rows))?.threads[0]?.title, 'Named');
 
-  rows.rows.set('session', { ...upgraded, version: 2 });
+  rows.rows.set('session', { ...upgraded, version: 3 });
   await assert.rejects(readSession(rows));
 });
 
@@ -432,20 +462,41 @@ test('version-0 rows project to the public shapes clients get', async () => {
 
   const workspaceState = 'stopped';
 
-  // The session as a client sees it: its active conversation, no provider, capabilities, approvals or pull requests, and
-  // no title yet.
-  const { runtime, capabilities: _capabilities, approvals: _approvals, pullRequests: _pulls, ...shown } = V0.session;
-  const { id: _id, workspace, environment: _environment, createdAt: _createdAt, ...live } = shown;
+  // The session as a client sees it: its primary thread on its active conversation with no title yet, and no
+  // provider, capabilities, approvals or pull requests.
+  const { id, runtime, workspace, environment, model, run, repos, createdAt, updatedAt } = V0.session;
   const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const usage = { ...tokens, totalTokens: 0, cost: { ...tokens, total: 0 } };
+  const [primary] = stored.threads;
+  assert.ok(primary);
+  const summary = threadSummaryView(primary, { run: { kind: 'idle' }, model, updatedAt, openRequests: 1 });
 
-  assert.deepEqual(sessionView(stored, { ...live, run: { kind: 'idle' }, usage, workspaceState }), {
-    ...shown,
-    title: null,
-    activeConversationId: runtime.conversationId,
+  assert.deepEqual(sessionView(stored, { repos, backgroundCommands: [], usage, threads: [summary], workspaceState }), {
+    id,
+    workspace: { id: workspace.id, state: workspaceState },
+    environment,
+    repos,
     backgroundCommands: [],
     usage,
-    workspace: { id: workspace.id, state: workspaceState },
+    threads: [
+      {
+        id,
+        kind: 'primary',
+        name: null,
+        title: null,
+        parentThreadId: null,
+        activeConversationId: runtime.conversationId,
+        model,
+        cwd: null,
+        worktree: null,
+        run,
+        createdAt,
+        updatedAt,
+        openRequests: 1,
+      },
+    ],
+    createdAt,
+    updatedAt,
   });
 });
 
@@ -511,7 +562,14 @@ test('sessions indexed before list rows are listed once the Catalog starts, with
   const { sessions, next } = await listSummaries(catalog, undefined, 10);
 
   // What the Catalog alone can say about them; each session writes its real row the next time it starts.
-  const derived = { title: null, preview: null, run: { kind: 'idle' }, openRequests: 0, activeConversationId: '1' };
+  const derived = {
+    title: null,
+    preview: null,
+    run: { kind: 'idle' },
+    openRequests: 0,
+    activeConversationId: '1',
+    activeSubagents: 0,
+  };
 
   assert.deepEqual(sessions, [
     { id: later, ...derived, createdAt: '2026-11-15T18:00:00.000Z', updatedAt: '2026-11-15T18:00:00.000Z' },
@@ -672,9 +730,10 @@ test('background command rows read through the current code and project to the p
   assert.deepEqual(await readBackground(rows, BACKGROUND_V0.running.id), BACKGROUND_V0.running);
   assert.deepEqual(await readBackground(rows, BACKGROUND_V0.stopped.id), BACKGROUND_V0.stopped);
 
-  const common = { cwd: '/home/user/app', conversationId: '1' };
+  const session = fakeSession();
+  const common = { cwd: '/home/user/app', conversationId: '1', threadId: session.id };
 
-  assert.deepEqual(await backgroundProjection(rows), [
+  assert.deepEqual(await backgroundProjection(rows, session), [
     {
       ...common,
       id: BACKGROUND_V0.running.id,

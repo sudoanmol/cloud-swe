@@ -1,7 +1,7 @@
 /**
  * Path: server/src/sessions/events.ts
  * Used by: server/src/sessions/thread.ts.
- * Purpose: A conversation's SSE stream: a snapshot, then only what changed (session, committed entries, live layer), resumable by entry ID, coalesced per frame window with a heartbeat.
+ * Purpose: A conversation's SSE stream: a snapshot, then only what changed (session, thread, committed entries, live layer), resumable by entry ID, coalesced per frame window with a heartbeat.
  */
 
 import { EntryId, HISTORY_PAGE_LIMIT, type Session, type SessionEvent } from '@cloud-swe/protocol';
@@ -33,12 +33,13 @@ export type Sent = {
   newest: number | undefined;
   /** The oldest entry of the client's committed tail. A changed entry older than it is only in history pages. */
   floor: number;
-  /** The session and live layer last sent, as JSON. */
+  /** The session, thread and live layer last sent, as JSON. */
   session: string;
+  thread: string;
   live: string;
   /** The remote outcomes the client's entries were projected with, by tool task. */
   remote: ReadonlyMap<number, string>;
-  /** A resumed connection's first frame, which starts with the session. */
+  /** A resumed connection's first frame, which starts with the session and the thread. */
   resuming: boolean;
 };
 
@@ -87,6 +88,7 @@ function snapshot(state: ConversationState) {
     newest,
     floor: floorOf(state.records, newest),
     session: JSON.stringify(state.session),
+    thread: JSON.stringify(state.thread),
     live: JSON.stringify(state.live),
     remote: state.remote,
     resuming: false,
@@ -100,6 +102,7 @@ export const resumed = (state: ConversationState, after: number): Sent => ({
   newest: after,
   floor: floorOf(state.records, after),
   session: '',
+  thread: '',
   live: '',
   remote: new Map(),
   resuming: true,
@@ -107,8 +110,8 @@ export const resumed = (state: ConversationState, after: number): Sent => ({
 
 /**
  * The events that bring a client from `sent` to `state`, or a snapshot when they can't. They come as `entries`, `live`,
- * `session`, so a run never shows as ended before its last entry, except that a resume starts with `session`, as the
- * contract says. A heartbeat always sends the session. A committed tool entry follows its remote command's outcome, so one
+ * `thread`, `session`, so a run never shows as ended before its last entry, except that a resume starts with `session`
+ * and `thread`, as the contract says. A heartbeat always sends the session. A committed tool entry follows its remote command's outcome, so one
  * whose outcome changed since `sent` is sent again with its ID; no other committed entry is sent twice.
  */
 export function step(sent: Sent | undefined, state: ConversationState, heartbeat: boolean) {
@@ -131,11 +134,14 @@ export function step(sent: Sent | undefined, state: ConversationState, heartbeat
   if (changed.length + fresh.length > HISTORY_PAGE_LIMIT) return snapshot(state);
   const events: string[] = [];
   const session = JSON.stringify(state.session);
+  const thread = JSON.stringify(state.thread);
   const live = JSON.stringify(state.live);
   const newest = newestOf(fresh) ?? held;
 
   const sessionEvent =
     heartbeat || session !== sent.session ? [encode({ kind: 'session', session: state.session })] : [];
+
+  const threadEvent = thread === sent.thread ? [] : [encode({ kind: 'thread', thread: state.thread })];
 
   if (changed.length + fresh.length > 0) {
     const after = held === undefined ? null : EntryId.parse(String(held));
@@ -145,9 +151,14 @@ export function step(sent: Sent | undefined, state: ConversationState, heartbeat
 
   if (live !== sent.live) events.push(encode({ kind: 'live', live: state.live }));
 
-  const frame = sent.resuming ? [...sessionEvent, ...events] : [...events, ...sessionEvent];
+  const frame = sent.resuming
+    ? [...sessionEvent, ...threadEvent, ...events]
+    : [...events, ...threadEvent, ...sessionEvent];
 
-  return { sent: { newest, floor, session, live, remote: state.remote, resuming: false }, frame: frame.join('') };
+  return {
+    sent: { newest, floor, session, thread, live, remote: state.remote, resuming: false },
+    frame: frame.join(''),
+  };
 }
 
 /** An entry ID as the client sent it, if it can be one: Pi's are positive integers. */

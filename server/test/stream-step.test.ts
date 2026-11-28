@@ -8,15 +8,17 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { Entry, HISTORY_PAGE_LIMIT, LiveState, Session, SessionEvent, Snapshot } from '@cloud-swe/protocol';
+import { Entry, HISTORY_PAGE_LIMIT, LiveState, Session, SessionEvent, Snapshot, Thread } from '@cloud-swe/protocol';
 import type { EntryRecord } from '@earendil-works/pi-durable';
 
 import { resumed, type Sent, step } from '../src/sessions/events.ts';
 import type { ConversationState } from '../src/sessions/transcript.ts';
 
-const session = Session.parse(
-  JSON.parse(readFileSync(new URL('../../protocol/fixtures/Session.json', import.meta.url), 'utf8')),
-);
+const fixture = (name: string) =>
+  readFileSync(new URL(`../../protocol/fixtures/${name}.json`, import.meta.url), 'utf8');
+
+const session = Session.parse(JSON.parse(fixture('Session')));
+const thread = Thread.parse(JSON.parse(fixture('Thread')));
 
 const live = LiveState.parse({ message: null, tools: [], toolsTruncated: false });
 
@@ -30,7 +32,12 @@ const record = (id: number, fields: { head?: number; byTaskId?: number } = {}): 
 });
 
 /** A frame over these records, whose projection carries each record's outcome version in its payload. */
-function state(records: EntryRecord[], remote: Record<number, string> = {}, current = live): ConversationState {
+function state(
+  records: EntryRecord[],
+  remote: Record<number, string> = {},
+  current = live,
+  owner = thread,
+): ConversationState {
   const project = (chosen: readonly EntryRecord[]) =>
     chosen.map((each) =>
       Entry.parse({
@@ -45,6 +52,7 @@ function state(records: EntryRecord[], remote: Record<number, string> = {}, curr
   return {
     records,
     session,
+    thread: owner,
     live: current,
     remote: new Map(Object.entries(remote).map(([task, outcome]) => [Number(task), outcome])),
     project,
@@ -52,6 +60,7 @@ function state(records: EntryRecord[], remote: Record<number, string> = {}, curr
       Snapshot.parse({
         conversationId: '1',
         session,
+        thread: owner,
         history: { entries: project(records.slice(-HISTORY_PAGE_LIMIT)), nextCursor: null },
         live: current,
       }),
@@ -113,6 +122,20 @@ test('a connection starts with a snapshot, then sends only what changed', () => 
   assert.deepEqual(kinds(step(beat.sent, state(range(1, 6), {}, streaming), false).frame), ['live']);
 });
 
+test('a changed thread is sent after entries and live and before the session, so a run never ends early', () => {
+  const start = step(undefined, state(range(1, 3)), true);
+  const ended = Thread.parse({ ...thread, run: { kind: 'completed', runId: crypto.randomUUID() } });
+  const streaming = LiveState.parse({ ...live, toolsTruncated: true });
+
+  assert.deepEqual(kinds(step(start.sent, state(range(1, 3), {}, live, ended), false).frame), ['thread']);
+  assert.deepEqual(kinds(step(start.sent, state(range(1, 4), {}, streaming, ended), true).frame), [
+    'entries',
+    'live',
+    'thread',
+    'session',
+  ]);
+});
+
 test('an empty conversation sends an empty id, and entries after it start with no after', () => {
   const start = step(undefined, state([]), true);
   assert.deepEqual(
@@ -159,14 +182,24 @@ test('a committed entry whose remote outcome changed is sent again, only if the 
   assert.equal(step(old, state(records, { 7: 'uncertain again' }), false).frame, '');
 });
 
-test('a resumed client gets session, the entries after its cursor, and live, or a snapshot', () => {
+test('a resumed client gets session and thread, the entries after its cursor, and live, or a snapshot', () => {
   const records = range(1, 10);
-  assert.deepEqual(kinds(step(resumed(state(records), 7), state(records), true).frame), ['session', 'entries', 'live']);
-  assert.deepEqual(kinds(step(resumed(state(records), 10), state(records), true).frame), ['session', 'live']);
+  assert.deepEqual(kinds(step(resumed(state(records), 7), state(records), true).frame), [
+    'session',
+    'thread',
+    'entries',
+    'live',
+  ]);
+  assert.deepEqual(kinds(step(resumed(state(records), 10), state(records), true).frame), ['session', 'thread', 'live']);
   assert.deepEqual(kinds(step(resumed(state(records), 11), state(records), true).frame), ['snapshot']);
 
   const long = range(1, 1 + HISTORY_PAGE_LIMIT);
-  assert.deepEqual(kinds(step(resumed(state(long), 1), state(long), true).frame), ['session', 'entries', 'live']);
+  assert.deepEqual(kinds(step(resumed(state(long), 1), state(long), true).frame), [
+    'session',
+    'thread',
+    'entries',
+    'live',
+  ]);
   const longer = range(1, 2 + HISTORY_PAGE_LIMIT);
   assert.deepEqual(kinds(step(resumed(state(longer), 1), state(longer), true).frame), ['snapshot']);
 });

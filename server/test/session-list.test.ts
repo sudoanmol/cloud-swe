@@ -86,7 +86,7 @@ test(
       const ask = { id: crypto.randomUUID(), name: 'ask_user_question', arguments: { questions: [question] } };
       await rig.accepted(await rig.send(b.id, 'Pick a cache', undefined, ask));
       await until(b.id, (summary) => summary.openRequests === 1 && summary.run.kind === 'completed');
-      const [asked] = (await rig.session(b.id)).questions;
+      const [asked] = (await rig.thread(b.id)).questions;
       assert.ok(asked);
       const answered = await rig.api(`/v1/sessions/${b.id}/questions/${asked.id}`, { decline: true });
       assert.equal(answered.status, 200, await answered.clone().text());
@@ -159,8 +159,9 @@ test(
       });
 
       const full = await rig.session(session.id);
-      assert.equal(full.questions.length, 1);
-      assert.equal(full.secretRequests.length, 1);
+      const thread = await rig.thread(session.id);
+      assert.equal(thread.questions.length, 1);
+      assert.equal(thread.secretRequests.length, 1);
       assert.deepEqual(row, sessionSummary(full, row.preview));
     } finally {
       await rig.close();

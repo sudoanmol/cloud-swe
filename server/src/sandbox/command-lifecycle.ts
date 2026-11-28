@@ -6,7 +6,7 @@
 
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import type { Session } from '@cloud-swe/protocol';
+import type { RunState } from '@cloud-swe/protocol';
 import type { WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import type { CommandOperation } from '@cloud-swe/protocol/tools';
 import { Effect } from 'effect';
@@ -105,7 +105,7 @@ export async function reconcileWithin(host: ToolHost, ms: number): Promise<void>
   await Promise.race([reconcileCommands(host).catch(() => undefined), sleep(ms)]);
 }
 
-export async function commandRunState(host: ToolHost): Promise<Session['run'] | undefined> {
+export async function commandRunState(host: ToolHost): Promise<RunState | undefined> {
   const operation = await commandBlocker(host);
 
   if (!operation) return undefined;

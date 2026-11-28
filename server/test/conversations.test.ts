@@ -11,7 +11,7 @@ import { ApiError, CancelRunResponse, HistoryResponse, OperationReceipt } from '
 
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
-import { model, waitFor } from './rig.ts';
+import { model, primaryOf, waitFor } from './rig.ts';
 
 const code = async (response: Response) => ApiError.parse(await response.json()).error.code;
 
@@ -31,7 +31,7 @@ test(
 
     try {
       const session = await rig.create();
-      const first = session.activeConversationId;
+      const first = primaryOf(session).activeConversationId;
       assert.equal(first, '1');
 
       const message = { operationId: crypto.randomUUID(), text: 'first conversation' };
@@ -47,7 +47,7 @@ test(
 
       const running = await rig.accepted(await rig.send(session.id, 'hold on'));
       await waitFor(
-        () => rig.session(session.id),
+        () => rig.thread(session.id),
         (current) => current.run.kind === 'running',
       );
       const cancel = { operationId: crypto.randomUUID(), runId: running.runId };
@@ -63,7 +63,7 @@ test(
       assert.ok(cutAt);
       const second = (await rig.rewind(session.id, cutAt)).conversationId;
       assert.notEqual(second, first);
-      const moved = await rig.session(session.id);
+      const moved = await rig.thread(session.id);
       assert.equal(moved.activeConversationId, second);
       assert.equal(moved.run.kind, 'idle');
       assert.deepEqual(
@@ -126,7 +126,7 @@ test(
       const next = await rig.accepted(await rig.send(session.id, 'second conversation', undefined, undefined, second));
       assert.equal(next.conversationId, second);
       await waitFor(
-        () => rig.session(session.id),
+        () => rig.thread(session.id),
         (current) => current.run.kind === 'running',
       );
       const elsewhere = await rig.snapshot(session.id, first);

@@ -15,12 +15,14 @@ import type { z } from 'zod';
 
 import { backgroundCommandView, outputSlice } from '../src/sandbox/background.ts';
 import { advance, isOpenRecord } from '../src/sandbox/command-records.ts';
+import { fakeSession } from './fakes.ts';
 
 const id = '9e0f1a2b-3c4d-4e5f-8a7b-8c9d0e1f2a3b';
 const identity = { workspaceId: '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f', operationId: id };
 const output = { output: 'ready', outputBytes: 5 };
 const open = { identity, cancelRequested: false, heartbeat: 3, lastSeenAt: 1, ...output };
 const endedAt = '2026-11-20T10:02:00.000Z';
+const session = fakeSession();
 
 const view = (record: z.input<typeof CommandRecord>, extra: Partial<z.input<typeof StoredBackgroundCommand>> = {}) =>
   backgroundCommandView(
@@ -36,6 +38,7 @@ const view = (record: z.input<typeof CommandRecord>, extra: Partial<z.input<type
       endedAt: null,
       ...extra,
     }),
+    session,
   );
 
 test('every stored state has its public state', () => {
@@ -75,6 +78,39 @@ test('every stored state has its public state', () => {
 
     assert.deepEqual(lost.state === 'lost' && [lost.reason, lost.endedAt], ['gone', endedAt]);
   }
+});
+
+test("a command names the thread its conversation belongs to: a subagent's own, otherwise the primary", () => {
+  const [primary] = session.threads;
+  assert.ok(primary);
+
+  const subagent = {
+    ...primary,
+    id: crypto.randomUUID(),
+    kind: 'subagent',
+    name: 'tests',
+    conversationId: '7',
+  } as const;
+
+  const both = { ...session, threads: [primary, { ...subagent, parentThreadId: primary.id }] };
+
+  const row = (conversationId: string) =>
+    StoredBackgroundCommand.parse({
+      id,
+      command: 'pnpm dev',
+      cwd: '/home/user/app',
+      conversationId,
+      startedAt: endedAt,
+      record: { ...open, kind: 'running' },
+      stoppedBy: null,
+      checkedAt: null,
+      endedAt: null,
+    });
+
+  assert.equal(backgroundCommandView(row('7'), both).threadId, subagent.id);
+  // A cut conversation of the primary's is still the primary's.
+  assert.equal(backgroundCommandView(row('3'), both).threadId, session.id);
+  assert.equal(view({ ...open, kind: 'prepared' }).threadId, session.id);
 });
 
 test('a long command is cut to the preview limit without splitting a character', () => {

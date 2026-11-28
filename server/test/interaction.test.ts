@@ -101,15 +101,15 @@ test(
       assert.equal(question?.state, 'pending');
       assert.equal(question.questions[1]?.multiSelect, true);
       assert.equal(question.questions[0]?.options[0]?.preview, '```ts\nredis()\n```');
-      assert.deepEqual((await rig.snapshot(session.id)).session.questions, asked.questions);
+      assert.deepEqual((await rig.snapshot(session.id)).thread.questions, asked.questions);
       await assertFiledAtItsCall(rig, session.id, question.id);
 
       assert.equal((await answer(crypto.randomUUID(), { decline: true })).status, 404);
       assert.equal((await answer(question.id, { answers: [{ questionIndex: 0, optionIndexes: [0] }] })).status, 400);
-      assert.equal((await rig.session(session.id)).questions[0]?.state, 'pending', 'a partial answer changes nothing');
+      assert.equal((await rig.thread(session.id)).questions[0]?.state, 'pending', 'a partial answer changes nothing');
 
       await rig.restart();
-      assert.equal((await rig.session(session.id)).questions[0]?.state, 'pending');
+      assert.equal((await rig.thread(session.id)).questions[0]?.state, 'pending');
 
       await rig.sandbox(session.workspace.id, '/stop', '{}');
       await waitFor(
@@ -135,7 +135,7 @@ test(
         /User has answered your questions: \\"Which cache\?\\"=\\"Memcached\\"\. \\"Which checks\?\\"=\\"Lint, Test\\"\. user notes: fast ones\. global note: ship today\./,
       );
       assert.ok(rig.requests('POST', /\/resume$/).length >= 1, 'the answer resumes the stopped sandbox');
-      const shown = (await rig.session(session.id)).questions[0];
+      const shown = (await rig.thread(session.id)).questions[0];
       assert.equal(shown?.questions[0]?.options[0]?.preview, undefined, 'an answered question drops its previews');
 
       // A lost receipt or a second client gets the first answer back and starts nothing.
@@ -146,10 +146,10 @@ test(
 
       await rig.accepted(await rig.send(session.id, 'Again', undefined, ask()));
       await waitFor(
-        () => rig.session(session.id),
+        () => rig.thread(session.id),
         (current) => current.questions.length === 2 && current.run.kind === 'completed',
       );
-      const declined = (await rig.session(session.id)).questions.at(-1);
+      const declined = (await rig.thread(session.id)).questions.at(-1);
       assert.ok(declined);
       await assertFiledAtItsCall(rig, session.id, declined.id);
       const models = rig.bodies.length;
@@ -182,7 +182,7 @@ test('a rejected question files nothing, and an answer joins work still running'
     const rejected = toolResults(rig.bodies.at(-1) ?? '').at(-1);
     assert.equal(rejected?.isError, true);
     assert.match(rejected?.output ?? '', /Option label is reserved \(Other, Type something\., Next\)/);
-    assert.deepEqual((await rig.session(session.id)).questions, []);
+    assert.deepEqual((await rig.thread(session.id)).questions, []);
 
     let round = [ask(), rig.bash('sleep 3; printf finished')];
 
@@ -197,7 +197,7 @@ test('a rejected question files nothing, and an answer joins work still running'
     await rig.accepted(await rig.send(session.id, 'Both'));
 
     const open = await waitFor(
-      () => rig.session(session.id),
+      () => rig.thread(session.id),
       (current) => current.questions.length === 1,
     );
 
@@ -291,7 +291,7 @@ test(
       assert.equal(answered.status, 200, await answered.clone().text());
 
       const queued = await waitFor(
-        () => rig.session(session.id),
+        () => rig.thread(session.id),
         (current) => current.pending.some(({ status }) => status === 'queued'),
       );
 
@@ -372,7 +372,7 @@ test('todos reach clients live and survive a restart and compaction', { timeout:
     for (;;) {
       const frame = await events.next();
 
-      if (frame.session.todos.length === 2) break;
+      if (frame.thread.todos.length === 2) break;
     }
 
     await events.close();
@@ -384,11 +384,14 @@ test('todos reach clients live and survive a restart and compaction', { timeout:
     assert.equal(await run({ action: 'delete', id: 2 }), 'Deleted #2: Second');
     assert.match((await run({ action: 'update', id: 99, status: 'completed' })) ?? '', /#99 not found/);
 
-    const expected = [{ id: 1, subject: 'First', activeForm: 'working', status: 'in_progress', blockedBy: [] }];
-    assert.deepEqual((await rig.snapshot(session.id)).session.todos, expected, 'tombstones stay off the wire');
+    const expected = [
+      { id: 1, subject: 'First', activeForm: 'working', status: 'in_progress', blockedBy: [], owner: null },
+    ];
+
+    assert.deepEqual((await rig.snapshot(session.id)).thread.todos, expected, 'tombstones stay off the wire');
 
     await rig.restart();
-    assert.deepEqual((await rig.session(session.id)).todos, expected);
+    assert.deepEqual((await rig.thread(session.id)).todos, expected);
 
     for (const label of ['A', 'B', 'C']) {
       await rig.accepted(await rig.send(session.id, `${label} ${'lorem '.repeat(10_000)}`));
@@ -399,7 +402,7 @@ test('todos reach clients live and survive a restart and compaction', { timeout:
     assert.equal(compact.status, 202, await compact.clone().text());
 
     const compacted = await waitFor(
-      () => rig.session(session.id),
+      () => rig.thread(session.id),
       (current) => current.compaction === null && current.compactionFailure === null,
       60_000,
     );

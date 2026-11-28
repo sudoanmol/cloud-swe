@@ -26,6 +26,8 @@ export function apply(state: Snapshot | undefined, event: SessionEvent, lastId: 
   switch (event.kind) {
     case 'session':
       return { ...state, session: event.session };
+    case 'thread':
+      return { ...state, thread: event.thread };
     case 'live':
       return { ...state, live: event.live };
     case 'entries': {

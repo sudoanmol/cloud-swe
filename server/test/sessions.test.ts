@@ -20,7 +20,7 @@ import {
 } from '@cloud-swe/protocol';
 import { Sandbox } from 'e2b';
 
-import { headers } from './rig.ts';
+import { headers, primaryOf } from './rig.ts';
 import { runtime, configuredModel, token } from './runtime.ts';
 
 const template = 'base';
@@ -120,8 +120,8 @@ test(
         const body = CreateSessionResponse.parse(await response.json());
         assert.equal(body.operationId, intent.operationId);
         session = body.session;
-        assert.deepEqual(session.model, model);
-        assert.equal(session.title, null);
+        assert.deepEqual(primaryOf(session).model, model);
+        assert.equal(primaryOf(session).title, null);
         assert.equal(session.workspace.state, 'running');
         workspaceIds.push(session.workspace.id);
         const sandboxes = await sandboxesFor(session.workspace.id);
@@ -246,7 +246,7 @@ test('a request without a template or model gets the defaults; a retry must repe
     const created = await create(bare);
     assert.equal(created.status, 201, await created.clone().text());
     const { session } = CreateSessionResponse.parse(await created.json());
-    assert.deepEqual(session.model, model);
+    assert.deepEqual(primaryOf(session).model, model);
 
     const retried = await create(bare);
     assert.equal(retried.status, 200);

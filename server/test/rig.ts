@@ -4,13 +4,14 @@
  * Purpose: What every Worker test shares: the test account and model, a deadline-based wait that fails loudly, and readers of the sandbox double and stored Threads.
  */
 
+import assert from 'node:assert/strict';
 import { readdir } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout } from 'node:timers/promises';
 
-import { CommandIdentity, type Session } from '@cloud-swe/protocol';
+import { CommandIdentity, type Session, type Thread, type ThreadSummary } from '@cloud-swe/protocol';
 import { FileContent, ShellProgress } from '@cloud-swe/protocol/tools';
 import type { ToolCall } from '@earendil-works/pi-ai';
 
@@ -38,8 +39,16 @@ export function callApi(base: URL | string, path: string, method = 'GET', body?:
 /** A tool call a scripted model answer makes. */
 export type Call = Pick<ToolCall, 'id' | 'name' | 'arguments'>;
 
-/** Whether a session's run has reached an end state. */
-export const runEnded = (session: Session) => ['completed', 'cancelled', 'failed'].includes(session.run.kind);
+/** A session's primary thread, which its `threads` lists first. */
+export function primaryOf(session: Session): ThreadSummary {
+  const [primary] = session.threads;
+  assert.ok(primary, 'a session has its primary thread');
+
+  return primary;
+}
+
+/** Whether a thread's run has reached an end state. */
+export const runEnded = (thread: Pick<Thread, 'run'>) => ['completed', 'cancelled', 'failed'].includes(thread.run.kind);
 
 /** Polls `read` until `done` accepts its value (by default: until it is defined), and throws on the deadline. */
 export function waitFor<T>(

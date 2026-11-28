@@ -136,7 +136,7 @@ test(
 
       await rig.accepted(await pending);
       await waitFor(
-        () => rig.session(session.id),
+        () => rig.thread(session.id),
         (s) => s.run.kind === 'completed',
       );
       assert.match(toolResults(rig.bodies.at(-1) ?? '').at(-1)?.output ?? '', /resumed/);
@@ -182,7 +182,7 @@ test(
       const receipt = await rig.accepted(one);
       assert.deepEqual(await rig.accepted(two), receipt);
       await waitFor(
-        () => rig.session(session.id),
+        () => rig.thread(session.id),
         (s) => s.run.kind === 'completed',
       );
 
@@ -214,7 +214,7 @@ test(
       assert.equal(rig.bodies.length, bodies);
       await rig.accepted(await rig.send(session.id, 'and more'));
       await waitFor(
-        () => rig.session(session.id),
+        () => rig.thread(session.id),
         (s) => s.run.kind === 'completed' && rig.bodies.length > bodies,
       );
       assert.equal(rig.requests('PUT', /^\/workspaces\/[^/]+$/).length, 2);

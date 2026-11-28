@@ -563,7 +563,7 @@ test(
         }),
       );
 
-      const pending = (await rig.session(session.id)).pending;
+      const { pending } = await rig.thread(session.id);
       assert.deepEqual(pending.find(({ operationId }) => operationId === queued.operationId)?.attachments, images);
 
       // Cancelling the queued message hands its draft back with its images, which are still there to send again.

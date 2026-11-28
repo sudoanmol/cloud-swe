@@ -11,8 +11,8 @@ import { type ConversationId, defineDoc, defineTool, type Harness } from '@earen
 
 import { text } from '../tool-result.ts';
 
-// A deleted task stays as a tombstone, so older `blockedBy` references still resolve.
-type Task = Omit<Todo, 'status'> & { status: TodoStatus | 'deleted' };
+// A deleted task stays as a tombstone, so older `blockedBy` references still resolve. A task saved before owners has none.
+type Task = Omit<Todo, 'status' | 'owner'> & { status: TodoStatus | 'deleted'; owner?: string };
 
 type TodoState = { tasks: Task[]; nextId: number };
 
@@ -36,6 +36,7 @@ const parameters = Type.Object({
   subject: Type.Optional(Type.String({ maxLength: TODO_LIMITS.subject })),
   description: Type.Optional(Type.String({ maxLength: TODO_LIMITS.description })),
   activeForm: Type.Optional(Type.String({ maxLength: TODO_LIMITS.activeForm })),
+  owner: Type.Optional(Type.String({ minLength: 1, maxLength: TODO_LIMITS.owner })),
   status: Type.Optional(StringEnum(STATUSES)),
   blockedBy: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }), { maxItems: TODO_LIMITS.tasks })),
   addBlockedBy: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }), { maxItems: TODO_LIMITS.tasks })),
@@ -56,8 +57,9 @@ const ALLOWED: Record<Task['status'], readonly Task['status'][]> = {
 const row = (task: Task) => {
   const active = task.status === 'in_progress' && task.activeForm ? ` (${task.activeForm})` : '';
   const blocked = task.blockedBy.length > 0 ? ` ⛓ ${task.blockedBy.map((id) => `#${id}`).join(',')}` : '';
+  const owner = task.owner ? ` @${task.owner}` : '';
 
-  return `[${task.status}] #${task.id} ${task.subject}${active}${blocked}`;
+  return `[${task.status}] #${task.id} ${task.subject}${active}${owner}${blocked}`;
 };
 
 /** Whether `start` reaches `target` by following `blockedBy` edges. */
@@ -90,14 +92,27 @@ function missingDependency(tasks: readonly Task[], label: string, ids: readonly 
   return undefined;
 }
 
+/** The optional text fields `args` sets; one it leaves out stays as it is. */
+function optionalFields(args: Action): Pick<Task, 'description' | 'activeForm' | 'owner'> {
+  const fields: Pick<Task, 'description' | 'activeForm' | 'owner'> = {};
+
+  if (args.description !== undefined) fields.description = args.description;
+
+  if (args.activeForm !== undefined) fields.activeForm = args.activeForm;
+
+  if (args.owner !== undefined) fields.owner = args.owner;
+
+  return fields;
+}
+
 function update(state: TodoState, args: Action, task: Task): Applied {
   const { addBlockedBy = [], removeBlockedBy = [] } = args;
-  const mutable = [args.subject, args.description, args.activeForm, args.status];
+  const mutable = [args.subject, args.description, args.activeForm, args.owner, args.status];
 
   if (mutable.every((field) => field === undefined) && addBlockedBy.length + removeBlockedBy.length === 0) {
     return {
       error:
-        'update requires at least one mutable field: subject, description, activeForm, status, addBlockedBy, or removeBlockedBy',
+        'update requires at least one mutable field: subject, description, activeForm, status, owner, addBlockedBy, or removeBlockedBy',
     };
   }
 
@@ -116,13 +131,9 @@ function update(state: TodoState, args: Action, task: Task): Applied {
 
   const blockedBy = [...new Set([...task.blockedBy, ...addBlockedBy])].filter((id) => !removeBlockedBy.includes(id));
 
-  const next: Task = { ...task, blockedBy };
+  const next: Task = { ...task, blockedBy, ...optionalFields(args) };
 
   if (args.subject !== undefined) next.subject = args.subject;
-
-  if (args.description !== undefined) next.description = args.description;
-
-  if (args.activeForm !== undefined) next.activeForm = args.activeForm;
 
   if (args.status !== undefined) next.status = args.status;
 
@@ -176,11 +187,13 @@ export function applyTodo(state: TodoState, args: Action): Applied {
 
     if (missing) return { error: missing };
 
-    const task: Task = { id: state.nextId, subject: args.subject, status: 'pending', blockedBy };
-
-    if (args.description !== undefined) task.description = args.description;
-
-    if (args.activeForm !== undefined) task.activeForm = args.activeForm;
+    const task: Task = {
+      id: state.nextId,
+      subject: args.subject,
+      status: 'pending',
+      blockedBy,
+      ...optionalFields(args),
+    };
 
     return {
       state: { tasks: [...kept, task], nextId: state.nextId + 1 },
@@ -228,7 +241,7 @@ export const todoTool = defineTool({
 - Never mark a task completed while tests fail, the work is partial or errors are unresolved. Keep it in_progress and create a new task for the blocker.
 - Change a status with update, for example {"action":"update","id":3,"status":"in_progress","activeForm":"writing tests"}.
 - Use blockedBy on create, and addBlockedBy or removeBlockedBy on update; they merge, so do not resend the whole list. Cycles are rejected.
-- A subject is short and imperative; description holds detail; activeForm is the present-continuous label shown while in progress.
+- A subject is short and imperative; description holds detail; activeForm is the present-continuous label shown while in progress; owner names the agent the task is assigned to.
 - list hides deleted tasks; pass status to filter by one status.`,
   parameters,
   async execute(args, api, context) {

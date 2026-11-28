@@ -18,7 +18,7 @@ import { GITHUB_API_HOSTS, networkAuthorization } from '../src/sandbox/egress.ts
 import { DockerWorkspaceInfo } from '../src/workspaces/docker.ts';
 import { fakeSession, memoryStorage } from './fakes.ts';
 import { modelAnswer } from './model-answer.ts';
-import { type Call, callApi, type Json, model, raw, sandboxFile, waitFor } from './rig.ts';
+import { type Call, callApi, type Json, model, primaryOf, raw, sandboxFile, waitFor } from './rig.ts';
 import { cutResponse, forwardOutbound, rootSetup, runtime } from './runtime.ts';
 
 const HOST = 'api.fakeprovider.test';
@@ -235,7 +235,11 @@ test('the /net route swaps network secrets for approved hosts only', { timeout: 
     const settle = (runId: string) =>
       waitFor(
         async () => Session.parse(await (await api(`/v1/sessions/${session.id}`)).json()),
-        ({ run }) => run.kind === 'completed' && run.runId === runId,
+        (current) => {
+          const { run } = primaryOf(current);
+
+          return run.kind === 'completed' && run.runId === runId;
+        },
       );
 
     const sent = await api(`/v1/sessions/${session.id}/conversations/1/messages`, 'POST', {

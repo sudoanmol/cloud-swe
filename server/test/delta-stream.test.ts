@@ -78,7 +78,7 @@ test('a snapshot, then deltas that rebuild it, and resume by entry ID', { timeou
     await stream.close();
 
     const later = stream.received.slice(1).map(({ event }) => event.kind);
-    assert.deepEqual([...new Set(later)].sort(), ['entries', 'live', 'session'], 'no second snapshot');
+    assert.deepEqual([...new Set(later)].sort(), ['entries', 'live', 'session', 'thread'], 'no second snapshot');
 
     for (const { event, id } of stream.received) {
       assert.equal(id !== undefined, event.kind === 'snapshot' || event.kind === 'entries', `${event.kind} id: ${id}`);
@@ -96,27 +96,28 @@ test('a snapshot, then deltas that rebuild it, and resume by entry ID', { timeou
       lastId: id,
     });
 
-    // Mid-transcript: session, the entries after it, live; the client then holds exactly the server's snapshot.
+    // Mid-transcript: session, thread, the entries after it, live; the client then holds exactly the server's snapshot.
     for (const options of [{ header: mid }, { after: mid }]) {
       const resumed = await connect(rig, session.id, { ...options, held: upTo(mid) });
-      const events = [await resumed.read(), await resumed.read(), await resumed.read()];
+      const events = [await resumed.read(), await resumed.read(), await resumed.read(), await resumed.read()];
       await resumed.close();
       assert.deepEqual(
         events.map(({ event }) => event.kind),
-        ['session', 'entries', 'live'],
+        ['session', 'thread', 'entries', 'live'],
       );
-      assert.equal(events[1]?.id, newest);
-      assert.deepEqual(events[2]?.state, expected);
+      assert.equal(events[2]?.id, newest);
+      assert.deepEqual(events[3]?.state, expected);
     }
 
     // At the newest entry there is nothing to send; the header wins over the query.
-    assert.deepEqual(await firstKinds(await connect(rig, session.id, { header: newest, held: upTo(newest) }), 2), [
+    assert.deepEqual(await firstKinds(await connect(rig, session.id, { header: newest, held: upTo(newest) }), 3), [
       'session',
+      'thread',
       'live',
     ]);
     assert.deepEqual(
-      await firstKinds(await connect(rig, session.id, { header: newest, after: mid, held: upTo(newest) }), 2),
-      ['session', 'live'],
+      await firstKinds(await connect(rig, session.id, { header: newest, after: mid, held: upTo(newest) }), 3),
+      ['session', 'thread', 'live'],
     );
     assert.deepEqual(await firstKinds(await connect(rig, session.id, { header: '999999' }), 1), ['snapshot']);
     assert.deepEqual(await firstKinds(await connect(rig, session.id, { header: 'not-an-id', after: mid }), 1), [
@@ -158,12 +159,12 @@ test('a client follows a rewind to the new conversation and rebuilds its snapsho
     const [cutEntry, newestKept] = [old.history.entries[cut], kept.at(-1)];
     assert.ok(cutEntry && newestKept);
 
-    // The old stream says where the session went with a `session` event, never a reset, and keeps its own entries.
+    // The old stream says where the thread went with a `thread` event, never a reset, and keeps its own entries.
     const fork = (await rig.rewind(session.id, cutEntry.id)).conversationId;
-    const moved = await watching.until((state) => state.session.activeConversationId !== old.conversationId);
+    const moved = await watching.until((state) => state.thread.activeConversationId !== old.conversationId);
     await watching.close();
-    assert.equal(moved.session.activeConversationId, fork);
-    assert.equal(watching.received.at(-1)?.event.kind, 'session');
+    assert.equal(moved.thread.activeConversationId, fork);
+    assert.equal(watching.received.at(-1)?.event.kind, 'thread');
     assert.equal(watching.received.filter(({ event }) => event.kind === 'snapshot').length, 1);
     assert.deepEqual(moved.history, old.history);
 
@@ -239,9 +240,9 @@ test('more than a page of new entries resets a resume to a snapshot', { timeout:
           header: pageBehind,
           held: { snapshot: await rig.snapshot(session.id), lastId: pageBehind },
         }),
-        3,
+        4,
       ),
-      ['session', 'entries', 'live'],
+      ['session', 'thread', 'entries', 'live'],
     );
     const tooFar = ids.at(-1 - 101) ?? before;
     assert.ok(tooFar);

@@ -1,10 +1,10 @@
 /**
  * Path: server/src/sessions/compaction.ts
  * Used by: server/src/sessions/{projection,thread}.ts.
- * Purpose: Starts a conversation's compaction, and projects Pi's live compaction task and newest compaction failure onto the session, with fixed safe messages only.
+ * Purpose: Starts a conversation's compaction, and projects Pi's live compaction task and newest compaction failure onto its thread, with fixed safe messages only.
  */
 
-import type { Session } from '@cloud-swe/protocol';
+import type { Thread } from '@cloud-swe/protocol';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import { LiveDoc } from '@earendil-works/pi-durable';
 import type { PiHarness } from 'agents/harness/pi';
@@ -17,7 +17,7 @@ import { requireConversation } from './pi.ts';
 export async function compactionState(
   harness: PiHarness,
   conversationId: string,
-): Promise<Pick<Session, 'compaction' | 'compactionFailure'>> {
+): Promise<Pick<Thread, 'compaction' | 'compactionFailure'>> {
   const conversation = await requireConversation(harness, conversationId);
 
   // A document draft does not outlive its transaction, so copy out plain values.
@@ -37,7 +37,7 @@ export async function compactionState(
     };
   }, BG);
 
-  const compaction: Session['compaction'] = live.status
+  const compaction: Thread['compaction'] = live.status
     ? { reason: live.status.reason, blocking: live.status.blocking, attempt: live.status.attempt }
     : null;
 

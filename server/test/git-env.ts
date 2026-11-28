@@ -14,7 +14,7 @@ import type { Request as WorkerRequest } from 'miniflare';
 
 import { FakeGitHub } from './github-fake.ts';
 import { modelAnswer } from './model-answer.ts';
-import { type Call, callApi, type Json, model, runEnded, sandboxFile, waitFor } from './rig.ts';
+import { type Call, callApi, type Json, model, primaryOf, runEnded, sandboxFile, waitFor } from './rig.ts';
 import { forwardOutbound, runtime } from './runtime.ts';
 
 /**
@@ -133,7 +133,7 @@ export async function send(api: Api, sessionId: string, text: string) {
 }
 
 export function settled(api: Api, sessionId: string) {
-  return waitFor(() => getSession(api, sessionId), runEnded);
+  return waitFor(async () => primaryOf(await getSession(api, sessionId)), runEnded);
 }
 
 /** The capability token the sandbox's Git config sends to the proxy. */

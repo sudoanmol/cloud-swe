@@ -82,7 +82,7 @@ test('environment variables reach agent commands', { timeout: 120_000 }, async (
       const { runId } = await rig.accepted(await rig.send(session.id, text));
 
       const current = await waitFor(
-        () => rig.session(session.id),
+        () => rig.thread(session.id),
         ({ run }) => run.kind !== 'idle' && run.runId === runId && run.kind !== 'running',
       );
 

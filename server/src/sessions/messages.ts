@@ -1,15 +1,16 @@
 /**
  * Path: server/src/sessions/messages.ts
- * Used by: server/src/sessions/{cancellation,projection,thread}.ts.
+ * Used by: server/src/sessions/{cancellation,follow-up-delivery,projection,thread}.ts.
  * Purpose: Message admission through Pi inbox and receipt lookup, and the projection of native input state onto the session (pending inputs, run, failure).
  */
 
 import {
+  type AgentMessageSource,
   CancelRunResponse,
   OperationReceipt,
   PENDING_INPUTS_LIMIT,
-  type Session,
   type SubmitMessageRequest,
+  type Thread,
 } from '@cloud-swe/protocol';
 import { NativeDetail } from '@cloud-swe/protocol/native';
 import { MessageOperation } from '@cloud-swe/protocol/storage';
@@ -37,6 +38,9 @@ import { isNotice, writeNotice } from './notice.ts';
 import { requireConversation } from './pi.ts';
 
 export type MessageHost = { storage: DurableObjectStorage; harness: PiHarness };
+
+/** Who wrote a message: the user, the server (a question answer or a secret request's outcome) or another agent. */
+export type MessageOrigin = { source: 'user' } | { source: 'system' } | { source: 'agent'; from: AgentMessageSource };
 
 /** Pi's submission for a message, looked up in the conversation its receipt names. */
 export async function nativeMessage(host: MessageHost, operation: MessageOperation) {
@@ -86,7 +90,7 @@ async function liveRetry(host: MessageHost, conversationId: string) {
 export async function messageState(
   host: MessageHost,
   conversationId: string,
-): Promise<Pick<Session, 'run' | 'pending'>> {
+): Promise<Pick<Thread, 'run' | 'pending'>> {
   const current = await currentMessageId(host.storage, conversationId);
 
   if (current === undefined) return { run: { kind: 'idle' }, pending: [] };
@@ -103,6 +107,8 @@ export async function messageState(
     status,
     text: operation.request.text,
     attachments: operation.request.attachments ?? [],
+    source: operation.source,
+    ...(operation.from && { from: operation.from }),
   }));
 
   if (!native)
@@ -167,37 +173,38 @@ export async function messageState(
   return { run: { kind: 'running', runId }, pending };
 }
 
-/** Why the active conversation can't take a new message now, if it can't. */
+/** Why the thread's active conversation can't take a new message now, if it can't. */
 async function admissionRefusal(
   host: MessageHost,
-  session: Session,
+  thread: Thread,
   request: SubmitMessageRequest,
 ): Promise<ApiFailure | undefined> {
-  if (session.pending.length >= PENDING_INPUTS_LIMIT) return failure('input_queue_full');
+  if (thread.pending.length >= PENDING_INPUTS_LIMIT) return failure('input_queue_full');
 
-  if (session.run.kind === 'uncertain' || session.run.kind === 'cancelling') return failure('session_settling');
+  if (thread.run.kind === 'uncertain' || thread.run.kind === 'cancelling') return failure('session_settling');
 
   if (request.mode !== 'reject') return undefined;
 
   const busy =
-    session.run.kind === 'running' ||
-    session.run.kind === 'retrying' ||
-    (await host.harness.session(session.activeConversationId).busy());
+    thread.run.kind === 'running' ||
+    thread.run.kind === 'retrying' ||
+    (await host.harness.session(thread.activeConversationId).busy());
 
   return busy ? failure('session_busy') : undefined;
 }
 
 /**
- * Called under the Thread's admission gate; the client connection does not own Pi's run. A new message goes only to the
- * session's active conversation. A retry is the same request only for the conversation it was admitted to.
+ * Called under the Session DO's admission gate; the client connection does not own Pi's run. `thread` owns
+ * `conversationId`, and a new message goes only to its active conversation. A retry is the same request only for the
+ * conversation it was admitted to.
  */
 export async function submitMessage(
   host: MessageHost,
-  session: Session,
+  thread: Thread,
   conversationId: string,
   request: SubmitMessageRequest,
   modelReady: boolean,
-  system?: true,
+  origin: MessageOrigin,
 ): Promise<Result<OperationReceipt>> {
   if (
     (await hasCancellation(host.storage, request.operationId)) ||
@@ -212,7 +219,7 @@ export async function submitMessage(
     if (
       operation.receipt.conversationId !== conversationId ||
       !sameRequest(operation.request, MessageOperation.shape.request.parse(request)) ||
-      !sameRequest(operation.model, MessageOperation.shape.model.parse(session.model))
+      !sameRequest(operation.model, MessageOperation.shape.model.parse(thread.model))
     ) {
       return failure('operation_conflict');
     }
@@ -225,12 +232,12 @@ export async function submitMessage(
     }
   }
 
-  if (!operation && conversationId !== session.activeConversationId) return failure('conversation_not_active');
+  if (!operation && conversationId !== thread.activeConversationId) return failure('conversation_not_active');
 
   if (!modelReady) return failure('model_unavailable');
 
   if (!operation) {
-    const refused = await admissionRefusal(host, session, request);
+    const refused = await admissionRefusal(host, thread, request);
 
     if (refused) return refused;
   }
@@ -247,10 +254,10 @@ export async function submitMessage(
   if (!operation) {
     operation = MessageOperation.parse({
       request,
-      model: session.model,
+      model: thread.model,
       receipt: {
         operationId: request.operationId,
-        sessionId: session.id,
+        sessionId: thread.sessionId,
         conversationId,
         runId: crypto.randomUUID(),
         action: 'submit_message',
@@ -259,7 +266,7 @@ export async function submitMessage(
       },
       state: 'prepared',
       notice: await readNotice(host.storage),
-      system,
+      ...origin,
     });
     await admitMessage(host.storage, operation);
   }

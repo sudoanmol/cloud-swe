@@ -61,6 +61,26 @@ test('todo follows the package status machine, dependency rules and result strin
   ok({ action: 'create', subject: 'Fresh' }, 'Created #1: Fresh (pending)');
 });
 
+test('a task names the agent it is assigned to, set on create or update and shown in the list', () => {
+  const created = applyTodo({ tasks: [], nextId: 1 }, { action: 'create', subject: 'Run the tests', owner: 'tests' });
+  assert.ok('state' in created);
+  assert.equal(created.state.tasks[0]?.owner, 'tests');
+
+  const moved = applyTodo(created.state, { action: 'update', id: 1, owner: 'lint' });
+  assert.ok('state' in moved);
+  assert.equal(moved.message, 'Updated #1');
+
+  const listed = applyTodo(moved.state, { action: 'list' });
+  assert.equal('message' in listed && listed.message, '[pending] #1 Run the tests @lint');
+
+  // An owner alone is a change, and the same owner again is none.
+  const same = applyTodo(moved.state, { action: 'update', id: 1, owner: 'lint' });
+  assert.equal(
+    'message' in same && same.message,
+    'No change: #1 already matches the requested values (status: pending)',
+  );
+});
+
 test('only live tasks count toward the cap, and a full list drops its tombstones to make room', () => {
   let state: State = { tasks: [], nextId: 1 };
 

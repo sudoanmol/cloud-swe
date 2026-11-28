@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { ApiError, type Entry, ListSessionsResponse, type Session } from '@cloud-swe/protocol';
+import { ApiError, type Entry, ListSessionsResponse, type Thread } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { lifecycleRig } from './lifecycle-rig.ts';
@@ -113,7 +113,7 @@ test(
       assert.deepEqual(ids((await rig.history(session.id, fork)).entries), ids(above));
       assert.deepEqual((await rig.history(session.id)).entries, old);
 
-      const moved = await rig.session(session.id);
+      const moved = await rig.thread(session.id);
       assert.equal(moved.activeConversationId, fork);
       assert.equal(moved.run.kind, 'idle');
       assert.equal(moved.updatedAt, receipt.acceptedAt, 'going back counts as activity');
@@ -131,7 +131,7 @@ test(
       // A retry returns the same receipt and cuts nothing more, also after a later message.
       const forkHistory = ids((await rig.history(session.id, fork)).entries);
       assert.deepEqual(await rig.rewind(session.id, cutAt, request.operationId), receipt);
-      assert.equal((await rig.session(session.id)).activeConversationId, fork);
+      assert.equal((await rig.thread(session.id)).activeConversationId, fork);
       assert.deepEqual(ids((await rig.history(session.id, fork)).entries), forkHistory);
 
       // Conflicts: the same ID with another entry; a message's ID for a rewind; a rewind's ID for a message and a cancel.
@@ -195,7 +195,7 @@ test(
 
       await rig.accepted(await rig.send(session.id, 'HOLD-FIVE', undefined, undefined, fork));
       await waitFor(
-        () => rig.session(session.id),
+        () => rig.thread(session.id),
         (current) => current.run.kind === 'running',
       );
       const oldSnapshot = await rig.snapshot(session.id);
@@ -216,13 +216,13 @@ test(
 
       await rig.accepted(queued);
       await waitFor(
-        () => rig.session(session.id),
+        () => rig.thread(session.id),
         (current) => current.pending.some(({ status }) => status === 'queued'),
       );
       const queuedCut = await rig.rewindResponse(session.id, forkHistory[0] ?? '', undefined, fork);
       assert.equal(queuedCut.status, 409);
       assert.equal(await code(queuedCut), 'session_not_idle');
-      assert.equal((await rig.session(session.id)).activeConversationId, fork);
+      assert.equal((await rig.thread(session.id)).activeConversationId, fork);
       release();
       assert.equal((await rig.settled(session.id)).run.kind, 'completed');
       const afterRun = (await rig.history(session.id, fork)).entries;
@@ -240,7 +240,7 @@ test(
       const first = (await rig.history(session.id, second.conversationId)).entries[0]?.id ?? '';
       const empty = await rig.rewind(session.id, first, undefined, second.conversationId);
       assert.deepEqual((await rig.history(session.id, empty.conversationId)).entries, []);
-      assert.deepEqual((await rig.session(session.id)).model, session.model);
+      assert.deepEqual((await rig.thread(session.id)).model, model);
       await rig.accepted(await rig.send(session.id, 'FRESH-SEVEN', undefined, undefined, empty.conversationId));
       assert.equal((await rig.settled(session.id)).run.kind, 'completed');
       const fresh = z.object({ model: z.string() }).parse(JSON.parse(rig.bodies.at(-1) ?? ''));
@@ -249,10 +249,10 @@ test(
 
       // A restart keeps the active conversation and the receipt replay.
       await rig.restart();
-      assert.equal((await rig.session(session.id)).activeConversationId, empty.conversationId);
+      assert.equal((await rig.thread(session.id)).activeConversationId, empty.conversationId);
       assert.deepEqual(await rig.rewind(session.id, cutAt, request.operationId), receipt);
       assert.deepEqual(await rig.rewind(session.id, first, empty.operationId, second.conversationId), empty);
-      assert.equal((await rig.session(session.id)).activeConversationId, empty.conversationId);
+      assert.equal((await rig.thread(session.id)).activeConversationId, empty.conversationId);
     } finally {
       release();
       await rig.close();
@@ -318,20 +318,20 @@ test('a rewind is refused while a compaction runs, and can cut past a finished o
 
     assert.equal((await rig.api(rig.conversation(session.id) + '/compact', {})).status, 202);
     await waitFor(
-      () => rig.session(session.id),
-      (current: Session) => current.compaction !== null,
+      () => rig.thread(session.id),
+      (current: Thread) => current.compaction !== null,
     );
     const before = ids((await rig.history(session.id)).entries);
     const cutAt = userEntry((await rig.history(session.id)).entries, 'BULK-TWO');
     const refused = await rig.rewindResponse(session.id, cutAt);
     assert.equal(refused.status, 409);
     assert.equal(await code(refused), 'session_not_idle');
-    assert.equal((await rig.session(session.id)).activeConversationId, '1');
+    assert.equal((await rig.thread(session.id)).activeConversationId, '1');
 
     release();
     await waitFor(
-      () => rig.session(session.id),
-      (current: Session) => current.compaction === null,
+      () => rig.thread(session.id),
+      (current: Thread) => current.compaction === null,
     );
     const compacted = (await rig.history(session.id)).entries;
     assert.ok(compacted.length > before.length, 'the summary is an entry');
@@ -381,7 +381,7 @@ test(
         assert.equal((await rig.settled(session.id)).run.kind, 'completed');
       }
 
-      const [kept, cut] = (await rig.session(session.id)).questions;
+      const [kept, cut] = (await rig.thread(session.id)).questions;
       assert.ok(kept?.state === 'pending' && cut?.state === 'pending');
       await waitFor(row, (current) => current?.openRequests === 2);
 
@@ -389,7 +389,7 @@ test(
       const cutAt = userEntry((await rig.history(session.id)).entries, 'CUT-ASK');
       const { conversationId } = await rig.rewind(session.id, cutAt);
       assert.deepEqual(
-        (await rig.session(session.id)).questions.map(({ id }) => id),
+        (await rig.thread(session.id)).questions.map(({ id }) => id),
         [kept.id],
       );
       await waitFor(row, (current) => current?.openRequests === 1 && current.activeConversationId === conversationId);
@@ -410,7 +410,7 @@ test(
       assert.ok(body.includes('Kept question?'));
       assert.equal(body.includes('Cut question?'), false);
       assert.deepEqual(
-        (await rig.session(session.id)).questions.map(({ id, state }) => [id, state]),
+        (await rig.thread(session.id)).questions.map(({ id, state }) => [id, state]),
         [[kept.id, 'declined']],
       );
     } finally {

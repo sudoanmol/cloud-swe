@@ -1,7 +1,7 @@
 /**
  * Path: server/src/thread-store.ts
- * Used by: server/src/git/access.ts, server/src/prompts/index.ts, server/src/sandbox/{background,commands,egress,host}.ts, server/src/sessions/{background,cancellation,conversations,keep-alive,messages,projection,summary,thread,workspace-ready}.ts, server/src/tools/{environment,secret-requests}.ts.
- * Purpose: The Thread DO's session, message-intent and cancellation storage keys and their parsing, in one place, with each conversation's current-message and current-cancellation pointers.
+ * Used by: server/src/git/access.ts, server/src/prompts/index.ts, server/src/sandbox/{background,commands,egress,host}.ts, server/src/sessions/{background,cancellation,conversations,follow-up-delivery,keep-alive,messages,projection,summary,thread,workspace-ready}.ts, server/src/tools/{background,environment,secret-requests}.ts.
+ * Purpose: The Session DO's session, message-intent and cancellation storage keys and their parsing, in one place, with the session's threads and each conversation's current-message and current-cancellation pointers.
  */
 
 import { sessionTitle } from '@cloud-swe/protocol';
@@ -11,6 +11,7 @@ import {
   MessageOperation,
   RewindOperation,
   StoredSession,
+  type StoredThread,
 } from '@cloud-swe/protocol/storage';
 import type { z } from 'zod';
 
@@ -26,6 +27,40 @@ export async function requireSession(storage: Reader): Promise<StoredSession> {
 
 export async function writeSession(storage: Writer, session: z.input<typeof StoredSession>) {
   await storage.put('session', StoredSession.parse(session));
+}
+
+/** The session's primary thread, whose ID is the session's. */
+export function primaryThread(session: StoredSession): StoredThread {
+  const [primary] = session.threads;
+
+  if (!primary) throw new Error('A session has a primary thread');
+
+  return primary;
+}
+
+export const threadById = (session: StoredSession, id: string): StoredThread | undefined =>
+  session.threads.find((thread) => thread.id === id);
+
+/**
+ * The thread a conversation belongs to: the subagent whose active conversation it is, otherwise the primary. A subagent's
+ * conversation is never rewound, so every other conversation, active or cut, is the primary's.
+ */
+export const threadOfConversation = (session: StoredSession, conversationId: string): StoredThread =>
+  session.threads.find((thread) => thread.kind === 'subagent' && thread.conversationId === conversationId) ??
+  primaryThread(session);
+
+/** Rewrites one thread of the stored session. Call it in a transaction when other writes must go with it. */
+export async function updateThread(
+  storage: Reader & Writer,
+  id: string,
+  change: (thread: StoredThread) => StoredThread,
+): Promise<void> {
+  const session = await requireSession(storage);
+
+  if (!threadById(session, id)) throw new Error('Unknown thread');
+  const threads = session.threads.map((thread) => (thread.id === id ? change(thread) : thread));
+
+  await writeSession(storage, { ...session, threads });
 }
 
 export async function readMessage(storage: Reader, id: string): Promise<MessageOperation | undefined> {
@@ -97,15 +132,19 @@ export async function rebindWorkspace(
   });
 }
 
-/** Confirms an admitted intent. The first user message names a session that has no title yet; a rename sticks. */
+/**
+ * Confirms an admitted intent. The user's first message to the primary thread titles it if it has no title yet; a
+ * rename sticks.
+ */
 export async function acceptMessage(storage: Pick<DurableObjectStorage, 'transaction'>, operation: MessageOperation) {
   await storage.transaction(async (tx) => {
     await writeMessage(tx, { ...operation, state: 'accepted' });
 
-    if (operation.system) return;
-    const session = await requireSession(tx);
+    if (operation.source !== 'user') return;
+    const thread = threadOfConversation(await requireSession(tx), operation.receipt.conversationId);
 
-    if (session.title === null) await writeSession(tx, { ...session, title: sessionTitle(operation.request.text) });
+    if (thread.kind === 'primary' && thread.title === null)
+      await updateThread(tx, thread.id, (primary) => ({ ...primary, title: sessionTitle(operation.request.text) }));
   });
 }
 

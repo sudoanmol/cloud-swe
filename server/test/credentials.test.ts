@@ -20,7 +20,7 @@ import { Response as WorkerResponse } from 'miniflare';
 import { sanitizedProvider, secretCredentials, sessionModels } from '../src/sessions/models.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
-import { headers, model, storedText, waitFor } from './rig.ts';
+import { headers, model, primaryOf, storedText, waitFor } from './rig.ts';
 import { runtime, type RuntimeOptions } from './runtime.ts';
 
 const noImages = async () => {
@@ -128,7 +128,7 @@ test(
 
       const session = await rig.create();
       const sessionPath = '/v1/sessions/' + session.id;
-      const getSession = () => rig.session(session.id);
+      const getSession = () => rig.thread(session.id);
 
       const submit = () =>
         request(sessionPath + '/conversations/1/messages', 'POST', { operationId: crypto.randomUUID(), text: 'hello' });
@@ -243,7 +243,7 @@ test(
       down = false;
       release?.();
       await waitFor(
-        async () => Session.parse(await (await fetch(new URL(path, base), { headers })).json()),
+        async () => primaryOf(Session.parse(await (await fetch(new URL(path, base), { headers })).json())),
         (current) => current.run.kind === 'completed',
       );
       // A reset would abandon the in-flight provider call and issue it again after recovery.

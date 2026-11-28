@@ -28,7 +28,7 @@ test('a burst of publications is coalesced into fewer frames and the last frame 
     let last = await stream.next();
 
     const finished = () =>
-      last.session.run.kind === 'completed' &&
+      last.thread.run.kind === 'completed' &&
       last.history.entries.some((entry) => entry.kind === 'tool' && entry.name === 'codemode');
 
     while (!finished()) {

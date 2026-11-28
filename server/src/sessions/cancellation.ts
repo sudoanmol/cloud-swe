@@ -1,10 +1,10 @@
 /**
  * Path: server/src/sessions/cancellation.ts
  * Used by: server/src/sessions/thread.ts.
- * Purpose: Admits and executes a cancellation: freezes the pending-input scope, aborts the bound Pi task, returns queued user text for the client to restore and keeps withdrawn server-written follow-ups as notices for the model.
+ * Purpose: Admits and executes a cancellation: freezes the pending-input scope, aborts the bound Pi task, returns queued user text for the client to restore and keeps withdrawn server-written and agent messages as notices for the model.
  */
 
-import { type CancelRunRequest, CancelRunResponse, type Session } from '@cloud-swe/protocol';
+import { type CancelRunRequest, CancelRunResponse, type Thread } from '@cloud-swe/protocol';
 import { CancelOperation } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import { LiveDoc, type SubmissionId, type TaskId } from '@earendil-works/pi-durable';
@@ -40,10 +40,13 @@ export function cancellationScope(target: PendingMessage, pending: readonly Pend
  */
 type Admitted = { kind: 'accepted'; receipt: CancelRunResponse } | { kind: 'execute'; operation: CancelOperation };
 
-/** A new cancellation targets the session's active conversation; a retry is the same only in the one it was admitted to. */
+/**
+ * A new cancellation targets the active conversation of `thread`, which owns `conversationId`; a retry is the same only in
+ * the one it was admitted to.
+ */
 export async function admitCancellation(
   host: MessageHost,
-  session: Session,
+  thread: Thread,
   conversationId: string,
   request: CancelRunRequest,
 ): Promise<Result<Admitted>> {
@@ -68,13 +71,13 @@ export async function admitCancellation(
     );
   }
 
-  if (conversationId !== session.activeConversationId) return failure('conversation_not_active');
+  if (conversationId !== thread.activeConversationId) return failure('conversation_not_active');
 
   const pending = await pendingMessages(host, conversationId);
   let target = pending.find(({ operation }) => operation.receipt.runId === request.runId);
 
-  if (!target && session.run.kind === 'uncertain' && session.run.runId === request.runId) {
-    const operation = await readMessage(storage, session.run.operationId);
+  if (!target && thread.run.kind === 'uncertain' && thread.run.runId === request.runId) {
+    const operation = await readMessage(storage, thread.run.operationId);
 
     // A settled native input may still own uncertain remote work. Never cancel unconfirmed admission.
     if (operation && (await nativeMessage(host, operation))) {
@@ -90,15 +93,16 @@ export async function admitCancellation(
   const operation = CancelOperation.parse({
     request,
     messageOperationIds: scope.map(({ operation }) => operation.request.operationId),
-    withdrawnSystemIds: queued.filter(({ system }) => system).map(({ request }) => request.operationId),
+    withdrawnSystemIds: queued.filter(({ source }) => source !== 'user').map(({ request }) => request.operationId),
     receipt: {
       operationId: request.operationId,
-      sessionId: session.id,
+      sessionId: thread.sessionId,
       conversationId,
       runId: request.runId,
-      // Only what the user typed goes back to the editor; an answer or a request's outcome is not theirs to resend.
+      // Only what the user typed goes back to the editor; an answer, a request's outcome or another agent's message is
+      // not theirs to resend.
       restoredMessages: queued
-        .filter(({ system }) => !system)
+        .filter(({ source }) => source === 'user')
         .map((operation) => ({
           operationId: operation.request.operationId,
           mode: operation.request.mode,
@@ -177,7 +181,7 @@ export async function executeCancellation(
 
   if (!remoteStopped) return failure('cancel_unconfirmed');
 
-  // The agent still needs a withdrawn answer or outcome, but must not start again for it. A passive write
+  // The agent still needs a withdrawn answer, outcome or agent message, but must not start again for it. A passive write
   // keeps it in the conversation for the next run.
   for (const id of operation.withdrawnSystemIds) {
     const withdrawn = await readMessage(storage, id);

@@ -57,6 +57,10 @@ export const API_ERRORS = {
     status: 404,
     message: "That point in the conversation wasn't found. Reload the conversation and try again.",
   },
+  conversation_not_rewindable: {
+    status: 409,
+    message: "A subagent's conversation can't go back. Send it a new message instead.",
+  },
   attachment_not_found: {
     status: 404,
     message: "We couldn't find that image. Upload it again, then send your message.",

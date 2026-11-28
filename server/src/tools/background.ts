@@ -24,6 +24,7 @@ import { unresolvedReason } from '../sandbox/command-records.ts';
 import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
 import { sandboxRoot } from '../sandbox/remote.ts';
 import { commandPrefix } from '../sandbox/runner.ts';
+import { requireSession } from '../thread-store.ts';
 import { text } from '../tool-result.ts';
 
 // What one bash_output call returns at most, as Pi's bash keeps of a command's output.
@@ -99,7 +100,7 @@ export function backgroundTools(host: ToolHost) {
           break;
       }
 
-      const command = backgroundCommandView(started.row);
+      const command = backgroundCommandView(started.row, await requireSession(host.storage));
       const output = 'output' in started.row.record ? started.row.record.output : '';
 
       return text(
@@ -121,11 +122,12 @@ export function backgroundTools(host: ToolHost) {
         // The sandbox runs during a tool call, so the list is current; a failed refresh lists what was last seen.
         await refreshOpenBackground(host, await toolWorkspace(host)).catch(() => false);
         const rows = await listBackground(host.storage);
+        const session = await requireSession(host.storage);
 
         return text(
           rows.length === 0
             ? 'No background commands.'
-            : rows.map((row) => line(backgroundCommandView(row))).join('\n'),
+            : rows.map((row) => line(backgroundCommandView(row, session))).join('\n'),
         );
       }
 
@@ -135,7 +137,7 @@ export function backgroundTools(host: ToolHost) {
       if (!read) return text(`No background command has the ID ${args.id}.`, true);
       const { offset = Math.max(0, read.outputBytes - READ_BYTES) } = args;
       const slice = outputSlice(read.window, read.outputBytes, offset, READ_BYTES);
-      const command = backgroundCommandView(read.row);
+      const command = backgroundCommandView(read.row, await requireSession(host.storage));
 
       const skipped =
         slice.skippedBytes > 0
@@ -159,7 +161,7 @@ export function backgroundTools(host: ToolHost) {
 
       if (!row) return text(`No background command has the ID ${args.id}.`, true);
 
-      return text(`${row.id}: ${describe(backgroundCommandView(row))}.`);
+      return text(`${row.id}: ${describe(backgroundCommandView(row, await requireSession(host.storage)))}.`);
     },
   });
 

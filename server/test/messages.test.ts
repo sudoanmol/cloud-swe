@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { ApiError, CreateSessionResponse, OperationReceipt, Session } from '@cloud-swe/protocol';
+import { ApiError, CreateSessionResponse, OperationReceipt, Session, Snapshot } from '@cloud-swe/protocol';
 import { calculateCost } from '@earendil-works/pi-ai/models';
 import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic';
 import { Response as WorkerResponse } from 'miniflare';
@@ -91,14 +91,17 @@ test(
       const path = `/v1/sessions/${session.id}`;
       const getSession = async () => Session.parse(await (await request(path)).json());
 
+      const getThread = async () =>
+        Snapshot.parse(await (await request(path + '/conversations/1/snapshot')).json()).thread;
+
       const submit = (body: Record<string, string>) =>
         request(path + '/conversations/1/messages', { method: 'POST', body: JSON.stringify(body) });
 
       const input = { operationId: crypto.randomUUID(), text: 'Say hello' };
 
-      const settled = () => waitFor(getSession, runEnded);
+      const settled = () => waitFor(getThread, runEnded);
 
-      assert.equal(session.title, null);
+      assert.equal(session.threads[0]?.title, null);
       assert.equal((await submit({ ...input, text: '  ' })).status, 400);
       assert.equal((await submit({ ...input, token: secret })).status, 400);
       assert.equal(
@@ -122,7 +125,7 @@ test(
       const receipt = receipts[0];
       assert.ok(receipt);
       assert.deepEqual(receipts, [receipt, receipt, receipt]);
-      const active = await getSession();
+      const active = await getThread();
       assert.deepEqual(active.run, { kind: 'running', runId: receipt.runId });
       assert.deepEqual(
         OperationReceipt.parse(await (await request(path + `/operations/${input.operationId}`)).json()),
@@ -175,7 +178,7 @@ test(
       const rename = (title: string) => request(path, { method: 'PATCH', body: JSON.stringify({ title }) });
       const renamed = await rename('  Greeting  ');
       assert.equal(renamed.status, 200);
-      assert.equal(Session.parse(await renamed.json()).title, 'Greeting');
+      assert.equal(Session.parse(await renamed.json()).threads[0]?.title, 'Greeting');
       assert.equal((await rename('')).status, 400);
       assert.equal(
         (await request(`/v1/sessions/${crypto.randomUUID()}`, { method: 'PATCH', body: '{"title":"x"}' })).status,
@@ -185,7 +188,7 @@ test(
       await mf.dispose();
       mf = runtime(storage, { bindings: { ...bindings, ANTHROPIC_API_KEY: '' }, dev });
       base = await mf.ready;
-      assert.deepEqual((await getSession()).run, { kind: 'completed', runId: receipt.runId });
+      assert.deepEqual((await getThread()).run, { kind: 'completed', runId: receipt.runId });
       const replay = await submit(input);
       assert.equal(replay.status, 202, 'existing receipts survive credential removal and restart');
       assert.deepEqual(OperationReceipt.parse(await replay.json()), receipt);

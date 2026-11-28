@@ -33,7 +33,7 @@ import {
 } from '../src/workspaces/index.ts';
 import { modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
-import { callApi, headers, type Json, model, runEnded, waitFor } from './rig.ts';
+import { callApi, headers, type Json, model, primaryOf, runEnded, waitFor } from './rig.ts';
 import { configuredModel, forwardOutbound, runtime } from './runtime.ts';
 import { checkSandboxAdapter, checkSandboxListing, commandExited, newCommand } from './sandbox-live.ts';
 
@@ -220,7 +220,7 @@ test(
         for (let attempt = 0; attempt < 300; attempt++) {
           const current = Session.parse(await (await api(path)).json());
 
-          if (['completed', 'failed'].includes(current.run.kind)) return current;
+          if (['completed', 'failed'].includes(primaryOf(current).run.kind)) return current;
           // Poll the live session until its run ends.
           await setTimeout(500);
         }
@@ -266,7 +266,7 @@ test(
       await message('A follow-up while paused', 'followUp');
 
       const first = await settled();
-      assert.equal(first.run.kind, 'completed', JSON.stringify(first.run));
+      assert.equal(primaryOf(first).run.kind, 'completed', JSON.stringify(primaryOf(first).run));
       const long = result('long');
       assert.ok(long);
       assert.equal(long.isError, false, long.output);
@@ -298,7 +298,7 @@ test(
       await message('Check what survived');
 
       const second = await settled();
-      assert.equal(second.run.kind, 'completed', JSON.stringify(second.run));
+      assert.equal(primaryOf(second).run.kind, 'completed', JSON.stringify(primaryOf(second).run));
       const check = result('check');
       assert.ok(check);
       assert.equal(check.isError, false, check.output);
@@ -364,7 +364,7 @@ test(
       // A fresh command syncs the environment, which installs the daemon and its config with the token.
       const message = async (text: string) => {
         const sent = await api(
-          `/v1/sessions/${session.id}/conversations/${session.activeConversationId}/messages`,
+          `/v1/sessions/${session.id}/conversations/${primaryOf(session).activeConversationId}/messages`,
           'POST',
           {
             operationId: crypto.randomUUID(),
@@ -376,7 +376,7 @@ test(
         const { runId } = OperationReceipt.parse(await sent.json());
 
         const ended = await waitFor(
-          async () => Session.parse(await (await api(`/v1/sessions/${session.id}`)).json()),
+          async () => primaryOf(Session.parse(await (await api(`/v1/sessions/${session.id}`)).json())),
           (current) => runEnded(current) && 'runId' in current.run && current.run.runId === runId,
           120_000,
         );
@@ -475,12 +475,17 @@ test(
       const session = CreateSessionResponse.parse(await created.json()).session;
 
       const message = async (text: string) => {
-        const path = `/v1/sessions/${session.id}/conversations/${session.activeConversationId}/messages`;
+        const path = `/v1/sessions/${session.id}/conversations/${primaryOf(session).activeConversationId}/messages`;
         const sent = await api(path, 'POST', { operationId: crypto.randomUUID(), text });
         assert.equal(sent.status, 202, await sent.clone().text());
         const { runId } = OperationReceipt.parse(await sent.json());
 
-        const ended = await waitFor(read, (s) => runEnded(s) && 'runId' in s.run && s.run.runId === runId, 120_000);
+        const ended = await waitFor(
+          async () => primaryOf(await read()),
+          (s) => runEnded(s) && 'runId' in s.run && s.run.runId === runId,
+          120_000,
+        );
+
         assert.equal(ended.run.kind, 'completed', JSON.stringify(ended.run));
       };
 

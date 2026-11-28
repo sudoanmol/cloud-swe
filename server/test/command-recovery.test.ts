@@ -42,7 +42,7 @@ test(
       const session = await rig.create();
       const path = `/v1/sessions/${session.id}/conversations/1`;
       const request = (suffix: string, body: Record<string, string>) => rig.api(path + suffix, body);
-      const state = () => rig.session(session.id);
+      const state = () => rig.thread(session.id);
       const settled = () => rig.settled(session.id);
       const lastOutput = () => toolResults(rig.bodies.at(-1) ?? '').at(-1)?.output ?? '';
 

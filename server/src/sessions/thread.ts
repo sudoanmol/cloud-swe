@@ -14,6 +14,7 @@ import {
   type RewindRequest,
   type Session,
   type SubmitMessageRequest,
+  type Thread,
 } from '@cloud-swe/protocol';
 import type { AnswerSecretRequest } from '@cloud-swe/protocol/environments';
 import type { AnswerQuestionRequest } from '@cloud-swe/protocol/interaction';
@@ -26,30 +27,35 @@ import { DurableObject } from 'cloudflare:workers';
 
 import { catalogStub, credentialsStub, type Env } from '../env.ts';
 import { type ApiFailure, failure, respond, type Result, success } from '../errors.ts';
-import type { FollowUpHost } from '../follow-ups.ts';
 import { gitCapability, refreshGitAccessIfNeeded } from '../git/access.ts';
 import { registerInitialRepo, startInitialClone } from '../git/clone.ts';
 import { readRepos } from '../git/repos.ts';
-import { PollingJob } from '../polling-job.ts';
 import { commandReconciler, interruptCommands, reconcileWithin } from '../sandbox/command-lifecycle.ts';
 import { networkAuthorization } from '../sandbox/egress.ts';
 import { environment } from '../sandbox/environment.ts';
 import type { ToolHost } from '../sandbox/host.ts';
-import { hasMessage, readMessage, readSession, requireSession, writeSession } from '../thread-store.ts';
-import { answerQuestion, deliverAnswers } from '../tools/questions.ts';
+import {
+  hasMessage,
+  primaryThread,
+  readSession,
+  requireSession,
+  threadOfConversation,
+  updateThread,
+  writeSession,
+} from '../thread-store.ts';
 import { toolRegistry } from '../tools/registry.ts';
-import { answerSecretRequest, deliverSecretAnswers, type SecretAnswerHost } from '../tools/secret-requests.ts';
 import { type AttachmentFile, modelImageUrl, recordUpload, storedFile } from './attachments.ts';
 import { type BackgroundAction, backgroundRequest } from './background.ts';
 import { admitCancellation, executeCancellation } from './cancellation.ts';
 import { startCompaction } from './compaction.ts';
 import { rewind } from './conversations.ts';
 import { events } from './events.ts';
+import { followUpDelivery } from './follow-up-delivery.ts';
 import { keepAliveJob } from './keep-alive.ts';
-import { messageReceipt, submitMessage } from './messages.ts';
+import { type MessageOrigin, messageReceipt, submitMessage } from './messages.ts';
 import { modelAvailable, sessionModels } from './models.ts';
 import { FIRST_CONVERSATION, openConversation, requireConversation } from './pi.ts';
-import { conversationCommands, sessionProjection } from './projection.ts';
+import { conversationCommands, sessionProjection, threadProjection } from './projection.ts';
 import { movesSummary, summaryWriter } from './summary.ts';
 import { conversationState, history } from './transcript.ts';
 import { readyWorkspace } from './workspace-ready.ts';
@@ -58,8 +64,8 @@ import { readyWorkspace } from './workspace-ready.ts';
 const RECONCILE_BEFORE_ADMISSION_MS = 10_000;
 
 /**
- * One application session: one Pi harness, whose conversations it addresses by ID. Only the active one, the session's
- * `runtime.conversationId`, takes messages, cancellations and compactions; any can be read.
+ * One application session, the Session DO: one Pi harness, whose conversations it addresses by ID. Each thread's
+ * active conversation takes messages, cancellations and compactions; any conversation can be read.
  */
 export class SessionThread extends DurableObject<Env> {
   private readonly models = sessionModels(
@@ -111,29 +117,11 @@ export class SessionThread extends DurableObject<Env> {
 
   private readonly streams = new Set<() => void>();
 
-  private readonly followUps: FollowUpHost = {
-    storage: this.ctx.storage,
-    deliver: (request) => this.deliverFollowUp(request),
-    armDelivery: () => this.delivery.watch(),
-    changed: () => this.publish(),
-  };
-
-  private readonly secretHost: SecretAnswerHost = { ...this.followUps, env: this.env };
-
-  /**
-   * Delivers server-written follow-ups (answers, secret request outcomes) until each is admitted. Delivery is refused
-   * while the session is settling or has no model, and can fail when a sandbox will not resume.
-   */
-  private readonly delivery: PollingJob = new PollingJob({
-    capability: 'follow-up-delivery',
-    job: 'follow-up-delivery',
-    step: async () => {
-      const owed = [await deliverAnswers(this.followUps), await deliverSecretAnswers(this.followUps)];
-
-      return owed.some(Boolean);
-    },
-    everyMs: () => 15_000,
-  });
+  private readonly followUps = followUpDelivery(
+    { env: this.env, storage: this.ctx.storage },
+    async (conversationId, request, origin) => (await this.admit(conversationId, request, origin)).ok,
+    () => this.publish(),
+  );
 
   private readonly summary = summaryWriter(this.host, () => this.lifecycle.start());
 
@@ -141,7 +129,7 @@ export class SessionThread extends DurableObject<Env> {
     .use(this.harness)
     .use(this.reconciler)
     .use(this.keepAlive)
-    .use(this.delivery)
+    .use(this.followUps.job)
     .use(this.summary.retry);
 
   /** The early 404: a Thread that holds no session answers before starting Pi, so an unknown ID writes nothing. */
@@ -178,13 +166,24 @@ export class SessionThread extends DurableObject<Env> {
       BG,
     );
 
+    const primary = {
+      id: creation.sessionId,
+      kind: 'primary',
+      name: null,
+      parentThreadId: null,
+      conversationId: FIRST_CONVERSATION,
+      title: null,
+      cwd: null,
+      worktree: null,
+      createdAt: creation.createdAt,
+    } as const;
+
     const session = {
       id: creation.sessionId,
-      runtime: { conversationId: FIRST_CONVERSATION },
       model: creation.model,
       workspace: { id: creation.workspaceId },
       environment: creation.request.environment ?? null,
-      title: null,
+      threads: [primary],
       createdAt: creation.createdAt,
     };
 
@@ -205,14 +204,17 @@ export class SessionThread extends DurableObject<Env> {
   // The RPC methods the session routes call answer with HTTP responses, from the domain's results.
 
   async submitMessage(conversationId: string, request: SubmitMessageRequest): Promise<Response> {
-    return respond((await this.open()) ?? (await this.admit(conversationId, request)), 202);
+    return respond((await this.open()) ?? (await this.admit(conversationId, request, { source: 'user' })), 202);
   }
 
-  /** `system` marks a message the server wrote rather than the user. Private, so no RPC caller can set it. */
+  /**
+   * The one way any input is admitted, to the active conversation of the thread that owns `conversationId`. `origin`
+   * says who wrote it; private, so no RPC caller can claim to be the server or an agent.
+   */
   private async admit(
     conversationId: string,
     request: SubmitMessageRequest,
-    system?: true,
+    origin: MessageOrigin,
   ): Promise<Result<OperationReceipt>> {
     await this.lifecycle.start();
     const found = await this.conversation(conversationId);
@@ -235,21 +237,14 @@ export class SessionThread extends DurableObject<Env> {
     }
 
     await reconcileWithin(this.host, RECONCILE_BEFORE_ADMISSION_MS);
-    const workspace = await this.workspaceState();
+    await this.beforeGate();
 
     // Armed before admission, so a crash right after it still leaves the recovered run with a keep-alive. If the
     // message is refused, the job's first tick finds no run and ends.
     await this.keepAlive.watch();
 
     const result = await this.ctx.blockConcurrencyWhile(async () =>
-      submitMessage(
-        this.host,
-        await sessionProjection(this.host, workspace),
-        conversationId,
-        request,
-        modelReady,
-        system,
-      ),
+      submitMessage(this.host, await this.owner(conversationId), conversationId, request, modelReady, origin),
     );
 
     this.publish();
@@ -264,11 +259,33 @@ export class SessionThread extends DurableObject<Env> {
     return conversation ? success(conversation) : failure('conversation_not_found');
   }
 
-  /** The refusal for a write to a conversation the session has moved off. */
-  private async inactive(conversationId: string): Promise<ApiFailure | undefined> {
-    const saved = await requireSession(this.ctx.storage);
+  /**
+   * One Catalog round trip before the admission gate, as the session projection's workspace read used to make. Nothing
+   * under the gate needs its answer, but without it a cancel right after a restart waits out blockConcurrencyWhile's
+   * limit (controls.test). ponytail: cause unconfirmed, likely Pi work resumed on open that needs an event the gate
+   * holds back; find it and remove this.
+   */
+  private async beforeGate(): Promise<void> {
+    await this.workspaceState();
+  }
 
-    return saved.runtime.conversationId === conversationId ? undefined : failure('conversation_not_active');
+  /** The thread a conversation belongs to. Local storage and Pi reads only, so it is safe inside the admission gate. */
+  private async owner(conversationId: string): Promise<Thread> {
+    const thread = await threadProjection(
+      this.host,
+      threadOfConversation(await requireSession(this.ctx.storage), conversationId).id,
+    );
+
+    if (!thread) throw new Error('Missing thread');
+
+    return thread;
+  }
+
+  /** The refusal for a write to a conversation its thread has moved off. */
+  private async inactive(conversationId: string): Promise<ApiFailure | undefined> {
+    const thread = threadOfConversation(await requireSession(this.ctx.storage), conversationId);
+
+    return thread.conversationId === conversationId ? undefined : failure('conversation_not_active');
   }
 
   async cancelRun(conversationId: string, request: CancelRunRequest): Promise<Response> {
@@ -279,10 +296,10 @@ export class SessionThread extends DurableObject<Env> {
     const found = await this.conversation(conversationId);
 
     if (!found.ok) return found;
-    const workspace = await this.workspaceState();
+    await this.beforeGate();
 
     const admitted = await this.ctx.blockConcurrencyWhile(async () =>
-      admitCancellation(this.host, await sessionProjection(this.host, workspace), conversationId, request),
+      admitCancellation(this.host, await this.owner(conversationId), conversationId, request),
     );
 
     if (!admitted.ok) return admitted;
@@ -306,7 +323,7 @@ export class SessionThread extends DurableObject<Env> {
     const commands = await conversationCommands(this.host, conversationId);
     const session = await sessionProjection(this.host, workspace);
 
-    return conversationState(this.harness, session, conversationId, view, commands);
+    return conversationState(this.harness, session, await this.owner(conversationId), conversationId, view, commands);
   }
 
   async snapshot(conversationId: string): Promise<Response> {
@@ -343,7 +360,7 @@ export class SessionThread extends DurableObject<Env> {
     this.summary.changed();
   }
 
-  /** Pi summarizes while the conversation keeps working; progress and failure reach clients through `Session.compaction`. */
+  /** Pi summarizes while the conversation keeps working; progress and failure reach clients through `Thread.compaction`. */
   async compact(conversationId: string, { instructions }: CompactRequest): Promise<Response> {
     const found = (await this.open()) ?? (await this.conversation(conversationId));
     const refused = found.ok ? await this.inactive(conversationId) : found;
@@ -356,8 +373,8 @@ export class SessionThread extends DurableObject<Env> {
     const found = (await this.open()) ?? (await this.conversation(conversationId));
 
     if (!found.ok) return respond(found);
-    const workspace = await this.workspaceState();
-    const cut = async () => rewind(this.host, await sessionProjection(this.host, workspace), conversationId, request);
+    await this.beforeGate();
+    const cut = async () => rewind(this.host, await this.owner(conversationId), conversationId, request);
     const result = await this.ctx.blockConcurrencyWhile(cut);
     this.publish();
 
@@ -368,29 +385,14 @@ export class SessionThread extends DurableObject<Env> {
   async answerQuestion(questionId: string, answer: AnswerQuestionRequest): Promise<Response> {
     const absent = await this.open();
 
-    return absent ? respond(absent) : answerQuestion(this.followUps, questionId, answer);
+    return absent ? respond(absent) : this.followUps.answerQuestion(questionId, answer);
   }
 
   /** The user's answer to request_network_secret. The value goes to the environment, never into this Thread. */
   async answerSecretRequest(requestId: string, answer: AnswerSecretRequest): Promise<Response> {
     const absent = await this.open();
 
-    return absent ? respond(absent) : answerSecretRequest(this.secretHost, requestId, answer);
-  }
-
-  /**
-   * Admission of an answer or a secret request's outcome through the normal message path. False means try again later.
-   * It goes to the active conversation, the only one that runs; a retry goes where its admission began, so it is never
-   * lost to a conflict or delivered twice.
-   */
-  private async deliverFollowUp(request: SubmitMessageRequest): Promise<boolean> {
-    const admitted = await readMessage(this.ctx.storage, request.operationId);
-
-    const conversationId =
-      admitted?.receipt.conversationId ?? (await requireSession(this.ctx.storage)).runtime.conversationId;
-
-    // The same path as a client message: a stopped sandbox resumes and the keep-alive starts.
-    return (await this.admit(conversationId, request, true)).ok;
+    return absent ? respond(absent) : this.followUps.answerSecretRequest(requestId, answer);
   }
 
   /** Private RPC for the Git proxy: whether this capability token may reach GitHub now. */
@@ -449,13 +451,13 @@ export class SessionThread extends DurableObject<Env> {
     return sessionProjection(this.host, await this.workspaceState());
   }
 
-  /** Renames the session. Errors only through API_ERRORS; the route has checked the title. */
+  /** Renames the session's primary thread. Errors only through API_ERRORS; the route has checked the title. */
   async rename(title: string): Promise<Response> {
     const absent = await this.open();
 
     if (absent) return respond(absent);
-    const saved = await requireSession(this.ctx.storage);
-    await writeSession(this.ctx.storage, { ...saved, title });
+    const { id } = primaryThread(await requireSession(this.ctx.storage));
+    await this.ctx.storage.transaction((tx) => updateThread(tx, id, (primary) => ({ ...primary, title })));
     this.publish();
 
     return respond(success(await this.getSession()));

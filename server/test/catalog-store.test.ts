@@ -22,6 +22,7 @@ const row = (n: number, updatedAt: string) =>
     preview: null,
     run: { kind: 'idle' },
     openRequests: 0,
+    activeSubagents: 0,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt,
   });

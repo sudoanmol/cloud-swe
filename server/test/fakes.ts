@@ -1,6 +1,6 @@
 /**
  * Path: server/test/fakes.ts
- * Used by: server/test/{catalog-store.test,cut-requests.test,egress-sync.test,environment-delivery.test,git-access.test,network-proxy.test,secret-answer-race.test,stored-records.test}.ts.
+ * Used by: server/test/{background-records.test,catalog-store.test,cut-requests.test,egress-sync.test,environment-delivery.test,git-access.test,network-proxy.test,secret-answer-race.test,stored-records.test}.ts.
  * Purpose: In-memory stand-ins for Durable Object storage and a stored session, for tests that run without a Worker.
  */
 
@@ -52,13 +52,26 @@ export function memoryStorage(rows = new Map<string, unknown>()) {
 export function fakeSession(workspaceId = crypto.randomUUID()) {
   const now = new Date().toISOString();
 
+  const id = crypto.randomUUID();
+
   return StoredSession.parse({
-    id: crypto.randomUUID(),
-    runtime: { conversationId: '1' },
+    id,
     model: { provider: 'anthropic', id: 'm' },
     workspace: { id: workspaceId },
     environment: 'dev',
-    title: null,
+    threads: [
+      {
+        id,
+        kind: 'primary',
+        name: null,
+        parentThreadId: null,
+        conversationId: '1',
+        title: null,
+        cwd: null,
+        worktree: null,
+        createdAt: now,
+      },
+    ],
     createdAt: now,
   });
 }

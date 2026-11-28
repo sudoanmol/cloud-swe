@@ -121,11 +121,23 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
   // A conversation's routes; the session's first conversation unless another is named.
   const conversation = (id: string, conversationId = '1') => `/v1/sessions/${id}/conversations/${conversationId}`;
 
+  const snapshot = async (id: string, conversationId?: string) =>
+    Snapshot.parse(await (await api(conversation(id, conversationId) + '/snapshot')).json());
+
+  /** The session's primary thread in full, read from a snapshot of its active conversation. */
+  const thread = async (id: string) => {
+    const [primary] = (await session(id)).threads;
+    assert.ok(primary);
+
+    return (await snapshot(id, primary.activeConversationId)).thread;
+  };
+
   const rig = {
     bodies,
     log,
     api,
     session,
+    thread,
     sandbox,
     conversation,
     events: (id: string, conversationId?: string) =>
@@ -184,9 +196,8 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
 
       return OperationReceipt.parse(await response.json());
     },
-    settled: (id: string) => waitFor(() => session(id), runEnded),
-    snapshot: async (id: string, conversationId?: string) =>
-      Snapshot.parse(await (await api(conversation(id, conversationId) + '/snapshot')).json()),
+    settled: (id: string) => waitFor(() => thread(id), runEnded),
+    snapshot,
     history: async (id: string, conversationId?: string) =>
       HistoryResponse.parse(await (await api(conversation(id, conversationId) + '/history?limit=100')).json()),
     /** Goes back in a conversation (the first unless another is named): `before` and every entry after it are cut. */
@@ -243,9 +254,9 @@ export async function commandSession(intercept: Intercept = () => undefined) {
     send: async (command?: string) =>
       rig.accepted(await rig.send(id, 'Run it', undefined, command ? rig.bash(command) : undefined)),
     // A killed supervisor is reported only after its heartbeat goes quiet.
-    settled: () => waitFor(() => rig.session(id), runEnded, 40_000),
+    settled: () => waitFor(() => rig.thread(id), runEnded, 40_000),
     post,
-    run: async () => (await rig.session(id)).run,
+    run: async () => (await rig.thread(id)).run,
     // The session's row in the list, which the Catalog holds.
     listedRun: async () => ListSessionsResponse.parse(await (await rig.api('/v1/sessions')).json()).sessions[0]?.run,
     lastResult: () => toolResults(rig.bodies.at(-1) ?? '').at(-1),

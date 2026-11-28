@@ -35,7 +35,7 @@ test(
     try {
       const session = await rig.create();
       const path = `/v1/sessions/${session.id}`;
-      const getSession = () => rig.session(session.id);
+      const getSession = () => rig.thread(session.id);
 
       const send = async (text: string, mode = 'reject') => {
         const operationId = crypto.randomUUID();

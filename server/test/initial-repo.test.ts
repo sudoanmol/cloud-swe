@@ -11,7 +11,7 @@ import { ListSessionsResponse } from '@cloud-swe/protocol';
 
 import { createSession, gitWorker } from './git-env.ts';
 import { FakeGitHub } from './github-fake.ts';
-import { sandboxFile, waitFor } from './rig.ts';
+import { primaryOf, sandboxFile, waitFor } from './rig.ts';
 
 test(
   'the initial repo is registered with the session, a dot-named repo gets a usable directory, and an unusable one is refused up front',
@@ -30,7 +30,7 @@ test(
       const refused = await api('/v1/sessions', 'POST', {
         operationId: crypto.randomUUID(),
         template: 'base',
-        model: session.model,
+        model: primaryOf(session).model,
         repo: { url: 'https://example.com/~tilde' },
       });
 

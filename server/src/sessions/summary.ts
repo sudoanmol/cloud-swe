@@ -60,8 +60,11 @@ async function preview(host: ToolHost, conversationId: string): Promise<string |
 /** The session's list row, from local storage and Pi only. */
 async function summaryRow(host: ToolHost): Promise<StoredSessionSummary> {
   const session = await listProjection(host);
+  const [primary] = session.threads;
 
-  return storedSummary(sessionSummary(session, await preview(host, session.activeConversationId)));
+  if (!primary) throw new Error('A session has a primary thread');
+
+  return storedSummary(sessionSummary(session, await preview(host, primary.activeConversationId)));
 }
 
 /**

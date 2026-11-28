@@ -1,10 +1,10 @@
 /**
  * Path: server/src/sessions/conversations.ts
  * Used by: server/src/sessions/thread.ts.
- * Purpose: Going back in a conversation: forks the active conversation just above an entry and moves the session to the fork, once per operation ID.
+ * Purpose: Going back in a conversation: forks a thread's active conversation just above an entry and moves the thread to the fork, once per operation ID.
  */
 
-import { RewindReceipt, type RewindRequest, type Session } from '@cloud-swe/protocol';
+import { RewindReceipt, type RewindRequest, type Thread } from '@cloud-swe/protocol';
 import { RewindOperation } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import type { Conversation, EntryId } from '@earendil-works/pi-durable';
@@ -12,7 +12,7 @@ import type { Conversation, EntryId } from '@earendil-works/pi-durable';
 import { failure, type Result, success } from '../errors.ts';
 import { requestsWorking } from '../follow-ups.ts';
 import type { ToolHost } from '../sandbox/host.ts';
-import { hasCancellation, hasMessage, readRewind, requireSession, writeRewind, writeSession } from '../thread-store.ts';
+import { hasCancellation, hasMessage, readRewind, updateThread, writeRewind } from '../thread-store.ts';
 import { dropCutRequests } from './cut-requests.ts';
 import { writeNotice } from './notice.ts';
 import { nativeId, requireConversation } from './pi.ts';
@@ -24,7 +24,7 @@ const FILES_KEPT_NOTICE =
   'The user went back to this point in the conversation. Files and Git in the sandbox were not reverted and may ' +
   'contain changes made after it. Check the current state before relying on memory.';
 
-const IDLE_RUNS: ReadonlySet<Session['run']['kind']> = new Set(['idle', 'completed', 'cancelled', 'failed']);
+const IDLE_RUNS: ReadonlySet<Thread['run']['kind']> = new Set(['idle', 'completed', 'cancelled', 'failed']);
 
 /** Pi's ID of the entry the client named, when the conversation shows one by it. */
 async function visibleEntry(conversation: Conversation, before: string): Promise<EntryId | undefined> {
@@ -77,10 +77,10 @@ async function forkAbove(host: ToolHost, conversation: Conversation, cut: EntryI
   );
 }
 
-/** Called under the Thread's admission gate, with the session as it is now. */
+/** Called under the Session DO's admission gate, with the thread that owns `conversationId` as it is now. */
 export async function rewind(
   host: ToolHost,
-  session: Session,
+  thread: Thread,
   conversationId: string,
   request: RewindRequest,
 ): Promise<Result<RewindReceipt>> {
@@ -99,14 +99,14 @@ export async function rewind(
     return same ? success(RewindReceipt.parse(saved.receipt)) : failure('operation_conflict');
   }
 
-  if (conversationId !== session.activeConversationId) return failure('conversation_not_active');
+  if (conversationId !== thread.activeConversationId) return failure('conversation_not_active');
 
   // Idle means nothing is under way: no run or queued message, no compaction, no request being decided or delivered,
   // and nothing Pi itself still counts as running. A request that only waits on the user is not work.
   const idle =
-    IDLE_RUNS.has(session.run.kind) &&
-    session.pending.length === 0 &&
-    session.compaction === null &&
+    IDLE_RUNS.has(thread.run.kind) &&
+    thread.pending.length === 0 &&
+    thread.compaction === null &&
     !requestsWorking(storage) &&
     !(await host.harness.session(conversationId).busy());
 
@@ -129,7 +129,7 @@ export async function rewind(
     request: { operationId, conversationId, before },
     receipt: {
       operationId,
-      sessionId: session.id,
+      sessionId: thread.sessionId,
       conversationId: forkId,
       action: 'rewind_conversation',
       status: 'accepted',
@@ -138,10 +138,12 @@ export async function rewind(
   });
 
   await storage.transaction(async (tx) => {
-    const stored = await requireSession(tx);
-
     await writeRewind(tx, operation);
-    await writeSession(tx, { ...stored, runtime: { conversationId: forkId, rewoundAt: operation.receipt.acceptedAt } });
+    await updateThread(tx, thread.id, (stored) => ({
+      ...stored,
+      conversationId: forkId,
+      rewoundAt: operation.receipt.acceptedAt,
+    }));
     await dropCutRequests(tx, Number(before));
   });
 

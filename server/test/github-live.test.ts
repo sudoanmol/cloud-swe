@@ -18,7 +18,7 @@ import { branchSuffix } from '../src/git/repos.ts';
 import { appInstallations, github, GitHubError, githubJson, mintInstallationToken } from '../src/github.ts';
 import { createSession, getSession, gitWorker, send } from './git-env.ts';
 import { toolResults } from './provider-request.ts';
-import { type Call, runEnded, waitFor } from './rig.ts';
+import { type Call, primaryOf, runEnded, waitFor } from './rig.ts';
 import { forwardOutbound } from './runtime.ts';
 
 // Public, owned by the project's owner and set aside for this; the App is installed with contents and pull requests write.
@@ -201,7 +201,7 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
       const call = { id: crypto.randomUUID(), name, arguments: args };
       calls.push([call]);
       await send(api, session.id, 'Run ' + name);
-      const done = await waitFor(() => getSession(api, session.id), runEnded, 180_000);
+      const done = await waitFor(async () => primaryOf(await getSession(api, session.id)), runEnded, 180_000);
       assert.equal(done.run.kind, 'completed');
       const result = toolResults(bodies.at(-1) ?? '').find((entry) => entry.callId === call.id);
       assert.ok(result, 'the tool answered');

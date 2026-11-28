@@ -99,7 +99,7 @@ test('two clients stay in sync on messages, queued input, tools and renames', { 
 
     await post('queued prompt', 'followUp');
     await both('the queued text', (snapshot) =>
-      snapshot.session.pending.some((input) => input.mode === 'followUp' && input.text === 'queued prompt'),
+      snapshot.thread.pending.some((input) => input.mode === 'followUp' && input.text === 'queued prompt'),
     );
 
     await both('the queued message running', inTranscript('queued prompt'), 30_000);
@@ -107,7 +107,7 @@ test('two clients stay in sync on messages, queued input, tools and renames', { 
 
     // A rename changes state outside Pi, so only the Thread can announce it.
     assert.equal((await api(path, 'PATCH', { title: 'Renamed' })).status, 200);
-    await both('the rename', (snapshot) => snapshot.session.title === 'Renamed');
+    await both('the rename', (snapshot) => snapshot.thread.title === 'Renamed');
 
     // What each client built from the events is exactly the server's snapshot.
     const expected = Snapshot.parse(await (await api(`${path}/conversations/1/snapshot`)).json());

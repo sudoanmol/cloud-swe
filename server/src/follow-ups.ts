@@ -1,6 +1,6 @@
 /**
  * Path: server/src/follow-ups.ts
- * Used by: server/src/sessions/{conversations,thread}.ts, server/src/tools/{questions,secret-requests}.ts.
+ * Used by: server/src/sessions/{conversations,follow-up-delivery}.ts, server/src/tools/{questions,secret-requests}.ts.
  * Purpose: Requests a person decides later (questions, secret requests): their records in Thread storage, the list clients see, and the delivery of each outcome to the agent as one message.
  */
 

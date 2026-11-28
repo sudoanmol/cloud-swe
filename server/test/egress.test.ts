@@ -20,7 +20,7 @@ import { createSession, gitWorker } from './git-env.ts';
 import { FakeGitHub } from './github-fake.ts';
 import { modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
-import { type Call, callApi, type Json, model, waitFor } from './rig.ts';
+import { type Call, callApi, type Json, model, primaryOf, waitFor } from './rig.ts';
 import { cutResponse, forwardOutbound, runtime } from './runtime.ts';
 
 // pnpm test always starts the egress double; a missing URL is a broken setup, not a reason to skip.
@@ -167,7 +167,7 @@ test('network secrets are swapped in transparently on the egress double', { time
       const { runId } = OperationReceipt.parse(await sent.json());
 
       await waitFor(
-        async () => Session.parse(await (await api(`/v1/sessions/${session.id}`)).json()),
+        async () => primaryOf(Session.parse(await (await api(`/v1/sessions/${session.id}`)).json())),
         ({ run }) => run.kind === 'completed' && run.runId === runId,
         60_000,
       );
@@ -302,7 +302,7 @@ test('gh acts on GitHub as the App while the sandbox holds only a placeholder', 
       const { runId } = OperationReceipt.parse(await sent.json());
 
       await waitFor(
-        async () => Session.parse(await (await api(`/v1/sessions/${session.id}`)).json()),
+        async () => primaryOf(Session.parse(await (await api(`/v1/sessions/${session.id}`)).json())),
         ({ run }) => run.kind === 'completed' && run.runId === runId,
         60_000,
       );

@@ -49,17 +49,17 @@ test(
       assert.deepEqual(initial, await rig.snapshot(session.id));
 
       await rig.accepted(await rig.send(session.id, 'history input'));
-      await stream.until((frame) => frame.session.run.kind === 'running');
+      await stream.until((frame) => frame.thread.run.kind === 'running');
       await stream.close();
       const reconnect = await connect();
       assert.equal(
-        (await reconnect.next()).session.run.kind,
+        (await reconnect.next()).thread.run.kind,
         'running',
         'disconnect does not cancel the accepted input',
       );
       await started.promise;
       answer.resolve();
-      const frame = await reconnect.until((snapshot) => snapshot.session.run.kind === 'completed');
+      const frame = await reconnect.until((snapshot) => snapshot.thread.run.kind === 'completed');
       assert.ok(frame.history.entries.some((entry) => entry.kind === 'message' && entry.role === 'assistant'));
       await reconnect.close();
       const full = await rig.history(session.id);
@@ -96,7 +96,7 @@ test(
       await rig.restart();
       assert.deepEqual(await rig.history(session.id), full);
       const restarted = await connect();
-      assert.equal((await restarted.next()).session.run.kind, 'completed');
+      assert.equal((await restarted.next()).thread.run.kind, 'completed');
       await restarted.close();
     } finally {
       answer.resolve();

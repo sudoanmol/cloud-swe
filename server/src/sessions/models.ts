@@ -5,6 +5,7 @@
  */
 
 import type { RunFailureCode, SessionUsage } from '@cloud-swe/protocol';
+import type { StoredSession, StoredThread } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import type {
   Api,
@@ -19,11 +20,12 @@ import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream';
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow';
 import { isRetryableAssistantError } from '@earendil-works/pi-ai/utils/retry';
-import type { Conversation } from '@earendil-works/pi-durable';
+import { type Conversation, UsageDoc, type UsageState } from '@earendil-works/pi-durable';
 import type { PiHarness } from 'agents/harness/pi';
 
 import { AnthropicPayload, linkImages } from './attachments.ts';
 import { failureMessage } from './failures.ts';
+import { requireConversation } from './pi.ts';
 
 /** Only Pi's verdicts decide retry and overflow; the patterns just name the category for the client. */
 export function classifyProviderError(message: AssistantMessage): RunFailureCode {
@@ -199,34 +201,65 @@ export function secretCredentials(readKey: () => Promise<string | undefined>): C
   };
 }
 
+type Ledger = Pick<UsageState, 'models' | 'tools'>;
+
+/**
+ * `total` with every bucket of `ledgers` added, or taken away when `sign` is -1. Never below zero, which rounding in a
+ * subtraction of costs could otherwise leave.
+ */
+function addUsage(total: SessionUsage, ledgers: readonly Ledger[], sign: 1 | -1 = 1): SessionUsage {
+  const add = (sum: number, part: number) => Math.max(0, sum + sign * part);
+
+  for (const ledger of ledgers) {
+    for (const usage of [...Object.values(ledger.models), ...Object.values(ledger.tools)]) {
+      total.input = add(total.input, usage.input);
+      total.output = add(total.output, usage.output);
+      total.cacheRead = add(total.cacheRead, usage.cacheRead);
+      total.cacheWrite = add(total.cacheWrite, usage.cacheWrite);
+      total.totalTokens = add(total.totalTokens, usage.totalTokens);
+      total.cost.input = add(total.cost.input, usage.cost.input);
+      total.cost.output = add(total.cost.output, usage.cost.output);
+      total.cost.cacheRead = add(total.cost.cacheRead, usage.cost.cacheRead);
+      total.cost.cacheWrite = add(total.cost.cacheWrite, usage.cost.cacheWrite);
+      total.cost.total = add(total.cost.total, usage.cost.total);
+    }
+  }
+
+  return total;
+}
+
+const noUsage = (): SessionUsage => ({
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  totalTokens: 0,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+});
+
 /**
  * The session's spend: Pi's ledger summed over every conversation, model and tool. Pi keeps one small ledger per
  * conversation, so this reads one record per conversation, not the transcript.
  */
 export async function sessionUsage(harness: PiHarness): Promise<SessionUsage> {
-  const ledger = await (await harness.pi()).usage(BG);
+  return addUsage(noUsage(), [await (await harness.pi()).usage(BG)]);
+}
 
-  const total: SessionUsage = {
-    input: 0,
-    output: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    totalTokens: 0,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+/**
+ * One thread's spend. A subagent has one conversation, whose ledger is read alone. Every other conversation is the
+ * primary's, so its spend is the session's less its subagents'.
+ */
+export async function threadUsage(harness: PiHarness, session: StoredSession, thread: StoredThread) {
+  const pi = await harness.pi();
+
+  const ledger = async (conversationId: string): Promise<Ledger> => {
+    const conversation = await requireConversation(harness, conversationId);
+
+    return (await pi.snapshot(UsageDoc, conversation.id, BG)) ?? { models: {}, tools: {} };
   };
 
-  for (const usage of [...Object.values(ledger.models), ...Object.values(ledger.tools)]) {
-    total.input += usage.input;
-    total.output += usage.output;
-    total.cacheRead += usage.cacheRead;
-    total.cacheWrite += usage.cacheWrite;
-    total.totalTokens += usage.totalTokens;
-    total.cost.input += usage.cost.input;
-    total.cost.output += usage.cost.output;
-    total.cost.cacheRead += usage.cost.cacheRead;
-    total.cost.cacheWrite += usage.cost.cacheWrite;
-    total.cost.total += usage.cost.total;
-  }
+  if (thread.kind === 'subagent') return addUsage(noUsage(), [await ledger(thread.conversationId)]);
+  const subagents = session.threads.filter((other) => other.kind === 'subagent');
 
-  return total;
+  return addUsage(await sessionUsage(harness), await Promise.all(subagents.map((t) => ledger(t.conversationId))), -1);
 }

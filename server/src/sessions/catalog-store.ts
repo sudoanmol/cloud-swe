@@ -163,6 +163,7 @@ export async function fillSummaries(storage: DurableObjectStorage) {
       preview: null,
       run: { kind: 'idle' },
       openRequests: 0,
+      activeSubagents: 0,
       createdAt,
       updatedAt: createdAt,
     });

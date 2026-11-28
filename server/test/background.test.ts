@@ -109,7 +109,7 @@ test(
         snapshot.session.backgroundCommands.some((command) => command.state === 'exited'),
       );
 
-      assert.equal(during.session.run.kind, 'running', 'a keep-alive tick saw the exit during the run');
+      assert.equal(during.thread.run.kind, 'running', 'a keep-alive tick saw the exit during the run');
       await stream.close();
 
       const done = await rig.settled(session.id);

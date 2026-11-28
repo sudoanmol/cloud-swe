@@ -27,6 +27,7 @@ function pending(status: 'queued' | 'running') {
       acceptedAt: new Date().toISOString(),
     },
     state: 'accepted',
+    source: 'user',
   });
 
   return { operation, status };

@@ -7,14 +7,14 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { BACKGROUND_LIMITS, BackgroundCommand } from '@cloud-swe/protocol/background';
-import { StoredBackgroundCommand, type WorkspaceRecord } from '@cloud-swe/protocol/storage';
+import { StoredBackgroundCommand, type StoredSession, type WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import type { ShellInput, ShellProgress } from '@cloud-swe/protocol/tools';
 import type { ToolExecutionApi } from '@earendil-works/pi-durable';
 
 import { catalogStub } from '../env.ts';
 import { deterministicUuid } from '../ids.ts';
 import { type KvLister, type KvReader, listParsed, readParsed } from '../storage.ts';
-import { requireSession } from '../thread-store.ts';
+import { requireSession, threadOfConversation } from '../thread-store.ts';
 import {
   advance,
   isOpenRecord,
@@ -87,10 +87,11 @@ const preview = (command: string) =>
     ? command
     : `${command.slice(0, BACKGROUND_LIMITS.commandPreview - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
 
-/** The public shape of a stored command; a stored-only field never reaches a client. */
-export function backgroundCommandView(row: Row): BackgroundCommand {
+/** The public shape of a stored command, in `session`; a stored-only field never reaches a client. */
+export function backgroundCommandView(row: Row, session: StoredSession): BackgroundCommand {
   const { id, cwd, conversationId, startedAt, checkedAt, record } = row;
-  const common = { id, command: preview(row.command), cwd, conversationId, startedAt, checkedAt };
+  const threadId = threadOfConversation(session, conversationId).id;
+  const common = { id, command: preview(row.command), cwd, conversationId, threadId, startedAt, checkedAt };
   const endedAt = row.endedAt ?? checkedAt ?? startedAt;
 
   switch (record.kind) {
@@ -129,8 +130,8 @@ export const backgroundOfDeletedSandbox = async (storage: KvLister, workspaceId:
 const listOpenBackground = async (storage: KvLister): Promise<OpenRow[]> =>
   (await listBackground(storage)).filter(isOpenRow);
 
-export async function backgroundProjection(storage: KvLister): Promise<BackgroundCommand[]> {
-  return (await listBackground(storage)).map(backgroundCommandView);
+export async function backgroundProjection(storage: KvLister, session: StoredSession): Promise<BackgroundCommand[]> {
+  return (await listBackground(storage)).map((row) => backgroundCommandView(row, session));
 }
 
 /** Keeps the newest ended commands, so the list `Session` carries stays bounded. */

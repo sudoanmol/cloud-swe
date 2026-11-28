@@ -74,12 +74,12 @@ const results = await Promise.all([
       await initial.close();
       const reconnect = await connect();
       const replacement = await reconnect.next();
-      assert.equal(replacement.session.run.kind, 'running');
+      assert.equal(replacement.thread.run.kind, 'running');
       assert.ok(replacement.live.tools.some((tool) => tool.parentToolCallId === 'parent-code' && tool.name === 'bash'));
 
       const finished = await reconnect.until(
         (frame) =>
-          frame.session.run.kind === 'completed' &&
+          frame.thread.run.kind === 'completed' &&
           frame.history.entries.some((entry) => entry.kind === 'tool' && entry.name === 'codemode'),
       );
 
@@ -129,7 +129,7 @@ const results = await Promise.all([
       assert.equal(cancelled.status, 202, await cancelled.clone().text());
       await cancelStream.until(
         (frame) =>
-          frame.session.run.kind === 'cancelled' &&
+          frame.thread.run.kind === 'cancelled' &&
           frame.history.entries.some(
             (entry) =>
               entry.kind === 'tool' && entry.toolCallId === 'cancel-tool' && entry.outcome.kind === 'interrupted',
@@ -143,7 +143,7 @@ const results = await Promise.all([
       await rig.restart();
       assert.deepEqual(await rig.history(session.id), before);
       const snapshot = await rig.snapshot(session.id);
-      assert.equal(snapshot.session.run.kind, 'cancelled');
+      assert.equal(snapshot.thread.run.kind, 'cancelled');
       assert.equal(snapshot.live.toolsTruncated, false);
     } finally {
       for (const stream of streams) await stream.close().catch(() => {});

@@ -31,7 +31,7 @@ const assistantText = (entries: Snapshot['history']['entries']) =>
     .flatMap((block) => (block.kind === 'text' ? [block.text] : []))
     .join('\n');
 
-const promptTokens = ({ usage }: Session) => usage.input + usage.cacheRead + usage.cacheWrite;
+const promptTokens = ({ usage }: Pick<Session, 'usage'>) => usage.input + usage.cacheRead + usage.cacheWrite;
 
 test(
   'the real model runs a shell command, streams its answer and is billed',
@@ -68,8 +68,8 @@ test(
         ),
       );
 
-      await stream.until((state) => runEnded(state.session));
-      const done = await rig.session(session.id);
+      await stream.until((state) => runEnded(state.thread));
+      const done = await rig.thread(session.id);
 
       // The events after the run ended can trail the server's state by a frame.
       let snapshot = await rig.snapshot(session.id);
@@ -135,7 +135,7 @@ test(
     const ask = async (sessionId: string, conversationId: string, text: string) => {
       const before = (await rig.history(sessionId, conversationId)).entries.length;
       await rig.accepted(await rig.send(sessionId, text, undefined, undefined, conversationId));
-      const done = await waitFor(() => rig.session(sessionId), runEnded, 240_000);
+      const done = await waitFor(() => rig.thread(sessionId), runEnded, 240_000);
       assert.equal(done.run.kind, 'completed', JSON.stringify(done.run));
       const entries = (await rig.history(sessionId, conversationId)).entries;
 
@@ -205,7 +205,7 @@ test(
 
       const session = await rig.create();
       await rig.accepted(await rig.send(session.id, 'Say hi'));
-      const failed = await waitFor(() => rig.session(session.id), runEnded, 120_000);
+      const failed = await waitFor(() => rig.thread(session.id), runEnded, 120_000);
 
       assert.deepEqual(failed.run.kind === 'failed' && [failed.run.code, failed.run.message], [
         'auth',

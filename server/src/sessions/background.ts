@@ -58,7 +58,7 @@ async function output(host: ToolHost, commandId: string, offset: number, changed
 
   return success(
     BackgroundOutput.parse({
-      command: backgroundCommandView(read.row),
+      command: backgroundCommandView(read.row, await requireSession(host.storage)),
       live: read.live,
       offset: slice.offset,
       outputBytes: slice.outputBytes,
@@ -78,14 +78,16 @@ async function stop(host: ToolHost, commandId: string, changed: () => void) {
 
   if (!row) return failure('background_command_not_found');
 
-  if (row.endedAt !== null) return success(backgroundCommandView(row));
+  if (row.endedAt !== null) return success(backgroundCommandView(row, await requireSession(host.storage)));
   const state = await freshState(host);
 
   if (state === 'deleted') {
     // The sandbox is gone, and the command with it.
     if (await endCommandsOfDeletedSandbox(host)) changed();
 
-    return success(backgroundCommandView((await readBackground(host.storage, commandId)) ?? row));
+    return success(
+      backgroundCommandView((await readBackground(host.storage, commandId)) ?? row, await requireSession(host.storage)),
+    );
   }
 
   const workspace = state === 'running' ? await toolWorkspace(host).catch(() => undefined) : undefined;
@@ -96,7 +98,7 @@ async function stop(host: ToolHost, commandId: string, changed: () => void) {
 
   changed();
 
-  return success(backgroundCommandView(stopped ?? row));
+  return success(backgroundCommandView(stopped ?? row, await requireSession(host.storage)));
 }
 
 /** One of the app's background command requests. `changed` tells streams and the list row about a state it moved. */

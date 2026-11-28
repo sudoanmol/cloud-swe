@@ -15,9 +15,11 @@ import {
   type PageQuery,
   type Session,
   Snapshot,
+  type Thread,
   ToolActivity,
 } from '@cloud-swe/protocol';
 import {
+  NativeAgentMessage,
   NativeCodemodeDetails,
   NativeContent,
   NativeImage,
@@ -285,6 +287,15 @@ const plain = (record: EntryRecord): NonNullable<Entry['native']> =>
     }),
   );
 
+// A message another agent sent is placed with this entry kind, whose data names the sender.
+const AGENT_MESSAGE_KIND = 'cloud-swe.agent-message';
+
+const agentSource = (record: EntryRecord) => {
+  const from = record.kind === AGENT_MESSAGE_KIND ? NativeAgentMessage.safeParse(record.data) : undefined;
+
+  return from?.success ? from.data : undefined;
+};
+
 // Entries carry no raw `native` record; paginated history adds it, snapshots and SSE frames stay small.
 function project(
   session: Session,
@@ -301,6 +312,8 @@ function project(
   const content = message ? [...NativeContent.parse(message.content), ...imageBlocks(record)] : [];
 
   if (message && (message.role === 'user' || message.role === 'assistant') && content.length > 0) {
+    const from = message.role === 'user' ? agentSource(record) : undefined;
+
     return Entry.parse({
       id,
       createdAt,
@@ -308,6 +321,7 @@ function project(
       role: message.role,
       content,
       status: message.role === 'assistant' && message.stopReason === 'aborted' ? 'interrupted' : 'committed',
+      ...(from && { from }),
     });
   }
 
@@ -373,8 +387,9 @@ export async function history(
 export type ConversationState = {
   /** Pi's active context: a head marker (compaction or reset) if there is one, then later entries in ID order. */
   records: readonly EntryRecord[];
-  /** Describes the active conversation, whichever this is. */
   session: Session;
+  /** The thread the conversation belongs to, describing its active conversation, whichever this is. */
+  thread: Thread;
   live: LiveState;
   /** Each tool task's unresolved remote outcome, as JSON: it overrides the task's committed result until it resolves. */
   remote: ReadonlyMap<number, string>;
@@ -385,6 +400,7 @@ export type ConversationState = {
 export async function conversationState(
   harness: PiHarness,
   session: Session,
+  thread: Thread,
   conversationId: string,
   view: ConversationView,
   commands: readonly OpenCommandOperation[],
@@ -425,6 +441,7 @@ export async function conversationState(
     return Snapshot.parse({
       conversationId,
       session,
+      thread,
       history: {
         entries: projectAll(tail),
         nextCursor: first
@@ -435,5 +452,5 @@ export async function conversationState(
     });
   };
 
-  return { records: view.entries, session, live, remote, project: projectAll, snapshot };
+  return { records: view.entries, session, thread, live, remote, project: projectAll, snapshot };
 }

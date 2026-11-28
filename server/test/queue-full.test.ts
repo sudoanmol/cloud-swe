@@ -41,7 +41,7 @@ test(
       assert.ok(refused, 'the queue has a limit');
       assert.equal(refused.status, 409);
       assert.equal(ApiError.parse(await refused.json()).error.code, 'input_queue_full');
-      assert.equal((await rig.session(session.id)).pending.length, 100);
+      assert.equal((await rig.thread(session.id)).pending.length, 100);
       assert.equal(
         (await rig.api(`/v1/sessions/${session.id}/operations/${operationId}`)).status,
         404,
@@ -55,7 +55,7 @@ test(
 
       assert.equal(cancelled.status, 202, await cancelled.clone().text());
       assert.equal(CancelRunResponse.parse(await cancelled.json()).restoredMessages.length, queued);
-      assert.deepEqual((await rig.session(session.id)).pending, []);
+      assert.deepEqual((await rig.thread(session.id)).pending, []);
     } finally {
       await rig.close();
     }

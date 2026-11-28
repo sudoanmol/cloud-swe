@@ -212,7 +212,7 @@ test('cancelling withdraws a queued outcome instead of starting a run for it', {
     assert.equal(answered.status, 200, await answered.clone().text());
 
     await waitFor(
-      () => rig.session(session.id),
+      () => rig.thread(session.id),
       (current) => current.pending.some(({ status }) => status === 'queued'),
     );
 
