@@ -9,41 +9,47 @@ import { z } from 'zod';
 import { ATTACHMENT_LIMITS, ImageMediaType } from './attachments.ts';
 import { AttachmentId, ToolCallId, ToolName, type ContentBlock } from './index.ts';
 
-// Parse the Pi document/model boundary; unrecognized (or over-limit) blocks remain in the raw native payload.
-// Transforms must not throw: limits live in the schemas so a violation falls through to the catch-all.
-export const NativeContent = z.union([
-  z.string().transform((text): ContentBlock[] => [{ kind: 'text', text }]),
+// The Pi content blocks the server projects. Transforms must not throw: limits live in the schemas, so a block over one
+// is dropped like any it doesn't recognise.
+const NativeBlock = z.union([
+  z.object({ type: z.literal('text'), text: z.string() }).transform(({ text }) => ({ kind: 'text' as const, text })),
   z
-    .array(
-      z.union([
-        z
-          .object({ type: z.literal('text'), text: z.string() })
-          .transform(({ text }) => ({ kind: 'text' as const, text })),
-        z
-          .object({ type: z.literal('thinking'), thinking: z.string() })
-          .transform(({ thinking }) => ({ kind: 'reasoning' as const, text: thinking })),
-        z
-          .object({
-            type: z.literal('toolCall'),
-            id: ToolCallId,
-            name: ToolName,
-            arguments: z.record(z.string(), z.json()),
-          })
-          .transform(({ id, name, arguments: args }) => ({
-            kind: 'tool_call' as const,
-            toolCallId: id,
-            name,
-            arguments: args,
-          })),
-        z.object({ type: z.string() }).transform(() => null),
-      ]),
-    )
-    .transform((blocks): ContentBlock[] => blocks.flatMap((block) => (block ? [block] : []))),
+    .object({ type: z.literal('thinking'), thinking: z.string() })
+    .transform(({ thinking }) => ({ kind: 'reasoning' as const, text: thinking })),
+  z
+    .object({ type: z.literal('toolCall'), id: ToolCallId, name: ToolName, arguments: z.record(z.string(), z.json()) })
+    .transform(({ id, name, arguments: args }) => ({
+      kind: 'tool_call' as const,
+      toolCallId: id,
+      name,
+      arguments: args,
+    })),
 ]);
 
-// Pi's image content: a tool's image as base64, or a user's attachment as `attachment:<id>`. NativeContent drops it (the catch-all), because a projected image names an
-// attachment, which only the entry's data below knows. A tool's or model's image has none and is not shown.
+// Total over any value, so no Pi content can fail a view: a string is one text block, an array keeps the blocks it
+// recognises (the rest stay in the raw native payload), and anything else is no content.
+export const NativeContent = z
+  .union([
+    z.string().transform((text): ContentBlock[] => [{ kind: 'text', text }]),
+    z
+      .array(NativeBlock.nullable().catch(null))
+      .transform((blocks): ContentBlock[] => blocks.flatMap((block) => (block ? [block] : []))),
+  ])
+  .catch([]);
+
+// Pi's image content: a tool's image as base64, or a user's attachment as `attachment:<id>`. NativeContent drops it,
+// because a projected user image names an attachment, which only the entry's data below knows. A tool's image is listed
+// in `ToolActivity.images` and fetched by its index; its base64 never reaches a client.
 export const NativeImage = z.object({ type: z.literal('image'), data: z.string(), mimeType: z.string() });
+
+// The parts of a tool result that can hold images, as free JSON, for listing them and replacing their base64.
+export const NativeToolOutput = z.object({
+  content: z.json().optional(),
+  details: z.json().optional(),
+  structuredOutput: z.json().optional(),
+});
+
+export type NativeToolOutput = z.infer<typeof NativeToolOutput>;
 
 // The data of a user message placed with images: their attachments, in the order of the message's image content.
 export const NativeImageMessage = z.object({

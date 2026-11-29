@@ -18,6 +18,7 @@ import {
   RewindRequest,
   SessionParams,
   SubmitMessageRequest,
+  ToolImageParams,
 } from '@cloud-swe/protocol';
 import { ATTACHMENT_LIMITS, AttachmentParams, ImageMediaType } from '@cloud-swe/protocol/attachments';
 import { BackgroundCommandParams, BackgroundOutputQuery } from '@cloud-swe/protocol/background';
@@ -259,6 +260,13 @@ export function sessionRoutes(app: App): void {
       ),
     );
   }
+
+  app.get(
+    `${conversationPath}/tool-calls/:toolCallId/images/:index`,
+    threadRoute(ToolImageParams, (thread, { conversationId, toolCallId, index }) =>
+      thread.toolImage(conversationId, toolCallId, index),
+    ),
+  );
 
   app.get(
     `${conversationPath}/history`,

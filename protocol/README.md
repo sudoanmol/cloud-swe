@@ -27,6 +27,7 @@ Conversation routes sit under `/v1/sessions/:sessionId/conversations/:conversati
 | GET         | `…/c/:conversationId/snapshot`                       | `ConversationParams`                                           | `Snapshot`, 200                                  | Yes   |
 | GET         | `…/c/:conversationId/history`                        | `PageQuery`                                                    | `HistoryResponse`, 200                           | Yes   |
 | GET         | `…/c/:conversationId/events`                         | `EventsQuery`, `Last-Event-ID`                                 | SSE containing `SessionEvent`, 200               | Yes   |
+| GET         | `…/tool-calls/:toolCallId/images/:index`             | `ToolImageParams`, under `…/c/:conversationId`                 | a tool image's bytes, 200, with `Content-Type`   | Yes   |
 | GET         | `/v1/sessions/:sessionId/operations/:operationId`    | `OperationParams`                                              | `OperationReceipt` or `CancelRunResponse`, 200   | Yes   |
 | POST        | `/v1/sessions/:sessionId/questions/:questionId`      | `AnswerQuestionRequest`                                        | `Question`, 200 (first answer wins)              | Yes   |
 | POST        | `/v1/sessions/:sessionId/secret-requests/:requestId` | `AnswerSecretRequest`                                          | `SecretRequest`, 200                             | Yes   |

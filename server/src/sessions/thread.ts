@@ -52,6 +52,7 @@ import { modelAvailable, sessionModels } from './models.ts';
 import { FIRST_CONVERSATION, openConversation, requireConversation } from './pi.ts';
 import { conversationCommands, sessionProjection } from './projection.ts';
 import { movesSummary, summaryWriter } from './summary.ts';
+import { toolImage } from './tool-images.ts';
 import { conversationState, history } from './transcript.ts';
 import { readyWorkspace } from './workspace-ready.ts';
 
@@ -433,6 +434,12 @@ export class SessionThread extends DurableObject<Env> {
 
   async attachmentFile(id: string, file: AttachmentFile): Promise<Result<StoredImageFile>> {
     return (await this.open()) ?? (await storedFile(this.ctx.storage, id, file));
+  }
+
+  async toolImage(conversationId: string, toolCallId: string, index: number): Promise<Response> {
+    const found = (await this.open()) ?? (await this.conversation(conversationId));
+
+    return found.ok ? toolImage(this.harness, found.value, toolCallId, index) : respond(found);
   }
 
   /** The app's output reads and stops of background commands. */

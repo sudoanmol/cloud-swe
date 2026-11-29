@@ -33,7 +33,12 @@ async function sessionCore(host: ToolHost) {
 
   // The transcript already stamps every message, so activity needs no write of its own.
   const recent = await conversation.entries({ order: 'descending' }, 8, undefined, BG);
-  const stamps = recent.items.flatMap((entry) => (entry.model ?? []).map(({ timestamp }) => timestamp));
+
+  // A timestamp that isn't a time, such as a string Pi didn't write, moves nothing.
+  const stamps = recent.items
+    .flatMap((entry) => (entry.model ?? []).map(({ timestamp }) => timestamp))
+    .filter((stamp) => Number.isFinite(stamp) && Number.isFinite(new Date(stamp).getTime()));
+
   // Going back counts as activity too, though it leaves an older message as the newest.
   const rewoundAt = Date.parse(saved.runtime.rewoundAt ?? saved.createdAt);
   const updatedAt = new Date(Math.max(Date.parse(saved.createdAt), rewoundAt, ...stamps)).toISOString();

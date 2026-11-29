@@ -20,29 +20,24 @@ import {
 import {
   NativeCodemodeDetails,
   NativeContent,
-  NativeImage,
   NativeLive,
-  NativeNestedResult,
+  type NativeNestedResult,
   NativeNestedText,
   NativeToolData,
+  NativeToolOutput,
   NativeToolResult,
 } from '@cloud-swe/protocol/native';
 import { HistoryPosition } from '@cloud-swe/protocol/storage';
 import type { OpenCommandOperation } from '@cloud-swe/protocol/tools';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
-import {
-  type ConversationView,
-  type Cursor,
-  type EntryRecord,
-  LiveDoc,
-  NestedCallDoc,
-} from '@earendil-works/pi-durable';
+import type { ConversationView, Cursor, EntryRecord } from '@earendil-works/pi-durable';
 import type { PiHarness } from 'agents/harness/pi';
 
 import { failure, type Result, success } from '../errors.ts';
 import { imageBlocks } from './attachments.ts';
 import { NOTICE_KIND } from './notice.ts';
 import { requireConversation } from './pi.ts';
+import { imageReplacer, nestedResults, toolImages } from './tool-images.ts';
 
 function toolArguments(records: readonly EntryRecord[]) {
   const argumentsByCall = new Map<string, Array<{ entryId: number; arguments: ToolActivity['arguments'] }>>();
@@ -130,6 +125,8 @@ function toolResultEntry(
 
   const diagnostics = NativeToolData.safeParse(record.data);
   const command = commands.find((operation) => operation.nativeTaskId === record.byTaskId);
+  const parts = NativeToolOutput.safeParse(record.model?.[0]);
+  const shown = toolImages(parts.success ? parts.data : {});
 
   return Entry.parse({
     id: String(record.id),
@@ -143,30 +140,11 @@ function toolResultEntry(
     outcome:
       remoteOutcome(command) ??
       resultOutcome(message.isError, output, diagnostics.success ? diagnostics.data.diagnostics : []),
-    details: message.details,
-    structuredOutput: message.structuredOutput,
+    details: shown.details,
+    structuredOutput: shown.structuredOutput,
     nestedCalls: nestedSummary(message.toolName, message.details),
+    images: shown.images,
   });
-}
-
-async function nestedResults(harness: PiHarness, conversationId: string, callIds: ReadonlySet<string>) {
-  const results = new Map<string, NativeNestedResult>();
-
-  if (callIds.size === 0) return results;
-  const pi = await harness.pi();
-  const conversation = await requireConversation(harness, conversationId);
-  const live = await pi.snapshot(LiveDoc, conversation.id, BG);
-
-  // Use native typed parent IDs, never cast an unvalidated JSON number to a Pi TaskId.
-  for (const slot of live?.nestedTools ?? []) {
-    if (!callIds.has(slot.callId) || slot.status !== 'done') continue;
-    const key = slot.callId.slice(slot.parentCallId.length + 1);
-    const state = await pi.snapshot(NestedCallDoc, slot.parentTaskId, key, BG);
-
-    if (state?.result) results.set(slot.callId, NativeNestedResult.parse(state.result));
-  }
-
-  return results;
 }
 
 // oxlint-disable-next-line eslint/complexity -- one pass over every tool state; split with the V1 tool projection work.
@@ -177,11 +155,12 @@ async function liveTools(
   live: ReturnType<typeof NativeLive.parse>,
   argumentsByCall: ReturnType<typeof toolArguments>,
   commands: readonly OpenCommandOperation[],
+  projectOne: (record: EntryRecord) => Entry,
 ) {
   const committedEntry = (id: number | undefined) => {
     const record = id === undefined ? undefined : view.entries.find((entry) => Number(entry.id) === id);
 
-    const entry = record && toolResultEntry(record, argumentsByCall, commands);
+    const entry = record && projectOne(record);
 
     return entry?.kind === 'tool' ? entry : undefined;
   };
@@ -207,6 +186,8 @@ async function liveTools(
   for (const slot of slots) {
     const committed = committedEntry(slot.entry);
     const result = nested.get(slot.callId);
+    // A finished nested call's images are its own; a top-level call's are its committed entry's.
+    const shown = result && toolImages(result);
     let outcome: ToolActivity['outcome'];
     const command = commands.find((operation) => operation.nativeTaskId === slot.taskId);
     const unresolved = remoteOutcome(command);
@@ -230,9 +211,10 @@ async function liveTools(
         name: slot.name,
         arguments: slot.arguments,
         outcome,
-        details: result?.details ?? committed?.details ?? slot.details,
-        structuredOutput: result?.structuredOutput ?? committed?.structuredOutput,
+        details: shown?.details ?? committed?.details ?? toolImages({ details: slot.details }).details,
+        structuredOutput: shown?.structuredOutput ?? committed?.structuredOutput,
         nestedCalls: committed?.nestedCalls ?? [],
+        images: shown?.images ?? committed?.images ?? [],
       }),
     );
   }
@@ -277,16 +259,10 @@ const visible = (record: EntryRecord): EntryRecord =>
 
 // An image's base64 bytes never leave the Thread: the projected message names its attachment instead.
 const plain = (record: EntryRecord): NonNullable<Entry['native']> =>
-  JSON.parse(
-    JSON.stringify(record, (_key, value) => {
-      const image = NativeImage.safeParse(value);
-
-      return image.success ? { type: 'image', mimeType: image.data.mimeType } : value;
-    }),
-  );
+  JSON.parse(JSON.stringify(record, imageReplacer()));
 
 // Entries carry no raw `native` record; paginated history adds it, snapshots and SSE frames stay small.
-function project(
+function projectRecord(
   session: Session,
   record: EntryRecord,
   args: ReturnType<typeof toolArguments>,
@@ -312,6 +288,26 @@ function project(
   }
 
   return Entry.parse({ id, createdAt, kind: 'native', nativeKind: record.kind, payload: plain(record) });
+}
+
+/**
+ * Every view's projection of one record. A record the projection can't read (a bad timestamp, a shape the strict entry
+ * refuses) is shown as its raw native record, so no Pi content can fail a snapshot, history page or stream.
+ */
+function project(...args: Parameters<typeof projectRecord>): Entry {
+  try {
+    return projectRecord(...args);
+  } catch {
+    const [session, record] = args;
+
+    return Entry.parse({
+      id: String(record.id),
+      createdAt: session.createdAt,
+      kind: 'native',
+      nativeKind: record.kind,
+      payload: plain(record),
+    });
+  }
 }
 
 function encodePosition(session: Session, conversationId: string, native: Cursor) {
@@ -391,14 +387,14 @@ export async function conversationState(
 ): Promise<ConversationState> {
   const args = toolArguments(view.entries);
 
-  const projectAll = (records: readonly EntryRecord[]) =>
-    records.map((record) => project(session, visible(record), args, commands));
+  const projectOne = (record: EntryRecord) => project(session, visible(record), args, commands);
+  const projectAll = (records: readonly EntryRecord[]) => records.map(projectOne);
 
   const parsed = NativeLive.safeParse(view.docs['pi.live']);
   const native = parsed.success ? parsed.data : {};
   const message = native.generation?.message;
 
-  const tools = await liveTools(harness, conversationId, view, native, args, commands);
+  const tools = await liveTools(harness, conversationId, view, native, args, commands, projectOne);
 
   const live = LiveState.parse({
     message:

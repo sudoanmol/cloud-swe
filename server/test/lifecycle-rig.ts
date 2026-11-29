@@ -1,6 +1,6 @@
 /**
  * Path: server/test/lifecycle-rig.ts
- * Used by: server/test/{anthropic-live.test,attachments.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,environment-delivery.test,event-frames.test,git-clone-access.test,history-arguments.test,interaction.test,lifecycle.test,long-response.test,model-errors.test,queue-full.test,rewind.test,sandbox-cap.test,secret-requests.test,session-list.test,tool-events.test,tools.test,transcript.test,web.test}.ts.
+ * Used by: server/test/{anthropic-live.test,attachments.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,environment-delivery.test,event-frames.test,git-clone-access.test,history-arguments.test,interaction.test,lifecycle.test,long-response.test,model-errors.test,native-content.test,queue-full.test,rewind.test,sandbox-cap.test,secret-requests.test,session-list.test,tool-events.test,tools.test,transcript.test,web.test}.ts.
  * Purpose: A Worker with an interceptable sandbox and model, for lifecycle tests.
  */
 
@@ -209,8 +209,10 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     },
     /** The Worker's persistence directory. */
     storage,
-    restart: async () => {
+    /** `whileStopped` runs between stop and start, when the Worker's SQLite files can be written from outside. */
+    restart: async (whileStopped?: () => Promise<void>) => {
       await mf.dispose();
+      await whileStopped?.();
       mf = runtime(storage, { bindings, dev });
       base = await mf.ready;
     },
