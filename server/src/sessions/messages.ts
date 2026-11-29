@@ -42,6 +42,23 @@ export type MessageHost = { storage: DurableObjectStorage; harness: PiHarness };
 /** Who wrote a message: the user, the server (a question answer or a secret request's outcome) or another agent. */
 export type MessageOrigin = { source: 'user' } | { source: 'system' } | { source: 'agent'; from: AgentMessageSource };
 
+// Messages between their intent write and Pi's answer to the submission, in this process. The admission lock serializes
+// admissions only, so a read in between must not report a message on its way into Pi as an unresolved admission.
+const admitting = new WeakMap<DurableObjectStorage, Set<string>>();
+
+const inFlight = (storage: DurableObjectStorage) => admitting.get(storage) ?? new Set<string>();
+
+async function whileAdmitting<T>(storage: DurableObjectStorage, id: string, work: () => Promise<T>): Promise<T> {
+  const flight = inFlight(storage);
+  admitting.set(storage, flight.add(id));
+
+  try {
+    return await work();
+  } finally {
+    flight.delete(id);
+  }
+}
+
 /** Pi's submission for a message, looked up in the conversation its receipt names. */
 export async function nativeMessage(host: MessageHost, operation: MessageOperation) {
   const conversation = await requireConversation(host.harness, operation.receipt.conversationId);
@@ -110,6 +127,9 @@ export async function messageState(
     source: operation.source,
     ...(operation.from && { from: operation.from }),
   }));
+
+  if (!native && inFlight(host.storage).has(last.request.operationId))
+    return { run: { kind: 'running', runId: last.receipt.runId }, pending };
 
   if (!native)
     return {
@@ -251,50 +271,52 @@ export async function submitMessage(
     return failure('attachment_not_found');
   }
 
-  if (!operation) {
-    operation = MessageOperation.parse({
-      request,
-      model: thread.model,
-      receipt: {
-        operationId: request.operationId,
-        sessionId: thread.sessionId,
-        conversationId,
-        runId: crypto.randomUUID(),
-        action: 'submit_message',
-        status: 'accepted',
-        acceptedAt: new Date().toISOString(),
-      },
-      state: 'prepared',
-      notice: await readNotice(host.storage),
-      ...origin,
-    });
-    await admitMessage(host.storage, operation);
-  }
-
-  try {
-    // The write is idempotent by its own request ID, so a retry never delivers the notice twice.
-    if (operation.notice) await writeNotice(host.harness, conversationId, request.operationId, operation.notice);
-
-    await host.harness.submit(input.content, {
-      session: conversationId,
-      operationId: request.operationId,
-      whenBusy: request.mode,
-      entry: input.entry,
-    });
-  } catch (error) {
-    if (error instanceof ConversationBusy) {
-      await withdrawMessage(host.storage, operation, previousMessage);
-
-      return failure('session_busy');
+  return whileAdmitting(host.storage, request.operationId, async () => {
+    if (!operation) {
+      operation = MessageOperation.parse({
+        request,
+        model: thread.model,
+        receipt: {
+          operationId: request.operationId,
+          sessionId: thread.sessionId,
+          conversationId,
+          runId: crypto.randomUUID(),
+          action: 'submit_message',
+          status: 'accepted',
+          acceptedAt: new Date().toISOString(),
+        },
+        state: 'prepared',
+        notice: await readNotice(host.storage),
+        ...origin,
+      });
+      await admitMessage(host.storage, operation);
     }
 
-    // Pi may have committed admission before its receipt was lost.
-    return failure('message_unconfirmed');
-  }
+    try {
+      // The write is idempotent by its own request ID, so a retry never delivers the notice twice.
+      if (operation.notice) await writeNotice(host.harness, conversationId, request.operationId, operation.notice);
 
-  await acceptMessage(host.storage, operation);
+      await host.harness.submit(input.content, {
+        session: conversationId,
+        operationId: request.operationId,
+        whenBusy: request.mode,
+        entry: input.entry,
+      });
+    } catch (error) {
+      if (error instanceof ConversationBusy) {
+        await withdrawMessage(host.storage, operation, previousMessage);
 
-  return success(OperationReceipt.parse(operation.receipt));
+        return failure('session_busy');
+      }
+
+      // Pi may have committed admission before its receipt was lost.
+      return failure('message_unconfirmed');
+    }
+
+    await acceptMessage(host.storage, operation);
+
+    return success(OperationReceipt.parse(operation.receipt));
+  });
 }
 
 /** The receipt of a message or cancellation in any conversation of the session. */

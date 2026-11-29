@@ -221,7 +221,7 @@ export class SessionThread extends DurableObject<Env> {
 
     if (!found.ok) return found;
 
-    // RPCs are resolved before the gate, because a throw inside it resets the Thread.
+    // RPCs are resolved before the gate, so a slow Catalog or provider never holds other admissions.
     const modelReady = await modelAvailable(this.models, found.value);
 
     // A retry of an admitted message gets its receipt and never starts, pays for or replaces a sandbox; nor does a new
@@ -237,13 +237,12 @@ export class SessionThread extends DurableObject<Env> {
     }
 
     await reconcileWithin(this.host, RECONCILE_BEFORE_ADMISSION_MS);
-    await this.beforeGate();
 
     // Armed before admission, so a crash right after it still leaves the recovered run with a keep-alive. If the
     // message is refused, the job's first tick finds no run and ends.
     await this.keepAlive.watch();
 
-    const result = await this.ctx.blockConcurrencyWhile(async () =>
+    const result = await this.gate(async () =>
       submitMessage(this.host, await this.owner(conversationId), conversationId, request, modelReady, origin),
     );
 
@@ -259,14 +258,19 @@ export class SessionThread extends DurableObject<Env> {
     return conversation ? success(conversation) : failure('conversation_not_found');
   }
 
+  private admissions: Promise<unknown> = Promise.resolve();
+
   /**
-   * One Catalog round trip before the admission gate, as the session projection's workspace read used to make. Nothing
-   * under the gate needs its answer, but without it a cancel right after a restart waits out blockConcurrencyWhile's
-   * limit (controls.test). ponytail: cause unconfirmed, likely Pi work resumed on open that needs an event the gate
-   * holds back; find it and remove this.
+   * The admission gate: admissions, cancellations and rewinds run one at a time, so no check is raced by another's
+   * write. An in-memory lock, not blockConcurrencyWhile: that holds back every other event, so Pi work started outside
+   * it (a commit-triggered summary write, another conversation's run) could not finish while the gated code waited
+   * behind it on Pi's storage queue, and the gate timed out and reset the Thread.
    */
-  private async beforeGate(): Promise<void> {
-    await this.workspaceState();
+  private gate<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.admissions.then(work);
+    this.admissions = run.catch(() => undefined);
+
+    return run;
   }
 
   /** The thread a conversation belongs to. Local storage and Pi reads only, so it is safe inside the admission gate. */
@@ -296,9 +300,8 @@ export class SessionThread extends DurableObject<Env> {
     const found = await this.conversation(conversationId);
 
     if (!found.ok) return found;
-    await this.beforeGate();
 
-    const admitted = await this.ctx.blockConcurrencyWhile(async () =>
+    const admitted = await this.gate(async () =>
       admitCancellation(this.host, await this.owner(conversationId), conversationId, request),
     );
 
@@ -373,9 +376,8 @@ export class SessionThread extends DurableObject<Env> {
     const found = (await this.open()) ?? (await this.conversation(conversationId));
 
     if (!found.ok) return respond(found);
-    await this.beforeGate();
     const cut = async () => rewind(this.host, await this.owner(conversationId), conversationId, request);
-    const result = await this.ctx.blockConcurrencyWhile(cut);
+    const result = await this.gate(cut);
     this.publish();
 
     return respond(result);
