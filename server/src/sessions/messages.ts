@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sessions/messages.ts
- * Used by: server/src/sessions/{cancellation,follow-up-delivery,projection,thread}.ts.
+ * Used by: server/src/sessions/{cancellation,follow-up-delivery,projection,subagent-host,thread}.ts.
  * Purpose: Message admission through Pi inbox and receipt lookup, and the projection of native input state onto the session (pending inputs, run, failure).
  */
 
@@ -36,6 +36,7 @@ import { failureFromDetail } from './failures.ts';
 import { sameRequest } from './idempotency.ts';
 import { isNotice, writeNotice } from './notice.ts';
 import { requireConversation } from './pi.ts';
+import { AGENT_MESSAGE_KIND } from './transcript.ts';
 
 export type MessageHost = { storage: DurableObjectStorage; harness: PiHarness };
 
@@ -300,7 +301,13 @@ export async function submitMessage(
         session: conversationId,
         operationId: request.operationId,
         whenBusy: request.mode,
-        entry: input.entry,
+        entry:
+          origin.source === 'agent'
+            ? {
+                kind: AGENT_MESSAGE_KIND,
+                data: { fromThreadId: origin.from.threadId, fromName: origin.from.name, kind: origin.from.kind },
+              }
+            : input.entry,
       });
     } catch (error) {
       if (error instanceof ConversationBusy) {

@@ -1,6 +1,6 @@
 /**
  * Path: server/test/lifecycle-rig.ts
- * Used by: server/test/{anthropic-live.test,attachments.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,environment-delivery.test,event-frames.test,git-clone-access.test,history-arguments.test,interaction.test,lifecycle.test,long-response.test,model-errors.test,queue-full.test,rewind.test,sandbox-cap.test,secret-requests.test,session-list.test,tool-events.test,tools.test,transcript.test,web.test}.ts.
+ * Used by: server/test/{anthropic-live.test,attachments.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,environment-delivery.test,event-frames.test,git-clone-access.test,history-arguments.test,interaction.test,lifecycle.test,long-response.test,model-errors.test,queue-full.test,rewind.test,sandbox-cap.test,secret-requests.test,session-list.test,subagents.test,tool-events.test,tools.test,transcript.test,web.test}.ts.
  * Purpose: A Worker with an interceptable sandbox and model, for lifecycle tests.
  */
 
@@ -124,12 +124,12 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
   const snapshot = async (id: string, conversationId?: string) =>
     Snapshot.parse(await (await api(conversation(id, conversationId) + '/snapshot')).json());
 
-  /** The session's primary thread in full, read from a snapshot of its active conversation. */
-  const thread = async (id: string) => {
-    const [primary] = (await session(id)).threads;
-    assert.ok(primary);
+  /** A thread in full (the primary unless `threadId` names another), read from a snapshot of its active conversation. */
+  const thread = async (id: string, threadId = id) => {
+    const found = (await session(id)).threads.find((summary) => summary.id === threadId);
+    assert.ok(found, `the session has thread ${threadId}`);
 
-    return (await snapshot(id, primary.activeConversationId)).thread;
+    return (await snapshot(id, found.activeConversationId)).thread;
   };
 
   const rig = {

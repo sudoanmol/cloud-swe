@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sessions/projection.ts
- * Used by: server/src/sessions/{summary,thread}.ts.
+ * Used by: server/src/sessions/{subagent-host,summary,thread}.ts.
  * Purpose: The public Session and Thread a Session DO shows: its stored record, with each thread's run, pending, compaction and todos read from its active conversation; the smaller read its list row is made from; and the remote commands a conversation's runs own.
  */
 

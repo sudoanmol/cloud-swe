@@ -1,6 +1,6 @@
 /**
  * Path: server/src/prompts/index.ts
- * Used by: server/src/tools/registry.ts.
+ * Used by: server/src/tools/{registry,subagents}.ts.
  * Purpose: The system prompt sections and built-in tool descriptions. The prose lives in Markdown so it can be read and iterated on directly.
  */
 
@@ -13,12 +13,14 @@ import system from './system.md';
 import bash from './tools/bash.md';
 import edit from './tools/edit.md';
 import read from './tools/read.md';
+import subagent from './tools/subagent.md';
 import write from './tools/write.md';
 
 export const toolDescriptions = {
   bash: bash.trim(),
   edit: edit.trim(),
   read: read.trim(),
+  subagent: subagent.trim(),
   write: write.trim(),
 };
 

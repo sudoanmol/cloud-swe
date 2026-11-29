@@ -56,6 +56,7 @@ import { type MessageOrigin, messageReceipt, submitMessage } from './messages.ts
 import { modelAvailable, sessionModels } from './models.ts';
 import { FIRST_CONVERSATION, openConversation, requireConversation } from './pi.ts';
 import { conversationCommands, sessionProjection, threadProjection } from './projection.ts';
+import { subagentHost } from './subagent-host.ts';
 import { movesSummary, summaryWriter } from './summary.ts';
 import { conversationState, history } from './transcript.ts';
 import { readyWorkspace } from './workspace-ready.ts';
@@ -79,7 +80,11 @@ export class SessionThread extends DurableObject<Env> {
         storage,
         {
           models: this.models,
-          registry: toolRegistry(this.host),
+          registry: toolRegistry(
+            this.host,
+            subagentHost(this.host, (conversationId, request, origin) => this.admit(conversationId, request, origin)),
+            (provider, id) => this.models.getModel(provider, id) !== undefined,
+          ),
           env: (target) => environment(this.host, String(target.conversationId)),
           onWake,
           settings: { steeringMode: 'all', followUpMode: 'one-at-a-time' },

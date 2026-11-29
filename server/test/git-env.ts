@@ -1,6 +1,6 @@
 /**
  * Path: server/test/git-env.ts
- * Used by: server/test/{egress.test,git-clone-access.test,git-proxy.test,github-live.test,initial-repo.test,two-clients.test}.ts.
+ * Used by: server/test/{egress.test,git-clone-access.test,git-proxy.test,github-live.test,initial-repo.test,subagent-worktrees.test,two-clients.test}.ts.
  * Purpose: A Worker wired to the fake GitHub (or the real one), plus session and sandbox token helpers for the Git tests.
  */
 
@@ -18,13 +18,14 @@ import { type Call, callApi, type Json, model, primaryOf, runEnded, sandboxFile,
 import { forwardOutbound, runtime } from './runtime.ts';
 
 /**
- * One Worker with a GitHub, a scripted model and the real Docker sandbox. `calls` holds one tool round per model turn.
+ * One Worker with a GitHub, a scripted model and the real Docker sandbox. `calls` holds one tool round per model turn,
+ * or picks each round from the request's body.
  * The GitHub is the fake, or the real one's App settings with `forwardOutbound` as its handler.
  */
 export async function gitWorker(
   fake: Pick<FakeGitHub, 'appSettings' | 'handle'>,
   port: number,
-  calls: Call[][] = [],
+  calls: Call[][] | ((body: string) => Promise<Call[]>) = [],
   bodies: string[] = [],
   settings: Record<string, string> = {},
 ) {
@@ -46,9 +47,10 @@ export async function gitWorker(
             const host = new URL(request.url).hostname;
 
             if (host === 'api.anthropic.com') {
-              bodies.push(await request.text());
+              const body = await request.text();
+              bodies.push(body);
 
-              return modelAnswer(model.id, calls.shift() ?? []);
+              return modelAnswer(model.id, Array.isArray(calls) ? (calls.shift() ?? []) : await calls(body));
             }
 
             if (host === 'api.github.com' || host === 'github.com') return fake.handle(request);

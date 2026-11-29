@@ -1,7 +1,7 @@
 /**
  * Path: server/test/tool-names.ts
  * Used by: server/test/messages.test.ts.
- * Purpose: Every tool a session offers, in registration order.
+ * Purpose: Every tool a session's primary thread offers, in registration order.
  */
 
 export const TOOL_NAMES = [
@@ -18,5 +18,6 @@ export const TOOL_NAMES = [
   'ask_user_question',
   'set_environment_variable',
   'request_network_secret',
+  'subagent',
   'codemode',
 ];

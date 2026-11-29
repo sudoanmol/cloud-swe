@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sessions/transcript.ts
- * Used by: server/src/sessions/{events,thread}.ts.
+ * Used by: server/src/sessions/{events,messages,thread}.ts.
  * Purpose: Projects Pi transcript and live tool state into history pages, snapshots and stream events, without copying them into another store.
  */
 
@@ -288,7 +288,7 @@ const plain = (record: EntryRecord): NonNullable<Entry['native']> =>
   );
 
 // A message another agent sent is placed with this entry kind, whose data names the sender.
-const AGENT_MESSAGE_KIND = 'cloud-swe.agent-message';
+export const AGENT_MESSAGE_KIND = 'cloud-swe.agent-message';
 
 const agentSource = (record: EntryRecord) => {
   const from = record.kind === AGENT_MESSAGE_KIND ? NativeAgentMessage.safeParse(record.data) : undefined;
