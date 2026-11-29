@@ -35,7 +35,14 @@ import { modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
 import { callApi, headers, type Json, model, runEnded, waitFor } from './rig.ts';
 import { configuredModel, forwardOutbound, runtime } from './runtime.ts';
-import { checkSandboxAdapter, checkSandboxListing, commandExited, newCommand } from './sandbox-live.ts';
+import {
+  checkDeleteGone,
+  checkDeletePaused,
+  checkSandboxAdapter,
+  checkSandboxListing,
+  commandExited,
+  newCommand,
+} from './sandbox-live.ts';
 
 // Billed: runs only with WORKSPACE_BACKEND=e2b, and every sandbox it creates is deleted.
 const live = process.env.WORKSPACE_BACKEND === 'e2b';
@@ -134,12 +141,12 @@ test(
       }
 
       assert.equal(state, 'stopped', 'the sandbox paused at its short deadline');
+      await checkDeletePaused(env, sandboxId);
     } finally {
       await run(deleteWorkspace(env, sandboxId));
     }
 
-    await run(deleteWorkspace(env, sandboxId));
-    assert.equal(await run(inspectWorkspace(env, sandboxId)), 'deleted');
+    await checkDeleteGone(env, sandboxId);
     await assert.rejects(run(resumeWorkspace(env, sandboxId, 300)), { reason: 'expired' });
     await assert.rejects(readRemoteFile(env, workspace, '/tmp/anything', signal()), { code: 'not_found' });
   },
