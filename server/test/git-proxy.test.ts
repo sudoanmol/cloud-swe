@@ -231,11 +231,10 @@ test("GitHub's 429s are retried, and a push body is sent again", { timeout: 180_
     });
 
     assert.equal(pushed.code, 0, pushed.output);
-    // One warning per retried 429, naming the request and the wait but never the token.
-    const warnings = output.split('\n').filter((line) => line.includes('GitHub rate limited a Git request'));
-    assert.equal(warnings.length, 2, output);
-    assert.match(warnings[0] ?? '', /path: '\/octo\/hello\.git\/info\/refs', attempt: 1, waitMs: 2000/);
-    assert.match(warnings[1] ?? '', /attempt: 2, waitMs: 4000/);
+    // One warning per retried 429, naming the request and the wait but never the token. Workerd prints each over lines.
+    assert.equal(output.split('GitHub rate limited a Git request').length - 1, 2, output);
+    assert.match(output, /path: '\/octo\/hello\.git\/info\/refs',\s+attempt: 1,\s+waitMs: 2000/);
+    assert.match(output, /attempt: 2,\s+waitMs: 4000/);
     assert.ok(!output.includes(fake.installationToken('octo')));
     assert.equal(fake.refuseGit, 0);
     assert.equal(await fake.sha('octo', 'hello', branch), pushed.output.trim().split('\n').at(-1));
