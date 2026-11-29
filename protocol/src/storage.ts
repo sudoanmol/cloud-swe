@@ -259,6 +259,12 @@ export const StoredUploads = storedRecord({ ids: z.array(AttachmentId).max(UNSEN
 
 export type StoredUploads = z.infer<typeof StoredUploads>;
 
+// R2 keys of evicted or duplicate attachment files still owed a delete (key `pending-file-deletes`). A key leaves
+// once R2 confirms its delete, so the list is normally empty or absent.
+export const StoredFileDeletes = storedRecord({ keys: z.array(z.string().min(1)) });
+
+export type StoredFileDeletes = z.infer<typeof StoredFileDeletes>;
+
 // A history cursor: bound to one conversation, so it is refused on another.
 export const HistoryPosition = z.strictObject({
   sessionId: SessionId,
