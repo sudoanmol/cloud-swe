@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sessions/attachments.ts
- * Used by: server/src/sessions/{messages,models,routes,thread,transcript}.ts.
+ * Used by: server/src/sessions/{file-deletes,messages,models,routes,thread,transcript}.ts.
  * Purpose: A session's image attachments: two files each in R2 (the model copy and the optional original), small rows in the Thread that name them, a message's image input as placeholders, and the swap of placeholders for the model copies' public bucket addresses in each model request.
  */
 
@@ -11,6 +11,7 @@ import { Attachment, type ImageMediaType } from '@cloud-swe/protocol/attachments
 import { NativeImageMessage } from '@cloud-swe/protocol/native';
 import {
   StoredAttachment,
+  StoredFileDeletes,
   type StoredImageFile,
   StoredUploads,
   UNSENT_UPLOAD_LIMIT,
@@ -21,7 +22,20 @@ import { z } from 'zod';
 
 import type { Env } from '../env.ts';
 import { apiError, failure, respond, type Result, success } from '../errors.ts';
-import { type KvReader, readParsed } from '../storage.ts';
+import { type KvReader, type KvWriter, readParsed } from '../storage.ts';
+
+// The Thread's outbox of attachment files owed an R2 delete; file-deletes.ts retries it.
+export const OUTBOX = 'pending-file-deletes';
+
+export const owedKeys = async (storage: KvReader) => (await readParsed(storage, OUTBOX, StoredFileDeletes))?.keys ?? [];
+
+/** Adds files to the outbox, in the transaction that drops the row naming them. */
+async function oweDeletes(tx: KvReader & KvWriter, keys: readonly string[]): Promise<void> {
+  if (keys.length === 0) return;
+  const owed = await owedKeys(tx);
+
+  await tx.put(OUTBOX, StoredFileDeletes.parse({ keys: [...new Set([...owed, ...keys])] }));
+}
 
 // Not `pi.*`: an application kind. A user message with images is placed as it, with data naming each image's attachment.
 const IMAGE_MESSAGE_KIND = 'cloud-swe.user';
@@ -155,10 +169,12 @@ export async function storeFile(
 /**
  * Records a file just stored in R2, or answers a retry: the same type and bytes under the ID are the same upload
  * (200), others a conflict, and either way the new copy is deleted. A new attachment past UNSENT_UPLOAD_LIMIT removes
- * the oldest unsent one with its files, so an abandoned draft never blocks a new upload.
+ * the oldest unsent one with its files, so an abandoned draft never blocks a new upload. Files to delete go into the
+ * outbox with the row change, and `settleDeletes` deletes them from R2, retrying until R2 confirms.
  */
 export async function recordUpload(
   host: AttachmentHost,
+  settleDeletes: () => Promise<void>,
   id: string,
   file: AttachmentFile,
   stored: StoredImageFile,
@@ -167,7 +183,12 @@ export async function recordUpload(
     const saved = await readParsed(tx, attachmentKey(id), StoredAttachment);
     const kept = saved?.[file];
 
-    if (kept) return { existing: kept, removed: [stored.key] };
+    if (kept) {
+      await oweDeletes(tx, [stored.key]);
+
+      return { existing: kept, removed: true };
+    }
+
     const evicted: string[] = [];
 
     if (!saved) {
@@ -181,13 +202,16 @@ export async function recordUpload(
       evicted.map(async (old) => keysOf(await readParsed(tx, attachmentKey(old), StoredAttachment))),
     );
 
+    const keys = files.flat();
+
     await tx.delete(evicted.map(attachmentKey));
     await tx.put(attachmentKey(id), StoredAttachment.parse({ ...saved, sent: saved?.sent ?? false, [file]: stored }));
+    await oweDeletes(tx, keys);
 
-    return { existing: undefined, removed: files.flat() };
+    return { existing: undefined, removed: keys.length > 0 };
   });
 
-  if (removed.length > 0) await host.env.ATTACHMENTS.delete(removed);
+  if (removed) await settleDeletes();
 
   if (!existing)
     return respond(success(Attachment.parse({ id, mediaType: stored.mediaType, bytes: stored.bytes })), 201);

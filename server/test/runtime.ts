@@ -69,6 +69,22 @@ const signedInEntry = `
       }),
   });
 
+  // Test-only: while set (POST /test/r2-deletes with 'fail' or 'ok'), every Thread's R2 deletes throw.
+  let r2DeletesFail = false;
+
+  const failingDeletes = (bucket) =>
+    new Proxy(bucket, {
+      get(target, name) {
+        if (name === 'delete') {
+          return (keys) => (r2DeletesFail ? Promise.reject(new Error('R2 is down')) : target.delete(keys));
+        }
+
+        const value = target[name];
+
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+
   export class SessionThreadV2 extends SessionThread {
     constructor(ctx, env) {
       const calls = {};
@@ -76,6 +92,7 @@ const signedInEntry = `
         ...env,
         CATALOG: counted(env.CATALOG, calls, 'catalog.'),
         CREDENTIALS: counted(env.CREDENTIALS, calls, 'credentials.'),
+        ATTACHMENTS: failingDeletes(env.ATTACHMENTS),
       });
       this.calls = calls;
     }
@@ -110,6 +127,12 @@ const signedInEntry = `
       if (calls) return Response.json(await env.THREADS.get(env.THREADS.idFromName(calls[1])).crossObjectCalls());
 
       if (new URL(request.url).pathname === '/test/stub-calls') return Response.json(stubCalls);
+
+      if (new URL(request.url).pathname === '/test/r2-deletes') {
+        r2DeletesFail = (await request.text()) === 'fail';
+
+        return new Response(null, { status: 204 });
+      }
 
       return app.fetch(request, countedStubs(env, stubCalls.worker), context);
     },

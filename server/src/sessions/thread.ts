@@ -45,6 +45,7 @@ import { admitCancellation, executeCancellation } from './cancellation.ts';
 import { startCompaction } from './compaction.ts';
 import { rewind } from './conversations.ts';
 import { events } from './events.ts';
+import { fileCleanupJob } from './file-deletes.ts';
 import { keepAliveJob } from './keep-alive.ts';
 import { messageReceipt, submitMessage } from './messages.ts';
 import { modelAvailable, sessionModels } from './models.ts';
@@ -102,6 +103,8 @@ export class SessionThread extends DurableObject<Env> {
     () => this.publish(),
   );
 
+  private readonly fileCleanup = fileCleanupJob(() => this.host);
+
   private readonly host: ToolHost = {
     env: this.env,
     storage: this.ctx.storage,
@@ -142,6 +145,7 @@ export class SessionThread extends DurableObject<Env> {
     .use(this.reconciler)
     .use(this.keepAlive)
     .use(this.delivery)
+    .use(this.fileCleanup.job)
     .use(this.summary.retry);
 
   /** The early 404: a Thread that holds no session answers before starting Pi, so an unknown ID writes nothing. */
@@ -421,7 +425,7 @@ export class SessionThread extends DurableObject<Env> {
   async recordUpload(id: string, file: AttachmentFile, stored: StoredImageFile): Promise<Response> {
     const absent = await this.open();
 
-    if (!absent) return recordUpload(this.host, id, file, stored);
+    if (!absent) return recordUpload(this.host, this.fileCleanup.settle, id, file, stored);
     await this.env.ATTACHMENTS.delete(stored.key);
 
     return respond(absent);

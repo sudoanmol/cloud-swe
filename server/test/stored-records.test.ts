@@ -13,6 +13,7 @@ import {
   repoView,
   SessionCreation,
   sessionView,
+  StoredFileDeletes,
   StoredQuestion,
   StoredSecretRequest,
   StoredSessionSummary,
@@ -697,4 +698,20 @@ test('background command rows read through the current code and project to the p
       endedAt: BACKGROUND_V0.stopped.endedAt,
     },
   ]);
+});
+
+// Captured 2026-11-28 as the first version of the file-delete outbox writes it. Do not edit: a later change to the kind
+// needs an upgrade step that reads this.
+const FILE_DELETES_V0 = {
+  keys: [
+    '6f1c2b8e-3d4a-4f5b-9c6d-7e8f9a0b1c2d/1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e/model/2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f',
+    '6f1c2b8e-3d4a-4f5b-9c6d-7e8f9a0b1c2d/1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e/original/3d4e5f6a-7b8c-4d9e-8f0a-2b3c4d5e6f7a',
+  ],
+  version: 0,
+};
+
+test('a file-delete outbox row reads through the current code', async () => {
+  const rows = memoryStorage(new Map([['pending-file-deletes', FILE_DELETES_V0]]));
+
+  assert.deepEqual(await readParsed(rows, 'pending-file-deletes', StoredFileDeletes), FILE_DELETES_V0);
 });

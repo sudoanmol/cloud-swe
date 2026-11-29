@@ -202,6 +202,11 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     base: () => base,
     /** The R2 bucket that holds image attachments. */
     attachments: () => mf.getR2Bucket('ATTACHMENTS'),
+    /** Makes every Thread's R2 deletes fail until set back to 'ok'. */
+    r2Deletes: async (state: 'fail' | 'ok') => {
+      const response = await fetch(new URL('/test/r2-deletes', base), { method: 'POST', body: state });
+      assert.equal(response.status, 204);
+    },
     /** The Worker's persistence directory. */
     storage,
     restart: async () => {
