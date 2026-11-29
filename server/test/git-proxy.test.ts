@@ -11,7 +11,7 @@ import { setTimeout } from 'node:timers/promises';
 import { branchSuffix } from '../src/git/repos.ts';
 import { createSession, getSession, gitToken, gitWorker } from './git-env.ts';
 import { FakeGitHub } from './github-fake.ts';
-import { sandboxFile, sandboxRun, storedText, waitFor } from './rig.ts';
+import { printed, sandboxFile, sandboxRun, storedText, waitFor } from './rig.ts';
 
 test(
   'a real git client clones, fetches and pushes through the proxy, and the installation token stays in the Worker',
@@ -221,13 +221,22 @@ test("GitHub's 429s are retried, and a push body is sent again", { timeout: 180_
     await waitFor(() => sandboxFile(workspace, 'hello/README'));
     const branch = `cloud-swe/work-${branchSuffix(created.id)}`;
     fake.refuseGit = 2;
+    let pushed = { code: -1, output: '' };
 
-    const pushed = await sandboxRun(
-      workspace,
-      `cd hello && git checkout -q -b work && echo one > one.txt && git add one.txt && git commit -qm one && git push origin HEAD:${branch} && git rev-parse HEAD`,
-    );
+    const output = await printed(async () => {
+      pushed = await sandboxRun(
+        workspace,
+        `cd hello && git checkout -q -b work && echo one > one.txt && git add one.txt && git commit -qm one && git push origin HEAD:${branch} && git rev-parse HEAD`,
+      );
+    });
 
     assert.equal(pushed.code, 0, pushed.output);
+    // One warning per retried 429, naming the request and the wait but never the token.
+    const warnings = output.split('\n').filter((line) => line.includes('GitHub rate limited a Git request'));
+    assert.equal(warnings.length, 2, output);
+    assert.match(warnings[0] ?? '', /path: '\/octo\/hello\.git\/info\/refs', attempt: 1, waitMs: 2000/);
+    assert.match(warnings[1] ?? '', /attempt: 2, waitMs: 4000/);
+    assert.ok(!output.includes(fake.installationToken('octo')));
     assert.equal(fake.refuseGit, 0);
     assert.equal(await fake.sha('octo', 'hello', branch), pushed.output.trim().split('\n').at(-1));
 
