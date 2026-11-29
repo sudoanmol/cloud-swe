@@ -1,6 +1,6 @@
 /**
  * Path: server/src/thread-store.ts
- * Used by: server/src/git/access.ts, server/src/prompts/index.ts, server/src/sandbox/{background,commands,egress,host}.ts, server/src/sessions/{background,cancellation,conversations,keep-alive,messages,projection,summary,thread,workspace-ready}.ts, server/src/tools/{environment,secret-requests}.ts.
+ * Used by: server/src/git/access.ts, server/src/prompts/index.ts, server/src/sandbox/{background,commands,egress,host}.ts, server/src/sessions/{background,cancellation,conversations,deletion,keep-alive,messages,projection,summary,thread,workspace-ready}.ts, server/src/tools/{environment,secret-requests}.ts.
  * Purpose: The Thread DO's session, message-intent and cancellation storage keys and their parsing, in one place, with each conversation's current-message and current-cancellation pointers.
  */
 
@@ -26,6 +26,17 @@ export async function requireSession(storage: Reader): Promise<StoredSession> {
 
 export async function writeSession(storage: Writer, session: z.input<typeof StoredSession>) {
   await storage.put('session', StoredSession.parse(session));
+}
+
+/** The session archived, keeping the first time on a repeat, or unarchived. */
+export const withArchive = (session: StoredSession, archived: boolean): StoredSession => ({
+  ...session,
+  archivedAt: archived ? (session.archivedAt ?? new Date().toISOString()) : null,
+});
+
+/** The first step of a teardown: from here on the Thread holds no session, and every route answers 404. */
+export async function removeSession(storage: Pick<DurableObjectStorage, 'delete'>) {
+  await storage.delete('session');
 }
 
 export async function readMessage(storage: Reader, id: string): Promise<MessageOperation | undefined> {
@@ -70,7 +81,8 @@ export async function readNotice(storage: Reader): Promise<string | undefined> {
 
 /**
  * One atomic write: the intent and its conversation's current-message pointer never disagree. A pending notice moves
- * into the intent.
+ * into the intent. A new message unarchives the session, before Pi has it, so an archived session holds no message
+ * admitted since it was archived.
  */
 export async function admitMessage(storage: Pick<DurableObjectStorage, 'transaction'>, operation: MessageOperation) {
   await storage.transaction(async (tx) => {
@@ -78,6 +90,9 @@ export async function admitMessage(storage: Pick<DurableObjectStorage, 'transact
     await writePointer(tx, 'currentMessage', operation.receipt.conversationId, operation.request.operationId);
 
     if (operation.notice) await tx.delete('pendingNotice');
+    const session = await requireSession(tx);
+
+    if (session.archivedAt !== null) await writeSession(tx, withArchive(session, false));
   });
 }
 

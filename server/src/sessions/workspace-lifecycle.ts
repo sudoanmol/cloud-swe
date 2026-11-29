@@ -283,8 +283,8 @@ export class WorkspaceLifecycle {
     return 'running';
   }
 
-  /** The alarm: delete sandboxes idle past the limit, then orphans, then wake again for the next one. */
-  async sweep(): Promise<void> {
+  /** The alarm's sweep: delete sandboxes idle past the limit or delete-pending, then orphans. Returns when it is next due. */
+  async sweep(): Promise<number> {
     const { deleteAfterMs } = workspaceSettings(this.env);
     let next = Infinity;
 
@@ -308,9 +308,7 @@ export class WorkspaceLifecycle {
       else await this.patch(entry.id, ({ deletePending: _done, ...e }) => e);
     }
 
-    next = Math.min(next, await this.sweepOrphans(deleteAfterMs));
-
-    if (next !== Infinity) await this.storage.setAlarm(Math.max(next, Date.now() + 1000));
+    return Math.min(next, await this.sweepOrphans(deleteAfterMs));
   }
 
   /**

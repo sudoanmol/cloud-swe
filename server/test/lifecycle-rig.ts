@@ -1,6 +1,6 @@
 /**
  * Path: server/test/lifecycle-rig.ts
- * Used by: server/test/{anthropic-live.test,attachments.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,environment-delivery.test,event-frames.test,git-clone-access.test,history-arguments.test,interaction.test,lifecycle.test,long-response.test,model-errors.test,native-content.test,queue-full.test,rewind.test,sandbox-cap.test,secret-requests.test,session-list.test,tool-events.test,tools.test,transcript.test,web.test}.ts.
+ * Used by: server/test/{anthropic-live.test,archive.test,attachments.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,environment-delivery.test,event-frames.test,git-clone-access.test,history-arguments.test,interaction.test,lifecycle.test,long-response.test,model-errors.test,native-content.test,queue-full.test,rewind.test,sandbox-cap.test,secret-requests.test,session-delete.test,session-list.test,tool-events.test,tools.test,transcript.test,web.test}.ts.
  * Purpose: A Worker with an interceptable sandbox and model, for lifecycle tests.
  */
 
@@ -202,7 +202,7 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     base: () => base,
     /** The R2 bucket that holds image attachments. */
     attachments: () => mf.getR2Bucket('ATTACHMENTS'),
-    /** Makes every Thread's R2 deletes fail until set back to 'ok'. */
+    /** Makes every R2 delete, and the Catalog's lists of what to delete, fail until set back to 'ok'. A restart clears it. */
     r2Deletes: async (state: 'fail' | 'ok') => {
       const response = await fetch(new URL('/test/r2-deletes', base), { method: 'POST', body: state });
       assert.equal(response.status, 204);

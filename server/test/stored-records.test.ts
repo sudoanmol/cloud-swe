@@ -1,7 +1,7 @@
 /**
  * Path: server/test/stored-records.test.ts
  * Used by: pnpm test.
- * Purpose: Rows exactly as production stored them before records were versioned (version 0) read through the current code, upgrade on read, and project to the public shapes clients get.
+ * Purpose: Rows exactly as production stored them, from before records were versioned (version 0) and before each later upgrade, read through the current code, upgrade on read, and project to the public shapes clients get.
  */
 
 import assert from 'node:assert/strict';
@@ -25,6 +25,7 @@ import { readRepos } from '../src/git/repos.ts';
 import { backgroundProjection, readBackground } from '../src/sandbox/background.ts';
 import {
   fillSummaries,
+  listDeletions,
   listSummaries,
   readCreation,
   readSessionCreation,
@@ -32,7 +33,7 @@ import {
   writeSummary,
 } from '../src/sessions/catalog-store.ts';
 import { sameRequest } from '../src/sessions/idempotency.ts';
-import { readParsed } from '../src/storage.ts';
+import { readParsed, reading } from '../src/storage.ts';
 import {
   currentCancellation,
   currentMessageId,
@@ -341,7 +342,7 @@ function storage() {
 test('version-0 Thread and Catalog rows read through the current code', async () => {
   const rows = storage();
 
-  // Version 1 added the title; the public-only fields drop out.
+  // Version 1 added the title and version 2 archiving; the public-only fields drop out.
   assert.deepEqual(await readSession(rows), {
     id: sessionId,
     runtime: V0.session.runtime,
@@ -349,8 +350,9 @@ test('version-0 Thread and Catalog rows read through the current code', async ()
     workspace: { id: V0.session.workspace.id },
     environment: 'dev',
     title: null,
+    archivedAt: null,
     createdAt: V0.session.createdAt,
-    version: 1,
+    version: 2,
   });
 
   // Version 1 lifted the template and model out of the request, which keeps what the client sent.
@@ -400,7 +402,7 @@ test('an upgraded row is what the next write stores; a current row is not upgrad
   assert.deepEqual(rows.rows.get('session'), { ...upgraded, title: 'Named' });
   assert.equal((await readSession(rows))?.title, 'Named');
 
-  rows.rows.set('session', { ...upgraded, version: 2 });
+  rows.rows.set('session', { ...upgraded, version: 3 });
   await assert.rejects(readSession(rows));
 });
 
@@ -443,6 +445,7 @@ test('version-0 rows project to the public shapes clients get', async () => {
   assert.deepEqual(sessionView(stored, { ...live, run: { kind: 'idle' }, usage, workspaceState }), {
     ...shown,
     title: null,
+    archivedAt: null,
     activeConversationId: runtime.conversationId,
     backgroundCommands: [],
     usage,
@@ -509,10 +512,17 @@ test('sessions indexed before list rows are listed once the Catalog starts, with
   const later = '7d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
 
   await fillSummaries(catalog);
-  const { sessions, next } = await listSummaries(catalog, undefined, 10);
+  const { sessions, next } = await listSummaries(catalog, 'activity', undefined, 10);
 
   // What the Catalog alone can say about them; each session writes its real row the next time it starts.
-  const derived = { title: null, preview: null, run: { kind: 'idle' }, openRequests: 0, activeConversationId: '1' };
+  const derived = {
+    title: null,
+    preview: null,
+    run: { kind: 'idle' },
+    openRequests: 0,
+    activeConversationId: '1',
+    archivedAt: null,
+  };
 
   assert.deepEqual(sessions, [
     { id: later, ...derived, createdAt: '2026-11-15T18:00:00.000Z', updatedAt: '2026-11-15T18:00:00.000Z' },
@@ -538,7 +548,7 @@ test('sessions indexed before list rows are listed once the Catalog starts, with
   );
   rows.rows.set(`session:2026-11-10T09:30:00.000Z:${sessionId}`, V0.plainCreation);
   await fillSummaries(catalog);
-  assert.equal((await listSummaries(catalog, undefined, 10)).sessions[0]?.title, 'Named');
+  assert.equal((await listSummaries(catalog, 'activity', undefined, 10)).sessions[0]?.title, 'Named');
 });
 
 // Captured 2026-11-17: requests as the code before `afterEntry` stored them, with the version every write stores. Do not
@@ -714,4 +724,64 @@ test('a file-delete outbox row reads through the current code', async () => {
   const rows = memoryStorage(new Map([['pending-file-deletes', FILE_DELETES_V0]]));
 
   assert.deepEqual(await readParsed(rows, 'pending-file-deletes', StoredFileDeletes), FILE_DELETES_V0);
+});
+
+// Captured 2026-11-28 as the code before archiving stored them: a renamed session (version 1), its list row in the
+// Catalog (version 0), and the first version of a deletion's tombstone. Do not edit.
+const BEFORE_ARCHIVING = {
+  session: {
+    id: '5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b',
+    runtime: { conversationId: '2', rewoundAt: '2026-11-20T12:00:00.000Z' },
+    model: { provider: 'anthropic', id: 'claude-sonnet-5-5' },
+    workspace: { id: '6f7a8b9c-0d1e-4f2a-8b3c-4d5e6f7a8b9c' },
+    environment: null,
+    title: 'Fix the parser',
+    createdAt: '2026-11-20T10:00:00.000Z',
+    version: 1,
+  },
+  summary: {
+    sessionId: '5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b',
+    activeConversationId: '2',
+    title: 'Fix the parser',
+    preview: 'All tests pass now',
+    run: { kind: 'completed', runId: '7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d' },
+    openRequests: 1,
+    createdAt: '2026-11-20T10:00:00.000Z',
+    updatedAt: '2026-11-20T12:30:00.000Z',
+    version: 0,
+  },
+  deletion: {
+    sessionId: '5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b',
+    requestedAt: '2026-12-28T10:00:00.000Z',
+    tornDownAt: '2026-12-28T10:00:00.420Z',
+    completedAt: null,
+    version: 0,
+  },
+};
+
+test('sessions and list rows from before archiving read as unarchived, and a tombstone reads as stored', async () => {
+  const { session, summary, deletion } = BEFORE_ARCHIVING;
+
+  const rows = memoryStorage(
+    new Map<string, unknown>([
+      ['session', session],
+      [`activity:${summary.updatedAt}:${summary.sessionId}`, summary],
+      [`summary:${summary.sessionId}`, `activity:${summary.updatedAt}:${summary.sessionId}`],
+      [`deleted:${deletion.sessionId}`, deletion],
+    ]),
+  );
+
+  // SAFETY: the fake answers every storage call these functions make.
+  const catalog = rows as never;
+
+  assert.deepEqual(await readSession(rows), { ...session, archivedAt: null, version: 2 });
+  assert.deepEqual(reading(StoredSessionSummary).parse(summary), { ...summary, archivedAt: null, version: 1 });
+
+  const { sessionId: id, version: _version, ...shown } = summary;
+  assert.deepEqual((await listSummaries(catalog, 'activity', undefined, 10)).sessions, [
+    { ...shown, id, archivedAt: null },
+  ]);
+  assert.deepEqual(await listSummaries(catalog, 'archived', undefined, 10), { sessions: [], next: undefined });
+
+  assert.deepEqual(await listDeletions(catalog), [deletion]);
 });

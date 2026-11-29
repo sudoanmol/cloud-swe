@@ -11,6 +11,7 @@ import {
   ConversationParams,
   CreateSessionRequest,
   EventsQuery,
+  ListSessionsQuery,
   ListSessionsResponse,
   OperationParams,
   PageQuery,
@@ -24,7 +25,7 @@ import { ATTACHMENT_LIMITS, AttachmentParams, ImageMediaType } from '@cloud-swe/
 import { BackgroundCommandParams, BackgroundOutputQuery } from '@cloud-swe/protocol/background';
 import { AnswerSecretRequest, SecretRequestParams } from '@cloud-swe/protocol/environments';
 import { AnswerQuestionRequest, QuestionParams } from '@cloud-swe/protocol/interaction';
-import { SummaryListPosition } from '@cloud-swe/protocol/storage';
+import { ArchivedListPosition, SummaryListPosition } from '@cloud-swe/protocol/storage';
 import type { Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { z } from 'zod';
@@ -135,21 +136,23 @@ export function sessionRoutes(app: App): void {
     return catalog.createSession(parsed.data);
   });
 
+  // The main list, or with `archived=true` the archived one; each has its own cursors.
   app.get('/v1/sessions', async (c) => {
-    const parsed = PageQuery.safeParse(c.req.query());
+    const parsed = ListSessionsQuery.safeParse(c.req.query());
 
     if (!parsed.success) return apiError('invalid_request');
+    const list = parsed.data.archived ? 'archived' : 'activity';
     let before: string | undefined;
 
     if (parsed.data.cursor) {
       try {
-        before = SummaryListPosition.parse(atob(parsed.data.cursor));
+        before = (parsed.data.archived ? ArchivedListPosition : SummaryListPosition).parse(atob(parsed.data.cursor));
       } catch {
         return apiError('invalid_cursor');
       }
     }
 
-    const { sessions, next } = await catalogStub(c.env).listSessions(before, parsed.data.limit);
+    const { sessions, next } = await catalogStub(c.env).listSessions(list, before, parsed.data.limit);
 
     return c.json(ListSessionsResponse.parse({ sessions, nextCursor: next === undefined ? null : btoa(next) }));
   });
@@ -161,7 +164,17 @@ export function sessionRoutes(app: App): void {
 
   app.patch(
     '/v1/sessions/:sessionId',
-    postToThread(SessionParams, RenameSessionRequest, (thread, { title }) => thread.rename(title)),
+    postToThread(SessionParams, RenameSessionRequest, (thread, { title }) => thread.update({ title })),
+  );
+
+  app.post(
+    '/v1/sessions/:sessionId/archive',
+    threadRoute(SessionParams, (thread) => thread.update({ archived: true })),
+  );
+
+  app.post(
+    '/v1/sessions/:sessionId/unarchive',
+    threadRoute(SessionParams, (thread) => thread.update({ archived: false })),
   );
 
   app.post(

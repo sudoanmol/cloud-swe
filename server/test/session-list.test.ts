@@ -187,6 +187,8 @@ const routes: Array<[method: string, path: string, body?: object]> = [
   ['POST', '/v1/sessions', { operationId }],
   ['GET', `/v1/sessions/${id}`],
   ['PATCH', `/v1/sessions/${id}`, { title: 'Named' }],
+  ['POST', `/v1/sessions/${id}/archive`],
+  ['POST', `/v1/sessions/${id}/unarchive`],
   ['POST', `${conversation}/messages`, { operationId, text: 'Hello' }],
   ['POST', `${conversation}/cancel`, { operationId, runId: operationId }],
   ['POST', `${conversation}/compact`, {}],

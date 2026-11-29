@@ -43,9 +43,31 @@ const signedInEntry = `
     return { ...env, THREADS: count('THREADS'), CREDENTIALS: count('CREDENTIALS') };
   }
 
+  // Test-only: while set (POST /test/r2-deletes with 'fail' or 'ok'), every Thread's and the Catalog's R2 deletes, and
+  // the lists that find what to delete, throw.
+  let r2DeletesFail = false;
+
+  const failingDeletes = (bucket) =>
+    new Proxy(bucket, {
+      get(target, name) {
+        if (name === 'delete' || name === 'list') {
+          return (arg) => (r2DeletesFail ? Promise.reject(new Error('R2 is down')) : target[name](arg));
+        }
+
+        const value = target[name];
+
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+
   export class CatalogV2 extends Catalog {
     constructor(ctx, env) {
-      super(ctx, countedStubs(env, stubCalls.catalog));
+      super(ctx, countedStubs({ ...env, ATTACHMENTS: failingDeletes(env.ATTACHMENTS) }, stubCalls.catalog));
+    }
+
+    // Test-only: a session's deletion tombstone as stored, read at /test/deletions/<sessionId>.
+    async storedDeletion(sessionId) {
+      return (await this.ctx.storage.get('deleted:' + sessionId)) ?? null;
     }
   }
 
@@ -69,22 +91,6 @@ const signedInEntry = `
       }),
   });
 
-  // Test-only: while set (POST /test/r2-deletes with 'fail' or 'ok'), every Thread's R2 deletes throw.
-  let r2DeletesFail = false;
-
-  const failingDeletes = (bucket) =>
-    new Proxy(bucket, {
-      get(target, name) {
-        if (name === 'delete') {
-          return (keys) => (r2DeletesFail ? Promise.reject(new Error('R2 is down')) : target.delete(keys));
-        }
-
-        const value = target[name];
-
-        return typeof value === 'function' ? value.bind(target) : value;
-      },
-    });
-
   export class SessionThreadV2 extends SessionThread {
     constructor(ctx, env) {
       const calls = {};
@@ -103,6 +109,8 @@ const signedInEntry = `
   }
 
   const callsTest = new RegExp('^/test/sessions/([^/]+)/calls$');
+
+  const deletionTest = new RegExp('^/test/deletions/([^/]+)$');
 
   const user = { id: '42', name: 'Octo Cat', email: '42+octo@users.noreply.github.com', githubId: '42' };
 
@@ -127,6 +135,13 @@ const signedInEntry = `
       if (calls) return Response.json(await env.THREADS.get(env.THREADS.idFromName(calls[1])).crossObjectCalls());
 
       if (new URL(request.url).pathname === '/test/stub-calls') return Response.json(stubCalls);
+      const deletion = deletionTest.exec(new URL(request.url).pathname);
+
+      if (deletion) {
+        const catalog = env.CATALOG.get(env.CATALOG.idFromName('personal'));
+
+        return Response.json(await catalog.storedDeletion(deletion[1]));
+      }
 
       if (new URL(request.url).pathname === '/test/r2-deletes') {
         r2DeletesFail = (await request.text()) === 'fail';

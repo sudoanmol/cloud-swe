@@ -35,7 +35,7 @@ import { commandReconciler, interruptCommands, reconcileWithin } from '../sandbo
 import { networkAuthorization } from '../sandbox/egress.ts';
 import { environment } from '../sandbox/environment.ts';
 import type { ToolHost } from '../sandbox/host.ts';
-import { hasMessage, readMessage, readSession, requireSession, writeSession } from '../thread-store.ts';
+import { withArchive, hasMessage, readMessage, readSession, requireSession, writeSession } from '../thread-store.ts';
 import { answerQuestion, deliverAnswers } from '../tools/questions.ts';
 import { toolRegistry } from '../tools/registry.ts';
 import { answerSecretRequest, deliverSecretAnswers, type SecretAnswerHost } from '../tools/secret-requests.ts';
@@ -44,6 +44,7 @@ import { type BackgroundAction, backgroundRequest } from './background.ts';
 import { admitCancellation, executeCancellation } from './cancellation.ts';
 import { startCompaction } from './compaction.ts';
 import { rewind } from './conversations.ts';
+import { claimDeletion, refusedIfGone, teardownThread, whileHeld } from './deletion.ts';
 import { events } from './events.ts';
 import { fileCleanupJob } from './file-deletes.ts';
 import { keepAliveJob } from './keep-alive.ts';
@@ -211,7 +212,9 @@ export class SessionThread extends DurableObject<Env> {
   // The RPC methods the session routes call answer with HTTP responses, from the domain's results.
 
   async submitMessage(conversationId: string, request: SubmitMessageRequest): Promise<Response> {
-    return respond((await this.open()) ?? (await this.admit(conversationId, request)), 202);
+    const refused = refusedIfGone(this.ctx);
+
+    return respond((await this.open()) ?? (await this.admit(conversationId, request).catch(refused)), 202);
   }
 
   /** `system` marks a message the server wrote rather than the user. Private, so no RPC caller can set it. */
@@ -247,7 +250,7 @@ export class SessionThread extends DurableObject<Env> {
     // message is refused, the job's first tick finds no run and ends.
     await this.keepAlive.watch();
 
-    const result = await this.ctx.blockConcurrencyWhile(async () =>
+    const result = await whileHeld(this.ctx, async () =>
       submitMessage(
         this.host,
         await sessionProjection(this.host, workspace),
@@ -461,16 +464,26 @@ export class SessionThread extends DurableObject<Env> {
     return sessionProjection(this.host, await this.workspaceState());
   }
 
-  /** Renames the session. Errors only through API_ERRORS; the route has checked the title. */
-  async rename(title: string): Promise<Response> {
-    const absent = await this.open();
+  /** Renames, archives or unarchives the session; repeating a change changes nothing. The route has checked it. */
+  async update(change: { title?: string; archived?: boolean }): Promise<Response> {
+    const saved = (await this.open()) ? undefined : await readSession(this.ctx.storage);
 
-    if (absent) return respond(absent);
-    const saved = await requireSession(this.ctx.storage);
-    await writeSession(this.ctx.storage, { ...saved, title });
+    if (!saved) return respond(failure('session_not_found'));
+    const titled = change.title === undefined ? saved : { ...saved, title: change.title };
+    await writeSession(this.ctx.storage, change.archived === undefined ? titled : withArchive(titled, change.archived));
     this.publish();
 
     return respond(success(await this.getSession()));
+  }
+
+  /** Private RPC for the Catalog's deletion: removes the session row if it is still archived since `cutoff` or before. */
+  claimDeletion(cutoff: string) {
+    return claimDeletion(this.ctx, cutoff);
+  }
+
+  /** Private RPC for the Catalog's deletion: stops any run and empties this Thread for good. */
+  async teardown(): Promise<void> {
+    await teardownThread({ storage: this.ctx.storage, harness: this.harness, lifecycle: this.lifecycle });
   }
 
   /** The one thing the session projection needs from outside this Thread, resolved before any admission gate. */

@@ -1,12 +1,13 @@
 /**
  * Path: server/src/sessions/catalog-store.ts
- * Used by: server/src/sessions/{catalog,create,workspace-lifecycle}.ts.
+ * Used by: server/src/sessions/{catalog,create,deletion,workspace-lifecycle}.ts.
  * Purpose: The Catalog DO's storage keys and their parsing, in one place.
  */
 
 import {
   SessionCreation,
   SessionListPosition,
+  StoredSessionDeletion,
   StoredSessionSummary,
   summaryView,
   WorkspaceEntry,
@@ -97,12 +98,44 @@ export async function listWorkspaces(storage: Pick<DurableObjectStorage, 'list'>
   return listParsed(storage, workspaceKey(''), WorkspaceEntry);
 }
 
-/** The first entry replaces the provisioning marker in one transaction. */
+/**
+ * The first entry replaces the provisioning marker in one transaction. A sandbox made for a session deleted meanwhile
+ * (a replacement that raced the deletion) is written delete-pending, and the sweep is woken to delete it.
+ */
 export async function adoptWorkspace(storage: DurableObjectStorage, workspace: WorkspaceEntry) {
-  await storage.transaction(async (tx) => {
-    await writeWorkspace(tx, workspace);
+  const orphaned = await storage.transaction(async (tx) => {
+    const deleted = await isDeleted(tx, workspace.sessionId);
+
+    await writeWorkspace(tx, deleted ? { ...workspace, state: 'deleted', deletePending: true } : workspace);
     await tx.delete(provisioningKey(workspace.id));
+
+    return deleted;
   });
+
+  if (orphaned) await wakeBy(storage, Date.now());
+}
+
+/** Sets the alarm for `at` unless it is already set to go off sooner. */
+export async function wakeBy(storage: Pick<DurableObjectStorage, 'getAlarm' | 'setAlarm'>, at: number) {
+  const current = await storage.getAlarm();
+
+  if (current === null || current > at) await storage.setAlarm(at);
+}
+
+const deletionKey = (sessionId: string) => `deleted:${sessionId}`;
+
+/** Whether the session is being or has been deleted: its tombstone exists. */
+export async function isDeleted(storage: Reader, sessionId: string) {
+  return (await storage.get(deletionKey(sessionId))) !== undefined;
+}
+
+export async function writeDeletion(storage: KvWriter, deletion: StoredSessionDeletion) {
+  await storage.put(deletionKey(deletion.sessionId), deletion);
+}
+
+/** Every tombstone, finished or not. */
+export async function listDeletions(storage: Pick<DurableObjectStorage, 'list'>): Promise<StoredSessionDeletion[]> {
+  return listParsed(storage, deletionKey(''), StoredSessionDeletion);
 }
 
 /** The creation that made a session; its template is reused for a replacement sandbox. */
@@ -112,8 +145,15 @@ export async function readSessionCreation(storage: Reader, sessionId: string): P
 
 const summaryKey = (sessionId: string) => `summary:${sessionId}`;
 
-// The list's order key: newest `updatedAt` first when listed in reverse, then by ID.
-const activityKey = (row: StoredSessionSummary) => `activity:${row.updatedAt}:${row.sessionId}`;
+/** Which list a row is in: the main one, or the archived one. */
+export type SessionList = 'activity' | 'archived';
+
+// The order key, listed in reverse: the main list by newest `updatedAt`, the archived one by newest `archivedAt`, then
+// by ID. An archived session is only in the archived list.
+const listKey = (row: StoredSessionSummary) =>
+  row.archivedAt === null
+    ? `activity:${row.updatedAt}:${row.sessionId}`
+    : `archived:${row.archivedAt}:${row.sessionId}`;
 
 /**
  * Moves a session's list row to its new order key in one transaction. `summary:<id>` holds the row's current key, so
@@ -121,14 +161,54 @@ const activityKey = (row: StoredSessionSummary) => `activity:${row.updatedAt}:${
  */
 async function putSummary(tx: DurableObjectTransaction, row: StoredSessionSummary) {
   const before = await tx.get<string>(summaryKey(row.sessionId));
-  const key = activityKey(row);
+  const key = listKey(row);
 
   if (before !== undefined && before !== key) await tx.delete(before);
   await tx.put({ [key]: row, [summaryKey(row.sessionId)]: key });
 }
 
+/** A deleted session's row is dropped, so a write still in flight from its Thread can't list it again. */
 export async function writeSummary(storage: DurableObjectStorage, row: StoredSessionSummary) {
-  await storage.transaction((tx) => putSummary(tx, row));
+  await storage.transaction(async (tx) => {
+    if (!(await isDeleted(tx, row.sessionId))) await putSummary(tx, row);
+  });
+}
+
+/** Unlists a session and writes its tombstone, in one transaction. A session already tombstoned keeps its own. */
+export async function tombstone(storage: DurableObjectStorage, sessionId: string) {
+  await storage.transaction(async (tx) => {
+    if (await isDeleted(tx, sessionId)) return;
+    const key = await tx.get<string>(summaryKey(sessionId));
+
+    if (key !== undefined) await tx.delete([key, summaryKey(sessionId)]);
+    const requestedAt = new Date().toISOString();
+
+    await writeDeletion(
+      tx,
+      StoredSessionDeletion.parse({ sessionId, requestedAt, tornDownAt: null, completedAt: null }),
+    );
+  });
+}
+
+/**
+ * Moves an archived row the session's Thread says is stale to where its `archivedAt` puts it, unless the Thread's own
+ * write already moved it.
+ */
+export async function refile(storage: DurableObjectStorage, stale: StoredSessionSummary, archivedAt: string | null) {
+  await storage.transaction(async (tx) => {
+    if ((await tx.get(summaryKey(stale.sessionId))) === listKey(stale)) await putSummary(tx, { ...stale, archivedAt });
+  });
+}
+
+/** Archived list rows, oldest `archivedAt` first. */
+export async function archivedRows(storage: Pick<DurableObjectStorage, 'list'>) {
+  const rows = await storage.list({ prefix: 'archived:' });
+
+  return [...rows.values()].flatMap((raw) => {
+    const row = reading(StoredSessionSummary).safeParse(raw);
+
+    return row.success ? [row.data] : [];
+  });
 }
 
 /**
@@ -143,7 +223,8 @@ export async function indexSession(
   await storage.transaction(async (tx) => {
     await tx.put(`id:${creation.sessionId}`, creation);
 
-    if ((await tx.get(summaryKey(row.sessionId))) === undefined) await putSummary(tx, row);
+    if ((await tx.get(summaryKey(row.sessionId))) === undefined && !(await isDeleted(tx, row.sessionId)))
+      await putSummary(tx, row);
   });
 }
 
@@ -179,15 +260,16 @@ export async function fillSummaries(storage: DurableObjectStorage) {
 }
 
 /**
- * A page of list rows, newest activity first. `before` is the order key a previous page ended on. A row that no longer
+ * A page of one list's rows, newest first. `before` is the order key a previous page ended on. A row that no longer
  * parses is left out, and the cursor is still the key of the last row read.
  */
 export async function listSummaries(
   storage: Pick<DurableObjectStorage, 'list'>,
+  list: SessionList,
   before: string | undefined,
   limit: number,
 ) {
-  const rows = await storage.list({ prefix: 'activity:', end: before, reverse: true, limit: limit + 1 });
+  const rows = await storage.list({ prefix: `${list}:`, end: before, reverse: true, limit: limit + 1 });
   const page = [...rows].slice(0, limit);
 
   return {

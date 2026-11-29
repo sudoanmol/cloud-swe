@@ -389,6 +389,21 @@ export type StoredSessionSummary = z.infer<typeof StoredSessionSummary>;
 // The list's order key and page position: newest activity first, then by session ID.
 export const SummaryListPosition = z.string().regex(/^activity:\d{4}-\d{2}-\d{2}T[0-9:.]+Z:[0-9a-f-]{36}$/);
 
+// An archived session's order key and page position in the archived list: newest `archivedAt` first, then by ID.
+export const ArchivedListPosition = z.string().regex(/^archived:\d{4}-\d{2}-\d{2}T[0-9:.]+Z:[0-9a-f-]{36}$/);
+
+// The Catalog's tombstone for a session being deleted (key `deleted:<sessionId>`), kept after the deletion completes so
+// nothing can bring the session back. `tornDownAt` is the first Thread teardown; `completedAt` is set once its files,
+// sandboxes and a second teardown are done.
+export const StoredSessionDeletion = storedRecord({
+  sessionId: SessionId,
+  requestedAt: Timestamp,
+  tornDownAt: Timestamp.nullable(),
+  completedAt: Timestamp.nullable(),
+});
+
+export type StoredSessionDeletion = z.infer<typeof StoredSessionDeletion>;
+
 // A background command (background.ts), keyed `background:<id>`, with a tool call's command state machine as `record`.
 export const StoredBackgroundCommand = storedRecord({
   id: z.uuid(),
