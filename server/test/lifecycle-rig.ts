@@ -1,6 +1,6 @@
 /**
  * Path: server/test/lifecycle-rig.ts
- * Used by: server/test/{anthropic-live.test,attachments.test,background.test,codemode.test,command-recovery.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,environment-delivery.test,event-frames.test,git-clone-access.test,history-arguments.test,interaction.test,lifecycle.test,long-response.test,model-errors.test,queue-full.test,rewind.test,secret-requests.test,session-list.test,tool-events.test,tools.test,transcript.test,web.test}.ts.
+ * Used by: server/test/{anthropic-live.test,attachments.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,environment-delivery.test,event-frames.test,git-clone-access.test,history-arguments.test,interaction.test,lifecycle.test,long-response.test,model-errors.test,queue-full.test,rewind.test,sandbox-cap.test,secret-requests.test,session-list.test,tool-events.test,tools.test,transcript.test,web.test}.ts.
  * Purpose: A Worker with an interceptable sandbox and model, for lifecycle tests.
  */
 
@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import {
   CreateSessionResponse,
   HistoryResponse,
+  ListSessionsResponse,
   OperationReceipt,
   RewindReceipt,
   Session,
@@ -23,6 +24,7 @@ import { type Request as WorkerRequest, Response as WorkerResponse } from 'minif
 import { DockerCreate, DockerWorkspaceInfo } from '../src/workspaces/docker.ts';
 import { sessionEvents } from './event-stream.ts';
 import { modelAnswer } from './model-answer.ts';
+import { toolResults } from './provider-request.ts';
 import { type Call, headers, model, runEnded, waitFor } from './rig.ts';
 import { runtime, type RuntimeOptions } from './runtime.ts';
 
@@ -226,4 +228,27 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
   };
 
   return rig;
+}
+
+/** A rig with one session whose model runs each sent command once. */
+export async function commandSession(intercept: Intercept = () => undefined) {
+  const rig = await lifecycleRig();
+  rig.setIntercept(intercept);
+  const { id } = await rig.create();
+
+  const post = (suffix: string, body: Record<string, string>) =>
+    rig.api(`/v1/sessions/${id}/conversations/1${suffix}`, body);
+
+  return {
+    send: async (command?: string) =>
+      rig.accepted(await rig.send(id, 'Run it', undefined, command ? rig.bash(command) : undefined)),
+    // A killed supervisor is reported only after its heartbeat goes quiet.
+    settled: () => waitFor(() => rig.session(id), runEnded, 40_000),
+    post,
+    run: async () => (await rig.session(id)).run,
+    // The session's row in the list, which the Catalog holds.
+    listedRun: async () => ListSessionsResponse.parse(await (await rig.api('/v1/sessions')).json()).sessions[0]?.run,
+    lastResult: () => toolResults(rig.bodies.at(-1) ?? '').at(-1),
+    close: rig.close,
+  };
 }

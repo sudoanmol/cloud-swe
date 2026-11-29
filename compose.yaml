@@ -1,3 +1,4 @@
+# One image for every service: `sandbox` builds it, and the others run the same one.
 services:
   sandbox:
     build: .
@@ -29,7 +30,7 @@ services:
   # The network-secret egress double: one machine per test, since the daemon owns /etc/hosts, the CA store and :443.
   # Runs as root like E2B's control plane; user work runs as uid 1000, like E2B's `user`.
   egress-sandbox: &egress-double
-    build: .
+    image: ${COMPOSE_PROJECT_NAME}-sandbox
     command: [node, --experimental-strip-types, server/test/sandbox.ts]
     user: root
     # Writable, unlike the plain double: the daemon rewrites /etc/hosts, which Docker mounts read-only otherwise.
@@ -59,7 +60,7 @@ services:
   # A second egress double for the live GitHub test, which runs `gh`, so it never shares a daemon with egress.test.ts.
   github-sandbox: *egress-double
   tests:
-    build: .
+    image: ${COMPOSE_PROJECT_NAME}-sandbox
     depends_on:
       sandbox:
         condition: service_healthy
@@ -69,6 +70,8 @@ services:
         condition: service_healthy
     environment:
       WORKSPACE_BACKEND: ${WORKSPACE_BACKEND:-docker}
+      # CI splits the server test files across runners; one run takes them all.
+      TEST_SHARD: ${TEST_SHARD:-1/1}
       DOCKER_SANDBOX_URL: http://sandbox:9000
       EGRESS_SANDBOX_URL: http://egress-sandbox:9000
       GITHUB_SANDBOX_URL: http://github-sandbox:9000
