@@ -84,6 +84,7 @@ export async function listProjection(host: ToolHost): Promise<SessionSummarySour
     id: saved.id,
     title: saved.title,
     activeConversationId: saved.runtime.conversationId,
+    archivedAt: saved.archivedAt,
     createdAt: saved.createdAt,
   };
 }

@@ -185,6 +185,7 @@ export class SessionThread extends DurableObject<Env> {
       workspace: { id: creation.workspaceId },
       environment: creation.request.environment ?? null,
       title: null,
+      archivedAt: null,
       createdAt: creation.createdAt,
     };
 

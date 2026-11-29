@@ -23,7 +23,13 @@
           "kind": "running",
           "output": "Running 12 tests"
         },
-        "nestedCalls": []
+        "nestedCalls": [],
+        "images": [
+          {
+            "index": 0,
+            "mediaType": "image/png"
+          }
+        ]
       }
     ],
     "toolsTruncated": false

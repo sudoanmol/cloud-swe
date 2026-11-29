@@ -65,10 +65,16 @@ export const StoredSession = storedRecord(
     workspace: z.object({ id: WorkspaceId }),
     environment: EnvironmentName.nullable().default(null),
     title: z.string().nullable(),
+    // `Session.archivedAt`: set by archiving, cleared by unarchiving or a new message.
+    archivedAt: Timestamp.nullable(),
     createdAt: Timestamp,
   },
-  // 1: a title, which a session from before titles doesn't have until it is renamed.
-  [(row) => ({ ...row, title: null })],
+  [
+    // 1: a title, which a session from before titles doesn't have until it is renamed.
+    (row) => ({ ...row, title: null }),
+    // 2: archiving; every session from before it is unarchived.
+    (row) => ({ ...row, archivedAt: null }),
+  ],
 );
 
 export type StoredSession = z.infer<typeof StoredSession>;
@@ -356,16 +362,21 @@ export const SessionListPosition = z.string().regex(/^session:\d{4}-\d{2}-\d{2}T
 
 // The Catalog's copy of a session's list row, written by the session when its summary changes, so the list reads only
 // the Catalog. Kept by its own lenient schema like any record; `summaryView` makes the public row.
-export const StoredSessionSummary = storedRecord({
-  sessionId: SessionId,
-  activeConversationId: z.string(),
-  title: z.string().nullable(),
-  preview: z.string().nullable(),
-  run: z.looseObject({ kind: z.string() }),
-  openRequests: z.int().nonnegative(),
-  createdAt: Timestamp,
-  updatedAt: Timestamp,
-});
+export const StoredSessionSummary = storedRecord(
+  {
+    sessionId: SessionId,
+    activeConversationId: z.string(),
+    title: z.string().nullable(),
+    preview: z.string().nullable(),
+    run: z.looseObject({ kind: z.string() }),
+    openRequests: z.int().nonnegative(),
+    archivedAt: Timestamp.nullable(),
+    createdAt: Timestamp,
+    updatedAt: Timestamp,
+  },
+  // 1: archiving; every row from before it is of an unarchived session.
+  [(row) => ({ ...row, archivedAt: null })],
+);
 
 export type StoredSessionSummary = z.infer<typeof StoredSessionSummary>;
 
@@ -414,6 +425,7 @@ export const summaryView = (row: StoredSessionSummary): SessionSummary =>
     run: row.run,
     openRequests: row.openRequests,
     activeConversationId: row.activeConversationId,
+    archivedAt: row.archivedAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   });
@@ -421,7 +433,7 @@ export const summaryView = (row: StoredSessionSummary): SessionSummary =>
 /** What the public session reads live rather than from its stored record. */
 export type SessionLive = Omit<
   z.input<typeof Session>,
-  'id' | 'title' | 'activeConversationId' | 'workspace' | 'environment' | 'createdAt'
+  'id' | 'title' | 'activeConversationId' | 'workspace' | 'environment' | 'archivedAt' | 'createdAt'
 > & {
   workspaceState: Session['workspace']['state'];
 };
@@ -434,6 +446,7 @@ export function sessionView(stored: StoredSession, { workspaceState, ...live }: 
     activeConversationId: stored.runtime.conversationId,
     workspace: { id: stored.workspace.id, state: workspaceState },
     environment: stored.environment,
+    archivedAt: stored.archivedAt,
     createdAt: stored.createdAt,
   });
 }

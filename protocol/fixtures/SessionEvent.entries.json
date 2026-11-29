@@ -17,7 +17,13 @@
         "kind": "succeeded",
         "output": "12 passed"
       },
-      "nestedCalls": []
+      "nestedCalls": [],
+      "images": [
+        {
+          "index": 0,
+          "mediaType": "image/png"
+        }
+      ]
     }
   ]
 }
