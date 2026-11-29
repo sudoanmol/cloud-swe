@@ -5,6 +5,7 @@
  */
 
 import type { CommandRecord } from '@cloud-swe/protocol';
+import type { StoredThread } from '@cloud-swe/protocol/storage';
 import type { ShellInput } from '@cloud-swe/protocol/tools';
 
 import { quote } from '../shell.ts';
@@ -19,7 +20,7 @@ export function commandPrefix(identity: CommandRecord['identity']): string {
 const supervisor = String.raw`
 const fs = await import('node:fs');
 const { spawn } = await import('node:child_process');
-const { identity, command, cwd, timeoutSeconds, prefix, envPath } = JSON.parse(process.argv[1]);
+const { identity, command, cwd, timeoutSeconds, prefix, envPath, fixed } = JSON.parse(process.argv[1]);
 // The environment's values as of this start; a command already running keeps the ones it started with.
 let vars = {};
 if (envPath) { try { vars = JSON.parse(fs.readFileSync(envPath, 'utf8')); } catch {} }
@@ -49,7 +50,7 @@ if (fs.existsSync(prefix + '.cancel')) {
   process.exit(0);
 }
 const child = spawn('bash', ['-lc', command], {
-  detached: true, cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...vars }
+  detached: true, cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...vars, ...fixed }
 });
 child.stdout.setEncoding('utf8');
 child.stderr.setEncoding('utf8');
@@ -87,9 +88,24 @@ process.on('SIGTERM', () => stop('cancelled'));
 process.on('SIGINT', () => stop('cancelled'));
 `;
 
-/** `envPath` is the session's env file (sandbox/egress.ts); its values join the command's environment. */
-export function supervisorCommand(identity: CommandRecord['identity'], input: ShellInput, envPath?: string): string {
-  const intent = { identity, ...input, prefix: commandPrefix(identity), envPath };
+/**
+ * Variables every command of a thread gets: a worktree's Compose project is its own, so two workers' `docker compose up`
+ * don't share containers.
+ */
+export const threadVars = (thread: StoredThread): Record<string, string> =>
+  thread.worktree && thread.name ? { COMPOSE_PROJECT_NAME: `swe-${thread.name}` } : {};
+
+/**
+ * `envPath` is the session's env file (sandbox/egress.ts); its values join the command's environment. `fixed` (from
+ * `threadVars`) override them.
+ */
+export function supervisorCommand(
+  identity: CommandRecord['identity'],
+  input: ShellInput,
+  envPath?: string,
+  fixed: Record<string, string> = {},
+): string {
+  const intent = { identity, ...input, prefix: commandPrefix(identity), envPath, fixed };
 
   return 'node --input-type=module -e ' + quote(supervisor) + ' ' + quote(JSON.stringify(intent));
 }

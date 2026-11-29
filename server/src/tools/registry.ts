@@ -44,7 +44,7 @@ export function toolRegistry(host: ToolHost) {
     async execute(args, api, context) {
       const workspace = await toolWorkspace(host);
 
-      const env = await environment(host, (command, options, ctx) =>
+      const env = await environment(host, String(api.conversationId), (command, options, ctx) =>
         executeCommand(host, workspace, api, command, options, ctx),
       );
 
@@ -55,7 +55,7 @@ export function toolRegistry(host: ToolHost) {
   const assertCommandsResolved = (original: ToolRegistration): ToolRegistration => ({
     ...original,
     async execute(args, api, context) {
-      await assertResolvedCommands(host);
+      await assertResolvedCommands(host, String(api.conversationId));
 
       return original.execute(args, api, context);
     },

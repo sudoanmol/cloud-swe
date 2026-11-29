@@ -22,6 +22,7 @@ import {
   type Shell,
 } from '@earendil-works/pi-durable/env';
 
+import { requireSession, threadOfConversation } from '../thread-store.ts';
 import { type ToolHost, toolWorkspace } from './host.ts';
 import {
   createRemoteDirectory,
@@ -192,8 +193,15 @@ class SandboxEnvironment implements ExecutionEnv {
   async cleanup() {}
 }
 
-export async function environment(host: ToolHost, execute?: Shell['exec']): Promise<ExecutionEnv> {
+/** The environment of one conversation: its thread's working directory (a worktree, say), else the sandbox root. */
+export async function environment(
+  host: ToolHost,
+  conversationId: string,
+  execute?: Shell['exec'],
+): Promise<ExecutionEnv> {
   const workspace = await toolWorkspace(host);
+  const { cwd } = threadOfConversation(await requireSession(host.storage), conversationId);
+  const root = await sandboxRoot(host.env, workspace);
 
-  return new SandboxEnvironment(host.env, workspace, await sandboxRoot(host.env, workspace), execute);
+  return new SandboxEnvironment(host.env, workspace, cwd === null ? root : posix.join(root, cwd), execute);
 }

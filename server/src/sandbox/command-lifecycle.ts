@@ -12,6 +12,7 @@ import type { CommandOperation } from '@cloud-swe/protocol/tools';
 import { Effect } from 'effect';
 
 import { PollingJob } from '../polling-job.ts';
+import { readMessage, requireSession, threadOfConversation } from '../thread-store.ts';
 import { endBackgroundOfDeletedSandbox } from './background.ts';
 import {
   commandOperations,
@@ -61,20 +62,38 @@ export async function interruptCommands(host: ToolHost, messageIds: readonly str
   return results.every(Boolean);
 }
 
-async function commandBlocker(host: ToolHost) {
+/**
+ * The open commands of the thread that owns `conversationId`, its cut conversations' included: one thread's stuck
+ * command must not stop another thread's work. A command whose message is missing counts, to be safe.
+ */
+async function threadCommands(host: ToolHost, conversationId: string) {
+  const session = await requireSession(host.storage);
+  const thread = threadOfConversation(session, conversationId).id;
+  const commands = await commandOperations(host);
+  const owners = await Promise.all(commands.map((op) => readMessage(host.storage, op.messageOperationId)));
+
+  return commands.filter((_, index) => {
+    const owner = owners[index]?.receipt.conversationId;
+
+    return owner === undefined || threadOfConversation(session, owner).id === thread;
+  });
+}
+
+async function commandBlocker(host: ToolHost, conversationId: string) {
   const owned = await liveTaskIds(host);
 
-  return (await commandOperations(host)).find(
+  return (await threadCommands(host, conversationId)).find(
     (op) => op.record.kind === 'uncertain' || op.record.cancelRequested || !owned.includes(op.nativeTaskId),
   );
 }
 
-export async function hasUnresolvedCommands(host: ToolHost): Promise<boolean> {
-  return (await commandBlocker(host)) !== undefined;
+/** Whether a command of this conversation's thread has an unknown outcome, which blocks the thread's new commands. */
+export async function hasUnresolvedCommands(host: ToolHost, conversationId: string): Promise<boolean> {
+  return (await commandBlocker(host, conversationId)) !== undefined;
 }
 
-export async function assertResolvedCommands(host: ToolHost): Promise<void> {
-  if (await hasUnresolvedCommands(host)) throw new Error(unresolvedReason);
+export async function assertResolvedCommands(host: ToolHost, conversationId: string): Promise<void> {
+  if (await hasUnresolvedCommands(host, conversationId)) throw new Error(unresolvedReason);
 }
 
 // Called outside DO admission locks. Pi has already moved on from these, so stop them and never start a replacement.
@@ -105,8 +124,9 @@ export async function reconcileWithin(host: ToolHost, ms: number): Promise<void>
   await Promise.race([reconcileCommands(host).catch(() => undefined), sleep(ms)]);
 }
 
-export async function commandRunState(host: ToolHost): Promise<RunState | undefined> {
-  const operation = await commandBlocker(host);
+/** The run a thread shows while one of its commands has an unknown outcome. */
+export async function commandRunState(host: ToolHost, conversationId: string): Promise<RunState | undefined> {
+  const operation = await commandBlocker(host, conversationId);
 
   if (!operation) return undefined;
 

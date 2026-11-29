@@ -18,7 +18,7 @@ import {
 } from '@earendil-works/pi-durable/env';
 import { Effect } from 'effect';
 
-import { requireMessage } from '../thread-store.ts';
+import { requireMessage, requireSession, threadOfConversation } from '../thread-store.ts';
 import { hasUnresolvedCommands } from './command-lifecycle.ts';
 import {
   isOpen,
@@ -32,7 +32,7 @@ import {
 import { syncSandbox } from './egress.ts';
 import { runBinding, type ToolHost } from './host.ts';
 import { dispatchRemoteCommand } from './remote.ts';
-import { commandPrefix, supervisorCommand } from './runner.ts';
+import { commandPrefix, supervisorCommand, threadVars } from './runner.ts';
 
 type Prepared =
   | { kind: 'blocked' }
@@ -54,7 +54,7 @@ async function prepare(
     return { kind: 'replay', operation: existing };
   }
 
-  if (await hasUnresolvedCommands(host)) return { kind: 'blocked' };
+  if (await hasUnresolvedCommands(host, String(api.conversationId))) return { kind: 'blocked' };
 
   const binding = await runBinding(api);
 
@@ -128,7 +128,12 @@ export async function executeCommand(
       await dispatchRemoteCommand(
         host.env,
         workspace,
-        supervisorCommand(operation.record.identity, input.data, prepared.envPath),
+        supervisorCommand(
+          operation.record.identity,
+          input.data,
+          prepared.envPath,
+          threadVars(threadOfConversation(await requireSession(host.storage), String(api.conversationId))),
+        ),
         AbortSignal.timeout(5000),
       );
     } catch {

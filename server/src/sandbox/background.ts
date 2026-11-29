@@ -30,7 +30,7 @@ import {
 import { syncSandbox } from './egress.ts';
 import type { ToolHost } from './host.ts';
 import { dispatchRemoteCommand } from './remote.ts';
-import { supervisorCommand } from './runner.ts';
+import { supervisorCommand, threadVars } from './runner.ts';
 
 type Row = StoredBackgroundCommand;
 
@@ -247,7 +247,12 @@ export async function startBackground(
     await dispatchRemoteCommand(
       host.env,
       workspace,
-      supervisorCommand(row.record.identity, input, envPath),
+      supervisorCommand(
+        row.record.identity,
+        input,
+        envPath,
+        threadVars(threadOfConversation(session, String(api.conversationId))),
+      ),
       AbortSignal.timeout(5000),
     );
   } catch {

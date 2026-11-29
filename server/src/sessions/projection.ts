@@ -4,7 +4,7 @@
  * Purpose: The public Session and Thread a Session DO shows: its stored record, with each thread's run, pending, compaction and todos read from its active conversation; the smaller read its list row is made from; and the remote commands a conversation's runs own.
  */
 
-import type { RunState, Session, SessionSummarySource, Thread } from '@cloud-swe/protocol';
+import type { Session, SessionSummarySource, Thread } from '@cloud-swe/protocol';
 import {
   repoView,
   type StoredSession,
@@ -31,10 +31,11 @@ import { requireConversation } from './pi.ts';
 
 /**
  * What a thread's full view and its summary both show, read in one place so the two cannot disagree: its run, model,
- * the requests waiting on the user and the time of its last activity. `remote` is the run every thread shows while a
- * command the sandbox can't account for blocks them all, since they share the sandbox.
+ * the requests waiting on the user and the time of its last activity. A command of the thread whose outcome is unknown
+ * overrides its run.
  */
-async function threadCore(host: ToolHost, stored: StoredThread, remote: RunState | undefined) {
+async function threadCore(host: ToolHost, stored: StoredThread) {
+  const remote = await commandRunState(host, stored.conversationId);
   const conversation = await requireConversation(host.harness, stored.conversationId);
 
   // The transcript already stamps every message, so activity needs no write of its own.
@@ -71,10 +72,8 @@ async function threadCore(host: ToolHost, stored: StoredThread, remote: RunState
 
 /** Every thread's summary, primary first, then subagents oldest first, as the stored session keeps them. */
 async function threadSummaries(host: ToolHost, saved: StoredSession) {
-  const remote = await commandRunState(host);
-
   return Promise.all(
-    saved.threads.map(async (stored) => threadSummaryView(stored, (await threadCore(host, stored, remote)).summary)),
+    saved.threads.map(async (stored) => threadSummaryView(stored, (await threadCore(host, stored)).summary)),
   );
 }
 
@@ -97,8 +96,7 @@ export async function threadProjection(host: ToolHost, threadId: string): Promis
   const stored = threadById(saved, threadId);
 
   if (!stored) return undefined;
-  const remote = await commandRunState(host);
-  const { conversation, pending, questions, secretRequests, summary } = await threadCore(host, stored, remote);
+  const { conversation, pending, questions, secretRequests, summary } = await threadCore(host, stored);
 
   const { openRequests: _openRequests, ...shown } = summary;
 

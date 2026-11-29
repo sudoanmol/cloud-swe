@@ -1,6 +1,6 @@
 /**
  * Path: server/src/thread-store.ts
- * Used by: server/src/git/access.ts, server/src/prompts/index.ts, server/src/sandbox/{background,commands,egress,host}.ts, server/src/sessions/{background,cancellation,conversations,follow-up-delivery,keep-alive,messages,projection,summary,thread,workspace-ready}.ts, server/src/tools/{background,environment,secret-requests}.ts.
+ * Used by: server/src/git/access.ts, server/src/prompts/index.ts, server/src/sandbox/{background,command-lifecycle,commands,egress,environment,host}.ts, server/src/sessions/{background,cancellation,conversations,follow-up-delivery,keep-alive,messages,projection,summary,thread,workspace-ready}.ts, server/src/tools/{background,environment,secret-requests}.ts.
  * Purpose: The Session DO's session, message-intent and cancellation storage keys and their parsing, in one place, with the session's threads and each conversation's current-message and current-cancellation pointers.
  */
 
@@ -63,6 +63,19 @@ export async function updateThread(
   await writeSession(storage, { ...session, threads });
 }
 
+/**
+ * Appends a thread, unless one already has its name: the check runs in the same write, so of two same-name spawns one
+ * wins. Returns whether it was added.
+ */
+export async function addThread(storage: Reader & Writer, thread: StoredThread): Promise<boolean> {
+  const session = await requireSession(storage);
+
+  if (session.threads.some(({ id, name }) => id === thread.id || (name !== null && name === thread.name))) return false;
+  await writeSession(storage, { ...session, threads: [...session.threads, thread] });
+
+  return true;
+}
+
 export async function readMessage(storage: Reader, id: string): Promise<MessageOperation | undefined> {
   return readParsed(storage, `message:${id}`, MessageOperation);
 }
@@ -98,25 +111,35 @@ export async function currentMessageId(storage: Reader, conversationId: string):
   return (await readPointers(storage, 'currentMessage'))[conversationId];
 }
 
-/** A notice for the next admitted message, set when the session's sandbox is replaced. */
-export async function readNotice(storage: Reader): Promise<string | undefined> {
-  return MessageOperation.shape.notice.parse(await storage.get<unknown>('pendingNotice'));
+// The primary's key is the one a session stored before it had threads.
+const noticeKey = (thread: StoredThread) =>
+  thread.kind === 'primary' ? 'pendingNotice' : `pendingNotice:${thread.id}`;
+
+/** A notice for the thread's next admitted message, set when the session's sandbox is replaced. */
+export async function readNotice(storage: Reader, conversationId: string): Promise<string | undefined> {
+  const thread = threadOfConversation(await requireSession(storage), conversationId);
+
+  return MessageOperation.shape.notice.parse(await storage.get<unknown>(noticeKey(thread)));
 }
 
 /**
- * One atomic write: the intent and its conversation's current-message pointer never disagree. A pending notice moves
- * into the intent.
+ * One atomic write: the intent and its conversation's current-message pointer never disagree. Its thread's pending
+ * notice moves into the intent.
  */
 export async function admitMessage(storage: Pick<DurableObjectStorage, 'transaction'>, operation: MessageOperation) {
   await storage.transaction(async (tx) => {
+    const { conversationId } = operation.receipt;
     await writeMessage(tx, operation);
-    await writePointer(tx, 'currentMessage', operation.receipt.conversationId, operation.request.operationId);
+    await writePointer(tx, 'currentMessage', conversationId, operation.request.operationId);
 
-    if (operation.notice) await tx.delete('pendingNotice');
+    if (operation.notice) await tx.delete(noticeKey(threadOfConversation(await requireSession(tx), conversationId)));
   });
 }
 
-/** Binds the session to its replacement sandbox and queues the notice, atomically. */
+/**
+ * Binds the session to its replacement sandbox and queues the notice for every thread, atomically. The new sandbox has
+ * no worktrees, so every thread works at its root again.
+ */
 export async function rebindWorkspace(
   storage: Pick<DurableObjectStorage, 'transaction'>,
   workspaceId: StoredSession['workspace']['id'],
@@ -127,8 +150,10 @@ export async function rebindWorkspace(
 
     // A concurrent message may have bound it already, and its notice may be delivered by now. Bind once.
     if (session.workspace.id === workspaceId) return;
-    await writeSession(tx, { ...session, workspace: { ...session.workspace, id: workspaceId } });
-    await tx.put('pendingNotice', notice);
+    const threads = session.threads.map((thread) => ({ ...thread, cwd: null, worktree: null }));
+    await writeSession(tx, { ...session, workspace: { ...session.workspace, id: workspaceId }, threads });
+
+    for (const thread of threads) await tx.put(noticeKey(thread), notice);
   });
 }
 

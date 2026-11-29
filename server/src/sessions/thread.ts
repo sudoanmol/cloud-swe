@@ -80,7 +80,7 @@ export class SessionThread extends DurableObject<Env> {
         {
           models: this.models,
           registry: toolRegistry(this.host),
-          env: () => environment(this.host),
+          env: (target) => environment(this.host, String(target.conversationId)),
           onWake,
           settings: { steeringMode: 'all', followUpMode: 'one-at-a-time' },
         },

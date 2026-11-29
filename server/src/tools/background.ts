@@ -82,7 +82,7 @@ export function backgroundTools(host: ToolHost) {
 
       const started = await startBackground(host, workspace, api, input.data, {
         signal: context.abortSignal,
-        blocked: () => hasUnresolvedCommands(host),
+        blocked: () => hasUnresolvedCommands(host, String(api.conversationId)),
       });
 
       switch (started.kind) {

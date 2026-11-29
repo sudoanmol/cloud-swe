@@ -286,7 +286,7 @@ export async function submitMessage(
           acceptedAt: new Date().toISOString(),
         },
         state: 'prepared',
-        notice: await readNotice(host.storage),
+        notice: await readNotice(host.storage, conversationId),
         ...origin,
       });
       await admitMessage(host.storage, operation);
