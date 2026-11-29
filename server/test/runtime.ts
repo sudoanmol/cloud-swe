@@ -1,6 +1,6 @@
 /**
  * Path: server/test/runtime.ts
- * Used by: server/test/{anthropic-live.test,auth.test,credentials.test,e2b-live.test,egress.test,environments.test,git-env,github-live.test,lifecycle-rig,messages.test,network-proxy.test,rig,secret-requests.test,session-list.test,sessions.test}.ts.
+ * Used by: server/test/{anthropic-live.test,auth.test,credentials.test,e2b-live.test,egress.test,environments.test,git-env,github-live.test,lifecycle-rig,messages.test,network-proxy.test,rig,secret-requests.test,session-list.test,sessions.test,sse-disconnect.test}.ts.
  * Purpose: Starts the built Worker in Miniflare with test bindings and a signed-in client.
  */
 
@@ -21,6 +21,9 @@ export const token = randomBytes(32).toString('hex');
 
 /** The model the Worker is configured with when a test sets no MODEL_ID. */
 export const configuredModel = { provider: 'anthropic', id: 'configured-model' };
+
+/** What `/test/sessions/:sessionId/print` makes that session's Thread print. */
+export const PRINT_CONTROL = 'Thread positive control';
 
 // The test entry signs the personal account in, as GitHub sign-in would, so tests can use a fixed bearer token.
 const signedInEntry = `
@@ -106,9 +109,15 @@ const signedInEntry = `
     crossObjectCalls() {
       return { ...this.calls };
     }
+
+    // Test-only: a line printed from inside the Thread, the positive control of a test that reads workerd's output.
+    printControl() {
+      console.error('${PRINT_CONTROL}');
+    }
   }
 
   const callsTest = new RegExp('^/test/sessions/([^/]+)/calls$');
+  const printTest = new RegExp('^/test/sessions/([^/]+)/print$');
 
   const deletionTest = new RegExp('^/test/deletions/([^/]+)$');
 
@@ -133,6 +142,13 @@ const signedInEntry = `
       const calls = callsTest.exec(new URL(request.url).pathname);
 
       if (calls) return Response.json(await env.THREADS.get(env.THREADS.idFromName(calls[1])).crossObjectCalls());
+      const print = printTest.exec(new URL(request.url).pathname);
+
+      if (print) {
+        await env.THREADS.get(env.THREADS.idFromName(print[1])).printControl();
+
+        return new Response(null, { status: 204 });
+      }
 
       if (new URL(request.url).pathname === '/test/stub-calls') return Response.json(stubCalls);
       const deletion = deletionTest.exec(new URL(request.url).pathname);
