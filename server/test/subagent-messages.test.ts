@@ -76,6 +76,12 @@ test(
         60_000,
       );
 
+      // c goes on once it has its replies, and its parent hears that answer too.
+      await waitFor(
+        () => reports(rig, session.id),
+        (found) => found.some(({ text }) => text.endsWith('c thanks')),
+      );
+
       for (const thread of [a, b, c]) await waitFor(() => rig.thread(session.id, thread.id), runEnded);
       await rig.settled(session.id);
 
@@ -108,12 +114,17 @@ test(
       const fromParent = (await reports(rig, session.id, c.id)).find(({ from }) => from?.name === null);
       assert.deepEqual(fromParent?.from, { threadId: session.id, name: null, kind: 'report' });
 
-      // The parent hears each worker's task answer once, and none of b's answers to the workers.
-      assert.deepEqual(texts(await reports(rig, session.id)), [
-        '[subagent a answered]\na done',
-        '[subagent b answered]\nb ready',
-        '[subagent c answered]\nc waiting',
-      ]);
+      // The parent hears each worker's task answer once and what c said after its replies (one answer per reply that
+      // started a turn of its own), and none of b's answers to the workers.
+      assert.deepEqual(
+        [...new Set(texts(await reports(rig, session.id)))],
+        [
+          '[subagent a answered]\na done',
+          '[subagent b answered]\nb ready',
+          '[subagent c answered]\nc thanks',
+          '[subagent c answered]\nc waiting',
+        ],
+      );
 
       const unknown = resultsOf(seen.find((request) => !request.orchestrator && request.body.includes('lost'))).at(-1);
       assert.equal(unknown?.isError, true);
@@ -321,7 +332,7 @@ test(
 );
 
 test(
-  'a restart while a reply is on its way delivers the question once and the reply once',
+  'a restart while a reply is on its way delivers the question once, the reply once and the answer after it once',
   { timeout: 120_000 },
   async () => {
     const rig = await lifecycleRig();
@@ -365,12 +376,22 @@ test(
         (found) => found.length === 1,
         60_000,
       );
+      // The worker goes on with the reply, and its parent hears that answer as well as the first.
+      await waitFor(
+        () => reports(rig, session.id),
+        (found) => found.length === 2,
+        60_000,
+      );
       await waitFor(() => rig.thread(session.id, asker.id), runEnded);
       await rig.settled(session.id);
 
       const asked = (await userMessages(rig, session.id, session.id)).filter(({ from }) => from?.kind === 'message');
       assert.deepEqual(texts(asked), ['question?']);
       assert.deepEqual(texts(await reports(rig, session.id, asker.id)), ['[the orchestrator answered]\n42']);
+      assert.deepEqual(texts(await reports(rig, session.id)), [
+        '[subagent c answered]\nc thanks',
+        '[subagent c answered]\nc waiting',
+      ]);
     } finally {
       release();
       await rig.close();
@@ -424,7 +445,7 @@ test(
       );
       await waitFor(
         () => reports(rig, session.id),
-        (found) => found.length === 2,
+        (found) => found.length === 3,
       );
 
       for (const thread of [w, x]) await waitFor(() => rig.thread(session.id, thread.id), runEnded);
@@ -434,8 +455,10 @@ test(
       assert.ok(steered?.body.includes('parent asks') && steered.body.includes('x asks'), 'both joined one step');
 
       assert.deepEqual(texts(await reports(rig, session.id, x.id)), ['[subagent w answered]\none answer']);
+      // x's answer once it had w's is its parent's to hear too.
       assert.deepEqual(texts(await reports(rig, session.id)), [
         '[subagent w answered]\none answer',
+        '[subagent x answered]\nx thanks',
         '[subagent x answered]\nx waiting',
       ]);
     } finally {

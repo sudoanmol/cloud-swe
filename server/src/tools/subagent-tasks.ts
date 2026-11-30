@@ -15,6 +15,7 @@ import {
   type EntryId,
   type Harness,
   type SettledSubmissionRecord,
+  type Task,
   type TaskRuntime,
   type Tx,
 } from '@earendil-works/pi-durable';
@@ -109,7 +110,10 @@ export type ReporterInput =
       /** The working slot (holdSlot) the delivery frees once it has been through admission. */
       slot?: string;
     }
-  | { from: string; to: string; passive: { operationId: string } };
+  // `wakes`: the outcome reaches `from` as a report, which starts a turn, instead of a notice.
+  | { from: string; to: string; passive: { operationId: string; wakes?: boolean } };
+
+type PassiveInput = Extract<ReporterInput, { passive: object }>;
 
 // `attempt` counts the tries of the phase's admission that Pi left unconfirmed.
 type ReporterState = { phase: 'deliver'; attempt?: number } | { phase: 'report'; report?: string; attempt?: number };
@@ -266,7 +270,7 @@ export function reporterTask(host: SubagentHost) {
     return { conversationId, operationId, settled, target };
   };
 
-  return defineTask<ReporterInput, ReporterState, null>({
+  const Reporter: Task<ReporterInput, ReporterState, null, object> = defineTask<ReporterInput, ReporterState, null>({
     name: 'cloud-swe.subagent-reporter',
     version: 1,
     initial: () => ({ phase: 'deliver' }),
@@ -294,7 +298,9 @@ export function reporterTask(host: SubagentHost) {
 
           if ('failure' in delivered) return next(delivered.failure);
           const { settled, target } = delivered;
-          const told = 'passive' in input ? `[the user messaged ${label(target)} directly]\n` : '';
+
+          const told =
+            'passive' in input && !input.passive.wakes ? `[the user messaged ${label(target)} directly]\n` : '';
 
           // `aborted`: stopped, or withdrawn while queued. Nothing to report.
           if (settled.status === 'unanswered')
@@ -325,12 +331,14 @@ export function reporterTask(host: SubagentHost) {
       // a notice, which starts no turn.
       report: async (reporter, runtime, context) => {
         const { report } = reporter.state.checkpoint;
+        const { input } = reporter;
         const session = await requireSession(host.storage);
-        const sender = threadById(session, reporter.input.from);
-        const target = threadById(session, reporter.input.to);
+        const sender = threadById(session, input.from);
+        const target = threadById(session, input.to);
         const key = `subagent-report:${reporter.id}`;
+        let resumed: { input: PassiveInput; conversationId: string } | undefined;
 
-        if (report !== undefined && sender && target && 'passive' in reporter.input)
+        if (report !== undefined && sender && target && 'passive' in input && !input.passive.wakes)
           await host.notice(sender.conversationId, key, report);
         else if (report !== undefined && sender && target) {
           const operationId = await deterministicUuid(key);
@@ -375,29 +383,39 @@ export function reporterTask(host: SubagentHost) {
       return runtime.commit(() => ({ status: 'terminal', outcome: { status: 'aborted' } }), context);
     },
   });
+
+  return Reporter;
+}
+
+/** Starts a passive reporter for a message already admitted to `conversationId`, once per message. */
+async function startPassive(
+  tx: Tx,
+  Reporter: Task<ReporterInput, ReporterState, null, object>,
+  input: PassiveInput,
+  conversationId: string,
+) {
+  const reported = await tx.doc(Reported, piConversation(conversationId));
+  const { operationId } = input.passive;
+
+  if (reported.passive?.includes(operationId)) return;
+  reported.passive = [...(reported.passive ?? []), operationId];
+  await tx.createTask(Reporter, input, {
+    ownership: { kind: 'conversation' },
+    conversationId: piConversation(conversationId),
+    background: true,
+  });
 }
 
 /**
- * Starts the passive reporter of a user's message to a worker, once per message: the parent learns the outcome as a
- * notice on its next turn. `pi` commits outside any tool, so the task belongs to the worker's conversation.
+ * Starts the passive reporter of a user's message to a worker: the parent learns the outcome as a notice on its next
+ * turn. `pi` commits outside any tool, so the task belongs to the worker's conversation.
  */
 export async function reportUserMessage(
   pi: Pick<Harness, 'commit'>,
   Reporter: ReturnType<typeof reporterTask>,
-  input: Extract<ReporterInput, { passive: { operationId: string } }>,
+  input: PassiveInput,
   conversationId: string,
   context: Context,
 ) {
-  await pi.commit(async (tx) => {
-    const reported = await tx.doc(Reported, piConversation(conversationId));
-    const { operationId } = input.passive;
-
-    if (reported.passive?.includes(operationId)) return;
-    reported.passive = [...(reported.passive ?? []), operationId];
-    await tx.createTask(Reporter, input, {
-      ownership: { kind: 'conversation' },
-      conversationId: piConversation(conversationId),
-      background: true,
-    });
-  }, context);
+  await pi.commit((tx) => startPassive(tx, Reporter, input, conversationId), context);
 }
