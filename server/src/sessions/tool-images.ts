@@ -43,7 +43,7 @@ export function toolImages(result: NativeToolOutput) {
 
   const scrub = (value: Json): Json => (value === undefined ? undefined : JSON.parse(JSON.stringify(value, replacer)));
 
-  scrub(result.content);
+  if (result.content !== undefined) JSON.stringify(result.content, replacer);
   const details = scrub(result.details);
   const structuredOutput = scrub(result.structuredOutput);
 

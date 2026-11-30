@@ -139,10 +139,11 @@ const signedInEntry = `
   export default {
     async fetch(request, env, context) {
       await (signedIn ??= signIn(env));
-      const calls = callsTest.exec(new URL(request.url).pathname);
+      const { pathname } = new URL(request.url);
+      const calls = callsTest.exec(pathname);
 
       if (calls) return Response.json(await env.THREADS.get(env.THREADS.idFromName(calls[1])).crossObjectCalls());
-      const print = printTest.exec(new URL(request.url).pathname);
+      const print = printTest.exec(pathname);
 
       if (print) {
         await env.THREADS.get(env.THREADS.idFromName(print[1])).printControl();
@@ -150,8 +151,8 @@ const signedInEntry = `
         return new Response(null, { status: 204 });
       }
 
-      if (new URL(request.url).pathname === '/test/stub-calls') return Response.json(stubCalls);
-      const deletion = deletionTest.exec(new URL(request.url).pathname);
+      if (pathname === '/test/stub-calls') return Response.json(stubCalls);
+      const deletion = deletionTest.exec(pathname);
 
       if (deletion) {
         const catalog = env.CATALOG.get(env.CATALOG.idFromName('personal'));
@@ -159,7 +160,7 @@ const signedInEntry = `
         return Response.json(await catalog.storedDeletion(deletion[1]));
       }
 
-      if (new URL(request.url).pathname === '/test/r2-deletes') {
+      if (pathname === '/test/r2-deletes') {
         r2DeletesFail = (await request.text()) === 'fail';
 
         return new Response(null, { status: 204 });

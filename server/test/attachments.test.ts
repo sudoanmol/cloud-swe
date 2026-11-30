@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { request } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import test, { mock } from 'node:test';
+import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import { deserialize } from 'node:v8';
 
@@ -20,7 +20,7 @@ import { z } from 'zod';
 
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
-import { headers, model, storedText, threadDatabases, waitFor } from './rig.ts';
+import { headers, model, printed, storedText, threadDatabases, waitFor } from './rig.ts';
 
 const auth = { Authorization: headers.Authorization };
 
@@ -659,10 +659,9 @@ test(
       const [keptKey] = await objectKeys(rig, `${session.id}/${retried}/`);
       assert.equal(evictedKeys.length, 1);
 
-      const writes = [mock.method(process.stdout, 'write'), mock.method(process.stderr, 'write')];
       let owed: string[] = [];
 
-      try {
+      const output = await printed(async () => {
         await rig.r2Deletes('fail');
 
         // One upload past the bound evicts the oldest, and a retry makes a duplicate copy: both answer as before.
@@ -683,15 +682,12 @@ test(
         assert.deepEqual(owed.toSorted(), expected);
         assert.deepEqual(await objectKeys(rig, `${session.id}/${oldest}/`), evictedKeys);
         assert.equal((await objectKeys(rig, `${session.id}/${retried}/`)).length, 2);
-      } finally {
-        for (const write of writes) write.mock.restore();
-      }
+      });
 
-      const printed = writes.flatMap((write) => write.mock.calls.map((call) => String(call.arguments[0]))).join('');
-      assert.ok(printed.includes('Attachment file delete failed'), 'the failed delete is logged');
+      assert.ok(output.includes('Attachment file delete failed'), 'the failed delete is logged');
 
       for (const key of owed) {
-        assert.equal(printed.includes(key.split('/').at(-1) ?? key), false, 'no log names a file key');
+        assert.equal(output.includes(key.split('/').at(-1) ?? key), false, 'no log names a file key');
       }
 
       await rig.r2Deletes('ok');
