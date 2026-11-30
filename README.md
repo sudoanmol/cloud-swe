@@ -69,7 +69,7 @@ flowchart TD
 - [x] Background shells: the agent's `bash_background`, `bash_output` and `bash_stop`, with output and stop routes for the app (Docker-tested with a scripted model; one real-model run and one E2B run)
 - [ ] Client terminal
 - [ ] `agent-browser` automation
-- [x] Subagents and an orchestrator: parallel workers in one sandbox, each in its own Git worktree, reporting back to the agent that started them (Docker-tested with a scripted model)
+- [x] Subagents and an orchestrator: parallel workers in one sandbox, each in its own Git worktree, reporting back to the agent that started them (Docker-tested with a scripted model, and once on the real model without worktrees)
 - [ ] Fork (attach is parked)
 - [ ] Sandbox size selection and automatic cleanup
 
