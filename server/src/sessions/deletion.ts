@@ -44,6 +44,9 @@ function deletionSettings(env: Pick<Env, keyof z.input<typeof Settings>>) {
 // The teardown waits this long for an active run to stop and Pi to close, as admission waits for open commands.
 const STOP_WITHIN_MS = 10_000;
 
+// The active conversation of a session its deletion claimed, kept until the teardown empties the Thread.
+const CLAIMED_CONVERSATION = 'deletion-claimed-conversation';
+
 type Teardown = { storage: DurableObjectStorage; harness: PiHarness; lifecycle: Lifecycle<Env> };
 
 /** What the Thread says when the Catalog claims its session for deletion. */
@@ -60,10 +63,13 @@ export function claimDeletion(ctx: DurableObjectState, cutoff: string): Promise<
   return ctx.blockConcurrencyWhile(() =>
     ctx.storage.transaction(async (tx): Promise<Claim> => {
       if ((await tx.get('session')) === undefined) return { state: 'gone' };
-      const archivedAt = (await readSession(tx).catch(() => undefined))?.archivedAt ?? null;
+      const session = await readSession(tx).catch(() => undefined);
+      const archivedAt = session?.archivedAt ?? null;
 
-      if (archivedAt === null || archivedAt > cutoff) return { state: 'kept', archivedAt };
+      if (!session || archivedAt === null || archivedAt > cutoff) return { state: 'kept', archivedAt };
       await removeSession(tx);
+      // The teardown stops this conversation's run, and finds it here once the session row is gone.
+      await tx.put(CLAIMED_CONVERSATION, session.runtime.conversationId);
 
       return { state: 'due' };
     }),
@@ -95,12 +101,13 @@ export function whileHeld<T>(ctx: DurableObjectState, admission: () => Promise<R
  */
 export async function teardownThread({ storage, harness, lifecycle }: Teardown): Promise<void> {
   const session = await readSession(storage).catch(() => undefined);
+  const conversationId = session?.runtime.conversationId ?? (await storage.get<string>(CLAIMED_CONVERSATION));
   await removeSession(storage);
 
   // A Thread that hasn't started this time has nothing running in memory; its stored run goes with the storage.
-  if (session && lifecycle.isStarted()) {
+  if (lifecycle.isStarted()) {
     const stop = async () => {
-      await harness.abort({ session: session.runtime.conversationId });
+      if (conversationId !== undefined) await harness.abort({ session: conversationId });
       await harness.dispose();
     };
 
