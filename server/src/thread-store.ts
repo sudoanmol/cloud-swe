@@ -29,10 +29,24 @@ export async function writeSession(storage: Writer, session: z.input<typeof Stor
 }
 
 /** The session archived, keeping the first time on a repeat, or unarchived. */
-export const withArchive = (session: StoredSession, archived: boolean): StoredSession => ({
+const withArchive = (session: StoredSession, archived: boolean): StoredSession => ({
   ...session,
   archivedAt: archived ? (session.archivedAt ?? new Date().toISOString()) : null,
 });
+
+/** Renames, archives or unarchives the stored session; false when there is none. */
+export async function changeSession(
+  storage: Reader & Pick<DurableObjectStorage, 'put'>,
+  change: { title?: string; archived?: boolean },
+): Promise<boolean> {
+  const saved = await readSession(storage);
+
+  if (!saved) return false;
+  const titled = change.title === undefined ? saved : { ...saved, title: change.title };
+  await writeSession(storage, change.archived === undefined ? titled : withArchive(titled, change.archived));
+
+  return true;
+}
 
 /** The first step of a teardown: from here on the Thread holds no session, and every route answers 404. */
 export async function removeSession(storage: Pick<DurableObjectStorage, 'delete'>) {

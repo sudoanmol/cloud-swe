@@ -35,7 +35,7 @@ import { commandReconciler, interruptCommands, reconcileWithin } from '../sandbo
 import { networkAuthorization } from '../sandbox/egress.ts';
 import { environment } from '../sandbox/environment.ts';
 import type { ToolHost } from '../sandbox/host.ts';
-import { withArchive, hasMessage, readMessage, readSession, requireSession, writeSession } from '../thread-store.ts';
+import { changeSession, hasMessage, readMessage, readSession, requireSession, writeSession } from '../thread-store.ts';
 import { answerQuestion, deliverAnswers } from '../tools/questions.ts';
 import { toolRegistry } from '../tools/registry.ts';
 import { answerSecretRequest, deliverSecretAnswers, type SecretAnswerHost } from '../tools/secret-requests.ts';
@@ -290,7 +290,7 @@ export class SessionThread extends DurableObject<Env> {
     if (!found.ok) return found;
     const workspace = await this.workspaceState();
 
-    const admitted = await this.ctx.blockConcurrencyWhile(async () =>
+    const admitted = await whileHeld(this.ctx, async () =>
       admitCancellation(this.host, await sessionProjection(this.host, workspace), conversationId, request),
     );
 
@@ -367,7 +367,7 @@ export class SessionThread extends DurableObject<Env> {
     if (!found.ok) return respond(found);
     const workspace = await this.workspaceState();
     const cut = async () => rewind(this.host, await sessionProjection(this.host, workspace), conversationId, request);
-    const result = await this.ctx.blockConcurrencyWhile(cut);
+    const result = await whileHeld(this.ctx, cut);
     this.publish();
 
     return respond(result);
@@ -466,14 +466,15 @@ export class SessionThread extends DurableObject<Env> {
 
   /** Renames, archives or unarchives the session; repeating a change changes nothing. The route has checked it. */
   async update(change: { title?: string; archived?: boolean }): Promise<Response> {
-    const saved = (await this.open()) ? undefined : await readSession(this.ctx.storage);
+    // Under the gate a deletion's claim takes, so a claim never lands between the read and the write.
+    const updated = await whileHeld(this.ctx, async () =>
+      (await changeSession(this.ctx.storage, change)) ? success(undefined) : failure('session_not_found'),
+    );
 
-    if (!saved) return respond(failure('session_not_found'));
-    const titled = change.title === undefined ? saved : { ...saved, title: change.title };
-    await writeSession(this.ctx.storage, change.archived === undefined ? titled : withArchive(titled, change.archived));
+    if (!updated.ok) return respond(updated);
     this.publish();
 
-    return respond(success(await this.getSession()));
+    return respond(await this.getSession().then(success, refusedIfGone(this.ctx)));
   }
 
   /** Private RPC for the Catalog's deletion: removes the session row if it is still archived since `cutoff` or before. */
