@@ -168,6 +168,16 @@ export async function executeCancellation(
   try {
     // Withdraw queued inputs before aborting the active task, so no captured follow-up is stranded.
     for (const id of [...operation.messageOperationIds].reverse()) await abortInput(harness, conversationId, id);
+
+    // The agent still needs a withdrawn answer or outcome, but must not start again for it. A passive write
+    // keeps it in the conversation for the next run. It comes before stopping the commands, which can fail: only a
+    // retry of this cancellation would write it later, and nothing promises one.
+    for (const id of operation.withdrawnSystemIds) {
+      const withdrawn = await readMessage(storage, id);
+
+      if (withdrawn) await writeNotice(harness, conversationId, `withdrawn:${id}`, withdrawn.request.text);
+    }
+
     remoteStopped = await interrupt(operation.messageOperationIds);
   } catch (error) {
     if (error instanceof Error) logFault('Cancellation failed', error);
@@ -176,14 +186,6 @@ export async function executeCancellation(
   }
 
   if (!remoteStopped) return failure('cancel_unconfirmed');
-
-  // The agent still needs a withdrawn answer or outcome, but must not start again for it. A passive write
-  // keeps it in the conversation for the next run.
-  for (const id of operation.withdrawnSystemIds) {
-    const withdrawn = await readMessage(storage, id);
-
-    if (withdrawn) await writeNotice(harness, conversationId, `withdrawn:${id}`, withdrawn.request.text);
-  }
 
   await writeCancellation(storage, { ...operation, state: 'accepted' });
 
