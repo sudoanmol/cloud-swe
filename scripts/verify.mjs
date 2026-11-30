@@ -1,0 +1,36 @@
+/**
+ * Path: scripts/verify.mjs
+ * Used by: package.json (pnpm verify).
+ * Purpose: Model-checks every TLA+ configuration in specs/ with everystate. `Model.cfg` must pass. `Model.Switch.cfg` brings one bug or assumption back and must break an invariant, which shows the check can fail.
+ */
+
+import { spawnSync } from 'node:child_process';
+import { readdirSync } from 'node:fs';
+
+const VIOLATION = 12;
+let failed = false;
+
+for (const config of readdirSync('specs').filter((name) => name.endsWith('.cfg'))) {
+  const [model, ...rest] = config.split('.');
+  const mustFail = rest.length > 1;
+
+  const { status, stdout } = spawnSync('everystate', ['-json', '-workers', 'auto', '-config', config, `${model}.tla`], {
+    cwd: 'specs',
+    encoding: 'utf8',
+  });
+
+  const result = JSON.parse(stdout.trim().split('\n').at(-1) ?? '{}');
+  const ok = mustFail ? status === VIOLATION : status === 0;
+  failed ||= !ok;
+
+  process.stdout.write(
+    `${ok ? 'ok  ' : 'FAIL'} ${config}: ${result.status ?? `exit ${status}`}${result.name ? ` ${result.name}` : ''}, ` +
+      `${result.distinct ?? '?'} states${mustFail ? ' (must break)' : ''}\n`,
+  );
+
+  // The steps to the broken state, when a model that must pass does not.
+  if (!ok && result.trace)
+    process.stdout.write(result.trace.map((step) => `       ${step.action ?? 'Init'}\n`).join(''));
+}
+
+process.exitCode = failed ? 1 : 0;

@@ -13,11 +13,13 @@
     "lint:fix": "oxlint --type-aware --fix",
     "knip": "knip",
     "leaks": "gitleaks git --redact --no-banner --log-level warn",
+    "verify": "node scripts/verify.mjs",
     "prepare": "husky"
   },
   "devDependencies": {
     "@oxlint/plugins": "1.90.0",
     "@types/node": "^24.19.2",
+    "everystate": "0.4.1",
     "husky": "^9.1.7",
     "knip": "^6.44.0",
     "lint-staged": "^17.6.0",
