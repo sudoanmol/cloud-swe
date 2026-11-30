@@ -18,6 +18,7 @@ import {
   readCreation,
   readWorkspace,
   type SessionList,
+  wakeBy,
   writeSummary,
 } from './catalog-store.ts';
 import { admitCreation } from './create.ts';
@@ -141,6 +142,7 @@ export class Catalog extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     const next = Math.min(await runDeletions(this.ctx.storage, this.env), await this.workspaces.sweep());
 
-    if (next !== Infinity) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1000));
+    // Never later than an alarm set while this one ran, such as a replacement sandbox adopted after a deletion.
+    if (next !== Infinity) await wakeBy(this.ctx.storage, Math.max(next, Date.now() + 1000));
   }
 }

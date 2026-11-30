@@ -22,7 +22,7 @@ import {
   waitForWorkspace,
 } from '../workspaces/index.ts';
 import { workspaceSettings } from '../workspaces/settings.ts';
-import { catalogId, listWorkspaces, readWorkspace, writeWorkspace } from './catalog-store.ts';
+import { catalogId, listWorkspaces, readWorkspace, wakeBy, writeWorkspace } from './catalog-store.ts';
 import { admitReplacement, atCapacity, ensureWorkspace, type ReplacementRefusal } from './create.ts';
 import { singleFlight } from './idempotency.ts';
 
@@ -90,9 +90,9 @@ export class WorkspaceLifecycle {
     await this.scheduleSweep();
   }
 
+  // Never later than an alarm already set: an archived session's deletion can hold one weeks away.
   private async scheduleSweep(): Promise<void> {
-    if ((await this.storage.getAlarm()) === null)
-      await this.storage.setAlarm(Date.now() + workspaceSettings(this.env).deleteAfterMs);
+    await wakeBy(this.storage, Date.now() + workspaceSettings(this.env).deleteAfterMs);
   }
 
   private async inspect(entry: WorkspaceEntry): Promise<State> {
