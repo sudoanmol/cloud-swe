@@ -1,7 +1,7 @@
 /**
  * Path: server/test/anthropic-live.test.ts
  * Used by: pnpm test.
- * Purpose: Sends the real model through the Worker with the Docker sandbox: a turn that must run a tool, its event stream and usage, a rewind the model must continue from, a server it must start with bash_background, and a wrong key's sanitized failure; runs only with pnpm test --anthropic, and is billed.
+ * Purpose: Sends the real model through the Worker with the Docker sandbox: a turn that must run a tool, its event stream and usage, a rewind the model must continue from, work it must split across subagents, a server it must start with bash_background, and a wrong key's sanitized failure; runs only with pnpm test --anthropic, and is billed.
  */
 
 import assert from 'node:assert/strict';
@@ -16,6 +16,7 @@ import { sameState, sessionEvents } from './event-stream.ts';
 import { type Answer, lifecycleRig } from './lifecycle-rig.ts';
 import { headers, runEnded, sandboxRun, storedText, waitFor } from './rig.ts';
 import { forwardOutbound } from './runtime.ts';
+import { reports, subagentOf, userMessages } from './subagent-model.ts';
 
 // Billed at cents a run: runs only with MODEL_BACKEND=anthropic, which pnpm test --anthropic sets.
 const live = process.env.MODEL_BACKEND === 'anthropic';
@@ -279,6 +280,115 @@ test(
 
       const [started] = (await rig.session(session.id)).backgroundCommands;
       assert.equal(started?.state, 'running');
+    } finally {
+      await rig.close();
+    }
+  },
+);
+
+test(
+  'the real model splits two jobs across subagents, answers a worker that asks, and hears each result',
+  { skip: !live, timeout: 900_000 },
+  async (t) => {
+    const rig = await lifecycleRig({ ANTHROPIC_API_KEY: key });
+    rig.setAnswer(toAnthropic);
+
+    const toolsOf = async (sessionId: string, threadId: string) => {
+      const thread = await rig.thread(sessionId, threadId);
+      const { entries } = await rig.history(sessionId, thread.activeConversationId);
+
+      return entries.flatMap((entry) => (entry.kind === 'tool' ? [entry] : []));
+    };
+
+    const shown = (tools: Awaited<ReturnType<typeof toolsOf>>, text: string) =>
+      tools.some((entry) => 'output' in entry.outcome && entry.outcome.output?.includes(text));
+
+    const said = async (sessionId: string) => assistantText((await rig.history(sessionId, '1')).entries);
+
+    try {
+      const session = await rig.create();
+      await waitFor(
+        () => rig.boxState(session.workspace.id),
+        (state) => state === 'running',
+      );
+      // Only a command in the sandbox can read these.
+      const [alpha, beta] = [crypto.randomUUID(), crypto.randomUUID()];
+
+      const wrote = await sandboxRun(
+        session.workspace.id,
+        `printf %s ${alpha} > alpha.txt; printf %s ${beta} > beta.txt`,
+      );
+
+      assert.equal(wrote.code, 0);
+
+      await rig.accepted(
+        await rig.send(
+          session.id,
+          'Two independent jobs, to run in parallel with your subagent tool, one worker each. Worker `alpha` reads `alpha.txt` at the sandbox root and reports its exact contents. Worker `beta` reads `beta.txt` at the sandbox root and reports its exact contents. Do not read the files yourself. When both have reported, reply with both contents.',
+        ),
+      );
+
+      await waitFor(
+        () => said(session.id),
+        (text) => text.includes(alpha) && text.includes(beta),
+        420_000,
+      );
+      await rig.settled(session.id);
+
+      await t.test('each job ran in its own worker and came back as a report', async () => {
+        const primary = await toolsOf(session.id, session.id);
+        assert.equal(shown(primary, alpha) || shown(primary, beta), false, 'the orchestrator read neither file');
+
+        for (const [name, token] of [
+          ['alpha', alpha],
+          ['beta', beta],
+        ] as const) {
+          const worker = await subagentOf(rig, session.id, name);
+          assert.equal((await rig.thread(session.id, worker.id)).run.kind, 'completed');
+          assert.ok(shown(await toolsOf(session.id, worker.id), token), `${name} read its file`);
+        }
+
+        const heard = await reports(rig, session.id);
+        assert.deepEqual([...new Set(heard.map(({ from }) => from?.name))].toSorted(), ['alpha', 'beta']);
+        t.diagnostic(`subagent calls: ${JSON.stringify(primary.map((entry) => entry.arguments?.action))}`);
+      });
+
+      await t.test('a worker that needs a decision asks the orchestrator and finishes with the reply', async () => {
+        const word = `KIWI-${crypto.randomUUID().slice(0, 8)}`;
+
+        await rig.accepted(
+          await rig.send(
+            session.id,
+            `Spawn one more worker named \`asker\`. Its job is to write a code word into \`word.txt\` at the sandbox root. Only you know the code word, and the worker must ask you for it: do not put it in the task. The code word is ${word}. Tell me when the file is written.`,
+          ),
+        );
+
+        await waitFor(
+          () => sandboxRun(session.workspace.id, 'cat word.txt 2>/dev/null'),
+          ({ output }) => output.includes(word),
+          420_000,
+        );
+
+        const asker = await subagentOf(rig, session.id, 'asker');
+        await waitFor(() => rig.thread(session.id, asker.id), runEnded, 240_000);
+        const tools = await toolsOf(session.id, asker.id);
+        assert.ok(
+          tools.some((entry) => entry.name === 'message_agent'),
+          JSON.stringify(tools.map((entry) => entry.name)),
+        );
+
+        const replies = (await userMessages(rig, session.id, asker.id)).filter(({ from }) => from?.kind === 'report');
+        assert.ok(
+          replies.some(({ text }) => text.includes(word)),
+          'the reply reached the worker',
+        );
+
+        // Its answer after the reply reaches the orchestrator, which was told to say when the file is written.
+        const before = (await reports(rig, session.id)).filter(({ from }) => from?.name === 'asker').length;
+        assert.ok(before >= 1, 'the orchestrator heard from the worker');
+        const done = await rig.settled(session.id);
+        assert.equal(done.run.kind, 'completed', JSON.stringify(done.run));
+      });
     } finally {
       await rig.close();
     }

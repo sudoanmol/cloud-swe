@@ -1,6 +1,6 @@
 /**
  * Path: server/test/subagent-model.ts
- * Used by: server/test/{subagent-control.test,subagent-messages.test,subagent-worktrees.test,subagents.test}.ts.
+ * Used by: server/test/{anthropic-live.test,subagent-control.test,subagent-messages.test,subagent-worktrees.test,subagents.test}.ts.
  * Purpose: Reads a captured model request well enough to script an orchestrator and its workers from one model (who is asking and what the last message says), and reads a lifecycle rig's threads, messages and reports.
  */
 
