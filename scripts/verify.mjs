@@ -7,7 +7,8 @@
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 
-const VIOLATION = 12;
+// What everystate reports when a model breaks a property, as opposed to a model or configuration that does not parse.
+const BROKEN = new Set(['invariant', 'action-property', 'liveness', 'deadlock']);
 let failed = false;
 
 for (const config of readdirSync('specs').filter((name) => name.endsWith('.cfg'))) {
@@ -20,7 +21,7 @@ for (const config of readdirSync('specs').filter((name) => name.endsWith('.cfg')
   });
 
   const result = JSON.parse(stdout.trim().split('\n').at(-1) ?? '{}');
-  const ok = mustFail ? status === VIOLATION : status === 0;
+  const ok = mustFail ? BROKEN.has(result.status) : status === 0;
   failed ||= !ok;
 
   process.stdout.write(
