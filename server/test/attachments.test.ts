@@ -1,7 +1,7 @@
 /**
  * Path: server/test/attachments.test.ts
  * Used by: pnpm test.
- * Purpose: Image attachments over HTTP: upload statuses, retries and conflicts for both files, the pixel check, the unsent-upload bound, a message whose images reach the model as public bucket addresses holding their exact bytes, every client seeing image blocks, downloads byte for byte, and no image bytes or URL in any response or stored row.
+ * Purpose: Image attachments over HTTP: upload statuses, retries and conflicts for both files, the pixel check, the unsent-upload bound, R2 deletes of evicted and duplicate files retried until R2 recovers, a message whose images reach the model as public bucket addresses holding their exact bytes, every client seeing image blocks, downloads byte for byte, and no image bytes or URL in any response or stored row.
  */
 
 import assert from 'node:assert/strict';
@@ -9,16 +9,18 @@ import { randomBytes } from 'node:crypto';
 import { request } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { setTimeout } from 'node:timers/promises';
+import { deserialize } from 'node:v8';
 
 import { ApiError, CancelRunResponse, type Entry, HistoryResponse, Snapshot } from '@cloud-swe/protocol';
 import { ATTACHMENT_LIMITS, Attachment } from '@cloud-swe/protocol/attachments';
-import { UNSENT_UPLOAD_LIMIT } from '@cloud-swe/protocol/storage';
+import { StoredFileDeletes, UNSENT_UPLOAD_LIMIT } from '@cloud-swe/protocol/storage';
 import type { Response as WorkerResponse } from 'miniflare';
 import { z } from 'zod';
 
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
-import { headers, model, storedText, threadDatabases, waitFor } from './rig.ts';
+import { headers, model, printed, storedText, threadDatabases, waitFor } from './rig.ts';
 
 const auth = { Authorization: headers.Authorization };
 
@@ -154,6 +156,28 @@ async function assertDownloads(
 
 const objectKeys = async (rig: Rig, prefix = '') =>
   (await (await rig.attachments()).list({ prefix })).objects.map(({ key }) => key);
+
+/** The R2 keys the session's Thread still owes a delete, read from its SQLite file. */
+async function owedDeletes(storage: string): Promise<string[]> {
+  for (const path of await threadDatabases(storage)) {
+    const database = new DatabaseSync(path, { readOnly: true });
+
+    try {
+      const kv = database.prepare(`SELECT 1 FROM sqlite_master WHERE name = '_cf_KV'`).get();
+
+      const row = kv
+        ? database.prepare('SELECT value FROM _cf_KV WHERE key = ?').get('pending-file-deletes')
+        : undefined;
+
+      // Durable Object storage keeps each value in V8's serialization format.
+      if (row?.value instanceof Uint8Array) return StoredFileDeletes.parse(deserialize(row.value)).keys;
+    } finally {
+      database.close();
+    }
+  }
+
+  return [];
+}
 
 // A body bigger than `limit` sent chunked, so the limit counts it as it arrives.
 function chunked(limit: number) {
@@ -610,6 +634,70 @@ test(
       await waitFor(() => calls[1]);
       calls[1]?.();
       await rig.settled(session.id);
+    } finally {
+      await rig.close();
+    }
+  },
+);
+
+test(
+  'an evicted or duplicate file R2 fails to delete stays owed, is retried, and is deleted once R2 recovers',
+  { timeout: 60_000 },
+  async () => {
+    const rig = await lifecycleRig({ FILE_CLEANUP_INTERVAL_SECONDS: '1' });
+
+    try {
+      const session = await rig.create();
+      const ids = Array.from({ length: UNSENT_UPLOAD_LIMIT }, () => crypto.randomUUID());
+      const [oldest = '', retried = ''] = ids;
+      const image = png(10, 10);
+
+      for (const id of ids)
+        assert.equal((await upload(rig, session.id, id, id === retried ? image : png(10, 10))).status, 201);
+
+      const evictedKeys = await objectKeys(rig, `${session.id}/${oldest}/`);
+      const [keptKey] = await objectKeys(rig, `${session.id}/${retried}/`);
+      assert.equal(evictedKeys.length, 1);
+
+      let owed: string[] = [];
+
+      const output = await printed(async () => {
+        await rig.r2Deletes('fail');
+
+        // One upload past the bound evicts the oldest, and a retry makes a duplicate copy: both answer as before.
+        assert.equal((await upload(rig, session.id, crypto.randomUUID(), png(10, 10))).status, 201);
+        assert.equal((await upload(rig, session.id, retried, image)).status, 200);
+        assert.equal((await download(rig, session.id, oldest)).status, 404);
+        await assertDownloads(rig, session.id, retried, image, 'image/png');
+
+        const duplicateKey = (await objectKeys(rig, `${session.id}/${retried}/`)).find((key) => key !== keptKey);
+        assert.ok(duplicateKey, 'the retry stored its own copy');
+        const expected = [...evictedKeys, duplicateKey].toSorted();
+
+        assert.deepEqual((await owedDeletes(rig.storage)).toSorted(), expected);
+
+        // The job tries every second; while R2 fails, the keys stay owed and the objects stay put.
+        await setTimeout(2500);
+        owed = await owedDeletes(rig.storage);
+        assert.deepEqual(owed.toSorted(), expected);
+        assert.deepEqual(await objectKeys(rig, `${session.id}/${oldest}/`), evictedKeys);
+        assert.equal((await objectKeys(rig, `${session.id}/${retried}/`)).length, 2);
+      });
+
+      assert.ok(output.includes('Attachment file delete failed'), 'the failed delete is logged');
+
+      for (const key of owed) {
+        assert.equal(output.includes(key.split('/').at(-1) ?? key), false, 'no log names a file key');
+      }
+
+      await rig.r2Deletes('ok');
+      await waitFor(
+        () => owedDeletes(rig.storage),
+        (keys) => keys.length === 0,
+      );
+      assert.deepEqual(await objectKeys(rig, `${session.id}/${oldest}/`), []);
+      assert.deepEqual(await objectKeys(rig, `${session.id}/${retried}/`), [keptKey]);
+      await assertDownloads(rig, session.id, retried, image, 'image/png');
     } finally {
       await rig.close();
     }

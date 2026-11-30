@@ -65,10 +65,16 @@ export const StoredSession = storedRecord(
     workspace: z.object({ id: WorkspaceId }),
     environment: EnvironmentName.nullable().default(null),
     title: z.string().nullable(),
+    // `Session.archivedAt`: set by archiving, cleared by unarchiving or a new message.
+    archivedAt: Timestamp.nullable(),
     createdAt: Timestamp,
   },
-  // 1: a title, which a session from before titles doesn't have until it is renamed.
-  [(row) => ({ ...row, title: null })],
+  [
+    // 1: a title, which a session from before titles doesn't have until it is renamed.
+    (row) => ({ ...row, title: null }),
+    // 2: archiving; every session from before it is unarchived.
+    (row) => ({ ...row, archivedAt: null }),
+  ],
 );
 
 export type StoredSession = z.infer<typeof StoredSession>;
@@ -253,6 +259,12 @@ export const StoredUploads = storedRecord({ ids: z.array(AttachmentId).max(UNSEN
 
 export type StoredUploads = z.infer<typeof StoredUploads>;
 
+// R2 keys of evicted or duplicate attachment files still owed a delete (key `pending-file-deletes`). A key leaves
+// once R2 confirms its delete, so the list is normally empty or absent.
+export const StoredFileDeletes = storedRecord({ keys: z.array(z.string().min(1)) });
+
+export type StoredFileDeletes = z.infer<typeof StoredFileDeletes>;
+
 // A history cursor: bound to one conversation, so it is refused on another.
 export const HistoryPosition = z.strictObject({
   sessionId: SessionId,
@@ -356,21 +368,41 @@ export const SessionListPosition = z.string().regex(/^session:\d{4}-\d{2}-\d{2}T
 
 // The Catalog's copy of a session's list row, written by the session when its summary changes, so the list reads only
 // the Catalog. Kept by its own lenient schema like any record; `summaryView` makes the public row.
-export const StoredSessionSummary = storedRecord({
-  sessionId: SessionId,
-  activeConversationId: z.string(),
-  title: z.string().nullable(),
-  preview: z.string().nullable(),
-  run: z.looseObject({ kind: z.string() }),
-  openRequests: z.int().nonnegative(),
-  createdAt: Timestamp,
-  updatedAt: Timestamp,
-});
+export const StoredSessionSummary = storedRecord(
+  {
+    sessionId: SessionId,
+    activeConversationId: z.string(),
+    title: z.string().nullable(),
+    preview: z.string().nullable(),
+    run: z.looseObject({ kind: z.string() }),
+    openRequests: z.int().nonnegative(),
+    archivedAt: Timestamp.nullable(),
+    createdAt: Timestamp,
+    updatedAt: Timestamp,
+  },
+  // 1: archiving; every row from before it is of an unarchived session.
+  [(row) => ({ ...row, archivedAt: null })],
+);
 
 export type StoredSessionSummary = z.infer<typeof StoredSessionSummary>;
 
 // The list's order key and page position: newest activity first, then by session ID.
 export const SummaryListPosition = z.string().regex(/^activity:\d{4}-\d{2}-\d{2}T[0-9:.]+Z:[0-9a-f-]{36}$/);
+
+// An archived session's order key and page position in the archived list: newest `archivedAt` first, then by ID.
+export const ArchivedListPosition = z.string().regex(/^archived:\d{4}-\d{2}-\d{2}T[0-9:.]+Z:[0-9a-f-]{36}$/);
+
+// The Catalog's tombstone for a session being deleted (key `deleted:<sessionId>`), kept after the deletion completes so
+// nothing can bring the session back. `tornDownAt` is the first Thread teardown; `completedAt` is set once its files,
+// sandboxes and a second teardown are done.
+export const StoredSessionDeletion = storedRecord({
+  sessionId: SessionId,
+  requestedAt: Timestamp,
+  tornDownAt: Timestamp.nullable(),
+  completedAt: Timestamp.nullable(),
+});
+
+export type StoredSessionDeletion = z.infer<typeof StoredSessionDeletion>;
 
 // A background command (background.ts), keyed `background:<id>`, with a tool call's command state machine as `record`.
 export const StoredBackgroundCommand = storedRecord({
@@ -414,6 +446,7 @@ export const summaryView = (row: StoredSessionSummary): SessionSummary =>
     run: row.run,
     openRequests: row.openRequests,
     activeConversationId: row.activeConversationId,
+    archivedAt: row.archivedAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   });
@@ -421,7 +454,7 @@ export const summaryView = (row: StoredSessionSummary): SessionSummary =>
 /** What the public session reads live rather than from its stored record. */
 export type SessionLive = Omit<
   z.input<typeof Session>,
-  'id' | 'title' | 'activeConversationId' | 'workspace' | 'environment' | 'createdAt'
+  'id' | 'title' | 'activeConversationId' | 'workspace' | 'environment' | 'archivedAt' | 'createdAt'
 > & {
   workspaceState: Session['workspace']['state'];
 };
@@ -434,6 +467,7 @@ export function sessionView(stored: StoredSession, { workspaceState, ...live }: 
     activeConversationId: stored.runtime.conversationId,
     workspace: { id: stored.workspace.id, state: workspaceState },
     environment: stored.environment,
+    archivedAt: stored.archivedAt,
     createdAt: stored.createdAt,
   });
 }

@@ -22,9 +22,27 @@ import {
   writeRemoteFile,
 } from '../src/sandbox/remote.ts';
 import { commandPrefix, supervisorCommand } from '../src/sandbox/runner.ts';
-import { listSandboxes } from '../src/workspaces/index.ts';
+import { deleteWorkspace, inspectWorkspace, listSandboxes } from '../src/workspaces/index.ts';
 
 const signal = () => AbortSignal.timeout(20_000);
+
+type WorkspaceEnv = Parameters<typeof deleteWorkspace>[0];
+
+const run = <Value, Failure>(effect: Effect.Effect<Value, Failure>) => Effect.runPromise(effect);
+
+/** A session deletion's view of a paused sandbox: deleting it succeeds, and it is gone afterwards. */
+export async function checkDeletePaused(env: WorkspaceEnv, sandboxId: string): Promise<void> {
+  assert.equal(await run(inspectWorkspace(env, sandboxId)), 'stopped');
+  await run(deleteWorkspace(env, sandboxId));
+  assert.equal(await run(inspectWorkspace(env, sandboxId)), 'deleted');
+}
+
+/** And of one already gone: deleting it again still succeeds, so a retried deletion step can finish. */
+export async function checkDeleteGone(env: WorkspaceEnv, sandboxId: string): Promise<void> {
+  assert.equal(await run(inspectWorkspace(env, sandboxId)), 'deleted');
+  await run(deleteWorkspace(env, sandboxId));
+  assert.equal(await run(inspectWorkspace(env, sandboxId)), 'deleted');
+}
 
 /**
  * The orphan sweep's view of a provider: a Catalog's listing holds the sandbox stamped with its ID, with its real start

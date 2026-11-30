@@ -1,6 +1,6 @@
 /**
  * Path: server/test/fakes.ts
- * Used by: server/test/{catalog-store.test,cut-requests.test,egress-sync.test,environment-delivery.test,git-access.test,network-proxy.test,secret-answer-race.test,stored-records.test}.ts.
+ * Used by: server/test/{catalog-store.test,cut-requests.test,deletion-teardown.test,egress-sync.test,environment-delivery.test,git-access.test,network-proxy.test,secret-answer-race.test,stored-records.test}.ts.
  * Purpose: In-memory stand-ins for Durable Object storage and a stored session, for tests that run without a Worker.
  */
 
@@ -11,8 +11,18 @@ import { StoredSession } from '@cloud-swe/protocol/storage';
  * reads back exactly what was written, in the key order it was written.
  */
 export function memoryStorage(rows = new Map<string, unknown>()) {
+  let alarm: number | null = null;
+
   const storage = {
     rows,
+    /** When the alarm is set for, or null. */
+    alarm: () => alarm,
+    async getAlarm() {
+      return alarm;
+    },
+    async setAlarm(at: number) {
+      alarm = at;
+    },
     async get<T>(key: string): Promise<T | undefined> {
       // SAFETY: tests read each key as the type the code under test stored there.
       return structuredClone(rows.get(key)) as T | undefined;
@@ -23,8 +33,11 @@ export function memoryStorage(rows = new Map<string, unknown>()) {
 
       for (const [name, entry] of entries) rows.set(name, structuredClone(entry));
     },
-    async delete(key: string): Promise<boolean> {
-      return rows.delete(key);
+    async delete(key: string | string[]): Promise<boolean> {
+      return [key]
+        .flat()
+        .map((name) => rows.delete(name))
+        .some(Boolean);
     },
     async list<T>({
       prefix = '',
@@ -59,6 +72,7 @@ export function fakeSession(workspaceId = crypto.randomUUID()) {
     workspace: { id: workspaceId },
     environment: 'dev',
     title: null,
+    archivedAt: null,
     createdAt: now,
   });
 }

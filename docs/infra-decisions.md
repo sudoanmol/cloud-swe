@@ -101,7 +101,7 @@ The same probe on 2026-11-01, with no token and a dummy sign-in client, got **no
 
 Order, stopping at the first that's good enough. Step 1 is the decision for now. Later steps apply only if 429s become a real problem, and step 2 still needs your explicit go, because it breaks the platform tier in section 2:
 
-1. **Retry in the Git proxy (chosen).** Built, uncommitted and not deployed: only on a 429, for about 60 seconds. Bodies up to 32 MiB are held so they can be re-sent; a larger push gets one try. Tested against the fake GitHub only, so how much it helps on real GitHub is unmeasured.
+1. **Retry in the Git proxy (chosen).** Built, uncommitted and not deployed: only on a 429, for about 60 seconds. Bodies up to 32 MiB are held so they can be re-sent; a larger push gets one try. Tested against the fake GitHub only, so how much it helps on real GitHub is unmeasured. Each retry now logs a warning, and `pnpm test --github` counts 429s: its first counted run (2026-11-29, from a Mac, not Cloudflare) got none in 21 requests.
 2. **A 1-hour, one-repo token in the sandbox, plus GitHub rulesets on `main`.** Git then talks to GitHub from the sandbox's IP. It breaks the platform tier in section 2, so it needs your explicit choice.
 3. **The proxy on a fixed-IP host such as Railway.** This adds a service for you and every self-hoster, and tokens leave the Worker. Railway's outbound IP may also be shared unless you pay for a static one; I haven't checked.
 

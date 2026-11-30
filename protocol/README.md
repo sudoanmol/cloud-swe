@@ -17,9 +17,11 @@ Conversation routes sit under `/v1/sessions/:sessionId/conversations/:conversati
 | Method      | Path                                                 | Input                                                          | Success schema/status                            | Built |
 | ----------- | ---------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------ | ----- |
 | POST        | `/v1/sessions`                                       | `CreateSessionRequest`                                         | `CreateSessionResponse`, 201 (200 on retry)      | Yes   |
-| GET         | `/v1/sessions`                                       | `PageQuery`                                                    | `ListSessionsResponse`, 200                      | Yes   |
+| GET         | `/v1/sessions`                                       | `ListSessionsQuery` (`archived=true`: the archived list)       | `ListSessionsResponse`, 200                      | Yes   |
 | GET         | `/v1/sessions/:sessionId`                            | `SessionParams`                                                | `Session`, 200                                   | Yes   |
 | PATCH       | `/v1/sessions/:sessionId`                            | `RenameSessionRequest`                                         | `Session`, 200                                   | Yes   |
+| POST        | `/v1/sessions/:sessionId/archive`                    | `SessionParams`, empty body                                    | `Session`, 200 (idempotent)                      | Yes   |
+| POST        | `/v1/sessions/:sessionId/unarchive`                  | `SessionParams`, empty body                                    | `Session`, 200 (idempotent)                      | Yes   |
 | POST        | `…/c/:conversationId/messages`                       | `SubmitMessageRequest`                                         | `OperationReceipt`, 202                          | Yes   |
 | POST        | `…/c/:conversationId/compact`                        | `CompactRequest`                                               | empty, 202 (409 `compaction_running`)            | Yes   |
 | POST        | `…/c/:conversationId/cancel`                         | `CancelRunRequest`                                             | `CancelRunResponse`, 202                         | Yes   |
@@ -27,6 +29,7 @@ Conversation routes sit under `/v1/sessions/:sessionId/conversations/:conversati
 | GET         | `…/c/:conversationId/snapshot`                       | `ConversationParams`                                           | `Snapshot`, 200                                  | Yes   |
 | GET         | `…/c/:conversationId/history`                        | `PageQuery`                                                    | `HistoryResponse`, 200                           | Yes   |
 | GET         | `…/c/:conversationId/events`                         | `EventsQuery`, `Last-Event-ID`                                 | SSE containing `SessionEvent`, 200               | Yes   |
+| GET         | `…/tool-calls/:toolCallId/images/:index`             | `ToolImageParams`, under `…/c/:conversationId`                 | a tool image's bytes, 200, with `Content-Type`   | Yes   |
 | GET         | `/v1/sessions/:sessionId/operations/:operationId`    | `OperationParams`                                              | `OperationReceipt` or `CancelRunResponse`, 200   | Yes   |
 | POST        | `/v1/sessions/:sessionId/questions/:questionId`      | `AnswerQuestionRequest`                                        | `Question`, 200 (first answer wins)              | Yes   |
 | POST        | `/v1/sessions/:sessionId/secret-requests/:requestId` | `AnswerSecretRequest`                                          | `SecretRequest`, 200                             | Yes   |

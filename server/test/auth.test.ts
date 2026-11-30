@@ -10,13 +10,14 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import test, { mock } from 'node:test';
+import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
 import { ApiError } from '@cloud-swe/protocol';
 import { APP_REDIRECT_URI, AuthToken, SIGN_IN_CODE_TTL_SECONDS } from '@cloud-swe/protocol/credentials';
 import { type Request as WorkerRequest, Response as WorkerResponse } from 'miniflare';
 
+import { printed } from './rig.ts';
 import { runtime } from './runtime.ts';
 
 const PORT = 8799;
@@ -204,21 +205,6 @@ async function storedCodes(storage: string) {
   } finally {
     database.close();
   }
-}
-
-/** Everything this process and the Worker print while `run` runs. */
-async function printed(run: () => Promise<void>) {
-  const writes = [mock.method(process.stdout, 'write'), mock.method(process.stderr, 'write')];
-
-  try {
-    await run();
-    // Workerd's output reaches this process asynchronously.
-    await setTimeout(500);
-  } finally {
-    for (const write of writes) write.mock.restore();
-  }
-
-  return writes.flatMap((write) => write.mock.calls.map((call) => String(call.arguments[0]))).join('');
 }
 
 test('the app signs in with PKCE, one exchange per code', { timeout: 120_000 }, async () => {

@@ -1,6 +1,6 @@
 /**
  * Path: server/test/runtime.ts
- * Used by: server/test/{anthropic-live.test,auth.test,credentials.test,e2b-live.test,egress.test,environments.test,git-env,github-live.test,lifecycle-rig,messages.test,network-proxy.test,rig,secret-requests.test,session-list.test,sessions.test}.ts.
+ * Used by: server/test/{anthropic-live.test,auth.test,credentials.test,e2b-live.test,egress.test,environments.test,git-env,github-live.test,lifecycle-rig,messages.test,network-proxy.test,rig,secret-requests.test,session-list.test,sessions.test,sse-disconnect.test}.ts.
  * Purpose: Starts the built Worker in Miniflare with test bindings and a signed-in client.
  */
 
@@ -21,6 +21,9 @@ export const token = randomBytes(32).toString('hex');
 
 /** The model the Worker is configured with when a test sets no MODEL_ID. */
 export const configuredModel = { provider: 'anthropic', id: 'configured-model' };
+
+/** What `/test/sessions/:sessionId/print` makes that session's Thread print. */
+export const PRINT_CONTROL = 'Thread positive control';
 
 // The test entry signs the personal account in, as GitHub sign-in would, so tests can use a fixed bearer token.
 const signedInEntry = `
@@ -43,9 +46,31 @@ const signedInEntry = `
     return { ...env, THREADS: count('THREADS'), CREDENTIALS: count('CREDENTIALS') };
   }
 
+  // Test-only: while set (POST /test/r2-deletes with 'fail' or 'ok'), every Thread's and the Catalog's R2 deletes, and
+  // the lists that find what to delete, throw.
+  let r2DeletesFail = false;
+
+  const failingDeletes = (bucket) =>
+    new Proxy(bucket, {
+      get(target, name) {
+        if (name === 'delete' || name === 'list') {
+          return (arg) => (r2DeletesFail ? Promise.reject(new Error('R2 is down')) : target[name](arg));
+        }
+
+        const value = target[name];
+
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+
   export class CatalogV2 extends Catalog {
     constructor(ctx, env) {
-      super(ctx, countedStubs(env, stubCalls.catalog));
+      super(ctx, countedStubs({ ...env, ATTACHMENTS: failingDeletes(env.ATTACHMENTS) }, stubCalls.catalog));
+    }
+
+    // Test-only: a session's deletion tombstone as stored, read at /test/deletions/<sessionId>.
+    async storedDeletion(sessionId) {
+      return (await this.ctx.storage.get('deleted:' + sessionId)) ?? null;
     }
   }
 
@@ -76,6 +101,7 @@ const signedInEntry = `
         ...env,
         CATALOG: counted(env.CATALOG, calls, 'catalog.'),
         CREDENTIALS: counted(env.CREDENTIALS, calls, 'credentials.'),
+        ATTACHMENTS: failingDeletes(env.ATTACHMENTS),
       });
       this.calls = calls;
     }
@@ -83,9 +109,17 @@ const signedInEntry = `
     crossObjectCalls() {
       return { ...this.calls };
     }
+
+    // Test-only: a line printed from inside the Thread, the positive control of a test that reads workerd's output.
+    printControl() {
+      console.error('${PRINT_CONTROL}');
+    }
   }
 
   const callsTest = new RegExp('^/test/sessions/([^/]+)/calls$');
+  const printTest = new RegExp('^/test/sessions/([^/]+)/print$');
+
+  const deletionTest = new RegExp('^/test/deletions/([^/]+)$');
 
   const user = { id: '42', name: 'Octo Cat', email: '42+octo@users.noreply.github.com', githubId: '42' };
 
@@ -105,11 +139,32 @@ const signedInEntry = `
   export default {
     async fetch(request, env, context) {
       await (signedIn ??= signIn(env));
-      const calls = callsTest.exec(new URL(request.url).pathname);
+      const { pathname } = new URL(request.url);
+      const calls = callsTest.exec(pathname);
 
       if (calls) return Response.json(await env.THREADS.get(env.THREADS.idFromName(calls[1])).crossObjectCalls());
+      const print = printTest.exec(pathname);
 
-      if (new URL(request.url).pathname === '/test/stub-calls') return Response.json(stubCalls);
+      if (print) {
+        await env.THREADS.get(env.THREADS.idFromName(print[1])).printControl();
+
+        return new Response(null, { status: 204 });
+      }
+
+      if (pathname === '/test/stub-calls') return Response.json(stubCalls);
+      const deletion = deletionTest.exec(pathname);
+
+      if (deletion) {
+        const catalog = env.CATALOG.get(env.CATALOG.idFromName('personal'));
+
+        return Response.json(await catalog.storedDeletion(deletion[1]));
+      }
+
+      if (pathname === '/test/r2-deletes') {
+        r2DeletesFail = (await request.text()) === 'fail';
+
+        return new Response(null, { status: 204 });
+      }
 
       return app.fetch(request, countedStubs(env, stubCalls.worker), context);
     },

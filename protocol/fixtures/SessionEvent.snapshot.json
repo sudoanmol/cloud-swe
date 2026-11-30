@@ -113,6 +113,7 @@
           "total": 0.1002
         }
       },
+      "archivedAt": null,
       "createdAt": "2026-11-16T09:30:00.000Z",
       "updatedAt": "2026-11-16T09:31:00.000Z"
     },
@@ -160,7 +161,13 @@
             "kind": "succeeded",
             "output": "12 passed"
           },
-          "nestedCalls": []
+          "nestedCalls": [],
+          "images": [
+            {
+              "index": 0,
+              "mediaType": "image/png"
+            }
+          ]
         }
       ],
       "nextCursor": "eyJzZXNzaW9uSWQiOiIuLi4ifQ"
@@ -188,7 +195,13 @@
             "kind": "running",
             "output": "Running 12 tests"
           },
-          "nestedCalls": []
+          "nestedCalls": [],
+          "images": [
+            {
+              "index": 0,
+              "mediaType": "image/png"
+            }
+          ]
         }
       ],
       "toolsTruncated": false

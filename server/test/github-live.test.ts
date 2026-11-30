@@ -1,7 +1,7 @@
 /**
  * Path: server/test/github-live.test.ts
  * Used by: pnpm test.
- * Purpose: Clones and pushes on real GitHub through the Worker's proxy, then opens, comments on and merges a pull request with `gh`, on the scratch repository; runs only with pnpm test --github, and removes what it creates. With --e2b too, the sandbox is a real E2B one that reaches the Worker through a quick tunnel.
+ * Purpose: Clones and pushes on real GitHub through the Worker's proxy, then opens, comments on and merges a pull request with `gh`, on the scratch repository; runs only with pnpm test --github, removes what it creates and reports how many requests GitHub answered with 429. With --e2b too, the sandbox is a real E2B one that reaches the Worker through a quick tunnel.
  */
 
 import assert from 'node:assert/strict';
@@ -172,6 +172,18 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
   const main = await readBranch(token, 'main');
   const calls: Call[][] = [];
   const bodies: string[] = [];
+  // What the Worker sent to GitHub, by host: github.com is the Git proxy, api.github.com is `gh` through /net.
+  const sent = new Map<string, { requests: number; limited: number }>();
+
+  const handle = async (request: Parameters<typeof forwardOutbound>[0]) => {
+    const response = await forwardOutbound(request);
+    const host = new URL(request.url).hostname;
+    const count = sent.get(host) ?? { requests: 0, limited: 0 };
+    sent.set(host, { requests: count.requests + 1, limited: count.limited + (response.status === 429 ? 1 : 0) });
+
+    return response;
+  };
+
   let tunnel: Awaited<ReturnType<typeof quickTunnel>> | undefined;
   let worker: Awaited<ReturnType<typeof gitWorker>> | undefined;
   let workspace: string | undefined;
@@ -187,7 +199,7 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
       ? { WORKSPACE_BACKEND: 'e2b', WORKSPACE_TEMPLATES: template, PUBLIC_URL: tunnel.url }
       : { DOCKER_SANDBOX_URL: process.env.GITHUB_SANDBOX_URL ?? '', DOCKER_SANDBOX_ROOT: '1' };
 
-    worker = await gitWorker({ appSettings: app, handle: forwardOutbound }, PORT, calls, bodies, settings);
+    worker = await gitWorker({ appSettings: app, handle }, PORT, calls, bodies, settings);
     const { api } = worker;
 
     if (tunnel) t.diagnostic(`the tunnel reached the Worker after ${await routed(tunnel.url)} s`);
@@ -305,6 +317,8 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
       });
     }
   } finally {
+    for (const [host, { requests, limited }] of sent)
+      t.diagnostic(`${host}: ${requests} requests, ${limited} answered 429`);
     await worker?.close();
     tunnel?.close();
 

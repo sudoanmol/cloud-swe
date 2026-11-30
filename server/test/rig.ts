@@ -1,6 +1,6 @@
 /**
  * Path: server/test/rig.ts
- * Used by: server/test/{anthropic-live.test,attachments.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,e2b-live.test,egress.test,environment-delivery.test,environments.test,git-clone-access.test,git-env,git-proxy.test,github-live.test,initial-repo.test,interaction.test,lifecycle-rig,lifecycle.test,long-response.test,messages.test,model-answer,model-errors.test,network-proxy.test,rewind.test,sandbox-cap.test,secret-requests.test,session-list.test,sessions.test,tool-events.test,tools.test,transcript.test,two-clients.test}.ts.
+ * Used by: server/test/{anthropic-live.test,archive.test,attachments.test,auth.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,e2b-live.test,egress.test,environment-delivery.test,environments.test,git-clone-access.test,git-env,git-proxy.test,github-live.test,initial-repo.test,interaction.test,lifecycle-rig,lifecycle.test,long-response.test,messages.test,model-answer,model-errors.test,native-content.test,network-proxy.test,rewind.test,sandbox-cap.test,secret-requests.test,session-delete.test,session-list.test,sessions.test,sse-disconnect.test,tool-events.test,tools.test,transcript.test,two-clients.test}.ts.
  * Purpose: What every Worker test shares: the test account and model, a deadline-based wait that fails loudly, and readers of the sandbox double and stored Threads.
  */
 
@@ -8,6 +8,7 @@ import { readdir } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { mock } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
 import { CommandIdentity, type Session } from '@cloud-swe/protocol';
@@ -33,6 +34,21 @@ export function callApi(base: URL | string, path: string, method = 'GET', body?:
   if (body !== undefined) init.body = JSON.stringify(body);
 
   return fetch(new URL(path, base), init);
+}
+
+/** Everything this process and the Worker print while `run` runs. */
+export async function printed(run: () => Promise<void>) {
+  const writes = [mock.method(process.stdout, 'write'), mock.method(process.stderr, 'write')];
+
+  try {
+    await run();
+    // Workerd's output reaches this process asynchronously.
+    await setTimeout(500);
+  } finally {
+    for (const write of writes) write.mock.restore();
+  }
+
+  return writes.flatMap((write) => write.mock.calls.map((call) => String(call.arguments[0]))).join('');
 }
 
 /** A tool call a scripted model answer makes. */

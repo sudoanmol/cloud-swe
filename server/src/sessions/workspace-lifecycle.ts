@@ -22,7 +22,7 @@ import {
   waitForWorkspace,
 } from '../workspaces/index.ts';
 import { workspaceSettings } from '../workspaces/settings.ts';
-import { catalogId, listWorkspaces, readWorkspace, writeWorkspace } from './catalog-store.ts';
+import { catalogId, listWorkspaces, readWorkspace, wakeBy, writeWorkspace } from './catalog-store.ts';
 import { admitReplacement, atCapacity, ensureWorkspace, type ReplacementRefusal } from './create.ts';
 import { singleFlight } from './idempotency.ts';
 
@@ -90,9 +90,9 @@ export class WorkspaceLifecycle {
     await this.scheduleSweep();
   }
 
+  // Never later than an alarm already set: an archived session's deletion can hold one weeks away.
   private async scheduleSweep(): Promise<void> {
-    if ((await this.storage.getAlarm()) === null)
-      await this.storage.setAlarm(Date.now() + workspaceSettings(this.env).deleteAfterMs);
+    await wakeBy(this.storage, Date.now() + workspaceSettings(this.env).deleteAfterMs);
   }
 
   private async inspect(entry: WorkspaceEntry): Promise<State> {
@@ -283,8 +283,8 @@ export class WorkspaceLifecycle {
     return 'running';
   }
 
-  /** The alarm: delete sandboxes idle past the limit, then orphans, then wake again for the next one. */
-  async sweep(): Promise<void> {
+  /** The alarm's sweep: delete sandboxes idle past the limit or delete-pending, then orphans. Returns when it is next due. */
+  async sweep(): Promise<number> {
     const { deleteAfterMs } = workspaceSettings(this.env);
     let next = Infinity;
 
@@ -308,9 +308,7 @@ export class WorkspaceLifecycle {
       else await this.patch(entry.id, ({ deletePending: _done, ...e }) => e);
     }
 
-    next = Math.min(next, await this.sweepOrphans(deleteAfterMs));
-
-    if (next !== Infinity) await this.storage.setAlarm(Math.max(next, Date.now() + 1000));
+    return Math.min(next, await this.sweepOrphans(deleteAfterMs));
   }
 
   /**

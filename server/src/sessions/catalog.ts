@@ -1,7 +1,7 @@
 /**
  * Path: server/src/sessions/catalog.ts
  * Used by: server/src/{env,index}.ts.
- * Purpose: The Catalog DO: the account-wide session list and workspace index, session creation, and the private RPC a Thread uses to reach its sandbox and update its list row.
+ * Purpose: The Catalog DO: the account-wide session lists and workspace index, session creation, the private RPC a Thread uses to reach its sandbox and update its list row, and the alarm that deletes idle sandboxes and expired archived sessions.
  */
 
 import { type CreateSessionRequest, CreateSessionResponse, type Session, sessionSummary } from '@cloud-swe/protocol';
@@ -13,12 +13,16 @@ import { apiError, handleError } from '../errors.ts';
 import {
   fillSummaries,
   indexSession,
+  isDeleted,
   listSummaries,
   readCreation,
   readWorkspace,
+  type SessionList,
+  wakeBy,
   writeSummary,
 } from './catalog-store.ts';
 import { admitCreation } from './create.ts';
+import { runDeletions, scheduleArchived } from './deletion.ts';
 import { storedSummary } from './summary.ts';
 import { WorkspaceLifecycle } from './workspace-lifecycle.ts';
 
@@ -57,6 +61,9 @@ export class Catalog extends DurableObject<Env> {
 
       if (admitted instanceof Response) return admitted;
       const { creation, replay } = admitted;
+
+      // A retry never brings back a session deleted since.
+      if (replay && (await isDeleted(storage, creation.sessionId))) return apiError('session_not_found');
       await this.workspaces.ensure(creation);
       const session = await threadStub(this.env, creation.sessionId).initialize(creation);
 
@@ -69,17 +76,22 @@ export class Catalog extends DurableObject<Env> {
     }
   }
 
-  /** A page of the list, read from list rows alone: no session is asked. `before` is a previous page's last key. */
-  async listSessions(before: string | undefined, limit: number) {
-    return listSummaries(this.ctx.storage, before, limit);
+  /** A page of a list, read from list rows alone: no session is asked. `before` is a previous page's last key. */
+  async listSessions(list: SessionList, before: string | undefined, limit: number) {
+    return listSummaries(this.ctx.storage, list, before, limit);
   }
 
   /** Private RPC: a session's list row, written by the session whenever its summary changes. */
   async writeSummary(row: StoredSessionSummary): Promise<void> {
-    await writeSummary(this.ctx.storage, StoredSessionSummary.parse(row));
+    const parsed = StoredSessionSummary.parse(row);
+
+    await writeSummary(this.ctx.storage, parsed);
+    await scheduleArchived(this.ctx.storage, this.env, parsed);
   }
 
+  /** A deleted session's Thread gets no sandbox: its tools fail, and nothing is resumed or replaced for it. */
   private async ownedWorkspace(sessionId: string, workspaceId: string) {
+    if (await isDeleted(this.ctx.storage, sessionId)) throw new Error('The session was deleted');
     const workspace = await readWorkspace(this.ctx.storage, workspaceId);
 
     if (workspace?.sessionId !== sessionId) throw new Error('Workspace binding mismatch');
@@ -126,7 +138,11 @@ export class Catalog extends DurableObject<Env> {
     return this.workspaces.keepAlive(await this.ownedWorkspace(sessionId, workspaceId), mode);
   }
 
+  /** Deletions first, so the sweep deletes the sandboxes they hand it on the same wake. */
   override async alarm(): Promise<void> {
-    await this.workspaces.sweep();
+    const next = Math.min(await runDeletions(this.ctx.storage, this.env), await this.workspaces.sweep());
+
+    // Never later than an alarm set while this one ran, such as a replacement sandbox adopted after a deletion.
+    if (next !== Infinity) await wakeBy(this.ctx.storage, Math.max(next, Date.now() + 1000));
   }
 }

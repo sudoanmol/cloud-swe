@@ -123,6 +123,16 @@ test('a tool name over the protocol cap projects as unrecognized instead of thro
   assert.equal(result.success, false);
 });
 
+test('content the server does not recognise is dropped, never a parse failure', () => {
+  const blocks = [null, 42, 'loose', { text: 'no type' }, { type: 'mystery' }, { type: 'text', text: 5 }];
+
+  assert.deepEqual(NativeContent.parse([...blocks, { type: 'text', text: 'kept' }]), [{ kind: 'text', text: 'kept' }]);
+
+  for (const content of [null, undefined, 7, { type: 'text', text: 'not in an array' }]) {
+    assert.deepEqual(NativeContent.parse(content), []);
+  }
+});
+
 test("Pi's image content projects only through the attachments its entry names, never as its bytes", () => {
   const image = { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' };
 

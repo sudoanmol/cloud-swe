@@ -9,6 +9,7 @@ import { setTimeout } from 'node:timers/promises';
 import type { Hono } from 'hono';
 
 import { credentialsStub, type Env, threadStub } from '../env.ts';
+import { logEvent } from '../errors.ts';
 
 // GitHub refuses a share of the Worker's requests with a 429 for short windows, before acting on them.
 const RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 30_000];
@@ -117,9 +118,15 @@ async function forward(git: GitRequest, stream: ReadableStream<Uint8Array> | nul
   let upstream = await send(git, body);
 
   // A 429 means GitHub didn't act on the request, so sending it again can't apply anything twice.
-  for (const delay of body instanceof ReadableStream ? [] : RETRY_DELAYS_MS) {
+  for (const [attempt, delay] of (body instanceof ReadableStream ? [] : RETRY_DELAYS_MS).entries()) {
     if (upstream.status !== 429) break;
     await upstream.body?.cancel();
+    // The path names the repository and operation; the token is in a header, never in the URL.
+    logEvent('GitHub rate limited a Git request', {
+      path: new URL(git.url).pathname,
+      attempt: attempt + 1,
+      waitMs: delay,
+    });
     await setTimeout(delay);
     upstream = await send(git, body);
   }

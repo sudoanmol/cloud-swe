@@ -26,9 +26,12 @@ import {
   RunId,
   SessionId,
   Timestamp,
+  ToolCallId,
   WorkspaceId,
 } from './primitives.ts';
 import { Entry, HISTORY_PAGE_LIMIT, HistoryResponse, LiveState } from './transcript.ts';
+
+export * from './commands.ts';
 
 export * from './primitives.ts';
 
@@ -249,9 +252,15 @@ export const Session = z.strictObject({
     .max(BACKGROUND_LIMITS.running + BACKGROUND_LIMITS.ended)
     .default([]),
   usage: SessionUsage,
+  // Set while the session is archived: it leaves the main list, and is deleted for good ARCHIVE_RETENTION_DAYS later.
+  // Sending it a message unarchives it.
+  archivedAt: Timestamp.nullable().default(null),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
+
+// An archived session, its sandbox, files and state are deleted this many days after `archivedAt`.
+export const ARCHIVE_RETENTION_DAYS = 30;
 
 // Without a template the server uses the first one it allows, and without a model its configured one.
 export const CreateSessionRequest = z.strictObject({
@@ -271,10 +280,19 @@ export const OperationParams = SessionParams.extend({ operationId: OperationId }
 // /v1/sessions/:sessionId/conversations/:conversationId/{messages,cancel,compact,rewind,snapshot,events,history}.
 export const ConversationParams = SessionParams.extend({ conversationId: ConversationId });
 
+// /v1/sessions/:sessionId/conversations/:conversationId/tool-calls/:toolCallId/images/:index: a tool image's bytes.
+export const ToolImageParams = ConversationParams.extend({
+  toolCallId: ToolCallId,
+  index: z.coerce.number().int().nonnegative(),
+});
+
 export const PageQuery = z.strictObject({
   cursor: Cursor.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
+
+// GET /v1/sessions: the main list, or with `archived=true` the archived sessions, most recently archived first.
+export const ListSessionsQuery = PageQuery.extend({ archived: z.stringbool().default(false) });
 
 // A list row's preview is at most this many characters.
 export const SESSION_PREVIEW_LIMIT = 200;
@@ -289,6 +307,7 @@ export const SessionSummary = z.strictObject({
   // Questions and secret requests waiting on the user.
   openRequests: z.int().nonnegative(),
   activeConversationId: ConversationId,
+  archivedAt: Timestamp.nullable(),
   createdAt: Timestamp,
   // The session's `updatedAt`: its newest committed message, or its last rewind if that is later.
   updatedAt: Timestamp,
@@ -299,7 +318,7 @@ export type SessionSummary = z.infer<typeof SessionSummary>;
 /** The parts of a session its list row is made from. The row is parsed, so a stored conversation ID will do. */
 export type SessionSummarySource = Pick<
   Session,
-  'id' | 'title' | 'run' | 'questions' | 'secretRequests' | 'createdAt' | 'updatedAt'
+  'id' | 'title' | 'run' | 'questions' | 'secretRequests' | 'archivedAt' | 'createdAt' | 'updatedAt'
 > & { activeConversationId: string };
 
 /** The list row for a session, given the preview its transcript yields. */
@@ -313,6 +332,7 @@ export function sessionSummary(session: SessionSummarySource, preview: string | 
     run: session.run,
     openRequests: requests.filter((request) => request.state === 'pending').length,
     activeConversationId: session.activeConversationId,
+    archivedAt: session.archivedAt,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
   });
@@ -424,40 +444,6 @@ export const SessionEvent = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('live'), live: LiveState }),
 ]);
 
-// Internal reconciliation record, not a public shell-execution endpoint.
-export const CommandIdentity = z.strictObject({ workspaceId: WorkspaceId, operationId: OperationId });
-
-const commandOutput = { output: z.string().max(8192), outputBytes: z.number().int().nonnegative() };
-
-// Only open commands can be cancelled or watched for liveness; terminal variants cannot represent either.
-const openCommand = {
-  identity: CommandIdentity,
-  cancelRequested: z.boolean(),
-  heartbeat: z.int().nonnegative(),
-  lastSeenAt: z.number().nonnegative(),
-  ...commandOutput,
-};
-
-export const OpenCommandRecord = z.discriminatedUnion('kind', [
-  z.strictObject({ ...openCommand, kind: z.literal('prepared') }),
-  z.strictObject({ ...openCommand, kind: z.literal('running') }),
-  z.strictObject({ ...openCommand, kind: z.literal('uncertain'), reason: z.string().min(1) }),
-]);
-
-export const CommandRecord = z.discriminatedUnion('kind', [
-  ...OpenCommandRecord.options,
-  z.strictObject({ kind: z.literal('not_started'), identity: CommandIdentity, reason: z.string().min(1) }),
-  z.strictObject({
-    ...commandOutput,
-    kind: z.literal('exited'),
-    identity: CommandIdentity,
-    exitCode: z.int(),
-    termination: z.enum(['exit', 'cancelled', 'timeout']),
-  }),
-  // The supervisor is gone or never ran. A cancel marker stops a late start, but work it began may have happened.
-  z.strictObject({ ...commandOutput, kind: z.literal('lost'), identity: CommandIdentity, reason: z.string().min(1) }),
-]);
-
 export type ApiErrorCode = z.infer<typeof ApiErrorCode>;
 
 export type ApiError = z.infer<typeof ApiError>;
@@ -484,8 +470,8 @@ export type RewindReceipt = z.infer<typeof RewindReceipt>;
 
 export type PageQuery = z.infer<typeof PageQuery>;
 
+export type ListSessionsQuery = z.infer<typeof ListSessionsQuery>;
+
 export type Snapshot = z.infer<typeof Snapshot>;
 
 export type SessionEvent = z.infer<typeof SessionEvent>;
-
-export type CommandRecord = z.infer<typeof CommandRecord>;
