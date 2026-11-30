@@ -12,7 +12,7 @@ Solid lines exist today. Dashed lines and dashed boxes are planned.
 flowchart TD
     Client["iOS client"]:::planned
     Worker["Cloudflare Worker<br/>sign-in, API, Git proxy"]
-    Thread["Thread Durable Object<br/>one per session: Pi loop, history, questions"]
+    Thread["Session Durable Object<br/>one per session: Pi loop, its subagents, history, questions"]
     Keys["Credentials Durable Object<br/>API keys, GitHub tokens"]
     Models["Model provider"]
     Sandbox["E2B sandbox, one per session"]
@@ -69,7 +69,8 @@ flowchart TD
 - [x] Background shells: the agent's `bash_background`, `bash_output` and `bash_stop`, with output and stop routes for the app (Docker-tested with a scripted model; one real-model run and one E2B run)
 - [ ] Client terminal
 - [ ] `agent-browser` automation
-- [ ] Attach, fork, subagents and an orchestrator
+- [x] Subagents and an orchestrator: parallel workers in one sandbox, each in its own Git worktree, reporting back to the agent that started them (Docker-tested with a scripted model)
+- [ ] Fork (attach is parked)
 - [ ] Sandbox size selection and automatic cleanup
 
 **iOS app**
