@@ -867,10 +867,11 @@ test('rewind, attachment, upload list and sign-in code rows read through the cur
     await readParsed(rows, `rewind:${REMAINING_V0.rewind.request.operationId}`, RewindOperation),
     REMAINING_V0.rewind,
   );
-  assert.deepEqual(
-    await readParsed(rows, 'attachment:2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e', StoredAttachment),
-    REMAINING_V0.attachment,
-  );
+  assert.deepEqual(await readParsed(rows, 'attachment:2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e', StoredAttachment), {
+    ...REMAINING_V0.attachment,
+    withheld: null,
+    version: 1,
+  });
   assert.deepEqual(await readParsed(rows, 'uploads', StoredUploads), REMAINING_V0.uploads);
   assert.deepEqual(await readParsed(rows, 'signin:code-1', StoredSignInCode), REMAINING_V0.signInCode);
 

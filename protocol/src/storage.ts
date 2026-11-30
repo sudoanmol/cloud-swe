@@ -243,12 +243,18 @@ const StoredImageFile = z.strictObject({
 });
 
 // An attachment (key `attachment:<attachmentId>`): its files, each set when uploaded, and whether a message has named
-// it. A sent attachment stays for the session's life, since every later model request fetches it again.
-export const StoredAttachment = storedRecord({
-  model: StoredImageFile.optional(),
-  original: StoredImageFile.optional(),
-  sent: z.boolean(),
-});
+// it. A sent attachment stays for the session's life, since every later model request fetches it again. A tool's image
+// is one too, sent from the start. `withheld` is the note the model gets in place of an image it would refuse; an
+// upload is checked before it is stored, so its note is always null.
+export const StoredAttachment = storedRecord(
+  {
+    model: StoredImageFile.optional(),
+    original: StoredImageFile.optional(),
+    sent: z.boolean(),
+    withheld: z.string().min(1).nullable(),
+  },
+  [(row) => ({ ...row, withheld: null })],
+);
 
 export type StoredAttachment = z.infer<typeof StoredAttachment>;
 

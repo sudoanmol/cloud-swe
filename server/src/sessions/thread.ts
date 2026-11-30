@@ -40,7 +40,7 @@ import { answerQuestion, deliverAnswers } from '../tools/questions.ts';
 import { toolRegistry } from '../tools/registry.ts';
 import { answerSecretRequest, deliverSecretAnswers, type SecretAnswerHost } from '../tools/secret-requests.ts';
 import { timingSettings } from '../workspaces/settings.ts';
-import { type AttachmentFile, modelImageUrl, recordUpload, storedFile } from './attachments.ts';
+import { type AttachmentFile, modelImage, recordUpload, storedFile } from './attachments.ts';
 import { type BackgroundAction, backgroundRequest } from './background.ts';
 import { admitCancellation, executeCancellation } from './cancellation.ts';
 import { startCompaction } from './compaction.ts';
@@ -54,7 +54,7 @@ import { modelAvailable, sessionModels } from './models.ts';
 import { FIRST_CONVERSATION, openConversation, requireConversation } from './pi.ts';
 import { conversationCommands, sessionProjection } from './projection.ts';
 import { movesSummary, summaryWriter } from './summary.ts';
-import { toolImage } from './tool-images.ts';
+import { imageStore } from './tool-images.ts';
 import { conversationState, history } from './transcript.ts';
 import { readyWorkspace } from './workspace-ready.ts';
 
@@ -68,7 +68,7 @@ const RECONCILE_BEFORE_ADMISSION_MS = 10_000;
 export class SessionThread extends DurableObject<Env> {
   private readonly models = sessionModels(
     () => credentialsStub(this.env).modelKey(),
-    (id) => modelImageUrl({ env: this.env, storage: this.ctx.storage }, id),
+    (id) => modelImage(this.host, id),
   );
 
   private readonly harness: PiHarness = new PiHarness({
@@ -77,7 +77,7 @@ export class SessionThread extends DurableObject<Env> {
         storage,
         {
           models: this.models,
-          registry: toolRegistry(this.host),
+          registry: toolRegistry(this.host, imageStore(this.host)),
           env: () => environment(this.host),
           onWake,
           settings: { steeringMode: 'all', followUpMode: 'one-at-a-time' },
@@ -437,12 +437,6 @@ export class SessionThread extends DurableObject<Env> {
 
   async attachmentFile(id: string, file: AttachmentFile): Promise<Result<StoredImageFile>> {
     return (await this.open()) ?? (await storedFile(this.ctx.storage, id, file));
-  }
-
-  async toolImage(conversationId: string, toolCallId: string, index: number): Promise<Response> {
-    const found = (await this.open()) ?? (await this.conversation(conversationId));
-
-    return found.ok ? toolImage(this.harness, found.value, toolCallId, index) : respond(found);
   }
 
   /** The app's output reads and stops of background commands. */
