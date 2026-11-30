@@ -28,6 +28,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm fmt:check
       - run: pnpm knip
+      # The TLA+ models in specs/.
+      - run: pnpm verify
 
   leaks:
     runs-on: ubuntu-latest
