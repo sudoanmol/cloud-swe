@@ -62,6 +62,31 @@
         "createdAt": "2026-11-16T09:30:00.000Z",
         "updatedAt": "2026-11-16T09:31:00.000Z",
         "openRequests": 2
+      },
+      {
+        "id": "6b7c8d9e-0f1a-4b2c-9d4e-5f6a7b8c9d0e",
+        "kind": "subagent",
+        "name": "auth",
+        "title": "Fix the token check",
+        "parentThreadId": "0b9a5c1e-7d2f-4e8a-9b3c-5d6e7f8a9b0c",
+        "activeConversationId": "2",
+        "model": {
+          "provider": "anthropic",
+          "id": "claude-sonnet-5-5"
+        },
+        "cwd": ".cloud-swe/worktrees/auth",
+        "worktree": {
+          "repoPath": "hello",
+          "path": ".cloud-swe/worktrees/auth",
+          "branch": "cloud-swe/auth-0b9a5c1e"
+        },
+        "run": {
+          "kind": "running",
+          "runId": "3e4f5a6b-7c8d-4e9f-8a1b-2c3d4e5f6a7b"
+        },
+        "createdAt": "2026-11-16T09:30:00.000Z",
+        "updatedAt": "2026-11-16T09:31:00.000Z",
+        "openRequests": 0
       }
     ],
     "createdAt": "2026-11-16T09:30:00.000Z",
@@ -100,6 +125,20 @@
           "4f5a6b7c-8d9e-4f0a-9b2c-3d4e5f6a7b8c"
         ],
         "source": "user"
+      },
+      {
+        "operationId": "5a6b7c8d-9e0f-4a1b-8c3d-4e5f6a7b8c9d",
+        "runId": "3e4f5a6b-7c8d-4e9f-8a1b-2c3d4e5f6a7b",
+        "mode": "followUp",
+        "status": "queued",
+        "text": "[subagent auth answered]\nThe token check is fixed.",
+        "attachments": [],
+        "source": "agent",
+        "from": {
+          "threadId": "6b7c8d9e-0f1a-4b2c-9d4e-5f6a7b8c9d0e",
+          "name": "auth",
+          "kind": "report"
+        }
       }
     ],
     "questions": [
@@ -148,6 +187,16 @@
         "status": "in_progress",
         "blockedBy": [],
         "owner": null
+      },
+      {
+        "id": 2,
+        "subject": "Add a test for expired tokens",
+        "activeForm": "Adding a test for expired tokens",
+        "status": "pending",
+        "blockedBy": [
+          1
+        ],
+        "owner": "auth"
       }
     ],
     "usage": {
@@ -210,6 +259,24 @@
           "output": "12 passed"
         },
         "nestedCalls": []
+      },
+      {
+        "id": "6",
+        "createdAt": "2026-11-16T09:31:00.000Z",
+        "kind": "message",
+        "role": "user",
+        "content": [
+          {
+            "kind": "text",
+            "text": "[subagent auth answered]\nThe token check is fixed."
+          }
+        ],
+        "status": "committed",
+        "from": {
+          "threadId": "6b7c8d9e-0f1a-4b2c-9d4e-5f6a7b8c9d0e",
+          "name": "auth",
+          "kind": "report"
+        }
       }
     ],
     "nextCursor": "eyJzZXNzaW9uSWQiOiIuLi4ifQ"

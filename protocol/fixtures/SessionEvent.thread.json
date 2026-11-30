@@ -33,6 +33,20 @@
           "4f5a6b7c-8d9e-4f0a-9b2c-3d4e5f6a7b8c"
         ],
         "source": "user"
+      },
+      {
+        "operationId": "5a6b7c8d-9e0f-4a1b-8c3d-4e5f6a7b8c9d",
+        "runId": "3e4f5a6b-7c8d-4e9f-8a1b-2c3d4e5f6a7b",
+        "mode": "followUp",
+        "status": "queued",
+        "text": "[subagent auth answered]\nThe token check is fixed.",
+        "attachments": [],
+        "source": "agent",
+        "from": {
+          "threadId": "6b7c8d9e-0f1a-4b2c-9d4e-5f6a7b8c9d0e",
+          "name": "auth",
+          "kind": "report"
+        }
       }
     ],
     "questions": [
@@ -81,6 +95,16 @@
         "status": "in_progress",
         "blockedBy": [],
         "owner": null
+      },
+      {
+        "id": 2,
+        "subject": "Add a test for expired tokens",
+        "activeForm": "Adding a test for expired tokens",
+        "status": "pending",
+        "blockedBy": [
+          1
+        ],
+        "owner": "auth"
       }
     ],
     "usage": {

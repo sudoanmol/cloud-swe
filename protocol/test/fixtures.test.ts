@@ -45,6 +45,10 @@ const operationId = '2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a';
 const runId = '3e4f5a6b-7c8d-4e9f-8a1b-2c3d4e5f6a7b';
 const attachmentId = '4f5a6b7c-8d9e-4f0a-9b2c-3d4e5f6a7b8c';
 const queuedId = '5a6b7c8d-9e0f-4a1b-8c3d-4e5f6a7b8c9d';
+const workerId = '6b7c8d9e-0f1a-4b2c-9d4e-5f6a7b8c9d0e';
+
+// A worker's report, as its parent's transcript and queue carry it.
+const report = { threadId: workerId, name: 'auth', kind: 'report' };
 
 const text = { kind: 'text', text: 'The test fails because the token expired.' };
 const image = { kind: 'image', attachmentId, mediaType: 'image/png' };
@@ -85,6 +89,17 @@ const entries = {
   native: { id: '3', createdAt: at, kind: 'native', nativeKind: 'pi.compaction', payload: { summary: 'Earlier work' } },
   message: { id: '4', createdAt: at, kind: 'message', role: 'user', content: [text, image], status: 'committed' },
   tool: { id: '5', createdAt: later, kind: 'tool', ...tool },
+};
+
+// A second message entry, in the history sample only: a variant's sample is named by its kind.
+const agentMessage = {
+  id: '6',
+  createdAt: later,
+  kind: 'message',
+  role: 'user',
+  content: [{ kind: 'text', text: '[subagent auth answered]\nThe token check is fixed.' }],
+  status: 'committed',
+  from: report,
 };
 
 const question = {
@@ -185,6 +200,18 @@ const primary = {
   updatedAt: later,
 };
 
+const worker = {
+  ...primary,
+  id: workerId,
+  kind: 'subagent',
+  name: 'auth',
+  title: 'Fix the token check',
+  parentThreadId: sessionId,
+  activeConversationId: '2',
+  cwd: '.cloud-swe/worktrees/auth',
+  worktree: { repoPath: 'hello', path: '.cloud-swe/worktrees/auth', branch: 'cloud-swe/auth-0b9a5c1e' },
+};
+
 const thread = Thread.parse({
   ...primary,
   sessionId,
@@ -200,6 +227,16 @@ const thread = Thread.parse({
       attachments: [attachmentId],
       source: 'user',
     },
+    {
+      operationId: queuedId,
+      runId,
+      mode: 'followUp',
+      status: 'queued',
+      text: '[subagent auth answered]\nThe token check is fixed.',
+      attachments: [],
+      source: 'agent',
+      from: report,
+    },
   ],
   questions: [questions.pending],
   secretRequests: [secretRequest],
@@ -212,6 +249,14 @@ const thread = Thread.parse({
       blockedBy: [],
       owner: null,
     },
+    {
+      id: 2,
+      subject: 'Add a test for expired tokens',
+      activeForm: 'Adding a test for expired tokens',
+      status: 'pending',
+      blockedBy: [1],
+      owner: 'auth',
+    },
   ],
   usage,
 });
@@ -223,7 +268,10 @@ const session = Session.parse({
   repos: [{ url: 'https://github.com/octo/hello', path: 'hello', base: true }],
   backgroundCommands: [backgroundCommands.running],
   usage,
-  threads: [{ ...primary, openRequests: 2 }],
+  threads: [
+    { ...primary, openRequests: 2 },
+    { ...worker, openRequests: 0 },
+  ],
   createdAt: at,
   updatedAt: later,
 });
@@ -234,7 +282,7 @@ const live = {
   toolsTruncated: false,
 };
 
-const history = { entries: Object.values(entries), nextCursor: 'eyJzZXNzaW9uSWQiOiIuLi4ifQ' };
+const history = { entries: [...Object.values(entries), agentMessage], nextCursor: 'eyJzZXNzaW9uSWQiOiIuLi4ifQ' };
 const snapshot = { conversationId: '1', session, thread, history, live };
 const receipt = { operationId, sessionId, conversationId: '1', runId, status: 'accepted', acceptedAt: at };
 
