@@ -156,10 +156,15 @@ test(
       assert.equal(unconfirmed.status, 503);
       assert.equal(ApiError.parse(await unconfirmed.json()).error.code, 'cancel_unconfirmed');
 
+      // Its receipt says the same until every worker stopped.
+      const receipt = () => rig.api(`/v1/sessions/${session.id}/operations/${all.operationId}`);
+      assert.equal(ApiError.parse(await (await receipt()).json()).error.code, 'cancel_unconfirmed');
+
       rig.setIntercept(() => undefined);
       const confirmed = await cancel(all);
       assert.equal(confirmed.status, 202, await confirmed.clone().text());
       assert.equal(CancelRunResponse.parse(await confirmed.json()).operationId, all.operationId);
+      assert.equal(CancelRunResponse.parse(await (await receipt()).json()).operationId, all.operationId);
       await cancelledCommand(workerCommand);
       await waitFor(() => rig.thread(session.id, worker.id), runEnded);
       assert.equal((await rig.thread(session.id, worker.id)).run.kind, 'cancelled');

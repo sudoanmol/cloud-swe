@@ -19,6 +19,7 @@ import { deterministicUuid } from '../ids.ts';
 import type { ToolHost } from '../sandbox/host.ts';
 import { readCancellation, requireSession, threadById, threadOfConversation } from '../thread-store.ts';
 import { reportUserMessage, type reporterTask, type SubagentHost } from '../tools/subagent-tasks.ts';
+import { confirmCancellation } from './cancellation.ts';
 import type { MessageOrigin } from './messages.ts';
 import { writeNotice } from './notice.ts';
 import { openConversation, requireConversation } from './pi.ts';
@@ -61,7 +62,8 @@ async function stopThread(
 
 /**
  * A cancellation, and with `includeSubagents` the normal cancellation of every subagent the thread started, found in
- * the stored session rather than Pi's ownership tree, which a rewind detaches. Unconfirmed unless every one stopped.
+ * the stored session rather than Pi's ownership tree, which a rewind detaches. Unconfirmed unless every one stopped,
+ * and its receipt reads the same way until then.
  */
 export async function cancelWithSubagents(
   host: ToolHost,
@@ -83,7 +85,10 @@ export async function cancelWithSubagents(
       ),
   );
 
-  return stopped.includes('unconfirmed') ? failure('cancel_unconfirmed') : own;
+  if (!own.ok || stopped.includes('unconfirmed')) return own.ok ? failure('cancel_unconfirmed') : own;
+  await confirmCancellation(host.storage, request.operationId);
+
+  return own;
 }
 
 /** Each unfinished tool call of the thread's active conversation, with its command for a shell call. */

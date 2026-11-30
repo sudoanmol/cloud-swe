@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sessions/cancellation.ts
- * Used by: server/src/sessions/thread.ts.
+ * Used by: server/src/sessions/{subagent-host,thread}.ts.
  * Purpose: Admits and executes a cancellation: freezes the pending-input scope, aborts the bound Pi task, returns queued user text for the client to restore and keeps withdrawn server-written and agent messages as notices for the model.
  */
 
@@ -40,6 +40,13 @@ export function cancellationScope(target: PendingMessage, pending: readonly Pend
  * retry of one that did not finish).
  */
 type Admitted = { kind: 'accepted'; receipt: CancelRunResponse } | { kind: 'execute'; operation: CancelOperation };
+
+/**
+ * Whether `runId` names a run of the thread that is over. Never an `uncertain` one: an admission Pi has not confirmed
+ * is not cancelled, since its retry may still start the run.
+ */
+export const endedRun = (run: Thread['run'], runId: string) =>
+  (run.kind === 'completed' || run.kind === 'cancelled' || run.kind === 'failed') && run.runId === runId;
 
 /** The pending message of the run a cancellation names, or the settled one that still owns uncertain remote work. */
 async function runTarget(
@@ -95,7 +102,7 @@ export async function admitCancellation(
 
   // With its subagents, a thread whose own run has ended still cancels: its part names the ended run's message, which
   // stops nothing, and theirs may.
-  const ended = request.includeSubagents && 'runId' in thread.run && thread.run.runId === request.runId;
+  const ended = request.includeSubagents && endedRun(thread.run, request.runId);
   const last = target || !ended ? undefined : await currentMessageId(storage, conversationId);
 
   if (!target && last === undefined) return failure('run_not_active');
@@ -202,7 +209,15 @@ export async function executeCancellation(
     if (withdrawn) await writeNotice(harness, conversationId, `withdrawn:${id}`, withdrawn.request.text);
   }
 
-  await writeCancellation(storage, { ...operation, state: 'accepted' });
+  // One that takes subagents with it is accepted only once each of them stopped (confirmCancellation).
+  if (!operation.request.includeSubagents) await writeCancellation(storage, { ...operation, state: 'accepted' });
 
   return success(CancelRunResponse.parse(operation.receipt));
+}
+
+/** Accepts a cancellation that took its thread's subagents with it, once the thread and every one of them stopped. */
+export async function confirmCancellation(storage: DurableObjectStorage, operationId: string) {
+  const saved = await readCancellation(storage, operationId);
+
+  if (saved && saved.state !== 'accepted') await writeCancellation(storage, { ...saved, state: 'accepted' });
 }
