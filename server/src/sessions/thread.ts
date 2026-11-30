@@ -222,7 +222,7 @@ export class SessionThread extends DurableObject<Env> {
   async submitMessage(conversationId: string, request: SubmitMessageRequest): Promise<Response> {
     const result = (await this.open()) ?? (await this.admit(conversationId, request, { source: 'user' }));
 
-    if (result.ok) await reportToParent(this.host, this.Reporter, result.value, request);
+    if (result.ok) await reportToParent(this.host, this.Reporter, result.value);
 
     return respond(result, 202);
   }

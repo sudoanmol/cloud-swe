@@ -1,7 +1,7 @@
 /**
  * Path: server/test/subagent-records.test.ts
  * Used by: pnpm test.
- * Purpose: The stored side of subagents without a Worker: a replaced sandbox resets every thread's place and queues each its own notice, a name is taken once, and a long report is cut at 16 KB.
+ * Purpose: The stored side of subagents without a Worker: a replaced sandbox resets every thread's place and queues each its own notice, a name is taken once, a long report is cut at 16 KB, and a delivery Pi left unconfirmed is tried again.
  */
 
 import assert from 'node:assert/strict';
@@ -9,9 +9,11 @@ import test from 'node:test';
 
 import { WorkspaceId } from '@cloud-swe/protocol';
 import { MessageOperation } from '@cloud-swe/protocol/storage';
+import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 
+import { failure } from '../src/errors.ts';
 import { addThread, admitMessage, readNotice, rebindWorkspace, requireSession } from '../src/thread-store.ts';
-import { reportText } from '../src/tools/subagent-tasks.ts';
+import { holdSlot, reporterTask, reportText, slotHeld } from '../src/tools/subagent-tasks.ts';
 import { fakeSession, memoryStorage } from './fakes.ts';
 
 const worker = (name: string, conversationId: string) => ({
@@ -82,4 +84,60 @@ test('a report is cut at 16 KB on a character boundary and says where the rest i
   assert.ok(new TextEncoder().encode(body).length <= 16 * 1024);
   assert.ok(!body.includes('�'));
   assert.match(note, /cut at 16 KB; ask a for the rest\. Its worktree is \.cloud-swe\/worktrees\/a\./);
+});
+
+// The reporter's document and deliver checkpoint, as far as an unconfirmed delivery touches them.
+type Reported = { answers: string[]; awaiting?: { from: string; operationId: string }[] };
+
+type Checkpoint = { phase: 'deliver'; attempt?: number };
+
+test('a delivery Pi left unconfirmed frees its working slot and is tried again under the same ID after a sleep', async () => {
+  const session = fakeSession();
+  // SAFETY: the fake answers every storage call the reporter makes.
+  const storage: DurableObjectStorage = memoryStorage(new Map([['session', session]])) as never;
+  const target = { ...worker('one', '5'), parentThreadId: session.id };
+  await addThread(storage, target);
+
+  const reported: Reported = { answers: [] };
+  const admitted: string[] = [];
+  const slept: { until: number; checkpoint: Checkpoint }[] = [];
+
+  const host = {
+    storage,
+    admit: async (_conversationId: string, request: { operationId: string }) => {
+      admitted.push(request.operationId);
+
+      return failure('message_unconfirmed');
+    },
+  };
+
+  const runtime = {
+    now: () => 1000,
+    commit: async (change: (tx: { doc: () => Promise<Reported> }) => Promise<undefined>) => {
+      await change({ doc: async () => reported });
+    },
+    sleepUntil: async (until: number, checkpoint: Checkpoint) => {
+      slept.push({ until, checkpoint });
+    },
+  };
+
+  // SAFETY: an unconfirmed delivery reaches only the host's admission and the runtime calls faked here.
+  const { deliver } = reporterTask(host as never).definition.phases;
+  const slot = holdSlot(storage, target.id);
+  const input = { from: session.id, to: target.id, message: 'go', mode: 'steer', kind: 'task', slot } as const;
+
+  const run = (checkpoint: Checkpoint) =>
+    // SAFETY: the phase reads the task's ID, input and checkpoint only.
+    deliver({ id: 7, input, state: { status: 'running', checkpoint } } as never, runtime as never, BG);
+
+  assert.equal(slotHeld(storage, target.id), true);
+  await run({ phase: 'deliver' });
+  assert.equal(slotHeld(storage, target.id), false);
+  assert.deepEqual(reported.awaiting, [{ from: session.id, operationId: admitted[0] }]);
+  assert.deepEqual(slept, [{ until: 6000, checkpoint: { phase: 'deliver', attempt: 1 } }]);
+
+  await run({ phase: 'deliver', attempt: 1 });
+  assert.equal(admitted[1], admitted[0]);
+  assert.equal(reported.awaiting?.length, 1);
+  assert.deepEqual(slept[1], { until: 11_000, checkpoint: { phase: 'deliver', attempt: 2 } });
 });

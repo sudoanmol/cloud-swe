@@ -19,13 +19,21 @@ import { type Static, StringEnum, Type } from '@earendil-works/pi-ai';
 import { configure, defineTool, type ToolExecutionApi, type ToolRegistration } from '@earendil-works/pi-durable';
 
 import { branchSuffix, readRepos } from '../git/repos.ts';
-import { createWorktree, removeWorktree, type Worktree, worktreePath } from '../git/worktrees.ts';
+import { createWorktree, removeWorktree, worktreePath } from '../git/worktrees.ts';
 import { deterministicUuid } from '../ids.ts';
 import { toolDescriptions } from '../prompts/index.ts';
 import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
 import { addThread, requireSession, threadOfConversation, updateThread } from '../thread-store.ts';
 import { text } from '../tool-result.ts';
-import { Anchor, type ReporterInput, type reporterTask, type SubagentHost } from './subagent-tasks.ts';
+import {
+  Anchor,
+  holdSlot,
+  oneAtATime,
+  type ReporterInput,
+  type reporterTask,
+  slotHeld,
+  type SubagentHost,
+} from './subagent-tasks.ts';
 
 /** Workers running at once in one session: the sandbox has 4 vCPUs and 8 GB. */
 export const MAX_RUNNING_SUBAGENTS = 4;
@@ -56,17 +64,20 @@ const parameters = Type.Object({
 
 type Args = Static<typeof parameters>;
 
-/** Whether a worker has or is about to have work: a fresh one's task is on its way. */
-export const working = (thread: Thread) =>
-  runUnderWay(thread.run) || ['idle', 'uncertain'].includes(thread.run.kind) || thread.pending.length > 0;
+/** Whether a worker has work, or a message on its way to it that will start some. */
+export const working = (storage: DurableObjectStorage, thread: Thread) =>
+  runUnderWay(thread.run) ||
+  thread.run.kind === 'uncertain' ||
+  thread.pending.length > 0 ||
+  slotHeld(storage, thread.id);
 
 const subagents = (session: StoredSession) => session.threads.filter((thread) => thread.kind === 'subagent');
 
 /** How many of the session's workers have or are about to have work. */
-export async function workingCount(host: Pick<SubagentHost, 'thread'>, session: StoredSession) {
+export async function workingCount(host: Pick<SubagentHost, 'thread' | 'storage'>, session: StoredSession) {
   const threads = await Promise.all(subagents(session).map((thread) => host.thread(thread.id)));
 
-  return threads.filter((thread) => thread && working(thread)).length;
+  return threads.filter((thread) => thread && working(host.storage, thread)).length;
 }
 
 /**
@@ -80,9 +91,6 @@ export function subagentTool(
   worker: { loses: readonly ToolRegistration[]; gains: readonly ToolRegistration[] },
   modelKnown: (provider: string, id: string) => boolean,
 ) {
-  // Spawns are checked and recorded one at a time, so parallel calls can't pass the cap or share a name together.
-  let spawning: Promise<unknown> = Promise.resolve();
-
   const report = (api: ToolExecutionApi, input: ReporterInput, context: Context) =>
     api.commit(
       (tx) => tx.createTask(Reporter, input, { ownership: { kind: 'conversation' }, background: true }),
@@ -97,7 +105,7 @@ export function subagentTool(
     const repo =
       args.repo === undefined
         ? repos.find(({ base }) => base)
-        : repos.find(({ url, path }) => [url, path].includes(args.repo ?? ''));
+        : repos.find(({ url, path }) => url === args.repo || path === args.repo);
 
     if (!repo)
       return {
@@ -168,14 +176,16 @@ export function subagentTool(
       conversationId: conversation,
       title: sessionTitle(task.data) || null,
       cwd: placed.worktree?.path ?? null,
-      worktree: placed.worktree satisfies Worktree | null,
+      worktree: placed.worktree,
       createdAt: new Date().toISOString(),
     } as const;
 
     // A loser of a same-name race leaves an unreachable conversation, as a retried rewind does.
     if (!(await host.storage.transaction((tx) => addThread(tx, thread))))
       return text(`A subagent is already named ${name.data}; use send.`, true);
-    await report(api, { from: primary.id, to: thread.id, message: task.data, mode: 'steer', kind: 'task' }, context);
+    const slot = holdSlot(host.storage, thread.id);
+    const input = { from: primary.id, to: thread.id, message: task.data, mode: 'steer', kind: 'task', slot } as const;
+    await report(api, input, context);
 
     const result = {
       name: name.data,
@@ -202,7 +212,7 @@ export function subagentTool(
     if (!message.success) return text('send needs a message of at most 64000 characters.', true);
     const shown = await host.thread(target.id);
 
-    if (shown && !working(shown) && (await workingCount(host, session)) >= MAX_RUNNING_SUBAGENTS)
+    if (shown && !working(host.storage, shown) && (await workingCount(host, session)) >= MAX_RUNNING_SUBAGENTS)
       return text(`${MAX_RUNNING_SUBAGENTS} subagents are already working. Wait for one to report first.`, true);
 
     const input = {
@@ -211,6 +221,7 @@ export function subagentTool(
       message: message.data,
       mode: args.mode === 'followUp' ? 'followUp' : 'steer',
       kind: 'message',
+      slot: holdSlot(host.storage, target.id),
     } as const;
 
     await report(api, input, context);
@@ -251,6 +262,8 @@ export function subagentTool(
     const session = await requireSession(host.storage);
     const listed = subagents(session).filter((thread) => args.name === undefined || thread.name === args.name);
 
+    if (args.name !== undefined && listed.length === 0) return text(`No subagent is named ${args.name}.`, true);
+
     const lines = await Promise.all(
       listed.map(async (stored) => {
         const shown = await host.thread(stored.id);
@@ -282,7 +295,7 @@ export function subagentTool(
     if (!stored.worktree) return text(`${stored.name} has no worktree.`, true);
     const shown = await host.thread(stored.id);
 
-    if (!shown || runUnderWay(shown.run) || shown.run.kind === 'uncertain' || shown.pending.length > 0)
+    if (!shown || working(host.storage, shown))
       return text(`${stored.name} is working; stop it or wait for its report first.`, true);
 
     const options = { deleteBranch: args.deleteBranch ?? false, force: args.force ?? false };
@@ -318,15 +331,11 @@ export function subagentTool(
       if (caller.kind !== 'primary') return text('Only the orchestrator can manage subagents.', true);
 
       switch (args.action) {
-        case 'spawn': {
-          const run = spawning.then(() => spawn(args, api, caller, context));
-          spawning = run.catch(() => undefined);
-
-          return run;
-        }
-
+        // Checked against the cap and recorded one at a time, so parallel calls can't pass it or share a name together.
+        case 'spawn':
+          return oneAtATime(host.storage, () => spawn(args, api, caller, context));
         case 'send':
-          return send(args, api, caller, context);
+          return oneAtATime(host.storage, () => send(args, api, caller, context));
         case 'stop':
           return stop(args, api);
         case 'cleanup':

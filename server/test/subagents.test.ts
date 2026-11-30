@@ -27,7 +27,8 @@ test(
           subagentCall({ action: 'spawn', name: 'helper', task: 'a second helper' }),
         ];
 
-      if (request.orchestrator && request.last.includes('Status please')) return [subagentCall({ action: 'status' })];
+      if (request.orchestrator && request.last.includes('Status please'))
+        return [subagentCall({ action: 'status', name: 'nobody' }), subagentCall({ action: 'status' })];
 
       if (!request.orchestrator && request.last.includes('List your directory'))
         return [
@@ -91,7 +92,13 @@ test(
 
       await rig.accepted(await rig.send(session.id, 'Status please'));
       await rig.settled(session.id);
-      const status = resultsOf(seen.findLast((request) => request.orchestrator && request.afterTools)).at(-1);
+
+      const [unknown, status] = resultsOf(seen.findLast((request) => request.orchestrator && request.afterTools)).slice(
+        -2,
+      );
+
+      assert.equal(unknown?.isError, true);
+      assert.equal(unknown?.output, 'No subagent is named nobody.');
       assert.equal(status?.output, 'helper: completed; no worktree, at the sandbox root');
     } finally {
       await rig.close();
@@ -405,6 +412,58 @@ test(
       assert.match(lastResults().at(-1)?.output ?? '', /4 subagents are already working/);
     } finally {
       for (const release of held.values()) release();
+      await rig.close();
+    }
+  },
+);
+
+test(
+  'sends in one tool round can’t wake more idle workers than the cap leaves room for',
+  { timeout: 120_000 },
+  async () => {
+    const rig = await lifecycleRig();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const quick = ['w1', 'w2', 'w3', 'w4'];
+
+    const seen = script(rig, async (request) => {
+      if (request.orchestrator && request.last.includes('Spawn four'))
+        return quick.map((name) => subagentCall({ action: 'spawn', name, task: 'Quick task', worktree: false }));
+
+      if (request.orchestrator && request.last.includes('Spawn two'))
+        return ['w5', 'w6'].map((name) => subagentCall({ action: 'spawn', name, task: 'Held task', worktree: false }));
+
+      if (request.orchestrator && request.last.includes('Wake four'))
+        return quick.map((to) => subagentCall({ action: 'send', to, message: 'Held message' }));
+
+      if (request.orchestrator) return 'Noted';
+
+      if (request.last.includes('Held')) await held;
+
+      return 'done';
+    });
+
+    try {
+      const session = await rig.create();
+      await rig.accepted(await rig.send(session.id, 'Spawn four'));
+      await waitFor(
+        () => reports(rig, session.id),
+        (found) => found.length === 4,
+      );
+      await rig.settled(session.id);
+      await rig.accepted(await rig.send(session.id, 'Spawn two'));
+      await rig.settled(session.id);
+
+      // Two work and four are idle: each send alone would fit, and together only two do.
+      await rig.accepted(await rig.send(session.id, 'Wake four'));
+      await rig.settled(session.id);
+      const sent = resultsOf(seen.findLast((request) => request.orchestrator && request.afterTools)).slice(-4);
+      assert.equal(sent.filter(({ isError }) => !isError).length, 2, JSON.stringify(sent));
+
+      for (const refused of sent.filter(({ isError }) => isError))
+        assert.match(refused.output, /4 subagents are already working/);
+    } finally {
+      release();
       await rig.close();
     }
   },

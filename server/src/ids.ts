@@ -1,6 +1,6 @@
 /**
  * Path: server/src/ids.ts
- * Used by: server/src/{environments,follow-ups}.ts, server/src/git/access.ts, server/src/sandbox/{background,egress}.ts, server/src/sessions/subagent-host.ts, server/src/tools/{environment,message-agent,questions,secret-requests,subagent-tasks,subagents}.ts.
+ * Used by: server/src/{environments,follow-ups}.ts, server/src/git/access.ts, server/src/sandbox/{background,egress}.ts, server/src/sessions/subagent-host.ts, server/src/tools/{environment,questions,secret-requests,subagent-tasks,subagents}.ts.
  * Purpose: Hashes, random capability tokens and deterministic UUIDs, so a replayed tool call or a repeated decision names the same record and message operation.
  */
 

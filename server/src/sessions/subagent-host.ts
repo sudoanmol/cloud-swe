@@ -98,16 +98,17 @@ async function activity(host: ToolHost, threadId: string): Promise<string[]> {
   if (!stored) return [];
   const conversation = await requireConversation(host.harness, stored.conversationId);
   const live = await (await host.harness.pi()).snapshot(LiveDoc, conversation.id, BG);
+  const active = (live?.tools ?? []).filter((slot) => slot.status !== 'done');
+
+  if (active.length === 0) return [];
   const commands = await conversationCommands(host, stored.conversationId);
 
-  return (live?.tools ?? [])
-    .filter((slot) => slot.status !== 'done')
-    .map((slot) => {
-      const intent = commands.find((command) => command.nativeTaskId === slot.taskId)?.intent;
-      const shell = intent === undefined ? undefined : ShellInput.safeParse(JSON.parse(intent));
+  return active.map((slot) => {
+    const intent = commands.find((command) => command.nativeTaskId === slot.taskId)?.intent;
+    const shell = intent === undefined ? undefined : ShellInput.safeParse(JSON.parse(intent));
 
-      return shell?.success ? `${slot.name} \`${shell.data.command.slice(0, 200)}\`` : slot.name;
-    });
+    return shell?.success ? `${slot.name} \`${shell.data.command.slice(0, 200)}\`` : slot.name;
+  });
 }
 
 export function subagentHost(host: ToolHost, paths: SessionPaths): SubagentHost {
@@ -139,20 +140,16 @@ export async function reportToParent(
   host: ToolHost,
   Reporter: ReturnType<typeof reporterTask>,
   receipt: OperationReceipt,
-  request: SubmitMessageRequest,
 ) {
   const thread = threadOfConversation(await requireSession(host.storage), receipt.conversationId);
 
   if (thread.kind !== 'subagent' || thread.parentThreadId === null) return;
 
-  const input = {
-    from: thread.parentThreadId,
-    to: thread.id,
-    message: request.text,
-    mode: request.mode === 'followUp' ? 'followUp' : 'steer',
-    kind: 'message',
-    passive: { operationId: request.operationId },
-  } as const;
-
-  await reportUserMessage(await host.harness.pi(), Reporter, input, receipt.conversationId, BG);
+  await reportUserMessage(
+    await host.harness.pi(),
+    Reporter,
+    { from: thread.parentThreadId, to: thread.id, passive: { operationId: receipt.operationId } },
+    receipt.conversationId,
+    BG,
+  );
 }

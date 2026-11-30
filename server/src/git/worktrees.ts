@@ -17,7 +17,7 @@ export const worktreePath = (name: string) => posix.join('.cloud-swe', 'worktree
 // The checkout's uncommitted changes stay behind: the worktree starts from HEAD.
 const DIRTY = 'cloud-swe:dirty';
 
-export type Worktree = { repoPath: string; path: string; branch: string };
+type Worktree = { repoPath: string; path: string; branch: string };
 
 export type WorktreeResult = { ok: true; dirty: boolean } | { ok: false; output: string };
 

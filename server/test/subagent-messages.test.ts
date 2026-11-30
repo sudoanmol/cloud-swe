@@ -377,3 +377,69 @@ test(
     }
   },
 );
+
+test(
+  'one answer of a worker to its parent and to a sibling that asked is reported to each of them once',
+  { timeout: 120_000 },
+  async () => {
+    const rig = await lifecycleRig();
+
+    const seen = script(rig, (request) => {
+      if (request.orchestrator && request.last.includes('Spawn w'))
+        return [subagentCall({ action: 'spawn', name: 'w', task: 'Long task', worktree: false })];
+
+      if (request.orchestrator && request.last.includes('Ask both'))
+        return [
+          subagentCall({ action: 'spawn', name: 'x', task: 'Ask w', worktree: false }),
+          subagentCall({ action: 'send', to: 'w', message: 'parent asks' }),
+        ];
+
+      if (request.orchestrator) return 'Noted';
+
+      // Only w's transcript holds its task.
+      if (request.body.includes('Long task'))
+        return request.last.includes('Long task')
+          ? [toolCall('bash', { command: 'sleep 8; echo slept' })]
+          : 'one answer';
+
+      if (request.last.includes('Ask w')) return [messageAgent({ to: 'w', message: 'x asks', expectReply: true })];
+
+      return request.afterTools ? 'x waiting' : 'x thanks';
+    });
+
+    try {
+      const session = await rig.create();
+      await rig.accepted(await rig.send(session.id, 'Spawn w'));
+      const w = await subagentOf(rig, session.id, 'w');
+      await waitFor(() => rig.requests('POST', /\/commands$/).find(({ body }) => body.includes('sleep 8')));
+      await rig.settled(session.id);
+
+      // w is in its command, so its parent's steer and x's reach it at the same step and end in the same answer.
+      await rig.accepted(await rig.send(session.id, 'Ask both'));
+      const x = await subagentOf(rig, session.id, 'x');
+      await waitFor(
+        () => reports(rig, session.id, x.id),
+        (found) => found.length === 1,
+        60_000,
+      );
+      await waitFor(
+        () => reports(rig, session.id),
+        (found) => found.length === 2,
+      );
+
+      for (const thread of [w, x]) await waitFor(() => rig.thread(session.id, thread.id), runEnded);
+      await rig.settled(session.id);
+
+      const steered = seen.find((request) => !request.orchestrator && request.body.includes('slept'));
+      assert.ok(steered?.body.includes('parent asks') && steered.body.includes('x asks'), 'both joined one step');
+
+      assert.deepEqual(texts(await reports(rig, session.id, x.id)), ['[subagent w answered]\none answer']);
+      assert.deepEqual(texts(await reports(rig, session.id)), [
+        '[subagent w answered]\none answer',
+        '[subagent x answered]\nx waiting',
+      ]);
+    } finally {
+      await rig.close();
+    }
+  },
+);
