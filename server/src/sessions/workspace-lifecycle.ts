@@ -57,6 +57,8 @@ export class WorkspaceLifecycle {
   // network calls in flight must not be refused as `starting` meanwhile.
   private readonly waking = new Set<string>();
   private readonly replacing = singleFlight<Replacement>();
+  // Provider resumes of each sandbox: how many are in flight, and a count that moves when one starts or ends.
+  private readonly flights = new Map<string, { open: number; moves: number }>();
   private readonly ctx: DurableObjectState;
   private readonly storage: DurableObjectStorage;
   private readonly env: Env;
@@ -84,10 +86,61 @@ export class WorkspaceLifecycle {
     await this.patch(id, (entry) => ({ ...entry, state }));
   }
 
-  /** Counts toward the cap and records activity, and makes sure the delete sweep is scheduled. */
-  private async markActive(id: string): Promise<void> {
-    await this.patch(id, (entry) => ({ ...entry, state: 'running', lastActiveAt: new Date().toISOString() }));
+  /**
+   * Makes the entry count toward the cap and records activity. One stored as running already holds a slot. One stored
+   * as stopped gave its slot up, so it takes one only while the cap has room, in the same step as that check. One the
+   * sweep has claimed is `expired`: its sandbox is being deleted, so nothing may resume or use it.
+   */
+  private async takeSlot(id: string): Promise<'ok' | 'limit' | 'expired'> {
+    const slot = await this.storage.transaction(async (tx) => {
+      const current = await readWorkspace(tx, id);
+
+      if (!current) throw new Error('Workspace not found');
+
+      if (current.state === 'deleted') return 'expired';
+
+      if (current.state === 'stopped' && (await atCapacity(tx, this.env, id))) return 'limit';
+      await writeWorkspace(tx, { ...current, state: 'running', lastActiveAt: new Date().toISOString() });
+
+      return 'ok';
+    });
+
     await this.scheduleSweep();
+
+    return slot;
+  }
+
+  /** Takes a slot for the entry, correcting a full cap against the provider before refusing. Undefined once it holds one. */
+  private async claim(entry: WorkspaceEntry): Promise<ResumeResult | undefined> {
+    let slot = await this.takeSlot(entry.id);
+
+    if (slot === 'limit' && (await this.hasRoom(entry.id))) slot = await this.takeSlot(entry.id);
+
+    return slot === 'ok' ? undefined : { ok: false, reason: slot };
+  }
+
+  private flight(id: string) {
+    const known = this.flights.get(id);
+
+    if (known) return known;
+    const flight = { open: 0, moves: 0 };
+    this.flights.set(id, flight);
+
+    return flight;
+  }
+
+  /** Resumes the sandbox at the provider with a fresh deadline, as a flight `inspect` can see. */
+  private async resumeAtProvider(entry: WorkspaceEntry): Promise<WorkspaceError | undefined> {
+    const flight = this.flight(entry.id);
+    flight.open++;
+    flight.moves++;
+
+    try {
+      return await failure(resumeWorkspace(this.env, entry.sandboxId, workspaceSettings(this.env).ttlSeconds));
+    } finally {
+      flight.open--;
+      flight.moves++;
+    }
   }
 
   // Never later than an alarm already set: an archived session's deletion can hold one weeks away.
@@ -96,6 +149,9 @@ export class WorkspaceLifecycle {
   }
 
   private async inspect(entry: WorkspaceEntry): Promise<State> {
+    const flight = this.flight(entry.id);
+    const { moves } = flight;
+
     // After a provider switch this Worker can't reach the old sandbox, and an unreachable read would keep its slot.
     const live =
       entry.provider === this.env.WORKSPACE_BACKEND
@@ -103,6 +159,10 @@ export class WorkspaceLifecycle {
             inspectWorkspace(this.env, entry.sandboxId).pipe(Effect.orElseSucceed((): State => 'unreachable')),
           )
         : 'deleted';
+
+    // A resume turns `stopped` into `running`. One that overlapped this read may have done so since, and writing
+    // `stopped` then would give the running sandbox's slot away.
+    if (live === 'stopped' && (flight.open > 0 || flight.moves !== moves)) return live;
 
     this.checked.set(entry.id, { state: live, at: Date.now() });
 
@@ -173,11 +233,8 @@ export class WorkspaceLifecycle {
 
     if (live === 'deleted') return { ok: false, reason: 'expired' };
 
-    if (live === 'running') {
-      await this.markActive(entry.id);
-
-      return { ok: true };
-    }
+    // The read may be a moment old: a sandbox that has since stopped and lost its slot must win one again.
+    if (live === 'running') return (await this.claim(entry)) ?? { ok: true };
 
     this.waking.add(entry.id);
 
@@ -190,11 +247,12 @@ export class WorkspaceLifecycle {
 
   private async wake(entry: WorkspaceEntry, live: State): Promise<ResumeResult> {
     if (live === 'stopped') {
-      if (!(await this.hasRoom(entry.id))) return { ok: false, reason: 'limit' };
+      // Counted toward the cap while starting, so a second resume cannot overshoot it. Refused when the cap is full,
+      // or when the sweep claimed the sandbox while this resume was inspecting it.
+      const refused = await this.claim(entry);
 
-      // Count toward the cap while starting, so a second resume cannot overshoot it.
-      await this.markActive(entry.id);
-      const failed = await failure(resumeWorkspace(this.env, entry.sandboxId, workspaceSettings(this.env).ttlSeconds));
+      if (refused) return refused;
+      const failed = await this.resumeAtProvider(entry);
 
       if (failed?.reason === 'expired') {
         await this.setState(entry.id, 'deleted');
@@ -259,17 +317,25 @@ export class WorkspaceLifecycle {
    * to the idle TTL so the sandbox stops soon after the run and frees its slot.
    * Returns the live state when the sandbox turns out to be stopped or deleted; any other failure throws for retry.
    * E2B pauses a sandbox at its plan's limit even mid-run, keeping its processes, so an active run resumes it instead
-   * of renewing it.
+   * of renewing it. One the Catalog has seen stopped gave its slot up, so it comes back as any resume does, within the
+   * cap; a full cap is a failure, and the next tick tries again.
    */
   async keepAlive(entry: WorkspaceEntry, mode: 'active' | 'finished'): Promise<State> {
     if (entry.state === 'deleted') return 'deleted';
     const active = mode === 'active';
 
-    const failed = await failure(
-      active
-        ? resumeWorkspace(this.env, entry.sandboxId, workspaceSettings(this.env).ttlSeconds)
-        : renewWorkspace(this.env, entry.sandboxId, workspaceSettings(this.env).idleTtlSeconds),
-    );
+    if (active && entry.state === 'stopped') {
+      const resumed = await this.resume(entry);
+
+      if (resumed.ok) return 'running';
+
+      if (resumed.reason === 'expired') return 'deleted';
+      throw new Error('Keep-alive failed');
+    }
+
+    const failed = active
+      ? await this.resumeAtProvider(entry)
+      : await failure(renewWorkspace(this.env, entry.sandboxId, workspaceSettings(this.env).idleTtlSeconds));
 
     if (failed) {
       const live = await this.inspect(entry);
@@ -278,7 +344,7 @@ export class WorkspaceLifecycle {
       throw new Error('Keep-alive failed');
     }
 
-    if (active) await this.markActive(entry.id);
+    if (active && (await this.takeSlot(entry.id)) === 'expired') return 'deleted';
 
     return 'running';
   }
