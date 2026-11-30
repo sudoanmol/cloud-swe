@@ -91,7 +91,7 @@ type Reported = { answers: string[]; awaiting?: { from: string; operationId: str
 
 type Checkpoint = { phase: 'deliver'; attempt?: number };
 
-test('a delivery Pi left unconfirmed frees its working slot and is tried again under the same ID after a sleep', async () => {
+test('a delivery Pi left unconfirmed keeps its working slot and is tried again under the same ID after a sleep', async () => {
   const session = fakeSession();
   // SAFETY: the fake answers every storage call the reporter makes.
   const storage: DurableObjectStorage = memoryStorage(new Map([['session', session]])) as never;
@@ -107,8 +107,9 @@ test('a delivery Pi left unconfirmed frees its working slot and is tried again u
     admit: async (_conversationId: string, request: { operationId: string }) => {
       admitted.push(request.operationId);
 
-      return failure('message_unconfirmed');
+      return failure(admitted.length > 2 ? 'input_queue_full' : 'message_unconfirmed');
     },
+    settled: async () => undefined,
   };
 
   const runtime = {
@@ -130,9 +131,8 @@ test('a delivery Pi left unconfirmed frees its working slot and is tried again u
     // SAFETY: the phase reads the task's ID, input and checkpoint only.
     deliver({ id: 7, input, state: { status: 'running', checkpoint } } as never, runtime as never, BG);
 
-  assert.equal(slotHeld(storage, target.id), true);
   await run({ phase: 'deliver' });
-  assert.equal(slotHeld(storage, target.id), false);
+  assert.equal(slotHeld(storage, target.id), true, 'it still counts as work while it waits to try again');
   assert.deepEqual(reported.awaiting, [{ from: session.id, operationId: admitted[0] }]);
   assert.deepEqual(slept, [{ until: 6000, checkpoint: { phase: 'deliver', attempt: 1 } }]);
 
@@ -140,4 +140,10 @@ test('a delivery Pi left unconfirmed frees its working slot and is tried again u
   assert.equal(admitted[1], admitted[0]);
   assert.equal(reported.awaiting?.length, 1);
   assert.deepEqual(slept[1], { until: 11_000, checkpoint: { phase: 'deliver', attempt: 2 } });
+
+  // Settled either way, here refused, it gives the slot back and nobody waits for it.
+  await run({ phase: 'deliver', attempt: 2 });
+  assert.equal(slotHeld(storage, target.id), false);
+  assert.deepEqual(reported.awaiting, []);
+  assert.equal(slept.length, 2);
 });

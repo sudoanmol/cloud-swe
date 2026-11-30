@@ -62,8 +62,8 @@ const piConversation = (id: string) => Number(id) as ConversationId;
 /**
  * Answers of a worker already reported, each as `<sender thread>:<entry>`: several messages of one sender can end in one
  * answer, which that sender hears once, and every sender hears it. `awaiting` holds the messages whose reporter waits to
- * report to `from`, so a passive report of the same answer to the same thread stands back; `passive` the user messages
- * that have a passive reporter.
+ * report to `from`, so a passive report of the same answer to the same thread stands back; `passive` the messages that
+ * have a passive reporter.
  */
 type Awaiting = { from: string; operationId: string };
 
@@ -237,11 +237,21 @@ export function reporterTask(host: SubagentHost) {
         return undefined;
       }, context);
 
-    const admitted = await host.admit(conversationId, request, from).finally(() => {
-      freeSlot(host.storage, input.to, input.slot);
-    });
+    // Not through admission while Pi leaves it unconfirmed: it keeps its slot for the retry.
+    let waits = false;
 
-    if (!admitted.ok && admitted.code === 'message_unconfirmed') return 'unconfirmed';
+    const admitted = await host
+      .admit(conversationId, request, from)
+      .then((result) => {
+        waits = !result.ok && result.code === 'message_unconfirmed';
+
+        return result;
+      })
+      .finally(() => {
+        if (!waits) freeSlot(host.storage, input.to, input.slot);
+      });
+
+    if (waits) return 'unconfirmed';
 
     if (admitted.ok && input.quiet) return undefined;
 
@@ -343,9 +353,20 @@ export function reporterTask(host: SubagentHost) {
           }
 
           if (!admitted.ok) await host.notice(conversationId, key, report);
+          // A report to a worker starts a turn that goes on with its task, and no reporter waits for that turn's
+          // answer: its parent hears it through one started here.
+          else if (sender.kind === 'subagent' && sender.parentThreadId !== null)
+            resumed = {
+              input: { from: sender.parentThreadId, to: sender.id, passive: { operationId, wakes: true } },
+              conversationId,
+            };
         }
 
-        await runtime.commit(() => ({ status: 'terminal', outcome: { status: 'completed', result: null } }), context);
+        await runtime.commit(async (tx) => {
+          if (resumed) await startPassive(tx, Reporter, resumed.input, resumed.conversationId);
+
+          return { status: 'terminal', outcome: { status: 'completed', result: null } };
+        }, context);
       },
     },
     abort: ({ input }, runtime, context) => {
