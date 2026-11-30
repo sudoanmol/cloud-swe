@@ -125,7 +125,8 @@ async function provision(storage: DurableObjectStorage, env: Env, creation: Sess
 
   if (stored) return { workspace: stored, existed: true };
 
-  // A retry after a definite refusal has no marker: it holds no slot, so it must win one again like a new creation.
+  // A retry after a definite refusal has no marker, and one a day later has a marker that no longer counts. Either
+  // way it holds no slot, so it must win one again like a new creation.
   if (!(await holdsProvisioning(storage, creation.workspaceId))) {
     if (await atCapacity(storage, env)) fail('sandbox_limit_reached', sandboxLimitParams(env));
 
