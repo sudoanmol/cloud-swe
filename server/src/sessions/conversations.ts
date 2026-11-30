@@ -1,10 +1,10 @@
 /**
  * Path: server/src/sessions/conversations.ts
  * Used by: server/src/sessions/thread.ts.
- * Purpose: Going back in a conversation: forks a thread's active conversation just above an entry and moves the thread to the fork, once per operation ID.
+ * Purpose: Going back in a conversation: forks a thread's active conversation just above an entry and moves the thread to the fork, once per operation ID. A subagent's conversation is never rewound, and a parent waits for its workers.
  */
 
-import { RewindReceipt, type RewindRequest, type Thread } from '@cloud-swe/protocol';
+import { RewindReceipt, type RewindRequest, runUnderWay, type Thread } from '@cloud-swe/protocol';
 import { RewindOperation } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import type { Conversation, EntryId } from '@earendil-works/pi-durable';
@@ -12,10 +12,11 @@ import type { Conversation, EntryId } from '@earendil-works/pi-durable';
 import { failure, type Result, success } from '../errors.ts';
 import { requestsWorking } from '../follow-ups.ts';
 import type { ToolHost } from '../sandbox/host.ts';
-import { hasCancellation, hasMessage, readRewind, updateThread, writeRewind } from '../thread-store.ts';
+import { hasCancellation, hasMessage, readRewind, requireSession, updateThread, writeRewind } from '../thread-store.ts';
 import { dropCutRequests } from './cut-requests.ts';
 import { writeNotice } from './notice.ts';
 import { nativeId, requireConversation } from './pi.ts';
+import { threadProjection } from './projection.ts';
 
 // Tools that can change files or Git in the sandbox; codemode's scripts call the others.
 const FILE_TOOLS = new Set(['bash', 'bash_background', 'write', 'edit', 'codemode', 'git_clone']);
@@ -77,6 +78,17 @@ async function forkAbove(host: ToolHost, conversation: Conversation, cut: EntryI
   );
 }
 
+/** Whether a subagent of the thread has a run under way or input pending: a rewind waits for its workers too. */
+async function childWorking(host: ToolHost, threadId: string): Promise<boolean> {
+  const { threads } = await requireSession(host.storage);
+  const children = threads.filter((thread) => thread.parentThreadId === threadId);
+  const shown = await Promise.all(children.map((child) => threadProjection(host, child.id)));
+
+  return shown.some(
+    (child) => child && (runUnderWay(child.run) || child.run.kind === 'uncertain' || child.pending.length > 0),
+  );
+}
+
 /** Called under the Session DO's admission gate, with the thread that owns `conversationId` as it is now. */
 export async function rewind(
   host: ToolHost,
@@ -99,6 +111,9 @@ export async function rewind(
     return same ? success(RewindReceipt.parse(saved.receipt)) : failure('operation_conflict');
   }
 
+  // A worker's conversation is its whole history with its parent, which reports and tasks refer to.
+  if (thread.kind === 'subagent') return failure('conversation_not_rewindable');
+
   if (conversationId !== thread.activeConversationId) return failure('conversation_not_active');
 
   // Idle means nothing is under way: no run or queued message, no compaction, no request being decided or delivered,
@@ -108,7 +123,8 @@ export async function rewind(
     thread.pending.length === 0 &&
     thread.compaction === null &&
     !requestsWorking(storage) &&
-    !(await host.harness.session(conversationId).busy());
+    !(await host.harness.session(conversationId).busy()) &&
+    !(await childWorking(host, thread.id));
 
   if (!idle) return failure('session_not_idle');
   const conversation = await requireConversation(host.harness, conversationId);

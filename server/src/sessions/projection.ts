@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sessions/projection.ts
- * Used by: server/src/sessions/{subagent-host,summary,thread}.ts.
+ * Used by: server/src/sessions/{conversations,subagent-host,summary,thread}.ts.
  * Purpose: The public Session and Thread a Session DO shows: its stored record, with each thread's run, pending, compaction and todos read from its active conversation; the smaller read its list row is made from; and the remote commands a conversation's runs own.
  */
 
@@ -23,7 +23,7 @@ import type { ToolHost } from '../sandbox/host.ts';
 import { readMessage, requireSession, threadById } from '../thread-store.ts';
 import { questionProjection } from '../tools/questions.ts';
 import { secretRequestProjection } from '../tools/secret-requests.ts';
-import { readTodos } from '../tools/todo.ts';
+import { readTodos, todoConversation } from '../tools/todo.ts';
 import { compactionState } from './compaction.ts';
 import { messageState } from './messages.ts';
 import { sessionUsage, threadUsage } from './models.ts';
@@ -57,7 +57,6 @@ async function threadCore(host: ToolHost, stored: StoredThread) {
   const requests = [...questions, ...secretRequests];
 
   return {
-    conversation,
     pending: native.pending,
     questions,
     secretRequests,
@@ -90,13 +89,18 @@ export async function sessionProjection(host: ToolHost, workspace: Session['work
   });
 }
 
+/** The Pi conversation whose todo list the thread shows: a subagent shows its parent's. */
+async function todoList(host: ToolHost, saved: StoredSession, stored: StoredThread) {
+  return (await requireConversation(host.harness, todoConversation(saved, stored.conversationId))).id;
+}
+
 /** One thread in full, or undefined for an ID the session has no thread by. Local storage and Pi reads only. */
 export async function threadProjection(host: ToolHost, threadId: string): Promise<Thread | undefined> {
   const saved = await requireSession(host.storage);
   const stored = threadById(saved, threadId);
 
   if (!stored) return undefined;
-  const { conversation, pending, questions, secretRequests, summary } = await threadCore(host, stored);
+  const { pending, questions, secretRequests, summary } = await threadCore(host, stored);
 
   const { openRequests: _openRequests, ...shown } = summary;
 
@@ -106,7 +110,7 @@ export async function threadProjection(host: ToolHost, threadId: string): Promis
     pending,
     questions,
     secretRequests,
-    todos: await readTodos(await host.harness.pi(), conversation.id),
+    todos: await readTodos(await host.harness.pi(), await todoList(host, saved, stored)),
     usage: await threadUsage(host.harness, saved, stored),
   });
 }

@@ -7,55 +7,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { type Entry, ListSessionsResponse } from '@cloud-swe/protocol';
+import { ListSessionsResponse } from '@cloud-swe/protocol';
 
 import { lifecycleRig } from './lifecycle-rig.ts';
-import { modelAnswer } from './model-answer.ts';
-import { toolResults } from './provider-request.ts';
-import { commandIdentity, commandProgress, model, runEnded, sandboxRun, waitFor } from './rig.ts';
-import type { Call } from './rig.ts';
-import { type ModelRequest, modelRequest, subagentCall, toolCall } from './subagent-model.ts';
-
-type Rig = Awaited<ReturnType<typeof lifecycleRig>>;
-
-/** Answers every model request with `route`'s tool calls or text, and keeps every parsed request. */
-function script(rig: Rig, route: (request: ModelRequest) => Call[] | string | Promise<Call[] | string>) {
-  const seen: ModelRequest[] = [];
-
-  rig.setAnswer(async (body) => {
-    const request = modelRequest(body);
-    seen.push(request);
-    const answer = await route(request);
-
-    return Array.isArray(answer)
-      ? modelAnswer(model.id, answer, { text: 'Working on it' })
-      : modelAnswer(model.id, [], { text: answer });
-  });
-
-  return seen;
-}
-
-const messages = (entries: readonly Entry[]) =>
-  entries.flatMap((entry) =>
-    entry.kind === 'message' && entry.role === 'user'
-      ? [{ text: entry.content.map((part) => (part.kind === 'text' ? part.text : '')).join(''), from: entry.from }]
-      : [],
-  );
-
-/** The user-role messages of a thread's active conversation, with who sent each. */
-async function userMessages(rig: Rig, sessionId: string, threadId: string) {
-  const thread = await rig.thread(sessionId, threadId);
-
-  return messages((await rig.history(sessionId, thread.activeConversationId)).entries);
-}
-
-const subagentOf = async (rig: Rig, sessionId: string, name: string) =>
-  waitFor(async () => (await rig.session(sessionId)).threads.find((thread) => thread.name === name));
-
-const reports = async (rig: Rig, sessionId: string) =>
-  (await userMessages(rig, sessionId, sessionId)).filter(({ from }) => from?.kind === 'report');
-
-const resultsOf = (request: ModelRequest | undefined) => toolResults(request?.body ?? '');
+import { commandIdentity, commandProgress, runEnded, sandboxRun, waitFor } from './rig.ts';
+import { reports, resultsOf, script, subagentCall, subagentOf, toolCall, userMessages } from './subagent-model.ts';
 
 test(
   'a worker gets its task once, works at the sandbox root without the orchestrator-only tools, and reports once',

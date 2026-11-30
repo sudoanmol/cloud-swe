@@ -1,6 +1,6 @@
 /**
  * Path: server/test/lifecycle-rig.ts
- * Used by: server/test/{anthropic-live.test,attachments.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,environment-delivery.test,event-frames.test,git-clone-access.test,history-arguments.test,interaction.test,lifecycle.test,long-response.test,model-errors.test,queue-full.test,rewind.test,sandbox-cap.test,secret-requests.test,session-list.test,subagents.test,tool-events.test,tools.test,transcript.test,web.test}.ts.
+ * Used by: server/test/{anthropic-live.test,attachments.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,environment-delivery.test,event-frames.test,git-clone-access.test,history-arguments.test,interaction.test,lifecycle.test,long-response.test,model-errors.test,queue-full.test,rewind.test,sandbox-cap.test,secret-requests.test,session-list.test,subagent-control.test,subagent-messages.test,subagent-model,subagents.test,tool-events.test,tools.test,transcript.test,web.test}.ts.
  * Purpose: A Worker with an interceptable sandbox and model, for lifecycle tests.
  */
 
@@ -102,7 +102,11 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
   let mf = runtime(storage, { bindings, dev });
   let base = await mf.ready;
 
-  const api = (path: string, body?: Record<string, string | string[]> | AnswerQuestionRequest, method = 'POST') =>
+  const api = (
+    path: string,
+    body?: Record<string, string | string[] | boolean> | AnswerQuestionRequest,
+    method = 'POST',
+  ) =>
     fetch(new URL(path, base), {
       method: body ? method : 'GET',
       headers,

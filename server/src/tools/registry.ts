@@ -18,18 +18,23 @@ import { environment } from '../sandbox/environment.ts';
 import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
 import { backgroundTools } from './background.ts';
 import { environmentTool } from './environment.ts';
+import { messageAgentTool } from './message-agent.ts';
 import { questionTool } from './questions.ts';
 import { secretRequestTool } from './secret-requests.ts';
-import type { SubagentHost } from './subagent-tasks.ts';
+import type { reporterTask, SubagentHost } from './subagent-tasks.ts';
 import { subagentTool } from './subagents.ts';
 import { todoTool } from './todo.ts';
 import { saveWebOutput } from './web-output.ts';
 import { webTools } from './web.ts';
 
-/** `session` is what the subagent tool reaches in the session; `modelKnown` checks a worker's model. */
+/**
+ * `session` is what the subagent tools reach in the session, and `Reporter` the task they report answers with;
+ * `modelKnown` checks a worker's model.
+ */
 export function toolRegistry(
   host: ToolHost,
   session: SubagentHost,
+  Reporter: ReturnType<typeof reporterTask>,
   modelKnown: (provider: string, id: string) => boolean,
 ) {
   const registry = createRegistry();
@@ -89,13 +94,21 @@ export function toolRegistry(
   const askUser = questionTool(host);
   const environmentTools = [environmentTool(host), secretRequestTool(host)];
 
-  registry.install({ name: 'interaction', tools: [todoTool, askUser] });
+  registry.install({ name: 'interaction', tools: [todoTool(session), askUser] });
 
   registry.install({ name: 'environment', tools: environmentTools });
 
-  // Workers don't ask the user anything or change the environment.
-  const subagents = subagentTool({ ...host, ...session }, [askUser, ...environmentTools], modelKnown);
-  registry.install({ name: 'subagents', tools: [subagents.tool], tasks: subagents.tasks });
+  // Workers don't ask the user anything or change the environment; only they message other agents.
+  const messageAgent = messageAgentTool(session, Reporter);
+
+  const subagents = subagentTool(
+    { ...host, ...session },
+    Reporter,
+    { loses: [askUser, ...environmentTools], gains: [messageAgent] },
+    modelKnown,
+  );
+
+  registry.install({ name: 'subagents', tools: [subagents.tool, messageAgent], tasks: subagents.tasks });
 
   const codemode = createCodemodeExtension({
     sandbox: new RemoteCodemodeSandbox({

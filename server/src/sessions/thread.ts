@@ -44,6 +44,7 @@ import {
   writeSession,
 } from '../thread-store.ts';
 import { toolRegistry } from '../tools/registry.ts';
+import { reporterTask } from '../tools/subagent-tasks.ts';
 import { type AttachmentFile, modelImageUrl, recordUpload, storedFile } from './attachments.ts';
 import { type BackgroundAction, backgroundRequest } from './background.ts';
 import { admitCancellation, executeCancellation } from './cancellation.ts';
@@ -56,7 +57,7 @@ import { type MessageOrigin, messageReceipt, submitMessage } from './messages.ts
 import { modelAvailable, sessionModels } from './models.ts';
 import { FIRST_CONVERSATION, openConversation, requireConversation } from './pi.ts';
 import { conversationCommands, sessionProjection, threadProjection } from './projection.ts';
-import { subagentHost } from './subagent-host.ts';
+import { cancelWithSubagents, reportToParent, subagentHost } from './subagent-host.ts';
 import { movesSummary, summaryWriter } from './summary.ts';
 import { conversationState, history } from './transcript.ts';
 import { readyWorkspace } from './workspace-ready.ts';
@@ -82,7 +83,8 @@ export class SessionThread extends DurableObject<Env> {
           models: this.models,
           registry: toolRegistry(
             this.host,
-            subagentHost(this.host, (conversationId, request, origin) => this.admit(conversationId, request, origin)),
+            this.agents,
+            this.Reporter,
             (provider, id) => this.models.getModel(provider, id) !== undefined,
           ),
           env: (target) => environment(this.host, String(target.conversationId)),
@@ -121,6 +123,14 @@ export class SessionThread extends DurableObject<Env> {
   };
 
   private readonly streams = new Set<() => void>();
+
+  private readonly agents = subagentHost(this.host, {
+    admit: (conversationId, request, origin) => this.admit(conversationId, request, origin),
+    cancel: (conversationId, request) => this.cancelOne(conversationId, request),
+    publish: () => this.publish(),
+  });
+
+  private readonly Reporter = reporterTask(this.agents);
 
   private readonly followUps = followUpDelivery(
     { env: this.env, storage: this.ctx.storage },
@@ -208,8 +218,13 @@ export class SessionThread extends DurableObject<Env> {
 
   // The RPC methods the session routes call answer with HTTP responses, from the domain's results.
 
+  /** A user's message; one to a worker is also reported to its parent once it settles. */
   async submitMessage(conversationId: string, request: SubmitMessageRequest): Promise<Response> {
-    return respond((await this.open()) ?? (await this.admit(conversationId, request, { source: 'user' })), 202);
+    const result = (await this.open()) ?? (await this.admit(conversationId, request, { source: 'user' }));
+
+    if (result.ok) await reportToParent(this.host, this.Reporter, result.value, request);
+
+    return respond(result, 202);
   }
 
   /**
@@ -298,10 +313,13 @@ export class SessionThread extends DurableObject<Env> {
   }
 
   async cancelRun(conversationId: string, request: CancelRunRequest): Promise<Response> {
-    return respond((await this.open()) ?? (await this.cancel(conversationId, request)), 202);
+    const cancel = (id: string, each: CancelRunRequest) => this.cancelOne(id, each);
+
+    return respond((await this.open()) ?? (await cancelWithSubagents(this.host, cancel, conversationId, request)), 202);
   }
 
-  private async cancel(conversationId: string, request: CancelRunRequest): Promise<Result<CancelRunResponse>> {
+  /** One thread's cancellation: admitted under the gate, executed outside it, so stopping work never holds admissions. */
+  private async cancelOne(conversationId: string, request: CancelRunRequest): Promise<Result<CancelRunResponse>> {
     const found = await this.conversation(conversationId);
 
     if (!found.ok) return found;

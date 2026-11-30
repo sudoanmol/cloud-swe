@@ -1,7 +1,7 @@
 /**
  * Path: server/src/tools/subagents.ts
- * Used by: server/src/tools/registry.ts.
- * Purpose: The orchestrator's `subagent` tool: spawns workers in their own conversations and worktrees, sends them messages and lists them; each answer comes back as a follow-up.
+ * Used by: server/src/tools/{message-agent,registry}.ts.
+ * Purpose: The orchestrator's `subagent` tool: spawns workers in their own conversations and worktrees, sends them messages, stops them, lists them and removes their worktrees; each answer comes back as a follow-up.
  */
 
 import {
@@ -19,20 +19,24 @@ import { type Static, StringEnum, Type } from '@earendil-works/pi-ai';
 import { configure, defineTool, type ToolExecutionApi, type ToolRegistration } from '@earendil-works/pi-durable';
 
 import { branchSuffix, readRepos } from '../git/repos.ts';
-import { createWorktree, type Worktree, worktreePath } from '../git/worktrees.ts';
+import { createWorktree, removeWorktree, type Worktree, worktreePath } from '../git/worktrees.ts';
+import { deterministicUuid } from '../ids.ts';
 import { toolDescriptions } from '../prompts/index.ts';
 import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
-import { addThread, requireSession, threadOfConversation } from '../thread-store.ts';
+import { addThread, requireSession, threadOfConversation, updateThread } from '../thread-store.ts';
 import { text } from '../tool-result.ts';
-import { Anchor, type ReporterInput, reporterTask, type SubagentHost } from './subagent-tasks.ts';
+import { Anchor, type ReporterInput, type reporterTask, type SubagentHost } from './subagent-tasks.ts';
 
 /** Workers running at once in one session: the sandbox has 4 vCPUs and 8 GB. */
-const MAX_RUNNING_SUBAGENTS = 4;
+export const MAX_RUNNING_SUBAGENTS = 4;
 
 const parameters = Type.Object({
-  action: StringEnum(['spawn', 'send', 'status']),
+  action: StringEnum(['spawn', 'send', 'stop', 'status', 'cleanup']),
   name: Type.Optional(
-    Type.String({ description: 'spawn: the new worker’s name. status: one worker, or all without it' }),
+    Type.String({
+      description:
+        'spawn: the new worker’s name. stop: one worker, or * for all. status: one worker, or all without it. cleanup: the worker',
+    }),
   ),
   task: Type.Optional(Type.String({ description: 'spawn: the worker’s task, its first message' })),
   worktree: Type.Optional(
@@ -44,27 +48,38 @@ const parameters = Type.Object({
   to: Type.Optional(Type.String({ description: 'send: the worker’s name' })),
   message: Type.Optional(Type.String({ description: 'send: the message' })),
   mode: Type.Optional(StringEnum(['steer', 'followUp'], { description: 'send: default steer' })),
+  deleteBranch: Type.Optional(Type.Boolean({ description: 'cleanup: also delete the worktree’s branch' })),
+  force: Type.Optional(
+    Type.Boolean({ description: 'cleanup: remove the worktree even with uncommitted changes, which are lost' }),
+  ),
 });
 
 type Args = Static<typeof parameters>;
 
 /** Whether a worker has or is about to have work: a fresh one's task is on its way. */
-const working = (thread: Thread) =>
+export const working = (thread: Thread) =>
   runUnderWay(thread.run) || ['idle', 'uncertain'].includes(thread.run.kind) || thread.pending.length > 0;
 
 const subagents = (session: StoredSession) => session.threads.filter((thread) => thread.kind === 'subagent');
 
+/** How many of the session's workers have or are about to have work. */
+export async function workingCount(host: Pick<SubagentHost, 'thread'>, session: StoredSession) {
+  const threads = await Promise.all(subagents(session).map((thread) => host.thread(thread.id)));
+
+  return threads.filter((thread) => thread && working(thread)).length;
+}
+
 /**
- * The tool, for the primary thread only, and the tasks behind it. `workerLoses` are the tools a worker's conversation
- * loses besides this one, so it can't ask the user anything or change the environment. `modelKnown` says whether the
- * provider has a model ID.
+ * The tool, for the primary thread only, and the tasks behind it. A worker's conversation loses this tool and `worker.loses`,
+ * so it can't ask the user anything or change the environment, and is offered `worker.gains`, deferred tools no other
+ * conversation is. `modelKnown` says whether the provider has a model ID.
  */
 export function subagentTool(
   host: ToolHost & SubagentHost,
-  workerLoses: readonly ToolRegistration[],
+  Reporter: ReturnType<typeof reporterTask>,
+  worker: { loses: readonly ToolRegistration[]; gains: readonly ToolRegistration[] },
   modelKnown: (provider: string, id: string) => boolean,
 ) {
-  const Reporter = reporterTask(host);
   // Spawns are checked and recorded one at a time, so parallel calls can't pass the cap or share a name together.
   let spawning: Promise<unknown> = Promise.resolve();
 
@@ -73,12 +88,6 @@ export function subagentTool(
       (tx) => tx.createTask(Reporter, input, { ownership: { kind: 'conversation' }, background: true }),
       context,
     );
-
-  const workingCount = async (session: StoredSession) => {
-    const threads = await Promise.all(subagents(session).map((thread) => host.thread(thread.id)));
-
-    return threads.filter((thread) => thread && working(thread)).length;
-  };
 
   async function place(session: StoredSession, args: Args, name: string) {
     const repos = await readRepos(host.storage);
@@ -124,7 +133,7 @@ export function subagentTool(
     if (subagents(session).length >= SUBAGENT_LIMIT)
       return text(`This session already has ${SUBAGENT_LIMIT} subagents.`, true);
 
-    if ((await workingCount(session)) >= MAX_RUNNING_SUBAGENTS)
+    if ((await workingCount(host, session)) >= MAX_RUNNING_SUBAGENTS)
       return text(`${MAX_RUNNING_SUBAGENTS} subagents are already working. Wait for one to report first.`, true);
     const placed = await place(session, args, name.data);
 
@@ -132,7 +141,7 @@ export function subagentTool(
     let dirty = false;
 
     if (placed.worktree) {
-      const created = await createWorktree(host, await toolWorkspace(host), placed.worktree);
+      const created = await createWorktree(host.env, await toolWorkspace(host), placed.worktree);
 
       if (!created.ok) return text(`The worktree could not be created:\n${created.output}`, true);
       dirty = created.dirty;
@@ -142,7 +151,11 @@ export function subagentTool(
     const conversation = await api.commit(async (tx) => {
       const anchor = await tx.createTask(Anchor, null, { ownership: { kind: 'conversation' }, background: true });
       const child = await tx.createConversation({ ownership: { kind: 'task', taskId: anchor } });
-      await configure(tx, child.id, { model, tools: { remove: [tool, ...workerLoses] } });
+      await configure(tx, child.id, {
+        model,
+        tools: { remove: [tool, ...worker.loses] },
+        modelTools: { add: [...worker.gains] },
+      });
 
       return String(child.id);
     }, context);
@@ -189,7 +202,7 @@ export function subagentTool(
     if (!message.success) return text('send needs a message of at most 64000 characters.', true);
     const shown = await host.thread(target.id);
 
-    if (shown && !working(shown) && (await workingCount(session)) >= MAX_RUNNING_SUBAGENTS)
+    if (shown && !working(shown) && (await workingCount(host, session)) >= MAX_RUNNING_SUBAGENTS)
       return text(`${MAX_RUNNING_SUBAGENTS} subagents are already working. Wait for one to report first.`, true);
 
     const input = {
@@ -205,6 +218,35 @@ export function subagentTool(
     return text(`Sent to ${target.name}; its answer arrives as a message.`);
   }
 
+  /** One worker, or every one for `*`: its run's normal cancellation, which also interrupts its commands. */
+  async function stop(args: Args, api: ToolExecutionApi) {
+    const all = subagents(await requireSession(host.storage));
+    const targets = args.name === '*' ? all : all.filter((thread) => thread.name === args.name);
+
+    if (targets.length === 0)
+      return text(args.name === '*' ? 'No subagents.' : `No subagent is named ${args.name ?? ''}.`, true);
+
+    const lines = await Promise.all(
+      targets.map(async (thread) => {
+        const outcome = await host.cancel(
+          thread.id,
+          await deterministicUuid(`subagent-stop:${api.callId}:${thread.id}`),
+        );
+
+        if (outcome === 'stopped') return `Stopped ${thread.name}.`;
+
+        return outcome === 'idle'
+          ? `${thread.name} was not running.`
+          : `${thread.name} could not be confirmed stopped; try again.`;
+      }),
+    );
+
+    return text(
+      lines.join('\n'),
+      lines.some((line) => line.includes('could not')),
+    );
+  }
+
   async function status(args: Args) {
     const session = await requireSession(host.storage);
     const listed = subagents(session).filter((thread) => args.name === undefined || thread.name === args.name);
@@ -212,16 +254,53 @@ export function subagentTool(
     const lines = await Promise.all(
       listed.map(async (stored) => {
         const shown = await host.thread(stored.id);
+        const now = await host.activity(stored.id);
 
         const where = stored.worktree
           ? `worktree ${stored.worktree.path} on branch ${stored.worktree.branch}`
           : 'no worktree, at the sandbox root';
 
-        return `${stored.name}: ${shown?.run.kind ?? 'unknown'}; ${where}`;
+        const owned = (shown?.todos ?? []).filter((todo) => todo.owner === stored.name);
+
+        return [
+          `${stored.name}: ${shown?.run.kind ?? 'unknown'}; ${where}`,
+          ...now.map((call) => `  running ${call}`),
+          ...owned.map((todo) => `  todo #${todo.id} [${todo.status}] ${todo.subject}`),
+        ].join('\n');
       }),
     );
 
     return text(lines.length > 0 ? lines.join('\n') : 'No subagents.');
+  }
+
+  /** The reverse of spawn's worktree: removes it, and its branch when asked, then the thread works at the root. */
+  async function cleanup(args: Args) {
+    const stored = subagents(await requireSession(host.storage)).find((thread) => thread.name === args.name);
+
+    if (!stored) return text(`No subagent is named ${args.name ?? ''}.`, true);
+
+    if (!stored.worktree) return text(`${stored.name} has no worktree.`, true);
+    const shown = await host.thread(stored.id);
+
+    if (!shown || runUnderWay(shown.run) || shown.run.kind === 'uncertain' || shown.pending.length > 0)
+      return text(`${stored.name} is working; stop it or wait for its report first.`, true);
+
+    const options = { deleteBranch: args.deleteBranch ?? false, force: args.force ?? false };
+    const removed = await removeWorktree(host.env, await toolWorkspace(host), stored.worktree, options);
+
+    if (!removed.ok)
+      return text(
+        `Git did not remove the worktree of ${stored.name}. With uncommitted changes, commit them or pass force: true, which deletes them.\n${removed.output}`,
+        true,
+      );
+
+    await host.storage.transaction((tx) =>
+      updateThread(tx, stored.id, (thread) => ({ ...thread, cwd: null, worktree: null })),
+    );
+
+    const branch = options.deleteBranch ? ` and deleted branch ${stored.worktree.branch}` : '';
+
+    return text(`Removed the worktree of ${stored.name}${branch}. Its transcript stays readable.`);
   }
 
   const tool: ToolRegistration = defineTool({
@@ -248,6 +327,10 @@ export function subagentTool(
 
         case 'send':
           return send(args, api, caller, context);
+        case 'stop':
+          return stop(args, api);
+        case 'cleanup':
+          return cleanup(args);
         default:
           return status(args);
       }

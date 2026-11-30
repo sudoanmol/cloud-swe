@@ -1,6 +1,6 @@
 /**
  * Path: server/src/thread-store.ts
- * Used by: server/src/git/access.ts, server/src/prompts/index.ts, server/src/sandbox/{background,command-lifecycle,commands,egress,environment,host}.ts, server/src/sessions/{background,cancellation,conversations,follow-up-delivery,keep-alive,messages,projection,summary,thread,workspace-ready}.ts, server/src/tools/{background,environment,secret-requests,subagent-tasks,subagents}.ts.
+ * Used by: server/src/git/access.ts, server/src/prompts/index.ts, server/src/sandbox/{background,command-lifecycle,commands,egress,environment,host}.ts, server/src/sessions/{background,cancellation,conversations,follow-up-delivery,keep-alive,messages,projection,subagent-host,summary,thread,workspace-ready}.ts, server/src/tools/{background,environment,message-agent,secret-requests,subagent-tasks,subagents,todo}.ts.
  * Purpose: The Session DO's session, message-intent and cancellation storage keys and their parsing, in one place, with the session's threads and each conversation's current-message and current-cancellation pointers.
  */
 

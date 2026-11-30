@@ -1,14 +1,16 @@
 /**
  * Path: server/src/tools/todo.ts
  * Used by: server/src/sessions/projection.ts, server/src/tools/registry.ts.
- * Purpose: The todo tool: a per-conversation task list in a Pi document, with the status machine and dependency rules of the Pi package.
+ * Purpose: The todo tool: a per-conversation task list in a Pi document, with the status machine and dependency rules of the Pi package. A subagent shares its parent's list.
  */
 
 import { Todo, TODO_LIMITS, TodoStatus } from '@cloud-swe/protocol/interaction';
+import type { StoredSession } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import { StringEnum, type Static, Type } from '@earendil-works/pi-ai';
 import { type ConversationId, defineDoc, defineTool, type Harness } from '@earendil-works/pi-durable';
 
+import { requireSession, threadById, threadOfConversation } from '../thread-store.ts';
 import { text } from '../tool-result.ts';
 
 // A deleted task stays as a tombstone, so older `blockedBy` references still resolve. A task saved before owners has none.
@@ -232,9 +234,37 @@ export function applyTodo(state: TodoState, args: Action): Applied {
   };
 }
 
-export const todoTool = defineTool({
-  name: 'todo',
-  description: `Keep a task list the user can see. Actions: create, update, list, get, delete, clear.
+// SAFETY: a stored conversation ID is Pi's own decimal spelling of one (sessions/pi.ts).
+const piConversation = (id: string) => Number(id) as ConversationId;
+
+/**
+ * The conversation whose list a conversation's thread uses: a subagent's parent's active one, which workers and their
+ * orchestrator share; any other conversation's own.
+ */
+export function todoConversation(session: StoredSession, conversationId: string): string {
+  const thread = threadOfConversation(session, conversationId);
+  const parent = thread.kind === 'subagent' ? threadById(session, thread.parentThreadId ?? '') : undefined;
+
+  return parent?.conversationId ?? conversationId;
+}
+
+/** A worker's create, and its update that changes anything, is assigned to it unless the call names an owner. */
+function assigned(args: Action, name: string | null): Action {
+  if (name === null || args.owner !== undefined) return args;
+  const { action, id: _id, ...fields } = args;
+
+  const changes = Object.values(fields).some(
+    (value) => value !== undefined && (!Array.isArray(value) || value.length > 0),
+  );
+
+  return action === 'create' || (action === 'update' && changes) ? { ...args, owner: name } : args;
+}
+
+/** `host.changed` wakes every stream: a worker's change is on another conversation than the one its client watches. */
+export function todoTool(host: { storage: DurableObjectStorage; changed: () => void }) {
+  return defineTool({
+    name: 'todo',
+    description: `Keep a task list the user can see. Actions: create, update, list, get, delete, clear.
 
 - Use it for work with 3 or more steps, when the user gives you a list of tasks, or right after new instructions. Skip it for a single trivial task or a purely conversational request.
 - Mark a task in_progress before starting it and completed as soon as it is done; never batch completions. Keep exactly one task in_progress.
@@ -243,21 +273,30 @@ export const todoTool = defineTool({
 - Use blockedBy on create, and addBlockedBy or removeBlockedBy on update; they merge, so do not resend the whole list. Cycles are rejected.
 - A subject is short and imperative; description holds detail; activeForm is the present-continuous label shown while in progress; owner names the agent the task is assigned to.
 - list hides deleted tasks; pass status to filter by one status.`,
-  parameters,
-  async execute(args, api, context) {
-    return api.commit(async (tx) => {
-      const doc = await tx.doc(TodoDoc, api.conversationId);
-      // SAFETY: a copy of the document, which only this file writes. A draft does not outlive its transaction.
-      const result = applyTodo(JSON.parse(JSON.stringify(doc)) as TodoState, args);
+    parameters,
+    async execute(args, api, context) {
+      const session = await requireSession(host.storage);
+      const caller = threadOfConversation(session, String(api.conversationId));
+      const target = todoConversation(session, String(api.conversationId));
 
-      if ('error' in result) return text(`Error: ${result.error}`, true);
-      doc.tasks = result.state.tasks;
-      doc.nextId = result.state.nextId;
+      const result = await api.commit(async (tx) => {
+        const doc = await tx.doc(TodoDoc, piConversation(target));
+        // SAFETY: a copy of the document, which only this file writes. A draft does not outlive its transaction.
+        const applied = applyTodo(JSON.parse(JSON.stringify(doc)) as TodoState, assigned(args, caller.name));
 
-      return text(result.message);
-    }, context);
-  },
-});
+        if ('error' in applied) return text(`Error: ${applied.error}`, true);
+        doc.tasks = applied.state.tasks;
+        doc.nextId = applied.state.nextId;
+
+        return text(applied.message);
+      }, context);
+
+      if (session.threads.length > 1) host.changed();
+
+      return result;
+    },
+  });
+}
 
 /** The list as clients see it, without tombstones or references to them. */
 export async function readTodos(harness: Pick<Harness, 'snapshot'>, conversationId: ConversationId): Promise<Todo[]> {

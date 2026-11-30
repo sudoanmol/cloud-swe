@@ -13,6 +13,7 @@ import type { PiHarness } from 'agents/harness/pi';
 import { failure, logFault, type Result, success } from '../errors.ts';
 import {
   admitCancellationIntent,
+  currentMessageId,
   hasMessage,
   hasRewind,
   readCancellation,
@@ -39,6 +40,22 @@ export function cancellationScope(target: PendingMessage, pending: readonly Pend
  * retry of one that did not finish).
  */
 type Admitted = { kind: 'accepted'; receipt: CancelRunResponse } | { kind: 'execute'; operation: CancelOperation };
+
+/** The pending message of the run a cancellation names, or the settled one that still owns uncertain remote work. */
+async function runTarget(
+  host: MessageHost,
+  thread: Thread,
+  pending: readonly PendingMessage[],
+  runId: string,
+): Promise<PendingMessage | undefined> {
+  const target = pending.find(({ operation }) => operation.receipt.runId === runId);
+
+  if (target || thread.run.kind !== 'uncertain' || thread.run.runId !== runId) return target;
+  const operation = await readMessage(host.storage, thread.run.operationId);
+
+  // A settled native input may still own uncertain remote work. Never cancel unconfirmed admission.
+  return operation && (await nativeMessage(host, operation)) ? { operation, status: 'running' } : undefined;
+}
 
 /**
  * A new cancellation targets the active conversation of `thread`, which owns `conversationId`; a retry is the same only in
@@ -74,25 +91,21 @@ export async function admitCancellation(
   if (conversationId !== thread.activeConversationId) return failure('conversation_not_active');
 
   const pending = await pendingMessages(host, conversationId);
-  let target = pending.find(({ operation }) => operation.receipt.runId === request.runId);
+  const target = await runTarget(host, thread, pending, request.runId);
 
-  if (!target && thread.run.kind === 'uncertain' && thread.run.runId === request.runId) {
-    const operation = await readMessage(storage, thread.run.operationId);
+  // With its subagents, a thread whose own run has ended still cancels: its part names the ended run's message, which
+  // stops nothing, and theirs may.
+  const ended = request.includeSubagents && 'runId' in thread.run && thread.run.runId === request.runId;
+  const last = target || !ended ? undefined : await currentMessageId(storage, conversationId);
 
-    // A settled native input may still own uncertain remote work. Never cancel unconfirmed admission.
-    if (operation && (await nativeMessage(host, operation))) {
-      target = { operation, status: 'running' };
-    }
-  }
+  if (!target && last === undefined) return failure('run_not_active');
 
-  if (!target) return failure('run_not_active');
-
-  const scope = cancellationScope(target, pending);
+  const scope = target ? cancellationScope(target, pending) : [];
   const queued = scope.filter(({ status }) => status === 'queued').map(({ operation }) => operation);
 
   const operation = CancelOperation.parse({
     request,
-    messageOperationIds: scope.map(({ operation }) => operation.request.operationId),
+    messageOperationIds: last === undefined ? scope.map(({ operation }) => operation.request.operationId) : [last],
     withdrawnSystemIds: queued.filter(({ source }) => source !== 'user').map(({ request }) => request.operationId),
     receipt: {
       operationId: request.operationId,
