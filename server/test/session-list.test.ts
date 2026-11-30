@@ -195,6 +195,7 @@ const routes: Array<[method: string, path: string, body?: object]> = [
   ['GET', `${conversation}/snapshot`],
   ['GET', `${conversation}/events`],
   ['GET', `${conversation}/history`],
+  ['GET', `${conversation}/tool-calls/${operationId}/images/0`],
   ['GET', `/v1/sessions/${id}/operations/${operationId}`],
   ['POST', `/v1/sessions/${id}/questions/${operationId}`, { decline: true }],
   ['POST', `/v1/sessions/${id}/secret-requests/${operationId}`, { decline: true }],
