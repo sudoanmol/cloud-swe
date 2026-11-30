@@ -1,6 +1,6 @@
 /**
  * Path: server/test/sandbox-live.ts
- * Used by: server/test/{e2b-live.test,workspace.test}.ts.
+ * Used by: server/test/{e2b-live.test,subagent-e2b-live.test,workspace.test}.ts.
  * Purpose: What every real sandbox provider must do through the adapter, so providers stay at parity on the same checks.
  */
 
