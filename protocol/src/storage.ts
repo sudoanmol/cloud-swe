@@ -37,6 +37,9 @@ const UPGRADES = new WeakMap<z.ZodType, readonly Upgrade[]>();
 /** The steps that bring an older row of this kind up to date: `[n]` turns version n into n + 1. Empty for any other schema. */
 export const upgradesOf = (schema: z.ZodType): readonly Upgrade[] => UPGRADES.get(schema) ?? [];
 
+/** Whether `value` is a versioned stored-record schema declared with `storedRecord`. */
+export const isStoredRecord = (value: unknown): value is z.ZodType => value instanceof z.ZodType && UPGRADES.has(value);
+
 /**
  * A persisted record kind. Reads are lenient: a key the schema doesn't know is dropped, not an error. `version`
  * defaults to the current one, so every write stores it. server/src/storage.ts runs the upgrades when a row is read.

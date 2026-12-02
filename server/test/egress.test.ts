@@ -38,7 +38,8 @@ const PORT = 8790;
 async function provider(request: WorkerRequest) {
   const url = new URL(request.url);
   const auth = request.headers.get('authorization');
-  const verdict = auth === `Bearer ${SECRET}` || auth === `Bearer ${SECOND_SECRET}` ? 'real-key' : 'wrong-key';
+  const expected = url.hostname === HOST ? SECRET : SECOND_SECRET;
+  const verdict = auth === `Bearer ${expected}` ? 'real-key' : 'wrong-key';
 
   if (url.pathname === '/break') return cutResponse(Array.from({ length: 3 }, () => 'chunk '.repeat(1000)));
 
@@ -235,9 +236,18 @@ test('network secrets are swapped in transparently on the egress double', { time
       assert.equal(nodeCut.stdout.trim(), 'error');
     });
 
-    await t.test('a secret added mid-session reaches the next command', async () => {
+    await t.test('a secret added mid-session reaches the next command, and only its own host', async () => {
       await api('/v1/environments/dev/network-secrets/SECOND', 'PUT', { value: SECOND_SECRET, hosts: [SECOND_HOST] });
       assert.match(await send('second'), /real-key GET \/echo/);
+
+      // A placeholder sent to another secret's host is never swapped for that secret's value.
+      const wrongSecond = await run(workspace, `curl -sS https://${SECOND_HOST}/echo -H "Authorization: Bearer $KEY"`);
+      assert.match(wrongSecond.stdout, /wrong-key GET \/echo/);
+      assert.equal(wrongSecond.stdout.includes(SECRET), false);
+
+      const wrongFirst = await run(workspace, `curl -sS https://${HOST}/echo -H "Authorization: Bearer $SECOND"`);
+      assert.match(wrongFirst.stdout, /wrong-key GET \/echo/);
+      assert.equal(wrongFirst.stdout.includes(SECOND_SECRET), false);
     });
 
     await t.test('an unchanged environment makes no setup call', async () => {

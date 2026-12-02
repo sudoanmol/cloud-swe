@@ -154,33 +154,36 @@ test(
     try {
       const a = await rig.create();
       const b = await rig.create();
-      await rig.accepted(await rig.send(a.id, 'still here'));
 
-      // Both are idle past the limit when the sweep runs. Its first delete is slow, and the other session wakes up meanwhile.
-      let first: string | undefined;
+      // Hold the sweep's first delete at the provider while the other sandbox wakes up with new activity.
+      let deleting: string | undefined;
 
-      rig.setIntercept(async ({ method, path }) => {
-        if (method !== 'DELETE' || first) return undefined;
-        first = /^\/workspaces\/([^/]+)$/.exec(path)?.[1];
-        // The slow delete, so the other session wakes up during the sweep.
-        await setTimeout(1000);
+      const firstDelete = hold(rig, 'request', ({ method, path }) => {
+        if (method !== 'DELETE') return false;
+        deleting = /^\/workspaces\/([^/]+)$/.exec(path)?.[1];
+
+        return deleting !== undefined;
       });
 
-      const deleting = await waitFor(
-        async () => first,
-        (id) => id !== undefined,
+      await waitFor(
+        async () => firstDelete.held(),
+        (held) => held,
       );
 
       const survivor = deleting === a.workspace.id ? b : a;
+      const listsBefore = rig.requests('GET', /^\/workspaces$/).length;
       await rig.accepted(await rig.send(survivor.id, 'me too'));
+      firstDelete.release();
 
       await waitFor(
         () => rig.boxState(deleting ?? ''),
         (state) => state === 'deleted',
       );
-
-      // A quiet period: a late sweep must not delete the survivor.
-      await setTimeout(500);
+      // The sweep lists /workspaces only after finishing all its idle deletes.
+      await waitFor(
+        async () => rig.requests('GET', /^\/workspaces$/).length,
+        (count) => count > listsBefore,
+      );
       assert.equal(await rig.boxState(survivor.workspace.id), 'running', 'activity during the sweep saved it');
     } finally {
       await rig.close();
@@ -267,37 +270,52 @@ test(
   },
 );
 
-test('a failed list deletes no orphan, and the idle delete still runs', { timeout: 60_000 }, async () => {
-  // Two seconds.
-  const rig = await lifecycleRig({ SANDBOX_DELETE_AFTER_DAYS: '0.0000231' });
+test(
+  'a failed list deletes no orphan, the idle delete still runs, and recovery cleans the orphan',
+  { timeout: 60_000 },
+  async () => {
+    // Two seconds.
+    const rig = await lifecycleRig({ SANDBOX_DELETE_AFTER_DAYS: '0.0000231' });
 
-  try {
-    rig.setIntercept(({ method, path }) =>
-      method === 'GET' && path === '/workspaces' ? new Response('down', { status: 503 }) : undefined,
-    );
+    try {
+      let failList = true;
 
-    const session = await rig.create();
-    const orphan = await rig.unrecordedBox(rig.catalogId());
+      rig.setIntercept(({ method, path }) =>
+        failList && method === 'GET' && path === '/workspaces' ? new Response('down', { status: 503 }) : undefined,
+      );
 
-    // The session's sandbox now goes idle after the orphan is old enough to delete.
-    await setTimeout(1000);
-    await rig.accepted(await rig.send(session.id, 'later'));
-    await waitFor(
-      () => rig.boxState(session.workspace.id),
-      (state) => state === 'deleted',
-    );
-    // The sweep that deleted it lists after its idle deletes.
-    await waitFor(
-      () => rig.requests('GET', /^\/workspaces$/).length,
-      (count) => count >= 2,
-    );
+      const session = await rig.create();
+      const orphan = await rig.unrecordedBox(rig.catalogId());
 
-    assert.equal(await rig.boxState(orphan), 'running');
-    assert.deepEqual(deletePaths(rig, [orphan]), []);
-  } finally {
-    await rig.close();
-  }
-});
+      await waitFor(
+        () => rig.boxState(session.workspace.id),
+        (state) => state === 'deleted',
+      );
+      // The sweep that deleted it tried to list after its idle deletes.
+      await waitFor(
+        async () => rig.requests('GET', /^\/workspaces$/).length,
+        (count) => count >= 1,
+      );
+
+      assert.equal(await rig.boxState(orphan), 'running');
+      assert.deepEqual(deletePaths(rig, [orphan]), []);
+
+      // Once listing recovers and a later sweep runs, the aged orphan is deleted.
+      failList = false;
+      const trigger = await rig.create();
+      await waitFor(
+        () => rig.boxState(orphan),
+        (state) => state === 'deleted',
+      );
+      await waitFor(
+        () => rig.boxState(trigger.workspace.id),
+        (state) => state === 'deleted',
+      );
+    } finally {
+      await rig.close();
+    }
+  },
+);
 
 test('a sandbox whose create is in flight is not taken for an orphan', { timeout: 60_000 }, async () => {
   // Four seconds.
