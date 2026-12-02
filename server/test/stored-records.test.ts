@@ -16,6 +16,7 @@ import {
   RewindOperation,
   SessionCreation,
   sessionView,
+  StoredAttachment,
   StoredFileDeletes,
   StoredQuestion,
   StoredSecretRequest,
