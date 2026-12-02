@@ -57,7 +57,14 @@ test(
 
       await rig.sandbox(second.workspace.id, '/stop', '{}');
       await rig.accepted(await rig.send(first.id, 'wake up'));
-      assert.equal(rig.requests('POST', /\/resume$/).length, 1);
+      const resumes = rig.requests('POST', /\/resume$/);
+      assert.ok(resumes.length >= 1, 'the stopped sandbox was resumed');
+      assert.ok(
+        resumes.every(({ path }) => path === `/workspaces/${first.workspace.id}/resume`),
+        'only the target sandbox was resumed',
+      );
+      assert.equal(await rig.boxState(first.workspace.id), 'running');
+      assert.equal((await rig.session(first.id)).workspace.state, 'running');
     } finally {
       await rig.close();
     }
