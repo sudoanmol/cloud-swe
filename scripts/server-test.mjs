@@ -11,16 +11,9 @@ import { join } from 'node:path';
 
 import { z } from 'zod';
 
-const RerunEntry = z.lazy(() =>
-  z.object({
-    name: z.string().optional(),
-    passed_on_attempt: z.number().optional(),
-    children: z.array(RerunMap).optional(),
-  }),
-);
-
-const RerunMap = z.record(z.string(), RerunEntry);
-const RerunState = z.array(RerunMap);
+// Node's rerun state: one map per attempt, from a test's location to how it went. Subtests have their own entries.
+const RerunEntry = z.object({ name: z.string().optional(), passed_on_attempt: z.number().optional() });
+const RerunState = z.array(z.record(z.string(), RerunEntry));
 
 const files = readdirSync('test')
   .filter((name) => name.endsWith('.test.ts'))
@@ -40,16 +33,6 @@ const baseArgs = [
   ...(retry ? [`--test-rerun-failures=${stateFile}`] : []),
   ...files,
 ];
-
-const collectFlakes = (map, out, prefix = []) => {
-  for (const [location, entry] of Object.entries(map)) {
-    const name = [...prefix, entry.name].filter(Boolean).join(' > ');
-
-    if ((entry.passed_on_attempt ?? 0) > 0) out.push({ location, name: name || location });
-
-    for (const child of entry.children ?? []) collectFlakes(child, out, name ? [name] : prefix);
-  }
-};
 
 const run = () => spawnSync(process.execPath, baseArgs, { stdio: 'inherit' });
 
@@ -71,9 +54,10 @@ try {
     if (second.status === 0) {
       const parsed = RerunState.safeParse(JSON.parse(readFileSync(stateFile, 'utf8')));
       const latest = parsed.success ? parsed.data.at(-1) : undefined;
-      const flakes = [];
 
-      if (latest) collectFlakes(latest, flakes);
+      const flakes = Object.entries(latest ?? {})
+        .filter(([, entry]) => (entry.passed_on_attempt ?? 0) > 0)
+        .map(([location, entry]) => ({ location, name: entry.name ?? location }));
 
       const reported = flakes.length > 0 ? flakes : [{ location: 'unknown', name: 'unnamed test (see log above)' }];
 
