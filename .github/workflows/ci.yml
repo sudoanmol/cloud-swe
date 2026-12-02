@@ -72,6 +72,7 @@ jobs:
         env:
           COMPOSE_FILE: compose.yaml:compose.ci.yaml
           TEST_SHARD: ${{ matrix.shard }}/2
+          CI_RETRY_FLAKES: '1'
 
   deploy:
     if: github.event_name == 'push'

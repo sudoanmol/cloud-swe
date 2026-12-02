@@ -58,8 +58,13 @@ try {
 
   if (built.error) throw built.error;
 
+  const summary = process.env.GITHUB_STEP_SUMMARY;
+  const runArgs = summary ? ['-v', `${summary}:${summary}`, '-e', `GITHUB_STEP_SUMMARY=${summary}`] : [];
+
   const result =
-    built.status === 0 ? spawnSync('docker', [...compose, 'run', '--rm', 'tests'], { stdio: 'inherit', env }) : built;
+    built.status === 0
+      ? spawnSync('docker', [...compose, 'run', '--rm', ...runArgs, 'tests'], { stdio: 'inherit', env })
+      : built;
 
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
