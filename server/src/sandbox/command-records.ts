@@ -24,17 +24,13 @@ export const unresolvedReason = 'Remote command outcome is unresolved; no automa
 /** How long a command may show no progress before it is declared lost. */
 export type ProgressLimits = { missingMs: number; frozenMs: number };
 
-export const WATCHING: ProgressLimits = { missingMs: 15_000, frozenMs: 15_000 };
-
-// A cancel marker is already written: the supervisor saves before checking it, so a missing file cannot start later.
-export const STOPPING: ProgressLimits = { missingMs: 0, frozenMs: 5000 };
-
 export function watchingLimits(env: TimingEnv): ProgressLimits {
   const { commandSilenceMs } = timingSettings(env);
 
   return { missingMs: commandSilenceMs, frozenMs: commandSilenceMs };
 }
 
+// A cancel marker is already written: the supervisor saves before checking it, so a missing file cannot start later.
 export function stoppingLimits(env: TimingEnv): ProgressLimits {
   return { missingMs: 0, frozenMs: timingSettings(env).commandStopMs };
 }
