@@ -73,7 +73,7 @@ const envFilePath = (root: string) => platformPath(root, 'env.json');
 const sorted = (values: Record<string, string>) =>
   Object.fromEntries(Object.entries(values).toSorted(([a], [b]) => a.localeCompare(b)));
 
-// A regenerable capability: an unreadable row, such as one from before rotation, counts as none and is replaced.
+// A regenerable capability: an unreadable row counts as none and is replaced.
 async function readAccess(storage: KvReader): Promise<NetworkAccess | undefined> {
   return NetworkAccess.safeParse(await storage.get(ACCESS_KEY)).data;
 }

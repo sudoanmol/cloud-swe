@@ -7,13 +7,13 @@
 import { StoredRepo } from '@cloud-swe/protocol/storage';
 import { z } from 'zod';
 
-import { type KvReader, type KvWriter, reading, readParsed } from '../storage.ts';
+import { type KvReader, type KvWriter, readParsed } from '../storage.ts';
 
 const KEY = 'repos';
 
 // One row holds the list; each repository in it is a stored record of its own.
 export async function readRepos(storage: KvReader): Promise<StoredRepo[]> {
-  return (await readParsed(storage, KEY, z.array(reading(StoredRepo)))) ?? [];
+  return (await readParsed(storage, KEY, z.array(StoredRepo))) ?? [];
 }
 
 /**
