@@ -8,15 +8,21 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { CancelRunResponse, CreateSessionRequest, OperationReceipt } from '@cloud-swe/protocol';
+import * as protocolStorage from '@cloud-swe/protocol/storage';
 import {
   ConversationPointers,
+  isStoredRecord,
   repoView,
+  RewindOperation,
   SessionCreation,
   sessionView,
+  StoredAttachment,
   StoredFileDeletes,
   StoredQuestion,
   StoredSecretRequest,
   StoredSessionSummary,
+  StoredSignInCode,
+  StoredUploads,
 } from '@cloud-swe/protocol/storage';
 import type { z } from 'zod';
 
@@ -784,4 +790,97 @@ test('sessions and list rows from before archiving read as unarchived, and a tom
   assert.deepEqual(await listSummaries(catalog, 'archived', undefined, 10), { sessions: [], next: undefined });
 
   assert.deepEqual(await listDeletions(catalog), [deletion]);
+});
+
+// Captured 2026-12-01 for the four remaining version-0 stored record kinds. Do not edit: a later change to any of
+// these kinds needs an upgrade step that reads them.
+const REMAINING_V0 = {
+  rewind: {
+    request: {
+      operationId: '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d',
+      conversationId: '1',
+      before: '4',
+    },
+    receipt: {
+      operationId: '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d',
+      sessionId: '5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b',
+      conversationId: '2',
+      action: 'rewind_conversation',
+      status: 'accepted',
+      acceptedAt: '2026-12-01T10:00:00.000Z',
+    },
+    version: 0,
+  },
+  attachment: {
+    model: {
+      key: '5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b/2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e/model/3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f',
+      mediaType: 'image/png',
+      bytes: 1234,
+      md5: '0123456789abcdef0123456789abcdef',
+    },
+    sent: false,
+    version: 0,
+  },
+  uploads: {
+    ids: ['2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e'],
+    version: 0,
+  },
+  signInCode: {
+    codeChallenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+    token: 'opaque-session-token',
+    expiresAt: 1_796_119_200_000,
+    version: 0,
+  },
+};
+
+const COVERED_STORED_RECORDS = new Set([
+  'StoredSession',
+  'SessionCreation',
+  'WorkspaceEntry',
+  'MessageOperation',
+  'CancelOperation',
+  'RewindOperation',
+  'StoredAttachment',
+  'StoredUploads',
+  'StoredFileDeletes',
+  'GitAccess',
+  'StoredRepo',
+  'StoredQuestion',
+  'StoredSecretRequest',
+  'StoredSessionSummary',
+  'StoredSessionDeletion',
+  'StoredBackgroundCommand',
+  'StoredSignInCode',
+]);
+
+test('rewind, attachment, upload list and sign-in code rows read through the current code, and every stored record kind has a fixture', async () => {
+  const rows = memoryStorage(
+    new Map<string, unknown>([
+      [`rewind:${REMAINING_V0.rewind.request.operationId}`, REMAINING_V0.rewind],
+      ['attachment:2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e', REMAINING_V0.attachment],
+      ['uploads', REMAINING_V0.uploads],
+      ['signin:code-1', REMAINING_V0.signInCode],
+    ]),
+  );
+
+  assert.deepEqual(
+    await readParsed(rows, `rewind:${REMAINING_V0.rewind.request.operationId}`, RewindOperation),
+    REMAINING_V0.rewind,
+  );
+  assert.deepEqual(
+    await readParsed(rows, 'attachment:2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e', StoredAttachment),
+    REMAINING_V0.attachment,
+  );
+  assert.deepEqual(await readParsed(rows, 'uploads', StoredUploads), REMAINING_V0.uploads);
+  assert.deepEqual(await readParsed(rows, 'signin:code-1', StoredSignInCode), REMAINING_V0.signInCode);
+
+  // Every versioned stored-record schema exported from @cloud-swe/protocol/storage must have a fixture in this file.
+  const exportedKinds = Object.entries(protocolStorage)
+    .filter(([, value]) => isStoredRecord(value))
+    .map(([name]) => name)
+    .toSorted();
+
+  const missing = exportedKinds.filter((name) => !COVERED_STORED_RECORDS.has(name));
+  assert.deepEqual(missing, [], `add stored-record fixtures for: ${missing.join(', ')}`);
+  assert.ok(exportedKinds.length >= 17, 'found all exported storedRecord schemas');
 });

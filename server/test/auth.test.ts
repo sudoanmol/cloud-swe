@@ -14,7 +14,7 @@ import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
 import { ApiError } from '@cloud-swe/protocol';
-import { APP_REDIRECT_URI, AuthToken, SIGN_IN_CODE_TTL_SECONDS } from '@cloud-swe/protocol/credentials';
+import { APP_REDIRECT_URI, AuthToken } from '@cloud-swe/protocol/credentials';
 import { type Request as WorkerRequest, Response as WorkerResponse } from 'miniflare';
 
 import { printed } from './rig.ts';
@@ -79,9 +79,17 @@ async function signIn(code: string, query = '') {
   return { location: callback.headers.get('Location') ?? '', cookie: cookies(callback), callback };
 }
 
+const TEST_CODE_TTL_SECONDS = 2;
 const dev = { outboundService: { type: 'fetcher' as const, handler: github } };
 const listen = { host: '127.0.0.1', port: PORT };
-const app = { GITHUB_APP_CLIENT_ID: 'app-client-id', PUBLIC_URL, BETTER_AUTH_SECRET };
+
+const app = {
+  GITHUB_APP_CLIENT_ID: 'app-client-id',
+  PUBLIC_URL,
+  BETTER_AUTH_SECRET,
+  SIGN_IN_CODE_TTL_SECONDS: String(TEST_CODE_TTL_SECONDS),
+  AUTH_EXCHANGE_RETRY_MS: '100',
+};
 
 test('only the allowed GitHub account can sign in and reach the API', { timeout: 60_000 }, async () => {
   const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-auth-'));
@@ -291,7 +299,7 @@ test('the app signs in with PKCE, one exchange per code', { timeout: 120_000 }, 
     const late = await appCode('octo', challenge);
     assert.equal(await storedCodes(storage), 1);
     // The code expires on the Worker's real clock.
-    await setTimeout(SIGN_IN_CODE_TTL_SECONDS * 1000 + 2000);
+    await setTimeout(TEST_CODE_TTL_SECONDS * 1000 + 2000);
     assert.equal(await storedCodes(storage), 0);
     assert.equal(await refusal(await exchange(late, verifier)), 'invalid_sign_in_code');
   } finally {

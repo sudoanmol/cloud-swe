@@ -12,6 +12,7 @@ import type { CommandOperation } from '@cloud-swe/protocol/tools';
 import { Effect } from 'effect';
 
 import { PollingJob } from '../polling-job.ts';
+import { timingSettings } from '../workspaces/settings.ts';
 import { endBackgroundOfDeletedSandbox } from './background.ts';
 import {
   commandOperations,
@@ -21,7 +22,7 @@ import {
   pollCommand,
   requestInterruption,
   deletedReason,
-  STOPPING,
+  stoppingLimits,
   unresolvedReason,
   writeCancelMarker,
 } from './command-records.ts';
@@ -38,9 +39,14 @@ export async function interruptCommand(
 
   try {
     await writeCancelMarker(host, workspace, operation.record.identity);
+    const limits = stoppingLimits(host.env);
 
     const { operation: stopped } = await Effect.runPromise(
-      pollCommand(host, workspace, operation, { every: '100 millis', deadline: '8 seconds', limits: STOPPING }),
+      pollCommand(host, workspace, operation, {
+        every: '100 millis',
+        deadline: `${limits.frozenMs + 3_000} millis`,
+        limits,
+      }),
     );
 
     return !isOpen(stopped);
@@ -136,5 +142,5 @@ export const commandReconciler = (host: () => ToolHost, changed: () => void) =>
 
       return open > 0;
     },
-    everyMs: () => 5000,
+    everyMs: () => timingSettings(host().env).commandReconcileMs,
   });

@@ -12,7 +12,7 @@ import { Effect, Fiber } from 'effect';
 import { TestClock } from 'effect/testing';
 
 import { inspectWorkspace, provisionWorkspace, waitForWorkspace } from '../src/workspaces/index.ts';
-import { workspaceSettings } from '../src/workspaces/settings.ts';
+import { timingSettings, workspaceSettings } from '../src/workspaces/settings.ts';
 import { checkSandboxListing } from './sandbox-live.ts';
 
 const sandboxId = 'fa879d6e-bd71-48df-a621-f070c8df45da';
@@ -121,4 +121,25 @@ test('Docker double provisions one isolated directory per workspace and rejects 
 test('the run deadline is three keep-alive intervals, and nonsense settings are refused', () => {
   assert.equal(workspaceSettings({ MAX_SANDBOXES: '2', KEEPALIVE_INTERVAL_SECONDS: '1' }).ttlSeconds, 3);
   assert.throws(() => workspaceSettings({ MAX_SANDBOXES: '0' }));
+
+  assert.deepEqual(timingSettings({}), {
+    sandboxStateCacheMs: 15_000,
+    commandSilenceMs: 15_000,
+    commandStopMs: 5_000,
+    commandReconcileMs: 5_000,
+    backgroundConfirmMs: 2_000,
+    backgroundStartWaitMs: 5_000,
+    gitRetryDelaysMs: [2_000, 4_000, 8_000, 16_000, 30_000],
+    signInCodeTtlSeconds: 60,
+    authExchangeRetryMs: 5_000,
+    deliveryIntervalMs: 15_000,
+    sseHeartbeatMs: 15_000,
+  });
+
+  assert.deepEqual(
+    timingSettings({ COMMAND_SILENCE_MS: '2500', GIT_RETRY_DELAYS_MS: '50, 100, 150' }).gitRetryDelaysMs,
+    [50, 100, 150],
+  );
+  assert.throws(() => timingSettings({ COMMAND_SILENCE_MS: '0' }));
+  assert.throws(() => timingSettings({ GIT_RETRY_DELAYS_MS: 'abc' }));
 });

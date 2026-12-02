@@ -134,6 +134,7 @@ const results = await Promise.all([
             (entry) =>
               entry.kind === 'tool' && entry.toolCallId === 'cancel-tool' && entry.outcome.kind === 'interrupted',
           ),
+        3_000,
       );
       await cancelStream.close();
 

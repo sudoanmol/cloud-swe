@@ -55,9 +55,13 @@ test('capability tokens are hashed, expire after an hour and survive many rotati
   mock.method(Date, 'now', () => now + 45 * 60 * 1000);
   assert.equal(await tokenExpiring(storage), true);
   mock.restoreAll();
+  mock.method(Date, 'now', () => now + 59 * 60 * 1000);
+  assert.equal(await tokenValid(storage, later[4] ?? ''), true, 'still-retained token works before expiry');
+  assert.equal(await tokenValid(storage, later[19] ?? ''), true);
+  mock.restoreAll();
   mock.method(Date, 'now', () => now + 61 * 60 * 1000);
-  assert.equal(await tokenValid(storage, second), false);
-  assert.equal(await tokenValid(storage, third), false);
+  assert.equal(await tokenValid(storage, later[4] ?? ''), false, 'still-retained token is refused once expired');
+  assert.equal(await tokenValid(storage, later[19] ?? ''), false);
   mock.restoreAll();
 });
 
@@ -156,10 +160,16 @@ test('commits are authored by the bot and credit the signed-in account on every 
     assert.equal(run('ls -a').includes('pwned'), false);
 
     // A repo that moves core.hooksPath, as husky does, keeps the credit through the config-defined hook (Git 2.54+).
+    // Always verify the configured hook event and command work under a moved hooksPath, even on older container Git.
+    run('mkdir -p repo/.husky/_ && git -C repo config core.hooksPath .husky/_');
+    assert.equal(run('git -C repo config hook.cloud-swe-co-author.event').trim(), 'prepare-commit-msg');
+    const hookCommand = run('git -C repo config hook.cloud-swe-co-author.command').trim();
+    run(`printf 'husky-msg\\n' > repo/msg.txt && (cd repo && sh -c '${hookCommand} msg.txt')`);
+    assert.equal(run('cat repo/msg.txt').trim(), `husky-msg\n\n${credit}`);
+
     const [major = 0, minor = 0] = (/(\d+)\.(\d+)/.exec(run('git --version')) ?? []).slice(1).map(Number);
 
     if (major > 2 || (major === 2 && minor >= 54)) {
-      run('mkdir -p repo/.husky/_ && git -C repo config core.hooksPath .husky/_');
       run('git -C repo commit -q --allow-empty -m husky');
       assert.equal(run('git -C repo log -1 --format=%B').trim(), `husky\n\n${credit}`);
     }

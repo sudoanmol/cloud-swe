@@ -5,6 +5,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 
 import { type Entry, SessionEvent, type Snapshot } from '@cloud-swe/protocol';
@@ -109,12 +110,28 @@ export async function sessionEvents(
   /** The client's state after the next event. */
   const next = async () => (await read()).state;
 
-  /** Reads events until the client's state matches; the stream's own timeout bounds the wait. */
-  const until = async (matches: (snapshot: Snapshot) => boolean) => {
-    for (;;) {
-      const snapshot = await next();
+  /** Reads events until the client's state matches, failing after `limitMs` so a missing push never hides behind a heartbeat. */
+  const until = async (matches: (snapshot: Snapshot) => boolean, limitMs = 10_000) => {
+    const deadline = Date.now() + limitMs;
 
-      if (matches(snapshot)) return snapshot;
+    for (;;) {
+      const remaining = deadline - Date.now();
+
+      if (remaining <= 0) throw new Error(`SSE stream did not match within ${limitMs} ms`);
+      const timer = new AbortController();
+
+      try {
+        const snapshot = await Promise.race([
+          next(),
+          sleep(remaining, undefined, { signal: timer.signal }).then((): never => {
+            throw new Error(`SSE stream did not match within ${limitMs} ms`);
+          }),
+        ]);
+
+        if (matches(snapshot)) return snapshot;
+      } finally {
+        timer.abort();
+      }
     }
   };
 

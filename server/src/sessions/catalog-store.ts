@@ -55,8 +55,11 @@ export async function writeCreation(storage: Writer, creation: SessionCreation) 
   });
 }
 
+const holdsSlot = (at: number | undefined) => at !== undefined && Date.now() - at < PROVISIONING_MS;
+
+/** Whether the creation still holds a slot. A marker past its day holds none, so a retry must win one again. */
 export async function holdsProvisioning(storage: Reader, workspaceId: string) {
-  return (await storage.get(provisioningKey(workspaceId))) !== undefined;
+  return holdsSlot(await storage.get<number>(provisioningKey(workspaceId)));
 }
 
 export async function holdProvisioning(storage: KvWriter, workspaceId: string) {
@@ -71,7 +74,7 @@ export async function releaseProvisioning(storage: Pick<DurableObjectStorage, 'd
 async function provisioningCount(storage: Pick<DurableObjectStorage, 'list'>): Promise<number> {
   const markers = await storage.list<number>({ prefix: provisioningKey('') });
 
-  return [...markers.values()].filter((at) => Date.now() - at < PROVISIONING_MS).length;
+  return [...markers.values()].filter(holdsSlot).length;
 }
 
 /** The one sandbox that replaces a deleted workspace, keyed by the workspace it replaces so retries share it. */

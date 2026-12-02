@@ -61,7 +61,7 @@ test(
       assert.equal(dispatches().length, 1, 'a missing dispatch receipt never redispatches the shell');
       assert.match(lastOutput(), /once/);
 
-      await send('printf restart-once >> restart.txt; printf before-restart; sleep 4; cat restart.txt');
+      await send('printf restart-once >> restart.txt; printf before-restart; sleep 2; cat restart.txt');
       assert.equal((await progress(1)).kind, 'running');
       await rig.restart();
       assert.equal((await settled()).run.kind, 'completed');
@@ -112,6 +112,8 @@ test(
   },
 );
 
+const FAST_LIMITS = { COMMAND_SILENCE_MS: '2500', COMMAND_STOP_MS: '1500' };
+
 test(
   'a dispatch lost in transit ends as lost, frees the session, and cannot run if it arrives late',
   { timeout: 60_000 },
@@ -130,7 +132,7 @@ test(
       }
 
       return undefined;
-    });
+    }, FAST_LIMITS);
 
     try {
       await session.send('printf ran > late.txt');
@@ -168,7 +170,8 @@ test(
   'a killed supervisor ends as lost, whether watched or cancelled, and new work proceeds',
   { timeout: 60_000 },
   async () => {
-    const session = await commandSession();
+    // Far enough apart that a cancel which waited out the watch limit (about 5.5 s) is told from one that did not (about 1 s).
+    const session = await commandSession(undefined, { COMMAND_SILENCE_MS: '6000', COMMAND_STOP_MS: '1000' });
 
     try {
       await session.send('printf started; kill -9 $PPID; sleep 30');
@@ -182,7 +185,7 @@ test(
       const started = Date.now();
       const cancelled = await session.post('/cancel', { operationId: crypto.randomUUID(), runId: active.runId });
       assert.equal(cancelled.status, 202, await cancelled.clone().text());
-      assert.ok(Date.now() - started < 10_000, 'cancellation does not wait out the watch limit');
+      assert.ok(Date.now() - started < 4_000, 'cancellation does not wait out the watch limit');
       assert.equal((await session.settled()).run.kind, 'cancelled');
 
       await session.send('printf successor');

@@ -166,7 +166,7 @@ test('git_clone reports Git access as unavailable only when Git access itself fa
 test('a Git token stops working while its sandbox is paused', { timeout: 120_000 }, async () => {
   const fake = await FakeGitHub.create();
   await fake.repo('octo', 'hello');
-  const worker = await gitWorker(fake, 8811);
+  const worker = await gitWorker(fake, 8811, [], [], { SANDBOX_STATE_CACHE_MS: '200' });
 
   try {
     const session = await createSession(worker.api, 'https://github.com/octo/hello');

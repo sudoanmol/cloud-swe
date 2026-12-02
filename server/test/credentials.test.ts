@@ -20,7 +20,7 @@ import { Response as WorkerResponse } from 'miniflare';
 import { sanitizedProvider, secretCredentials, sessionModels } from '../src/sessions/models.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
-import { headers, model, storedText, waitFor } from './rig.ts';
+import { headers, model, sandboxFile, storedText, waitFor } from './rig.ts';
 import { runtime, type RuntimeOptions } from './runtime.ts';
 
 const noImages = async () => {
@@ -255,3 +255,41 @@ test(
     }
   },
 );
+
+test('the model API key never enters the sandbox environment or files', { timeout: 60_000 }, async () => {
+  const sentinel = 'sk-ant-boundary-sentinel-never-in-sandbox';
+  const control = 'sandbox-scan-control-marker';
+  const seenKeys: string[] = [];
+  const rig = await lifecycleRig({ ANTHROPIC_API_KEY: sentinel });
+
+  const scanScript = [
+    `printf '%s\\n' '${control}' > control.txt`,
+    `{ env; grep -rnF '${control}' . "$HOME" /tmp 2>/dev/null || true; } > control-scan.txt`,
+    `{ env; grep -rnF '${sentinel}' . "$HOME" /tmp /etc/cloud-swe 2>/dev/null || true; } > secret-scan.txt`,
+  ].join('\n');
+
+  let calls = 0;
+
+  rig.setAnswer((_, request) => {
+    seenKeys.push(request.headers.get('x-api-key') ?? '');
+    calls += 1;
+
+    return modelAnswer(model.id, calls === 1 ? [rig.bash(scanScript)] : []);
+  });
+
+  try {
+    const session = await rig.create();
+    await rig.accepted(await rig.send(session.id, 'check sandbox for model key'));
+    const done = await rig.settled(session.id);
+    assert.equal(done.run.kind, 'completed', JSON.stringify(done.run));
+    assert.ok(seenKeys.includes(sentinel), 'the session actually called the model with the sentinel key');
+
+    const controlOutput = (await sandboxFile(session.workspace.id, 'control-scan.txt')) ?? '';
+    assert.equal(controlOutput.includes(control), true, 'positive control: the scan finds a planted marker');
+
+    const secretOutput = (await sandboxFile(session.workspace.id, 'secret-scan.txt')) ?? '';
+    assert.equal(secretOutput.includes(sentinel), false, 'the model API key never appears in sandbox env or files');
+  } finally {
+    await rig.close();
+  }
+});

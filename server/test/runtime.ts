@@ -114,10 +114,23 @@ const signedInEntry = `
     printControl() {
       console.error('${PRINT_CONTROL}');
     }
+
+    // Test-only: seeds a prepared message intent without submitting it to Pi, simulating a crash between the two writes.
+    async seedPreparedMessage(operation) {
+      await this.ctx.storage.transaction(async (tx) => {
+        await tx.put('message:' + operation.request.operationId, operation);
+        const existing = (await tx.get('currentMessage'))?.conversations ?? {};
+        await tx.put('currentMessage', {
+          conversations: { ...existing, [operation.receipt.conversationId]: operation.request.operationId },
+          version: 0,
+        });
+      });
+    }
   }
 
   const callsTest = new RegExp('^/test/sessions/([^/]+)/calls$');
   const printTest = new RegExp('^/test/sessions/([^/]+)/print$');
+  const seedPreparedTest = new RegExp('^/test/sessions/([^/]+)/seed-prepared-message$');
 
   const deletionTest = new RegExp('^/test/deletions/([^/]+)$');
 
@@ -147,6 +160,14 @@ const signedInEntry = `
 
       if (print) {
         await env.THREADS.get(env.THREADS.idFromName(print[1])).printControl();
+
+        return new Response(null, { status: 204 });
+      }
+
+      const seedPrepared = seedPreparedTest.exec(pathname);
+
+      if (seedPrepared) {
+        await env.THREADS.get(env.THREADS.idFromName(seedPrepared[1])).seedPreparedMessage(await request.json());
 
         return new Response(null, { status: 204 });
       }

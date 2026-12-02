@@ -1,7 +1,7 @@
 /**
  * Path: server/test/background.test.ts
  * Used by: pnpm test.
- * Purpose: Background commands on the Docker sandbox: they outlive their run, are refreshed only when something looks, read in byte slices, stop with their process group, respect the limit, and end truthfully when their supervisor or sandbox goes.
+ * Purpose: Background commands on the Docker sandbox: they outlive their run, are refreshed only when something looks, read in byte slices, stop with their process group and respect the limit. Failure and recovery cases live in background-recovery.test.ts.
  */
 
 import assert from 'node:assert/strict';
@@ -18,7 +18,14 @@ import { toolResults } from './provider-request.ts';
 import { type Call, model, sandboxFile, sandboxRun, waitFor } from './rig.ts';
 import { DockerTtl } from './sandbox-tools.ts';
 
-const KEEPALIVE = { KEEPALIVE_INTERVAL_SECONDS: '1' };
+const KEEPALIVE = {
+  KEEPALIVE_INTERVAL_SECONDS: '1',
+  COMMAND_SILENCE_MS: '2500',
+  COMMAND_STOP_MS: '1500',
+  BACKGROUND_CONFIRM_MS: '800',
+  BACKGROUND_START_WAIT_MS: '1500',
+  SANDBOX_STATE_CACHE_MS: '200',
+};
 
 // The deadline a run's final tick sets: never longer than a running sandbox's, so 3 s with this interval.
 const FINAL_TTL_SECONDS = workspaceSettings(KEEPALIVE).idleTtlSeconds;
@@ -212,7 +219,10 @@ test(
       assert.equal(cancel.status, 202, await cancel.clone().text());
       assert.equal((await rig.settled(session.id)).run.kind, 'cancelled');
 
-      const [b, a] = await commands(rig, session.id);
+      // The two start in parallel, so their order in the list is not fixed: find each by its command.
+      const listed = await commands(rig, session.id);
+      const a = listed.find(({ command }) => command.includes('a.pid'));
+      const b = listed.find(({ command }) => command.includes('b.pid'));
       assert.ok(a && b);
       assert.equal((await output(rig, session, a.id)).command.state, 'running', 'cancelling a run stops none');
       const aPids = await pidsOf(id, 'a.pid', 'a-child.pid');
@@ -232,8 +242,13 @@ test(
       assert.equal(agentStopped?.state === 'exited' && agentStopped.stoppedBy, 'agent');
       assert.deepEqual(await alive(id, bPids), []);
 
-      // Asleep: the stop is marked without waking the sandbox, and happens when the next message wakes it.
+      // Asleep: wait for the run's final keep-alive tick so it doesn't race the stop check below.
+      const ttlsBefore = rig.requests('POST', /\/ttl$/).length;
       await run(rig, session, [background('echo $$ > c.pid; exec sleep 600')]);
+      await waitFor(
+        async () => rig.requests('POST', /\/ttl$/).length,
+        (count) => count > ttlsBefore,
+      );
       const [asleep] = await commands(rig, session.id);
       assert.ok(asleep);
       const cPids = await pidsOf(id, 'c.pid');
@@ -344,136 +359,6 @@ test(
       }
 
       assert.equal((await commands(rig, busy.id)).length, 20);
-    } finally {
-      await rig.close();
-    }
-  },
-);
-
-test(
-  'a start whose dispatch never arrived never runs and ends lost; a Worker restart keeps tracking a running one',
-  { timeout: 90_000 },
-  async () => {
-    const rig = await lifecycleRig();
-
-    try {
-      const session = await rig.create();
-      let dropped = 0;
-
-      rig.setIntercept(({ path, body }) => {
-        if (!path.endsWith('/commands') || !body.includes('counter.txt')) return undefined;
-        dropped++;
-
-        return new Response('lost before it ran', { status: 503 });
-      });
-
-      await run(rig, session, [background('echo ran >> counter.txt')]);
-      assert.equal(dropped, 1);
-      assert.match(lastResults(rig).at(-1)?.output ?? '', /starting/);
-      const [unconfirmed] = await commands(rig, session.id);
-      assert.ok(unconfirmed);
-
-      // One look, long after the limit, as the app's or a keep-alive tick's would be: looks are far apart.
-      await setTimeout(16_000);
-      const lost = await output(rig, session, unconfirmed.id);
-
-      assert.match(lost.command.state === 'lost' ? lost.command.reason : '', /couldn't be confirmed/);
-      assert.equal(await sandboxFile(session.workspace.id, 'counter.txt'), undefined, 'it never ran');
-      assert.equal(dropped, 1, 'and was never sent again');
-
-      await run(rig, session, [background('sleep 3; echo finished')]);
-      const [later] = await commands(rig, session.id);
-      assert.ok(later);
-      await rig.restart();
-
-      const finished = await waitFor(
-        () => output(rig, session, later.id),
-        (read) => read.command.state === 'exited',
-      );
-
-      assert.equal(finished.command.state === 'exited' && finished.command.exitCode, 0);
-      assert.equal(finished.text, 'finished\n');
-    } finally {
-      await rig.close();
-    }
-  },
-);
-
-test(
-  'a long pause is not silence, a killed supervisor ends its command lost, and a deleted sandbox ends it with a notice to the agent',
-  { timeout: 120_000 },
-  async () => {
-    const rig = await lifecycleRig();
-
-    try {
-      const session = await rig.create();
-      const id = session.workspace.id;
-      await run(rig, session, [background('while true; do echo tick; sleep 0.2; done')]);
-      const [ticking] = await commands(rig, session.id);
-      assert.ok(ticking);
-      await output(rig, session, ticking.id);
-
-      await rig.sandbox(id, '/stop', '{}');
-      // Asleep for longer than the 15 s silence limit, so the next look comes after a real gap.
-      await setTimeout(16_000);
-      const asleep = await output(rig, session, ticking.id);
-      assert.equal(asleep.live, false);
-
-      // A message wakes it, as in real use; its keep-alive tick is the first look after the gap.
-      await run(rig, session);
-      const resumed = await output(rig, session, ticking.id);
-      assert.deepEqual([resumed.live, resumed.command.state], [true, 'running'], 'a wake-up after 16 s is not silence');
-      // Long enough for the ticking command to print more after the wake-up.
-      await setTimeout(1000);
-      const growing = await output(rig, session, ticking.id);
-      assert.equal(growing.command.state, 'running');
-      assert.ok(growing.outputBytes > asleep.outputBytes, 'and the command continued');
-
-      // Its last heartbeats before dying come after the server's last look, so the next look sees progress it never
-      // saw: that alone must not count as alive.
-      await setTimeout(1000);
-
-      // The image has no pkill. The supervisor's command line holds its script, newlines included; the bracket keeps
-      // this script's own command line from matching.
-      const supervisor = `[i]nput-type=module.*${ticking.id}`;
-
-      const kill = await sandboxRun(
-        id,
-        `for d in /proc/[0-9]*; do tr '\\0\\n' '  ' < $d/cmdline 2>/dev/null | grep -q '${supervisor}' && kill -9 \${d#/proc/} && echo killed; done`,
-      );
-
-      assert.match(kill.output, /killed/);
-
-      // Past the 15 s silence limit, so a single look must end the dead command.
-      await setTimeout(16_000);
-      const silent = await output(rig, session, ticking.id);
-
-      assert.match(
-        silent.command.state === 'lost' ? silent.command.reason : '',
-        /stopped reporting/,
-        'one look long after its supervisor died ends it',
-      );
-
-      await run(rig, session, [background('sleep 600 # the server')]);
-      const [server] = await commands(rig, session.id);
-      assert.ok(server);
-
-      const deleted = await fetch(new URL(`/workspaces/${id}`, process.env.DOCKER_SANDBOX_URL), {
-        method: 'DELETE',
-        headers: { Authorization: 'Bearer ' + process.env.DOCKER_SANDBOX_TOKEN },
-      });
-
-      assert.equal(deleted.status, 200);
-
-      // Reading its output finds the sandbox gone and ends it, before any message replaces the sandbox.
-      const ended = (await output(rig, session, server.id)).command;
-      assert.equal(ended.state, 'lost');
-      assert.match(ended.state === 'lost' ? ended.reason : '', /sandbox was deleted/);
-
-      // The next message replaces the sandbox, and the agent still hears which commands ended with it.
-      await run(rig, session);
-      const notice = rig.bodies.find((body) => body.includes('ended with the old sandbox'));
-      assert.ok(notice?.includes(`sleep 600 # the server (background command ${server.id})`));
     } finally {
       await rig.close();
     }

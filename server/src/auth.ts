@@ -13,7 +13,6 @@ import {
   AuthToken,
   ExchangeSignInCodeRequest,
   LoginQuery,
-  SIGN_IN_CODE_TTL_SECONDS,
 } from '@cloud-swe/protocol/credentials';
 import { betterAuth } from 'better-auth';
 import { bearer } from 'better-auth/plugins';
@@ -24,6 +23,7 @@ import { credentialsStub, type Env, publicUrl } from './env.ts';
 import { apiError } from './errors.ts';
 import { githubProfile, gitIdentity } from './github.ts';
 import { sameSecret } from './sandbox/egress.ts';
+import { timingSettings } from './workspaces/settings.ts';
 
 const BASE_PATH = '/v1/auth';
 
@@ -38,7 +38,6 @@ const SignInRedirect = z.object({ url: z.url() });
 
 // Long enough to outlast the refusal windows measured live (2026-10-30): 15 to 55 seconds, in about a quarter of tries.
 const EXCHANGE_ATTEMPTS = 19;
-const EXCHANGE_RETRY_MS = 5000;
 
 const REQUIRED = [
   'BETTER_AUTH_SECRET',
@@ -149,7 +148,7 @@ async function githubCallback(env: Env, request: Request) {
 
     if (attempt === EXCHANGE_ATTEMPTS || !refused) return response;
 
-    await setTimeout(EXCHANGE_RETRY_MS);
+    await setTimeout(timingSettings(env).authExchangeRetryMs);
   }
 }
 
@@ -173,7 +172,7 @@ async function appRedirect(env: Env, signedIn: Response, callback: URL) {
   await credentialsStub(env).storeSignInCode(code, {
     codeChallenge: challenge.data,
     token: session.session.token,
-    expiresAt: Date.now() + SIGN_IN_CODE_TTL_SECONDS * 1000,
+    expiresAt: Date.now() + timingSettings(env).signInCodeTtlSeconds * 1000,
   });
 
   return new Response(null, {

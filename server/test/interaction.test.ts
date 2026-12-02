@@ -85,7 +85,7 @@ test(
   'a question survives a restart and a stopped sandbox, and its first answer starts one new run',
   { timeout: 120_000 },
   async () => {
-    const rig = await lifecycleRig();
+    const rig = await lifecycleRig({ SANDBOX_STATE_CACHE_MS: '200' });
 
     try {
       const session = await rig.create();
@@ -230,7 +230,7 @@ test(
   'an answer the session refuses is delivered later by the job, with no client retry',
   { timeout: 120_000 },
   async () => {
-    const rig = await lifecycleRig();
+    const rig = await lifecycleRig({ SANDBOX_STATE_CACHE_MS: '200', DELIVERY_INTERVAL_MS: '500' });
 
     try {
       const session = await rig.create();
@@ -313,6 +313,51 @@ test(
       await rig.accepted(await rig.send(session.id, 'Carry on'));
       await rig.settled(session.id);
       assert.equal(rig.bodies.length, before + 1, 'the cancelled answer started no run of its own');
+      assert.match(rig.bodies.at(-1) ?? '', /User declined to answer questions[\s\S]*Carry on/);
+    } finally {
+      await rig.close();
+    }
+  },
+);
+
+test(
+  'a queued answer reaches the model even when its cancel could not confirm the command stopped',
+  { timeout: 120_000 },
+  async () => {
+    const rig = await lifecycleRig();
+
+    try {
+      const session = await rig.create();
+
+      await rig.accepted(await rig.send(session.id, 'Add caching', undefined, ask()));
+      const [question] = (await rig.settled(session.id)).questions;
+      assert.ok(question);
+
+      const work = await rig.accepted(await rig.send(session.id, 'Work', undefined, rig.bash('sleep 30')));
+      await waitFor(async () => rig.requests('POST', /\/commands$/)[0]);
+
+      const answered = await rig.api(`/v1/sessions/${session.id}/questions/${question.id}`, { decline: true });
+      assert.equal(answered.status, 200, await answered.clone().text());
+
+      await waitFor(
+        () => rig.session(session.id),
+        (current) => current.pending.some(({ status }) => status === 'queued'),
+      );
+
+      // The cancel withdraws the queued answer, then can't reach the sandbox to stop the command.
+      rig.setIntercept(() => new Response('sandbox unreachable', { status: 503 }));
+
+      const cancelled = await rig.api(`/v1/sessions/${session.id}/conversations/1/cancel`, {
+        operationId: crypto.randomUUID(),
+        runId: work.runId,
+      });
+
+      assert.equal(cancelled.status, 503, await cancelled.clone().text());
+      rig.setIntercept(() => undefined);
+
+      // The user sends a message instead of cancelling again, so nothing retries that cancel.
+      await rig.accepted(await rig.send(session.id, 'Carry on'));
+      await rig.settled(session.id);
       assert.match(rig.bodies.at(-1) ?? '', /User declined to answer questions[\s\S]*Carry on/);
     } finally {
       await rig.close();

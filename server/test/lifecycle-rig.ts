@@ -1,6 +1,6 @@
 /**
  * Path: server/test/lifecycle-rig.ts
- * Used by: server/test/{anthropic-live.test,archive.test,attachments.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,environment-delivery.test,event-frames.test,git-clone-access.test,history-arguments.test,interaction.test,lifecycle.test,long-response.test,model-errors.test,native-content.test,queue-full.test,rewind.test,sandbox-cap.test,secret-requests.test,session-delete.test,session-list.test,sse-disconnect.test,tool-events.test,tools.test,transcript.test,web.test}.ts.
+ * Used by: server/test/{anthropic-live.test,archive.test,attachments.test,background-recovery.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,environment-delivery.test,event-frames.test,git-clone-access.test,history-arguments.test,interaction.test,lifecycle.test,long-response.test,messages.test,model-errors.test,native-content.test,queue-full.test,rewind.test,sandbox-cap.test,secret-requests.test,session-delete.test,session-list.test,sse-disconnect.test,tool-events.test,tools.test,transcript.test,web.test}.ts.
  * Purpose: A Worker with an interceptable sandbox and model, for lifecycle tests.
  */
 
@@ -238,8 +238,8 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
 }
 
 /** A rig with one session whose model runs each sent command once. */
-export async function commandSession(intercept: Intercept = () => undefined) {
-  const rig = await lifecycleRig();
+export async function commandSession(intercept: Intercept = () => undefined, settings: Record<string, string> = {}) {
+  const rig = await lifecycleRig(settings);
   rig.setIntercept(intercept);
   const { id } = await rig.create();
 

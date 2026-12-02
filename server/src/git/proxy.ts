@@ -10,9 +10,7 @@ import type { Hono } from 'hono';
 
 import { credentialsStub, type Env, threadStub } from '../env.ts';
 import { logEvent } from '../errors.ts';
-
-// GitHub refuses a share of the Worker's requests with a 429 for short windows, before acting on them.
-const RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 30_000];
+import { timingSettings } from '../workspaces/settings.ts';
 
 const RETRY_BODY_LIMIT = 32 * 1024 * 1024;
 
@@ -113,12 +111,16 @@ const send = (git: GitRequest, body: BodyInit | null) =>
   });
 
 /** The upstream response, or null when GitHub redirected. */
-async function forward(git: GitRequest, stream: ReadableStream<Uint8Array> | null): Promise<Response | null> {
+async function forward(
+  git: GitRequest,
+  stream: ReadableStream<Uint8Array> | null,
+  retryDelaysMs: readonly number[],
+): Promise<Response | null> {
   const body = await replayable(stream);
   let upstream = await send(git, body);
 
   // A 429 means GitHub didn't act on the request, so sending it again can't apply anything twice.
-  for (const [attempt, delay] of (body instanceof ReadableStream ? [] : RETRY_DELAYS_MS).entries()) {
+  for (const [attempt, delay] of (body instanceof ReadableStream ? [] : retryDelaysMs).entries()) {
     if (upstream.status !== 429) break;
     await upstream.body?.cancel();
     // The path names the repository and operation; the token is in a header, never in the URL.
@@ -185,7 +187,7 @@ async function handle(env: Env, raw: Request, path: string, service: string | un
     token: installationToken,
   };
 
-  return respond(await forward(git, raw.method === 'POST' ? raw.body : null));
+  return respond(await forward(git, raw.method === 'POST' ? raw.body : null, timingSettings(env).gitRetryDelaysMs));
 }
 
 export function gitProxyRoutes(app: Hono<{ Bindings: Env }>) {

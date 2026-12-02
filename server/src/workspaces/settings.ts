@@ -1,9 +1,10 @@
 /**
  * Path: server/src/workspaces/settings.ts
- * Used by: server/src/sessions/{create,keep-alive,workspace-lifecycle,workspace-ready}.ts, server/src/workspaces/e2b.ts.
- * Purpose: The optional lifecycle numbers from the environment, parsed once with their defaults.
+ * Used by: server/src/auth.ts, server/src/git/proxy.ts, server/src/sandbox/{background,command-lifecycle,command-records}.ts, server/src/sessions/{create,keep-alive,thread,workspace-lifecycle,workspace-ready}.ts, server/src/workspaces/e2b.ts.
+ * Purpose: The optional lifecycle and timing numbers from the environment, parsed once with their production defaults.
  */
 
+import { SIGN_IN_CODE_TTL_SECONDS } from '@cloud-swe/protocol/credentials';
 import { z } from 'zod';
 
 import type { Env } from '../env.ts';
@@ -31,6 +32,66 @@ export function workspaceSettings(env: Pick<Env, keyof z.input<typeof Settings>>
     ttlSeconds,
     // Set when a run ends, never longer than a running one's, so a finished session frees its slot sooner.
     idleTtlSeconds: Math.min(IDLE_TTL_SECONDS, ttlSeconds),
+  };
+}
+
+const DEFAULT_GIT_RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 30_000] as const;
+
+const DelayList = z
+  .string()
+  .optional()
+  .transform((raw, ctx): readonly number[] => {
+    if (raw === undefined) return DEFAULT_GIT_RETRY_DELAYS_MS;
+
+    const parts = raw
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .map(Number);
+
+    if (parts.length === 0 || parts.some((ms) => !Number.isInteger(ms) || ms <= 0)) {
+      ctx.addIssue({ code: 'custom', message: 'GIT_RETRY_DELAYS_MS must be comma-separated positive integers' });
+
+      return z.NEVER;
+    }
+
+    return parts;
+  });
+
+const positiveMs = (fallback: number) => z.coerce.number().int().positive().default(fallback);
+
+const Timing = z.object({
+  SANDBOX_STATE_CACHE_MS: positiveMs(15_000),
+  COMMAND_SILENCE_MS: positiveMs(15_000),
+  COMMAND_STOP_MS: positiveMs(5_000),
+  COMMAND_RECONCILE_MS: positiveMs(5_000),
+  BACKGROUND_CONFIRM_MS: positiveMs(2_000),
+  BACKGROUND_START_WAIT_MS: positiveMs(5_000),
+  GIT_RETRY_DELAYS_MS: DelayList,
+  SIGN_IN_CODE_TTL_SECONDS: z.coerce.number().positive().default(SIGN_IN_CODE_TTL_SECONDS),
+  AUTH_EXCHANGE_RETRY_MS: positiveMs(5_000),
+  DELIVERY_INTERVAL_MS: positiveMs(15_000),
+  SSE_HEARTBEAT_MS: positiveMs(15_000),
+});
+
+export type TimingEnv = Pick<Env, keyof z.input<typeof Timing>>;
+
+/** Production timing defaults; tests pass short values via bindings to avoid waiting on real clocks. */
+export function timingSettings(env: TimingEnv) {
+  const settings = Timing.parse(env);
+
+  return {
+    sandboxStateCacheMs: settings.SANDBOX_STATE_CACHE_MS,
+    commandSilenceMs: settings.COMMAND_SILENCE_MS,
+    commandStopMs: settings.COMMAND_STOP_MS,
+    commandReconcileMs: settings.COMMAND_RECONCILE_MS,
+    backgroundConfirmMs: settings.BACKGROUND_CONFIRM_MS,
+    backgroundStartWaitMs: settings.BACKGROUND_START_WAIT_MS,
+    gitRetryDelaysMs: settings.GIT_RETRY_DELAYS_MS,
+    signInCodeTtlSeconds: settings.SIGN_IN_CODE_TTL_SECONDS,
+    authExchangeRetryMs: settings.AUTH_EXCHANGE_RETRY_MS,
+    deliveryIntervalMs: settings.DELIVERY_INTERVAL_MS,
+    sseHeartbeatMs: settings.SSE_HEARTBEAT_MS,
   };
 }
 

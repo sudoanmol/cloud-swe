@@ -39,6 +39,7 @@ import { changeSession, hasMessage, readMessage, readSession, requireSession, wr
 import { answerQuestion, deliverAnswers } from '../tools/questions.ts';
 import { toolRegistry } from '../tools/registry.ts';
 import { answerSecretRequest, deliverSecretAnswers, type SecretAnswerHost } from '../tools/secret-requests.ts';
+import { timingSettings } from '../workspaces/settings.ts';
 import { type AttachmentFile, modelImageUrl, recordUpload, storedFile } from './attachments.ts';
 import { type BackgroundAction, backgroundRequest } from './background.ts';
 import { admitCancellation, executeCancellation } from './cancellation.ts';
@@ -48,7 +49,7 @@ import { claimDeletion, refusedIfGone, teardownThread, whileHeld } from './delet
 import { events } from './events.ts';
 import { fileCleanupJob } from './file-deletes.ts';
 import { keepAliveJob } from './keep-alive.ts';
-import { messageReceipt, submitMessage } from './messages.ts';
+import { messageReceipt, resolveUnresolvedMessage, submitMessage } from './messages.ts';
 import { modelAvailable, sessionModels } from './models.ts';
 import { FIRST_CONVERSATION, openConversation, requireConversation } from './pi.ts';
 import { conversationCommands, sessionProjection } from './projection.ts';
@@ -137,7 +138,7 @@ export class SessionThread extends DurableObject<Env> {
 
       return owed.some(Boolean);
     },
-    everyMs: () => 15_000,
+    everyMs: () => timingSettings(this.env).deliveryIntervalMs,
   });
 
   private readonly summary = summaryWriter(this.host, () => this.lifecycle.start());
@@ -174,15 +175,7 @@ export class SessionThread extends DurableObject<Env> {
     // Pi opened it with the harness, and keeps it after a lost creation receipt.
     const first = await requireConversation(this.harness, FIRST_CONVERSATION);
 
-    await first.configure(
-      {
-        model: {
-          provider: creation.model.provider,
-          modelId: creation.model.id,
-        },
-      },
-      BG,
-    );
+    await first.configure({ model: { provider: creation.model.provider, modelId: creation.model.id } }, BG);
 
     const session = {
       id: creation.sessionId,
@@ -250,16 +243,18 @@ export class SessionThread extends DurableObject<Env> {
     // message is refused, the job's first tick finds no run and ends.
     await this.keepAlive.watch();
 
-    const result = await whileHeld(this.ctx, async () =>
-      submitMessage(
+    const result = await whileHeld(this.ctx, async () => {
+      await resolveUnresolvedMessage(this.host, conversationId, modelReady, request.operationId);
+
+      return submitMessage(
         this.host,
         await sessionProjection(this.host, workspace),
         conversationId,
         request,
         modelReady,
         system,
-      ),
-    );
+      );
+    });
 
     this.publish();
 
@@ -297,8 +292,13 @@ export class SessionThread extends DurableObject<Env> {
     if (!admitted.ok) return admitted;
 
     if (admitted.value.kind === 'accepted') return success(admitted.value.receipt);
+    this.publish();
 
-    return executeCancellation(this.host, admitted.value.operation, (ids) => interruptCommands(this.host, ids));
+    try {
+      return await executeCancellation(this.host, admitted.value.operation, (ids) => interruptCommands(this.host, ids));
+    } finally {
+      this.publish();
+    }
   }
 
   async history(conversationId: string, query: PageQuery): Promise<Response> {
@@ -343,7 +343,7 @@ export class SessionThread extends DurableObject<Env> {
       workspace: () => this.workspaceState(),
     };
 
-    return events(found.value, source, this.streams, after);
+    return events(found.value, source, this.streams, after, timingSettings(this.env).sseHeartbeatMs);
   }
 
   /** Sends every connected client a frame for a change Pi doesn't publish, and updates the list row. */

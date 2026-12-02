@@ -1,0 +1,6 @@
+# CI only, on main shard 1: exports the test image's layers back to the GitHub Actions cache.
+services:
+  sandbox:
+    build:
+      cache_to:
+        - 'type=gha,mode=max,scope=tests'

@@ -1,9 +1,7 @@
-# CI only, through COMPOSE_FILE in .github/workflows/ci.yml: keeps the test image's layers in the GitHub Actions
-# cache. Each entry is one quoted string: unquoted, YAML splits it at the commas.
+# CI only, through COMPOSE_FILE in .github/workflows/ci.yml: reads the test image's cached layers from GitHub Actions.
+# Only main's shard 1 writes back (compose.ci-cache-write.yaml), so PRs and shard 2 skip cache export.
 services:
   sandbox:
     build:
       cache_from:
         - 'type=gha,scope=tests'
-      cache_to:
-        - 'type=gha,mode=max,scope=tests'

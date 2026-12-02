@@ -1,7 +1,7 @@
 /**
  * Path: server/test/catalog-store.test.ts
  * Used by: pnpm test.
- * Purpose: The session lists' rows: newest activity first, archived rows in their own list by newest archive time, each paged by order key and moved atomically when a session's summary changes, a row that no longer parses left out without breaking the list, and a deleted session's tombstone refusing every write that could bring it back.
+ * Purpose: The provisioning marker's one-day hold on a cap slot, and the session lists' rows: newest activity first, archived rows in their own list by newest archive time, each paged by order key and moved atomically when a session's summary changes, a row that no longer parses left out without breaking the list, and a deleted session's tombstone refusing every write that could bring it back.
  */
 
 import assert from 'node:assert/strict';
@@ -11,11 +11,13 @@ import { SessionCreation, StoredSessionSummary, WorkspaceEntry } from '@cloud-sw
 
 import {
   adoptWorkspace,
+  holdsProvisioning,
   indexSession,
   isDeleted,
   listSummaries,
   readWorkspace,
   refile,
+  runningCount,
   tombstone,
   writeSummary,
 } from '../src/sessions/catalog-store.ts';
@@ -152,4 +154,19 @@ test('a stale archived row is filed where the Thread says, unless the Thread alr
   await refile(storage, stale, null);
   assert.deepEqual(ids(await listSummaries(storage, 'archived', undefined, 10)), [id(1)]);
   assert.deepEqual(ids(await listSummaries(storage, 'activity', undefined, 10)), []);
+});
+
+test('a provisioning marker holds its slot for a day, then neither counts nor excuses a retry from the cap', async () => {
+  const fake = memoryStorage();
+  // SAFETY: the fake answers every storage call these functions make.
+  const storage = fake as never;
+  const hour = 60 * 60 * 1000;
+
+  await fake.put(`provisioning:${id(1)}`, Date.now() - 23 * hour);
+  await fake.put(`provisioning:${id(2)}`, Date.now() - 25 * hour);
+
+  assert.equal(await holdsProvisioning(storage, id(1)), true);
+  assert.equal(await holdsProvisioning(storage, id(2)), false, 'a retry must win a slot again');
+  assert.equal(await holdsProvisioning(storage, id(3)), false);
+  assert.equal(await runningCount(storage), 1);
 });
