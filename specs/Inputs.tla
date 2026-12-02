@@ -41,7 +41,7 @@
 
   Run it: pnpm verify
 
-  Last confirmed against the code on 2026-12-01.
+  Last confirmed against the code on 2026-12-01 (configurable delivery interval preserves all transitions).
 *)
 EXTENDS Naturals, FiniteSets
 

@@ -39,6 +39,7 @@ import { changeSession, hasMessage, readMessage, readSession, requireSession, wr
 import { answerQuestion, deliverAnswers } from '../tools/questions.ts';
 import { toolRegistry } from '../tools/registry.ts';
 import { answerSecretRequest, deliverSecretAnswers, type SecretAnswerHost } from '../tools/secret-requests.ts';
+import { timingSettings } from '../workspaces/settings.ts';
 import { type AttachmentFile, modelImageUrl, recordUpload, storedFile } from './attachments.ts';
 import { type BackgroundAction, backgroundRequest } from './background.ts';
 import { admitCancellation, executeCancellation } from './cancellation.ts';
@@ -137,7 +138,7 @@ export class SessionThread extends DurableObject<Env> {
 
       return owed.some(Boolean);
     },
-    everyMs: () => 15_000,
+    everyMs: () => timingSettings(this.env).deliveryIntervalMs,
   });
 
   private readonly summary = summaryWriter(this.host, () => this.lifecycle.start());
@@ -342,7 +343,7 @@ export class SessionThread extends DurableObject<Env> {
       workspace: () => this.workspaceState(),
     };
 
-    return events(found.value, source, this.streams, after);
+    return events(found.value, source, this.streams, after, timingSettings(this.env).sseHeartbeatMs);
   }
 
   /** Sends every connected client a frame for a change Pi doesn't publish, and updates the list row. */

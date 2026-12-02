@@ -14,6 +14,7 @@ import { type Duration, Effect, Schedule } from 'effect';
 
 import { catalogStub } from '../env.ts';
 import { type KvReader as Reader, readParsed } from '../storage.ts';
+import { type TimingEnv, timingSettings } from '../workspaces/settings.ts';
 import type { ToolHost } from './host.ts';
 import { readRemoteFile, writeRemoteFile } from './remote.ts';
 import { commandPrefix } from './runner.ts';
@@ -27,6 +28,16 @@ export const WATCHING: ProgressLimits = { missingMs: 15_000, frozenMs: 15_000 };
 
 // A cancel marker is already written: the supervisor saves before checking it, so a missing file cannot start later.
 export const STOPPING: ProgressLimits = { missingMs: 0, frozenMs: 5000 };
+
+export function watchingLimits(env: TimingEnv): ProgressLimits {
+  const { commandSilenceMs } = timingSettings(env);
+
+  return { missingMs: commandSilenceMs, frozenMs: commandSilenceMs };
+}
+
+export function stoppingLimits(env: TimingEnv): ProgressLimits {
+  return { missingMs: 0, frozenMs: timingSettings(env).commandStopMs };
+}
 
 // Provider outages are retried until the caller's deadline; they never prove a command is gone.
 const READ_BACKOFF = Schedule.min([Schedule.exponential('200 millis'), Schedule.spaced('5 seconds')]);
@@ -312,7 +323,13 @@ export function pollCommand(
     let result: Awaited<ReturnType<typeof reconcileCommand>>;
 
     try {
-      result = await reconcileCommand(host, workspace, operation, options.limits ?? WATCHING, reachedAt);
+      result = await reconcileCommand(
+        host,
+        workspace,
+        operation,
+        options.limits ?? watchingLimits(host.env),
+        reachedAt,
+      );
     } catch (error) {
       reachedAt = undefined;
       throw error;

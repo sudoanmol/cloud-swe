@@ -14,7 +14,7 @@ import { ShellProgress } from '@cloud-swe/protocol/tools';
 import type { z } from 'zod';
 
 import { backgroundCommandView, outputSlice } from '../src/sandbox/background.ts';
-import { advance, isOpenRecord } from '../src/sandbox/command-records.ts';
+import { advance, isOpenRecord, judge, STOPPING, WATCHING } from '../src/sandbox/command-records.ts';
 
 const id = '9e0f1a2b-3c4d-4e5f-8a7b-8c9d0e1f2a3b';
 const identity = { workspaceId: '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f', operationId: id };
@@ -119,4 +119,41 @@ test('a saved tail holds at most 8 KB of UTF-8 and starts on a character boundar
 
   assert.ok(new TextEncoder().encode(saved).length <= 8192);
   assert.match(saved, /^(?:😀)+$/u, 'whole characters only');
+});
+
+test('judge enforces production silence and stop limits with a synthetic clock', () => {
+  const base = 1_000_000;
+  const running = CommandRecord.parse({ ...open, kind: 'running', heartbeat: 3, lastSeenAt: base });
+  assert.ok(isOpenRecord(running));
+
+  const stale = ShellProgress.parse({ kind: 'running', identity, output: 'hi', outputBytes: 2, heartbeat: 3 });
+  const moved = ShellProgress.parse({ kind: 'running', identity, output: 'hi', outputBytes: 2, heartbeat: 4 });
+
+  const exited = ShellProgress.parse({
+    kind: 'exited',
+    identity,
+    output: 'done',
+    outputBytes: 4,
+    exitCode: 0,
+    termination: 'exit',
+  });
+
+  // Production WATCHING: 15_000 ms for both missing and frozen progress.
+  assert.deepEqual(judge(running, null, WATCHING, base + 14_999), { kind: 'waiting' });
+  assert.deepEqual(judge(running, null, WATCHING, base + 15_000), { kind: 'silent' });
+  assert.deepEqual(judge(running, stale, WATCHING, base + 14_999), { kind: 'waiting' });
+  assert.deepEqual(judge(running, stale, WATCHING, base + 15_000), { kind: 'silent' });
+
+  // After an outage or pause, reachedAt resets the silence window so an old heartbeat is not immediately silent.
+  assert.deepEqual(judge(running, stale, WATCHING, base + 20_000, base + 18_000), { kind: 'waiting' });
+  assert.deepEqual(judge(running, stale, WATCHING, base + 33_000, base + 18_000), { kind: 'silent' });
+
+  // A newer heartbeat or exit always advances regardless of elapsed time.
+  assert.deepEqual(judge(running, moved, WATCHING, base + 60_000), { kind: 'advanced', progress: moved });
+  assert.deepEqual(judge(running, exited, WATCHING, base + 60_000), { kind: 'advanced', progress: exited });
+
+  // Production STOPPING: missing file is silent at once (0 ms); frozen heartbeat waits 5_000 ms.
+  assert.deepEqual(judge(running, null, STOPPING, base), { kind: 'silent' });
+  assert.deepEqual(judge(running, stale, STOPPING, base + 4_999), { kind: 'waiting' });
+  assert.deepEqual(judge(running, stale, STOPPING, base + 5_000), { kind: 'silent' });
 });

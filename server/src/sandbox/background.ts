@@ -15,6 +15,7 @@ import { catalogStub } from '../env.ts';
 import { deterministicUuid } from '../ids.ts';
 import { type KvLister, type KvReader, listParsed, readParsed } from '../storage.ts';
 import { requireSession } from '../thread-store.ts';
+import { timingSettings } from '../workspaces/settings.ts';
 import {
   advance,
   isOpenRecord,
@@ -23,8 +24,8 @@ import {
   type ProgressLimits,
   readProgress,
   silentReason,
-  STOPPING,
-  WATCHING,
+  stoppingLimits,
+  watchingLimits,
   writeCancelMarker,
 } from './command-records.ts';
 import { syncSandbox } from './egress.ts';
@@ -46,17 +47,14 @@ const unconfirmedReason = "Its start couldn't be confirmed, so it may not have r
 
 const notStartedReason = 'Cancelled before it started';
 
-// How long a refresh watches for a heartbeat before calling a command silent. A live supervisor beats every 200 ms.
-const CONFIRM_MS = 2000;
-
-/** Reads until the supervisor reports past `from`, or `CONFIRM_MS` pass; undefined if it never does. */
+/** Reads until the supervisor reports past `from`, or `backgroundConfirmMs` pass; undefined if it never does. */
 async function nextBeat(
   host: ToolHost,
   workspace: WorkspaceRecord,
   identity: OpenRecord['identity'],
   from: ShellProgress | null,
 ): Promise<ShellProgress | undefined> {
-  const deadline = Date.now() + CONFIRM_MS;
+  const deadline = Date.now() + timingSettings(host.env).backgroundConfirmMs;
   const last = from?.kind === 'running' ? from.heartbeat : -1;
 
   for (;;) {
@@ -253,7 +251,14 @@ export async function startBackground(
     // A failed receipt does not mean dispatch failed. A refresh inspects this ID; the command is never sent again.
   }
 
-  const started = await settle(host, workspace, id, WATCHING, 5000, (current) => current.record.kind !== 'prepared');
+  const started = await settle(
+    host,
+    workspace,
+    id,
+    watchingLimits(host.env),
+    timingSettings(host.env).backgroundStartWaitMs,
+    (current) => current.record.kind !== 'prepared',
+  );
 
   return { kind: 'started', row: started ?? row };
 }
@@ -268,7 +273,7 @@ async function refreshBackground(
   host: ToolHost,
   workspace: WorkspaceRecord,
   id: string,
-  limits: ProgressLimits = WATCHING,
+  limits: ProgressLimits = watchingLimits(host.env),
 ): Promise<Refreshed> {
   const row = await readBackground(host.storage, id);
 
@@ -296,7 +301,7 @@ async function refreshBackground(
   // A heartbeat newer than the last look proves the supervisor ran since then, not that it runs now: after a long gap
   // it may have died right after. The first look after a wake-up can also land before the next heartbeat. So a look
   // after a gap, or one that finds no progress, watches the heartbeat move before trusting it.
-  const gap = now - Date.parse(row.checkedAt ?? row.startedAt) > WATCHING.frozenMs;
+  const gap = now - Date.parse(row.checkedAt ?? row.startedAt) > watchingLimits(host.env).frozenMs;
   const unproven = verdict.kind === 'silent' || (gap && progress?.kind === 'running');
 
   if (unproven) {
@@ -446,7 +451,9 @@ export async function stopBackground(
     return marked;
   }
 
-  return settle(host, workspace, id, STOPPING, 8000);
+  const limits = stoppingLimits(host.env);
+
+  return settle(host, workspace, id, limits, limits.frozenMs + 3_000);
 }
 
 /** The sandbox was deleted or replaced, so every open command's process is gone. They end now, truthfully. */

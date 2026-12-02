@@ -21,7 +21,7 @@ import {
   settle,
   waitForWorkspace,
 } from '../workspaces/index.ts';
-import { workspaceSettings } from '../workspaces/settings.ts';
+import { timingSettings, workspaceSettings } from '../workspaces/settings.ts';
 import { catalogId, listWorkspaces, readWorkspace, wakeBy, writeWorkspace } from './catalog-store.ts';
 import { admitReplacement, atCapacity, ensureWorkspace, type ReplacementRefusal } from './create.ts';
 import { singleFlight } from './idempotency.ts';
@@ -31,9 +31,6 @@ type State = Session['workspace']['state'];
 type ResumeResult = { ok: true } | { ok: false; reason: 'limit' | 'expired' | 'unavailable' };
 
 type Replacement = { ok: true; workspaceId: WorkspaceEntry['id'] } | ReplacementRefusal;
-
-// Reads reuse a live inspection this long, so listing many sessions is not one provider call each.
-const FRESH_MS = 15_000;
 
 // A failed delete is tried again after this long.
 const DELETE_RETRY_MS = 60 * 60 * 1000;
@@ -182,7 +179,9 @@ export class WorkspaceLifecycle {
     if (this.waking.has(entry.id)) return 'starting';
     const hit = this.checked.get(entry.id);
 
-    if (!fresh && hit && Date.now() - hit.at < FRESH_MS) return hit.state;
+    const freshMs = timingSettings(this.env).sandboxStateCacheMs;
+
+    if (!fresh && hit && Date.now() - hit.at < freshMs) return hit.state;
 
     return this.inspect(entry);
   }

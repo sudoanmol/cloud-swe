@@ -36,6 +36,18 @@ export interface Env {
   MAX_SANDBOXES?: string;
   SANDBOX_DELETE_AFTER_DAYS?: string;
   KEEPALIVE_INTERVAL_SECONDS?: string;
+  // Optional timing overrides (production defaults live in workspaces/settings.ts); tests shorten these.
+  SANDBOX_STATE_CACHE_MS?: string;
+  COMMAND_SILENCE_MS?: string;
+  COMMAND_STOP_MS?: string;
+  COMMAND_RECONCILE_MS?: string;
+  BACKGROUND_CONFIRM_MS?: string;
+  BACKGROUND_START_WAIT_MS?: string;
+  GIT_RETRY_DELAYS_MS?: string;
+  SIGN_IN_CODE_TTL_SECONDS?: string;
+  AUTH_EXCHANGE_RETRY_MS?: string;
+  DELIVERY_INTERVAL_MS?: string;
+  SSE_HEARTBEAT_MS?: string;
   // How often an attachment file R2 failed to delete is tried again, read in sessions/file-deletes.ts.
   FILE_CLEANUP_INTERVAL_SECONDS?: string;
   // Read through sessions/deletion.ts: days an archived session is kept, and seconds between deletion retries.

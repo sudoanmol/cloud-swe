@@ -17,7 +17,7 @@ import type { ConversationState } from './transcript.ts';
 const FRAME_WINDOW = '100 millis';
 
 // The heartbeat is a `session` event, and the only time the stream reads sandbox state from the Catalog.
-const HEARTBEAT = '15 seconds';
+const DEFAULT_HEARTBEAT_MS = 15_000;
 
 type WorkspaceState = Session['workspace']['state'];
 
@@ -163,6 +163,7 @@ export function events(
   source: EventSource,
   listeners: Set<() => void>,
   after: string | undefined,
+  heartbeatMs = DEFAULT_HEARTBEAT_MS,
 ): Response {
   const encoder = new TextEncoder();
 
@@ -196,7 +197,7 @@ export function events(
       );
 
       // The first tick is immediate, so the first frame is a heartbeat.
-      const beats = Stream.tick(HEARTBEAT).pipe(Stream.map(() => 'heartbeat' as const));
+      const beats = Stream.tick(`${heartbeatMs} millis`).pipe(Stream.map(() => 'heartbeat' as const));
       let resume = cursorOf(after);
       let sent: Sent | undefined;
       let workspace: WorkspaceState = 'unreachable';
