@@ -48,7 +48,7 @@ import { claimDeletion, refusedIfGone, teardownThread, whileHeld } from './delet
 import { events } from './events.ts';
 import { fileCleanupJob } from './file-deletes.ts';
 import { keepAliveJob } from './keep-alive.ts';
-import { messageReceipt, submitMessage } from './messages.ts';
+import { messageReceipt, resolveUnresolvedMessage, submitMessage } from './messages.ts';
 import { modelAvailable, sessionModels } from './models.ts';
 import { FIRST_CONVERSATION, openConversation, requireConversation } from './pi.ts';
 import { conversationCommands, sessionProjection } from './projection.ts';
@@ -242,16 +242,18 @@ export class SessionThread extends DurableObject<Env> {
     // message is refused, the job's first tick finds no run and ends.
     await this.keepAlive.watch();
 
-    const result = await whileHeld(this.ctx, async () =>
-      submitMessage(
+    const result = await whileHeld(this.ctx, async () => {
+      await resolveUnresolvedMessage(this.host, conversationId, modelReady, request.operationId);
+
+      return submitMessage(
         this.host,
         await sessionProjection(this.host, workspace),
         conversationId,
         request,
         modelReady,
         system,
-      ),
-    );
+      );
+    });
 
     this.publish();
 

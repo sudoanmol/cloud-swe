@@ -187,6 +187,78 @@ async function admissionRefusal(
   return busy ? failure('session_busy') : undefined;
 }
 
+/** Dispatches a prepared intent to Pi and marks it accepted, or withdraws it on a definitive refusal. */
+async function dispatchPrepared(
+  host: MessageHost,
+  conversationId: string,
+  operation: MessageOperation,
+  previousMessage: string | undefined,
+): Promise<Result<OperationReceipt>> {
+  const input = await messageInput(host, operation.request.text, operation.request.attachments);
+
+  if (!input) {
+    // An admitted message whose upload is gone since must not stay unresolved and hold the session.
+    await withdrawMessage(host.storage, operation, previousMessage);
+
+    return failure('attachment_not_found');
+  }
+
+  try {
+    // The write is idempotent by its own request ID, so a retry never delivers the notice twice.
+    if (operation.notice)
+      await writeNotice(host.harness, conversationId, operation.request.operationId, operation.notice);
+
+    await host.harness.submit(input.content, {
+      session: conversationId,
+      operationId: operation.request.operationId,
+      whenBusy: operation.request.mode,
+      entry: input.entry,
+    });
+  } catch (error) {
+    if (error instanceof ConversationBusy) {
+      await withdrawMessage(host.storage, operation, previousMessage);
+
+      return failure('session_busy');
+    }
+
+    // Pi may have committed admission before its receipt was lost.
+    return failure('message_unconfirmed');
+  }
+
+  await acceptMessage(host.storage, operation);
+
+  return success(OperationReceipt.parse(operation.receipt));
+}
+
+/**
+ * Finishes a prepared message left unresolved by a crash before Pi received it, so a client that lost the original
+ * request cannot wedge the session for good. Skips `skipOperationId` so a retry of that same operation runs through
+ * its normal idempotency and conflict checks.
+ */
+export async function resolveUnresolvedMessage(
+  host: MessageHost,
+  conversationId: string,
+  modelReady: boolean,
+  skipOperationId?: string,
+): Promise<void> {
+  const current = await currentMessageId(host.storage, conversationId);
+
+  if (current === undefined || current === skipOperationId) return;
+  const operation = await readMessage(host.storage, current);
+
+  if (!operation || operation.state === 'accepted') return;
+
+  if (await nativeMessage(host, operation)) {
+    await acceptMessage(host.storage, operation);
+
+    return;
+  }
+
+  if (!modelReady) return;
+  const previous = (await pendingMessages(host, conversationId)).at(-1)?.operation.request.operationId;
+  await dispatchPrepared(host, conversationId, operation, previous);
+}
+
 /**
  * Called under the Thread's admission gate; the client connection does not own Pi's run. A new message goes only to the
  * session's active conversation. A retry is the same request only for the conversation it was admitted to.
@@ -233,18 +305,10 @@ export async function submitMessage(
     const refused = await admissionRefusal(host, session, request);
 
     if (refused) return refused;
-  }
 
-  const input = await messageInput(host, request.text, request.attachments);
+    // Validate attachments before writing the prepared intent so a missing upload never touches storage.
+    if (!(await messageInput(host, request.text, request.attachments))) return failure('attachment_not_found');
 
-  if (!input) {
-    // An admitted message whose upload is gone since must not stay unresolved and hold the session.
-    if (operation) await withdrawMessage(host.storage, operation, previousMessage);
-
-    return failure('attachment_not_found');
-  }
-
-  if (!operation) {
     operation = MessageOperation.parse({
       request,
       model: session.model,
@@ -264,30 +328,7 @@ export async function submitMessage(
     await admitMessage(host.storage, operation);
   }
 
-  try {
-    // The write is idempotent by its own request ID, so a retry never delivers the notice twice.
-    if (operation.notice) await writeNotice(host.harness, conversationId, request.operationId, operation.notice);
-
-    await host.harness.submit(input.content, {
-      session: conversationId,
-      operationId: request.operationId,
-      whenBusy: request.mode,
-      entry: input.entry,
-    });
-  } catch (error) {
-    if (error instanceof ConversationBusy) {
-      await withdrawMessage(host.storage, operation, previousMessage);
-
-      return failure('session_busy');
-    }
-
-    // Pi may have committed admission before its receipt was lost.
-    return failure('message_unconfirmed');
-  }
-
-  await acceptMessage(host.storage, operation);
-
-  return success(OperationReceipt.parse(operation.receipt));
+  return dispatchPrepared(host, conversationId, operation, previousMessage);
 }
 
 /** The receipt of a message or cancellation in any conversation of the session. */

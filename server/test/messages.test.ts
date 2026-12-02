@@ -11,12 +11,14 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { ApiError, CreateSessionResponse, OperationReceipt, Session } from '@cloud-swe/protocol';
+import { MessageOperation } from '@cloud-swe/protocol/storage';
 import { calculateCost } from '@earendil-works/pi-ai/models';
 import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic';
 import { Response as WorkerResponse } from 'miniflare';
 import { z } from 'zod';
 
 import { DockerWorkspaceInfo } from '../src/workspaces/docker.ts';
+import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer, providerError } from './model-answer.ts';
 import { headers, model, runEnded, storedText, waitFor } from './rig.ts';
 import { runtime, type RuntimeOptions } from './runtime.ts';
@@ -228,6 +230,73 @@ test(
       release?.();
       await mf.dispose();
       await rm(storage, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'a prepared message left unresolved by a crash is finished automatically when the next message arrives',
+  { timeout: 60_000 },
+  async () => {
+    const rig = await lifecycleRig();
+
+    try {
+      const session = await rig.create();
+      const lostId = crypto.randomUUID();
+      const lostRunId = crypto.randomUUID();
+
+      const prepared = MessageOperation.parse({
+        request: { operationId: lostId, mode: 'followUp', text: 'First message before crash' },
+        model: session.model,
+        receipt: {
+          operationId: lostId,
+          sessionId: session.id,
+          conversationId: '1',
+          runId: lostRunId,
+          action: 'submit_message',
+          status: 'accepted',
+          acceptedAt: new Date().toISOString(),
+        },
+        state: 'prepared',
+      });
+
+      const seeded = await fetch(new URL(`/test/sessions/${session.id}/seed-prepared-message`, rig.base()), {
+        method: 'POST',
+        body: JSON.stringify(prepared),
+      });
+
+      assert.equal(seeded.status, 204);
+      const stuck = await rig.session(session.id);
+      assert.equal(stuck.run.kind, 'uncertain');
+
+      // A brand-new message (different operationId, client never retried lostId) finishes the saved intent and unblocks.
+      const next = await rig.api(`/v1/sessions/${session.id}/conversations/1/messages`, {
+        operationId: crypto.randomUUID(),
+        mode: 'followUp',
+        text: 'Second message after crash',
+      });
+
+      assert.equal(next.status, 202, await next.clone().text());
+      await waitFor(
+        async () => rig.bodies.join('\n'),
+        (text) => text.includes('First message before crash') && text.includes('Second message after crash'),
+      );
+      await rig.settled(session.id);
+
+      // If the original client still retries lostId later, it gets its original receipt without running twice.
+      const beforeReplay = rig.bodies.length;
+
+      const replay = await rig.api(`/v1/sessions/${session.id}/conversations/1/messages`, {
+        operationId: lostId,
+        mode: 'followUp',
+        text: 'First message before crash',
+      });
+
+      assert.equal(replay.status, 202);
+      assert.equal(OperationReceipt.parse(await replay.json()).runId, lostRunId);
+      assert.equal(rig.bodies.length, beforeReplay);
+    } finally {
+      await rig.close();
     }
   },
 );

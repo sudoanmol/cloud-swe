@@ -145,10 +145,21 @@ CancellerGivesUp ==
 
 Wanted(m) == IF m = "U" THEN sender = "sent" ELSE answered /\ ~delivered /\ ~admitted
 
-\* The request is told it was admitted. For the answer, send() then marks its record.
+\* The request is told it was admitted. If the client gave up and another request recovered it,
+\* the client stays gaveUp.
 Told(m) ==
-  /\ sender' = IF m = "U" THEN "done" ELSE sender
-  /\ admitted' = IF m = "A" THEN TRUE ELSE admitted
+  /\ sender' = IF m = "U" /\ sender = "sent" THEN "done" ELSE sender
+  /\ admitted' = IF m = "A" /\ answered /\ ~delivered THEN TRUE ELSE admitted
+
+\* resolveUnresolvedMessage(): when another request arrives while an earlier intent is still
+\* prepared and Pi never got it, the server finishes handing the earlier intent to Pi first.
+AdmitRecover(other, m) ==
+  /\ gate = "free" /\ Wanted(other) /\ intent[other] = "none"
+  /\ m # other /\ intent[m] = "prepared" /\ pi[m] = "none"
+  /\ gate' = m
+  /\ phase' = "prepared"
+  /\ UNCHANGED <<intent, pi, seen, submits, sender, busy, answered, delivered, admitted,
+                 cancel, scope, restored, step, canceller, notice, editor, crashes, fails>>
 
 \* A retry of an input Pi already holds gets its receipt and nothing else.
 AdmitRetry(m) ==
@@ -303,6 +314,7 @@ Crash ==
 Next ==
   \/ Send \/ SenderGivesUp \/ Answer \/ PressCancel \/ PressAgain \/ CancellerGivesUp
   \/ \E m \in Msgs : AdmitRetry(m) \/ AdmitPrepare(m) \/ AdmitSubmit(m) \/ AdmitAccept(m)
+  \/ \E other \in Msgs : \E m \in Msgs : AdmitRecover(other, m)
   \/ MarkDelivered
   \/ \E m \in Msgs : Place(m) \/ Finish(m)
   \/ RunEnds
@@ -316,6 +328,7 @@ Fairness ==
        /\ SF_vars(AdmitRetry(m)) /\ SF_vars(AdmitPrepare(m))
        /\ WF_vars(AdmitSubmit(m)) /\ WF_vars(AdmitAccept(m))
        /\ WF_vars(Place(m)) /\ WF_vars(Finish(m)) /\ WF_vars(CancelAbort(m))
+  /\ \A other \in Msgs : \A m \in Msgs : WF_vars(AdmitRecover(other, m))
   /\ WF_vars(Send) /\ WF_vars(MarkDelivered) /\ WF_vars(RunEnds)
   /\ SF_vars(CancelAdmit) /\ SF_vars(CancelRetry)
   /\ WF_vars(CancelAborted) /\ WF_vars(CancelNoted) /\ WF_vars(CancelInterrupted) /\ WF_vars(CancelAccept)
