@@ -1,7 +1,7 @@
 /**
  * Path: scripts/verify.mjs
  * Used by: package.json (pnpm verify).
- * Purpose: Model-checks every TLA+ configuration in specs/ with everystate. `Model.cfg` must pass. `Model.Switch.cfg` brings one bug or assumption back and must break an invariant, which shows the check can fail.
+ * Purpose: Model-checks every TLA+ configuration in specs/ with everystate. `Model.cfg` must pass. `Model.Switch.cfg` brings one bug or assumption back and lists only what that should break, so its failure is the intended one and shows the check can fail.
  */
 
 import { spawnSync } from 'node:child_process';
