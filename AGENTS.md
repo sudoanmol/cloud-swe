@@ -29,7 +29,7 @@ Rules for working in this repo. Read the docs below before starting; they hold e
 The usual miss is a change that works where it was tested and is missing elsewhere. Before calling a change done, go through these and say which applied:
 
 - **Protocol samples:** a new or changed response, event or union variant gets its sample in `protocol/fixtures/` (`pnpm --filter @cloud-swe/protocol fixtures`), which the iOS client decodes.
-- **Stored records:** a shape change is an upgrade step on its kind in `protocol/src/storage.ts`, never a Durable Object rename or wipe. Add a fixture to `server/test/stored-records.test.ts`, which holds rows exactly as production stored them; never edit the old ones.
+- **Stored records:** schemas live in `protocol/src/storage.ts`. Do not add read-time upgrade steps, version fields, or backward-compatibility shims for older stored shapes while there is no shipped client.
 - **Model-facing text:** `server/src/prompts/` and tool descriptions reach the model, and the scripted model in `pnpm test` ignores them. Say when a change there is unverified on the real model.
 - **Reverse paths:** every way in has a way out (pause and resume, approve and reject), or a recorded decision that it has none, as rewind does.
 - **Docker and E2B:** say which one verified the change.
@@ -102,7 +102,7 @@ How the server tests stay fast and free of races. A test that breaks one of thes
 - Never list `.env` names with `cut -d= -f1`: `GITHUB_APP_PRIVATE_KEY` spans many lines, and `cut` prints the lines without an `=` in full.
 - Effect's default logger prints a formatted string, which Workers Logs can't split into fields: log a plain object with `console.error`, as `logFault` does.
 - Each Catalog stamps its sandboxes with a random ID (`cloudSweCatalog`) kept in its storage, and its sweep deletes only those. Wiping a Catalog's storage (such as a reset local `.wrangler` state) gives it a new ID, so its old sandboxes are never swept: delete them by hand.
-- `NetworkAccess` and `SandboxSync` are stored records defined in `server/src/sandbox/egress.ts`, not in `protocol/src/storage.ts`. `NetworkAccess` treats an unreadable row as no access (a regenerable capability), so its shape can change without an upgrade step.
+- `NetworkAccess` and `SandboxSync` are stored records defined in `server/src/sandbox/egress.ts`, not in `protocol/src/storage.ts`. `NetworkAccess` treats an unreadable row as no access (a regenerable capability).
 - Workerd's console output reaches the test process's stdout, so `printed()` in `server/test/rig.ts` can assert that nothing secret, or nothing at all, was logged. Include a positive control line: `/test/sessions/:sessionId/print` makes that session's Thread print `PRINT_CONTROL`, as `server/test/sse-disconnect.test.ts` uses. Workerd prints a logged object over several lines, one field per line, so match fields with `\s+` between them.
 - Killing `scripts/test.mjs` skips its `finally`, so its Compose containers keep running and the next `pnpm test` anywhere refuses to start. Let the tests container finish (`docker logs -f`), then `docker rm -f` that project's containers and `docker network rm` its network.
 - A Thread RPC method that returns a `Snapshot` or `HistoryResponse` (or a `Result` of one) fails to typecheck at the stub with TS2589: return a `Response` from the Thread, built with `respond()`. The same error appears when a stub call is returned straight from a Hono handler expression: assign the stub to a variable or use an `if` first.
