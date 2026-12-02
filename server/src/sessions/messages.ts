@@ -187,14 +187,20 @@ async function admissionRefusal(
   return busy ? failure('session_busy') : undefined;
 }
 
-/** Dispatches a prepared intent to Pi and marks it accepted, or withdraws it on a definitive refusal. */
+type MessageInput = NonNullable<Awaited<ReturnType<typeof messageInput>>>;
+
+/**
+ * Dispatches a prepared intent to Pi and marks it accepted, or withdraws it on a definitive refusal. `built` is the
+ * input of a message admitted in this same call; an intent from an earlier call has its input built again.
+ */
 async function dispatchPrepared(
   host: MessageHost,
   conversationId: string,
   operation: MessageOperation,
   previousMessage: string | undefined,
+  built?: MessageInput,
 ): Promise<Result<OperationReceipt>> {
-  const input = await messageInput(host, operation.request.text, operation.request.attachments);
+  const input = built ?? (await messageInput(host, operation.request.text, operation.request.attachments));
 
   if (!input) {
     // An admitted message whose upload is gone since must not stay unresolved and hold the session.
@@ -300,14 +306,17 @@ export async function submitMessage(
   if (!operation && conversationId !== session.activeConversationId) return failure('conversation_not_active');
 
   if (!modelReady) return failure('model_unavailable');
+  let input: MessageInput | undefined;
 
   if (!operation) {
     const refused = await admissionRefusal(host, session, request);
 
     if (refused) return refused;
 
-    // Validate attachments before writing the prepared intent so a missing upload never touches storage.
-    if (!(await messageInput(host, request.text, request.attachments))) return failure('attachment_not_found');
+    // Built before the intent is written, so a message whose upload is missing leaves no intent behind.
+    input = await messageInput(host, request.text, request.attachments);
+
+    if (!input) return failure('attachment_not_found');
 
     operation = MessageOperation.parse({
       request,
@@ -328,7 +337,7 @@ export async function submitMessage(
     await admitMessage(host.storage, operation);
   }
 
-  return dispatchPrepared(host, conversationId, operation, previousMessage);
+  return dispatchPrepared(host, conversationId, operation, previousMessage, input);
 }
 
 /** The receipt of a message or cancellation in any conversation of the session. */
