@@ -16,6 +16,7 @@ Rules for working in this repo. Read the docs below before starting; they hold e
 
 - **Build order:** write the protocol (`protocol/`) and its tests first, then the backend (`server/`), then its API routes. Each step ships working and tested before the next starts.
 - **Stay within the release scope.** Follow the immediate priorities in [`docs/mvp.md`](docs/mvp.md). Backlog items are not instructions. Get explicit user direction before promoting V1 work into MVP, and update both documents when priorities change.
+- **No backward compatibility (until turned back on):** never preserve backward compatibility in code — no read-time upgrades, record version fields, legacy decoders, fallbacks, aliases, or compatibility shims — because no client exists and no real threads exist yet. Remove old paths cleanly instead. Only preserve backward compatibility once the user explicitly marks it as needed again.
 - **GitHub:** the agent uses `gh` for everything on GitHub, and nothing needs approval (2026-11-28). Don't bring back native PR tools, approvals or a push policy without the user's direction.
 - **Committing:** when assigned a feature request or spec that changes app functionality, commit atomically without asking, and list the commits at the end. Leave anything else, such as a standalone documentation change, uncommitted for review.
 - **Pull requests:** the body follows [`.github/pull_request_template.md`](.github/pull_request_template.md), with **In short** written for a human skimming it.
@@ -29,7 +30,7 @@ Rules for working in this repo. Read the docs below before starting; they hold e
 The usual miss is a change that works where it was tested and is missing elsewhere. Before calling a change done, go through these and say which applied:
 
 - **Protocol samples:** a new or changed response, event or union variant gets its sample in `protocol/fixtures/` (`pnpm --filter @cloud-swe/protocol fixtures`), which the iOS client decodes.
-- **Stored records:** schemas live in `protocol/src/storage.ts`. Do not add read-time upgrade steps, version fields, or backward-compatibility shims for older stored shapes while there is no shipped client.
+- **Stored records:** schemas live in `protocol/src/storage.ts`. Update them in place; do not add read-time upgrades or version fields while backward compatibility is off.
 - **Model-facing text:** `server/src/prompts/` and tool descriptions reach the model, and the scripted model in `pnpm test` ignores them. Say when a change there is unverified on the real model.
 - **Reverse paths:** every way in has a way out (pause and resume, approve and reject), or a recorded decision that it has none, as rewind does.
 - **Docker and E2B:** say which one verified the change.
