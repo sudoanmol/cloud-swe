@@ -174,15 +174,7 @@ export class SessionThread extends DurableObject<Env> {
     // Pi opened it with the harness, and keeps it after a lost creation receipt.
     const first = await requireConversation(this.harness, FIRST_CONVERSATION);
 
-    await first.configure(
-      {
-        model: {
-          provider: creation.model.provider,
-          modelId: creation.model.id,
-        },
-      },
-      BG,
-    );
+    await first.configure({ model: { provider: creation.model.provider, modelId: creation.model.id } }, BG);
 
     const session = {
       id: creation.sessionId,
@@ -297,8 +289,13 @@ export class SessionThread extends DurableObject<Env> {
     if (!admitted.ok) return admitted;
 
     if (admitted.value.kind === 'accepted') return success(admitted.value.receipt);
+    this.publish();
 
-    return executeCancellation(this.host, admitted.value.operation, (ids) => interruptCommands(this.host, ids));
+    try {
+      return await executeCancellation(this.host, admitted.value.operation, (ids) => interruptCommands(this.host, ids));
+    } finally {
+      this.publish();
+    }
   }
 
   async history(conversationId: string, query: PageQuery): Promise<Response> {

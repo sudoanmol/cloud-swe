@@ -68,7 +68,7 @@ test(
         ),
       );
 
-      await stream.until((state) => runEnded(state.session));
+      await stream.until((state) => runEnded(state.session), 60_000);
       const done = await rig.session(session.id);
 
       // The events after the run ended can trail the server's state by a frame.
