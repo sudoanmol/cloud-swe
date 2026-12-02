@@ -27,6 +27,8 @@ services:
       interval: 2s
       timeout: 2s
       retries: 15
+      start_period: 5s
+      start_interval: 200ms
   # The network-secret egress double: one machine per test, since the daemon owns /etc/hosts, the CA store and :443.
   # Runs as root like E2B's control plane; user work runs as uid 1000, like E2B's `user`.
   egress-sandbox: &egress-double
@@ -57,6 +59,8 @@ services:
       interval: 2s
       timeout: 2s
       retries: 15
+      start_period: 5s
+      start_interval: 200ms
   # A second egress double for the live GitHub test, which runs `gh`, so it never shares a daemon with egress.test.ts.
   github-sandbox: *egress-double
   tests:
