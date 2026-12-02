@@ -16,7 +16,11 @@ import { toolResults } from './provider-request.ts';
 import { commandIdentity, commandProgress, model, waitFor } from './rig.ts';
 import { DockerTtl } from './sandbox-tools.ts';
 
-const KEEPALIVE = { KEEPALIVE_INTERVAL_SECONDS: '1' };
+const KEEPALIVE = {
+  KEEPALIVE_INTERVAL_SECONDS: '1',
+  SANDBOX_STATE_CACHE_MS: '200',
+  COMMAND_RECONCILE_MS: '500',
+};
 
 const IDLE_TTL = workspaceSettings(KEEPALIVE).idleTtlSeconds;
 
@@ -319,7 +323,7 @@ test(
   'a tool call during a run resumes a sandbox the Catalog has seen stopped, instead of failing',
   { timeout: 60_000 },
   async () => {
-    const rig = await lifecycleRig();
+    const rig = await lifecycleRig({ SANDBOX_STATE_CACHE_MS: '200' });
 
     try {
       const session = await rig.create();

@@ -13,6 +13,8 @@ import type { CommandIdentity } from '@cloud-swe/protocol';
 import { commandSession } from './lifecycle-rig.ts';
 import { commandIdentity, commandProgress, waitFor } from './rig.ts';
 
+const FAST = { COMMAND_SILENCE_MS: '2500', COMMAND_STOP_MS: '1500', COMMAND_RECONCILE_MS: '500' };
+
 test(
   'a sandbox API outage longer than a few seconds does not disturb a healthy command',
   { timeout: 60_000 },
@@ -26,15 +28,20 @@ test(
       return outage && method === 'GET' && path.endsWith('/file')
         ? new Response('temporarily unavailable', { status: 503 })
         : undefined;
-    });
+    }, FAST);
 
     try {
-      await session.send('printf before; sleep 8; printf after');
+      await session.send('printf before; sleep 4; printf after');
       // Let the command start before the outage.
-      await setTimeout(1000);
+      await waitFor(
+        async () => dispatches,
+        (count) => count >= 1,
+      );
+      // Let the supervisor write its first heartbeat before the outage starts.
+      await setTimeout(400);
       outage = true;
       // The outage ends before the command does.
-      await setTimeout(6000);
+      await setTimeout(2_000);
       outage = false;
       assert.equal((await session.settled()).run.kind, 'completed');
       assert.equal(session.lastResult()?.isError, false);
@@ -57,7 +64,7 @@ async function orphanedCommand() {
     return stopWrites && path.endsWith('/file') && body.includes('.cancel')
       ? new Response('sandbox unreachable', { status: 503 })
       : undefined;
-  });
+  }, FAST);
 
   const active = await session.send('printf started; sleep 30; printf must-not-survive');
 
@@ -113,7 +120,7 @@ test('a command whose sandbox is deleted ends as deleted, not as silent', { time
     if (path.endsWith('/commands')) sandboxPath = path.replace(/\/commands$/, '');
 
     return undefined;
-  });
+  }, FAST);
 
   try {
     await session.send('sleep 30');
@@ -149,15 +156,15 @@ test('an old heartbeat read just after an outage does not end a running command'
     if (method !== 'GET' || !path.endsWith('/file') || dispatchedAt === undefined) return undefined;
     const elapsed = Date.now() - dispatchedAt;
 
-    if (elapsed < 1000) {
+    if (elapsed < 600) {
       const response = await forward();
       stale = await response.text();
 
       return new Response(stale, { status: response.status });
     }
 
-    // Longer than the silence limit, then one read that still shows the heartbeat from before it.
-    if (elapsed < 17_000) return new Response('sandbox unreachable', { status: 503 });
+    // Longer than the configured 2.5 s silence limit, then one read that still shows the heartbeat from before it.
+    if (elapsed < 3_200) return new Response('sandbox unreachable', { status: 503 });
 
     if (!replayed && stale !== undefined) {
       replayed = true;
@@ -166,10 +173,10 @@ test('an old heartbeat read just after an outage does not end a running command'
     }
 
     return undefined;
-  });
+  }, FAST);
 
   try {
-    await session.send('sleep 22; printf finished');
+    await session.send('sleep 5; printf finished');
     assert.equal((await session.settled()).run.kind, 'completed');
     assert.ok(replayed, 'the stale read was served');
     assert.equal(session.lastResult()?.isError, false);

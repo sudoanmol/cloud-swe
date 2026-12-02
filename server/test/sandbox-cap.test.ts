@@ -383,7 +383,7 @@ test(
 );
 
 test('a resume whose answer is lost keeps counting its sandbox toward the cap', { timeout: 60_000 }, async () => {
-  const rig = await lifecycleRig({ MAX_SANDBOXES: '1' });
+  const rig = await lifecycleRig({ MAX_SANDBOXES: '1', SANDBOX_STATE_CACHE_MS: '200' });
 
   try {
     const first = await rig.create();
@@ -453,7 +453,11 @@ test(
   'a sandbox paused mid-run keeps its slot while its keep-alive resume is on the way',
   { timeout: 120_000 },
   async () => {
-    const rig = await lifecycleRig({ MAX_SANDBOXES: '1', KEEPALIVE_INTERVAL_SECONDS: '1' });
+    const rig = await lifecycleRig({
+      MAX_SANDBOXES: '1',
+      KEEPALIVE_INTERVAL_SECONDS: '1',
+      SANDBOX_STATE_CACHE_MS: '200',
+    });
 
     try {
       const first = await rig.create();

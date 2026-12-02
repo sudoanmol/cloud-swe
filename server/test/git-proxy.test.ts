@@ -213,7 +213,7 @@ test('a failed GitHub token lookup is remembered, so the next request fails fast
 test("GitHub's 429s are retried, and a push body is sent again", { timeout: 180_000 }, async () => {
   const fake = await FakeGitHub.create();
   await fake.repo('octo', 'hello');
-  const worker = await gitWorker(fake, 8804);
+  const worker = await gitWorker(fake, 8804, [], [], { GIT_RETRY_DELAYS_MS: '50,100,150,200,250' });
 
   try {
     const created = await createSession(worker.api, 'https://github.com/octo/hello');
@@ -233,8 +233,8 @@ test("GitHub's 429s are retried, and a push body is sent again", { timeout: 180_
     assert.equal(pushed.code, 0, pushed.output);
     // One warning per retried 429, naming the request and the wait but never the token. Workerd prints each over lines.
     assert.equal(output.split('GitHub rate limited a Git request').length - 1, 2, output);
-    assert.match(output, /path: '\/octo\/hello\.git\/info\/refs',\s+attempt: 1,\s+waitMs: 2000/);
-    assert.match(output, /attempt: 2,\s+waitMs: 4000/);
+    assert.match(output, /path: '\/octo\/hello\.git\/info\/refs',\s+attempt: 1,\s+waitMs: 50/);
+    assert.match(output, /attempt: 2,\s+waitMs: 100/);
     assert.ok(!output.includes(fake.installationToken('octo')));
     assert.equal(fake.refuseGit, 0);
     assert.equal(await fake.sha('octo', 'hello', branch), pushed.output.trim().split('\n').at(-1));

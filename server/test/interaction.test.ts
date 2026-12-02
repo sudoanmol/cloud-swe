@@ -85,7 +85,7 @@ test(
   'a question survives a restart and a stopped sandbox, and its first answer starts one new run',
   { timeout: 120_000 },
   async () => {
-    const rig = await lifecycleRig();
+    const rig = await lifecycleRig({ SANDBOX_STATE_CACHE_MS: '200' });
 
     try {
       const session = await rig.create();
@@ -230,7 +230,7 @@ test(
   'an answer the session refuses is delivered later by the job, with no client retry',
   { timeout: 120_000 },
   async () => {
-    const rig = await lifecycleRig();
+    const rig = await lifecycleRig({ SANDBOX_STATE_CACHE_MS: '200', DELIVERY_INTERVAL_MS: '500' });
 
     try {
       const session = await rig.create();

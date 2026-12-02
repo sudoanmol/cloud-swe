@@ -32,7 +32,7 @@ test('an agent edit replayed after a newer client edit changes nothing', async (
 });
 
 test('environment variables reach agent commands', { timeout: 120_000 }, async (t) => {
-  const rig = await lifecycleRig();
+  const rig = await lifecycleRig({ COMMAND_SILENCE_MS: '2500' });
   const bash = (id: string, command: string) => ({ id, name: 'bash', arguments: { command } });
 
   const calls: Call[][] = [
@@ -56,8 +56,8 @@ test('environment variables reach agent commands', { timeout: 120_000 }, async (
   rig.setIntercept(async ({ path }) => {
     if (delaySync && path.endsWith('/exec')) {
       delaySync = false;
-      // The setup command's own timeout is 30 s, so this is a slow but valid apply.
-      await setTimeout(16_000);
+      // Longer than COMMAND_SILENCE_MS (2.5 s) so it proves a slow sync does not count against the fresh command.
+      await setTimeout(3_200);
     }
 
     return undefined;

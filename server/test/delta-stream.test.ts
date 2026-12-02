@@ -285,7 +285,7 @@ test(
   'a committed tool entry whose remote outcome resolves is sent again with its ID',
   { timeout: 120_000 },
   async () => {
-    const rig = await lifecycleRig();
+    const rig = await lifecycleRig({ COMMAND_RECONCILE_MS: '500' });
     let stopWrites = false;
     let identity: ReturnType<typeof commandIdentity> | undefined;
 
@@ -349,7 +349,7 @@ test(
   'a streaming burst calls no other object; the heartbeat is a session event that reads the sandbox state',
   { timeout: 120_000 },
   async () => {
-    const rig = await lifecycleRig();
+    const rig = await lifecycleRig({ SSE_HEARTBEAT_MS: '4000' });
     const marks = Array.from({ length: 40 }, (_, index) => `<${index}>`);
     rig.setAnswer(() => streamedAnswer(model.id, marks, 50));
 

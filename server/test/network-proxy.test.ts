@@ -167,7 +167,12 @@ test('the /net route swaps network secrets for approved hosts only', { timeout: 
   `;
 
   const mf = runtime(storage, {
-    bindings: { MODEL_ID: model.id, ANTHROPIC_API_KEY: 'fake-key', DOCKER_SANDBOX_ROOT: '1' },
+    bindings: {
+      MODEL_ID: model.id,
+      ANTHROPIC_API_KEY: 'fake-key',
+      DOCKER_SANDBOX_ROOT: '1',
+      SANDBOX_STATE_CACHE_MS: '200',
+    },
     dev: { outboundService: { type: 'worker', worker: 'review-upstream' } },
     workers: [
       {
