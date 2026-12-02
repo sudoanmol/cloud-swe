@@ -234,6 +234,42 @@ test(
   },
 );
 
+type Rig = Awaited<ReturnType<typeof lifecycleRig>>;
+
+/** Saves a message's intent without handing it to Pi, as a crash between the two would leave it. */
+async function seedLost(rig: Rig, session: Session, request: { mode: 'reject' | 'followUp'; attachments?: string[] }) {
+  const operationId = crypto.randomUUID();
+  const runId = crypto.randomUUID();
+
+  const prepared = MessageOperation.parse({
+    request: { operationId, text: 'First message before crash', ...request },
+    model: session.model,
+    receipt: {
+      operationId,
+      sessionId: session.id,
+      conversationId: '1',
+      runId,
+      action: 'submit_message',
+      status: 'accepted',
+      acceptedAt: new Date().toISOString(),
+    },
+    state: 'prepared',
+  });
+
+  const seeded = await fetch(new URL(`/test/sessions/${session.id}/seed-prepared-message`, rig.base()), {
+    method: 'POST',
+    body: JSON.stringify(prepared),
+  });
+
+  assert.equal(seeded.status, 204);
+  assert.equal((await rig.session(session.id)).run.kind, 'uncertain');
+
+  return { operationId, runId };
+}
+
+const message = (rig: Rig, sessionId: string, body: { operationId: string; mode: string; text: string }) =>
+  rig.api(`/v1/sessions/${sessionId}/conversations/1/messages`, body);
+
 test(
   'a prepared message left unresolved by a crash is finished automatically when the next message arrives',
   { timeout: 60_000 },
@@ -242,35 +278,10 @@ test(
 
     try {
       const session = await rig.create();
-      const lostId = crypto.randomUUID();
-      const lostRunId = crypto.randomUUID();
+      const lost = await seedLost(rig, session, { mode: 'followUp' });
 
-      const prepared = MessageOperation.parse({
-        request: { operationId: lostId, mode: 'followUp', text: 'First message before crash' },
-        model: session.model,
-        receipt: {
-          operationId: lostId,
-          sessionId: session.id,
-          conversationId: '1',
-          runId: lostRunId,
-          action: 'submit_message',
-          status: 'accepted',
-          acceptedAt: new Date().toISOString(),
-        },
-        state: 'prepared',
-      });
-
-      const seeded = await fetch(new URL(`/test/sessions/${session.id}/seed-prepared-message`, rig.base()), {
-        method: 'POST',
-        body: JSON.stringify(prepared),
-      });
-
-      assert.equal(seeded.status, 204);
-      const stuck = await rig.session(session.id);
-      assert.equal(stuck.run.kind, 'uncertain');
-
-      // A brand-new message (different operationId, client never retried lostId) finishes the saved intent and unblocks.
-      const next = await rig.api(`/v1/sessions/${session.id}/conversations/1/messages`, {
+      // A brand-new message (different operationId, client never retried the lost one) finishes the saved intent.
+      const next = await message(rig, session.id, {
         operationId: crypto.randomUUID(),
         mode: 'followUp',
         text: 'Second message after crash',
@@ -283,18 +294,82 @@ test(
       );
       await rig.settled(session.id);
 
-      // If the original client still retries lostId later, it gets its original receipt without running twice.
+      // If the original client still retries the lost message later, it gets its original receipt without running twice.
       const beforeReplay = rig.bodies.length;
 
-      const replay = await rig.api(`/v1/sessions/${session.id}/conversations/1/messages`, {
-        operationId: lostId,
+      const replay = await message(rig, session.id, {
+        operationId: lost.operationId,
         mode: 'followUp',
         text: 'First message before crash',
       });
 
       assert.equal(replay.status, 202);
-      assert.equal(OperationReceipt.parse(await replay.json()).runId, lostRunId);
+      assert.equal(OperationReceipt.parse(await replay.json()).runId, lost.runId);
       assert.equal(rig.bodies.length, beforeReplay);
+    } finally {
+      await rig.close();
+    }
+  },
+);
+
+test(
+  'an unresolved message whose upload is gone is withdrawn, and the next message runs alone',
+  { timeout: 60_000 },
+  async () => {
+    const rig = await lifecycleRig();
+
+    try {
+      const session = await rig.create();
+      const lost = await seedLost(rig, session, { mode: 'followUp', attachments: [crypto.randomUUID()] });
+
+      const next = await message(rig, session.id, {
+        operationId: crypto.randomUUID(),
+        mode: 'followUp',
+        text: 'Second message after crash',
+      });
+
+      assert.equal(next.status, 202, await next.clone().text());
+      assert.equal((await rig.settled(session.id)).run.kind, 'completed');
+      assert.equal(rig.bodies.join('\n').includes('First message before crash'), false, 'the lost message never ran');
+
+      const receipt = await rig.api(`/v1/sessions/${session.id}/operations/${lost.operationId}`);
+      assert.equal(receipt.status, 404);
+      assert.equal(ApiError.parse(await receipt.json()).error.code, 'operation_not_found');
+    } finally {
+      await rig.close();
+    }
+  },
+);
+
+test(
+  'an unresolved reject-mode message is withdrawn when the session is busy, and the run it interrupted shows again',
+  { timeout: 60_000 },
+  async () => {
+    const rig = await lifecycleRig();
+
+    try {
+      const session = await rig.create();
+      const running = await rig.accepted(await rig.send(session.id, 'go', undefined, rig.bash('sleep 30')));
+      await waitFor(
+        async () => rig.requests('POST', /\/commands$/).length,
+        (count) => count >= 1,
+      );
+      await seedLost(rig, session, { mode: 'reject' });
+
+      // The next request finds the session busy: the saved message is withdrawn like any refused one, and so is this one.
+      const next = await message(rig, session.id, {
+        operationId: crypto.randomUUID(),
+        mode: 'reject',
+        text: 'Second message after crash',
+      });
+
+      assert.equal(next.status, 409, await next.clone().text());
+      assert.equal(ApiError.parse(await next.json()).error.code, 'session_busy');
+
+      // No longer uncertain, and the conversation's current message is the running one again.
+      const after = await rig.session(session.id);
+      assert.deepEqual(after.run, { kind: 'running', runId: running.runId });
+      assert.equal(rig.bodies.join('\n').includes('First message before crash'), false, 'the lost message never ran');
     } finally {
       await rig.close();
     }
