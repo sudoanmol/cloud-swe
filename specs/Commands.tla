@@ -401,5 +401,5 @@ LostStaysDead == [][(rec \in {"lost", "notStarted"} /\ child = "never") => child
 
 LostIsMarked == rec = "lost" => (marker \/ gone)
 
-EndIsFinal == [][rec \in Ended => rec' = rec]_vars
+EndIsFinal == [][(rec \in Ended) => rec' = rec]_vars
 ====
