@@ -219,7 +219,10 @@ test(
       assert.equal(cancel.status, 202, await cancel.clone().text());
       assert.equal((await rig.settled(session.id)).run.kind, 'cancelled');
 
-      const [b, a] = await commands(rig, session.id);
+      // The two start in parallel, so their order in the list is not fixed: find each by its command.
+      const listed = await commands(rig, session.id);
+      const a = listed.find(({ command }) => command.includes('a.pid'));
+      const b = listed.find(({ command }) => command.includes('b.pid'));
       assert.ok(a && b);
       assert.equal((await output(rig, session, a.id)).command.state, 'running', 'cancelling a run stops none');
       const aPids = await pidsOf(id, 'a.pid', 'a-child.pid');
