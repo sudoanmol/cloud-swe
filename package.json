@@ -13,7 +13,7 @@
     "lint:fix": "oxlint --type-aware --fix",
     "knip": "knip",
     "leaks": "gitleaks git --redact --no-banner --log-level warn",
-    "verify": "node scripts/verify.mjs",
+    "verify": "node scripts/verify-drift.mjs && node scripts/verify.mjs",
     "prepare": "husky"
   },
   "devDependencies": {

@@ -30,6 +30,12 @@ jobs:
       - run: pnpm knip
       # The TLA+ models in specs/.
       - run: pnpm verify
+      # Fail any PR that edits a modelled file without also re-confirming its TLA+ model.
+      - name: Check TLA+ models for code drift
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.sha }}"
+          node scripts/verify-drift.mjs "${{ github.event.pull_request.base.sha }}"
 
   leaks:
     runs-on: ubuntu-latest
