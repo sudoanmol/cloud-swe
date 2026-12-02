@@ -91,7 +91,6 @@ How the server tests stay fast and free of races. A test that breaks one of thes
 - **An event-stream wait is bounded.** `stream.until()` fails after 10 s unless given a limit, which is less than one heartbeat, so a push the server forgot fails the test and does not arrive with the next heartbeat. Pass a longer limit only in a live test.
 - **A test that expects to find nothing first proves it can find something,** as the model-key scan in `server/test/credentials.test.ts` does with a planted marker, and `PRINT_CONTROL` does for logs.
 - **A crash between two writes is staged by making only the first one:** `/test/sessions/:sessionId/seed-prepared-message` in `server/test/runtime.ts` saves a message's intent without handing it to Pi.
-- **Every stored record kind has a fixture.** `server/test/stored-records.test.ts` fails when a `storedRecord` exported from `protocol/src/storage.ts` is missing from `COVERED_STORED_RECORDS`. Add the fixture row first, then the name.
 - **CI reruns a failed test once, and a flake is still a bug.** `scripts/server-test.mjs` does it only when `CI_RETRY_FLAKES=1`, so local runs never retry. A test that passed on its second try is named in a warning and in the job summary. Fix its race. Don't raise its timeout or leave it to the retry.
 
 ## Lessons
