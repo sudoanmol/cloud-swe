@@ -97,7 +97,7 @@ Use `pnpm dev` for Wrangler or `pnpm --filter server deploy` for deployment. Con
 | `PUBLIC_URL`                                       | This Worker's base URL, for the sign-in callback, the Git proxy and `/net`                                                        |
 | `WORKSPACE_TEMPLATES`                              | Comma-separated E2B template names sessions may request                                                                           |
 | `WORKSPACE_BACKEND`                                | `e2b`; `docker` only inside `pnpm test` (explicit, no silent fallback)                                                            |
-| `MODEL_ID`                                         | The only permitted Anthropic model                                                                                                |
+| `MODEL_ID`                                         | The default model; must be one of `MODEL_IDS` (`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`)                        |
 | `ATTACHMENTS`, `ATTACHMENTS_PUBLIC_URL`            | The public image bucket and its base URL, both set in `wrangler.jsonc`                                                            |
 | `DOCKER_SANDBOX_URL`, `DOCKER_SANDBOX_TOKEN`       | Docker provisioning test double, reachable from the Worker                                                                        |
 | `DOCKER_SANDBOX_ROOT`                              | `1` only when the Docker double runs as root (the egress doubles); without it no egress daemon, so no network secrets and no `gh` |
@@ -115,6 +115,6 @@ curl "$API_URL/v1/sessions" \
   -d '{"operationId":"e82d700b-576c-4d17-b2f5-ef33ca24c5e3"}'
 ```
 
-`template` and `model` are optional: without them the session gets the first entry of `WORKSPACE_TEMPLATES` and `MODEL_ID`. Generate the operation ID once and keep it for retries. First creation returns 201; a retry with the same body as first sent returns 200 and the same application/native session. Any other body under the same ID, including one that names a default the first left out, returns 409. No credentials appear in request bodies, session records, or responses.
+`template` and `model` are optional: without them the session gets the first entry of `WORKSPACE_TEMPLATES` and `MODEL_ID` at `high` effort. `PATCH /v1/sessions/:sessionId` with `{"model":{"provider":"anthropic","id":"claude-opus-5-5","effort":"max"}}` changes the model and effort from the next model request. Generate the operation ID once and keep it for retries. First creation returns 201; a retry with the same body as first sent returns 200 and the same application/native session. Any other body under the same ID, including one that names a default the first left out, returns 409. No credentials appear in request bodies, session records, or responses.
 
 This is deliberately a single personal principal, not multi-user tenancy. Signing in again keeps the same personal catalog. Creation intents persist before opening Pi; a crash after Pi opens but before indexing is repaired by retrying the original operation ID, targeting the same Thread/root.
