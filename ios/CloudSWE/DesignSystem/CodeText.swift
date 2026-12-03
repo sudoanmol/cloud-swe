@@ -219,13 +219,19 @@ struct DSCodeBlock: View {
             pair.visual.contains { $0.columnCount > columns }
         }
 
+        let maxCols = rendered.flatMap(\.visual).map(\.columnCount).max() ?? 0
+        let minRowWidth = max(
+            measuredWidth,
+            CGFloat(maxCols) * characterAdvance + gutterWidth + (showsCardBackground ? DSSpacing.md * 2 : 0)
+        )
+
         Group {
             if needsHorizontalScroll {
                 ScrollView(.horizontal, showsIndicators: true) {
-                    codeRows(rendered: rendered, gutterWidth: gutterWidth, allowOverflow: true)
+                    codeRows(rendered: rendered, gutterWidth: gutterWidth, minRowWidth: minRowWidth, allowOverflow: true)
                 }
             } else {
-                codeRows(rendered: rendered, gutterWidth: gutterWidth, allowOverflow: false)
+                codeRows(rendered: rendered, gutterWidth: gutterWidth, minRowWidth: measuredWidth, allowOverflow: false)
             }
         }
         .padding(.vertical, showsCardBackground ? DSSpacing.md : 0)
@@ -249,6 +255,7 @@ struct DSCodeBlock: View {
     private func codeRows(
         rendered: [(line: DSCodeLine, visual: [DSCodeWrapper.VisualLine])],
         gutterWidth: CGFloat,
+        minRowWidth: CGFloat,
         allowOverflow: Bool
     ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -257,7 +264,8 @@ struct DSCodeBlock: View {
                     ForEach(Array(pair.visual.enumerated()), id: \.offset) { offset, visualLine in
                         HStack(alignment: .firstTextBaseline, spacing: 0) {
                             if showsLineNumbers {
-                                Text(offset == 0 ? (pair.line.lineNumber.map(String.init) ?? "") : "")
+                                let gutterText = offset == 0 ? (pair.line.lineNumber.map(String.init) ?? " ") : " "
+                                Text(gutterText)
                                     .font(DSType.monoLineNumber)
                                     .monospacedDigit()
                                     .foregroundStyle(DSColor.textTertiary)
@@ -277,6 +285,7 @@ struct DSCodeBlock: View {
                         .padding(.vertical, 2)
                     }
                 }
+                .frame(minWidth: minRowWidth, alignment: .leading)
                 .background(pair.line.highlight.backgroundColor)
                 .overlay(alignment: .leading) {
                     if pair.line.highlight == .focused {

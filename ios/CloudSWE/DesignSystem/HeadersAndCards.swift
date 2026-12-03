@@ -350,7 +350,7 @@ struct DSDockedRequestCard<Content: View, Footer: View>: View {
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(pager.onPrevious != nil ? DSColor.textPrimary : DSColor.controlTrack)
+                    .foregroundStyle(pager.onPrevious != nil ? DSColor.textPrimary : DSColor.textTertiary.opacity(0.45))
                     .frame(width: DSSize.minTapTarget, height: DSSize.minTapTarget)
                     .contentShape(Rectangle())
             }
@@ -368,7 +368,7 @@ struct DSDockedRequestCard<Content: View, Footer: View>: View {
             } label: {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(pager.onNext != nil ? DSColor.textPrimary : DSColor.controlTrack)
+                    .foregroundStyle(pager.onNext != nil ? DSColor.textPrimary : DSColor.textTertiary.opacity(0.45))
                     .frame(width: DSSize.minTapTarget, height: DSSize.minTapTarget)
                     .contentShape(Rectangle())
             }
