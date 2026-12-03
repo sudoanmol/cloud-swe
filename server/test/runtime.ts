@@ -20,7 +20,7 @@ const template = 'base';
 export const token = randomBytes(32).toString('hex');
 
 /** The model the Worker is configured with when a test sets no MODEL_ID. */
-export const configuredModel = { provider: 'anthropic', id: 'configured-model' };
+export const configuredModel = { provider: 'anthropic', id: 'claude-haiku-5-5' } as const;
 
 /** What `/test/sessions/:sessionId/print` makes that session's Thread print. */
 export const PRINT_CONTROL = 'Thread positive control';

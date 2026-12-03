@@ -247,6 +247,7 @@ export async function fillSummaries(storage: DurableObjectStorage) {
       preview: null,
       run: { kind: 'idle' },
       openRequests: 0,
+      baseRepo: null,
       archivedAt: null,
       createdAt,
       updatedAt: createdAt,

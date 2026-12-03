@@ -15,7 +15,7 @@ import {
   ListSessionsResponse,
   OperationParams,
   PageQuery,
-  RenameSessionRequest,
+  UpdateSessionRequest,
   RewindRequest,
   SessionParams,
   SubmitMessageRequest,
@@ -164,7 +164,7 @@ export function sessionRoutes(app: App): void {
 
   app.patch(
     '/v1/sessions/:sessionId',
-    postToThread(SessionParams, RenameSessionRequest, (thread, { title }) => thread.update({ title })),
+    postToThread(SessionParams, UpdateSessionRequest, (thread, change) => thread.update(change)),
   );
 
   app.post(

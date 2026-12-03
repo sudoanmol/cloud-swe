@@ -19,7 +19,7 @@ import { secretRequestProjection } from '../tools/secret-requests.ts';
 import { readTodos } from '../tools/todo.ts';
 import { compactionState } from './compaction.ts';
 import { messageState } from './messages.ts';
-import { sessionUsage } from './models.ts';
+import { effortOf, sessionUsage } from './models.ts';
 import { requireConversation } from './pi.ts';
 
 /**
@@ -75,12 +75,12 @@ export async function sessionProjection(host: ToolHost, workspace: Session['work
     todos: await readTodos(await host.harness.pi(), conversation.id),
     backgroundCommands: await backgroundProjection(host.storage),
     usage: await sessionUsage(host.harness),
-    model: { provider: agent.model.provider, id: agent.model.modelId },
+    model: { provider: agent.model.provider, id: agent.model.modelId, effort: effortOf(agent.thinkingLevel) },
     pending,
   });
 }
 
-/** What the session's list row needs, without the repos, todos, background commands, usage, model and compaction of the full view. */
+/** What the session's list row needs, without the todos, background commands, usage, model and compaction of the full view. */
 export async function listProjection(host: ToolHost): Promise<SessionSummarySource> {
   const { saved, shown } = await sessionCore(host);
 
@@ -88,6 +88,7 @@ export async function listProjection(host: ToolHost): Promise<SessionSummarySour
     ...shown,
     id: saved.id,
     title: saved.title,
+    repos: (await readRepos(host.storage)).map(repoView),
     activeConversationId: saved.runtime.conversationId,
     archivedAt: saved.archivedAt,
     createdAt: saved.createdAt,

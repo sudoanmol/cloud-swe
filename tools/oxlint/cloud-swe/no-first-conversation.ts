@@ -3,7 +3,7 @@ import { defineRule } from '@oxlint/plugins';
 // Only these create a session's first conversation; everything else follows the active one, which a rewind moves.
 const CREATORS = [
   '/server/src/sessions/pi.ts',
-  '/server/src/sessions/thread.ts',
+  '/server/src/sessions/setup.ts',
   '/server/src/sessions/catalog-store.ts',
 ];
 

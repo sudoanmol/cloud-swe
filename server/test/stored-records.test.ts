@@ -362,7 +362,8 @@ test('version-0 Thread and Catalog rows read through the current code', async ()
   });
 
   // Version 1 lifted the template and model out of the request, which keeps what the client sent.
-  const lifted = { template: 'cloud-swe', model: V0.creation.request.model, version: 1 };
+  // Version 2 gave the granted model an effort: every session before it ran at `high`.
+  const lifted = { template: 'cloud-swe', model: { ...V0.creation.request.model, effort: 'high' }, version: 2 };
   const creation = await readCreation(rows, op);
   assert.deepEqual(creation, { ...V0.creation, ...lifted });
   assert.deepEqual(await readSessionCreation(rows, sessionId), { ...V0.plainCreation, ...lifted });
@@ -444,12 +445,15 @@ test('version-0 rows project to the public shapes clients get', async () => {
   // The session as a client sees it: its active conversation, no provider, capabilities, approvals or pull requests, and
   // no title yet.
   const { runtime, capabilities: _capabilities, approvals: _approvals, pullRequests: _pulls, ...shown } = V0.session;
-  const { id: _id, workspace, environment: _environment, createdAt: _createdAt, ...live } = shown;
+  const { id: _id, workspace, environment: _environment, createdAt: _createdAt, ...old } = shown;
+  // The model's effort is read live from Pi, like the run.
+  const live = { ...old, model: { ...old.model, effort: 'high' as const } };
   const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const usage = { ...tokens, totalTokens: 0, cost: { ...tokens, total: 0 } };
 
   assert.deepEqual(sessionView(stored, { ...live, run: { kind: 'idle' }, usage, workspaceState }), {
     ...shown,
+    model: live.model,
     title: null,
     archivedAt: null,
     activeConversationId: runtime.conversationId,
@@ -527,6 +531,7 @@ test('sessions indexed before list rows are listed once the Catalog starts, with
     run: { kind: 'idle' },
     openRequests: 0,
     activeConversationId: '1',
+    baseRepo: null,
     archivedAt: null,
   };
 
@@ -781,15 +786,68 @@ test('sessions and list rows from before archiving read as unarchived, and a tom
   const catalog = rows as never;
 
   assert.deepEqual(await readSession(rows), { ...session, archivedAt: null, version: 2 });
-  assert.deepEqual(reading(StoredSessionSummary).parse(summary), { ...summary, archivedAt: null, version: 1 });
+  const upgraded = { ...summary, archivedAt: null, baseRepo: null, version: 2 };
+  assert.deepEqual(reading(StoredSessionSummary).parse(summary), upgraded);
 
   const { sessionId: id, version: _version, ...shown } = summary;
   assert.deepEqual((await listSummaries(catalog, 'activity', undefined, 10)).sessions, [
-    { ...shown, id, archivedAt: null },
+    { ...shown, id, archivedAt: null, baseRepo: null },
   ]);
   assert.deepEqual(await listSummaries(catalog, 'archived', undefined, 10), { sessions: [], next: undefined });
 
   assert.deepEqual(await listDeletions(catalog), [deletion]);
+});
+
+// Captured 2026-12-02: a creation and a list row as the code before efforts and `baseRepo` stored them. Do not edit.
+const BEFORE_EFFORT = {
+  creation: {
+    request: {
+      operationId: '0d1e2f3a-4b5c-4d6e-8f7a-8b9c0d1e2f3a',
+      repo: { url: 'https://github.com/octo/hello', branch: 'main' },
+      model: { provider: 'anthropic', id: 'claude-sonnet-5-5' },
+    },
+    template: 'cloud-swe',
+    model: { provider: 'anthropic', id: 'claude-sonnet-5-5' },
+    sessionId: '1e2f3a4b-5c6d-4e7f-8a9b-0c1d2e3f4a5b',
+    workspaceId: '2f3a4b5c-6d7e-4f8a-9b0c-1d2e3f4a5b6c',
+    createdAt: '2026-12-01T09:00:00.000Z',
+    version: 1,
+  },
+  summary: {
+    sessionId: '1e2f3a4b-5c6d-4e7f-8a9b-0c1d2e3f4a5b',
+    activeConversationId: '1',
+    title: 'Fix the login bug',
+    preview: 'Done: the token check now allows the last millisecond',
+    run: { kind: 'idle' },
+    openRequests: 0,
+    archivedAt: null,
+    createdAt: '2026-12-01T09:00:00.000Z',
+    updatedAt: '2026-12-01T09:20:00.000Z',
+    version: 1,
+  },
+};
+
+test('a creation from before efforts starts at high, and a list row from before baseRepo shows none', async () => {
+  const { creation, summary } = BEFORE_EFFORT;
+
+  const rows = memoryStorage(
+    new Map<string, unknown>([
+      [`id:${creation.sessionId}`, creation],
+      [`activity:${summary.updatedAt}:${summary.sessionId}`, summary],
+      [`summary:${summary.sessionId}`, `activity:${summary.updatedAt}:${summary.sessionId}`],
+    ]),
+  );
+
+  const effort = { ...creation.model, effort: 'high' };
+  assert.deepEqual(await readSessionCreation(rows, creation.sessionId), { ...creation, model: effort, version: 2 });
+
+  // A retry of that creation with the same body is still the same request.
+  const resent = SessionCreation.shape.request.parse(CreateSessionRequest.parse(creation.request));
+  assert.ok(sameRequest(SessionCreation.shape.request.parse(creation.request), resent));
+
+  const { sessions } = await listSummaries(rows, 'activity', undefined, 10);
+  const { sessionId: id, version: _version, ...shown } = summary;
+  assert.deepEqual(sessions, [{ ...shown, id, baseRepo: null }]);
 });
 
 // Captured 2026-12-01 for the four remaining version-0 stored record kinds. Do not edit: a later change to any of

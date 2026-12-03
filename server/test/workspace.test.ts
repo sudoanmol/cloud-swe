@@ -31,7 +31,7 @@ function creation(): SessionCreation {
       model: { provider: 'anthropic', id: 'configured-model' },
     },
     template: 'base',
-    model: { provider: 'anthropic', id: 'configured-model' },
+    model: { provider: 'anthropic', id: 'configured-model', effort: 'high' },
     sessionId: crypto.randomUUID(),
     workspaceId: crypto.randomUUID(),
     createdAt: new Date().toISOString(),

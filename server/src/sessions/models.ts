@@ -1,10 +1,10 @@
 /**
  * Path: server/src/sessions/models.ts
- * Used by: server/src/sessions/{projection,thread}.ts.
+ * Used by: server/src/sessions/{projection,setup,thread}.ts.
  * Purpose: Pi model setup: read-only credentials, the usable context cap, and a provider wrapper that replaces provider errors with fixed safe messages Pi classifies the same way.
  */
 
-import type { RunFailureCode, SessionUsage } from '@cloud-swe/protocol';
+import { DEFAULT_EFFORT, type RunFailureCode, type SessionUsage, ThinkingEffort } from '@cloud-swe/protocol';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import type {
   Api,
@@ -161,6 +161,20 @@ export function sessionModels(
 
   return models;
 }
+
+/** Points a conversation at a model and effort, which Pi reads before every model request. A left-out effort stays. */
+export async function chooseModel(
+  conversation: Conversation,
+  choice: { provider: string; id: string; effort?: ThinkingEffort },
+) {
+  const model = { provider: choice.provider, modelId: choice.id };
+
+  await conversation.configure(choice.effort ? { model, thinkingLevel: choice.effort } : { model }, BG);
+}
+
+/** The effort a conversation runs at. One configured before efforts has none, so Pi sends Anthropic's default, `high`. */
+export const effortOf = (thinkingLevel: string): ThinkingEffort =>
+  ThinkingEffort.safeParse(thinkingLevel).data ?? DEFAULT_EFFORT;
 
 /**
  * Whether the conversation's configured model has a catalog entry and credentials. An unreachable credential store

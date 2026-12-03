@@ -1,6 +1,6 @@
 /**
  * Path: server/src/git/clone.ts
- * Used by: server/src/git/tools.ts, server/src/sessions/thread.ts.
+ * Used by: server/src/git/tools.ts, server/src/sessions/setup.ts.
  * Purpose: Builds the sandbox script that clones a registered repo, makes the app's bot the commit author and credits the signed-in account as co-author, prepares Git access for it, and registers and starts the repo requested at session creation.
  */
 
