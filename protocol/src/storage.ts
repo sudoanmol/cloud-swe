@@ -177,7 +177,8 @@ const Attachments = z.array(AttachmentId).optional();
 export const MessageOperation = storedRecord(
   {
     request: z.object({ operationId: OperationId, mode: MessageMode, text: z.string(), attachments: Attachments }),
-    model: Model,
+    // Rows written before 2026-12-02 also carry the session's model, which this schema drops: the model can change
+    // between messages, so a retry is matched by its request alone.
     receipt: MessageReceipt,
     state: z.enum(['prepared', 'accepted']),
     // Server-written context for the model, delivered as its own transcript entry before this message. Never part of

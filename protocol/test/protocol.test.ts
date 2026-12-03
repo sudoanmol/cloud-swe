@@ -176,10 +176,9 @@ test('cancellation targets a run, and a receipt means admission rather than comp
   assert.equal(OperationReceipt.safeParse({ ...receipt, status: 'completed' }).success, false);
 });
 
-test('message intents retain text and model identity separately from confirmed admission', () => {
+test('message intents retain the request separately from confirmed admission, and drop a stored model', () => {
   const operation = {
     request: { operationId: id, mode: 'reject', text: 'hello' },
-    model: session.model,
     receipt: {
       operationId: id,
       sessionId: id,
@@ -194,7 +193,8 @@ test('message intents retain text and model identity separately from confirmed a
 
   assert.ok(MessageOperation.safeParse(operation).success);
   assert.ok(MessageOperation.safeParse({ ...operation, state: 'accepted' }).success);
-  assert.equal(MessageOperation.safeParse({ ...operation, model: undefined }).success, false);
+  // Rows from before 2026-12-02 carry the session's model, which a retry no longer compares.
+  assert.equal('model' in MessageOperation.parse({ ...operation, model: session.model }), false);
   assert.equal(
     MessageOperation.safeParse({ ...operation, receipt: { ...operation.receipt, action: 'cancel_run' } }).success,
     false,

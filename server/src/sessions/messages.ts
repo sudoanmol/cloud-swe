@@ -289,8 +289,7 @@ export async function submitMessage(
   if (operation) {
     if (
       operation.receipt.conversationId !== conversationId ||
-      !sameRequest(operation.request, MessageOperation.shape.request.parse(request)) ||
-      !sameRequest(operation.model, MessageOperation.shape.model.parse(session.model))
+      !sameRequest(operation.request, MessageOperation.shape.request.parse(request))
     ) {
       return failure('operation_conflict');
     }
@@ -320,7 +319,6 @@ export async function submitMessage(
 
     operation = MessageOperation.parse({
       request,
-      model: session.model,
       receipt: {
         operationId: request.operationId,
         sessionId: session.id,

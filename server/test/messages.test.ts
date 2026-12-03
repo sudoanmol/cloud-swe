@@ -20,7 +20,7 @@ import { z } from 'zod';
 import { DockerWorkspaceInfo } from '../src/workspaces/docker.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer, providerError } from './model-answer.ts';
-import { headers, model, runEnded, storedText, waitFor } from './rig.ts';
+import { callApi, headers, model, runEnded, storedText, waitFor } from './rig.ts';
 import { runtime, type RuntimeOptions } from './runtime.ts';
 import { TOOL_NAMES } from './tool-names.ts';
 
@@ -243,7 +243,6 @@ async function seedLost(rig: Rig, session: Session, request: { mode: 'reject' | 
 
   const prepared = MessageOperation.parse({
     request: { operationId, text: 'First message before crash', ...request },
-    model: session.model,
     receipt: {
       operationId,
       sessionId: session.id,
@@ -370,6 +369,54 @@ test(
       const after = await rig.session(session.id);
       assert.deepEqual(after.run, { kind: 'running', runId: running.runId });
       assert.equal(rig.bodies.join('\n').includes('First message before crash'), false, 'the lost message never ran');
+    } finally {
+      await rig.close();
+    }
+  },
+);
+
+test(
+  'a retry after the model changed gets its first receipt, whether the message ran or was only saved',
+  { timeout: 60_000 },
+  async () => {
+    const rig = await lifecycleRig();
+
+    try {
+      const session = await rig.create();
+
+      const switchModel = async (id: string) => {
+        const model = { provider: 'anthropic', id, effort: 'low' };
+        const changed = await callApi(rig.base(), `/v1/sessions/${session.id}`, 'PATCH', { model });
+        assert.equal(changed.status, 200, await changed.clone().text());
+      };
+
+      const sent = { operationId: crypto.randomUUID(), mode: 'followUp', text: 'Ran before the switch' };
+      const first = await message(rig, session.id, sent);
+      assert.equal(first.status, 202, await first.clone().text());
+      const receipt = OperationReceipt.parse(await first.json());
+      await rig.settled(session.id);
+
+      await switchModel('claude-opus-5-5');
+      const ran = rig.bodies.length;
+      const retried = await message(rig, session.id, sent);
+      assert.equal(retried.status, 202, await retried.clone().text());
+      assert.deepEqual(OperationReceipt.parse(await retried.json()), receipt);
+      assert.equal(rig.bodies.length, ran, 'the retry runs nothing');
+
+      // Saved but never handed to Pi, as a crash between the two leaves it: the retry finishes it once.
+      const lost = await seedLost(rig, session, { mode: 'followUp' });
+      await switchModel('claude-haiku-5-5');
+
+      const finished = await message(rig, session.id, {
+        operationId: lost.operationId,
+        mode: 'followUp',
+        text: 'First message before crash',
+      });
+
+      assert.equal(finished.status, 202, await finished.clone().text());
+      assert.equal(OperationReceipt.parse(await finished.json()).runId, lost.runId);
+      await rig.settled(session.id);
+      assert.equal(rig.bodies.filter((body) => body.includes('First message before crash')).length, 1);
     } finally {
       await rig.close();
     }
