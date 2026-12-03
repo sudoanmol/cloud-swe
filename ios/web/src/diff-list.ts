@@ -1,7 +1,7 @@
 /**
  * Path: ios/web/src/diff-list.ts
  * Used by: ios/web/src/main module
- * Purpose: Turns the changed files the app sends into CodeView items, one card per file, and draws each card's header.
+ * Purpose: Turns the changed files the app sends into CodeView items, one per file, and fills the slots of the library's own file header.
  */
 
 import { type CodeViewItem, type FileDiffMetadata, parsePatchFiles } from '@pierre/diffs';
@@ -9,14 +9,22 @@ import { type CodeViewItem, type FileDiffMetadata, parsePatchFiles } from '@pier
 import { post } from './bridge.ts';
 import type { DiffFile, DiffPayload } from './payload.ts';
 
-// What a card can show under its header. `none` is a file with nothing to expand, such as a pure rename.
-type Body = { kind: 'diff'; diff: FileDiffMetadata } | { kind: 'note'; text: string } | { kind: 'none' };
+// What a file shows under its header. `none` has nothing to expand, such as a pure rename; it keeps the parsed diff
+// when there is one, so the header still shows the old name.
+type Body =
+  | { kind: 'diff'; diff: FileDiffMetadata }
+  | { kind: 'note'; text: string }
+  | { kind: 'none'; diff: FileDiffMetadata | null };
 
 interface Card {
   file: DiffFile;
   body: Body;
   version: number;
 }
+
+// The library counts the lines in the patch it was given. The server's counts cover the whole file, which matters
+// when the patch was cut short, so the header shows those instead, as T3 Code does for files it loads lazily.
+export const hideLibraryCounts = '[data-additions-count], [data-deletions-count] { display: none; }';
 
 export class DiffList {
   private cards = new Map<string, Card>();
@@ -47,139 +55,97 @@ export class DiffList {
     return changed;
   }
 
-  header(id: string): HTMLElement | undefined {
+  // A button before the file name that collapses or expands the file. The library has no collapse control of its
+  // own; T3 Code puts its toggle in the same slot.
+  prefix(id: string): HTMLElement | undefined {
     const card = this.cards.get(id);
 
-    if (card === undefined) return undefined;
+    if (card?.body.kind !== 'diff') return undefined;
+    const collapsed = this.collapsed.has(id);
+    const button = document.createElement('button');
+    button.className = 'collapse-toggle';
+    button.setAttribute('aria-expanded', String(!collapsed));
+    button.setAttribute('aria-label', id);
+    button.dataset.collapsed = String(collapsed);
+    button.innerHTML =
+      '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    button.addEventListener('click', () => post({ type: 'toggle', path: id }));
 
-    return headerElement(card, this.isCollapsed(card), this.payload);
+    return button;
   }
 
-  private isCollapsed(card: Card): boolean {
-    return card.body.kind !== 'diff' || this.collapsed.has(card.file.path);
+  // A short note after the file name when the file shows less than all of its change.
+  suffix(id: string): HTMLElement | undefined {
+    const card = this.cards.get(id);
+    const note = card === undefined ? null : noteOf(card, this.payload);
+
+    if (note === null) return undefined;
+
+    return span('note', note);
+  }
+
+  // The server's line counts, or the binary label, where the library puts its own counts.
+  metadata(id: string): HTMLElement | undefined {
+    const file = this.cards.get(id)?.file;
+
+    if (file === undefined) return undefined;
+
+    if (file.binary || file.added === null || file.removed === null) return span('note', this.payload.binary);
+    const counts = document.createElement('span');
+    counts.className = 'counts';
+
+    // The library's own rule: deletions when there are any, additions when there are any, and +0 for neither.
+    if (file.removed > 0 || file.added === 0) counts.append(span('deletions', `-${file.removed.toLocaleString()}`));
+
+    if (file.added > 0 || file.removed === 0) counts.append(span('additions', `+${file.added.toLocaleString()}`));
+
+    return counts;
   }
 
   private item(card: Card): CodeViewItem<undefined> {
     const id = card.file.path;
+    const { body, version } = card;
 
-    if (card.body.kind === 'diff')
-      return { id, type: 'diff', fileDiff: card.body.diff, version: card.version, collapsed: this.isCollapsed(card) };
+    if (body.kind === 'diff')
+      return { id, type: 'diff', fileDiff: body.diff, version, collapsed: this.collapsed.has(id) };
 
-    // A card with no code is a collapsed empty file: CodeView draws only its header.
-    return { id, type: 'file', file: { name: id, contents: '', lang: 'text' }, version: card.version, collapsed: true };
+    if (body.kind === 'none' && body.diff !== null)
+      return { id, type: 'diff', fileDiff: body.diff, version, collapsed: true };
+
+    // A file with no diff to show is a collapsed empty file: CodeView draws only its header.
+    return { id, type: 'file', file: { name: id, contents: '', lang: 'text' }, version, collapsed: true };
   }
 }
 
 function bodyOf(file: DiffFile, payload: DiffPayload): Body {
-  if (file.binary) return { kind: 'none' };
+  if (file.binary) return { kind: 'none', diff: null };
 
   if (file.patch === null) return { kind: 'note', text: payload.notShown };
 
   try {
     const diff = parsePatchFiles(file.patch, { cacheKeyPrefix: file.path }).at(0)?.files.at(0);
 
-    if (diff === undefined || diff.hunks.length === 0) return { kind: 'none' };
+    if (diff === undefined) return { kind: 'none', diff: null };
     diff.lang = file.language ?? 'text';
 
-    return { kind: 'diff', diff };
+    return diff.hunks.length === 0 ? { kind: 'none', diff } : { kind: 'diff', diff };
   } catch (error) {
     post({ type: 'error', message: `Patch for ${file.path} did not parse: ${String(error)}` });
 
-    return { kind: 'none' };
+    return { kind: 'none', diff: null };
   }
 }
 
-function headerElement(card: Card, collapsed: boolean, payload: DiffPayload): HTMLElement {
-  const { file, body } = card;
-  const expandable = body.kind === 'diff';
-  const header = document.createElement('div');
-  header.className = 'card-header';
-  header.slot = 'header-custom';
-
-  const row = document.createElement(expandable ? 'button' : 'div');
-  row.className = 'card-row';
-
-  if (expandable) {
-    row.setAttribute('aria-expanded', String(!collapsed));
-    row.addEventListener('click', () => post({ type: 'toggle', path: file.path }));
-  }
-
-  row.append(chevron(body.kind !== 'none', collapsed && expandable), title(file), trailing(file, payload));
-  header.append(row);
-
-  const note = noteOf(card, collapsed, payload);
-
-  if (note !== null) {
-    const element = document.createElement('div');
-    element.className = 'card-note';
-    element.textContent = note;
-    header.append(element);
-  }
-
-  return header;
-}
-
-function noteOf({ file, body }: Card, collapsed: boolean, payload: DiffPayload): string | null {
+function noteOf({ file, body }: Card, payload: DiffPayload): string | null {
   if (body.kind === 'note') return body.text;
 
-  return body.kind === 'diff' && file.patchTruncated && !collapsed ? payload.cutShort : null;
+  return body.kind === 'diff' && file.patchTruncated ? payload.cutShort : null;
 }
 
-function chevron(shown: boolean, collapsed: boolean): HTMLElement {
+function span(className: string, text: string): HTMLElement {
   const element = document.createElement('span');
-  element.className = 'chevron';
-  element.setAttribute('aria-hidden', 'true');
-
-  if (!shown) return element;
-  element.dataset.collapsed = String(collapsed);
-  element.innerHTML =
-    '<svg viewBox="0 0 24 24" width="12" height="12"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-
-  return element;
-}
-
-function title(file: DiffFile): HTMLElement {
-  const element = document.createElement('span');
-  element.className = 'path';
-
-  if (file.oldPath !== null) {
-    element.append(dimmed(`${file.oldPath} → `));
-  }
-
-  const slash = file.path.lastIndexOf('/') + 1;
-
-  if (slash > 0) element.append(dimmed(file.path.slice(0, slash)));
-  element.append(file.path.slice(slash));
-
-  return element;
-}
-
-function dimmed(text: string): HTMLElement {
-  const element = document.createElement('span');
-  element.className = 'dim';
+  element.className = className;
   element.textContent = text;
-
-  return element;
-}
-
-function trailing(file: DiffFile, payload: DiffPayload): HTMLElement {
-  const element = document.createElement('span');
-  element.className = 'counts';
-
-  if (file.binary || file.added === null || file.removed === null) {
-    element.classList.add('label');
-    element.textContent = payload.binary;
-
-    return element;
-  }
-
-  const added = document.createElement('span');
-  added.className = 'added';
-  added.textContent = `+${file.added.toLocaleString()}`;
-  const removed = document.createElement('span');
-  removed.className = 'removed';
-  removed.textContent = `−${file.removed.toLocaleString()}`;
-  element.append(added, ' ', removed);
 
   return element;
 }
