@@ -11,8 +11,9 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
-import { CreateSessionResponse, OperationReceipt, Session } from '@cloud-swe/protocol';
+import { ApiError, CreateSessionResponse, OperationReceipt, Session } from '@cloud-swe/protocol';
 import { BackgroundCommand, BackgroundOutput } from '@cloud-swe/protocol/background';
+import { DirectoryListing, FileContent, FileSearchResult } from '@cloud-swe/protocol/files';
 import { SessionCreation, WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import type { ToolCall } from '@earendil-works/pi-ai';
 import { Sandbox } from 'e2b';
@@ -265,9 +266,33 @@ test(
         await setTimeout(250);
       }
 
+      // The app's file reads on a real sandbox, while the run keeps it awake: each is one command in the workspace.
+      const read = async (route: string) => {
+        const response = await api(`${path}/${route}`);
+        assert.equal(response.status, 200, await response.clone().text());
+
+        return response.json();
+      };
+
+      const listed = DirectoryListing.parse(await read('files'));
+      assert.ok(listed.entries.some((entry) => entry.path === 'note.txt' && entry.kind === 'file'));
+      assert.ok(!listed.entries.some((entry) => entry.name === '.cloud-swe'));
+      const note = FileContent.parse(await read('files/content?path=note.txt'));
+      assert.deepEqual(note, { kind: 'text', path: 'note.txt', size: 7, text: 'edited\n' });
+      assert.deepEqual(
+        FileSearchResult.parse(await read('files/search?query=NOTE')).matches.map((match) => match.path),
+        ['note.txt'],
+      );
+
       // Let the long command start before pausing under it.
       await setTimeout(3000);
       assert.equal(await Sandbox.pause(sandboxId, { apiKey }), true);
+
+      // A read never wakes a paused sandbox.
+      const asleep = await api(`${path}/files`);
+      assert.equal(asleep.status, 409, await asleep.clone().text());
+      assert.equal(ApiError.parse(await asleep.json()).error.code, 'sandbox_not_running');
+      assert.equal((await Sandbox.getInfo(sandboxId, { apiKey })).state, 'paused');
 
       // The branch only E2B takes: a message resumes the sandbox, and its open command stays open.
       await message('A follow-up while paused', 'followUp');
