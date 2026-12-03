@@ -5,7 +5,6 @@
  */
 
 import { createHash, randomBytes } from 'node:crypto';
-import { setTimeout } from 'node:timers/promises';
 
 import {
   APP_REDIRECT_URI,
@@ -15,7 +14,7 @@ import {
   LoginQuery,
 } from '@cloud-swe/protocol/credentials';
 import { betterAuth } from 'better-auth';
-import { bearer } from 'better-auth/plugins';
+import { bearer, genericOAuth } from 'better-auth/plugins';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 
@@ -36,8 +35,8 @@ const APP_CALLBACK_PATH = `${BASE_PATH}/app-callback`;
 
 const SignInRedirect = z.object({ url: z.url() });
 
-// Long enough to outlast the refusal windows measured live (2026-10-30): 15 to 55 seconds, in about a quarter of tries.
-const EXCHANGE_ATTEMPTS = 19;
+// The relay serves GitHub's own path (server/relay/github-token.ts).
+const RELAY_PATH = '/login/oauth/access_token';
 
 const REQUIRED = [
   'BETTER_AUTH_SECRET',
@@ -45,12 +44,18 @@ const REQUIRED = [
   'GITHUB_APP_CLIENT_ID',
   'GITHUB_APP_CLIENT_SECRET',
   'GITHUB_APP_PRIVATE_KEY',
+  'GITHUB_TOKEN_RELAY_URL',
+  'GITHUB_TOKEN_RELAY_KEY',
   'PUBLIC_URL',
 ] satisfies (keyof Env)[];
 
 type Configured = Env & Required<Pick<Env, (typeof REQUIRED)[number]>>;
 
-const configured = (env: Env): env is Configured => REQUIRED.every((name) => Boolean(env[name]));
+// The relay gets the key and the app's client secret, so a relay address that isn't https counts as not set up.
+const secureRelay = (url = '') => URL.canParse(url) && new URL(url).protocol === 'https:';
+
+const configured = (env: Env): env is Configured =>
+  REQUIRED.every((name) => Boolean(env[name])) && secureRelay(env.GITHUB_TOKEN_RELAY_URL);
 
 /** Every route behind it needs sign-in set up, so an unset secret is one clear error instead of a failure later. */
 export async function requireAuthSetup(c: Context<{ Bindings: Env }>, next: () => Promise<void>) {
@@ -76,37 +81,43 @@ function createAuth(env: Configured) {
       increment: (key, ttl) => credentials().authIncrement(key, ttl),
     },
     session: { expiresIn: 30 * 24 * 60 * 60 },
-    // Better Auth drops a profile field marked `input: false`, so this stays settable; only the allowed account has a session.
+    // Only the allowed account has a session.
     user: { additionalFields: { githubId: { type: 'string' } } },
     // Only OAuth state goes in a cookie. GitHub's user token is used once below and never kept.
     account: { storeStateStrategy: 'cookie', storeAccountCookie: false },
     advanced: { ipAddress: { ipAddressHeaders: ['cf-connecting-ip'] } },
-    plugins: [bearer()],
-    socialProviders: {
-      github: {
-        clientId: env.GITHUB_APP_CLIENT_ID,
-        clientSecret: env.GITHUB_APP_CLIENT_SECRET,
-        // The one place an account is accepted: anyone else gets no user and no session.
-        async getUserInfo(tokens) {
-          if (!tokens.accessToken) return null;
-          const profile = await githubProfile(tokens.accessToken).catch(() => undefined);
+    plugins: [
+      bearer(),
+      // GitHub refuses the code exchange from Cloudflare's addresses in bursts (429s), so only that request goes through
+      // the relay on another host. The provider keeps the ID `github`, so the callback stays /v1/auth/callback/github.
+      genericOAuth({
+        config: [
+          {
+            providerId: 'github',
+            name: 'GitHub',
+            clientId: env.GITHUB_APP_CLIENT_ID,
+            clientSecret: env.GITHUB_APP_CLIENT_SECRET,
+            authorizationUrl: 'https://github.com/login/oauth/authorize',
+            tokenUrl: `${env.GITHUB_TOKEN_RELAY_URL.replace(/\/$/, '')}${RELAY_PATH}`,
+            tokenEndpointAuth: { method: 'client_secret_post' },
+            authorizationHeaders: { Authorization: `Bearer ${env.GITHUB_TOKEN_RELAY_KEY}` },
+            // The one place an account is accepted: anyone else gets no user and no session.
+            async getUserInfo(tokens) {
+              if (!tokens.accessToken) return null;
+              const profile = await githubProfile(tokens.accessToken).catch(() => undefined);
 
-          if (!profile || String(profile.id) !== env.GITHUB_ALLOWED_USER_ID) return null;
-          const identity = gitIdentity(profile);
-          await credentials().setGitHubIdentity(identity);
+              if (!profile || String(profile.id) !== env.GITHUB_ALLOWED_USER_ID) return null;
+              const identity = gitIdentity(profile);
+              await credentials().setGitHubIdentity(identity);
 
-          return {
-            user: {
-              name: identity.name,
-              email: identity.email,
-              emailVerified: true,
-              githubId: String(profile.id),
+              return { id: String(profile.id), name: identity.name, email: identity.email, emailVerified: true };
             },
-            data: profile,
-          };
-        },
-      },
-    },
+            // Better Auth drops a profile field marked `input: false`, so githubId stays settable.
+            mapProfileToUser: (profile) => ({ githubId: String(profile.id) }),
+          },
+        ],
+      }),
+    ],
   });
 }
 
@@ -135,21 +146,6 @@ export async function requireSignIn(c: Context<{ Bindings: Env }>, next: () => P
   await next();
 
   return undefined;
-}
-
-// GitHub refuses the Worker's code exchange with a 429 for short windows, before using the code, and Better Auth
-// reports that as invalid_code. The state is still in the request's cookie, so the same callback can simply run again.
-// ponytail: Better Auth hides the status, so a truly bad code also waits out every attempt before its error page.
-async function githubCallback(env: Env, request: Request) {
-  for (let attempt = 1; ; attempt++) {
-    const response = await auth(env).handler(request);
-    const location = response.headers.get('Location');
-    const refused = location !== null && new URL(location, request.url).searchParams.get('error') === 'invalid_code';
-
-    if (attempt === EXCHANGE_ATTEMPTS || !refused) return response;
-
-    await setTimeout(timingSettings(env).authExchangeRetryMs);
-  }
 }
 
 /**
@@ -223,7 +219,7 @@ export function authRoutes(app: Hono<{ Bindings: Env }>) {
   });
 
   app.get(`${BASE_PATH}/callback/github`, async (c) => {
-    const response = await githubCallback(c.env, c.req.raw);
+    const response = await auth(c.env).handler(c.req.raw);
     const location = response.headers.get('Location');
     const target = location === null ? undefined : new URL(location, c.req.url);
 

@@ -95,6 +95,7 @@ Use `pnpm dev` for Wrangler or `pnpm --filter server deploy` for deployment. Con
 | `GITHUB_ALLOWED_USER_ID`                           | Numeric ID of the only GitHub account allowed in                                                                                  |
 | `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` | The GitHub App's OAuth credentials, for sign-in                                                                                   |
 | `GITHUB_APP_PRIVATE_KEY`                           | The GitHub App's private key as PKCS#8 PEM, for installation tokens                                                               |
+| `GITHUB_TOKEN_RELAY_URL`, `GITHUB_TOKEN_RELAY_KEY` | The sign-in token relay's https base URL and key (`relay/github-token.ts`); sign-in's code exchange with GitHub goes through it   |
 | `PUBLIC_URL`                                       | This Worker's base URL, for the sign-in callback, the Git proxy and `/net`                                                        |
 | `WORKSPACE_TEMPLATES`                              | Comma-separated E2B template names sessions may request                                                                           |
 | `WORKSPACE_BACKEND`                                | `e2b`; `docker` only inside `pnpm test` (explicit, no silent fallback)                                                            |

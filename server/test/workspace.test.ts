@@ -131,7 +131,6 @@ test('the run deadline is three keep-alive intervals, and nonsense settings are 
     backgroundStartWaitMs: 5_000,
     gitRetryDelaysMs: [2_000, 4_000, 8_000, 16_000, 30_000],
     signInCodeTtlSeconds: 60,
-    authExchangeRetryMs: 5_000,
     deliveryIntervalMs: 15_000,
     sseHeartbeatMs: 15_000,
   });

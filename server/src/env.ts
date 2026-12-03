@@ -28,6 +28,9 @@ export interface Env {
   GITHUB_APP_CLIENT_ID?: string;
   GITHUB_APP_CLIENT_SECRET?: string;
   GITHUB_APP_PRIVATE_KEY?: string;
+  // The sign-in token relay off Cloudflare (server/relay/github-token.ts): its https base URL and its key.
+  GITHUB_TOKEN_RELAY_URL?: string;
+  GITHUB_TOKEN_RELAY_KEY?: string;
   // `docker` is the test double inside `pnpm test`; everything else runs on E2B.
   WORKSPACE_BACKEND: 'docker' | 'e2b';
   // Comma-separated E2B template names sessions may request.
@@ -45,7 +48,6 @@ export interface Env {
   BACKGROUND_START_WAIT_MS?: string;
   GIT_RETRY_DELAYS_MS?: string;
   SIGN_IN_CODE_TTL_SECONDS?: string;
-  AUTH_EXCHANGE_RETRY_MS?: string;
   DELIVERY_INTERVAL_MS?: string;
   SSE_HEARTBEAT_MS?: string;
   // How often an attachment file R2 failed to delete is tried again, read in sessions/file-deletes.ts.

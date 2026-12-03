@@ -1,0 +1,53 @@
+# The sign-in token relay on hazel. Install steps: docs/architecture.md, "Sign-in token relay".
+# Check the sandbox with `systemd-analyze security cloud-swe-token-relay`.
+[Unit]
+Description=Cloud SWE GitHub sign-in token relay
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/home/linuxbrew/.linuxbrew/bin/node /opt/cloud-swe-relay/github-token.ts
+# RELAY_KEY=<the Worker's GITHUB_TOKEN_RELAY_KEY>, root-only (mode 600). systemd reads it before dropping to the
+# service's own user, so the process holds the key but can't read the file.
+EnvironmentFile=/etc/cloud-swe-relay.env
+Environment=RELAY_PORT=8790
+Restart=always
+RestartSec=2
+
+# A throwaway user with no capabilities, files or devices of its own. Node lives under /home/linuxbrew, so /home stays
+# readable; everything else it can write is gone. V8 compiles code at run time, so MemoryDenyWriteExecute stays off.
+DynamicUser=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+UMask=0077
+# IPv4 and IPv6 for its listener and GitHub; Unix sockets for journald.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+DevicePolicy=closed
+MemoryMax=256M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target
