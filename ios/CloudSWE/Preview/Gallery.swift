@@ -28,7 +28,7 @@ struct GalleryEntry: Identifiable {
 enum GalleryCatalog {
     static var all: [GalleryEntry] {
         designSystem + auth + inbox + chats + settings + newChat + transcript + composer + requests + workLog
-            + chatMenu + sessionPanel + changes + files
+            + chatMenu + sessionPanel + changes + files + codeViewer
     }
 
     static func entry(screen: String, state: String) -> GalleryEntry? {
