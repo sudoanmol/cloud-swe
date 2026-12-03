@@ -1,0 +1,213 @@
+import Foundation
+
+/// One image file held by the outbox until its upload is confirmed: raw bytes and their `ImageMediaType`.
+nonisolated struct OutboxImageFile: Hashable, Sendable {
+    let data: Data
+    let mediaType: ImageMediaType
+}
+
+/// One image attached to a pending message: the model copy the agent reads, plus an optional full-size original.
+nonisolated struct OutboxImage: Hashable, Sendable, Identifiable {
+    let id: AttachmentID
+    let model: OutboxImageFile
+    let original: OutboxImageFile?
+
+    init(id: AttachmentID, model: OutboxImageFile, original: OutboxImageFile? = nil) {
+        self.id = id
+        self.model = model
+        self.original = original
+    }
+}
+
+/// One mutation waiting in the outbox for a real server answer.
+nonisolated struct OutboxItem: Hashable, Sendable, Identifiable {
+    /// The mutation this item carries, with enough detail for screens to render it while sending.
+    enum Kind: Hashable, Sendable {
+        case createSession(CreateSessionRequest)
+        case submitMessage(conversation: ConversationRef, request: SubmitMessageRequest, imageIDs: [AttachmentID])
+        case cancelRun(conversation: ConversationRef, request: CancelRunRequest)
+        case rewind(conversation: ConversationRef, request: RewindRequest)
+    }
+
+    enum Status: Hashable, Sendable {
+        /// Queued in its session or actively in flight.
+        case sending
+        /// Waiting to try again after no answer or an unconfirmed 503.
+        case retrying(attempt: Int)
+        /// Paused after a 401 sign-out; kept on disk until `Outbox.resume()` runs.
+        case paused
+    }
+
+    let id: OperationID
+    let createdAt: Date
+    let kind: Kind
+    var status: Status
+
+    /// The session this item belongs to, or `nil` for session creation.
+    var sessionID: SessionID? {
+        conversation?.session
+    }
+
+    /// The conversation this item targets, or `nil` for session creation.
+    var conversation: ConversationRef? {
+        switch kind {
+        case .createSession: nil
+        case .submitMessage(let conversation, _, _): conversation
+        case .cancelRun(let conversation, _): conversation
+        case .rewind(let conversation, _): conversation
+        }
+    }
+}
+
+/// The server's answer when an outbox item succeeds.
+nonisolated enum OutboxAnswer: Hashable, Sendable {
+    case createdSession(CreateSessionResponse)
+    case submittedMessage(OperationReceipt)
+    case cancelledRun(CancelRunResponse)
+    case rewound(RewindReceipt)
+}
+
+/// The final outcome of an outbox item once the server answered.
+nonisolated enum OutboxOutcome: Hashable, Sendable {
+    case succeeded(OutboxAnswer)
+    case failed(ServiceError)
+}
+
+/// A finished outbox item recorded on `Outbox.recentEvents`, so state still updates when the original caller is gone.
+nonisolated struct OutboxEvent: Hashable, Sendable, Identifiable {
+    let id: OperationID
+    let sessionID: SessionID?
+    let outcome: OutboxOutcome
+}
+
+/// Retry schedule for attempts that got no answer or an unconfirmed 503: 1, 2, 4, 8, then every 15 seconds.
+nonisolated enum OutboxBackoff {
+    static let delays: [Duration] = [
+        .seconds(1),
+        .seconds(2),
+        .seconds(4),
+        .seconds(8),
+        .seconds(15),
+    ]
+
+    /// Delay after the 1-based failed attempt (`1` -> 1 s, `2` -> 2 s, `3` -> 4 s, `4` -> 8 s, `5+` -> 15 s).
+    static func delay(afterAttempt attempt: Int) -> Duration {
+        let index = max(0, min(attempt - 1, delays.count - 1))
+        return delays[index]
+    }
+}
+
+/// How an outbox attempt failure is handled.
+nonisolated enum OutboxFailureDisposition: Equatable, Sendable {
+    /// Outcome is unknown; keep the item and retry with the same operation ID and body.
+    case retry
+    /// Token is missing or rejected; pause every lane and keep all items on disk.
+    case signedOut
+    /// Definitive answer from the server; remove the item and surface the error.
+    case final(ServiceError)
+}
+
+nonisolated enum OutboxRetryPolicy {
+    /// Server 503 codes where the server could not confirm whether the mutation took effect.
+    static let retryableCodes: Set<ApiErrorCode> = [
+        .messageUnconfirmed,
+        .cancelUnconfirmed,
+        .sandboxCreationUnconfirmed,
+    ]
+
+    static func classify(_ error: ServiceError) -> OutboxFailureDisposition {
+        switch error {
+        case .noAnswer:
+            .retry
+        case .signedOut:
+            .signedOut
+        case .api(let code, _, _):
+            if let known = code.known, retryableCodes.contains(known) {
+                .retry
+            } else {
+                .final(error)
+            }
+        case .badAnswer(let status):
+            // A gateway 502/503/504 without an ApiError body leaves the origin outcome unknown.
+            if status == 502 || status == 503 || status == 504 {
+                .retry
+            } else {
+                .final(error)
+            }
+        }
+    }
+}
+
+/// One atomic network step for an outbox item: either one unconfirmed image upload or the mutation itself.
+nonisolated struct OutboxStep: Sendable {
+    enum Action: Sendable {
+        case uploadImage(index: Int, session: SessionID, id: AttachmentID, filename: String, mediaType: ImageMediaType, original: Bool)
+        case mutate(OutboxItem.Kind)
+    }
+
+    enum Progress: Sendable {
+        case uploadedImage(index: Int, original: Bool)
+        case finished(OutboxAnswer)
+    }
+
+    let operationId: OperationID
+    let action: Action
+    let skippedAnyUpload: Bool
+
+    static func next(for record: OutboxRecord) throws -> OutboxStep {
+        if case .submitMessage(let session, _) = record.kind {
+            for (index, image) in record.images.enumerated() {
+                if !image.uploadedModel {
+                    return OutboxStep(
+                        operationId: record.operationId,
+                        action: .uploadImage(
+                            index: index, session: session, id: image.id,
+                            filename: image.modelFilename, mediaType: image.modelMediaType, original: false
+                        ),
+                        skippedAnyUpload: false
+                    )
+                }
+                if let originalFilename = image.originalFilename,
+                   let originalMediaType = image.originalMediaType,
+                   !image.uploadedOriginal
+                {
+                    return OutboxStep(
+                        operationId: record.operationId,
+                        action: .uploadImage(
+                            index: index, session: session, id: image.id,
+                            filename: originalFilename, mediaType: originalMediaType, original: true
+                        ),
+                        skippedAnyUpload: false
+                    )
+                }
+            }
+        }
+
+        let itemKind = try record.decodedItemKind()
+        let skippedAnyUpload = record.images.contains {
+            $0.uploadedModel || ($0.originalFilename != nil && $0.uploadedOriginal)
+        }
+        return OutboxStep(operationId: record.operationId, action: .mutate(itemKind), skippedAnyUpload: skippedAnyUpload)
+    }
+
+    func run(service: any CloudService, storage: OutboxStorage) async throws -> Progress {
+        switch action {
+        case .uploadImage(let index, let session, let id, let filename, let mediaType, let original):
+            let data = try storage.readImageData(operationId: operationId, filename: filename)
+            _ = try await service.uploadAttachment(id, in: session, data: data, mediaType: mediaType, original: original)
+            return .uploadedImage(index: index, original: original)
+
+        case .mutate(.createSession(let request)):
+            return .finished(.createdSession(try await service.createSession(request)))
+
+        case .mutate(.submitMessage(let conversation, let request, _)):
+            return .finished(.submittedMessage(try await service.submitMessage(request, to: conversation)))
+
+        case .mutate(.cancelRun(let conversation, let request)):
+            return .finished(.cancelledRun(try await service.cancelRun(request, in: conversation)))
+
+        case .mutate(.rewind(let conversation, let request)):
+            return .finished(.rewound(try await service.rewind(request, in: conversation)))
+        }
+    }
+}
