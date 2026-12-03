@@ -15,5 +15,9 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Cloud SWE listens only while you dictate a message. Audio is turned into text on this iPhone and is never sent anywhere.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Cloud SWE turns your speech into text on this iPhone so you can dictate a message.</string>
 </dict>
 </plist>
