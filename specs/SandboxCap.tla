@@ -29,7 +29,8 @@
   Run it: pnpm verify
   SandboxCap.cfg takes a second with two boxes. Three boxes with Max = 2 take about five minutes.
 
-  Last confirmed against the code on 2026-12-01.
+  Last confirmed against the code on 2026-12-02 (a model choice at admission adds no step; the
+  file and changes reads are SandboxCall steps).
 *)
 EXTENDS Naturals, FiniteSets
 
@@ -42,7 +43,7 @@ CONSTANTS
   StaleInspectWrites,    \* bug: an inspect writes `stopped` though a resume overlapped it
   ResumeCountsUnchecked, \* bug: a resume that read `running` counts a stopped entry again with no cap check
   LateRequests,          \* guess: a resume the Catalog gave up on may still land at the provider
-  SandboxCallResumes     \* E2B: a run's own file or command call resumes its paused sandbox, unasked
+  SandboxCallResumes     \* E2B: a run's or an app read's call resumes its paused sandbox, unasked
 
 VARIABLES
   live,    \* the provider's truth: none, running, stopped (paused), deleted
@@ -183,7 +184,8 @@ Expire(b) ==
   /\ UNCHANGED <<stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
 \* e2bSandbox(): every call connects, and connecting resumes. The Thread makes these calls for a
-\* run's tools and command polls, with a binding it got while the sandbox ran.
+\* run's tools and command polls, with a binding it got while the sandbox ran, and for the app's
+\* reads (background output, files, changes) right after a fresh look found it running.
 SandboxCall(b) ==
   /\ SandboxCallResumes
   /\ stored[b] \in {"running", "stopped"}

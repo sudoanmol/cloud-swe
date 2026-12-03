@@ -41,7 +41,8 @@
 
   Run it: pnpm verify
 
-  Last confirmed against the code on 2026-12-01 (configurable delivery interval preserves all transitions).
+  Last confirmed against the code on 2026-12-02 (thread.ts gained a model change and sandbox reads, outside admission and
+  cancel; withdraw-input.test.ts checks taking back one waiting steer or follow-up, including the race with the model).
 *)
 EXTENDS Naturals, FiniteSets
 
