@@ -49,7 +49,7 @@
   Last confirmed against the code on 2026-12-03 (submitMessage no longer compares the model on a retry, which only
   removes a refusal the model never had; withdraw-input.test.ts checks taking back one waiting steer or follow-up,
   including the race with the model; removing read-time storage upgrades in thread-store.ts leaves all transitions
-  and guards unchanged).
+  and guards unchanged; tool images wired into models/registry leave admission, cancel and delivery unchanged).
 *)
 EXTENDS Naturals, FiniteSets
 

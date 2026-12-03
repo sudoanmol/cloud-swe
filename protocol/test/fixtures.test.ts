@@ -81,7 +81,7 @@ const tool = {
   arguments: { command: 'pnpm test' },
   outcome: toolOutcomes.succeeded,
   nestedCalls: [],
-  images: [{ index: 0, mediaType: 'image/png' }],
+  images: [{ attachmentId, mediaType: 'image/png' }],
 };
 
 const entries = {

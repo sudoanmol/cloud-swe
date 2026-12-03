@@ -27,7 +27,6 @@ import {
   RunId,
   SessionId,
   Timestamp,
-  ToolCallId,
   WorkspaceId,
 } from './primitives.ts';
 import { Entry, HISTORY_PAGE_LIMIT, HistoryResponse, LiveState } from './transcript.ts';
@@ -298,12 +297,6 @@ export const OperationParams = SessionParams.extend({ operationId: OperationId }
 
 // /v1/sessions/:sessionId/conversations/:conversationId/{messages,cancel,compact,rewind,snapshot,events,history}.
 export const ConversationParams = SessionParams.extend({ conversationId: ConversationId });
-
-// /v1/sessions/:sessionId/conversations/:conversationId/tool-calls/:toolCallId/images/:index: a tool image's bytes.
-export const ToolImageParams = ConversationParams.extend({
-  toolCallId: ToolCallId,
-  index: z.coerce.number().int().nonnegative(),
-});
 
 export const PageQuery = z.strictObject({
   cursor: Cursor.optional(),

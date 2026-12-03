@@ -1,7 +1,7 @@
 /**
  * Path: server/src/sessions/attachments.ts
- * Used by: server/src/sessions/{file-deletes,messages,models,routes,thread,transcript}.ts.
- * Purpose: A session's image attachments: two files each in R2 (the model copy and the optional original), small rows in the Thread that name them, a message's image input as placeholders, and the swap of placeholders for the model copies' public bucket addresses in each model request.
+ * Used by: server/src/sessions/{file-deletes,messages,models,routes,thread,tool-images,transcript}.ts.
+ * Purpose: A session's image attachments: two files each in R2 (the model copy and the optional original), small rows in the Thread that name them, a message's or a tool's images as placeholders, and the swap of placeholders for the model copies' public bucket addresses, or a note when the model would refuse one, in each model request.
  */
 
 import { Buffer } from 'node:buffer';
@@ -23,6 +23,7 @@ import { z } from 'zod';
 import type { Env } from '../env.ts';
 import { apiError, failure, respond, type Result, success } from '../errors.ts';
 import { type KvReader, type KvWriter, readParsed } from '../storage.ts';
+import { requireSession } from '../thread-store.ts';
 
 // The Thread's outbox of attachment files owed an R2 delete; file-deletes.ts retries it.
 export const OUTBOX = 'pending-file-deletes';
@@ -40,15 +41,31 @@ async function oweDeletes(tx: KvReader & KvWriter, keys: readonly string[]): Pro
 // Not `pi.*`: an application kind. A user message with images is placed as it, with data naming each image's attachment.
 const IMAGE_MESSAGE_KIND = 'cloud-swe.user';
 
-// What Pi's image content holds for an attachment instead of base64. `:` is not a base64 character, so no tool image
-// can look like one.
+// What Pi's image content holds for an uploaded attachment instead of base64. `:` is not a base64 character, so no
+// base64 image can look like one.
 const PLACEHOLDER = 'attachment:';
+
+// What it holds for a tool's image: the base64 of `cloud-swe-attachment:<id>`, since code mode decodes each image a
+// script shows. No image's base64 starts like it: every image type starts with its own signature. The marker is 21
+// bytes, so its base64 is a fixed 28-character prefix.
+const TOOL_MARKER = 'cloud-swe-attachment:';
+
+const TOOL_PREFIX = Buffer.from(TOOL_MARKER).toString('base64');
+
+/** The attachment ID an image's data names, either way, or undefined for base64 bytes. */
+export function attachmentOf(data: string): string | undefined {
+  if (data.startsWith(PLACEHOLDER)) return data.slice(PLACEHOLDER.length);
+
+  if (data.startsWith(TOOL_PREFIX)) return Buffer.from(data, 'base64').toString('latin1').slice(TOOL_MARKER.length);
+
+  return undefined;
+}
 
 export type AttachmentFile = 'model' | 'original';
 
 type MediaType = z.output<typeof ImageMediaType>;
 
-type AttachmentHost = {
+export type AttachmentHost = {
   env: Pick<Env, 'ATTACHMENTS' | 'ATTACHMENTS_PUBLIC_URL'>;
   storage: DurableObjectStorage;
 };
@@ -134,17 +151,17 @@ export function imageSize(bytes: Uint8Array, mediaType: MediaType): Size {
 }
 
 /**
- * Stores one file of an upload the route has checked: into R2 under a key of its own, then its row in the Thread,
- * which keeps the first file stored under the ID and deletes this one if it lost to it.
+ * Writes one file of an attachment to R2 under a key of its own, then hands what was stored to `record`. When either
+ * fails, the file is deleted again.
  */
-export async function storeFile(
+async function putFile<T>(
   env: Pick<Env, 'ATTACHMENTS'>,
-  thread: { recordUpload(id: string, file: AttachmentFile, stored: StoredImageFile): Promise<Response> },
   { sessionId, attachmentId }: { sessionId: string; attachmentId: string },
   file: AttachmentFile,
   mediaType: MediaType,
-  body: ReadableStream | ArrayBuffer,
-): Promise<Response> {
+  body: ReadableStream | ArrayBuffer | Uint8Array,
+  record: (stored: StoredImageFile) => Promise<T>,
+): Promise<T> {
   const key = `${sessionId}/${attachmentId}/${file}/${crypto.randomUUID()}`;
   const object = await env.ATTACHMENTS.put(key, body, { httpMetadata: { contentType: mediaType } });
 
@@ -152,18 +169,74 @@ export async function storeFile(
     // R2 includes the MD5 of every object that is not a multipart upload.
     const md5 = object?.checksums.md5;
 
-    if (!object || !md5) throw new Error('R2 stored an upload without its MD5');
+    if (!object || !md5) throw new Error('R2 stored a file without its MD5');
 
-    return await thread.recordUpload(attachmentId, file, {
-      key,
-      mediaType,
-      bytes: object.size,
-      md5: Buffer.from(md5).toString('hex'),
-    });
+    return await record({ key, mediaType, bytes: object.size, md5: Buffer.from(md5).toString('hex') });
   } catch (error) {
     await env.ATTACHMENTS.delete(key);
     throw error;
   }
+}
+
+/**
+ * Stores one file of an upload the route has checked, then its row in the Thread, which keeps the first file stored
+ * under the ID and deletes this one if it lost to it.
+ */
+export function storeFile(
+  env: Pick<Env, 'ATTACHMENTS'>,
+  thread: { recordUpload(id: string, file: AttachmentFile, stored: StoredImageFile): Promise<Response> },
+  ids: { sessionId: string; attachmentId: string },
+  file: AttachmentFile,
+  mediaType: MediaType,
+  body: ReadableStream | ArrayBuffer,
+): Promise<Response> {
+  return putFile(env, ids, file, mediaType, body, (stored) => thread.recordUpload(ids.attachmentId, file, stored));
+}
+
+/**
+ * What Anthropic refuses, from its vision docs (2026-11-30): an image over 10 MB of base64, or over 8,000 px a side,
+ * and once a request holds more than 20 images, one over 3,000 px a side (the bound its docs give for every platform).
+ * Each request sends every image of the conversation again, so a long one always reaches the stricter bound.
+ */
+const MODEL_LIMITS = { base64Bytes: 10_000_000, side: 3000 } as const;
+
+const megabytes = (bytes: number) => `${(bytes / 1_000_000).toFixed(1)} MB`;
+
+/** Why the model would refuse this image, as the note it gets in its place, or null when it takes it. */
+export function withheldNote(bytes: Uint8Array, mediaType: MediaType): string | null {
+  const kind = mediaType.slice('image/'.length).toUpperCase();
+
+  if (Math.ceil(bytes.length / 3) * 4 > MODEL_LIMITS.base64Bytes) {
+    return `This ${kind} image is ${megabytes(bytes.length)}, over the model's image limit of ${megabytes((MODEL_LIMITS.base64Bytes / 4) * 3)}, so it was not sent.`;
+  }
+
+  const size = imageSize(bytes, mediaType);
+
+  if (!size) return `This file is not a readable ${kind} image, so it was not sent.`;
+
+  if (size.width > MODEL_LIMITS.side || size.height > MODEL_LIMITS.side) {
+    return `This ${kind} image is ${size.width}x${size.height} px, over the model's limit of ${MODEL_LIMITS.side} px a side, so it was not sent.`;
+  }
+
+  return null;
+}
+
+/**
+ * Stores an image a tool returned as an attachment of its own: the bytes in R2 as its model copy, and a row marked
+ * sent, so the unsent-upload bound never evicts it. Returns the data that stands in for its base64.
+ */
+export async function storeToolImage(host: AttachmentHost, bytes: Uint8Array, mediaType: MediaType): Promise<string> {
+  const { id: sessionId } = await requireSession(host.storage);
+  const attachmentId = crypto.randomUUID();
+
+  await putFile(host.env, { sessionId, attachmentId }, 'model', mediaType, bytes, (model) =>
+    host.storage.put(
+      attachmentKey(attachmentId),
+      StoredAttachment.parse({ model, sent: true, withheld: withheldNote(bytes, mediaType) }),
+    ),
+  );
+
+  return Buffer.from(TOOL_MARKER + attachmentId).toString('base64');
 }
 
 /**
@@ -205,7 +278,15 @@ export async function recordUpload(
     const keys = files.flat();
 
     await tx.delete(evicted.map(attachmentKey));
-    await tx.put(attachmentKey(id), StoredAttachment.parse({ ...saved, sent: saved?.sent ?? false, [file]: stored }));
+    await tx.put(
+      attachmentKey(id),
+      StoredAttachment.parse({
+        ...saved,
+        sent: saved?.sent ?? false,
+        withheld: saved?.withheld ?? null,
+        [file]: stored,
+      }),
+    );
     await oweDeletes(tx, keys);
 
     return { existing: undefined, removed: keys.length > 0 };
@@ -248,25 +329,32 @@ export async function serveFile(env: Pick<Env, 'ATTACHMENTS'>, found: Result<Sto
   });
 }
 
+export type ModelImage = { url: string } | { note: string };
+
 /**
- * The model copy's address in the public bucket. Its random key is the only protection: anyone holding the address
- * can read the file, so it is never stored, logged or returned by an API. Stable, so the prompt cache keeps matching.
+ * What the model gets for an attachment: the model copy's address in the public bucket, or the note that stands in
+ * for an image it would refuse. The address's random key is the only protection: anyone holding it can read the file,
+ * so it is never stored, logged or returned by an API. Both are stable, so the prompt cache keeps matching.
  */
-export async function modelImageUrl(host: AttachmentHost, id: string): Promise<string> {
-  const stored = await storedFile(host.storage, id, 'model');
+export async function modelImage(host: AttachmentHost, id: string): Promise<ModelImage> {
+  const saved = await readParsed(host.storage, attachmentKey(id), StoredAttachment);
   const base = host.env.ATTACHMENTS_PUBLIC_URL?.replace(/\/$/, '');
 
-  if (!stored.ok || !base) throw new Error('An attachment the transcript names has no model URL');
+  if (saved?.withheld) return { note: saved.withheld };
 
-  return `${base}/${stored.value.key}`;
+  if (!saved?.model || !base) throw new Error('An attachment the transcript names has no model URL');
+
+  return { url: `${base}/${saved.model.key}` };
 }
 
 const Placeholder = z.looseObject({
   type: z.literal('image'),
-  source: z.object({ type: z.literal('base64'), data: z.string().startsWith(PLACEHOLDER) }),
+  source: z.object({ type: z.literal('base64'), data: z.string().transform(attachmentOf).pipe(z.string()) }),
 });
 
 const RequestBlock = z.looseObject({ type: z.string() });
+
+const ToolResultBlock = z.looseObject({ type: z.literal('tool_result'), content: z.array(RequestBlock) });
 
 /** The part of an Anthropic Messages request that holds images. */
 export const AnthropicPayload = z.looseObject({
@@ -276,19 +364,27 @@ export const AnthropicPayload = z.looseObject({
 type AnthropicPayload = z.output<typeof AnthropicPayload>;
 
 /**
- * The request with each attachment's image pointing at its model copy's URL instead of a placeholder, keeping the
- * block's other fields (its cache marker). Tool images carry real base64 and stay as they are.
+ * The request with each attachment's image, in a message or a tool result, pointing at its model copy's URL instead
+ * of a placeholder, or replaced by the note for one the model would refuse, keeping the block's other fields (its
+ * cache marker). An image with real base64 stays as it is.
  */
 export async function linkImages(
   payload: AnthropicPayload,
-  url: (id: string) => Promise<string>,
+  modelImageOf: (id: string) => Promise<ModelImage>,
 ): Promise<AnthropicPayload> {
-  const link = async (block: z.output<typeof RequestBlock>) => {
+  const link = async (block: z.output<typeof RequestBlock>): Promise<z.output<typeof RequestBlock>> => {
+    const result = ToolResultBlock.safeParse(block);
+
+    if (result.success) return { ...result.data, content: await Promise.all(result.data.content.map(link)) };
     const image = Placeholder.safeParse(block);
 
     if (!image.success) return block;
+    const { source: _source, ...rest } = image.data;
+    const shown = await modelImageOf(image.data.source.data);
 
-    return { ...image.data, source: { type: 'url', url: await url(image.data.source.data.slice(PLACEHOLDER.length)) } };
+    return 'url' in shown
+      ? { ...rest, source: { type: 'url', url: shown.url } }
+      : { ...rest, type: 'text', text: shown.note };
   };
 
   const messages = await Promise.all(

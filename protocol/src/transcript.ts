@@ -48,11 +48,10 @@ export const NestedCallSummary = z.strictObject({
   error: z.string().optional(),
 });
 
-// An image a tool returned, in the order the tool's result holds them (content, then details, then structured output,
-// nested code-mode calls included). Its bytes are fetched from
-// GET /v1/sessions/:sessionId/conversations/:conversationId/tool-calls/:toolCallId/images/:index. In `details` and
-// `structuredOutput` the image stays as `{ type: 'image', mimeType }`, without its base64 data.
-export const ToolImage = z.strictObject({ index: z.int().nonnegative(), mediaType: ImageMediaType });
+// An image a tool returned, in the order the tool's result holds them (content, then details, then structured output),
+// stored as an attachment: its bytes are fetched from GET /v1/sessions/:sessionId/attachments/:attachmentId. In
+// `details` and `structuredOutput` the image stays as `{ type: 'image', mimeType }`, without its data.
+export const ToolImage = z.strictObject({ attachmentId: AttachmentId, mediaType: ImageMediaType });
 
 export const ToolActivity = z.strictObject({
   toolCallId: ToolCallId,

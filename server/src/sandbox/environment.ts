@@ -101,8 +101,6 @@ class SandboxEnvironment implements ExecutionEnv {
   }
 
   async readBinaryFile(path: string, context: Context) {
-    if (/\.(png|jpg|jpeg|gif|webp|bmp)$/i.test(path)) return unsupported();
-
     return this.request(context, (signal) => readRemoteBytes(this.#bindings, this.#workspace, path, signal));
   }
 

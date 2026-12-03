@@ -22,7 +22,7 @@ import { isRetryableAssistantError } from '@earendil-works/pi-ai/utils/retry';
 import type { Conversation } from '@earendil-works/pi-durable';
 import type { PiHarness } from 'agents/harness/pi';
 
-import { AnthropicPayload, linkImages } from './attachments.ts';
+import { AnthropicPayload, linkImages, type ModelImage } from './attachments.ts';
 import { failureMessage } from './failures.ts';
 
 /** Only Pi's verdicts decide retry and overflow; the patterns just name the category for the client. */
@@ -125,7 +125,7 @@ function cappedContext<TApi extends Api>(provider: Provider<TApi>): Provider<TAp
 /** Each model request fetches the session's attachments by URL; see linkImages. */
 function linkedImages<TApi extends Api>(
   provider: Provider<TApi>,
-  imageUrl: (attachmentId: string) => Promise<string>,
+  imageOf: (attachmentId: string) => Promise<ModelImage>,
 ): Provider<TApi> {
   // Runs after the caller's own onPayload, on whatever that returned.
   const linking =
@@ -134,7 +134,7 @@ function linkedImages<TApi extends Api>(
       const replaced = await own?.(payload, model);
       const parsed = AnthropicPayload.safeParse(replaced ?? payload);
 
-      return parsed.success ? linkImages(parsed.data, imageUrl) : replaced;
+      return parsed.success ? linkImages(parsed.data, imageOf) : replaced;
     };
 
   return {
@@ -149,7 +149,7 @@ function linkedImages<TApi extends Api>(
 
 export function sessionModels(
   readKey: () => Promise<string | undefined>,
-  imageUrl: (attachmentId: string) => Promise<string>,
+  imageOf: (attachmentId: string) => Promise<ModelImage>,
 ) {
   const models = createModels({
     credentials: secretCredentials(readKey),
@@ -157,7 +157,7 @@ export function sessionModels(
     authContext: { env: async () => undefined, fileExists: async () => false },
   });
 
-  models.setProvider(cappedContext(sanitizedProvider(linkedImages(anthropicProvider(), imageUrl))));
+  models.setProvider(cappedContext(sanitizedProvider(linkedImages(anthropicProvider(), imageOf))));
 
   return models;
 }

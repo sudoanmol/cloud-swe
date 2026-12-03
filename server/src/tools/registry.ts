@@ -4,10 +4,17 @@
  * Purpose: Defines the tools Pi can call (read, write, edit, bash, web search/fetch, codemode) and routes bash to the command lifecycle.
  */
 
+import { ImageMediaType } from '@cloud-swe/protocol/attachments';
 import { RemoteCodemodeSandbox } from '@earendil-works/pi-codemode/portable';
 import { createRegistry, type ToolExecutionApi, type ToolRegistration } from '@earendil-works/pi-durable';
 import { createCodemodeExtension } from '@earendil-works/pi-durable/codemode';
-import { createBashTool, createEditTool, createReadTool, createWriteTool } from '@earendil-works/pi-durable/tools';
+import {
+  createBashTool,
+  createEditTool,
+  createReadTool,
+  createWriteTool,
+  type ImageProcessor,
+} from '@earendil-works/pi-durable/tools';
 
 import { repoTools } from '../git/tools.ts';
 import { promptSections, toolDescriptions } from '../prompts/index.ts';
@@ -18,13 +25,24 @@ import { environment } from '../sandbox/environment.ts';
 import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
 import { backgroundTools } from './background.ts';
 import { environmentTool } from './environment.ts';
+import { imageHooks, imageSandbox, type ImageStore } from './images.ts';
 import { questionTool } from './questions.ts';
 import { secretRequestTool } from './secret-requests.ts';
 import { todoTool } from './todo.ts';
 import { saveWebOutput } from './web-output.ts';
 import { webTools } from './web.ts';
 
-export function toolRegistry(host: ToolHost) {
+/**
+ * `read` passes an image through as it is, whatever its size: nothing is resized on our side. Its result is stored as
+ * an attachment, and a model request carries a note in place of one the model would refuse (sessions/attachments.ts).
+ * Another type, such as BMP, is refused.
+ */
+const unchangedImages: ImageProcessor = {
+  prepare: async (bytes, mimeType) =>
+    ImageMediaType.safeParse(mimeType).success ? { data: Buffer.from(bytes).toString('base64'), mimeType } : undefined,
+};
+
+export function toolRegistry(host: ToolHost, images: ImageStore) {
   const registry = createRegistry();
 
   registry.install({
@@ -32,7 +50,7 @@ export function toolRegistry(host: ToolHost) {
     sections: promptSections(host),
   });
   const bash = createBashTool();
-  const read = { ...createReadTool(), description: toolDescriptions.read };
+  const read = { ...createReadTool({ images: unchangedImages }), description: toolDescriptions.read };
   const write = { ...createWriteTool(), description: toolDescriptions.write };
   const edit = { ...createEditTool(), description: toolDescriptions.edit };
 
@@ -84,10 +102,13 @@ export function toolRegistry(host: ToolHost) {
   registry.install({ name: 'environment', tools: [environmentTool(host), secretRequestTool(host)] });
 
   const codemode = createCodemodeExtension({
-    sandbox: new RemoteCodemodeSandbox({
-      remote: () => host.env.CODEMODE.get(host.env.CODEMODE.newUniqueId()),
-      memoryLimitBytes: 32 * 1024 * 1024,
-    }),
+    sandbox: imageSandbox(
+      new RemoteCodemodeSandbox({
+        remote: () => host.env.CODEMODE.get(host.env.CODEMODE.newUniqueId()),
+        memoryLimitBytes: 32 * 1024 * 1024,
+      }),
+      images,
+    ),
     models: false,
   });
 
@@ -103,6 +124,9 @@ export function toolRegistry(host: ToolHost) {
       },
     })),
   });
+
+  // No base64 image reaches Pi's storage: each is stored as an attachment first.
+  registry.install(imageHooks(images));
 
   return registry;
 }
