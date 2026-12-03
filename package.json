@@ -9,7 +9,7 @@
     "typecheck": "pnpm -r typecheck && tsc -p tools",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
-    "lint": "oxlint --type-aware",
+    "lint": "oxlint --type-aware && node scripts/doc-paths.mjs",
     "lint:fix": "oxlint --type-aware --fix",
     "knip": "knip",
     "leaks": "gitleaks git --redact --no-banner --log-level warn",
