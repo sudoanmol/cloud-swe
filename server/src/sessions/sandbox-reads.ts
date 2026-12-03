@@ -1,7 +1,7 @@
 /**
  * Path: server/src/sessions/sandbox-reads.ts
  * Used by: server/src/sessions/{routes,thread}.ts.
- * Purpose: The app's read-only looks into a running sandbox, its files and its repositories' changes, which never wake a sleeping one.
+ * Purpose: The app's read-only looks into a session's sandbox, its files and its repositories' changes, each one client activity that wakes a sleeping sandbox under the cap.
  */
 
 import type { ChangesQuery } from '@cloud-swe/protocol/changes';
@@ -11,8 +11,9 @@ import { failure, logFault, type Result } from '../errors.ts';
 import { readChanges, readRefs } from '../git/changes.ts';
 import { readRepos } from '../git/repos.ts';
 import { listDirectory, readFileText, searchFiles } from '../sandbox/files.ts';
-import { runningWorkspace, type ToolHost } from '../sandbox/host.ts';
+import { activeWorkspace, type ToolHost } from '../sandbox/host.ts';
 import { requireSession } from '../thread-store.ts';
+import { sandboxLimitParams } from '../workspaces/settings.ts';
 
 export type SandboxRead =
   | { kind: 'list'; path: string }
@@ -49,16 +50,20 @@ function run(host: ToolHost, workspace: WorkspaceRecord, read: SandboxRead): Pro
 }
 
 /**
- * One read, only while the provider says the sandbox runs: any other state is 409 (a message wakes it), and nothing here
- * wakes it, which could pass the sandbox cap. Each read is one command in the sandbox, whose connection pushes its sleep
- * deadline out, so a client must not poll these.
+ * One read, as client activity: a stopped sandbox is woken first, under the cap, and every read keeps it awake for the
+ * idle TTL from now. A deleted sandbox is never replaced here. Each read is one command in the sandbox and keeps it
+ * billed, so a client must not poll these.
  */
 export async function sandboxRead(host: ToolHost, read: SandboxRead): Promise<Result<unknown>> {
-  const { state, workspace } = await runningWorkspace(host);
+  const woken = await activeWorkspace(host);
 
-  if (state === 'unreachable') return failure('sandbox_unreachable');
+  if (!woken.ok) {
+    if (woken.reason === 'limit') return failure('sandbox_limit_reached', sandboxLimitParams(host.env));
 
-  if (!workspace) return failure('sandbox_not_running');
+    return failure(woken.reason === 'expired' ? 'sandbox_deleted' : 'sandbox_unreachable');
+  }
+
+  const { workspace } = woken;
 
   try {
     return await run(host, workspace, read);

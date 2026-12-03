@@ -29,8 +29,26 @@ export async function toolWorkspace(host: ToolHost): Promise<WorkspaceRecord> {
 }
 
 /**
- * The sandbox's binding only when the provider says it runs right now, for the app's reads, which never wake it. The
- * state is read fresh: the cache can still say `running` for a sandbox that just fell asleep.
+ * The binding for client activity: wakes a stopped sandbox under the cap and keeps it awake for the idle TTL. A
+ * Catalog that can't be reached reads as `unavailable`.
+ */
+export async function activeWorkspace(
+  host: ToolHost,
+): Promise<{ ok: true; workspace: WorkspaceRecord } | { ok: false; reason: 'limit' | 'expired' | 'unavailable' }> {
+  const session = await requireSession(host.storage);
+
+  try {
+    const woken = await catalogStub(host.env).clientActivity(session.id, session.workspace.id);
+
+    return woken.ok ? { ok: true, workspace: WorkspaceRecord.parse(woken.workspace) } : woken;
+  } catch {
+    return { ok: false, reason: 'unavailable' };
+  }
+}
+
+/**
+ * The sandbox's binding only when the provider says it runs right now, for background output and stop, which never wake
+ * it. The state is read fresh: the cache can still say `running` for a sandbox that just fell asleep.
  */
 export async function runningWorkspace(
   host: ToolHost,

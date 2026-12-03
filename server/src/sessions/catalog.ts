@@ -132,9 +132,28 @@ export class Catalog extends DurableObject<Env> {
   }
 
   /**
-   * Private RPC: the binding of a sandbox the provider says is running right now, for a read the app asked for. Never
-   * resumes: any other state comes back with no binding. Nothing else runs in the Catalog between the look and the
-   * answer, so a stored `stopped` can't sneak in; a pause at the provider after it still can.
+   * Private RPC: the binding for client activity, such as the app reading files or changes. Wakes a stopped sandbox
+   * under the cap and keeps it awake for the idle TTL from now; never starts a run or replaces a deleted sandbox.
+   */
+  async clientActivity(
+    sessionId: string,
+    workspaceId: string,
+  ): Promise<{ ok: true; workspace: WorkspaceRecord } | { ok: false; reason: 'limit' | 'expired' | 'unavailable' }> {
+    const entry = await this.ownedWorkspace(sessionId, workspaceId);
+    const woken = await this.workspaces.clientActivity(entry);
+
+    if (!woken.ok) return woken;
+
+    return {
+      ok: true,
+      workspace: { id: entry.id, sessionId: entry.sessionId, provider: entry.provider, sandboxId: entry.sandboxId },
+    };
+  }
+
+  /**
+   * Private RPC: the binding of a sandbox the provider says is running right now, for background output and stop,
+   * which never wake it. Any other state comes back with no binding. Nothing else runs in the Catalog between the look
+   * and the answer, so a stored `stopped` can't sneak in; a pause at the provider after it still can.
    */
   async runningWorkspace(
     sessionId: string,

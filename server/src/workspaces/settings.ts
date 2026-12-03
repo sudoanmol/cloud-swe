@@ -1,6 +1,6 @@
 /**
  * Path: server/src/workspaces/settings.ts
- * Used by: server/src/auth.ts, server/src/git/proxy.ts, server/src/sandbox/{background,command-lifecycle,command-records}.ts, server/src/sessions/{create,keep-alive,thread,workspace-lifecycle,workspace-ready}.ts, server/src/workspaces/e2b.ts.
+ * Used by: server/src/auth.ts, server/src/git/proxy.ts, server/src/sandbox/{background,command-lifecycle,command-records}.ts, server/src/sessions/{create,keep-alive,sandbox-reads,thread,workspace-lifecycle,workspace-ready}.ts, server/src/workspaces/e2b.ts.
  * Purpose: The optional lifecycle and timing numbers from the environment, parsed once with their production defaults.
  */
 

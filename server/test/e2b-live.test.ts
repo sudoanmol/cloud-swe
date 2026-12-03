@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
-import { ApiError, CreateSessionResponse, OperationReceipt, Session } from '@cloud-swe/protocol';
+import { CreateSessionResponse, OperationReceipt, Session } from '@cloud-swe/protocol';
 import { BackgroundCommand, BackgroundOutput } from '@cloud-swe/protocol/background';
 import { Changes, GitRefs } from '@cloud-swe/protocol/changes';
 import { DirectoryListing, FileContent, FileSearchResult } from '@cloud-swe/protocol/files';
@@ -311,9 +311,6 @@ test(
       await setTimeout(3000);
       assert.equal(await Sandbox.pause(sandboxId, { apiKey }), true);
 
-      // No read here: while a run is active its keep-alive resumes a paused sandbox every interval (2 s here), so a read
-      // might find it paused or running. The idle read below, with no run, is the one that proves a read never wakes it.
-
       // The branch only E2B takes: a message resumes the sandbox, and its open command stays open.
       await message('A follow-up while paused', 'followUp');
 
@@ -346,16 +343,23 @@ test(
         await setTimeout(1000);
       }
 
-      // No run is active now, so nothing but the app could wake it: every read answers 409, and it stays paused.
-      for (const route of ['files', 'files/content?path=repo/note.txt', 'changes', 'changes/refs']) {
-        const asleep = await api(`${path}/${route}`);
-        assert.equal(asleep.status, 409, `${route}: ${await asleep.clone().text()}`);
-        assert.equal(ApiError.parse(await asleep.json()).error.code, 'sandbox_not_running');
-      }
-
-      // Longer than a keep-alive interval, so a wake the reads set off would show.
-      await setTimeout(5000);
+      // SandboxCap.tla's RenewResumes guess: setTimeout, the renew client activity sends, leaves a paused sandbox
+      // paused. E2B may refuse it instead; either way it must not wake it.
+      await Sandbox.setTimeout(sandboxId, 60_000, { apiKey }).catch(() => undefined);
       assert.equal((await Sandbox.getInfo(sandboxId, { apiKey })).state, 'paused');
+
+      // No run is active now: a read wakes it through the Catalog and answers with the content.
+      const woken = FileContent.parse(await read('files/content?path=repo/note.txt'));
+      assert.deepEqual(woken, { kind: 'text', path: 'repo/note.txt', size: 7, text: 'edited\n' });
+      assert.equal((await Sandbox.getInfo(sandboxId, { apiKey })).state, 'running');
+      assert.equal(Session.parse(await (await api(path)).json()).run.kind, 'completed', 'the read started no run');
+
+      // With no run and no more reads, it pauses again by itself at the idle deadline (6 s here).
+      for (let attempt = 0; (await Sandbox.getInfo(sandboxId, { apiKey })).state !== 'paused'; attempt++) {
+        if (attempt === 60) throw new Error('The sandbox a read woke never paused again');
+        // E2B pushes no state changes, so poll it.
+        await setTimeout(1000);
+      }
 
       calls.push([call('check', 'bash', { command: 'cat repo/note.txt; kill -0 "$(cat sleeper.pid)" && echo alive' })]);
       await message('Check what survived');

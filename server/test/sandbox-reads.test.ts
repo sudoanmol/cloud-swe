@@ -1,7 +1,7 @@
 /**
  * Path: server/test/sandbox-reads.test.ts
  * Used by: pnpm test.
- * Purpose: The app's read-only looks into a running sandbox: listing, searching and reading files inside the workspace only, and a cloned repository's changes and refs for each scope, without touching the checkout or waking a sleeping sandbox.
+ * Purpose: The app's read-only looks into a running sandbox: listing, searching and reading files inside the workspace only, and a cloned repository's changes and refs for each scope, without touching the checkout, waking a sleeping sandbox first.
  */
 
 import assert from 'node:assert/strict';
@@ -235,14 +235,10 @@ test('files and changes are read from a running sandbox, inside the workspace on
     const unknown = `/v1/sessions/${crypto.randomUUID()}`;
     assert.equal(await refused(`${unknown}/files/search?query=`, 404), 'session_not_found');
 
-    // A sleeping sandbox is never woken for a read.
+    // A read wakes a sleeping sandbox; sandbox-wake.test.ts covers the cap and the deadline.
     assert.equal((await double(workspace, '/stop', { method: 'POST', body: '{}' })).status, 200);
-
-    for (const path of ['files', 'files/content?path=hello/README', 'changes', 'changes/refs']) {
-      assert.equal(await refused(`${base}/${path}`, 409), 'sandbox_not_running', path);
-    }
-
-    assert.equal(DockerWorkspaceInfo.parse(await (await double(workspace, '')).json()).state, 'stopped');
+    assert.equal(GitRefs.parse(await read(`${base}/changes/refs`)).head.branch, 'feature');
+    assert.equal(DockerWorkspaceInfo.parse(await (await double(workspace, '')).json()).state, 'running');
   } finally {
     if (workspace) await double(workspace, '', { method: 'DELETE' });
     await worker.close();

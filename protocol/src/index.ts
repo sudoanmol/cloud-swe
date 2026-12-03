@@ -103,8 +103,8 @@ export const ApiErrorCode = z.enum([
   // MAX_SANDBOXES sandboxes are already running; a new session or a resume has to wait.
   'sandbox_limit_reached',
   'sandbox_not_ready',
-  // A files or changes read while the sandbox sleeps or is gone. A read never wakes it; a message does.
-  'sandbox_not_running',
+  // A files or changes read of a sandbox deleted after a long sleep. A read never replaces it; a message does.
+  'sandbox_deleted',
   'sandbox_unreachable',
   'sandbox_not_configured',
   'sandbox_creation_unconfirmed',

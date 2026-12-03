@@ -348,6 +348,25 @@ export class WorkspaceLifecycle {
     return 'running';
   }
 
+  /**
+   * Client activity: the app opened something that needs the sandbox, such as its files or changes. A stopped sandbox
+   * is woken through resume(), under the cap, and no run starts. Then its deadline is set to the idle TTL from now, so
+   * each look keeps it awake that much longer and nothing keeps it awake after; that is never shorter than a run's own
+   * deadline in practice, as the idle TTL equals three keep-alive intervals up to ten minutes. A renew that fails means
+   * the sandbox paused or went away since the resume: it is inspected, and the caller is told to try again.
+   */
+  async clientActivity(entry: WorkspaceEntry): Promise<ResumeResult> {
+    const resumed = await this.resume(entry);
+
+    if (!resumed.ok) return resumed;
+    const ttl = workspaceSettings(this.env).idleTtlSeconds;
+
+    if (!(await failure(renewWorkspace(this.env, entry.sandboxId, ttl)))) return { ok: true };
+    const live = await this.inspect({ ...entry, state: 'running' });
+
+    return { ok: false, reason: live === 'deleted' ? 'expired' : 'unavailable' };
+  }
+
   /** The alarm's sweep: delete sandboxes idle past the limit or delete-pending, then orphans. Returns when it is next due. */
   async sweep(): Promise<number> {
     const { deleteAfterMs } = workspaceSettings(this.env);

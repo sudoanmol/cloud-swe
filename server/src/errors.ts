@@ -115,9 +115,9 @@ export const API_ERRORS = {
     message: "You've reached your limit of {limit} running sandboxes. Wait for one to stop, then try again.",
   },
   sandbox_not_ready: { status: 503, message: "This session's sandbox isn't ready yet. Try again in a moment." },
-  sandbox_not_running: {
+  sandbox_deleted: {
     status: 409,
-    message: "The sandbox is asleep, so its files can't be read. Send a message to wake it, then try again.",
+    message: "This session's sandbox was deleted after a long time asleep. Send a message to start a new one.",
   },
   sandbox_unreachable: { status: 503, message: "We couldn't reach the sandbox service. Try again in a moment." },
   sandbox_not_configured: {
