@@ -3,8 +3,13 @@ import SwiftUI
 /// The app's first view: the screen gallery when a debug launch asks for one, otherwise the app itself.
 struct RootView: View {
     let options: LaunchOptions
+    @State private var navigator = Navigator()
 
     var body: some View {
+        content.environment(navigator)
+    }
+
+    @ViewBuilder private var content: some View {
         #if DEBUG
         if options.screen != nil {
             GalleryHost(options: options)
