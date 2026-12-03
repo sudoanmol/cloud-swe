@@ -37,7 +37,7 @@ export const StoredSession = z.object({
   runtime: z.object({ conversationId: z.string(), rewoundAt: Timestamp.optional() }),
   model: Model,
   workspace: z.object({ id: WorkspaceId }),
-  environment: EnvironmentName.nullable().default(null),
+  environment: EnvironmentName.nullable(),
   title: z.string().nullable(),
   // `Session.archivedAt`: set by archiving, cleared by unarchiving or a new message.
   archivedAt: Timestamp.nullable(),
