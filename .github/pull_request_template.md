@@ -43,7 +43,7 @@ What the reviewer must do or decide, as a checklist: new env vars (also in .env.
 
 ## Design decisions
 
-<!-- Each decision, linked to its dated row in docs/architecture.md. Flag any choice made for the owner that they may want to revisit. -->
+<!-- Each decision and why; the commit bodies carry the same. Flag any choice made for the owner that they may want to revisit. -->
 
 ## Before / after
 
