@@ -21,7 +21,7 @@ const REFRESH_MARGIN_MS = 20 * 60 * 1000;
 
 const KEY = 'gitAccess';
 
-export async function readAccess(storage: KvReader) {
+async function readAccess(storage: KvReader) {
   return readParsed(storage, KEY, GitAccess);
 }
 

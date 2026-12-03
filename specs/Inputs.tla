@@ -41,7 +41,7 @@
 
   Run it: pnpm verify
 
-  Last confirmed against the code on 2026-12-01 (configurable delivery interval preserves all transitions).
+  Last confirmed against the code on 2026-12-01 (removing read-time storage upgrades in thread-store.ts leaves all transitions and guards unchanged).
 *)
 EXTENDS Naturals, FiniteSets
 

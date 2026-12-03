@@ -63,7 +63,7 @@ const cases = [
   { name: 'decided and owed, in the cut', decided: true, delivered: false, afterEntry: 12, left: 'delivered' },
   { name: 'decided and delivered, in the cut', decided: true, delivered: true, afterEntry: 12, left: 'unchanged' },
   {
-    name: 'decided and delivered, filed before afterEntry',
+    name: 'decided and delivered, filed at entry 0',
     decided: true,
     delivered: true,
     afterEntry: 0,
@@ -76,7 +76,7 @@ const rows = Object.entries(kinds).flatMap(([kind, row]) =>
     const id = `00000000-0000-4000-8000-00000000000${index}`;
     const { decided, delivered, afterEntry } = testCase;
 
-    return { key: `${kind}:${id}`, row: { ...row(id, decided), delivered, afterEntry, version: 1 }, testCase };
+    return { key: `${kind}:${id}`, row: { ...row(id, decided), delivered, afterEntry }, testCase };
   }),
 );
 
@@ -133,7 +133,6 @@ test('a request being decided or delivered counts as work until it settles', asy
     ...kinds[kind](id, decided),
     delivered: false,
     afterEntry: 3,
-    version: 1,
   });
 
   /** A promise the test settles, and a second one that resolves when the code under test starts waiting on it. */

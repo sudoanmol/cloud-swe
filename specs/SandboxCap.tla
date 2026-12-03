@@ -29,7 +29,7 @@
   Run it: pnpm verify
   SandboxCap.cfg takes a second with two boxes. Three boxes with Max = 2 take about five minutes.
 
-  Last confirmed against the code on 2026-12-01.
+  Last confirmed against the code on 2026-12-01 (removing fillSummaries and reading() in catalog-store.ts leaves runningCount and cap guards unchanged).
 *)
 EXTENDS Naturals, FiniteSets
 

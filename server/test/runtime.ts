@@ -122,7 +122,6 @@ const signedInEntry = `
         const existing = (await tx.get('currentMessage'))?.conversations ?? {};
         await tx.put('currentMessage', {
           conversations: { ...existing, [operation.receipt.conversationId]: operation.request.operationId },
-          version: 0,
         });
       });
     }
