@@ -12,6 +12,9 @@
     "server": {
       "entry": ["test/*.test.ts", "src/codemode.ts", "scripts/*.ts"],
       "ignoreDependencies": ["cloudflare"]
+    },
+    "ios/web": {
+      "entry": ["src/main.ts", "src/no-theme-catalog.ts", "src/unused-backend.ts"]
     }
   }
 }
