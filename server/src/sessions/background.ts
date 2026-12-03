@@ -1,13 +1,11 @@
 /**
  * Path: server/src/sessions/background.ts
- * Used by: server/src/sessions/{sandbox-reads,thread}.ts.
+ * Used by: server/src/sessions/thread.ts.
  * Purpose: The app's side of background commands: reading output, live while the sandbox runs and saved otherwise, and stopping one, at once while the sandbox runs and at its next wake-up while it sleeps.
  */
 
-import type { Session } from '@cloud-swe/protocol';
 import { type BackgroundCommand, BackgroundOutput } from '@cloud-swe/protocol/background';
 
-import { catalogStub } from '../env.ts';
 import { failure, type Result, success } from '../errors.ts';
 import {
   backgroundCommandView,
@@ -18,37 +16,27 @@ import {
   stopBackground,
 } from '../sandbox/background.ts';
 import { endCommandsOfDeletedSandbox } from '../sandbox/command-lifecycle.ts';
-import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
-import { requireSession } from '../thread-store.ts';
+import { runningWorkspace, type ToolHost } from '../sandbox/host.ts';
 
 export type BackgroundAction =
   | { kind: 'output'; commandId: string; offset: number }
   | { kind: 'stop'; commandId: string };
 
-export async function freshState(host: ToolHost): Promise<Session['workspace']['state']> {
-  const session = await requireSession(host.storage);
-
-  return catalogStub(host.env)
-    .workspaceState(session.id, session.workspace.id, true)
-    .catch(() => 'unreachable' as const);
-}
-
 /**
- * The output from `offset`. The state is read fresh: the 15-second cache can still say `running` for a sandbox that
- * just fell asleep, and a read would then wake it, past the sandbox cap.
+ * The output from `offset`, live only from a sandbox the provider says runs right now: a sleeping one is never woken
+ * for it, as that could pass the sandbox cap.
  */
 async function output(host: ToolHost, commandId: string, offset: number, changed: () => void) {
   const before = await readBackground(host.storage, commandId);
 
   if (!before) return failure('background_command_not_found');
-  const state = await freshState(host);
+  const { state, workspace } = await runningWorkspace(host);
 
   if (state === 'deleted') {
     // The sandbox is gone, and its open commands with it.
     if (await endCommandsOfDeletedSandbox(host)) changed();
   }
 
-  const workspace = state === 'running' ? await toolWorkspace(host).catch(() => undefined) : undefined;
   const read = await backgroundOutput(host, workspace, commandId);
 
   if (!read) return failure('background_command_not_found');
@@ -79,7 +67,7 @@ async function stop(host: ToolHost, commandId: string, changed: () => void) {
   if (!row) return failure('background_command_not_found');
 
   if (row.endedAt !== null) return success(backgroundCommandView(row));
-  const state = await freshState(host);
+  const { state, workspace } = await runningWorkspace(host);
 
   if (state === 'deleted') {
     // The sandbox is gone, and the command with it.
@@ -87,8 +75,6 @@ async function stop(host: ToolHost, commandId: string, changed: () => void) {
 
     return success(backgroundCommandView((await readBackground(host.storage, commandId)) ?? row));
   }
-
-  const workspace = state === 'running' ? await toolWorkspace(host).catch(() => undefined) : undefined;
 
   const stopped = workspace
     ? await stopBackground(host, workspace, commandId, 'user')

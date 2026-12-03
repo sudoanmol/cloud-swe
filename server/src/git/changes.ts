@@ -1,33 +1,60 @@
 /**
  * Path: server/src/git/changes.ts
  * Used by: server/src/sessions/sandbox-reads.ts.
- * Purpose: What changed in one of the session's checkouts for a scope (branch, uncommitted, one commit), and its refs and newest commits, read with Git in a running sandbox without changing the checkout.
+ * Purpose: What changed in one of the session's checkouts for a scope (branch, uncommitted, one commit), and its refs and newest commits, each read with one Git command in a running sandbox without changing the checkout.
  */
 
 import { Changes, CHANGES_LIMITS, type ChangesQuery, type FileChange, GitRefs } from '@cloud-swe/protocol/changes';
 import type { WorkspaceRecord } from '@cloud-swe/protocol/storage';
 
 import { failure, type Result, success } from '../errors.ts';
-import { runRemoteCommand, sandboxRoot, type ToolsEnv } from '../sandbox/remote.ts';
+import { runRemoteCommand, type ToolsEnv } from '../sandbox/remote.ts';
 import { quote } from '../shell.ts';
 
 const TIMEOUT_MS = 30_000;
 
-// Git's empty tree, what a root commit or a repository without commits is compared against.
-const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+// The most untracked files a working-tree scope looks at; past it the answer is marked truncated.
+const UNTRACKED_LIMIT = 5000;
+
+// The most bytes of Git's answer read back: the file records first, then the patches.
+const OUTPUT_LIMIT = 3_000_000;
 
 /**
- * Enters the checkout and defines `g`: Git that never takes an optional lock (so it doesn't race the agent's own Git),
- * never prompts and runs no external diff or text conversion. Stops with `error repo` outside a work tree.
+ * Runs `parts` as one script in the checkout at `repo` and returns what each part printed. Before them, `g` is defined:
+ * Git that takes no optional lock (so it never races the agent's own Git), never prompts, and runs no fsmonitor,
+ * external diff or text conversion. Clean filters the repository configures still run when a working-tree file is
+ * diffed, as for any `git diff`. Stops with `error repo` outside a work tree.
  */
-function enter(root: string, repo: string): string {
-  return [
-    `cd -- ${quote(root)}/${quote(repo)} 2>/dev/null || { printf 'error\\trepo\\n'; exit 0; }`,
+async function inCheckout(env: ToolsEnv, workspace: WorkspaceRecord, repo: string, parts: string[]) {
+  const nonce = crypto.randomUUID().replaceAll('-', '');
+
+  const script = [
+    `cd -- ${quote(repo)} 2>/dev/null || { printf 'error\\trepo\\n'; exit 0; }`,
     'export GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0',
-    'g() { git -c core.quotePath=false -c diff.external= -c diff.noprefix=false -c color.ui=false "$@"; }',
+    'g() { git -c core.quotePath=false -c core.fsmonitor=false -c diff.external= -c diff.noprefix=false -c color.ui=false "$@"; }',
     '[ "$(g rev-parse --show-toplevel 2>/dev/null)" = "$PWD" ] || { printf \'error\\trepo\\n\'; exit 0; }',
     'head=$(g rev-parse -q --verify HEAD^{commit} 2>/dev/null || true)',
+    // The empty tree in the repository's own hash, what a root commit or a repository without commits is compared with.
+    'empty=$(g hash-object -t tree /dev/null)',
+    parts.join(`\nprintf '\\n%s\\n' ${nonce}\n`),
   ].join('\n');
+
+  const { stdout } = await runRemoteCommand(env, workspace, script, undefined, TIMEOUT_MS);
+
+  return stdout.split(`\n${nonce}\n`);
+}
+
+type Header = { failed?: 'repo_not_found' | 'ref_not_found'; fields: string[] };
+
+/** A script's header line: its first field `ok`, or `error` and what wasn't found. */
+function header(line: string): Header {
+  const [status, ...fields] = line.trim().split('\t');
+
+  if (status === 'error') return { failed: fields[0] === 'ref' ? 'ref_not_found' : 'repo_not_found', fields };
+
+  if (status !== 'ok') throw new Error('Unexpected output from a Git read');
+
+  return { fields };
 }
 
 /**
@@ -48,38 +75,38 @@ function scopeScript(query: ChangesQuery): string {
         'to=; worktree=1',
       ].join('\n');
     case 'uncommitted':
-      return `ref=HEAD; from=\${head:-${EMPTY_TREE}}; to=; worktree=1`;
+      return 'ref=HEAD; from=${head:-$empty}; to=; worktree=1';
     case 'commit':
       return [
         `to=$(g rev-parse -q --verify ${quote(`${query.commit ?? ''}^{commit}`)} 2>/dev/null) || ${fail}`,
-        `ref=; head=$to; from=$(g rev-parse -q --verify "$to^1" 2>/dev/null || echo ${EMPTY_TREE}); worktree=`,
+        'ref=; head=$to; from=$(g rev-parse -q --verify "$to^1" 2>/dev/null || echo "$empty"); worktree=',
       ].join('\n');
   }
 }
 
 /**
- * The script prints `ok`, the ref, the old and new side, then the raw and numstat records (`-z`), then the patches,
- * each part after a line holding `nonce`. Untracked files are shown by an intent-to-add entry in a copy of the index,
- * so the checkout's own index is never written.
+ * Prints `ok`, the ref, both sides, the empty tree, how many bytes Git's answer has and whether untracked files were
+ * left out, then the answer itself: the raw and numstat records (`-z`) and, when asked, the patches, all from one
+ * `git diff`, cut at `OUTPUT_LIMIT`. Untracked files are shown by intent-to-add entries in a copy of the index, so the
+ * checkout's own index is never written.
  */
-function changesScript(root: string, query: ChangesQuery, nonce: string): string {
-  const diff = 'g diff -M --no-ext-diff --no-textconv "$from" $to';
-
+function changesScript(query: ChangesQuery): string[] {
   return [
-    enter(root, query.repo ?? ''),
-    scopeScript(query),
-    'if [ -n "$worktree" ]; then',
-    '  index=$(mktemp); trap \'rm -f "$index"\' EXIT',
-    '  cp -- "$(g rev-parse --git-path index)" "$index" 2>/dev/null || rm -f -- "$index"',
-    '  export GIT_INDEX_FILE=$index',
-    '  g ls-files -z --others --exclude-standard | xargs -0 -r git add -N -- 2>/dev/null',
-    'fi',
-    'printf \'ok\\t%s\\t%s\\t%s\\n\' "$ref" "$from" "$head"',
-    `printf '%s\\n' ${nonce}`,
-    `${diff} --raw --numstat -z`,
-    `printf '\\n%s\\n' ${nonce}`,
-    ...(query.patches ? [`${diff} --patch | head -c ${CHANGES_LIMITS.patchBytes + 1}`] : []),
-  ].join('\n');
+    [
+      scopeScript(query),
+      'tmp=$(mktemp -d); trap \'rm -rf "$tmp"\' EXIT; more=',
+      'if [ -n "$worktree" ]; then',
+      '  cp -- "$(g rev-parse --git-path index)" "$tmp/index" 2>/dev/null || true',
+      '  export GIT_INDEX_FILE=$tmp/index',
+      `  g ls-files -z --others --exclude-standard | head -z -n ${UNTRACKED_LIMIT + 1} > "$tmp/untracked"`,
+      `  [ "$(tr -cd '\\000' < "$tmp/untracked" | wc -c)" -le ${UNTRACKED_LIMIT} ] || more=1`,
+      `  head -z -n ${UNTRACKED_LIMIT} "$tmp/untracked" | xargs -0 -r git -c core.fsmonitor=false add -N -- 2>/dev/null`,
+      'fi',
+      `g diff -M --no-ext-diff --no-textconv --raw --numstat -z ${query.patches ? '--patch ' : ''}"$from" $to > "$tmp/out"`,
+      'printf \'ok\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\' "$ref" "$from" "$head" "$empty" "$(wc -c < "$tmp/out")" "$more"',
+    ].join('\n'),
+    `head -c ${OUTPUT_LIMIT} "$tmp/out"`,
+  ];
 }
 
 const STATUS = new Map<string, FileChange['status']>([
@@ -92,48 +119,87 @@ const STATUS = new Map<string, FileChange['status']>([
   ['U', 'unmerged'],
 ]);
 
-type Counted = {
-  path: string;
-  oldPath: string | null;
-  status: FileChange['status'];
-  added: number | null;
-  removed: number | null;
-};
+type Counted = Pick<FileChange, 'path' | 'oldPath' | 'status' | 'added' | 'removed'>;
 
-/** The `--raw --numstat -z` records: every raw record, then a numstat record for each, in the same order. */
-function parseRecords(output: string): Counted[] {
-  const tokens = output.split('\0');
-  const raw: Pick<Counted, 'path' | 'oldPath' | 'status'>[] = [];
+type Records = { files: Counted[]; complete: boolean; patchAt: number };
+
+/** Reads `-z` records one at a time; `undefined` once the output runs out, as when it was cut. */
+function reader(output: string) {
   let at = 0;
 
-  while (tokens[at]?.startsWith(':')) {
-    const letter = (tokens[at] ?? '').split(' ').at(-1)?.[0] ?? 'M';
+  return {
+    at: () => at,
+    startsWith: (text: string) => output.startsWith(text, at),
+    next: () => {
+      const end = output.indexOf('\0', at);
+
+      if (end === -1) return undefined;
+      const token = output.slice(at, end);
+      at = end + 1;
+
+      return token;
+    },
+  };
+}
+
+/** The raw records' statuses and paths, or undefined when one was cut. */
+function rawRecords(read: ReturnType<typeof reader>): Pick<Counted, 'path' | 'oldPath' | 'status'>[] | undefined {
+  const raw = [];
+
+  while (read.startsWith(':')) {
+    const letter = (read.next() ?? '').split(' ').at(-1)?.[0] ?? 'M';
     const paired = letter === 'R' || letter === 'C';
-    const first = tokens[at + 1] ?? '';
-    raw.push({
-      status: STATUS.get(letter) ?? 'modified',
-      oldPath: paired ? first : null,
-      path: paired ? (tokens[at + 2] ?? '') : first,
-    });
-    at += paired ? 3 : 2;
+    const first = read.next();
+    const second = paired ? read.next() : first;
+
+    if (first === undefined || second === undefined) return undefined;
+    raw.push({ status: STATUS.get(letter) ?? 'modified', oldPath: paired ? first : null, path: second });
   }
 
-  return raw.map((record) => {
-    const [added = '-', removed = '-', path = ''] = (tokens[at] ?? '').split('\t');
+  return raw;
+}
+
+/**
+ * Reads the `--raw --numstat -z` records: every raw record, then a numstat record for each, in the same order. Returns
+ * the files whose records are complete, whether all were, and where the patches start (after an empty record).
+ */
+function parseRecords(output: string): Records {
+  const read = reader(output);
+  const raw = rawRecords(read);
+  const cut: Records = { files: [], complete: false, patchAt: output.length };
+
+  if (!raw) return cut;
+  const files: Counted[] = [];
+
+  for (const record of raw) {
+    const [added = '-', removed = '-', path] = read.next()?.split('\t') ?? [];
+
     // A rename's numstat has an empty path followed by the old and new path.
-    at += path === '' ? 3 : 1;
+    const whole = path !== undefined && (path !== '' || (read.next() !== undefined && read.next() !== undefined));
+
+    if (!whole) return { ...cut, files };
     const binary = added === '-';
+    files.push({ ...record, added: binary ? null : Number(added), removed: binary ? null : Number(removed) });
+  }
 
-    return { ...record, added: binary ? null : Number(added), removed: binary ? null : Number(removed) };
+  // With patches, an empty record separates the records from them.
+  return { files, complete: true, patchAt: read.at() + Number(read.startsWith('\0')) };
+}
+
+/** Each file's `diff --git` blocks, matched by the header Git writes for its paths. A type change has two blocks. */
+function patchesByHeader(patch: string): Map<string, string[]> {
+  const starts = [...patch.matchAll(/^diff --git .*$/gm)];
+  const blocks = new Map<string, string[]>();
+
+  starts.forEach((start, index) => {
+    const block = patch.slice(start.index, starts[index + 1]?.index ?? patch.length);
+    blocks.set(start[0], [...(blocks.get(start[0]) ?? []), block]);
   });
+
+  return blocks;
 }
 
-/** The patch text split at each `diff --git` line, in the order Git printed the files. */
-function splitPatches(patch: string): string[] {
-  const starts = [...patch.matchAll(/^diff --git /gm)].map((match) => match.index);
-
-  return starts.map((start, index) => patch.slice(start, starts[index + 1] ?? patch.length));
-}
+const encoder = new TextEncoder();
 
 /** Changes in the checkout at `repo` (relative to the workspace) for `query`'s scope. */
 export async function readChanges(
@@ -142,81 +208,89 @@ export async function readChanges(
   repo: string,
   query: ChangesQuery,
 ): Promise<Result<Changes>> {
-  const nonce = crypto.randomUUID().replaceAll('-', '');
-  const script = changesScript(await sandboxRoot(env, workspace), { ...query, repo }, nonce);
-  const { stdout } = await runRemoteCommand(env, workspace, script, undefined, TIMEOUT_MS);
-  const [header = '', records = '', patch = ''] = stdout.split(`\n${nonce}\n`);
-  const [status, ref = '', from = '', head = ''] = header.trim().split('\t');
+  const [line = '', body = ''] = await inCheckout(env, workspace, repo, changesScript(query));
+  const { failed, fields } = header(line);
 
-  if (status === 'error') return failure(ref === 'ref' ? 'ref_not_found' : 'repo_not_found');
+  if (failed) return failure(failed);
+  const [ref = '', from = '', head = '', empty = '', size = '0', more = ''] = fields;
+  const records = parseRecords(body);
 
-  if (status !== 'ok') throw new Error('Unexpected output from the changes script');
+  // Bytes, not characters: the script cut Git's answer by bytes, and the patch limit counts them.
+  const patchBytes = encoder.encode(body.slice(records.patchAt));
+  const cut = Number(size) > OUTPUT_LIMIT || patchBytes.byteLength > CHANGES_LIMITS.patchBytes;
+  const kept = new TextDecoder().decode(patchBytes.slice(0, CHANGES_LIMITS.patchBytes));
+  const blocks = patchesByHeader(kept);
+  const lastHeader = [...blocks.keys()].at(-1);
 
-  const counted = parseRecords(records);
-  const cut = patch.length > CHANGES_LIMITS.patchBytes;
-  const patches = splitPatches(cut ? patch.slice(0, CHANGES_LIMITS.patchBytes) : patch);
+  const files = records.files.slice(0, CHANGES_LIMITS.files).map((file) => {
+    const key = `diff --git a/${file.oldPath ?? file.path} b/${file.path}`;
+    const own = blocks.get(key);
 
-  const files = counted.slice(0, CHANGES_LIMITS.files).map((file, index) => ({
-    ...file,
-    binary: file.added === null,
-    patch: query.patches ? (patches[index] ?? null) : null,
-    patchTruncated: cut && index === patches.length - 1,
-  }));
+    return {
+      ...file,
+      binary: file.added === null,
+      patch: query.patches && own ? own.join('') : null,
+      patchTruncated: query.patches && cut && key === lastHeader,
+    };
+  });
 
-  const sum = (key: 'added' | 'removed') => counted.reduce((total, file) => total + (file[key] ?? 0), 0);
+  const sum = (key: 'added' | 'removed') => records.files.reduce((total, file) => total + (file[key] ?? 0), 0);
 
   return success(
     Changes.parse({
       repo,
       scope: query.scope,
-      base: from === EMPTY_TREE ? null : { ref: ref || null, sha: from },
+      base: from === empty ? null : { ref: ref || null, sha: from },
       head: head || null,
       files,
-      totals: { files: counted.length, added: sum('added'), removed: sum('removed') },
-      truncated: counted.length > CHANGES_LIMITS.files,
+      totals: { files: records.files.length, added: sum('added'), removed: sum('removed') },
+      truncated: !records.complete || more === '1' || records.files.length > CHANGES_LIMITS.files,
     }),
   );
 }
 
-/** The checkout's branch, local and remote branches, the remote's default branch and the newest commits. */
+/**
+ * The checkout's branch, local and remote branches, the remote's default branch and the newest commits. Local and
+ * remote branches are read apart, so many local ones can't push every remote one out.
+ */
 export async function readRefs(env: ToolsEnv, workspace: WorkspaceRecord, repo: string): Promise<Result<GitRefs>> {
-  const nonce = crypto.randomUUID().replaceAll('-', '');
+  const refsOf = (kind: string) =>
+    `g for-each-ref --count=${CHANGES_LIMITS.refs + 20} --format='%(refname:lstrip=2)%09%(objectname)' refs/${kind}`;
 
-  const script = [
-    enter(await sandboxRoot(env, workspace), repo),
-    'branch=$(g symbolic-ref -q --short HEAD 2>/dev/null || true)',
-    'base=$(g symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true)',
-    'printf \'ok\\t%s\\t%s\\t%s\\n\' "$branch" "$head" "$base"',
-    `printf '%s\\n' ${nonce}`,
-    `g for-each-ref --count=${CHANGES_LIMITS.refs + 20} --format='%(refname)%09%(objectname)' refs/heads refs/remotes`,
-    `printf '%s\\n' ${nonce}`,
+  const [line = '', locals = '', remotes = '', log = ''] = await inCheckout(env, workspace, repo, [
+    [
+      'branch=$(g symbolic-ref -q --short HEAD 2>/dev/null || true)',
+      'base=$(g symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true)',
+      'printf \'ok\\t%s\\t%s\\t%s\' "$branch" "$head" "$base"',
+    ].join('\n'),
+    refsOf('heads'),
+    refsOf('remotes'),
     `[ -z "$head" ] || g log -n ${CHANGES_LIMITS.commits} --format='%H%x09%cI%x09%an%x09%s' HEAD`,
-  ].join('\n');
+  ]);
 
-  const { stdout } = await runRemoteCommand(env, workspace, script, undefined, TIMEOUT_MS);
-  const [header = '', refLines = '', logLines = ''] = stdout.split(`${nonce}\n`);
-  const [status, branch = '', head = '', defaultBase = ''] = header.trim().split('\t');
+  const { failed, fields } = header(line);
 
-  if (status === 'error') return failure('repo_not_found');
+  if (failed) return failure(failed);
+  const [branch = '', head = '', defaultBase = ''] = fields;
 
-  if (status !== 'ok') throw new Error('Unexpected output from the refs script');
+  const named = (text: string, remote: boolean) =>
+    text.split('\n').flatMap((entry) => {
+      const [name = '', sha = ''] = entry.split('\t');
 
-  const refs = refLines
+      return name === '' || (remote && name.endsWith('/HEAD')) ? [] : [{ name, remote, sha }];
+    });
+
+  const remote = named(remotes, true);
+  const local = named(locals, false);
+  // Half the list for each kind, and what one kind leaves for the other.
+  const localRoom = Math.max(CHANGES_LIMITS.refs - remote.length, CHANGES_LIMITS.refs / 2);
+  const kept = local.slice(0, localRoom);
+
+  const commits = log
     .split('\n')
-    .flatMap((line) => {
-      const [name = '', sha = ''] = line.split('\t');
-      const remote = name.startsWith('refs/remotes/');
-      const short = name.replace(/^refs\/(heads|remotes)\//, '');
-
-      return name === '' || (remote && short.endsWith('/HEAD')) ? [] : [{ name: short, remote, sha }];
-    })
-    .slice(0, CHANGES_LIMITS.refs);
-
-  const commits = logLines
-    .split('\n')
-    .filter((line) => line !== '')
-    .map((line) => {
-      const [sha = '', committedAt = '', author = '', ...subject] = line.split('\t');
+    .filter((entry) => entry !== '')
+    .map((entry) => {
+      const [sha = '', committedAt = '', author = '', ...subject] = entry.split('\t');
 
       return { sha, committedAt: new Date(committedAt).toISOString(), author, subject: subject.join('\t') };
     });
@@ -226,7 +300,7 @@ export async function readRefs(env: ToolsEnv, workspace: WorkspaceRecord, repo: 
       repo,
       head: { branch: branch || null, sha: head || null },
       defaultBase: defaultBase || null,
-      refs,
+      refs: [...kept, ...remote.slice(0, CHANGES_LIMITS.refs - kept.length)],
       commits,
     }),
   );

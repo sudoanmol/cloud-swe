@@ -46,7 +46,15 @@ export type FileEntry = z.infer<typeof FileEntry>;
 export const FilePathQuery = z.strictObject({ path: WorkspacePath.default('') });
 
 // GET /v1/sessions/:sessionId/files/search?query=: names that hold the query, ignoring case.
-export const FileSearchQuery = z.strictObject({ query: z.string().trim().min(1).max(FILE_LIMITS.query) });
+export const FileSearchQuery = z.strictObject({
+  query: z
+    .string()
+    .trim()
+    .min(1)
+    .max(FILE_LIMITS.query)
+    // No file name holds one, and a shell argument can't.
+    .refine((query) => !query.includes('\0'), 'A search has no NUL character'),
+});
 
 /**
  * One directory's entries, directories first, then by name. Only that level: a tree expands by listing a child.

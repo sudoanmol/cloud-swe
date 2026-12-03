@@ -23,14 +23,16 @@
   The first five switches each bring back a bug this model found (2026-11-29 and 30) and the
   code has since fixed. LateRequests is a guess about the provider that the cap depends on.
   SandboxCallResumes is true of E2B and not fixed: there the cap can still be passed by one for
-  each run whose sandbox pauses under it. Each switch has a .cfg that sets it alone, which
+  each sandbox that pauses under a run's own call, or under an app read (background output, files,
+  changes) of an idle session that found it running a moment before. Each switch has a .cfg that sets it alone, which
   `pnpm verify` expects to fail, so the check is known to bite.
 
   Run it: pnpm verify
   SandboxCap.cfg takes a second with two boxes. Three boxes with Max = 2 take about five minutes.
 
   Last confirmed against the code on 2026-12-02 (a model choice at admission adds no step; the
-  file and changes reads are SandboxCall steps).
+  app's reads take the binding from Catalog.runningWorkspace, which never resumes, and are
+  SandboxCall steps).
 *)
 EXTENDS Naturals, FiniteSets
 
@@ -185,7 +187,8 @@ Expire(b) ==
 
 \* e2bSandbox(): every call connects, and connecting resumes. The Thread makes these calls for a
 \* run's tools and command polls, with a binding it got while the sandbox ran, and for the app's
-\* reads (background output, files, changes) right after a fresh look found it running.
+\* reads (background output, files, changes): one connect each, right after the Catalog's fresh look
+\* found it running. The step needs no run, so it covers an idle session's read too.
 SandboxCall(b) ==
   /\ SandboxCallResumes
   /\ stored[b] \in {"running", "stopped"}

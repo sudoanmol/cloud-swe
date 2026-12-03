@@ -11,9 +11,8 @@ import { failure, logFault, type Result } from '../errors.ts';
 import { readChanges, readRefs } from '../git/changes.ts';
 import { readRepos } from '../git/repos.ts';
 import { listDirectory, readFileText, searchFiles } from '../sandbox/files.ts';
-import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
+import { runningWorkspace, type ToolHost } from '../sandbox/host.ts';
 import { requireSession } from '../thread-store.ts';
-import { freshState } from './background.ts';
 
 export type SandboxRead =
   | { kind: 'list'; path: string }
@@ -50,18 +49,19 @@ function run(host: ToolHost, workspace: WorkspaceRecord, read: SandboxRead): Pro
 }
 
 /**
- * One read, only while the sandbox runs. The state is read fresh, as for background output: a cached `running` for a
- * sandbox that just fell asleep would wake it, past the sandbox cap. Any other state is 409, and a message wakes it.
+ * One read, only while the provider says the sandbox runs: any other state is 409 (a message wakes it), and nothing here
+ * wakes it, which could pass the sandbox cap. Each read is one command in the sandbox, whose connection pushes its sleep
+ * deadline out, so a client must not poll these.
  */
 export async function sandboxRead(host: ToolHost, read: SandboxRead): Promise<Result<unknown>> {
-  const state = await freshState(host);
+  const { state, workspace } = await runningWorkspace(host);
 
   if (state === 'unreachable') return failure('sandbox_unreachable');
 
-  if (state !== 'running') return failure('sandbox_not_running');
+  if (!workspace) return failure('sandbox_not_running');
 
   try {
-    return await run(host, await toolWorkspace(host), read);
+    return await run(host, workspace, read);
   } catch (error) {
     const session = await requireSession(host.storage);
     logFault('Sandbox read failed', error instanceof Error ? error : new Error('Unknown error'), session.id);

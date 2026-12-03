@@ -18,6 +18,7 @@ import {
   readRemoteBytes,
   readRemoteFile,
   remoteFileInfo,
+  runRemoteCommand,
   type ToolsEnv,
   writeRemoteFile,
 } from '../src/sandbox/remote.ts';
@@ -99,6 +100,18 @@ export async function checkSandboxAdapter(env: ToolsEnv, workspace: WorkspaceRec
   const home = await remoteFileInfo(env, workspace, '.', signal());
   assert.ok(home.path.startsWith('/'), 'file info reports an absolute path');
   assert.equal(home.kind, 'directory');
+
+  // The app's file and changes reads find the workspace as the directory a platform command starts in, in bash, with
+  // GNU tools.
+  const shell = await runRemoteCommand(
+    env,
+    workspace,
+    'pwd -P; printf \'a\\0\' | head -z -n 1 | base64 -w 0; true | false; echo " ${PIPESTATUS[1]}"',
+    undefined,
+    10_000,
+  );
+
+  assert.equal(shell.stdout, `${home.path}\nYQA= 1\n`);
 
   const path = home.path + '/live/nested/hello.txt';
   await writeRemoteFile(env, workspace, path, 'hello\n', signal());

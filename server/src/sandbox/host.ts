@@ -4,6 +4,7 @@
  * Purpose: What tools reach the session through: its storage, its sandbox binding, and the Pi live doc's tool slots.
  */
 
+import type { Session } from '@cloud-swe/protocol';
 import { WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import { LiveDoc, type ToolExecutionApi } from '@earendil-works/pi-durable';
@@ -25,6 +26,24 @@ export async function toolWorkspace(host: ToolHost): Promise<WorkspaceRecord> {
 
   // workspaceBinding rejects a mismatched session or workspace.
   return WorkspaceRecord.parse(await catalogStub(host.env).workspaceBinding(session.id, session.workspace.id));
+}
+
+/**
+ * The sandbox's binding only when the provider says it runs right now, for the app's reads, which never wake it. The
+ * state is read fresh: the cache can still say `running` for a sandbox that just fell asleep.
+ */
+export async function runningWorkspace(
+  host: ToolHost,
+): Promise<{ state: Session['workspace']['state'] | 'unreachable'; workspace?: WorkspaceRecord }> {
+  const session = await requireSession(host.storage);
+
+  try {
+    const found = await catalogStub(host.env).runningWorkspace(session.id, session.workspace.id);
+
+    return { state: found.state, workspace: found.workspace && WorkspaceRecord.parse(found.workspace) };
+  } catch {
+    return { state: 'unreachable' };
+  }
 }
 
 /** The tool tasks still running in any of the session's conversations: a command one of them owns is not an orphan. */

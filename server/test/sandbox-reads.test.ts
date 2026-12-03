@@ -23,13 +23,16 @@ const double = (id: string, action: string, init: RequestInit = {}) =>
     headers: { Authorization: 'Bearer ' + process.env.DOCKER_SANDBOX_TOKEN, 'Content-Type': 'application/json' },
   });
 
-// The clone's `feature` branch has one commit, then an edited, an untracked and an untracked binary file.
+// The clone's `feature` branch has one commit, then two edited files, a file turned into a link, an untracked file and
+// an untracked binary file.
 const SETUP = [
   'cd hello',
   'git config user.email tester@example.com && git config user.name Tester',
   'git checkout -q -b feature',
-  "printf 'one\\ntwo\\n' > a.txt && git add a.txt && git commit -qm 'Add a'",
-  "printf 'hi\\nworld\\n' > README",
+  "printf 'one\\ntwo\\n' > a.txt && printf 'b\\n' > b.txt && printf 'l\\n' > link.txt",
+  "git add a.txt b.txt link.txt && git commit -qm 'Add a'",
+  "printf 'hi\\nworld\\n' > README && printf 'b2\\n' > b.txt",
+  'rm link.txt && ln -s README link.txt',
   "printf 'new\\n' > untracked.txt",
   "printf '\\000\\001\\002' > blob.bin",
   "mkdir -p ../docs && printf 'note\\n' > ../docs/note.md",
@@ -72,7 +75,7 @@ test('files and changes are read from a running sandbox, inside the workspace on
     const hello = DirectoryListing.parse(await read(`${base}/files?path=hello`));
     assert.deepEqual(
       hello.entries.filter((entry) => entry.kind === 'file').map((entry) => entry.path),
-      ['hello/a.txt', 'hello/blob.bin', 'hello/README', 'hello/untracked.txt'],
+      ['hello/a.txt', 'hello/b.txt', 'hello/blob.bin', 'hello/README', 'hello/untracked.txt'],
     );
 
     assert.equal(await refused(`${base}/files?path=missing`, 404), 'path_not_found');
@@ -110,7 +113,7 @@ test('files and changes are read from a running sandbox, inside the workspace on
     const summary = Changes.parse(await read(`${base}/changes?patches=false`));
     assert.equal(summary.repo, 'hello');
     assert.equal(summary.base?.ref, 'origin/main');
-    assert.deepEqual(summary.totals, { files: 4, added: 5, removed: 1 });
+    assert.deepEqual(summary.totals, { files: 6, added: 7, removed: 1 });
 
     assert.deepEqual(
       summary.files.map(({ path, status, added, removed, binary, patch }) => ({
@@ -124,7 +127,9 @@ test('files and changes are read from a running sandbox, inside the workspace on
       [
         { path: 'README', status: 'modified', added: 2, removed: 1, binary: false, patch: null },
         { path: 'a.txt', status: 'added', added: 2, removed: 0, binary: false, patch: null },
+        { path: 'b.txt', status: 'added', added: 1, removed: 0, binary: false, patch: null },
         { path: 'blob.bin', status: 'added', added: null, removed: null, binary: true, patch: null },
+        { path: 'link.txt', status: 'added', added: 1, removed: 0, binary: false, patch: null },
         { path: 'untracked.txt', status: 'added', added: 1, removed: 0, binary: false, patch: null },
       ],
     );
@@ -136,12 +141,31 @@ test('files and changes are read from a running sandbox, inside the workspace on
     assert.ok(full.files.find((file) => file.path === 'untracked.txt')?.patch?.includes('+new'));
     assert.deepEqual(Changes.parse(await read(`${base}/changes?base=main&patches=false`)).totals, summary.totals);
 
-    const uncommitted = Changes.parse(await read(`${base}/changes?scope=uncommitted&patches=false`));
+    // A file turned into a link is one change with two patch blocks, and every later file still gets its own patch.
+    const uncommitted = Changes.parse(await read(`${base}/changes?scope=uncommitted`));
     assert.equal(uncommitted.base?.ref, 'HEAD');
+
     assert.deepEqual(
-      uncommitted.files.map((file) => file.path),
-      ['README', 'blob.bin', 'untracked.txt'],
+      uncommitted.files.map((file) => [file.path, file.status]),
+      [
+        ['README', 'modified'],
+        ['b.txt', 'modified'],
+        ['blob.bin', 'added'],
+        ['link.txt', 'type_changed'],
+        ['untracked.txt', 'added'],
+      ],
     );
+
+    for (const file of uncommitted.files) {
+      assert.ok(file.patch?.startsWith(`diff --git a/${file.path} b/${file.path}\n`), `${file.path}: ${file.patch}`);
+      assert.equal(file.patch?.match(/^diff --git /gm)?.length, file.status === 'type_changed' ? 2 : 1, file.path);
+      assert.equal(file.patchTruncated, false);
+    }
+
+    const patchOf = (path: string) => uncommitted.files.find((file) => file.path === path)?.patch ?? '';
+    assert.ok(patchOf('b.txt').includes('-b\n+b2\n'));
+    assert.ok(patchOf('link.txt').includes('new file mode 120000'));
+    assert.ok(patchOf('untracked.txt').includes('+new'));
 
     const refs = GitRefs.parse(await read(`${base}/changes/refs`));
     assert.deepEqual(refs.head.branch, 'feature');
@@ -157,7 +181,11 @@ test('files and changes are read from a running sandbox, inside the workspace on
     assert.equal(commit.base?.sha, refs.commits[1]?.sha);
     assert.deepEqual(
       commit.files.map((file) => [file.path, file.added]),
-      [['a.txt', 2]],
+      [
+        ['a.txt', 2],
+        ['b.txt', 1],
+        ['link.txt', 1],
+      ],
     );
 
     assert.equal(await refused(`${base}/changes?base=nope`, 404), 'ref_not_found');
@@ -169,9 +197,21 @@ test('files and changes are read from a running sandbox, inside the workspace on
     const status = await sandboxRun(workspace, 'cd hello && git status --porcelain');
     assert.deepEqual(status.output.split('\n').filter(Boolean).toSorted(), [
       ' M README',
+      ' M b.txt',
+      ' T link.txt',
       '?? blob.bin',
       '?? untracked.txt',
     ]);
+
+    // Past 5000 untracked files the answer says it left some out, and the cheap call stays cheap.
+    const many = await sandboxRun(workspace, 'mkdir hello/many && cd hello/many && seq 5001 | xargs touch');
+    assert.equal(many.code, 0, many.output);
+    const crowded = Changes.parse(await read(`${base}/changes?patches=false`));
+    assert.equal(crowded.truncated, true);
+    assert.equal(crowded.files.length, 1000);
+    assert.ok(crowded.totals.files > 1000);
+
+    assert.equal(await refused(`${base}/files/search?query=%00`, 400), 'invalid_request');
 
     // An unknown session is 404 before its query is looked at.
     const unknown = `/v1/sessions/${crypto.randomUUID()}`;

@@ -73,7 +73,8 @@ export const FileChange = z.strictObject({
   added: z.int().nonnegative().nullable(),
   removed: z.int().nonnegative().nullable(),
   binary: z.boolean(),
-  // The file's unified diff (from its `diff --git` line). Null when patches weren't asked for, or past the byte limit.
+  // The file's unified diff (from its `diff --git` line; two blocks for a file turned into a link or back). Null when
+  // patches weren't asked for, past the byte limit, or for a path Git has to quote.
   patch: z.string().nullable(),
   patchTruncated: z.boolean(),
 });
@@ -89,12 +90,14 @@ export const Changes = z.strictObject({
   // The checkout's HEAD, or the commit for scope=commit. Null in a repository without commits.
   head: CommitSha.nullable(),
   files: z.array(FileChange).max(CHANGES_LIMITS.files),
-  // Over every changed file, also those past `files`; lines of binary files aren't counted.
+  // Over every changed file the server read, also those past `files`; lines of binary files aren't counted. When
+  // `truncated`, only a lower bound.
   totals: z.strictObject({
     files: z.int().nonnegative(),
     added: z.int().nonnegative(),
     removed: z.int().nonnegative(),
   }),
+  // More than 1,000 changed files, more than 5,000 untracked files, or more than 3 MB of Git's answer.
   truncated: z.boolean(),
 });
 

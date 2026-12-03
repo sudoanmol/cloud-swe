@@ -121,6 +121,26 @@ export class Catalog extends DurableObject<Env> {
     };
   }
 
+  /**
+   * Private RPC: the binding of a sandbox the provider says is running right now, for a read the app asked for. Never
+   * resumes: any other state comes back with no binding. Nothing else runs in the Catalog between the look and the
+   * answer, so a stored `stopped` can't sneak in; a pause at the provider after it still can.
+   */
+  async runningWorkspace(
+    sessionId: string,
+    workspaceId: string,
+  ): Promise<{ state: Session['workspace']['state']; workspace?: WorkspaceRecord }> {
+    const entry = await this.ownedWorkspace(sessionId, workspaceId);
+    const state = await this.workspaces.state(entry, true);
+
+    if (state !== 'running') return { state };
+
+    return {
+      state,
+      workspace: { id: entry.id, sessionId: entry.sessionId, provider: entry.provider, sandboxId: entry.sandboxId },
+    };
+  }
+
   /** The state clients see. `fresh` skips the short-lived cache. */
   async workspaceState(sessionId: string, workspaceId: string, fresh = false): Promise<Session['workspace']['state']> {
     return this.workspaces.state(await this.ownedWorkspace(sessionId, workspaceId), fresh);
