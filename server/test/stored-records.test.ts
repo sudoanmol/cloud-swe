@@ -380,12 +380,16 @@ test('version-0 Thread and Catalog rows read through the current code', async ()
 
   // Version 1 put the conversation on receipts: before then every session had only Pi's root conversation.
   const root = { conversationId: '1' };
+  // A message no longer keeps the model it was sent with (2026-12-02): a retry is matched by its request alone.
+  const { model: _sentWith, ...sent } = V0.message;
   const message = await readMessage(rows, op);
-  assert.deepEqual(message, { ...V0.message, receipt: { ...V0.message.receipt, ...root }, version: 1 });
+  assert.deepEqual(message, { ...sent, receipt: { ...V0.message.receipt, ...root }, version: 1 });
   assert.deepEqual(OperationReceipt.parse(message?.receipt), { ...V0.message.receipt, ...root });
 
+  const { model: _followedWith, ...followUp } = V0.followUp;
+
   assert.deepEqual(await readMessage(rows, run), {
-    ...V0.followUp,
+    ...followUp,
     receipt: { ...V0.followUp.receipt, ...root },
     version: 1,
   });
