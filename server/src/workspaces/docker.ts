@@ -22,7 +22,8 @@ export const DockerWorkspaceInfo = z.strictObject({
   root: z.string().regex(/^\/workspace\/[0-9a-f-]{36}$/),
 });
 
-export const DockerExecResult = z.strictObject({ exitCode: z.int(), stdout: z.string().max(65_536) });
+// Large enough for a changes read: its patches are capped at 2 MB, and its file records come first.
+export const DockerExecResult = z.strictObject({ exitCode: z.int(), stdout: z.string().max(4_194_304) });
 
 // Like E2B's metadata, the double keeps which Catalog created a workspace; one made without it carries none.
 export const DockerCreate = z.strictObject({ catalogId: z.string().optional() });

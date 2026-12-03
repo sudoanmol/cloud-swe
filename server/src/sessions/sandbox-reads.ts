@@ -1,0 +1,71 @@
+/**
+ * Path: server/src/sessions/sandbox-reads.ts
+ * Used by: server/src/sessions/{routes,thread}.ts.
+ * Purpose: The app's read-only looks into a running sandbox, its files and its repositories' changes, which never wake a sleeping one.
+ */
+
+import type { ChangesQuery } from '@cloud-swe/protocol/changes';
+import type { WorkspaceRecord } from '@cloud-swe/protocol/storage';
+
+import { failure, logFault, type Result } from '../errors.ts';
+import { readChanges, readRefs } from '../git/changes.ts';
+import { readRepos } from '../git/repos.ts';
+import { listDirectory, readFileText, searchFiles } from '../sandbox/files.ts';
+import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
+import { requireSession } from '../thread-store.ts';
+import { freshState } from './background.ts';
+
+export type SandboxRead =
+  | { kind: 'list'; path: string }
+  | { kind: 'search'; query: string }
+  | { kind: 'content'; path: string }
+  | { kind: 'changes'; query: ChangesQuery }
+  | { kind: 'refs'; repo: string | undefined };
+
+/** Reads the checkout `path` names, or the base repository's without one. */
+async function inRepo<T>(
+  host: ToolHost,
+  path: string | undefined,
+  read: (repo: string) => Promise<Result<T>>,
+): Promise<Result<T>> {
+  const repos = await readRepos(host.storage);
+  const repo = path === undefined ? repos.find((each) => each.base) : repos.find((each) => each.path === path);
+
+  return repo ? read(repo.path) : failure('repo_not_found');
+}
+
+function run(host: ToolHost, workspace: WorkspaceRecord, read: SandboxRead): Promise<Result<unknown>> {
+  switch (read.kind) {
+    case 'list':
+      return listDirectory(host.env, workspace, read.path);
+    case 'search':
+      return searchFiles(host.env, workspace, read.query);
+    case 'content':
+      return readFileText(host.env, workspace, read.path);
+    case 'changes':
+      return inRepo(host, read.query.repo, (repo) => readChanges(host.env, workspace, repo, read.query));
+    case 'refs':
+      return inRepo(host, read.repo, (repo) => readRefs(host.env, workspace, repo));
+  }
+}
+
+/**
+ * One read, only while the sandbox runs. The state is read fresh, as for background output: a cached `running` for a
+ * sandbox that just fell asleep would wake it, past the sandbox cap. Any other state is 409, and a message wakes it.
+ */
+export async function sandboxRead(host: ToolHost, read: SandboxRead): Promise<Result<unknown>> {
+  const state = await freshState(host);
+
+  if (state === 'unreachable') return failure('sandbox_unreachable');
+
+  if (state !== 'running') return failure('sandbox_not_running');
+
+  try {
+    return await run(host, await toolWorkspace(host), read);
+  } catch (error) {
+    const session = await requireSession(host.storage);
+    logFault('Sandbox read failed', error instanceof Error ? error : new Error('Unknown error'), session.id);
+
+    return failure('sandbox_unreachable');
+  }
+}

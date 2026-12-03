@@ -53,6 +53,7 @@ import { messageReceipt, resolveUnresolvedMessage, submitMessage } from './messa
 import { modelAvailable, sessionModels } from './models.ts';
 import { openConversation } from './pi.ts';
 import { conversationCommands, sessionProjection } from './projection.ts';
+import { type SandboxRead, sandboxRead } from './sandbox-reads.ts';
 import { changeModel, setUpSession } from './setup.ts';
 import { movesSummary, summaryWriter } from './summary.ts';
 import { toolImage } from './tool-images.ts';
@@ -421,6 +422,10 @@ export class SessionThread extends DurableObject<Env> {
   /** The app's output reads and stops of background commands. */
   async background(action: BackgroundAction): Promise<Response> {
     return respond((await this.open()) ?? (await backgroundRequest(this.host, action, () => this.publish())));
+  }
+
+  async sandboxRead(read: SandboxRead): Promise<Response> {
+    return respond((await this.open()) ?? (await sandboxRead(this.host, read)));
   }
 
   async getReceipt(id: string): Promise<Response> {

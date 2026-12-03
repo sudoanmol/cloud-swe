@@ -1,0 +1,192 @@
+/**
+ * Path: server/test/sandbox-reads.test.ts
+ * Used by: pnpm test.
+ * Purpose: The app's read-only looks into a running sandbox: listing, searching and reading files inside the workspace only, and a cloned repository's changes and refs for each scope, without touching the checkout or waking a sleeping sandbox.
+ */
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { ApiError } from '@cloud-swe/protocol';
+import { Changes, GitRefs } from '@cloud-swe/protocol/changes';
+import { DirectoryListing, FileContent, FileSearchResult } from '@cloud-swe/protocol/files';
+
+import { DockerWorkspaceInfo } from '../src/workspaces/docker.ts';
+import { createSession, gitWorker } from './git-env.ts';
+import { FakeGitHub } from './github-fake.ts';
+import { sandboxFile, sandboxRun, waitFor } from './rig.ts';
+
+// The sandbox double's own routes, past the Worker.
+const double = (id: string, action: string, init: RequestInit = {}) =>
+  fetch(new URL(`/workspaces/${id}${action}`, process.env.DOCKER_SANDBOX_URL), {
+    ...init,
+    headers: { Authorization: 'Bearer ' + process.env.DOCKER_SANDBOX_TOKEN, 'Content-Type': 'application/json' },
+  });
+
+// The clone's `feature` branch has one commit, then an edited, an untracked and an untracked binary file.
+const SETUP = [
+  'cd hello',
+  'git config user.email tester@example.com && git config user.name Tester',
+  'git checkout -q -b feature',
+  "printf 'one\\ntwo\\n' > a.txt && git add a.txt && git commit -qm 'Add a'",
+  "printf 'hi\\nworld\\n' > README",
+  "printf 'new\\n' > untracked.txt",
+  "printf '\\000\\001\\002' > blob.bin",
+  "mkdir -p ../docs && printf 'note\\n' > ../docs/note.md",
+  'ln -s /etc/passwd ../escape',
+  'head -c 1100000 /dev/zero | tr "\\000" a > ../big.txt',
+].join(' && ');
+
+test('files and changes are read from a running sandbox, inside the workspace only', { timeout: 120_000 }, async () => {
+  const fake = await FakeGitHub.create();
+  await fake.repo('octo', 'hello');
+  const worker = await gitWorker(fake, 8812);
+  let workspace = '';
+
+  const read = async (path: string, status = 200) => {
+    const response = await worker.api(path);
+    const body: unknown = await response.json();
+    assert.equal(response.status, status, `${path}: ${JSON.stringify(body)}`);
+
+    return body;
+  };
+
+  const refused = async (path: string, status: number) => ApiError.parse(await read(path, status)).error.code;
+
+  try {
+    const session = await createSession(worker.api, 'https://github.com/octo/hello');
+    workspace = session.workspace.id;
+    await waitFor(() => sandboxFile(workspace, 'hello/README'));
+    const setup = await sandboxRun(workspace, SETUP);
+    assert.equal(setup.code, 0, setup.output);
+
+    const base = `/v1/sessions/${session.id}`;
+
+    // Files: one folder at a time, directories first, the server's own folder hidden.
+    const root = DirectoryListing.parse(await read(`${base}/files`));
+    const names = root.entries.map((entry) => entry.name);
+    assert.ok(names.indexOf('hello') < names.indexOf('big.txt'));
+    assert.ok(!names.includes('.cloud-swe'));
+    assert.equal(root.entries.find((entry) => entry.name === 'escape')?.kind, 'symlink');
+
+    const hello = DirectoryListing.parse(await read(`${base}/files?path=hello`));
+    assert.deepEqual(
+      hello.entries.filter((entry) => entry.kind === 'file').map((entry) => entry.path),
+      ['hello/a.txt', 'hello/blob.bin', 'hello/README', 'hello/untracked.txt'],
+    );
+
+    assert.equal(await refused(`${base}/files?path=missing`, 404), 'path_not_found');
+    assert.equal(await refused(`${base}/files?path=.cloud-swe`, 404), 'path_not_found');
+    assert.equal(await refused(`${base}/files?path=../etc`, 400), 'invalid_request');
+
+    const search = FileSearchResult.parse(await read(`${base}/files/search?query=readme`));
+    assert.deepEqual(
+      search.matches.map((match) => match.path),
+      ['hello/README'],
+    );
+    // Nothing under .git or .cloud-swe is searched.
+    assert.deepEqual(FileSearchResult.parse(await read(`${base}/files/search?query=HEAD`)).matches, []);
+
+    assert.deepEqual(FileContent.parse(await read(`${base}/files/content?path=hello/README`)), {
+      kind: 'text',
+      path: 'hello/README',
+      size: 9,
+      text: 'hi\nworld\n',
+    });
+
+    assert.equal(FileContent.parse(await read(`${base}/files/content?path=hello/blob.bin`)).kind, 'binary');
+    assert.deepEqual(FileContent.parse(await read(`${base}/files/content?path=big.txt`)), {
+      kind: 'too_large',
+      path: 'big.txt',
+      size: 1_100_000,
+      limit: 1_048_576,
+    });
+
+    // A link out of the workspace, and the server's own files, read as missing.
+    assert.equal(await refused(`${base}/files/content?path=escape`, 404), 'path_not_found');
+    assert.equal(await refused(`${base}/files/content?path=.cloud-swe/git.config`, 404), 'path_not_found');
+
+    // Changes: the branch against origin/main by default, with the commit, the edit and both untracked files.
+    const summary = Changes.parse(await read(`${base}/changes?patches=false`));
+    assert.equal(summary.repo, 'hello');
+    assert.equal(summary.base?.ref, 'origin/main');
+    assert.deepEqual(summary.totals, { files: 4, added: 5, removed: 1 });
+
+    assert.deepEqual(
+      summary.files.map(({ path, status, added, removed, binary, patch }) => ({
+        path,
+        status,
+        added,
+        removed,
+        binary,
+        patch,
+      })),
+      [
+        { path: 'README', status: 'modified', added: 2, removed: 1, binary: false, patch: null },
+        { path: 'a.txt', status: 'added', added: 2, removed: 0, binary: false, patch: null },
+        { path: 'blob.bin', status: 'added', added: null, removed: null, binary: true, patch: null },
+        { path: 'untracked.txt', status: 'added', added: 1, removed: 0, binary: false, patch: null },
+      ],
+    );
+
+    const full = Changes.parse(await read(`${base}/changes`));
+    const readme = full.files.find((file) => file.path === 'README')?.patch ?? '';
+    assert.ok(readme.startsWith('diff --git a/README b/README\n'), readme);
+    assert.ok(readme.includes('-hello\n+hi\n+world\n'), readme);
+    assert.ok(full.files.find((file) => file.path === 'untracked.txt')?.patch?.includes('+new'));
+    assert.deepEqual(Changes.parse(await read(`${base}/changes?base=main&patches=false`)).totals, summary.totals);
+
+    const uncommitted = Changes.parse(await read(`${base}/changes?scope=uncommitted&patches=false`));
+    assert.equal(uncommitted.base?.ref, 'HEAD');
+    assert.deepEqual(
+      uncommitted.files.map((file) => file.path),
+      ['README', 'blob.bin', 'untracked.txt'],
+    );
+
+    const refs = GitRefs.parse(await read(`${base}/changes/refs`));
+    assert.deepEqual(refs.head.branch, 'feature');
+    assert.equal(refs.defaultBase, 'origin/main');
+    assert.deepEqual(refs.commits[0]?.subject, 'Add a');
+    assert.ok(refs.refs.some((ref) => ref.name === 'main' && !ref.remote));
+    assert.ok(refs.refs.some((ref) => ref.name === 'origin/main' && ref.remote));
+    assert.ok(!refs.refs.some((ref) => ref.name.endsWith('/HEAD')));
+
+    const sha = refs.commits[0]?.sha ?? '';
+    const commit = Changes.parse(await read(`${base}/changes?scope=commit&commit=${sha}`));
+    assert.equal(commit.head, sha);
+    assert.equal(commit.base?.sha, refs.commits[1]?.sha);
+    assert.deepEqual(
+      commit.files.map((file) => [file.path, file.added]),
+      [['a.txt', 2]],
+    );
+
+    assert.equal(await refused(`${base}/changes?base=nope`, 404), 'ref_not_found');
+    assert.equal(await refused(`${base}/changes?scope=commit&commit=c0ffee5`, 404), 'ref_not_found');
+    assert.equal(await refused(`${base}/changes?repo=other`, 404), 'repo_not_found');
+    assert.equal(await refused(`${base}/changes?scope=turn`, 400), 'invalid_request');
+
+    // None of it wrote the checkout: the untracked files are still untracked, not added.
+    const status = await sandboxRun(workspace, 'cd hello && git status --porcelain');
+    assert.deepEqual(status.output.split('\n').filter(Boolean).toSorted(), [
+      ' M README',
+      '?? blob.bin',
+      '?? untracked.txt',
+    ]);
+
+    // An unknown session is 404 before its query is looked at.
+    const unknown = `/v1/sessions/${crypto.randomUUID()}`;
+    assert.equal(await refused(`${unknown}/files/search?query=`, 404), 'session_not_found');
+
+    // A sleeping sandbox is never woken for a read.
+    assert.equal((await double(workspace, '/stop', { method: 'POST', body: '{}' })).status, 200);
+
+    for (const path of ['files', 'files/content?path=hello/README', 'changes', 'changes/refs']) {
+      assert.equal(await refused(`${base}/${path}`, 409), 'sandbox_not_running', path);
+    }
+
+    assert.equal(DockerWorkspaceInfo.parse(await (await double(workspace, '')).json()).state, 'stopped');
+  } finally {
+    if (workspace) await double(workspace, '', { method: 'DELETE' });
+    await worker.close();
+  }
+});

@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sessions/background.ts
- * Used by: server/src/sessions/thread.ts.
+ * Used by: server/src/sessions/{sandbox-reads,thread}.ts.
  * Purpose: The app's side of background commands: reading output, live while the sandbox runs and saved otherwise, and stopping one, at once while the sandbox runs and at its next wake-up while it sleeps.
  */
 
@@ -25,7 +25,7 @@ export type BackgroundAction =
   | { kind: 'output'; commandId: string; offset: number }
   | { kind: 'stop'; commandId: string };
 
-async function freshState(host: ToolHost): Promise<Session['workspace']['state']> {
+export async function freshState(host: ToolHost): Promise<Session['workspace']['state']> {
   const session = await requireSession(host.storage);
 
   return catalogStub(host.env)
