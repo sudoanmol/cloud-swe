@@ -4,6 +4,7 @@
 
 - `POST /v1/sessions`: authenticated, strict request validation, configured workspace/model allowlist, durable creation intent and idempotent retries.
 - `GET /v1/sessions`: cursor pagination over the personal account index.
+- `GET /v1/sessions/search`: every session whose title, base repository or preview holds each word of `query`, from the Catalog's list rows alone, archived ones included, paged like the list.
 - `GET /v1/sessions/:sessionId`: reads the persisted session and its active conversation's agent binding and native run state.
 - `POST /v1/sessions/:sessionId/conversations/:conversationId/messages`: durable message admission to the active conversation, 202 receipt, same-ID retry recovery, and explicit reject/steer/followUp modes (reject by default).
 - `GET /v1/sessions/:sessionId/operations/:operationId`: confirmed message/cancellation admission receipt lookup, for any conversation; the receipt names it.
