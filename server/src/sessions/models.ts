@@ -162,17 +162,24 @@ export function sessionModels(
   return models;
 }
 
-/** Points a conversation at a model and effort, which Pi reads before every model request. A left-out effort stays. */
+/**
+ * Points a conversation at a model and effort, which Pi reads before every model request. A left-out effort keeps the
+ * effort the conversation reports, and is always written: a conversation configured before efforts holds Pi's `off`,
+ * which Opus and Sonnet run as `high` but Haiku runs without thinking.
+ */
 export async function chooseModel(
-  conversation: Conversation,
+  conversation: Pick<Conversation, 'configure'> & { agent: (context: typeof BG) => Promise<{ thinkingLevel: string }> },
   choice: { provider: string; id: string; effort?: ThinkingEffort },
 ) {
-  const model = { provider: choice.provider, modelId: choice.id };
+  const thinkingLevel = choice.effort ?? effortOf((await conversation.agent(BG)).thinkingLevel);
 
-  await conversation.configure(choice.effort ? { model, thinkingLevel: choice.effort } : { model }, BG);
+  await conversation.configure({ model: { provider: choice.provider, modelId: choice.id }, thinkingLevel }, BG);
 }
 
-/** The effort a conversation runs at. One configured before efforts has none, so Pi sends Anthropic's default, `high`. */
+/**
+ * The effort a conversation runs at. One configured before efforts holds Pi's `off`, which Opus and Sonnet 5.5 can't
+ * run (pi-ai's catalog maps it to none), so Pi sends `high`.
+ */
 export const effortOf = (thinkingLevel: string): ThinkingEffort =>
   ThinkingEffort.safeParse(thinkingLevel).data ?? DEFAULT_EFFORT;
 

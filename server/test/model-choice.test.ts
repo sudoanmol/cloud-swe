@@ -8,10 +8,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { ApiError, ListSessionsResponse, Session } from '@cloud-swe/protocol';
+import type { AgentChange } from '@earendil-works/pi-durable';
+import type { Response as WorkerResponse } from 'miniflare';
 import { z } from 'zod';
 
+import { chooseModel } from '../src/sessions/models.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
-import { callApi, type Json } from './rig.ts';
+import { modelAnswer } from './model-answer.ts';
+import { type Call, callApi, type Json, model, waitFor } from './rig.ts';
 
 // The request's model, and the effort Pi asks for: the last of its effort-only system messages.
 const ModelRequest = z.object({
@@ -109,4 +113,60 @@ test('a session is created with the effort it asks for, its list row names its r
   } finally {
     await rig.close();
   }
+});
+
+test('a model change reaches the next model request of a run already going', { timeout: 60_000 }, async () => {
+  const rig = await lifecycleRig();
+  const held: Array<{ body: string; finish: (calls?: Call[]) => void }> = [];
+
+  rig.setAnswer(
+    (body, request) =>
+      new Promise<WorkerResponse>((resolve) => {
+        const finish = (calls: Call[] = []) => resolve(modelAnswer(model.id, calls));
+        held.push({ body, finish });
+        request.signal.addEventListener('abort', () => finish(), { once: true });
+      }),
+  );
+
+  try {
+    const session = await rig.create();
+    await rig.accepted(await rig.send(session.id, 'Run a command'));
+    const first = await waitFor(async () => held[0]);
+    assert.deepEqual(requested(first.body), { model: 'claude-sonnet-5-5', effort: 'high' });
+
+    // The run is waiting on the model; its tool call comes back after the change.
+    const opus = { provider: 'anthropic', id: 'claude-opus-5-5', effort: 'xhigh' };
+    const changed = await callApi(rig.base(), `/v1/sessions/${session.id}`, 'PATCH', { model: opus });
+    assert.equal(changed.status, 200, await changed.clone().text());
+    assert.equal((await rig.session(session.id)).run.kind, 'running');
+    first.finish([rig.bash('true')]);
+
+    const second = await waitFor(async () => held[1]);
+    assert.deepEqual(requested(second.body), { model: 'claude-opus-5-5', effort: 'xhigh' });
+    second.finish();
+    assert.equal((await rig.settled(session.id)).run.kind, 'completed');
+  } finally {
+    for (const pending of held) pending.finish();
+    await rig.close();
+  }
+});
+
+test('a model change without an effort writes the effort it keeps, so Haiku never inherits thinking off', async () => {
+  const written: AgentChange[] = [];
+
+  // A conversation configured before efforts holds Pi's `off`, which Opus and Sonnet run as `high`.
+  const fake = {
+    agent: async () => ({ thinkingLevel: 'off' }),
+    configure: async (change: AgentChange) => {
+      written.push(change);
+    },
+  };
+
+  await chooseModel(fake, { provider: 'anthropic', id: 'claude-haiku-5-5' });
+  await chooseModel(fake, { provider: 'anthropic', id: 'claude-haiku-5-5', effort: 'low' });
+
+  assert.deepEqual(written, [
+    { model: { provider: 'anthropic', modelId: 'claude-haiku-5-5' }, thinkingLevel: 'high' },
+    { model: { provider: 'anthropic', modelId: 'claude-haiku-5-5' }, thinkingLevel: 'low' },
+  ]);
 });
