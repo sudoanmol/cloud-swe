@@ -1,0 +1,21 @@
+# The sign-in token relay on hazel. Install steps: docs/architecture.md, "Sign-in token relay".
+[Unit]
+Description=Cloud SWE GitHub sign-in token relay
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/home/linuxbrew/.linuxbrew/bin/node /opt/cloud-swe-relay/github-token.ts
+# RELAY_KEY=<the Worker's GITHUB_TOKEN_RELAY_KEY>, root-only (mode 600).
+EnvironmentFile=/etc/cloud-swe-relay.env
+Environment=RELAY_PORT=8790
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
