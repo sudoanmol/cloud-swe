@@ -132,15 +132,16 @@ export class Catalog extends DurableObject<Env> {
   }
 
   /**
-   * Private RPC: the binding for client activity, such as the app reading files or changes. Wakes a stopped sandbox
-   * under the cap and keeps it awake for the idle TTL from now; never starts a run or replaces a deleted sandbox.
+   * Private RPC: the start of client activity, such as the app reading files or changes. Wakes a stopped sandbox
+   * through resume(), under the cap, and counts as activity; never starts a run or replaces a deleted sandbox. The
+   * caller ends it with `clientActivityDone` once its call reached the sandbox.
    */
   async clientActivity(
     sessionId: string,
     workspaceId: string,
   ): Promise<{ ok: true; workspace: WorkspaceRecord } | { ok: false; reason: 'limit' | 'expired' | 'unavailable' }> {
     const entry = await this.ownedWorkspace(sessionId, workspaceId);
-    const woken = await this.workspaces.clientActivity(entry);
+    const woken = await this.workspaces.resume(entry);
 
     if (!woken.ok) return woken;
 
@@ -148,6 +149,11 @@ export class Catalog extends DurableObject<Env> {
       ok: true,
       workspace: { id: entry.id, sessionId: entry.sessionId, provider: entry.provider, sandboxId: entry.sandboxId },
     };
+  }
+
+  /** Private RPC: the end of client activity: the sandbox's deadline becomes the idle TTL from now. */
+  async clientActivityDone(sessionId: string, workspaceId: string): Promise<void> {
+    await this.workspaces.renewIdle(await this.ownedWorkspace(sessionId, workspaceId));
   }
 
   /**

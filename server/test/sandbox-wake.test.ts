@@ -96,8 +96,8 @@ test(
   },
 );
 
-// SandboxCap.RenewResumes.cfg's ordering: the wake counts the sandbox, it pauses, an inspect gives its slot to another
-// sandbox, and then the renew lands. The renew must leave it asleep, or two would run under a cap of one.
+// SandboxCap.RenewResumes.cfg's ordering: the wake counts the sandbox, the read runs, it pauses, an inspect gives its
+// slot to another sandbox, and then the renew lands. The renew must leave it asleep, or two would run under a cap of one.
 test(
   'a renew that lands after the woken sandbox paused and lost its slot leaves it asleep',
   { timeout: 120_000 },
@@ -118,8 +118,9 @@ test(
         return forward();
       });
 
-      // The read itself reaches a paused machine, which the Docker double never resumes for a call.
-      assert.equal(await refused(await files(rig, session.id), 503), 'sandbox_unreachable');
+      // The read ran while the sandbox was awake; the renew after it found it paused again and its slot taken.
+      const read = await files(rig, session.id);
+      assert.equal(read.status, 200, await read.clone().text());
       assert.ok(other, 'the other sandbox took the slot while the renew waited');
       assert.equal(await rig.boxState(box), 'stopped', 'the renew left it asleep');
       assert.equal(await rig.boxState(other.workspace.id), 'running');

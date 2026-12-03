@@ -349,22 +349,14 @@ export class WorkspaceLifecycle {
   }
 
   /**
-   * Client activity: the app opened something that needs the sandbox, such as its files or changes. A stopped sandbox
-   * is woken through resume(), under the cap, and no run starts. Then its deadline is set to the idle TTL from now, so
-   * each look keeps it awake that much longer and nothing keeps it awake after; that is never shorter than a run's own
-   * deadline in practice, as the idle TTL equals three keep-alive intervals up to ten minutes. A renew that fails means
-   * the sandbox paused or went away since the resume: it is inspected, and the caller is told to try again.
+   * The end of client activity, after the app's call reached the sandbox: its deadline becomes the idle TTL from now.
+   * setTimeout sets it exactly, replacing the default an E2B connect leaves, so each look keeps the sandbox awake that
+   * much longer and nothing keeps it awake after. That is never shorter than a run's own deadline in practice, as the
+   * idle TTL equals three keep-alive intervals up to ten minutes. A failed renew changes nothing the read relied on: the
+   * sandbox keeps the deadline it had, so it is left to the provider.
    */
-  async clientActivity(entry: WorkspaceEntry): Promise<ResumeResult> {
-    const resumed = await this.resume(entry);
-
-    if (!resumed.ok) return resumed;
-    const ttl = workspaceSettings(this.env).idleTtlSeconds;
-
-    if (!(await failure(renewWorkspace(this.env, entry.sandboxId, ttl)))) return { ok: true };
-    const live = await this.inspect({ ...entry, state: 'running' });
-
-    return { ok: false, reason: live === 'deleted' ? 'expired' : 'unavailable' };
+  async renewIdle(entry: WorkspaceEntry): Promise<void> {
+    await failure(renewWorkspace(this.env, entry.sandboxId, workspaceSettings(this.env).idleTtlSeconds));
   }
 
   /** The alarm's sweep: delete sandboxes idle past the limit or delete-pending, then orphans. Returns when it is next due. */
