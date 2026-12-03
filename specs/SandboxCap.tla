@@ -33,7 +33,7 @@
   Max = 2 take far longer; run them by hand.
 
   Last confirmed against the code on 2026-12-03 (client activity added: the app's files and
-  changes reads wake a stopped sandbox through resume(), under the cap, then renew its deadline,
+  changes reads wake a stopped sandbox through resume(), under the cap, read, then renew its deadline,
   the new RenewSend and RenewLands steps).
 *)
 EXTENDS Naturals, FiniteSets
@@ -371,9 +371,10 @@ KeepFails(b) ==
 ---- \* clientActivity(): the app reads files or changes
 
 \* Its resume() is ResumeStart and the steps after it, as for a message: a stopped entry comes back
-\* only under the cap, and no run starts. Once that left the entry counted as running, it sets the
-\* deadline to the idle TTL with E2B's setTimeout. Nothing holds the box between the two: it may
-\* pause, an inspect may give its slot away and another box may take it before the renew lands.
+\* only under the cap, and no run starts. Once that left the entry counted as running, the read runs
+\* (a SandboxCall) and then sets the deadline to the idle TTL with E2B's setTimeout. Nothing holds
+\* the box in between: it may pause, an inspect may give its slot away and another box may take it
+\* before the renew lands.
 RenewSend(b) ==
   /\ renew[b] = "idle"
   /\ stored[b] = "running"
