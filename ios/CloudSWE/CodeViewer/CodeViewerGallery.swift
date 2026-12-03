@@ -26,7 +26,7 @@ extension GalleryCatalog {
     }
 }
 
-/// The diff view with a collapsed set of its own, on the board's page colour.
+/// The diff view with a collapsed set of its own, edge to edge on the page's own surface.
 private struct CodeDiffSample: View {
     let files: [CodeDiffFile]
     @State var collapsed: Set<String> = []
@@ -34,8 +34,6 @@ private struct CodeDiffSample: View {
 
     var body: some View {
         CodeDiffView(files: files, collapsed: $collapsed, footer: footer)
-            .padding(.top, 8)
-            .background(Color(uiColor: .systemGroupedBackground))
     }
 }
 
@@ -49,8 +47,6 @@ private struct CodeFileSample: View {
         let count = text.split(separator: "\n", omittingEmptySubsequences: false).count - 1
         let language = CodeLanguage.forPath(path)?.name ?? "Plain text"
         CodeFileView(path: path, text: text, highlightedLines: lines, wrap: wrap, footer: "Read only. \(count) lines · \(language)")
-            .padding(.top, 8)
-            .background(Color(uiColor: .systemGroupedBackground))
     }
 }
 
@@ -124,7 +120,7 @@ enum CodeViewerSamples {
 
     static var cutShort: [CodeDiffFile] {
         [
-            CodeDiffFile(path: proxyPath, status: "modified", added: 38, removed: 6, binary: false, patch: proxyPatch, patchTruncated: false),
+            CodeDiffFile(path: proxyPath, status: "modified", added: 38, removed: 6, binary: false, patch: proxyPatch, patchTruncated: true),
             CodeDiffFile(path: testPath, status: "added", added: 44, removed: 0, binary: false, patch: nil, patchTruncated: false),
             CodeDiffFile(
                 path: "docs/architecture.png", status: "added", added: nil, removed: nil, binary: true,

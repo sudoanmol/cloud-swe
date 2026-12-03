@@ -7,10 +7,9 @@
 import { CodeView, type CodeViewItem, registerCustomTheme } from '@pierre/diffs';
 
 import { post } from './bridge.ts';
-import { DiffList } from './diff-list.ts';
+import { DiffList, hideLibraryCounts } from './diff-list.ts';
 import { fileItem, FILE_ID } from './file-view.ts';
 import type { Appearance, DiffPayload, FilePayload } from './payload.ts';
-import { shadowCSS } from './shadow-css.ts';
 
 registerCustomTheme('catppuccin-latte', () => import('@shikijs/themes/catppuccin-latte'));
 
@@ -24,17 +23,20 @@ let list: DiffList | undefined;
 let footer: HTMLElement | undefined;
 let waitingForRender = false;
 
+// T3 Code's options where they fit a phone (apps/web/src/components/DiffPanel.tsx): one column, no word-level
+// highlights, sticky file headers, files flush against each other. Everything else is the library's own look.
 const viewer = new CodeView<undefined, undefined>({
   theme: { light: 'catppuccin-latte', dark: 'catppuccin-mocha' },
   themeType: 'light',
   diffStyle: 'unified',
-  diffIndicators: 'classic',
-  hunkSeparators: 'metadata',
   lineDiffType: 'none',
   overflow: 'scroll',
-  unsafeCSS: shadowCSS,
-  layout: { paddingTop: 0, paddingBottom: 0, gap: 10 },
-  renderCustomHeader: (_file, context) => list?.header(context.item.id),
+  stickyHeaders: true,
+  unsafeCSS: hideLibraryCounts,
+  layout: { paddingTop: 0, paddingBottom: 0, gap: 0 },
+  renderHeaderPrefix: (_file, context) => list?.prefix(context.item.id),
+  renderHeaderFilenameSuffix: (_file, context) => list?.suffix(context.item.id),
+  renderHeaderMetadata: (_file, context) => list?.metadata(context.item.id),
   renderCodeViewFooter: () => footer,
   onPostRender: () => {
     if (!waitingForRender) return;
@@ -101,8 +103,9 @@ const api = {
       ...viewer.options,
       themeType: appearance.scheme,
       overflow: appearance.wrap ? 'wrap' : 'scroll',
-      // The sizes in style.css and shadow-css.ts at this text size, so a scroll lands before rows are measured.
-      itemMetrics: { lineHeight: 20 * scale, diffHeaderHeight: 44 * scale, hunkSeparatorHeight: 24 * scale },
+      // The library's row and header heights at this text size (style.css scales its font), so a scroll lands
+      // before rows are measured. A header is one line plus three 8px gaps.
+      itemMetrics: { lineHeight: 20 * scale, diffHeaderHeight: 20 * scale + 24 },
     });
   },
 };

@@ -1,16 +1,16 @@
 import SwiftUI
 
-/// A scrolling list of changed files, each a card with its header and its diff, as on `18 Changes`. One web view
-/// holds the whole list. The navigation bar, scope chips and the "3 files +86 −12 / Collapse all" row stay with the
+/// A scrolling list of changed files in `@pierre/diffs`' own look: each file is the library's header and its diff.
+/// One web view holds the whole list. The navigation bar, scope chips and the "3 files +86 −12 / Collapse all" row stay with the
 /// screen that hosts this.
 ///
-/// `collapsed` holds the paths of the folded cards: set it to every path to collapse all, empty it to expand all.
-/// Tapping a card's header adds or removes its path. A binary file, a file with nothing to show and a file whose
+/// `collapsed` holds the paths of the folded files: set it to every path to collapse all, empty it to expand all.
+/// Tapping the chevron before a file's name adds or removes its path. A binary file, a file with nothing to show and a file whose
 /// diff the server left out have no code to fold.
 struct CodeDiffView: View {
     let files: [CodeDiffFile]
     @Binding var collapsed: Set<String>
-    /// A line under the last card, such as "Showing the first 1,000 changed files."
+    /// A line under the last file, such as "Showing the first 1,000 changed files."
     var footer: String?
     var strings: CodeViewerPayload.Strings = .standard
     /// Called once the first content is on screen.

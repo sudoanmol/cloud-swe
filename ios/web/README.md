@@ -21,7 +21,14 @@ This folder is its own pnpm project, outside the repository's workspace. Version
 The app calls `window.codeViewer` with JSON strings (`src/payload.ts` mirrors `CodeViewerPayload.swift`):
 `showDiff(payload, collapsedPaths)`, `setCollapsed(collapsedPaths)`, `showFile(payload)` and
 `setAppearance(appearance)`. The page answers through the `codeViewer` message handler with `loaded`,
-`rendered`, `toggle` (a header tap) and `error` (`src/bridge.ts`).
+`rendered`, `toggle` (a tap on a file's chevron) and `error` (`src/bridge.ts`).
+
+## Look
+
+The diff is the library's own look, set up the way T3 Code sets it up (`apps/web/src/components/DiffPanel.tsx` in
+`pingdotgg/t3code`): one column, no word-level highlights, sticky file headers. The page adds only the Catppuccin
+Latte and Mocha themes, JetBrains Mono at the user's text size, and the header slots T3 Code also fills: a chevron
+that collapses a file (the library has none) and the server's line counts in place of the library's.
 
 ## Size
 

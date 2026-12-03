@@ -28,8 +28,8 @@ nonisolated enum CodeViewerPayload {
 
         static var standard: Strings {
             Strings(
-                notShown: String(localized: "Diff too large to show"),
-                cutShort: String(localized: "Diff cut short. The rest is too large to show."),
+                notShown: String(localized: "Too large to show"),
+                cutShort: String(localized: "Cut short"),
                 binary: String(localized: "Binary file")
             )
         }

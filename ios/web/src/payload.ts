@@ -20,7 +20,7 @@ export interface DiffFile {
 export interface DiffPayload {
   files: DiffFile[];
   footer: string | null;
-  // Notes the app shows under a header, in the app's words.
+  // Short notes the app shows in a file's header, in the app's words.
   notShown: string;
   cutShort: string;
   binary: string;
