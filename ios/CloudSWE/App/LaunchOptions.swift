@@ -1,0 +1,31 @@
+import SwiftUI
+
+/// Switches read from launch arguments, for the screen gallery and for tests:
+/// `-screen chats -state archived -theme mocha -server http://localhost:8787`.
+/// `UserDefaults` reads `-key value` pairs from the arguments by itself.
+struct LaunchOptions: Equatable {
+    /// A gallery screen to open instead of the app, such as `chats`. `gallery` opens the index of every entry.
+    var screen: String?
+    /// The state of that screen, such as `archived`. `default` when left out.
+    var state: String
+    /// Forces a theme. Nil follows the system setting.
+    var theme: ColorScheme?
+    var server: URL
+
+    init(defaults: UserDefaults = .standard) {
+        screen = defaults.string(forKey: "screen")
+        state = defaults.string(forKey: "state") ?? "default"
+        theme = switch defaults.string(forKey: "theme") {
+        case "latte", "light": .light
+        case "mocha", "dark": .dark
+        default: nil
+        }
+        #if DEBUG
+        server = defaults.string(forKey: "server").flatMap(URL.init(string:)) ?? AppConfig.defaultServer
+        #else
+        server = AppConfig.defaultServer
+        #endif
+    }
+
+    static let current = LaunchOptions()
+}

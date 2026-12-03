@@ -2,6 +2,8 @@ import SwiftUI
 
 @main
 struct CloudSWEApp: App {
+    private let options = LaunchOptions.current
+
     init() {
         #if DEBUG
         FrameWatch.start()
@@ -10,7 +12,8 @@ struct CloudSWEApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Color.clear
+            RootView(options: options)
+                .preferredColorScheme(options.theme)
         }
     }
 }
