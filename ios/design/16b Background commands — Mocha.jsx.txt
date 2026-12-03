@@ -1,0 +1,117 @@
+(
+    <div style={{ backgroundColor: '#0E0E16', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', fontSize: '12px', fontSynthesis: 'none', height: '874px', lineHeight: '16px', MozOsxFontSmoothing: 'grayscale', overflow: 'clip', overflowWrap: 'anywhere', position: 'relative', WebkitFontSmoothing: 'antialiased', width: '402px' }}>
+      <div style={{ backgroundColor: '#CDD6F4', borderRadius: '3px', bottom: '8px', boxSizing: 'border-box', height: '5px', left: '134px', position: 'absolute', width: '134px' }} />
+      <div style={{ backgroundColor: '#1E1E2E', borderTopLeftRadius: '38px', borderTopRightRadius: '38px', bottom: '0px', boxShadow: '#00000066 0px -10px 40px', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', left: '0px', paddingBottom: '44px', paddingInline: '18px', paddingTop: '8px', position: 'absolute', right: '0px' }}>
+        <div style={{ boxSizing: 'border-box', display: 'flex', justifyContent: 'center', paddingBottom: '6px' }}>
+          <div style={{ backgroundColor: '#6C7086', borderRadius: '3px', boxSizing: 'border-box', flexShrink: '0', height: '5px', width: '36px' }} />
+        </div>
+        <div style={{ alignItems: 'center', boxSizing: 'border-box', display: 'flex', flexShrink: '0', height: '48px', justifyContent: 'space-between' }}>
+          <div style={{ boxSizing: 'border-box', flexShrink: '0', height: '44px', width: '44px' }} />
+          <div style={{ boxSizing: 'border-box', color: '#CDD6F4', fontFamily: 'system-ui, sans-serif', fontSize: '17px', fontWeight: 600, lineHeight: '22px' }}>
+            Background commands
+          </div>
+          <div style={{ alignItems: 'center', backgroundColor: '#313244', borderRadius: '22px', boxSizing: 'border-box', display: 'flex', flexShrink: '0', height: '44px', justifyContent: 'center', width: '44px' }}>
+            <svg width="14" height="14" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style={{ display: 'inline-block', flexShrink: 0 }}>
+              <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="#CDD6F4" strokeWidth="2.6" strokeLinecap="round" />
+            </svg>
+          </div>
+        </div>
+        <div style={{ boxSizing: 'border-box', paddingBottom: '8px', paddingInline: '16px', paddingTop: '14px' }}>
+          <div style={{ boxSizing: 'border-box', color: '#A6ADC8', fontFamily: 'system-ui, sans-serif', fontSize: '13px', fontWeight: 600, letterSpacing: '0.04em', lineHeight: '16px', textTransform: 'uppercase' }}>
+            Running · 2
+          </div>
+        </div>
+        <div style={{ backgroundColor: '#2A2B3D', borderRadius: '22px', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', paddingLeft: '16px', paddingRight: '8px' }}>
+          <div style={{ alignItems: 'center', boxSizing: 'border-box', display: 'flex', gap: '12px', paddingBlock: '10px' }}>
+            <div style={{ backgroundColor: '#CBA6F7', borderRadius: '4px', boxSizing: 'border-box', flexShrink: '0', height: '8px', width: '8px' }} />
+            <div style={{ boxSizing: 'border-box', display: 'flex', flexBasis: '0%', flexDirection: 'column', flexGrow: '1', gap: '2px', minWidth: '0px' }}>
+              <div style={{ boxSizing: 'border-box', color: '#CDD6F4', fontFamily: '"JetBrainsMono-Medium", "JetBrains Mono", system-ui, sans-serif', fontSize: '15px', fontWeight: 500, lineHeight: '20px' }}>
+                pnpm dev
+              </div>
+              <div style={{ boxSizing: 'border-box', color: '#A6ADC8', fontFamily: 'system-ui, sans-serif', fontSize: '14px', lineHeight: '18px' }}>
+                Running · 12m
+              </div>
+            </div>
+            <div style={{ alignItems: 'center', backgroundColor: '#F38BA826', borderRadius: '22px', boxSizing: 'border-box', display: 'flex', flexShrink: '0', height: '44px', justifyContent: 'center', paddingInline: '16px' }}>
+              <div style={{ boxSizing: 'border-box', color: '#F38BA8', fontFamily: 'system-ui, sans-serif', fontSize: '15px', fontWeight: 600, lineHeight: '18px' }}>
+                Stop
+              </div>
+            </div>
+          </div>
+          <div style={{ backgroundColor: '#CDD6F41A', boxSizing: 'border-box', flexShrink: '0', height: '1px' }} />
+          <div style={{ alignItems: 'center', boxSizing: 'border-box', display: 'flex', gap: '12px', paddingBlock: '10px' }}>
+            <div style={{ backgroundColor: '#CBA6F7', borderRadius: '4px', boxSizing: 'border-box', flexShrink: '0', height: '8px', width: '8px' }} />
+            <div style={{ boxSizing: 'border-box', display: 'flex', flexBasis: '0%', flexDirection: 'column', flexGrow: '1', gap: '2px', minWidth: '0px' }}>
+              <div style={{ boxSizing: 'border-box', color: '#CDD6F4', fontFamily: '"JetBrainsMono-Medium", "JetBrains Mono", system-ui, sans-serif', fontSize: '15px', fontWeight: 500, lineHeight: '20px' }}>
+                pnpm test --watch
+              </div>
+              <div style={{ boxSizing: 'border-box', color: '#A6ADC8', fontFamily: 'system-ui, sans-serif', fontSize: '14px', lineHeight: '18px' }}>
+                Running · 3m
+              </div>
+            </div>
+            <div style={{ alignItems: 'center', backgroundColor: '#F38BA826', borderRadius: '22px', boxSizing: 'border-box', display: 'flex', flexShrink: '0', height: '44px', justifyContent: 'center', paddingInline: '16px' }}>
+              <div style={{ boxSizing: 'border-box', color: '#F38BA8', fontFamily: 'system-ui, sans-serif', fontSize: '15px', fontWeight: 600, lineHeight: '18px' }}>
+                Stop
+              </div>
+            </div>
+          </div>
+        </div>
+        <div style={{ boxSizing: 'border-box', paddingBottom: '8px', paddingInline: '16px', paddingTop: '22px' }}>
+          <div style={{ boxSizing: 'border-box', color: '#A6ADC8', fontFamily: 'system-ui, sans-serif', fontSize: '13px', fontWeight: 600, letterSpacing: '0.04em', lineHeight: '16px', textTransform: 'uppercase' }}>
+            Ended
+          </div>
+        </div>
+        <div style={{ backgroundColor: '#2A2B3D', borderRadius: '22px', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', paddingLeft: '16px', paddingRight: '14px' }}>
+          <div style={{ alignItems: 'center', boxSizing: 'border-box', display: 'flex', gap: '12px', paddingBlock: '13px' }}>
+            <div style={{ backgroundColor: '#A6E3A1', borderRadius: '4px', boxSizing: 'border-box', flexShrink: '0', height: '8px', width: '8px' }} />
+            <div style={{ boxSizing: 'border-box', display: 'flex', flexBasis: '0%', flexDirection: 'column', flexGrow: '1', gap: '2px', minWidth: '0px' }}>
+              <div style={{ boxSizing: 'border-box', color: '#CDD6F4', fontFamily: '"JetBrainsMono-Medium", "JetBrains Mono", system-ui, sans-serif', fontSize: '15px', fontWeight: 500, lineHeight: '20px' }}>
+                pnpm build
+              </div>
+              <div style={{ boxSizing: 'border-box', color: '#A6ADC8', fontFamily: 'system-ui, sans-serif', fontSize: '14px', lineHeight: '18px' }}>
+                Finished · exit 0 · 2m ago
+              </div>
+            </div>
+            <svg width="16" height="16" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style={{ flexShrink: '0', display: 'inline-block' }}>
+              <path d="M9 6l6 6-6 6" fill="none" stroke="#6C7086" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </div>
+          <div style={{ backgroundColor: '#CDD6F41A', boxSizing: 'border-box', flexShrink: '0', height: '1px' }} />
+          <div style={{ alignItems: 'center', boxSizing: 'border-box', display: 'flex', gap: '12px', paddingBlock: '13px' }}>
+            <div style={{ backgroundColor: '#F38BA8', borderRadius: '4px', boxSizing: 'border-box', flexShrink: '0', height: '8px', width: '8px' }} />
+            <div style={{ boxSizing: 'border-box', display: 'flex', flexBasis: '0%', flexDirection: 'column', flexGrow: '1', gap: '2px', minWidth: '0px' }}>
+              <div style={{ boxSizing: 'border-box', color: '#CDD6F4', fontFamily: '"JetBrainsMono-Medium", "JetBrains Mono", system-ui, sans-serif', fontSize: '15px', fontWeight: 500, lineHeight: '20px' }}>
+                pnpm lint
+              </div>
+              <div style={{ boxSizing: 'border-box', color: '#A6ADC8', fontFamily: 'system-ui, sans-serif', fontSize: '14px', lineHeight: '18px' }}>
+                Failed · exit 1 · 8m ago
+              </div>
+            </div>
+            <svg width="16" height="16" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style={{ flexShrink: '0', display: 'inline-block' }}>
+              <path d="M9 6l6 6-6 6" fill="none" stroke="#6C7086" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </div>
+          <div style={{ backgroundColor: '#CDD6F41A', boxSizing: 'border-box', flexShrink: '0', height: '1px' }} />
+          <div style={{ alignItems: 'center', boxSizing: 'border-box', display: 'flex', gap: '12px', paddingBlock: '13px' }}>
+            <div style={{ backgroundColor: '#FAB387', borderRadius: '4px', boxSizing: 'border-box', flexShrink: '0', height: '8px', width: '8px' }} />
+            <div style={{ boxSizing: 'border-box', display: 'flex', flexBasis: '0%', flexDirection: 'column', flexGrow: '1', gap: '2px', minWidth: '0px' }}>
+              <div style={{ boxSizing: 'border-box', color: '#CDD6F4', fontFamily: '"JetBrainsMono-Medium", "JetBrains Mono", system-ui, sans-serif', fontSize: '15px', fontWeight: 500, lineHeight: '20px' }}>
+                node scripts/seed.mjs
+              </div>
+              <div style={{ boxSizing: 'border-box', color: '#A6ADC8', fontFamily: 'system-ui, sans-serif', fontSize: '14px', lineHeight: '18px' }}>
+                Lost · we can't tell if it finished
+              </div>
+            </div>
+            <svg width="16" height="16" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style={{ flexShrink: '0', display: 'inline-block' }}>
+              <path d="M9 6l6 6-6 6" fill="none" stroke="#6C7086" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </div>
+        </div>
+        <div style={{ boxSizing: 'border-box', paddingInline: '16px', paddingTop: '10px' }}>
+          <div style={{ boxSizing: 'border-box', color: '#A6ADC8', fontFamily: 'system-ui, sans-serif', fontSize: '13px', lineHeight: '18px' }}>
+            Tap a command to see its output. Up to 8 can run at once.
+          </div>
+        </div>
+      </div>
+    </div>
+  )

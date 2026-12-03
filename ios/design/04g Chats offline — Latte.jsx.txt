@@ -1,0 +1,266 @@
+(
+    <div style={{ backgroundColor: '#EFF1F5', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', fontSize: '12px', fontSynthesis: 'none', height: '874px', lineHeight: '16px', MozOsxFontSmoothing: 'grayscale', overflow: 'clip', overflowWrap: 'anywhere', position: 'relative', WebkitFontSmoothing: 'antialiased', width: '402px' }}>
+      <div style={{ alignItems: 'center', boxSizing: 'border-box', display: 'flex', gap: '154px', paddingBottom: '19px', paddingInline: '24px', paddingTop: '21px' }}>
+        <div style={{ alignItems: 'center', boxSizing: 'border-box', display: 'flex', flexBasis: '0%', flexDirection: 'column', flexGrow: '1', justifyContent: 'center' }}>
+          <div style={{ boxSizing: 'border-box', color: '#4C4F69', fontFamily: 'system-ui, sans-serif', fontSize: '17px', fontWeight: 600, lineHeight: '22px', textAlign: 'center', width: 'max-content' }}>
+            9:41
+          </div>
+        </div>
+        <div style={{ alignItems: 'center', boxSizing: 'border-box', display: 'flex', flexBasis: '0%', flexDirection: 'column', flexGrow: '1', justifyContent: 'center' }}>
+          <svg width="82" height="22" viewBox="0 0 82 22" xmlns="http://www.w3.org/2000/svg" style={{ flexShrink: '0', display: 'inline-block' }}>
+            <path d="M3.7 13H2.5a1 1 0 0 0-1 1v2.5a1 1 0 0 0 1 1h1.2a1 1 0 0 0 1-1V14a1 1 0 0 0-1-1m5.2-2.5H7.7a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h1.2a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1M14.1 8h-1.2a1 1 0 0 0-1 1v7.5a1 1 0 0 0 1 1h1.2a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1m5.2-2.5h-1.2a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h1.2a1 1 0 0 0 1-1v-10a1 1 0 0 0-1-1" fill="#4C4F69" />
+            <path fillRule="evenodd" d="M36.57 7.8c2.490 0 4.880.92 6.680 2.580.14.13.36.12.49 0l1.3-1.270a.34.34 0 0 0 0-.5 12.550 12.550 0 0 0-16.930 0 .34.34 0 0 0 0 .5l1.3 1.260c.13.13.34.14.48 0a10 10 0 0 1 6.680-2.570m0 4.220a5.4 5.4 0 0 1 3.670 1.440c.14.13.35.13.48 0l1.3-1.330a.37.37 0 0 0-.01-.52 7.9 7.9 0 0 0-10.880 0 .37.37 0 0 0 0 .52l1.290 1.320c.13.14.34.14.48 0 1-.92 2.310-1.430 3.670-1.430m2.520 2.8q0 .15-.1.28l-2.180 2.450a.3.3 0 0 1-.24.11.3.3 0 0 1-.24-.1l-2.180-2.460a.43.43 0 0 1 .01-.56 3.440 3.440 0 0 1 4.820 0 .4.4 0 0 1 .11.28" clipRule="evenodd" fill="#4C4F69" />
+            <path fillRule="evenodd" d="M70.5 5c2.05 0 3.08 0 3.88.34a4.3 4.3 0 0 1 2.28 2.28c.34.8.34 1.83.34 3.88s0 3.08-.34 3.88a4.3 4.3 0 0 1-2.28 2.28c-.8.34-1.83.34-3.88.34h-12c-2.05 0-3.08 0-3.88-.34a4.3 4.3 0 0 1-2.28-2.28c-.34-.8-.34-1.83-.34-3.88s0-3.08.34-3.88a4.3 4.3 0 0 1 2.28-2.28C55.42 5 56.45 5 58.5 5zM58.28 6c-1.85 0-2.77 0-3.48.36a3.3 3.3 0 0 0-1.44 1.44C53 8.5 53 9.430 53 11.280v.44c0 1.850 0 2.770.36 3.480a3.3 3.3 0 0 0 1.440 1.440c.7.36 1.630.36 3.480.36h12.440c1.850 0 2.770 0 3.480-.36a3.3 3.3 0 0 0 1.440-1.440c.36-.7.36-1.630.36-3.480v-.44c0-1.850 0-2.770-.36-3.480a3.3 3.3 0 0 0-1.440-1.440C73.5 6 72.570 6 70.720 6z" clipRule="evenodd" fill="#4C4F69" style={{ opacity: '0.35' }} />
+            <path d="M54 11c0-1.4 0-2.1.27-2.63a2.5 2.5 0 0 1 1.1-1.1C55.9 7 56.6 7 58 7h13c1.4 0 2.1 0 2.64.27q.72.37 1.09 1.1C75 8.9 75 9.6 75 11v1c0 1.4 0 2.1-.27 2.64a2.5 2.5 0 0 1-1.1 1.09C73.1 16 72.4 16 71 16H58c-1.4 0-2.1 0-2.63-.27a2.5 2.5 0 0 1-1.1-1.1C54 14.1 54 13.4 54 12z" fill="#4C4F69" />
+            <path d="M78 9.5v4.08a2.2 2.2 0 0 0 1.33-2.04A2.2 2.2 0 0 0 78 9.5" fill="#4C4F69" style={{ opacity: '0.35' }} />
+          </svg>
+        </div>
+      </div>
+      <div style={{ alignItems: 'center', boxSizing: 'border-box', display: 'flex', gap: '10px', justifyContent: 'end', paddingInline: '16px', paddingTop: '4px' }}>
+        <div style={{ alignItems: 'center', backdropFilter: 'blur(24px)', backgroundColor: '#FFFFFF99', borderColor: '#FFFFFFE6', borderRadius: '22px', borderStyle: 'solid', borderWidth: '1px', boxShadow: '#4C4F691A 0px 4px 14px', boxSizing: 'border-box', display: 'flex', flexShrink: 0, height: '44px', justifyContent: 'center', width: '44px' }}>
+          <svg width="20" height="20" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style={{ display: 'inline-block', flexShrink: 0 }}>
+            <path d="M4 6h16" fill="none" stroke="#4C4F69" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M7 12h10" fill="none" stroke="#4C4F69" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M10 18h4" fill="none" stroke="#4C4F69" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </div>
+        <div style={{ alignItems: 'center', backgroundColor: '#8839EF', borderRadius: '22px', boxShadow: '#4C4F691A 0px 4px 14px', boxSizing: 'border-box', display: 'flex', flexShrink: 0, height: '44px', justifyContent: 'center', opacity: '0.4', width: '44px' }}>
+          <svg width="20" height="20" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style={{ display: 'inline-block', flexShrink: 0 }}>
+            <path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6" fill="none" stroke="#EFF1F5" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M18.5 2.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4z" fill="none" stroke="#EFF1F5" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </div>
+      </div>
+      <div style={{ boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: '14px', paddingInline: '20px', paddingTop: '6px' }}>
+        <div style={{ boxSizing: 'border-box', color: '#4C4F69', fontFamily: 'system-ui, sans-serif', fontSize: '34px', fontWeight: 700, letterSpacing: '-0.025em', lineHeight: '42px' }}>
+          Chats
+        </div>
+        <div style={{ boxSizing: 'border-box', display: 'flex', gap: '8px' }}>
+          <div style={{ alignItems: 'center', backgroundColor: '#4C4F69', borderRadius: '16px', boxSizing: 'border-box', display: 'flex', height: '32px', paddingInline: '14px' }}>
+            <div style={{ boxSizing: 'border-box', color: '#EFF1F5', fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontWeight: 600, lineHeight: '18px' }}>
+              All
+            </div>
+          </div>
+          <div style={{ alignItems: 'center', backgroundColor: '#E6E9EF', borderRadius: '16px', boxSizing: 'border-box', display: 'flex', gap: '6px', height: '32px', paddingInline: '14px' }}>
+            <div style={{ boxSizing: 'border-box', color: '#4C4F69', display: 'inline-block', fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontWeight: 500, lineHeight: '18px' }}>
+              Running
+            </div>
+            <div style={{ boxSizing: 'border-box', color: '#8839EF', display: 'inline-block', fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontWeight: 600, lineHeight: '18px' }}>
+              2
+            </div>
+          </div>
+          <div style={{ alignItems: 'center', backgroundColor: '#E6E9EF', borderRadius: '16px', boxSizing: 'border-box', display: 'flex', height: '32px', paddingInline: '14px' }}>
+            <div style={{ boxSizing: 'border-box', color: '#4C4F69', fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontWeight: 500, lineHeight: '18px' }}>
+              Needs you
+            </div>
+          </div>
+          <div style={{ alignItems: 'center', backgroundColor: '#E6E9EF', borderRadius: '16px', boxSizing: 'border-box', display: 'flex', height: '32px', paddingInline: '14px' }}>
+            <div style={{ boxSizing: 'border-box', color: '#4C4F69', fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontWeight: 500, lineHeight: '18px' }}>
+              Archived
+            </div>
+          </div>
+        </div>
+        <div style={{ alignItems: 'center', backgroundColor: '#4C4F6914', borderRadius: '12px', boxSizing: 'border-box', display: 'flex', flexShrink: 0, gap: '8px', height: '36px', paddingInline: '12px' }}>
+          <svg width="16" height="16" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style={{ display: 'inline-block', flexShrink: '0' }}>
+            <path d="M12 20h.01M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 5.2-2.7M19 12.9a10 10 0 0 0-2-1.5M2 8.8a15 15 0 0 1 4.2-2.6M22 8.8A15 15 0 0 0 10.7 5.1M2 2l20 20" fill="none" stroke="#6C6F85" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <div style={{ boxSizing: 'border-box', color: '#5C5F77', fontFamily: 'system-ui, sans-serif', fontSize: '13px', lineHeight: '16px', whiteSpace: 'pre' }}>
+            No connection. Showing chats from 2 minutes ago.
+          </div>
+        </div>
+      </div>
+      <div style={{ boxSizing: 'border-box', display: 'flex', flexDirection: 'column', paddingTop: '10px' }}>
+        <div style={{ boxSizing: 'border-box', paddingBlock: '4px', paddingLeft: '44px', paddingRight: '20px' }}>
+          <div style={{ boxSizing: 'border-box', color: '#5C5F77', fontFamily: 'system-ui, sans-serif', fontSize: '13px', fontWeight: 600, letterSpacing: '0.04em', lineHeight: '16px', textTransform: 'uppercase' }}>
+            Active
+          </div>
+        </div>
+        <div style={{ boxSizing: 'border-box', display: 'flex', gap: '12px', paddingBlock: '12px', paddingLeft: '16px', paddingRight: '20px' }}>
+          <div style={{ boxSizing: 'border-box', display: 'flex', flexShrink: '0', justifyContent: 'center', paddingTop: '6px', width: '16px' }}>
+            <div style={{ backgroundColor: '#8839EF', borderRadius: '5px', boxShadow: '#8839EF29 0px 0px 0px 4px', boxSizing: 'border-box', flexShrink: '0', height: '10px', width: '10px' }} />
+          </div>
+          <div style={{ boxSizing: 'border-box', display: 'flex', flexBasis: '0%', flexDirection: 'column', flexGrow: '1', gap: '3px' }}>
+            <div style={{ alignItems: 'baseline', boxSizing: 'border-box', display: 'flex', gap: '8px', justifyContent: 'space-between' }}>
+              <div style={{ boxSizing: 'border-box', color: '#4C4F69', fontFamily: 'system-ui, sans-serif', fontSize: '17px', fontWeight: 600, lineHeight: '22px' }}>
+                Retry Git proxy pushes on 429
+              </div>
+              <div style={{ boxSizing: 'border-box', color: '#8839EF', flexShrink: '0', fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontWeight: 500, lineHeight: '18px' }}>
+                1m
+              </div>
+            </div>
+            <div style={{ alignItems: 'baseline', boxSizing: 'border-box', display: 'flex', gap: '10px' }}>
+              <div style={{ boxSizing: 'border-box', color: '#6C6F85', display: '-webkit-box', flexBasis: '0%', flexGrow: '1', fontFamily: 'system-ui, sans-serif', fontSize: '15px', lineHeight: '20px', minWidth: '0px', overflow: 'hidden', textOverflow: 'ellipsis', WebkitBoxOrient: 'vertical', WebkitLineClamp: '1', whiteSpace: 'pre' }}>
+                Backoff is in. Running the proxy tests…
+              </div>
+              <div style={{ boxSizing: 'border-box', color: '#5C5F77', flexShrink: '0', fontFamily: '"JetBrainsMono-Regular", "JetBrains Mono", system-ui, sans-serif', fontSize: '12px', lineHeight: '20px' }}>
+                cloud-swe
+              </div>
+            </div>
+          </div>
+        </div>
+        <div style={{ alignSelf: 'end', backgroundColor: '#DCE0E8', boxSizing: 'border-box', flexShrink: '0', height: '1px', width: '358px' }} />
+        <div style={{ boxSizing: 'border-box', display: 'flex', gap: '12px', paddingBlock: '12px', paddingLeft: '16px', paddingRight: '20px' }}>
+          <div style={{ boxSizing: 'border-box', display: 'flex', flexShrink: '0', justifyContent: 'center', paddingTop: '6px', width: '16px' }}>
+            <div style={{ backgroundColor: '#FE640B', borderRadius: '5px', boxSizing: 'border-box', flexShrink: '0', height: '10px', width: '10px' }} />
+          </div>
+          <div style={{ boxSizing: 'border-box', display: 'flex', flexBasis: '0%', flexDirection: 'column', flexGrow: '1', gap: '3px' }}>
+            <div style={{ alignItems: 'baseline', boxSizing: 'border-box', display: 'flex', gap: '8px', justifyContent: 'space-between' }}>
+              <div style={{ boxSizing: 'border-box', color: '#4C4F69', fontFamily: 'system-ui, sans-serif', fontSize: '17px', fontWeight: 600, lineHeight: '22px' }}>
+                Fix the flaky keep-alive test
+              </div>
+              <div style={{ boxSizing: 'border-box', color: '#5C5F77', flexShrink: '0', fontFamily: 'system-ui, sans-serif', fontSize: '14px', lineHeight: '18px' }}>
+                4m
+              </div>
+            </div>
+            <div style={{ alignItems: 'baseline', boxSizing: 'border-box', display: 'flex', gap: '10px' }}>
+              <div style={{ boxSizing: 'border-box', color: '#FE640B', display: '-webkit-box', flexBasis: '0%', flexGrow: '1', fontFamily: 'system-ui, sans-serif', fontSize: '15px', fontWeight: 500, lineHeight: '20px', minWidth: '0px', overflow: 'hidden', textOverflow: 'ellipsis', WebkitBoxOrient: 'vertical', WebkitLineClamp: '1', whiteSpace: 'pre' }}>
+                Needs you · 2 requests
+              </div>
+              <div style={{ boxSizing: 'border-box', color: '#5C5F77', flexShrink: '0', fontFamily: '"JetBrainsMono-Regular", "JetBrains Mono", system-ui, sans-serif', fontSize: '12px', lineHeight: '20px' }}>
+                cloud-swe
+              </div>
+            </div>
+          </div>
+        </div>
+        <div style={{ alignSelf: 'end', backgroundColor: '#DCE0E8', boxSizing: 'border-box', flexShrink: '0', height: '1px', width: '358px' }} />
+        <div style={{ boxSizing: 'border-box', paddingBottom: '4px', paddingLeft: '44px', paddingRight: '20px', paddingTop: '18px' }}>
+          <div style={{ boxSizing: 'border-box', color: '#5C5F77', fontFamily: 'system-ui, sans-serif', fontSize: '13px', fontWeight: 600, letterSpacing: '0.04em', lineHeight: '16px', textTransform: 'uppercase' }}>
+            Today
+          </div>
+        </div>
+        <div style={{ boxSizing: 'border-box', display: 'flex', gap: '12px', paddingBlock: '12px', paddingLeft: '16px', paddingRight: '20px' }}>
+          <div style={{ boxSizing: 'border-box', display: 'flex', flexShrink: '0', justifyContent: 'center', paddingTop: '7px', width: '16px' }}>
+            <div style={{ backgroundColor: '#1E66F5', borderRadius: '4px', boxSizing: 'border-box', flexShrink: '0', height: '8px', width: '8px' }} />
+          </div>
+          <div style={{ boxSizing: 'border-box', display: 'flex', flexBasis: '0%', flexDirection: 'column', flexGrow: '1', gap: '3px' }}>
+            <div style={{ alignItems: 'baseline', boxSizing: 'border-box', display: 'flex', gap: '8px', justifyContent: 'space-between' }}>
+              <div style={{ boxSizing: 'border-box', color: '#4C4F69', fontFamily: 'system-ui, sans-serif', fontSize: '17px', fontWeight: 600, lineHeight: '22px' }}>
+                Dark mode for the scoreboard
+              </div>
+              <div style={{ boxSizing: 'border-box', color: '#5C5F77', flexShrink: '0', fontFamily: 'system-ui, sans-serif', fontSize: '14px', lineHeight: '18px' }}>
+                2h
+              </div>
+            </div>
+            <div style={{ alignItems: 'baseline', boxSizing: 'border-box', display: 'flex', gap: '10px' }}>
+              <div style={{ boxSizing: 'border-box', color: '#6C6F85', display: '-webkit-box', flexBasis: '0%', flexGrow: '1', fontFamily: 'system-ui, sans-serif', fontSize: '15px', lineHeight: '20px', minWidth: '0px', overflow: 'hidden', textOverflow: 'ellipsis', WebkitBoxOrient: 'vertical', WebkitLineClamp: '1', whiteSpace: 'pre' }}>
+                Dark mode is in. I opened a pull request.
+              </div>
+              <div style={{ boxSizing: 'border-box', color: '#5C5F77', flexShrink: '0', fontFamily: '"JetBrainsMono-Regular", "JetBrains Mono", system-ui, sans-serif', fontSize: '12px', lineHeight: '20px' }}>
+                bubbles
+              </div>
+            </div>
+          </div>
+        </div>
+        <div style={{ alignSelf: 'end', backgroundColor: '#DCE0E8', boxSizing: 'border-box', flexShrink: '0', height: '1px', width: '358px' }} />
+        <div style={{ boxSizing: 'border-box', display: 'flex', gap: '12px', paddingBlock: '12px', paddingLeft: '16px', paddingRight: '20px' }}>
+          <div style={{ boxSizing: 'border-box', flexShrink: '0', width: '16px' }} />
+          <div style={{ boxSizing: 'border-box', display: 'flex', flexBasis: '0%', flexDirection: 'column', flexGrow: '1', gap: '3px' }}>
+            <div style={{ alignItems: 'baseline', boxSizing: 'border-box', display: 'flex', gap: '8px', justifyContent: 'space-between' }}>
+              <div style={{ boxSizing: 'border-box', color: '#4C4F69', fontFamily: 'system-ui, sans-serif', fontSize: '17px', fontWeight: 500, lineHeight: '22px' }}>
+                Bump Pi and rerun codemode tests
+              </div>
+              <div style={{ boxSizing: 'border-box', color: '#5C5F77', flexShrink: '0', fontFamily: 'system-ui, sans-serif', fontSize: '14px', lineHeight: '18px' }}>
+                5h
+              </div>
+            </div>
+            <div style={{ alignItems: 'baseline', boxSizing: 'border-box', display: 'flex', gap: '10px' }}>
+              <div style={{ boxSizing: 'border-box', color: '#6C6F85', display: '-webkit-box', flexBasis: '0%', flexGrow: '1', fontFamily: 'system-ui, sans-serif', fontSize: '15px', lineHeight: '20px', minWidth: '0px', overflow: 'hidden', textOverflow: 'ellipsis', WebkitBoxOrient: 'vertical', WebkitLineClamp: '1', whiteSpace: 'pre' }}>
+                All 214 tests pass on the new version.
+              </div>
+              <div style={{ boxSizing: 'border-box', color: '#5C5F77', flexShrink: '0', fontFamily: '"JetBrainsMono-Regular", "JetBrains Mono", system-ui, sans-serif', fontSize: '12px', lineHeight: '20px' }}>
+                cloud-swe
+              </div>
+            </div>
+          </div>
+        </div>
+        <div style={{ alignSelf: 'end', backgroundColor: '#DCE0E8', boxSizing: 'border-box', flexShrink: '0', height: '1px', width: '358px' }} />
+        <div style={{ boxSizing: 'border-box', paddingBottom: '4px', paddingLeft: '44px', paddingRight: '20px', paddingTop: '18px' }}>
+          <div style={{ boxSizing: 'border-box', color: '#5C5F77', fontFamily: 'system-ui, sans-serif', fontSize: '13px', fontWeight: 600, letterSpacing: '0.04em', lineHeight: '16px', textTransform: 'uppercase' }}>
+            Earlier
+          </div>
+        </div>
+        <div style={{ boxSizing: 'border-box', display: 'flex', gap: '12px', paddingBlock: '12px', paddingLeft: '16px', paddingRight: '20px' }}>
+          <div style={{ boxSizing: 'border-box', flexShrink: '0', width: '16px' }} />
+          <div style={{ boxSizing: 'border-box', display: 'flex', flexBasis: '0%', flexDirection: 'column', flexGrow: '1', gap: '3px' }}>
+            <div style={{ alignItems: 'baseline', boxSizing: 'border-box', display: 'flex', gap: '8px', justifyContent: 'space-between' }}>
+              <div style={{ boxSizing: 'border-box', color: '#4C4F69', fontFamily: 'system-ui, sans-serif', fontSize: '17px', fontWeight: 500, lineHeight: '22px' }}>
+                Try E2B desktop sandboxes
+              </div>
+              <div style={{ boxSizing: 'border-box', color: '#5C5F77', flexShrink: '0', fontFamily: 'system-ui, sans-serif', fontSize: '14px', lineHeight: '18px' }}>
+                Mon
+              </div>
+            </div>
+            <div style={{ boxSizing: 'border-box', color: '#6C6F85', fontFamily: 'system-ui, sans-serif', fontSize: '15px', lineHeight: '20px' }}>
+              The desktop template boots in 9 seconds.
+            </div>
+          </div>
+        </div>
+        <div style={{ alignSelf: 'end', backgroundColor: '#DCE0E8', boxSizing: 'border-box', flexShrink: '0', height: '1px', width: '358px' }} />
+        <div style={{ boxSizing: 'border-box', display: 'flex', gap: '12px', paddingBlock: '12px', paddingLeft: '16px', paddingRight: '20px' }}>
+          <div style={{ boxSizing: 'border-box', display: 'flex', flexShrink: '0', justifyContent: 'center', paddingTop: '6px', width: '16px' }}>
+            <div style={{ backgroundColor: '#D20F39', borderRadius: '5px', boxSizing: 'border-box', flexShrink: '0', height: '10px', width: '10px' }} />
+          </div>
+          <div style={{ boxSizing: 'border-box', display: 'flex', flexBasis: '0%', flexDirection: 'column', flexGrow: '1', gap: '3px' }}>
+            <div style={{ alignItems: 'baseline', boxSizing: 'border-box', display: 'flex', gap: '8px', justifyContent: 'space-between' }}>
+              <div style={{ boxSizing: 'border-box', color: '#4C4F69', fontFamily: 'system-ui, sans-serif', fontSize: '17px', fontWeight: 500, lineHeight: '22px' }}>
+                Audit the sandbox_not_ready path
+              </div>
+              <div style={{ boxSizing: 'border-box', color: '#5C5F77', flexShrink: '0', fontFamily: 'system-ui, sans-serif', fontSize: '14px', lineHeight: '18px' }}>
+                Sat
+              </div>
+            </div>
+            <div style={{ alignItems: 'baseline', boxSizing: 'border-box', display: 'flex', gap: '10px' }}>
+              <div style={{ boxSizing: 'border-box', color: '#D20F39', display: '-webkit-box', flexBasis: '0%', flexGrow: '1', fontFamily: 'system-ui, sans-serif', fontSize: '15px', lineHeight: '20px', minWidth: '0px', overflow: 'hidden', textOverflow: 'ellipsis', WebkitBoxOrient: 'vertical', WebkitLineClamp: '1', whiteSpace: 'pre' }}>
+                Run failed · the model key was rejected
+              </div>
+              <div style={{ boxSizing: 'border-box', color: '#5C5F77', flexShrink: '0', fontFamily: '"JetBrainsMono-Regular", "JetBrains Mono", system-ui, sans-serif', fontSize: '12px', lineHeight: '20px' }}>
+                cloud-swe
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div style={{ alignItems: 'center', bottom: '30px', boxSizing: 'border-box', display: 'flex', gap: '12px', left: '20px', position: 'absolute', right: '20px' }}>
+        <div style={{ alignItems: 'center', backdropFilter: 'blur(28px)', backgroundColor: '#FFFFFF9E', borderColor: '#FFFFFFF2', borderRadius: '32px', borderStyle: 'solid', borderWidth: '1px', boxShadow: '#FFFFFFE6 0px 1px 0px inset, #4C4F6929 0px 10px 30px', boxSizing: 'border-box', display: 'flex', flexBasis: '0%', flexGrow: '1', height: '64px', padding: '4px' }}>
+          <div style={{ alignItems: 'center', borderRadius: '28px', boxSizing: 'border-box', display: 'flex', flexBasis: '0%', flexDirection: 'column', flexGrow: '1', gap: '3px', height: '56px', justifyContent: 'center', position: 'relative' }}>
+            <svg width="24" height="24" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style={{ display: 'inline-block', flexShrink: 0 }}>
+              <path d="M3 13l2.5-7.5A2 2 0 0 1 7.4 4h9.2a2 2 0 0 1 1.9 1.5L21 13" fill="none" stroke="#4C4F69" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M3 13v5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5h-5l-1.5 2.5h-5L8 13z" fill="none" stroke="#4C4F69" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <div style={{ boxSizing: 'border-box', color: '#4C4F69', fontFamily: 'system-ui, sans-serif', fontSize: '11px', fontWeight: 600, lineHeight: '14px' }}>
+              Inbox
+            </div>
+            <div style={{ alignItems: 'center', backgroundColor: '#FE640B', borderRadius: '9px', boxSizing: 'border-box', display: 'flex', height: '18px', justifyContent: 'center', left: '54px', minWidth: '18px', paddingInline: '5px', position: 'absolute', top: '5px', width: 'max-content' }}>
+              <div style={{ boxSizing: 'border-box', color: '#FFFFFF', fontFamily: 'system-ui, sans-serif', fontSize: '11px', fontWeight: 700, lineHeight: '14px' }}>
+                2
+              </div>
+            </div>
+          </div>
+          <div style={{ alignItems: 'center', backgroundColor: '#4C4F6914', borderRadius: '28px', boxSizing: 'border-box', display: 'flex', flexBasis: '0%', flexDirection: 'column', flexGrow: '1', gap: '3px', height: '56px', justifyContent: 'center' }}>
+            <svg width="24" height="24" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style={{ display: 'inline-block', flexShrink: 0 }}>
+              <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" fill="#8839EF" stroke="#8839EF" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <div style={{ boxSizing: 'border-box', color: '#8839EF', fontFamily: 'system-ui, sans-serif', fontSize: '11px', fontWeight: 600, lineHeight: '14px' }}>
+              Chats
+            </div>
+          </div>
+          <div style={{ alignItems: 'center', borderRadius: '28px', boxSizing: 'border-box', display: 'flex', flexBasis: '0%', flexDirection: 'column', flexGrow: '1', gap: '3px', height: '56px', justifyContent: 'center' }}>
+            <svg width="24" height="24" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style={{ display: 'inline-block', flexShrink: 0 }}>
+              <circle cx="12" cy="12" r="3" fill="none" stroke="#4C4F69" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.820l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" fill="none" stroke="#4C4F69" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <div style={{ boxSizing: 'border-box', color: '#4C4F69', fontFamily: 'system-ui, sans-serif', fontSize: '11px', fontWeight: 600, lineHeight: '14px' }}>
+              Settings
+            </div>
+          </div>
+        </div>
+        <div style={{ alignItems: 'center', backdropFilter: 'blur(28px)', backgroundColor: '#FFFFFF9E', borderColor: '#FFFFFFF2', borderRadius: '32px', borderStyle: 'solid', borderWidth: '1px', boxShadow: '#FFFFFFE6 0px 1px 0px inset, #4C4F6929 0px 10px 30px', boxSizing: 'border-box', display: 'flex', flexShrink: '0', height: '64px', justifyContent: 'center', width: '64px' }}>
+          <svg width="24" height="24" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style={{ display: 'inline-block', flexShrink: 0 }}>
+            <circle cx="11" cy="11" r="7" fill="none" stroke="#4C4F69" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M20 20l-3.5-3.5" fill="none" stroke="#4C4F69" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </div>
+      </div>
+      <div style={{ backgroundColor: '#4C4F69', borderRadius: '3px', bottom: '8px', boxSizing: 'border-box', height: '5px', left: '134px', position: 'absolute', width: '134px' }} />
+    </div>
+  )
