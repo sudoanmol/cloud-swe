@@ -84,8 +84,77 @@ export function headerProblems({ path, text, importers: actual, exists }: Facts)
   return problems;
 }
 
+/** Splits on commas outside braces and parentheses. */
+function segments(list: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let current = '';
+
+  for (const char of list) {
+    if (char === '{' || char === '(') depth += 1;
+
+    if (char === '}' || char === ')') depth -= 1;
+
+    if (char === ',' && depth === 0) {
+      parts.push(current.trim());
+      current = '';
+    } else current += char;
+  }
+
+  return [...parts, current.trim()].filter(Boolean);
+}
+
+/** Importers grouped by folder and extension, as `dir/{a,b}.ts`, folders in order. */
+export function groupedPaths(paths: ReadonlySet<string>): string[] {
+  const groups = new Map<string, string[]>();
+
+  for (const path of paths) {
+    const match = /^(.*)\/([^/]+)(\.(?:ts|mjs))$/.exec(path);
+
+    if (!match) continue;
+    const key = `${match[1]}/\0${match[3]}`;
+    groups.set(key, [...(groups.get(key) ?? []), match[2] ?? '']);
+  }
+
+  return [...groups.entries()]
+    .toSorted(([a], [b]) => (a < b ? -1 : 1))
+    .map(([key, names]) => {
+      const [dir, ext] = key.split('/\0');
+      const sorted = names.toSorted();
+
+      return sorted.length === 1 ? `${dir}/${sorted[0]}${ext}` : `${dir}/{${sorted.join(',')}}${ext}`;
+    });
+}
+
+/**
+ * The header with its Path and the source files in Used by rewritten from the code. Words and non-source entries in
+ * Used by (`pnpm test`, `package.json (pnpm verify)`) stay, in front. Undefined when there is no header to fix or the
+ * line would be left empty.
+ */
+export function fixedHeader(path: string, text: string, actual: ReadonlySet<string>) {
+  const header = HEADER.exec(text);
+
+  if (!header) return undefined;
+  const [whole, , usedBy = '', purpose = ''] = header;
+  const kept = segments(usedBy.replace(/\.$/, '')).filter((part) => !/\.(ts|mjs)\b/.test(part));
+  const list = [...kept, ...groupedPaths(actual)];
+
+  if (list.length === 0) return undefined;
+
+  const range: [number, number] = [0, whole.length];
+
+  return {
+    range,
+    text: `/**\n * Path: ${path}\n * Used by: ${list.join(', ')}.\n * Purpose: ${purpose}\n */\n\n`,
+  };
+}
+
 export const fileHeaderRule = defineRule({
-  meta: { type: 'suggestion', docs: { description: 'Require an accurate Path / Used by / Purpose file header.' } },
+  meta: {
+    type: 'suggestion',
+    fixable: 'code',
+    docs: { description: 'Require an accurate Path / Used by / Purpose file header.' },
+  },
   create(context) {
     const path = relative(ROOT, context.filename);
 
@@ -98,7 +167,15 @@ export const fileHeaderRule = defineRule({
           exists: (entry) => existsSync(join(ROOT, entry)),
         });
 
-        for (const message of problems) context.report({ message, loc: { line: 1, column: 0 } });
+        const fixed = problems.length > 0 ? fixedHeader(path, context.sourceCode.text, importers(path)) : undefined;
+
+        for (const message of problems) {
+          context.report({
+            message: fixed ? `${message} \`pnpm lint:fix\` rewrites the header.` : message,
+            loc: { line: 1, column: 0 },
+            ...(fixed && { fix: (fixer) => fixer.replaceTextRange(fixed.range, fixed.text) }),
+          });
+        }
       },
     };
   },
