@@ -14,14 +14,14 @@ import {
 } from '@cloud-swe/protocol/storage';
 import type { z } from 'zod';
 
-import { type KvReader as Reader, type KvWriter as Writer, reading, readParsed } from './storage.ts';
+import { type KvReader as Reader, type KvWriter as Writer, readParsed } from './storage.ts';
 
 export async function readSession(storage: Reader): Promise<StoredSession | undefined> {
   return readParsed(storage, 'session', StoredSession);
 }
 
 export async function requireSession(storage: Reader): Promise<StoredSession> {
-  return reading(StoredSession).parse(await storage.get<unknown>('session'));
+  return StoredSession.parse(await storage.get<unknown>('session'));
 }
 
 export async function writeSession(storage: Writer, session: z.input<typeof StoredSession>) {
@@ -58,7 +58,7 @@ export async function readMessage(storage: Reader, id: string): Promise<MessageO
 }
 
 export async function requireMessage(storage: Reader, id: string): Promise<MessageOperation> {
-  return reading(MessageOperation).parse(await storage.get<unknown>(`message:${id}`));
+  return MessageOperation.parse(await storage.get<unknown>(`message:${id}`));
 }
 
 export async function hasMessage(storage: Reader, id: string): Promise<boolean> {
@@ -184,7 +184,7 @@ export async function currentCancellation(
 
   if (id === undefined) return undefined;
 
-  return reading(CancelOperation).parse(await storage.get<unknown>(`cancel:${id}`));
+  return CancelOperation.parse(await storage.get<unknown>(`cancel:${id}`));
 }
 
 export async function readRewind(storage: Reader, id: string): Promise<RewindOperation | undefined> {

@@ -34,7 +34,8 @@
 
   Last confirmed against the code on 2026-12-03 (client activity added: the app's files and
   changes reads wake a stopped sandbox through resume(), under the cap, read, then renew its deadline,
-  the new RenewSend and RenewLands steps).
+  the new RenewSend and RenewLands steps; removing fillSummaries and reading() in catalog-store.ts
+  leaves runningCount and the cap guards unchanged).
 *)
 EXTENDS Naturals, FiniteSets
 

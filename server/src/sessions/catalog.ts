@@ -12,7 +12,6 @@ import { credentialsStub, type Env, threadStub } from '../env.ts';
 import { apiError, handleError } from '../errors.ts';
 import {
   allSummaries,
-  fillSummaries,
   indexSession,
   isDeleted,
   listSummaries,
@@ -41,7 +40,6 @@ export class Catalog extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.workspaces = new WorkspaceLifecycle(ctx, env);
-    void ctx.blockConcurrencyWhile(() => fillSummaries(ctx.storage));
   }
 
   /** Creates the session, or returns the one this operation ID already created. The route has checked the request. */

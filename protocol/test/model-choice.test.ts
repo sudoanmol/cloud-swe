@@ -1,7 +1,7 @@
 /**
  * Path: protocol/test/model-choice.test.ts
  * Used by: pnpm test.
- * Purpose: The model and effort a client may choose, the session update request, and the list row's repository. Stored-record upgrades are in server/test/stored-records.test.ts.
+ * Purpose: The model and effort a client may choose, the session update request, and the list row's repository.
  */
 
 import assert from 'node:assert/strict';
