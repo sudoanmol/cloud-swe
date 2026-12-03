@@ -1,0 +1,4 @@
+# Its own workspace root, so pnpm never folds this into the repository's workspace.
+packages: []
+allowBuilds:
+  esbuild: true

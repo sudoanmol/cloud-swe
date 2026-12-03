@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignore": ["tools/oxlint/anti-slop/**", ".agents/**"],
+  "ignore": ["tools/oxlint/anti-slop/**", ".agents/**", "ios/CloudSWE/CodeViewer/CodeViewer.bundle/**"],
   "ignoreBinaries": ["gitleaks", "cloudflared"],
   "workspaces": {
     ".": {

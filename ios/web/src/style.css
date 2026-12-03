@@ -1,0 +1,160 @@
+/* The board's colours (ios/design/18 Changes and 19b File view), Latte in light and Mocha in dark. The board lays
+ * each row tint over the card at an opacity; here it is mixed with the card at that opacity, so the library gets a
+ * solid colour. */
+:root,
+:root[data-theme='light'] {
+  color-scheme: light;
+  --cv-card: #ffffff;
+  --cv-text: #4c4f69;
+  --cv-dim: #5c5f77;
+  --cv-faint: #6c6f85;
+  --cv-hunk: #e6e9ef;
+  --cv-added: #2f7a1f;
+  --cv-removed: #d20f39;
+  --cv-accent: #8839ef;
+  --cv-added-bg: color-mix(in srgb, #40a02b 13%, var(--cv-card));
+  --cv-removed-bg: color-mix(in srgb, #d20f39 10%, var(--cv-card));
+  --cv-accent-bg: color-mix(in srgb, #8839ef 10%, var(--cv-card));
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --cv-card: #2a2b3d;
+  --cv-text: #cdd6f4;
+  --cv-dim: #a6adc8;
+  --cv-faint: #a6adc8;
+  --cv-hunk: #313244;
+  --cv-added: #a6e3a1;
+  --cv-removed: #f38ba8;
+  --cv-accent: #cba6f7;
+  --cv-added-bg: color-mix(in srgb, #a6e3a1 13%, var(--cv-card));
+  --cv-removed-bg: color-mix(in srgb, #f38ba8 15%, var(--cv-card));
+  --cv-accent-bg: color-mix(in srgb, #cba6f7 14%, var(--cv-card));
+}
+
+/* The app bundles JetBrains Mono; the scheme handler serves it from the app's resources. */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-weight: 400;
+  src: url('fonts/JetBrainsMono-Regular.ttf');
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-weight: 500;
+  src: url('fonts/JetBrainsMono-Medium.ttf');
+}
+
+:root {
+  --cv-scale: 1;
+  --cv-mono: 'JetBrains Mono', ui-monospace, monospace;
+  -webkit-text-size-adjust: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+}
+
+#root {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+  padding: 0 12px env(safe-area-inset-bottom);
+}
+
+diffs-container {
+  border-radius: 18px;
+  overflow: clip;
+  background: var(--cv-card);
+}
+
+:root[data-mode='file'] diffs-container {
+  padding-block: 12px;
+}
+
+.card-header {
+  display: block;
+  color: var(--cv-text);
+  background: var(--cv-card);
+}
+
+.card-row {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: calc(44px * var(--cv-scale));
+  padding: 0 12px 0 14px;
+  font: 500 calc(13px * var(--cv-scale)) / 1.4 var(--cv-mono);
+}
+
+.chevron {
+  display: inline-flex;
+  flex: none;
+  width: 12px;
+  color: var(--cv-faint);
+}
+
+.chevron svg {
+  transition: transform 0.2s ease;
+}
+
+.chevron[data-collapsed='true'] svg {
+  transform: rotate(-90deg);
+}
+
+.path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dim {
+  color: var(--cv-dim);
+}
+
+.counts {
+  flex: none;
+  font-weight: 400;
+  white-space: pre;
+}
+
+.counts .added {
+  color: var(--cv-added);
+}
+
+.counts .removed {
+  color: var(--cv-removed);
+}
+
+.counts.label {
+  font: calc(13px * var(--cv-scale)) / 1.4 system-ui;
+  color: var(--cv-dim);
+}
+
+.card-note {
+  padding: 0 12px 14px 34px;
+  font: calc(13px * var(--cv-scale)) / 1.4 system-ui;
+  color: var(--cv-dim);
+}
+
+.list-footer {
+  padding: 18px 8px 24px;
+  text-align: center;
+  font: calc(13px * var(--cv-scale)) / 1.4 system-ui;
+  color: var(--cv-dim);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron svg {
+    transition: none;
+  }
+}
