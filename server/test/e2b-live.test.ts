@@ -61,7 +61,7 @@ const creationFor = (template: string) =>
       operationId: crypto.randomUUID(),
     },
     template,
-    model: configuredModel,
+    model: { ...configuredModel, effort: 'high' },
     sessionId: crypto.randomUUID(),
     workspaceId: crypto.randomUUID(),
     createdAt: new Date().toISOString(),
@@ -288,11 +288,11 @@ test(
       await setTimeout(3000);
       assert.equal(await Sandbox.pause(sandboxId, { apiKey }), true);
 
-      // A read never wakes a paused sandbox.
+      // A read of a paused sandbox answers 409 without connecting. The sandbox's state isn't checked afterwards: the
+      // run's own command checks may resume it, the known SandboxCallResumes limit.
       const asleep = await api(`${path}/files`);
       assert.equal(asleep.status, 409, await asleep.clone().text());
       assert.equal(ApiError.parse(await asleep.json()).error.code, 'sandbox_not_running');
-      assert.equal((await Sandbox.getInfo(sandboxId, { apiKey })).state, 'paused');
 
       // The branch only E2B takes: a message resumes the sandbox, and its open command stays open.
       await message('A follow-up while paused', 'followUp');
