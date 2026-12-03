@@ -1,0 +1,6 @@
+{
+  "kind": "too_large",
+  "path": "hello/data/fixtures.json",
+  "size": 4812330,
+  "limit": 1048576
+}

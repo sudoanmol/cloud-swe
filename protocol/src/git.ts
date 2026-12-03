@@ -1,6 +1,6 @@
 /**
  * Path: protocol/src/git.ts
- * Used by: the @cloud-swe/protocol/git package export, protocol/src/{index,storage}.ts.
+ * Used by: the @cloud-swe/protocol/git package export, protocol/src/{changes,index,storage}.ts.
  * Purpose: Repository URL validation and the session repo inventory. Standalone so index.ts can import it.
  */
 
@@ -77,6 +77,9 @@ export function defaultRepoPath(url: string): string | undefined {
 
   return parsed.success ? parsed.data : undefined;
 }
+
+/** How a repository is shown: `owner/repo` on GitHub, otherwise its host and path (`gitlab.com/group/repo`). */
+export const repoName = (url: string): string => url.replace(/^https:\/\/(?:github\.com\/)?/, '');
 
 export const BranchName = z
   .string()

@@ -13,7 +13,9 @@
     "./interaction": "./src/interaction.ts",
     "./environments": "./src/environments.ts",
     "./attachments": "./src/attachments.ts",
-    "./background": "./src/background.ts"
+    "./background": "./src/background.ts",
+    "./files": "./src/files.ts",
+    "./changes": "./src/changes.ts"
   },
   "scripts": {
     "test": "node --experimental-strip-types --test test/*.test.ts",

@@ -12,6 +12,7 @@ import { BranchName, Repo } from './git.ts';
 import {
   AttachmentId,
   CommandRecord,
+  DEFAULT_EFFORT,
   OperationId,
   PENDING_INPUTS_LIMIT,
   RunId,
@@ -19,6 +20,7 @@ import {
   SessionId,
   SessionSummary,
   TemplateName,
+  ThinkingEffort,
   Timestamp,
   WorkspaceId,
 } from './index.ts';
@@ -53,6 +55,11 @@ function storedRecord<Fields extends Record<string, z.ZodType>>(fields: Fields, 
 }
 
 const Model = z.object({ provider: z.string(), id: z.string() });
+
+// A creation's model with the effort it asked for, or (as granted) the effort the session starts with.
+const RequestedModel = Model.extend({ effort: ThinkingEffort.optional() });
+
+const GrantedModel = Model.extend({ effort: ThinkingEffort });
 
 const MessageMode = z.enum(['reject', 'steer', 'followUp']);
 
@@ -93,11 +100,11 @@ export const SessionCreation = storedRecord(
       template: TemplateName.optional(),
       environment: EnvironmentName.optional(),
       repo: z.object({ url: z.string(), branch: BranchName.optional() }).optional(),
-      model: Model.optional(),
+      model: RequestedModel.optional(),
     }),
-    // What the session got: the request's template and model, or the server's defaults when it left them out.
+    // What the session got: the request's template, model and effort, or the server's defaults for those it left out.
     template: TemplateName,
-    model: Model,
+    model: GrantedModel,
     sessionId: SessionId,
     workspaceId: WorkspaceId,
     createdAt: Timestamp,
@@ -109,6 +116,8 @@ export const SessionCreation = storedRecord(
 
       return { ...row, template: request.template, model: request.model };
     },
+    // 2: an effort; every session from before it ran at Anthropic's `high`, which Pi sends when none is set.
+    (row) => ({ ...row, model: { ...z.looseObject({}).parse(row.model), effort: DEFAULT_EFFORT } }),
   ],
 );
 
@@ -377,14 +386,19 @@ export const StoredSessionSummary = storedRecord(
     activeConversationId: z.string(),
     title: z.string().nullable(),
     preview: z.string().nullable(),
+    baseRepo: z.object({ url: z.string(), name: z.string() }).nullable(),
     run: z.looseObject({ kind: z.string() }),
     openRequests: z.int().nonnegative(),
     archivedAt: Timestamp.nullable(),
     createdAt: Timestamp,
     updatedAt: Timestamp,
   },
-  // 1: archiving; every row from before it is of an unarchived session.
-  [(row) => ({ ...row, archivedAt: null })],
+  [
+    // 1: archiving; every row from before it is of an unarchived session.
+    (row) => ({ ...row, archivedAt: null }),
+    // 2: the base repository. Unknown to the Catalog for an older row, so null until its session writes the row again.
+    (row) => ({ ...row, baseRepo: null }),
+  ],
 );
 
 export type StoredSessionSummary = z.infer<typeof StoredSessionSummary>;
@@ -449,6 +463,7 @@ export const summaryView = (row: StoredSessionSummary): SessionSummary =>
     run: row.run,
     openRequests: row.openRequests,
     activeConversationId: row.activeConversationId,
+    baseRepo: row.baseRepo,
     archivedAt: row.archivedAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

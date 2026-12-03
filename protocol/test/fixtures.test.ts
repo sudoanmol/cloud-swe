@@ -12,8 +12,10 @@ import { z } from 'zod';
 
 import { Attachment } from '../src/attachments.ts';
 import { BackgroundCommand, BackgroundOutput } from '../src/background.ts';
+import { Changes, GitRefs } from '../src/changes.ts';
 import { AuthToken, ModelCredentialStatus } from '../src/credentials.ts';
 import { EnvironmentView, ListEnvironmentsResponse, SecretRequest } from '../src/environments.ts';
+import { DirectoryListing, FileContent, FileSearchResult } from '../src/files.ts';
 import {
   ApiError,
   CancelRunResponse,
@@ -164,7 +166,7 @@ const session = Session.parse({
   id: sessionId,
   title: 'Fix the login bug',
   activeConversationId: '1',
-  model: { provider: 'anthropic', id: 'claude-sonnet-5-5' },
+  model: { provider: 'anthropic', id: 'claude-sonnet-5-5', effort: 'high' },
   workspace: { id: workspaceId, state: 'running' },
   environment: 'dev',
   run: runStates.running,
@@ -202,6 +204,73 @@ const live = {
   message: { createdAt: later, content: [text] },
   tools: [{ ...tool, outcome: toolOutcomes.running }],
   toolsTruncated: false,
+};
+
+const fileContents = {
+  text: {
+    kind: 'text',
+    path: 'hello/src/login.ts',
+    size: 61,
+    text: 'export const expired = (at: number) => at < Date.now();\n',
+  },
+  binary: { kind: 'binary', path: 'hello/assets/logo.png', size: 18_244 },
+  too_large: { kind: 'too_large', path: 'hello/data/fixtures.json', size: 4_812_330, limit: 1_048_576 },
+};
+
+const head = 'c0ffee5e1f0b4a2d9e8c7b6a5f4e3d2c1b0a9f8e';
+const mergeBase = '5eedfa11b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7';
+
+const changes = {
+  repo: 'hello',
+  scope: 'branch',
+  base: { ref: 'origin/main', sha: mergeBase },
+  head,
+  files: [
+    {
+      path: 'src/login.ts',
+      oldPath: null,
+      status: 'modified',
+      added: 2,
+      removed: 1,
+      binary: false,
+      patch: [
+        'diff --git a/src/login.ts b/src/login.ts',
+        'index 3b18e51..a1c2d3e 100644',
+        '--- a/src/login.ts',
+        '+++ b/src/login.ts',
+        '@@ -1 +1,2 @@',
+        '-export const expired = (at: number) => at <= Date.now();',
+        '+// A token is still valid in the millisecond it expires.',
+        '+export const expired = (at: number) => at < Date.now();',
+        '',
+      ].join('\n'),
+      patchTruncated: false,
+    },
+    {
+      path: 'src/session.ts',
+      oldPath: 'src/auth.ts',
+      status: 'renamed',
+      added: 0,
+      removed: 0,
+      binary: false,
+      patch:
+        'diff --git a/src/auth.ts b/src/session.ts\nsimilarity index 100%\nrename from src/auth.ts\nrename to src/session.ts\n',
+      patchTruncated: false,
+    },
+    {
+      path: 'assets/logo.png',
+      oldPath: null,
+      status: 'added',
+      added: null,
+      removed: null,
+      binary: true,
+      patch:
+        'diff --git a/assets/logo.png b/assets/logo.png\nnew file mode 100644\nBinary files /dev/null and b/assets/logo.png differ\n',
+      patchTruncated: false,
+    },
+  ],
+  totals: { files: 3, added: 2, removed: 1 },
+  truncated: false,
 };
 
 const history = { entries: Object.values(entries), nextCursor: 'eyJzZXNzaW9uSWQiOiIuLi4ifQ' };
@@ -283,6 +352,51 @@ const FIXTURES = new Map<string, Sample>([
       },
     ],
   ],
+  [
+    'DirectoryListing',
+    [
+      DirectoryListing,
+      {
+        path: 'hello',
+        entries: [
+          { name: 'src', path: 'hello/src', kind: 'directory', size: 4096 },
+          { name: 'README.md', path: 'hello/README.md', kind: 'file', size: 1290 },
+          { name: 'current', path: 'hello/current', kind: 'symlink', size: 7 },
+        ],
+        truncated: false,
+      },
+    ],
+  ],
+  [
+    'FileSearchResult',
+    [
+      FileSearchResult,
+      {
+        query: 'login',
+        matches: [{ name: 'login.ts', path: 'hello/src/login.ts', kind: 'file', size: 61 }],
+        truncated: false,
+      },
+    ],
+  ],
+  ['Changes', [Changes, changes]],
+  [
+    'GitRefs',
+    [
+      GitRefs,
+      {
+        repo: 'hello',
+        head: { branch: 'cloud-swe/fix-login-0b9a5c1e', sha: head },
+        defaultBase: 'origin/main',
+        refs: [
+          { name: 'cloud-swe/fix-login-0b9a5c1e', remote: false, sha: head },
+          { name: 'main', remote: false, sha: mergeBase },
+          { name: 'origin/main', remote: true, sha: mergeBase },
+        ],
+        commits: [{ sha: head, subject: 'Fix the token expiry check', author: 'cloud-swe[bot]', committedAt: later }],
+      },
+    ],
+  ],
+  ...variants('FileContent', FileContent, fileContents),
   ...variants('RunState', RunState, runStates),
   ...variants('ContentBlock', ContentBlock, {
     text,
@@ -318,6 +432,7 @@ test('every variant of every client-facing union has a fixture', () => {
     Question,
     ModelCredentialStatus,
     BackgroundCommand,
+    FileContent,
   };
 
   for (const [name, union] of Object.entries(unions)) {

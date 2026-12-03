@@ -16,8 +16,9 @@ import { z } from 'zod';
 import { MessageAttachments } from './attachments.ts';
 import { BACKGROUND_LIMITS, BackgroundCommand } from './background.ts';
 import { EnvironmentName, SecretRequest } from './environments.ts';
-import { InitialRepo, Repo } from './git.ts';
+import { InitialRepo, Repo, repoName } from './git.ts';
 import { Question, Todo, TODO_LIMITS } from './interaction.ts';
+import { ModelChoice, ThinkingEffort } from './models.ts';
 import {
   ConversationId,
   Cursor,
@@ -32,6 +33,8 @@ import {
 import { Entry, HISTORY_PAGE_LIMIT, HistoryResponse, LiveState } from './transcript.ts';
 
 export * from './commands.ts';
+
+export * from './models.ts';
 
 export * from './primitives.ts';
 
@@ -73,6 +76,12 @@ export const ApiErrorCode = z.enum([
   'entry_not_found',
   'attachment_not_found',
   'background_command_not_found',
+  // A files read named nothing the sandbox has, or a folder where a file belongs, or the reverse.
+  'path_not_found',
+  // A changes read named a repository the session hasn't registered, or left it out in a session without a base one.
+  'repo_not_found',
+  // A changes read named a branch, tag or commit the repository doesn't have, or had no base to compare with.
+  'ref_not_found',
   // Over ATTACHMENT_LIMITS.modelBytes, or originalBytes for an original.
   'attachment_too_large',
   // A model copy wider or taller than ATTACHMENT_LIMITS.modelEdge.
@@ -94,6 +103,8 @@ export const ApiErrorCode = z.enum([
   // MAX_SANDBOXES sandboxes are already running; a new session or a resume has to wait.
   'sandbox_limit_reached',
   'sandbox_not_ready',
+  // A files or changes read while the sandbox sleeps or is gone. A read never wakes it; a message does.
+  'sandbox_not_running',
   'sandbox_unreachable',
   'sandbox_not_configured',
   'sandbox_creation_unconfirmed',
@@ -217,7 +228,12 @@ export const Session = z.strictObject({
   // The conversation messages go to. It changes when the user goes back (rewind); a client then moves to the new
   // conversation's routes and stream.
   activeConversationId: ConversationId,
-  model: z.strictObject({ provider: z.string().min(1).max(128), id: z.string().min(1).max(256) }),
+  // The model and effort the next model request uses. A change applies from then on, also within a running turn.
+  model: z.strictObject({
+    provider: z.string().min(1).max(128),
+    id: z.string().min(1).max(256),
+    effort: ThinkingEffort,
+  }),
   workspace: Workspace,
   // The account environment whose secrets the sandbox gets; null is the empty default.
   environment: EnvironmentName.nullable().default(null),
@@ -262,16 +278,19 @@ export const Session = z.strictObject({
 // An archived session, its sandbox, files and state are deleted this many days after `archivedAt`.
 export const ARCHIVE_RETENTION_DAYS = 30;
 
-// Without a template the server uses the first one it allows, and without a model its configured one.
+// Without a template the server uses its first one, without a model its configured one, and DEFAULT_EFFORT.
 export const CreateSessionRequest = z.strictObject({
   operationId: OperationId,
   template: TemplateName.optional(),
   environment: EnvironmentName.optional(),
   repo: InitialRepo.optional(),
-  model: Session.shape.model.optional(),
+  model: ModelChoice.optional(),
 });
 
-export const RenameSessionRequest = z.strictObject({ title: SessionTitle });
+// PATCH /v1/sessions/:sessionId. A model without an effort keeps the effort; see Session.model for when it applies.
+export const UpdateSessionRequest = z
+  .strictObject({ title: SessionTitle.optional(), model: ModelChoice.optional() })
+  .refine((request) => request.title !== undefined || request.model !== undefined, 'Nothing to change');
 
 export const CreateSessionResponse = z.strictObject({ operationId: OperationId, session: Session });
 export const SessionParams = z.strictObject({ sessionId: SessionId });
@@ -307,6 +326,8 @@ export const SessionSummary = z.strictObject({
   // Questions and secret requests waiting on the user.
   openRequests: z.int().nonnegative(),
   activeConversationId: ConversationId,
+  // The base repository, so a row can show it; null when the session has none. `name` is `owner/repo` on GitHub.
+  baseRepo: z.strictObject({ url: Repo.shape.url, name: z.string().min(1) }).nullable(),
   archivedAt: Timestamp.nullable(),
   createdAt: Timestamp,
   // The session's `updatedAt`: its newest committed message, or its last rewind if that is later.
@@ -318,12 +339,13 @@ export type SessionSummary = z.infer<typeof SessionSummary>;
 /** The parts of a session its list row is made from. The row is parsed, so a stored conversation ID will do. */
 export type SessionSummarySource = Pick<
   Session,
-  'id' | 'title' | 'run' | 'questions' | 'secretRequests' | 'archivedAt' | 'createdAt' | 'updatedAt'
+  'id' | 'title' | 'run' | 'questions' | 'secretRequests' | 'repos' | 'archivedAt' | 'createdAt' | 'updatedAt'
 > & { activeConversationId: string };
 
 /** The list row for a session, given the preview its transcript yields. */
 export function sessionSummary(session: SessionSummarySource, preview: string | null): SessionSummary {
   const requests = [...session.questions, ...session.secretRequests];
+  const base = session.repos.find((repo) => repo.base);
 
   return SessionSummary.parse({
     id: session.id,
@@ -332,6 +354,7 @@ export function sessionSummary(session: SessionSummarySource, preview: string | 
     run: session.run,
     openRequests: requests.filter((request) => request.state === 'pending').length,
     activeConversationId: session.activeConversationId,
+    baseRepo: base ? { url: base.url, name: repoName(base.url) } : null,
     archivedAt: session.archivedAt,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
@@ -452,7 +475,7 @@ export type Session = z.infer<typeof Session>;
 
 export type CreateSessionRequest = z.infer<typeof CreateSessionRequest>;
 
-export type RenameSessionRequest = z.infer<typeof RenameSessionRequest>;
+export type UpdateSessionRequest = z.infer<typeof UpdateSessionRequest>;
 
 export type SubmitMessageRequest = z.infer<typeof SubmitMessageRequest>;
 
