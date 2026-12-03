@@ -15,9 +15,10 @@ import { HistoryResponse, SessionEvent, Snapshot, type ToolActivity } from '@clo
 import { z } from 'zod';
 
 import { linkImages, withheldNote } from '../src/sessions/attachments.ts';
-import { toolImages } from '../src/sessions/tool-images.ts';
+import { imageStore, toolImages } from '../src/sessions/tool-images.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { headers, printed, sandboxRun, threadDatabases, waitFor } from './rig.ts';
+import { PRINT_CONTROL } from './runtime.ts';
 
 // The test Worker's ATTACHMENTS_PUBLIC_URL.
 const PUBLIC_BASE = 'https://attachments.test';
@@ -77,6 +78,20 @@ test('a result lists its attachment images in order, once each, and loses image 
     { type: 'image', mimeType: 'image/png' },
   ]);
   assert.deepEqual(toolImages({}), { details: undefined, structuredOutput: undefined, images: [] });
+});
+
+test('an image the store fails on becomes a note, never its base64', async () => {
+  const down = () => Promise.reject(new Error('R2 is down'));
+
+  // The session read is the store's first step, so it fails before anything is written.
+  const host = { env: { ATTACHMENTS: { put: down }, ATTACHMENTS_PUBLIC_URL: PUBLIC_BASE }, storage: { get: down } };
+  // SAFETY: the store reads the session first, which fails here, so no other member of the host is reached.
+  const store = imageStore(host as never);
+
+  assert.deepEqual(await store({ data: png(2, 2).toString('base64'), mimeType: 'image/png' }), {
+    type: 'text',
+    text: 'An image could not be stored, so it was dropped.',
+  });
 });
 
 test('an image the model would refuse gets a note, and one it takes gets none', () => {
@@ -254,6 +269,7 @@ test(
     try {
       const logs = await printed(async () => {
         const session = await rig.create();
+        assert.equal((await fetch(new URL(`/test/sessions/${session.id}/print`, rig.base()))).status, 204);
         const stop = new AbortController();
         let stream = '';
         let streamError: unknown;
@@ -425,6 +441,8 @@ test(
           'no model request carries image base64',
         );
       }
+
+      assert.ok(logs.includes(PRINT_CONTROL), "the Thread's own output is captured");
 
       for (const secret of [PUBLIC_BASE, ...keys.map((key) => key.split('/').at(-1) ?? 'missing')]) {
         for (const text of [...payloads, logs, pi])

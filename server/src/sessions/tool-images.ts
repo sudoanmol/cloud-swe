@@ -11,6 +11,7 @@ import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import { LiveDoc, NestedCallDoc } from '@earendil-works/pi-durable';
 import type { PiHarness } from 'agents/harness/pi';
 
+import { logFault } from '../errors.ts';
 import type { ImageStore, ToolImage } from '../tools/images.ts';
 import { type AttachmentHost, attachmentOf, storedFile, storeToolImage } from './attachments.ts';
 import { requireConversation } from './pi.ts';
@@ -34,7 +35,8 @@ export const imageReplacer =
 
 /**
  * The session's store for tool images: each becomes an attachment of its own, and its stand-in names it. An image
- * that already names one of the session's attachments stays; a type the model can't take becomes a note, unstored.
+ * that already names one of the session's attachments stays; a type the model can't take, or an image the store
+ * fails on, becomes a note, unstored.
  */
 export const imageStore =
   (host: AttachmentHost): ImageStore =>
@@ -51,15 +53,22 @@ export const imageStore =
       };
     }
 
-    const stored = await storeToolImage(host, Buffer.from(data, 'base64'), mediaType.data);
+    // A failed store must not leave the image's base64 in the result, which Pi then keeps in its records.
+    try {
+      const stored = await storeToolImage(host, Buffer.from(data, 'base64'), mediaType.data);
 
-    return { type: 'image', data: stored, mimeType: mediaType.data };
+      return { type: 'image', data: stored, mimeType: mediaType.data };
+    } catch (error) {
+      if (error instanceof Error) logFault('Tool image store failed', error);
+
+      return { type: 'text', text: 'An image could not be stored, so it was dropped.' };
+    }
   };
 
 /**
  * A tool result's attachment images in the order the result holds them (content, then details, then structured
- * output), at most LISTED_IMAGES, and its details and structured output without image data. An image stored inline
- * before tool images were attachments is scrubbed but not listed.
+ * output), at most LISTED_IMAGES, and its details and structured output without image data. An image that names no
+ * attachment is scrubbed but not listed.
  */
 export function toolImages(result: NativeToolOutput) {
   const images = new Map<string, ToolActivity['images'][number]>();
