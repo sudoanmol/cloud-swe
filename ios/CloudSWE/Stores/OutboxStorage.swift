@@ -1,0 +1,318 @@
+import Foundation
+import os
+
+/// Persisted form of one pending outbox item.
+///
+/// The exact JSON request body is encoded once on enqueue and saved verbatim inside `item.json` so retries and
+/// post-restart replays send the exact same request. Image files sit alongside `item.json` inside the item's folder
+/// and are written before `item.json`, so an interrupted write leaves no `item.json` to load.
+nonisolated struct OutboxRecord: Hashable, Sendable, Codable {
+    enum Kind: Hashable, Sendable, Codable {
+        case createSession
+        case submitMessage(session: SessionID, conversation: ConversationID)
+        case cancelRun(session: SessionID, conversation: ConversationID)
+        case rewind(session: SessionID, conversation: ConversationID)
+    }
+
+    struct StoredImage: Hashable, Sendable, Codable {
+        let id: AttachmentID
+        let modelMediaType: ImageMediaType
+        let modelFilename: String
+        var uploadedModel: Bool
+        let originalMediaType: ImageMediaType?
+        let originalFilename: String?
+        var uploadedOriginal: Bool
+    }
+
+    let sequence: UInt64
+    let operationId: OperationID
+    let createdAt: Date
+    let kind: Kind
+    /// UTF-8 JSON bytes produced once by `JSONEncoder.cloudSWE`.
+    let requestBody: Data
+    var images: [StoredImage]
+
+    var conversation: ConversationRef? {
+        switch kind {
+        case .createSession:
+            nil
+        case .submitMessage(let session, let conversation),
+             .cancelRun(let session, let conversation),
+             .rewind(let session, let conversation):
+            ConversationRef(session: session, conversation: conversation)
+        }
+    }
+
+    /// Reconstructs the exact Swift request value from the saved JSON bytes.
+    func decodedItemKind() throws -> OutboxItem.Kind {
+        let decoder = JSONDecoder.cloudSWE
+        switch kind {
+        case .createSession:
+            let decoded = try decoder.decode(DecodedCreateSessionRequest.self, from: requestBody)
+            return .createSession(decoded.request)
+        case .submitMessage(let session, let conversation):
+            let decoded = try decoder.decode(DecodedSubmitMessageRequest.self, from: requestBody)
+            return .submitMessage(
+                conversation: ConversationRef(session: session, conversation: conversation),
+                request: decoded.request,
+                imageIDs: images.map(\.id)
+            )
+        case .cancelRun(let session, let conversation):
+            let decoded = try decoder.decode(DecodedCancelRunRequest.self, from: requestBody)
+            return .cancelRun(
+                conversation: ConversationRef(session: session, conversation: conversation),
+                request: decoded.request
+            )
+        case .rewind(let session, let conversation):
+            let decoded = try decoder.decode(DecodedRewindRequest.self, from: requestBody)
+            return .rewind(
+                conversation: ConversationRef(session: session, conversation: conversation),
+                request: decoded.request
+            )
+        }
+    }
+}
+
+/// Disk store for `Outbox`: one folder per pending operation under `directory`, protected with
+/// `FileProtectionType.completeUntilFirstUserAuthentication`.
+nonisolated struct OutboxStorage: Sendable {
+    let directory: URL
+
+    private static let logger = Logger(subsystem: "com.anmolhurkat.CloudSWE", category: "OutboxStorage")
+    private static let recordFilename = "item.json"
+    private static let writeOptions: Data.WritingOptions = [
+        .atomic,
+        .completeFileProtectionUntilFirstUserAuthentication,
+    ]
+    private static var directoryAttributes: [FileAttributeKey: Any] {
+        [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+    }
+
+    init(directory: URL) {
+        self.directory = directory
+    }
+
+    func itemDirectory(for operationId: OperationID) -> URL {
+        directory.appending(component: Self.safeFilename(operationId.rawValue), directoryHint: .isDirectory)
+    }
+
+    func recordURL(for operationId: OperationID) -> URL {
+        itemDirectory(for: operationId).appending(component: Self.recordFilename, directoryHint: .notDirectory)
+    }
+
+    func fileURL(for operationId: OperationID, filename: String) -> URL {
+        itemDirectory(for: operationId).appending(component: filename, directoryHint: .notDirectory)
+    }
+
+    /// Writes any image files first and `item.json` last, so a crash mid-write never leaves a half-written record.
+    func save(_ record: OutboxRecord, images: [OutboxImage]) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: Self.directoryAttributes)
+
+        let folder = itemDirectory(for: record.operationId)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: Self.directoryAttributes)
+
+        do {
+            for (stored, image) in zip(record.images, images) {
+                let modelURL = folder.appending(component: stored.modelFilename, directoryHint: .notDirectory)
+                try image.model.data.write(to: modelURL, options: Self.writeOptions)
+                if let original = image.original, let originalFilename = stored.originalFilename {
+                    let originalURL = folder.appending(component: originalFilename, directoryHint: .notDirectory)
+                    try original.data.write(to: originalURL, options: Self.writeOptions)
+                }
+            }
+
+            let data = try JSONEncoder.cloudSWE.encode(record)
+            try data.write(to: recordURL(for: record.operationId), options: Self.writeOptions)
+        } catch {
+            try? fm.removeItem(at: folder)
+            throw error
+        }
+    }
+
+    /// Atomically updates an already-saved `item.json` (for example, marking an attachment upload confirmed).
+    func update(_ record: OutboxRecord) throws {
+        let data = try JSONEncoder.cloudSWE.encode(record)
+        try data.write(to: recordURL(for: record.operationId), options: Self.writeOptions)
+    }
+
+    /// Removes the operation's folder, including `item.json` and any saved image files.
+    func remove(operationId: OperationID) {
+        let folder = itemDirectory(for: operationId)
+        do {
+            if FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) {
+                try FileManager.default.removeItem(at: folder)
+            }
+        } catch {
+            Self.logger.error("Failed to remove outbox item \(operationId.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func readImageData(operationId: OperationID, filename: String) throws -> Data {
+        try Data(contentsOf: fileURL(for: operationId, filename: filename))
+    }
+
+    /// Loads every valid pending record in creation (`sequence`) order and removes incomplete folders left by crashes.
+    func loadAll() -> [OutboxRecord] {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: directory.path(percentEncoded: false)) else { return [] }
+
+        let folders: [URL]
+        do {
+            folders = try fm.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            )
+        } catch {
+            Self.logger.error("Failed to list outbox directory: \(error.localizedDescription, privacy: .public)")
+            return []
+        }
+
+        let decoder = JSONDecoder.cloudSWE
+        var loaded: [OutboxRecord] = []
+
+        for folder in folders {
+            let isDir = (try? folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            guard isDir else { continue }
+
+            let jsonURL = folder.appending(component: Self.recordFilename, directoryHint: .notDirectory)
+            guard fm.fileExists(atPath: jsonURL.path(percentEncoded: false)) else {
+                // Incomplete write before item.json landed: safe to discard.
+                try? fm.removeItem(at: folder)
+                continue
+            }
+
+            do {
+                let data = try Data(contentsOf: jsonURL)
+                let record = try decoder.decode(OutboxRecord.self, from: data)
+                _ = try record.decodedItemKind()
+                guard hasAllImageFiles(for: record, in: folder, fileManager: fm) else {
+                    Self.logger.error("Outbox item \(record.operationId.rawValue, privacy: .public) is missing an image file")
+                    continue
+                }
+                loaded.append(record)
+            } catch {
+                Self.logger.error("Failed to decode outbox item at \(folder.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+
+        loaded.sort { $0.sequence < $1.sequence }
+        return loaded
+    }
+
+    static func storedImages(from images: [OutboxImage]) -> [OutboxRecord.StoredImage] {
+        images.enumerated().map { index, image in
+            let prefix = "\(index)-\(safeFilename(image.id.rawValue))"
+            return OutboxRecord.StoredImage(
+                id: image.id,
+                modelMediaType: image.model.mediaType,
+                modelFilename: "\(prefix)-model.bin",
+                uploadedModel: false,
+                originalMediaType: image.original?.mediaType,
+                originalFilename: image.original == nil ? nil : "\(prefix)-original.bin",
+                uploadedOriginal: image.original == nil
+            )
+        }
+    }
+
+    private func hasAllImageFiles(for record: OutboxRecord, in folder: URL, fileManager: FileManager) -> Bool {
+        for image in record.images {
+            let modelPath = folder.appending(component: image.modelFilename, directoryHint: .notDirectory).path(percentEncoded: false)
+            if !fileManager.fileExists(atPath: modelPath) { return false }
+            if let originalFilename = image.originalFilename {
+                let originalPath = folder.appending(component: originalFilename, directoryHint: .notDirectory).path(percentEncoded: false)
+                if !fileManager.fileExists(atPath: originalPath) { return false }
+            }
+        }
+        return true
+    }
+
+    /// Maps any string to a single safe path component; UUIDs pass through unchanged.
+    static func safeFilename(_ raw: String) -> String {
+        guard !raw.isEmpty else { return "_empty" }
+        guard raw != ".", raw != ".." else {
+            return raw.utf8.map { String(format: "_%02x", $0) }.joined()
+        }
+        var result = ""
+        result.reserveCapacity(raw.count)
+        for byte in raw.utf8 {
+            let isSafe =
+                (byte >= 48 && byte <= 57) ||   // 0-9
+                (byte >= 65 && byte <= 90) ||   // A-Z
+                (byte >= 97 && byte <= 122) ||  // a-z
+                byte == 45 ||                   // -
+                byte == 46                      // .
+            if isSafe {
+                result.append(Character(UnicodeScalar(byte)))
+            } else {
+                result.append(String(format: "_%02x", byte))
+            }
+        }
+        return result
+    }
+}
+
+// MARK: - Lossless decoding of the four Encodable request bodies
+
+private nonisolated struct DecodedInitialRepo: Decodable {
+    let url: String
+    let branch: String?
+
+    var value: InitialRepo { InitialRepo(url: url, branch: branch) }
+}
+
+private nonisolated struct DecodedModelChoice: Decodable {
+    let provider: ModelProvider
+    let id: ModelID
+    let effort: ThinkingEffort?
+
+    var value: ModelChoice { ModelChoice(provider: provider, id: id, effort: effort) }
+}
+
+private nonisolated struct DecodedCreateSessionRequest: Decodable {
+    let operationId: OperationID
+    let template: String?
+    let environment: String?
+    let repo: DecodedInitialRepo?
+    let model: DecodedModelChoice?
+
+    var request: CreateSessionRequest {
+        CreateSessionRequest(
+            operationId: operationId,
+            template: template,
+            environment: environment,
+            repo: repo?.value,
+            model: model?.value
+        )
+    }
+}
+
+private nonisolated struct DecodedSubmitMessageRequest: Decodable {
+    let operationId: OperationID
+    let mode: MessageMode
+    let text: String
+    let attachments: [AttachmentID]?
+
+    var request: SubmitMessageRequest {
+        SubmitMessageRequest(operationId: operationId, mode: mode, text: text, attachments: attachments)
+    }
+}
+
+private nonisolated struct DecodedCancelRunRequest: Decodable {
+    let operationId: OperationID
+    let runId: RunID
+
+    var request: CancelRunRequest {
+        CancelRunRequest(operationId: operationId, runId: runId)
+    }
+}
+
+private nonisolated struct DecodedRewindRequest: Decodable {
+    let operationId: OperationID
+    let before: EntryID
+
+    var request: RewindRequest {
+        RewindRequest(operationId: operationId, before: before)
+    }
+}
