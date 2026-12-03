@@ -1,0 +1,292 @@
+import Foundation
+import Observation
+
+/// Where the composer's messages go.
+enum ComposerTarget {
+    /// An existing chat: messages, stops and take-backs go through the outbox; `service` fetches the images of a
+    /// message taken back.
+    case chat(outbox: Outbox, service: any CloudService)
+    /// The new-chat screen: it creates the session and sends the submission itself. A throw puts the draft back.
+    case newChat(submit: (ComposerSubmission) async throws -> Void)
+}
+
+/// The composer's state and actions. The draft lives in `ComposerDrafts` under the chat's key, so it outlives this
+/// model; the chat's own state comes in as a `ComposerContext` with each call.
+@Observable
+final class ComposerModel {
+    /// The run of a stop or take-back in flight, and its operation ID, made once.
+    private(set) var cancels: [RunID: OperationID] = [:]
+    /// True while the edit confirmation (13d) is up.
+    var isConfirmingEdit = false
+    /// A plain line shown above the composer after something didn't work.
+    var notice: String?
+    private(set) var listening: ComposerListening?
+
+    @ObservationIgnored let key: ComposerDrafts.Key
+    @ObservationIgnored let drafts: ComposerDrafts
+    @ObservationIgnored let target: ComposerTarget
+    @ObservationIgnored let now: () -> Date
+    @ObservationIgnored let makeTranscriber: () -> any Transcribing
+    /// Told when an edit's rewind is accepted, so the conversation can move to the new conversation's stream
+    /// (`ConversationStore.rewound(_:before:)`).
+    @ObservationIgnored var onRewound: ((RewindReceipt, EntryID) -> Void)?
+    @ObservationIgnored var transcriber: (any Transcribing)?
+    @ObservationIgnored var listenTask: Task<Void, Never>?
+
+    init(
+        key: ComposerDrafts.Key,
+        drafts: ComposerDrafts,
+        target: ComposerTarget,
+        now: @escaping () -> Date = Date.init,
+        makeTranscriber: @escaping () -> any Transcribing = { OnDeviceTranscriber() }
+    ) {
+        self.key = key
+        self.drafts = drafts
+        self.target = target
+        self.now = now
+        self.makeTranscriber = makeTranscriber
+    }
+
+    func setListening(_ value: ComposerListening?) {
+        listening = value
+    }
+
+    // MARK: Draft
+
+    var saved: ComposerSaved {
+        get { drafts[key] }
+        set { drafts[key] = newValue }
+    }
+
+    var draft: ComposerDraft {
+        get { saved.draft }
+        set { saved.draft = newValue }
+    }
+
+    var text: String {
+        get { draft.text }
+        set { draft.text = newValue }
+    }
+
+    var images: [ComposerImage] { draft.images }
+    var kept: ComposerDraft? { saved.kept }
+    var edit: ComposerEdit? { saved.edit }
+
+    // MARK: The send-or-stop button
+
+    /// Text is required; images must be ready; voice must be done.
+    var canSend: Bool {
+        !draft.trimmedText.isEmpty && draft.text.utf16.count <= MessageLimits.text
+            && draft.images.allSatisfy { $0.upload != nil } && draft.images.count <= AttachmentLimits.perMessage
+            && listening == nil
+    }
+
+    /// Stop while the agent runs and the box is empty; otherwise Send, enabled once there is something to send.
+    func trailingAction(in context: ComposerContext) -> DSComposerTrailingAction {
+        if context.activeRun != nil, draft.isEmpty, edit == nil { return .stop }
+        return canSend ? .sendEnabled : .sendDisabled
+    }
+
+    /// True when the chat's "…" menu should offer Stop first: the agent runs and the button is Send.
+    func offersStopInMenu(in context: ComposerContext) -> Bool {
+        context.activeRun != nil && trailingAction(in: context) != .stop
+    }
+
+    func placeholder(in context: ComposerContext) -> String {
+        context.activeRun == nil ? "Reply…" : "Steer the agent…"
+    }
+
+    func tapTrailing(in context: ComposerContext) {
+        if trailingAction(in: context) == .stop { stop(in: context) } else { send(in: context) }
+    }
+
+    // MARK: Send
+
+    /// Sends the draft. During a run it steers; there is no queue. While editing, it asks first.
+    func send(in context: ComposerContext) {
+        guard canSend else { return }
+        if edit != nil {
+            isConfirmingEdit = true
+            return
+        }
+        let submission = takeSubmission()
+        let mode: MessageMode = context.activeRun == nil ? .reject : .steer
+        Task { await deliver(submission.0, mode: mode, sent: submission.1, in: context) }
+    }
+
+    /// Empties the composer into a submission with a new operation ID. That ID goes with the message for good.
+    private func takeSubmission() -> (ComposerSubmission, ComposerDraft) {
+        let sent = draft
+        draft = ComposerDraft()
+        notice = nil
+        let submission = ComposerSubmission(
+            operationId: .random(), text: sent.trimmedText, images: sent.images.compactMap(\.upload))
+        return (submission, sent)
+    }
+
+    private func deliver(_ submission: ComposerSubmission, mode: MessageMode, sent: ComposerDraft, in context: ComposerContext) async {
+        do {
+            switch target {
+            case .chat(let outbox, _):
+                guard let conversation = context.conversation else { return putBack(sent, because: nil) }
+                try await outbox.send(submission.request(mode: mode), images: submission.images, to: conversation)
+            case .newChat(let submit):
+                try await submit(submission)
+            }
+        } catch {
+            putBack(sent, because: error)
+        }
+    }
+
+    /// A message the server refused comes back to the composer. A sign-out keeps it in the outbox, which sends it
+    /// after sign-in, so nothing comes back then.
+    func putBack(_ sent: ComposerDraft, because error: (any Error)?) {
+        if error is CancellationError || (error as? ServiceError) == .signedOut { return }
+        if draft.isEmpty {
+            draft = sent
+        } else if saved.kept == nil {
+            saved.kept = sent
+        } else {
+            draft.text = [sent.text, draft.text].joined(separator: "\n\n")
+        }
+        notice = Self.message(for: error)
+    }
+
+    static func message(for error: (any Error)?) -> String {
+        switch error {
+        case let error as ServiceError:
+            if case .api(_, let message, _) = error { message } else { "Couldn't reach the server. Try again." }
+        case let error as TranscriptionError: error.message
+        case is ComposerImageError: "That image couldn't be read. Try another one."
+        default: "Something went wrong. Try again."
+        }
+    }
+
+    // MARK: Stop and take back
+
+    /// Stops the run. Its waiting messages come back to the composer; a draft there is kept in the pill.
+    func stop(in context: ComposerContext) {
+        guard let run = context.activeRun, !context.isStopping else { return }
+        cancel(run, restoring: true, in: context)
+    }
+
+    /// Takes a waiting message back into the composer. If the model took it first, nothing comes back and its pill
+    /// becomes a sent message.
+    func takeBack(_ input: PendingInput, in context: ComposerContext) {
+        cancel(input.runId, restoring: true, in: context)
+    }
+
+    /// The pill's ✕: withdraws the waiting message and drops its text.
+    func discard(_ input: PendingInput, in context: ComposerContext) {
+        cancel(input.runId, restoring: false, in: context)
+    }
+
+    /// The waiting messages to show as pills: those not yet picked up and not being taken back.
+    func waiting(in context: ComposerContext) -> [PendingInput] {
+        context.waiting.filter { cancels[$0.runId] == nil }
+    }
+
+    private func cancel(_ run: RunID, restoring: Bool, in context: ComposerContext) {
+        guard case .chat(let outbox, _) = target, let conversation = context.conversation, cancels[run] == nil else {
+            return
+        }
+        let operation = OperationID.random()
+        cancels[run] = operation
+        Task {
+            defer { cancels[run] = nil }
+            do {
+                let response = try await outbox.cancelRun(CancelRunRequest(operationId: operation, runId: run), in: conversation)
+                if restoring { restore(response.restoredMessages, in: conversation.session) }
+            } catch let error as ServiceError where error.code == .runNotActive {
+                // The model took it first, or the run already ended: nothing to bring back.
+            } catch {
+                notice = Self.message(for: error)
+            }
+        }
+    }
+
+    /// Puts withdrawn messages in the composer. A draft already there moves to the pill, unless one is kept already.
+    func restore(_ messages: [RestoredMessage], in session: SessionID) {
+        guard !messages.isEmpty else { return }
+        let text = messages.map(\.text).joined(separator: "\n\n")
+        let ids = messages.flatMap(\.attachments)
+        if draft.isEmpty {
+            draft = ComposerDraft(text: text)
+        } else if saved.kept == nil {
+            saved.kept = draft
+            draft = ComposerDraft(text: text)
+        } else {
+            draft.text = [draft.text, text].joined(separator: "\n\n")
+        }
+        let room = AttachmentLimits.perMessage - draft.images.count
+        if ids.count > room { notice = "Only \(AttachmentLimits.perMessage) images fit in one message." }
+        fetch(Array(ids.prefix(max(room, 0))), in: session)
+    }
+
+    /// The kept draft's pill was tapped: it comes back, and anything in the composer takes its place in the pill.
+    func restoreKept() {
+        guard let kept = saved.kept else { return }
+        saved.kept = draft.isEmpty ? nil : draft
+        draft = kept
+    }
+
+    func discardKept() {
+        saved.kept = nil
+    }
+
+    // MARK: Edit an earlier message (13c, 13d)
+
+    /// Starts editing a message: its text (and images) fill the composer, and the draft there is put aside.
+    func beginEditing(entry: EntryID, text: String, images: [AttachmentID] = [], laterMessages: Int, in session: SessionID) {
+        let stashed = saved.edit?.stashed ?? draft
+        saved.edit = ComposerEdit(entry: entry, laterMessages: laterMessages, stashed: stashed)
+        draft = ComposerDraft(text: text)
+        fetch(Array(images.prefix(AttachmentLimits.perMessage)), in: session)
+    }
+
+    func cancelEditing() {
+        guard let edit = saved.edit else { return }
+        saved.edit = nil
+        draft = edit.stashed
+        isConfirmingEdit = false
+    }
+
+    var editConfirmation: String {
+        let count = edit?.laterMessages ?? 0
+        let messages = count == 1 ? "The message after this one is" : "The \(count) messages after this one are"
+        return "\(messages) removed from the chat for good. Files the agent changed stay as they are."
+    }
+
+    /// "Remove and send": rewinds to just before the message, then sends the new text to the new conversation.
+    func confirmEdit(in context: ComposerContext) {
+        isConfirmingEdit = false
+        guard var edit = saved.edit, canSend, case .chat(let outbox, _) = target, let conversation = context.conversation
+        else { return }
+        let rewindID = edit.rewindOperation ?? .random()
+        edit.rewindOperation = rewindID
+        let (submission, sent) = takeSubmission()
+        saved.edit = nil
+        draft = edit.stashed
+        Task {
+            let receipt: RewindReceipt
+            do {
+                receipt = try await outbox.rewind(RewindRequest(operationId: rewindID, before: edit.entry), in: conversation)
+            } catch {
+                // After a sign-out the outbox still holds the rewind; sending again reuses its operation ID.
+                if error is CancellationError { return }
+                saved.edit = ComposerEdit(
+                    entry: edit.entry, laterMessages: edit.laterMessages, stashed: draft, rewindOperation: rewindID)
+                draft = sent
+                notice = Self.message(for: error)
+                return
+            }
+            onRewound?(receipt, edit.entry)
+            let next = ConversationRef(session: conversation.session, conversation: receipt.conversationId)
+            do {
+                try await outbox.send(submission.request(mode: .reject), images: submission.images, to: next)
+            } catch {
+                putBack(sent, because: error)
+            }
+        }
+    }
+}
