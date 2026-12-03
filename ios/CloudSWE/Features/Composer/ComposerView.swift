@@ -1,0 +1,181 @@
+import PhotosUI
+import SwiftUI
+
+/// The message composer docked at the bottom of a chat (09, 09b, 09d, 09e, 13, 13c) and on the new-chat screen:
+/// the strips above it (a waiting message, a kept draft, an edit in progress, a notice) and `DSComposerShell`.
+/// The owner places it and gives it the side margins.
+struct ComposerView: View {
+    @Environment(Navigator.self) private var navigator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let model: ComposerModel
+    let context: ComposerContext
+    let modelName: String
+    let modelEffort: String?
+    let placeholder: String?
+
+    @State private var isPickingPhotos = false
+    @State private var picked: [PhotosPickerItem] = []
+
+    /// `modelName` and `modelEffort` are what the chip shows, such as "Opus 5.5" and "Medium". Without a
+    /// `placeholder`, the box reads "Reply…", or "Steer the agent…" while the agent runs.
+    init(
+        model: ComposerModel, context: ComposerContext, modelName: String, modelEffort: String?, placeholder: String? = nil
+    ) {
+        self.model = model
+        self.context = context
+        self.modelName = modelName
+        self.modelEffort = modelEffort
+        self.placeholder = placeholder
+    }
+
+    var body: some View {
+        VStack(spacing: DSSpacing.sm) {
+            strips
+            shell
+        }
+        .animation(DSMotion.adaptive(reduceMotion: reduceMotion), value: stripIDs)
+        .photosPicker(
+            isPresented: $isPickingPhotos, selection: $picked, maxSelectionCount: max(model.imageRoom, 1),
+            selectionBehavior: .ordered, matching: .images, preferredItemEncoding: .current
+        )
+        .onChange(of: picked) { _, items in
+            guard !items.isEmpty else { return }
+            picked = []
+            model.addImages(items.map { item in Self.source(item) })
+        }
+        .alert("Remove what came after?", isPresented: confirmingEdit) {
+            Button("Remove and send", role: .destructive) { model.confirmEdit(in: context) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(model.editConfirmation)
+        }
+    }
+
+    // MARK: Strips
+
+    @ViewBuilder private var strips: some View {
+        if let notice = model.notice {
+            DSComposerBannerStrip(
+                kicker: "Something went wrong", message: notice,
+                onDismiss: { model.notice = nil }
+            )
+            .transition(stripTransition)
+        }
+        if model.edit != nil {
+            DSComposerBannerStrip(
+                kicker: "Editing an earlier message",
+                message: "Sending removes everything after it. Files stay as they are.",
+                leadingSystemImage: "pencil",
+                onDismiss: { model.cancelEditing() }
+            )
+            .transition(stripTransition)
+        }
+        if let kept = model.kept {
+            DSComposerBannerStrip(
+                kicker: "Draft kept · Tap to restore", message: kept.summary,
+                onTap: { model.restoreKept() },
+                onDismiss: { model.discardKept() }
+            )
+            .accessibilityHint("Puts the kept draft back in the message box")
+            .transition(stripTransition)
+        }
+        ForEach(model.waiting(in: context)) { input in
+            DSComposerBannerStrip(
+                kicker: "Lands at the next step · Tap to edit", message: Self.summary(of: input),
+                onTap: { model.takeBack(input, in: context) },
+                onDismiss: { model.discard(input, in: context) }
+            )
+            .accessibilityHint("Takes the message back to edit it")
+            .transition(stripTransition)
+        }
+    }
+
+    private var stripTransition: AnyTransition {
+        reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity)
+    }
+
+    private var stripIDs: [String] {
+        [model.notice, model.edit.map { _ in "edit" }, model.kept.map { _ in "kept" }].compactMap(\.self)
+            + model.waiting(in: context).map(\.runId.rawValue)
+    }
+
+    // MARK: Shell
+
+    @ViewBuilder private var shell: some View {
+        if let listening = model.listening {
+            TimelineView(.periodic(from: listening.startedAt, by: 1)) { _ in
+                shell(mode: .listening(elapsed: listening.elapsed(at: model.now()), levels: wave(listening.levels)))
+            }
+        } else {
+            shell(mode: .text)
+        }
+    }
+
+    private func shell(mode: DSComposerMode) -> some View {
+        DSComposerShell(
+            text: text,
+            placeholder: placeholder ?? model.placeholder(in: context),
+            modelName: modelName,
+            modelEffort: modelEffort,
+            attachments: attachments,
+            mode: mode,
+            trailingAction: model.trailingAction(in: context),
+            onAdd: addPhotos,
+            onModelTap: { navigator.present(.modelPicker) },
+            onVoiceTap: { model.startListening() },
+            onTrailingAction: { model.tapTrailing(in: context) },
+            onRemoveAttachment: { model.removeImage(AttachmentID($0)) },
+            onCancelVoice: { model.cancelListening() },
+            onConfirmVoice: { Task { await model.finishListening() } }
+        )
+    }
+
+    /// While listening the box shows what was heard and can't be typed in.
+    private var text: Binding<String> {
+        Binding(
+            get: { model.listening?.fullText ?? model.text },
+            set: { if model.listening == nil { model.text = $0 } }
+        )
+    }
+
+    private var attachments: [DSComposerAttachment] {
+        model.images.enumerated().map { index, image in
+            let label = image.state == .failed ? "Image \(index + 1), couldn't be read" : "Image \(index + 1)"
+            return DSComposerAttachment(
+                id: image.id.rawValue, label: label, image: image.thumbnail.map { Image(uiImage: $0) })
+        }
+    }
+
+    /// The bars heard so far, then low ones for the rest of the wave.
+    private func wave(_ levels: [Double]) -> [CGFloat] {
+        let quiet = Array(repeating: CGFloat(0.14), count: max(0, ComposerListening.bars - levels.count))
+        return levels.map { CGFloat($0) } + quiet
+    }
+
+    private var confirmingEdit: Binding<Bool> {
+        Binding(get: { model.isConfirmingEdit }, set: { model.isConfirmingEdit = $0 })
+    }
+
+    private func addPhotos() {
+        if model.imageRoom == 0 {
+            model.notice = "Only \(AttachmentLimits.perMessage) images fit in one message."
+        } else {
+            isPickingPhotos = true
+        }
+    }
+
+    private static func source(_ item: PhotosPickerItem) -> ComposerImageSource {
+        {
+            guard let data = try await item.loadTransferable(type: Data.self) else { throw ComposerImageError.unreadable }
+            return data
+        }
+    }
+
+    private static func summary(of input: PendingInput) -> String {
+        ComposerDraft(
+            text: input.text,
+            images: input.attachments.map { ComposerImage(id: $0, state: .loading) }
+        ).summary
+    }
+}
