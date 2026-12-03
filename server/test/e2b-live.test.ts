@@ -13,6 +13,7 @@ import { setTimeout } from 'node:timers/promises';
 
 import { ApiError, CreateSessionResponse, OperationReceipt, Session } from '@cloud-swe/protocol';
 import { BackgroundCommand, BackgroundOutput } from '@cloud-swe/protocol/background';
+import { Changes, GitRefs } from '@cloud-swe/protocol/changes';
 import { DirectoryListing, FileContent, FileSearchResult } from '@cloud-swe/protocol/files';
 import { SessionCreation, WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import type { ToolCall } from '@earendil-works/pi-ai';
@@ -162,14 +163,21 @@ test('E2B refuses an unknown template with nothing created', { skip: !live, time
 test(
   'through the Worker, a command survives a pause, and a message resumes the sandbox with its processes',
   { skip: !live, timeout: 300_000 },
-  async () => {
+  async (t) => {
     const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-e2b-'));
     const bodies: string[] = [];
     const call = (id: string, name: string, args: ToolCall['arguments']) => ({ id, name, arguments: args });
 
     const calls = [
-      [call('write1', 'write', { path: 'note.txt', content: 'kept\n' })],
-      [call('edit1', 'edit', { path: 'note.txt', edits: [{ oldText: 'kept', newText: 'edited' }] })],
+      [call('write1', 'write', { path: 'repo/note.txt', content: 'kept\n' })],
+      // A checkout of the agent's own, so the app's changes and refs reads run on the real template's Git.
+      [
+        call('git1', 'bash', {
+          command:
+            'cd repo && git init -q && git add note.txt && git -c user.email=test@example.com -c user.name=Test commit -qm kept',
+        }),
+      ],
+      [call('edit1', 'edit', { path: 'repo/note.txt', edits: [{ oldText: 'kept', newText: 'edited' }] })],
       [
         call('long', 'bash', {
           // The background process proves the sandbox's memory came back, not just its disk.
@@ -218,6 +226,13 @@ test(
       assert.equal(created.status, 201, await created.clone().text());
       const session = CreateSessionResponse.parse(await created.json()).session;
       const path = '/v1/sessions/' + session.id;
+
+      const registered = await post(`/test/sessions/${session.id}/repo`, {
+        url: 'https://github.com/octo/live',
+        path: 'repo',
+      });
+
+      assert.equal(registered.status, 204);
 
       const message = async (text: string, mode = 'reject') => {
         const sent = await post(path + '/conversations/1/messages', { operationId: crypto.randomUUID(), text, mode });
@@ -275,24 +290,36 @@ test(
       };
 
       const listed = DirectoryListing.parse(await read('files'));
-      assert.ok(listed.entries.some((entry) => entry.path === 'note.txt' && entry.kind === 'file'));
+      assert.ok(listed.entries.some((entry) => entry.path === 'repo' && entry.kind === 'directory'));
       assert.ok(!listed.entries.some((entry) => entry.name === '.cloud-swe'));
-      const note = FileContent.parse(await read('files/content?path=note.txt'));
-      assert.deepEqual(note, { kind: 'text', path: 'note.txt', size: 7, text: 'edited\n' });
+      const note = FileContent.parse(await read('files/content?path=repo/note.txt'));
+      assert.deepEqual(note, { kind: 'text', path: 'repo/note.txt', size: 7, text: 'edited\n' });
       assert.deepEqual(
         FileSearchResult.parse(await read('files/search?query=NOTE')).matches.map((match) => match.path),
-        ['note.txt'],
+        ['repo/note.txt'],
       );
+
+      const changes = Changes.parse(await read('changes?scope=uncommitted'));
+      assert.deepEqual(changes.totals, { files: 1, added: 1, removed: 1 });
+      assert.equal(changes.files[0]?.path, 'note.txt');
+      assert.ok(changes.files[0]?.patch?.includes('-kept\n+edited\n'), changes.files[0]?.patch ?? 'no patch');
+      const refs = GitRefs.parse(await read('changes/refs'));
+      assert.ok(refs.head.branch && refs.head.sha, JSON.stringify(refs.head));
+      assert.equal(refs.commits[0]?.subject, 'kept');
 
       // Let the long command start before pausing under it.
       await setTimeout(3000);
       assert.equal(await Sandbox.pause(sandboxId, { apiKey }), true);
 
-      // A read of a paused sandbox answers 409 without connecting. The sandbox's state isn't checked afterwards: the
-      // run's own command checks may resume it, the known SandboxCallResumes limit.
-      const asleep = await api(`${path}/files`);
-      assert.equal(asleep.status, 409, await asleep.clone().text());
-      assert.equal(ApiError.parse(await asleep.json()).error.code, 'sandbox_not_running');
+      // Mid-run, a read of the paused sandbox answers 409. Its state afterwards is only recorded: the run's own command
+      // can resume it (SandboxCallResumes). The idle read below is the one that proves a read never wakes it.
+      const pausedBefore = (await Sandbox.getInfo(sandboxId, { apiKey })).state;
+      const midRun = await api(`${path}/files`);
+      assert.equal(midRun.status, 409, await midRun.clone().text());
+      assert.equal(ApiError.parse(await midRun.json()).error.code, 'sandbox_not_running');
+      t.diagnostic(
+        `mid-run read: ${pausedBefore} before, ${(await Sandbox.getInfo(sandboxId, { apiKey })).state} after`,
+      );
 
       // The branch only E2B takes: a message resumes the sandbox, and its open command stays open.
       await message('A follow-up while paused', 'followUp');
@@ -326,7 +353,18 @@ test(
         await setTimeout(1000);
       }
 
-      calls.push([call('check', 'bash', { command: 'cat note.txt; kill -0 "$(cat sleeper.pid)" && echo alive' })]);
+      // No run is active now, so nothing but the app could wake it: every read answers 409, and it stays paused.
+      for (const route of ['files', 'files/content?path=repo/note.txt', 'changes', 'changes/refs']) {
+        const asleep = await api(`${path}/${route}`);
+        assert.equal(asleep.status, 409, `${route}: ${await asleep.clone().text()}`);
+        assert.equal(ApiError.parse(await asleep.json()).error.code, 'sandbox_not_running');
+      }
+
+      // Longer than a keep-alive interval, so a wake the reads set off would show.
+      await setTimeout(5000);
+      assert.equal((await Sandbox.getInfo(sandboxId, { apiKey })).state, 'paused');
+
+      calls.push([call('check', 'bash', { command: 'cat repo/note.txt; kill -0 "$(cat sleeper.pid)" && echo alive' })]);
       await message('Check what survived');
 
       const second = await settled();

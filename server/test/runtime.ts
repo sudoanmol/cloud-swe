@@ -115,6 +115,11 @@ const signedInEntry = `
       console.error('${PRINT_CONTROL}');
     }
 
+    // Test-only: records a checkout the agent made itself as the session's base repository, as a clone would.
+    async registerTestRepo({ url, path }) {
+      await this.ctx.storage.put('repos', [{ url, path, base: true }]);
+    }
+
     // Test-only: seeds a prepared message intent without submitting it to Pi, simulating a crash between the two writes.
     async seedPreparedMessage(operation) {
       await this.ctx.storage.transaction(async (tx) => {
@@ -131,6 +136,7 @@ const signedInEntry = `
   const callsTest = new RegExp('^/test/sessions/([^/]+)/calls$');
   const printTest = new RegExp('^/test/sessions/([^/]+)/print$');
   const seedPreparedTest = new RegExp('^/test/sessions/([^/]+)/seed-prepared-message$');
+  const repoTest = new RegExp('^/test/sessions/([^/]+)/repo$');
 
   const deletionTest = new RegExp('^/test/deletions/([^/]+)$');
 
@@ -168,6 +174,14 @@ const signedInEntry = `
 
       if (seedPrepared) {
         await env.THREADS.get(env.THREADS.idFromName(seedPrepared[1])).seedPreparedMessage(await request.json());
+
+        return new Response(null, { status: 204 });
+      }
+
+      const repo = repoTest.exec(pathname);
+
+      if (repo) {
+        await env.THREADS.get(env.THREADS.idFromName(repo[1])).registerTestRepo(await request.json());
 
         return new Response(null, { status: 204 });
       }
