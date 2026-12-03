@@ -29,53 +29,14 @@ flowchart TD
     classDef planned stroke-dasharray: 5 5
 ```
 
-## Todos
+## What's next
 
-**Core**
+Open work is tracked in the [Cloud SWE project on Linear](https://linear.app/anmol-hurkat/project/cloud-swe-50d5dc866033), one issue per item:
 
-- [x] GitHub sign-in for one allowed account
-- [x] A sandbox for each session, with safe retries when a create request is lost
-- [x] Client-managed Anthropic API key, kept out of the sandbox
-- [x] Durable messages, steering, follow-ups and cancellation
-- [x] Conversation snapshots, history and live streaming, including tool activity
-- [x] Every client on a session stays in sync
-- [x] Read, write, edit and shell tools, including parallel calls and codemode
-- [x] Safe recovery of commands after a restart, with no blind re-runs
-- [x] Automatic compaction
-- [x] Web search and page fetching
-- [x] Keep-alive during a run, auto-stop after it and resume on the next message
+- **Todo:** wanted, not started.
+- **Backlog:** parked, left out on purpose for now.
 
-**Git**
-
-- [x] Clone, including private repos
-- [x] Git proxy that keeps the token out of the sandbox
-- [x] `gh` for pull requests and the rest of GitHub, with nobody approving (tested against a fake GitHub and real GitHub; not yet on E2B)
-- [x] Git proxy retry on GitHub 429s (tested against a fake GitHub; not yet measured on real GitHub)
-
-**Infrastructure**
-
-- [x] E2B as the sandbox provider (proven through the deployed Worker, including Git through the proxy)
-- [x] Environments with normal secrets and network secrets
-- [x] Worker proxy for network secrets
-- [ ] One port URL per repo and port, through a Worker proxy
-
-**Features**
-
-- [x] `ask_user_question` tool
-- [x] Todos tool
-- [x] Going back in a conversation (rewind): cuts a message and everything after it, with no branch list (Docker-tested with a scripted model; one real-model run)
-- [ ] Optional code reversal when going back
-- [x] Image attachments, served to the model from a public R2 bucket (Docker-tested with a scripted model; one real call proved Anthropic fetches from the bucket)
-- [x] Background shells: the agent's `bash_background`, `bash_output` and `bash_stop`, with output and stop routes for the app (Docker-tested with a scripted model; one real-model run and one E2B run)
-- [ ] Client terminal
-- [ ] `agent-browser` automation
-- [ ] Attach, fork, subagents and an orchestrator
-- [ ] Sandbox size selection and automatic cleanup
-
-**iOS app**
-
-- [ ] Session list
-- [ ] Conversation view with tool cards, questions and secret requests
+What is already built, and how each part was tested, is in [`docs/mvp.md`](docs/mvp.md).
 
 ## Docs
 
