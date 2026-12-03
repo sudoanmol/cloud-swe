@@ -1,3 +1,7 @@
+# Run through `pnpm test` (scripts/test.mjs), never `docker compose` directly: Compose reads the root .env, whose
+# WORKSPACE_BACKEND and provider keys would send tests to a real, billed account. The runner sets this variable.
+x-runner: ${CLOUD_SWE_TEST_RUNNER:?Run tests with pnpm test, or name files with pnpm test server/test/x.test.ts. Direct docker compose reads the root .env and can reach billed services.}
+
 # One image for every service: `sandbox` builds it, and the others run the same one.
 services:
   sandbox:
@@ -76,6 +80,7 @@ services:
       WORKSPACE_BACKEND: ${WORKSPACE_BACKEND:-docker}
       # CI splits the server test files across runners; one run takes them all.
       TEST_SHARD: ${TEST_SHARD:-1/1}
+      TEST_FILES: ${TEST_FILES:-}
       CI_RETRY_FLAKES: ${CI_RETRY_FLAKES:-}
       DOCKER_SANDBOX_URL: http://sandbox:9000
       EGRESS_SANDBOX_URL: http://egress-sandbox:9000

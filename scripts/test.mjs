@@ -1,7 +1,7 @@
 /**
  * Path: scripts/test.mjs
  * Used by: package.json (pnpm test).
- * Purpose: Runs the test suite in Docker Compose; each flag swaps one double for the real service (--e2b: billed E2B sandboxes, --github: real GitHub on the scratch repository, --anthropic: the billed real model), and flags compose. Refuses to start while another checkout's run is up.
+ * Purpose: Runs the test suite in Docker Compose, or only the test files named (`pnpm test server/test/x.test.ts`), always on a freshly built image; each flag swaps one double for the real service (--e2b: billed E2B sandboxes, --github: real GitHub on the scratch repository, --anthropic: the billed real model), and flags compose. Refuses to start while another checkout's run is up, clears this checkout's leftovers first, and tears down even on Ctrl-C.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -14,13 +14,29 @@ const FLAGS = {
   '--anthropic': { needs: ['ANTHROPIC_API_KEY'], sets: { MODEL_BACKEND: 'anthropic' } },
 };
 
-const flags = new Set(process.argv.slice(2));
+const args = process.argv.slice(2);
+const flags = new Set(args.filter((arg) => arg.startsWith('--')));
+const files = args.filter((arg) => !arg.startsWith('--'));
 
 if ([...flags].some((flag) => !Object.hasOwn(FLAGS, flag))) {
-  throw new Error('Usage: pnpm test [--e2b] [--github] [--anthropic]');
+  throw new Error(
+    'Usage: pnpm test [--e2b] [--github] [--anthropic] [protocol/test/x.test.ts | server/test/x.test.ts ...]',
+  );
 }
 
-const env = { ...process.env, WORKSPACE_BACKEND: 'docker', GITHUB_BACKEND: 'fake', MODEL_BACKEND: 'scripted' };
+const outside = files.filter((file) => !/^(protocol|server)\/test\/[\w.-]+\.test\.ts$/.test(file));
+
+if (outside.length > 0)
+  throw new Error(`Name test files as protocol/test/x.test.ts or server/test/x.test.ts: ${outside.join(', ')}`);
+
+// CLOUD_SWE_TEST_RUNNER unlocks compose.yaml, which refuses a direct `docker compose` that would read the root .env.
+const env = {
+  ...process.env,
+  CLOUD_SWE_TEST_RUNNER: '1',
+  WORKSPACE_BACKEND: 'docker',
+  GITHUB_BACKEND: 'fake',
+  MODEL_BACKEND: 'scripted',
+};
 
 for (const [flag, { needs, sets }] of Object.entries(FLAGS)) {
   if (!flags.has(flag)) {
@@ -52,6 +68,41 @@ const others = new Set(
 if (others.size > 0)
   throw new Error(`Another checkout is running pnpm test (${[...others].join(', ')}); wait for it to finish.`);
 
+// The sandbox doubles hold nothing worth a clean exit, so kill them instead of waiting out the 10 s stop grace period.
+// `compose down` leaves a one-off `run` container that is still up, so every container of the project goes first.
+function down() {
+  const listed = spawnSync('docker', ['ps', '-aq', '--filter', `label=com.docker.compose.project=${project}`], {
+    encoding: 'utf8',
+  });
+
+  const ids = (listed.stdout ?? '').split('\n').filter(Boolean);
+
+  if (ids.length > 0) spawnSync('docker', ['rm', '-f', ...ids], { stdio: 'ignore' });
+
+  return spawnSync('docker', [...compose, 'down', '--remove-orphans', '--timeout', '0'], { stdio: 'inherit', env });
+}
+
+// A run of this checkout that was killed leaves its containers up; they would hold the doubles' state.
+down();
+
+// Ctrl-C reaches Compose too, which stops the tests; staying alive lets the `finally` below tear down what it started.
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => (process.exitCode = 130));
+
+// Named files run alone; the build still runs first, since the image holds a copy of the source.
+const selected = [
+  ...files
+    .filter((file) => file.startsWith('protocol/'))
+    .map((file) => `node --experimental-strip-types --test ${file}`),
+  ...(files.some((file) => file.startsWith('server/'))
+    ? [
+        'pnpm --filter server build:test',
+        `cd server && TEST_FILES='${files.filter((file) => file.startsWith('server/')).join(' ')}' node ../scripts/server-test.mjs`,
+      ]
+    : []),
+];
+
+const command = selected.length > 0 ? ['sh', '-c', selected.join(' && ')] : [];
+
 try {
   // Built first, by name: the other services run this image, and Compose would try to pull it before building it.
   const built = spawnSync('docker', [...compose, 'build', 'sandbox'], { stdio: 'inherit', env });
@@ -63,17 +114,12 @@ try {
 
   const result =
     built.status === 0
-      ? spawnSync('docker', [...compose, 'run', '--rm', ...runArgs, 'tests'], { stdio: 'inherit', env })
+      ? spawnSync('docker', [...compose, 'run', '--rm', ...runArgs, 'tests', ...command], { stdio: 'inherit', env })
       : built;
 
   if (result.error) throw result.error;
-  process.exitCode = result.status ?? 1;
-} finally {
-  // The sandbox doubles hold nothing worth a clean exit, so kill them instead of waiting out the 10 s stop grace period.
-  const cleanup = spawnSync('docker', [...compose, 'down', '--remove-orphans', '--timeout', '0'], {
-    stdio: 'inherit',
-    env,
-  });
 
-  if (cleanup.status !== 0) process.exitCode = 1;
+  if (process.exitCode !== 130) process.exitCode = result.status ?? 1;
+} finally {
+  if (down().status !== 0) process.exitCode = 1;
 }

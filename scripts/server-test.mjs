@@ -1,7 +1,7 @@
 /**
  * Path: scripts/server-test.mjs
  * Used by: server/package.json (pnpm --filter server test).
- * Purpose: Runs the server test suite with Node's test runner, and when CI_RETRY_FLAKES=1 reruns only failed tests once with loud warnings and a GitHub step summary entry.
+ * Purpose: Runs the server test suite (or the TEST_FILES named) with Node's test runner, and when CI_RETRY_FLAKES=1 reruns only failed tests once with loud warnings and a GitHub step summary entry.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -15,10 +15,16 @@ import { z } from 'zod';
 const RerunEntry = z.object({ name: z.string().optional(), passed_on_attempt: z.number().optional() });
 const RerunState = z.array(z.record(z.string(), RerunEntry));
 
-const files = readdirSync('test')
-  .filter((name) => name.endsWith('.test.ts'))
-  .toSorted()
-  .map((name) => `test/${name}`);
+// TEST_FILES (server-relative paths, space-separated) narrows the run; scripts/test.mjs sets it for named files.
+const named = (process.env.TEST_FILES ?? '').split(' ').filter(Boolean);
+
+const files =
+  named.length > 0
+    ? named.map((file) => file.replace(/^server\//, ''))
+    : readdirSync('test')
+        .filter((name) => name.endsWith('.test.ts'))
+        .toSorted()
+        .map((name) => `test/${name}`);
 
 const shard = process.env.TEST_SHARD || '1/1';
 const concurrency = String(Math.max(6, availableParallelism() - 1));
