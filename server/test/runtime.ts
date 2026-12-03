@@ -287,6 +287,8 @@ export function runtime(
     GITHUB_APP_CLIENT_ID: 'unused-in-most-tests',
     GITHUB_APP_CLIENT_SECRET: 'unused-in-most-tests',
     GITHUB_APP_PRIVATE_KEY: 'unused-in-most-tests',
+    GITHUB_TOKEN_RELAY_URL: 'https://relay.test',
+    GITHUB_TOKEN_RELAY_KEY: 'unused-in-most-tests',
     PUBLIC_URL: 'http://127.0.0.1',
     ATTACHMENTS_PUBLIC_URL: 'https://attachments.test',
     WORKSPACE_TEMPLATES: `other,${template}`,

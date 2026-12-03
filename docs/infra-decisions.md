@@ -95,7 +95,7 @@ Probe on 2026-10-31 from Cloudflare, 16 rounds, one round every 30 seconds:
 | Web page               | 9     |
 | `api.github.com`       | 0     |
 
-The cause is unconfirmed. Cloudflare's shared outbound IPs are my best guess. Sign-in already retries for about 90 seconds.
+The cause is unconfirmed. Cloudflare's shared outbound IPs are my best guess. Since 2026-12-03 sign-in sends its code exchange through a relay on hazel instead of retrying, after a probe that day saw 35 of 90 tries refused from the Worker and none from a Mac or hazel ([Decisions](architecture.md#decisions)).
 
 The same probe on 2026-11-01, with no token and a dummy sign-in client, got **no 429s in 16 rounds** from both an EC2 instance in `us-east-2` and a Mac. That supports the shared IP theory, but it's one address each, at a different time from the Cloudflare run.
 
@@ -396,7 +396,7 @@ Reviewed 2026-10-31 from source and docs at each default branch; nothing was run
 
 ## Moving the Git proxy off Cloudflare
 
-**Status: Decided 2026-11-01: stay on Cloudflare with the retry.** Move to EC2 or DigitalOcean only if 429s become a real problem in your own use. An always-on server is hard to justify at light use. If it does move, it replaces the retry, and everything else stays on Cloudflare. Sign-in also gets 429s from the Worker and keeps its retry.
+**Status: Decided 2026-11-01: stay on Cloudflare with the retry.** Move to EC2 or DigitalOcean only if 429s become a real problem in your own use. An always-on server is hard to justify at light use. If it does move, it replaces the retry, and everything else stays on Cloudflare. Sign-in got the same 429s; since 2026-12-03 its code exchange goes through a relay on hazel, which the Git proxy could use too.
 
 Monthly cost, read 2026-10-31 and 2026-11-01. Only the Git proxy moves, so normal use should be within each included transfer:
 

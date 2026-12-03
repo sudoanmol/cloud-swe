@@ -30,21 +30,36 @@ function json(
   return new WorkerResponse(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
 }
 
-let refusals = 0;
+const RELAY_KEY = 'relay-key-relay-key-relay-key-relay-key';
 
-/** GitHub's OAuth endpoints; the access token says which account signed in. */
+let exchanges = 0;
+
+/** The token relay in front of GitHub's code exchange, and GitHub's API; the access token says which account signed in. */
 async function github(request: WorkerRequest) {
   const url = new URL(request.url);
 
-  if (url.pathname === '/login/oauth/access_token') {
-    const code = new URLSearchParams(await request.text()).get('code');
+  if (url.href === 'https://relay.test/login/oauth/access_token') {
+    exchanges++;
 
-    if (code === 'refused-once' && refusals++ < 1) return new WorkerResponse('restricted', { status: 429 });
+    if (request.headers.get('Authorization') !== `Bearer ${RELAY_KEY}`)
+      return new WorkerResponse(null, { status: 401 });
+    const form = new URLSearchParams(await request.text());
+
+    // The callback GitHub knows: the GitHub App's settings list only this one.
+    const callback = form.get('redirect_uri') === `${PUBLIC_URL}/v1/auth/callback/github`;
+
+    if (!callback || form.get('client_id') !== 'app-client-id' || !form.get('client_secret')) {
+      return new WorkerResponse(null, { status: 400 });
+    }
+
+    const code = form.get('code');
+
+    if (code === 'refused') return new WorkerResponse('restricted', { status: 429 });
 
     return json({ access_token: 'user-' + code, token_type: 'bearer' });
   }
 
-  if (url.pathname === '/user') {
+  if (url.href === 'https://api.github.com/user') {
     const account = request.headers.get('Authorization')?.endsWith('intruder')
       ? { id: 43, login: 'intruder', name: null }
       : { id: 42, login: 'octo', name: 'Octo Cat' };
@@ -68,6 +83,7 @@ async function signIn(code: string, query = '') {
   const authorize = new URL(login.headers.get('Location') ?? '');
   assert.equal(authorize.hostname, 'github.com');
   assert.equal(authorize.searchParams.get('client_id'), 'app-client-id');
+  assert.equal(authorize.searchParams.get('redirect_uri'), `${PUBLIC_URL}/v1/auth/callback/github`);
 
   const callback = await fetch(
     `${PUBLIC_URL}/v1/auth/callback/github?code=${code}&state=${authorize.searchParams.get('state')}`,
@@ -88,7 +104,8 @@ const app = {
   PUBLIC_URL,
   BETTER_AUTH_SECRET,
   SIGN_IN_CODE_TTL_SECONDS: String(TEST_CODE_TTL_SECONDS),
-  AUTH_EXCHANGE_RETRY_MS: '100',
+  GITHUB_TOKEN_RELAY_URL: 'https://relay.test/',
+  GITHUB_TOKEN_RELAY_KEY: RELAY_KEY,
 };
 
 test('only the allowed GitHub account can sign in and reach the API', { timeout: 60_000 }, async () => {
@@ -123,9 +140,13 @@ test('only the allowed GitHub account can sign in and reach the API', { timeout:
 
     const bearer = { Authorization: `Bearer ${token}` };
 
-    const retried = await signIn('refused-once');
-    assert.equal(retried.location, `${PUBLIC_URL}/v1/auth/token`, 'a refused code exchange is retried');
-    assert.equal(refusals, 2);
+    // A refused exchange ends on Better Auth's error page at once, with one request and no session.
+    const before = exchanges;
+    const refusedExchange = await signIn('refused');
+    assert.match(refusedExchange.location, /error=/);
+    assert.equal(refusedExchange.cookie.includes('session_token'), false);
+    assert.equal(exchanges - before, 1, 'a refused exchange is not retried');
+
     assert.equal((await fetch(`${PUBLIC_URL}/v1/sessions`, { headers: bearer })).status, 200);
     assert.equal((await fetch(`${PUBLIC_URL}/v1/sessions`, { headers: { Cookie: allowed.cookie } })).status, 200);
 

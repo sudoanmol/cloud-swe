@@ -69,7 +69,6 @@ const Timing = z.object({
   BACKGROUND_START_WAIT_MS: positiveMs(5_000),
   GIT_RETRY_DELAYS_MS: DelayList,
   SIGN_IN_CODE_TTL_SECONDS: z.coerce.number().positive().default(SIGN_IN_CODE_TTL_SECONDS),
-  AUTH_EXCHANGE_RETRY_MS: positiveMs(5_000),
   DELIVERY_INTERVAL_MS: positiveMs(15_000),
   SSE_HEARTBEAT_MS: positiveMs(15_000),
 });
@@ -89,7 +88,6 @@ export function timingSettings(env: TimingEnv) {
     backgroundStartWaitMs: settings.BACKGROUND_START_WAIT_MS,
     gitRetryDelaysMs: settings.GIT_RETRY_DELAYS_MS,
     signInCodeTtlSeconds: settings.SIGN_IN_CODE_TTL_SECONDS,
-    authExchangeRetryMs: settings.AUTH_EXCHANGE_RETRY_MS,
     deliveryIntervalMs: settings.DELIVERY_INTERVAL_MS,
     sseHeartbeatMs: settings.SSE_HEARTBEAT_MS,
   };
