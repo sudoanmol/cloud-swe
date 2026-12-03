@@ -2,5 +2,201 @@ import SwiftUI
 
 extension GalleryCatalog {
     /// The gallery entries this folder owns. One per screen and state on the board.
-    static var transcript: [GalleryEntry] { [] }
+    static var transcript: [GalleryEntry] {
+        #if DEBUG
+        TranscriptGallery.entries
+        #else
+        []
+        #endif
+    }
 }
+
+#if DEBUG
+private enum TranscriptGallery {
+    typealias S = TranscriptSamples
+
+    static var entries: [GalleryEntry] {
+        [
+            GalleryEntry("chat", state: "running", artboard: "09 Chat running") {
+                GalleryChat(S.snapshot(S.retrySession(), S.retryEntries()))
+            },
+            GalleryEntry("chat", state: "done", artboard: "13 Chat done") {
+                GalleryChat(S.snapshot(S.darkSession(), S.darkEntries()))
+            },
+            GalleryEntry("chat", state: "question-answered", artboard: "10b Question answered") {
+                GalleryChat(S.snapshot(S.flakySession, S.flakyEntries))
+            },
+            GalleryEntry("chat", state: "todos", artboard: "09c To-dos") {
+                GalleryTodos(store: ConversationStore(snapshot: S.snapshot(S.retrySession(), S.retryEntries())))
+            },
+            GalleryEntry("chat", state: "message-menu", artboard: "13b Message menu") {
+                GalleryChat(S.snapshot(S.darkSession(), S.darkEntries() + S.darkFollowUp))
+            },
+            GalleryEntry("chat", state: "edit", artboard: "13c Edit message") {
+                GalleryChat(S.snapshot(S.darkSession(), S.darkEntries() + S.darkFollowUp), editing: "1")
+            },
+            GalleryEntry("chat", state: "edit-confirm", artboard: "13d Edit confirm") {
+                GalleryChat(
+                    S.snapshot(S.darkSession(), S.darkEntries() + S.darkFollowUp), editing: "1", confirming: true)
+            },
+            GalleryEntry("chat", state: "failed-overloaded", artboard: "13e Run failed") {
+                GalleryChat(S.snapshot(S.darkSession(run: failure(.overloaded)), S.darkEntries(reply: false)))
+            },
+            GalleryEntry("chat", state: "failed-key", artboard: "13f Run failed, needs you") {
+                GalleryChat(S.snapshot(S.darkSession(run: failure(.auth)), S.darkEntries(reply: false)))
+            },
+            GalleryEntry("chat", state: "refused", artboard: "13g Model refused") {
+                GalleryChat(S.snapshot(S.darkSession(run: failure(.refused)), S.darkEntries(reply: false)))
+            },
+            GalleryEntry("chat", state: "retrying", artboard: "09f Retrying") {
+                GalleryChat(S.snapshot(S.retrySession(run: retrying), S.retryEntries()))
+            },
+            GalleryEntry("chat", state: "compacting", artboard: "13h Compacting") {
+                GalleryChat(
+                    S.snapshot(
+                        S.retrySession(
+                            compaction: CompactionState(
+                                reason: Open(.threshold), blocking: true, attempt: 1, nextAttemptAt: nil)),
+                        S.retryEntries()))
+            },
+            GalleryEntry("chat", state: "compacted", artboard: "13i Compacted") {
+                GalleryChat(
+                    S.snapshot(S.darkSession(), S.darkEntries() + [S.compactionMarker] + S.darkFollowUp))
+            },
+            GalleryEntry("chat", state: "compaction-failed", artboard: "13j Compaction failed") {
+                GalleryChat(
+                    S.snapshot(
+                        S.darkSession(
+                            compactionFailure: CompactionFailure(
+                                reason: Open(.threshold), code: Open(.overloaded),
+                                message: "The summary request failed.")),
+                        S.darkEntries()))
+            },
+            GalleryEntry("chat", state: "outcome-unknown", artboard: "09g Outcome unknown") {
+                GalleryChat(
+                    S.snapshot(
+                        S.retrySession(
+                            run: .uncertain(
+                                .init(runId: "run-retry", operationId: "op-retry", reason: "The sandbox restarted."))),
+                        S.retryEntries(
+                            last: .uncertain(
+                                .init(operationId: "op-push", reason: "The sandbox restarted.", output: nil))))
+                )
+            },
+            GalleryEntry("chat", state: "sandbox-starting", artboard: "09h Sandbox starting") {
+                GalleryChat(
+                    S.snapshot(S.retrySession(workspace: .starting), [Sample.user(id: "1", at: S.retryStart)]))
+            },
+            GalleryEntry("chat", state: "loading", artboard: "09 Chat running") {
+                GalleryChat(feed: .loading)
+            },
+            GalleryEntry("chat", state: "failed", artboard: "09 Chat running") {
+                GalleryChat(feed: .unreachable)
+            },
+        ]
+    }
+
+    static func failure(_ code: RunFailureCode) -> RunState {
+        Sample.failure(code, message: "", run: "run-dark")
+    }
+
+    static var retrying: RunState {
+        .retrying(
+            .init(
+                runId: "run-retry", code: Open(.rateLimited), message: "",
+                nextAttemptAt: Sample.now.addingTimeInterval(24)))
+    }
+}
+
+/// The chat on a sample: a fixed snapshot, or a live store whose stream never opens or never answers.
+private struct GalleryChat: View {
+    enum Feed { case loading, unreachable }
+
+    @State private var store: ConversationStore
+    @State private var service: SampleService
+    @State private var outbox: Outbox
+    @State private var editor = MessageEditor()
+
+    init(_ snapshot: Snapshot, editing target: EntryID? = nil, confirming: Bool = false) {
+        let service = SampleService(.chats)
+        _store = State(initialValue: ConversationStore(snapshot: snapshot))
+        _service = State(initialValue: service)
+        _outbox = State(initialValue: Self.outbox(service))
+        let editor = MessageEditor()
+        if let target, let text = snapshot.history.entries.first(where: { $0.id == target }).flatMap(Self.text) {
+            editor.begin(target, text: text)
+            editor.isConfirming = confirming
+        }
+        _editor = State(initialValue: editor)
+    }
+
+    init(feed: Feed) {
+        let service = SampleService(.chats)
+        switch feed {
+        case .loading:
+            _ = service.holdNext(.events)
+        case .unreachable:
+            service.onEvery(.events, .fail(.noAnswer))
+            service.onEvery(.snapshot, .fail(.noAnswer))
+        }
+        _store = State(initialValue: ConversationStore(feed: service, conversation: SampleState.retryConversation))
+        _service = State(initialValue: service)
+        _outbox = State(initialValue: Self.outbox(service))
+    }
+
+    var body: some View {
+        ChatScreen(
+            store: store, outbox: outbox, service: service, editor: editor,
+            send: { text, conversation in
+                _ = try await outbox.send(
+                    SubmitMessageRequest(operationId: .random(), mode: .steer, text: text, attachments: []),
+                    to: conversation)
+            },
+            quote: { _ in }, clock: { Sample.now },
+            composer: { editor in GalleryComposer(editor: editor, isRunning: isRunning) },
+            requests: { EmptyView() }, menu: { Button("Rename") {} })
+    }
+
+    private var isRunning: Bool {
+        store.session.map { TranscriptLayout.isActive(session: $0, live: store.live) } ?? false
+    }
+
+    private static func outbox(_ service: SampleService) -> Outbox {
+        Outbox(
+            service: service,
+            directory: FileManager.default.temporaryDirectory.appending(path: "gallery-outbox-\(UUID().uuidString)"))
+    }
+
+    private static func text(_ entry: Entry) -> String? {
+        guard case .message(let message) = entry.body else { return nil }
+        return message.content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined()
+    }
+}
+
+/// Stands in for the composer feature's view: the shell, holding an edit's text while one is open.
+private struct GalleryComposer: View {
+    @Bindable var editor: MessageEditor
+    let isRunning: Bool
+    @State private var reply = ""
+
+    var body: some View {
+        DSComposerShell(
+            text: editor.isEditing ? $editor.draft : $reply,
+            placeholder: isRunning ? "Steer the agent…" : "Reply…", modelName: "Opus 5.5", modelEffort: "Medium",
+            trailingAction: editor.isEditing || !reply.isEmpty || !isRunning ? .sendEnabled : .stop,
+            onAdd: {}, onModelTap: {}, onVoiceTap: {},
+            onTrailingAction: { if editor.isEditing { editor.requestSend() } })
+    }
+}
+
+/// 09c: the to-do sheet, open over a plain background as the app shell would present it.
+private struct GalleryTodos: View {
+    let store: ConversationStore
+
+    var body: some View {
+        DSColor.background
+            .ignoresSafeArea()
+            .sheet(isPresented: .constant(true)) { TodosSheet(store: store) }
+    }
+}
+#endif
