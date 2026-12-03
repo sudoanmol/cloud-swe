@@ -9,8 +9,8 @@ struct CodeViewerHost: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The code's size at the user's text size; 12 points at the default size, as on the board.
-    @ScaledMetric(relativeTo: .footnote) private var codeSize: CGFloat = 12
+    /// The code's size at the user's text size; 13 points at the default size, the library's own.
+    @ScaledMetric(relativeTo: .footnote) private var codeSize: CGFloat = 13
     @State private var rendered = false
 
     var body: some View {
@@ -26,6 +26,6 @@ struct CodeViewerHost: View {
     }
 
     private var appearance: CodeViewerPayload.Appearance {
-        .init(scheme: colorScheme == .dark ? "dark" : "light", fontScale: Double(codeSize / 12), wrap: wrap)
+        .init(scheme: colorScheme == .dark ? "dark" : "light", fontScale: Double(codeSize / 13), wrap: wrap)
     }
 }
