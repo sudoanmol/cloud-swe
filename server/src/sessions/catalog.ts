@@ -1,7 +1,7 @@
 /**
  * Path: server/src/sessions/catalog.ts
  * Used by: server/src/{env,index}.ts.
- * Purpose: The Catalog DO: the account-wide session lists and workspace index, session creation, the private RPC a Thread uses to reach its sandbox and update its list row, and the alarm that deletes idle sandboxes and expired archived sessions.
+ * Purpose: The Catalog DO: the account-wide session lists, their search and the workspace index, session creation, the private RPC a Thread uses to reach its sandbox and update its list row, and the alarm that deletes idle sandboxes and expired archived sessions.
  */
 
 import { type CreateSessionRequest, CreateSessionResponse, type Session, sessionSummary } from '@cloud-swe/protocol';
@@ -11,6 +11,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { credentialsStub, type Env, threadStub } from '../env.ts';
 import { apiError, handleError } from '../errors.ts';
 import {
+  allSummaries,
   indexSession,
   isDeleted,
   listSummaries,
@@ -22,6 +23,7 @@ import {
 } from './catalog-store.ts';
 import { admitCreation } from './create.ts';
 import { runDeletions, scheduleArchived } from './deletion.ts';
+import { searchPage } from './search.ts';
 import { storedSummary } from './summary.ts';
 import { WorkspaceLifecycle } from './workspace-lifecycle.ts';
 
@@ -79,6 +81,14 @@ export class Catalog extends DurableObject<Env> {
     return listSummaries(this.ctx.storage, list, before, limit);
   }
 
+  /**
+   * Every session whose list row matches `query`, from both lists, read from list rows alone: no session is asked.
+   * `after` is a previous page's last position.
+   */
+  async searchSessions(query: string, after: string | undefined, limit: number) {
+    return searchPage(await allSummaries(this.ctx.storage), query, after, limit);
+  }
+
   /** Private RPC: a session's list row, written by the session whenever its summary changes. */
   async writeSummary(row: StoredSessionSummary): Promise<void> {
     const parsed = StoredSessionSummary.parse(row);
@@ -116,6 +126,51 @@ export class Catalog extends DurableObject<Env> {
       sessionId: workspace.sessionId,
       provider: workspace.provider,
       sandboxId: workspace.sandboxId,
+    };
+  }
+
+  /**
+   * Private RPC: the start of client activity, such as the app reading files or changes. Wakes a stopped sandbox
+   * through resume(), under the cap, and counts as activity; never starts a run or replaces a deleted sandbox. The
+   * caller ends it with `clientActivityDone` once its call reached the sandbox.
+   */
+  async clientActivity(
+    sessionId: string,
+    workspaceId: string,
+  ): Promise<{ ok: true; workspace: WorkspaceRecord } | { ok: false; reason: 'limit' | 'expired' | 'unavailable' }> {
+    const entry = await this.ownedWorkspace(sessionId, workspaceId);
+    const woken = await this.workspaces.resume(entry);
+
+    if (!woken.ok) return woken;
+
+    return {
+      ok: true,
+      workspace: { id: entry.id, sessionId: entry.sessionId, provider: entry.provider, sandboxId: entry.sandboxId },
+    };
+  }
+
+  /** Private RPC: the end of client activity: the sandbox's deadline becomes the idle TTL from now. */
+  async clientActivityDone(sessionId: string, workspaceId: string): Promise<void> {
+    await this.workspaces.renewIdle(await this.ownedWorkspace(sessionId, workspaceId));
+  }
+
+  /**
+   * Private RPC: the binding of a sandbox the provider says is running right now, for background output and stop,
+   * which never wake it. Any other state comes back with no binding. Nothing else runs in the Catalog between the look
+   * and the answer, so a stored `stopped` can't sneak in; a pause at the provider after it still can.
+   */
+  async runningWorkspace(
+    sessionId: string,
+    workspaceId: string,
+  ): Promise<{ state: Session['workspace']['state']; workspace?: WorkspaceRecord }> {
+    const entry = await this.ownedWorkspace(sessionId, workspaceId);
+    const state = await this.workspaces.state(entry, true);
+
+    if (state !== 'running') return { state };
+
+    return {
+      state,
+      workspace: { id: entry.id, sessionId: entry.sessionId, provider: entry.provider, sandboxId: entry.sandboxId },
     };
   }
 

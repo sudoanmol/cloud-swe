@@ -63,7 +63,7 @@ test('session creation accepts an optional repo', () => {
   const base = {
     operationId: crypto.randomUUID(),
     template: 'base',
-    model: { provider: 'anthropic', id: 'm' },
+    model: { provider: 'anthropic', id: 'claude-haiku-5-5' },
   };
 
   assert.ok(CreateSessionRequest.safeParse(base).success);

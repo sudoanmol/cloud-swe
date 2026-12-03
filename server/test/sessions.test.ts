@@ -120,7 +120,7 @@ test(
         const body = CreateSessionResponse.parse(await response.json());
         assert.equal(body.operationId, intent.operationId);
         session = body.session;
-        assert.deepEqual(session.model, model);
+        assert.deepEqual(session.model, { ...model, effort: 'high' });
         assert.equal(session.title, null);
         assert.equal(session.workspace.state, 'running');
         workspaceIds.push(session.workspace.id);
@@ -143,7 +143,7 @@ test(
           assert.equal(CreateSessionResponse.parse(await response.json()).session.id, session.id);
         }
 
-        const conflict = await create({ ...intent, model: { ...model, id: 'changed-intent' } });
+        const conflict = await create({ ...intent, model: { ...model, id: 'claude-opus-5-5' } });
         assert.equal(conflict.status, 409);
         assert.equal(ApiError.parse(await conflict.json()).error.code, 'operation_conflict');
         const simultaneous = CreateSessionRequest.parse({ ...intent, operationId: crypto.randomUUID() });
@@ -246,7 +246,7 @@ test('a request without a template or model gets the defaults; a retry must repe
     const created = await create(bare);
     assert.equal(created.status, 201, await created.clone().text());
     const { session } = CreateSessionResponse.parse(await created.json());
-    assert.deepEqual(session.model, model);
+    assert.deepEqual(session.model, { ...model, effort: 'high' });
 
     const retried = await create(bare);
     assert.equal(retried.status, 200);

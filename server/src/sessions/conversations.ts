@@ -65,16 +65,14 @@ async function forkAbove(host: ToolHost, conversation: Conversation, cut: EntryI
 
   if (at !== undefined) return conversation.fork(at, { ownership: { kind: 'ownerless' } }, BG);
 
-  // Nothing above the cut to fork at. A fork carries the whole agent configuration; a new conversation gets the model,
-  // the one thing a session configures (see SessionThread.initialize). Copy more here if a session ever sets more.
-  const { model } = await conversation.agent(BG);
+  // Nothing above the cut to fork at. A fork carries the whole agent configuration; a new conversation gets the model
+  // and effort, the things a session configures (see chooseModel). Copy more here if a session ever sets more.
+  const { model, thinkingLevel } = await conversation.agent(BG);
 
   if (!model) throw new Error('Missing Pi binding');
+  const agent = { model: { provider: model.provider, modelId: model.modelId }, thinkingLevel };
 
-  return (await host.harness.pi()).createConversation(
-    { ownership: { kind: 'ownerless' }, agent: { model: { provider: model.provider, modelId: model.modelId } } },
-    BG,
-  );
+  return (await host.harness.pi()).createConversation({ ownership: { kind: 'ownerless' }, agent }, BG);
 }
 
 /** Called under the Thread's admission gate, with the session as it is now. */

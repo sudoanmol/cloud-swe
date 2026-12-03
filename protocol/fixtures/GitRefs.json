@@ -1,0 +1,33 @@
+{
+  "repo": "hello",
+  "head": {
+    "branch": "cloud-swe/fix-login-0b9a5c1e",
+    "sha": "c0ffee5e1f0b4a2d9e8c7b6a5f4e3d2c1b0a9f8e"
+  },
+  "defaultBase": "origin/main",
+  "refs": [
+    {
+      "name": "cloud-swe/fix-login-0b9a5c1e",
+      "remote": false,
+      "sha": "c0ffee5e1f0b4a2d9e8c7b6a5f4e3d2c1b0a9f8e"
+    },
+    {
+      "name": "main",
+      "remote": false,
+      "sha": "5eedfa11b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7"
+    },
+    {
+      "name": "origin/main",
+      "remote": true,
+      "sha": "5eedfa11b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7"
+    }
+  ],
+  "commits": [
+    {
+      "sha": "c0ffee5e1f0b4a2d9e8c7b6a5f4e3d2c1b0a9f8e",
+      "subject": "Fix the token expiry check",
+      "author": "cloud-swe[bot]",
+      "committedAt": "2026-11-16T09:31:00.000Z"
+    }
+  ]
+}

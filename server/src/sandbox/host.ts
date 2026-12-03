@@ -1,9 +1,10 @@
 /**
  * Path: server/src/sandbox/host.ts
- * Used by: server/src/git/{access,clone,tools}.ts, server/src/prompts/index.ts, server/src/sandbox/{background,command-lifecycle,command-records,commands,egress,environment}.ts, server/src/sessions/{background,conversations,keep-alive,projection,summary,thread,workspace-ready}.ts, server/src/tools/{background,environment,questions,registry,web-output}.ts.
+ * Used by: server/src/git/{access,clone,tools}.ts, server/src/prompts/index.ts, server/src/sandbox/{background,command-lifecycle,command-records,commands,egress,environment}.ts, server/src/sessions/{background,conversations,keep-alive,projection,sandbox-reads,setup,summary,thread,workspace-ready}.ts, server/src/tools/{background,environment,questions,registry,web-output}.ts.
  * Purpose: What tools reach the session through: its storage, its sandbox binding, and the Pi live doc's tool slots.
  */
 
+import type { Session } from '@cloud-swe/protocol';
 import { WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import { LiveDoc, type ToolExecutionApi } from '@earendil-works/pi-durable';
@@ -25,6 +26,55 @@ export async function toolWorkspace(host: ToolHost): Promise<WorkspaceRecord> {
 
   // workspaceBinding rejects a mismatched session or workspace.
   return WorkspaceRecord.parse(await catalogStub(host.env).workspaceBinding(session.id, session.workspace.id));
+}
+
+type Woken = { ok: true; workspace: WorkspaceRecord } | { ok: false; reason: 'limit' | 'expired' | 'unavailable' };
+
+/**
+ * Client activity, the one path for anything the app opens that needs the sandbox: wakes a stopped sandbox under the
+ * cap, runs `work` on it, then sets its deadline to the idle TTL from now. The renew comes after the work because the
+ * work's own E2B connect leaves a longer default deadline. A Catalog that can't be reached reads as `unavailable`.
+ */
+export async function withClientActivity<T>(
+  host: ToolHost,
+  work: (workspace: WorkspaceRecord) => Promise<T>,
+): Promise<{ ok: true; value: T } | Extract<Woken, { ok: false }>> {
+  const session = await requireSession(host.storage);
+  const catalog = catalogStub(host.env);
+  let woken: Woken;
+
+  try {
+    woken = await catalog.clientActivity(session.id, session.workspace.id);
+  } catch {
+    return { ok: false, reason: 'unavailable' };
+  }
+
+  if (!woken.ok) return woken;
+
+  try {
+    return { ok: true, value: await work(WorkspaceRecord.parse(woken.workspace)) };
+  } finally {
+    // The sandbox keeps the deadline it had when this fails; the answer doesn't depend on it.
+    await catalog.clientActivityDone(session.id, session.workspace.id).catch(() => undefined);
+  }
+}
+
+/**
+ * The sandbox's binding only when the provider says it runs right now, for background output and stop, which never wake
+ * it. The state is read fresh: the cache can still say `running` for a sandbox that just fell asleep.
+ */
+export async function runningWorkspace(
+  host: ToolHost,
+): Promise<{ state: Session['workspace']['state'] | 'unreachable'; workspace?: WorkspaceRecord }> {
+  const session = await requireSession(host.storage);
+
+  try {
+    const found = await catalogStub(host.env).runningWorkspace(session.id, session.workspace.id);
+
+    return { state: found.state, workspace: found.workspace && WorkspaceRecord.parse(found.workspace) };
+  } catch {
+    return { state: 'unreachable' };
+  }
 }
 
 /** The tool tasks still running in any of the session's conversations: a command one of them owns is not an orphan. */

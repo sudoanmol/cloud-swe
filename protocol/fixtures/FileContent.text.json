@@ -1,0 +1,6 @@
+{
+  "kind": "text",
+  "path": "hello/src/login.ts",
+  "size": 61,
+  "text": "export const expired = (at: number) => at < Date.now();\n"
+}

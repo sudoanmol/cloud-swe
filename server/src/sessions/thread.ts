@@ -9,6 +9,7 @@ import {
   type CancelRunRequest,
   type CancelRunResponse,
   type CompactRequest,
+  type ModelChoice,
   type OperationReceipt,
   type PageQuery,
   type RewindRequest,
@@ -28,14 +29,13 @@ import { catalogStub, credentialsStub, type Env } from '../env.ts';
 import { type ApiFailure, failure, respond, type Result, success } from '../errors.ts';
 import type { FollowUpHost } from '../follow-ups.ts';
 import { gitCapability, refreshGitAccessIfNeeded } from '../git/access.ts';
-import { registerInitialRepo, startInitialClone } from '../git/clone.ts';
 import { readRepos } from '../git/repos.ts';
 import { PollingJob } from '../polling-job.ts';
 import { commandReconciler, interruptCommands, reconcileWithin } from '../sandbox/command-lifecycle.ts';
 import { networkAuthorization } from '../sandbox/egress.ts';
 import { environment } from '../sandbox/environment.ts';
 import type { ToolHost } from '../sandbox/host.ts';
-import { changeSession, hasMessage, readMessage, readSession, requireSession, writeSession } from '../thread-store.ts';
+import { changeSession, hasMessage, readMessage, readSession, requireSession } from '../thread-store.ts';
 import { answerQuestion, deliverAnswers } from '../tools/questions.ts';
 import { toolRegistry } from '../tools/registry.ts';
 import { answerSecretRequest, deliverSecretAnswers, type SecretAnswerHost } from '../tools/secret-requests.ts';
@@ -51,8 +51,10 @@ import { fileCleanupJob } from './file-deletes.ts';
 import { keepAliveJob } from './keep-alive.ts';
 import { messageReceipt, resolveUnresolvedMessage, submitMessage } from './messages.ts';
 import { modelAvailable, sessionModels } from './models.ts';
-import { FIRST_CONVERSATION, openConversation, requireConversation } from './pi.ts';
+import { openConversation } from './pi.ts';
 import { conversationCommands, sessionProjection } from './projection.ts';
+import { type SandboxRead, sandboxRead } from './sandbox-reads.ts';
+import { changeModel, setUpSession } from './setup.ts';
 import { movesSummary, summaryWriter } from './summary.ts';
 import { toolImage } from './tool-images.ts';
 import { conversationState, history } from './transcript.ts';
@@ -168,36 +170,8 @@ export class SessionThread extends DurableObject<Env> {
 
   async initialize(creation: SessionCreation): Promise<Session> {
     await this.lifecycle.start();
-    const existing = await readSession(this.ctx.storage);
 
-    if (existing !== undefined) return this.getSession();
-
-    // Pi opened it with the harness, and keeps it after a lost creation receipt.
-    const first = await requireConversation(this.harness, FIRST_CONVERSATION);
-
-    await first.configure({ model: { provider: creation.model.provider, modelId: creation.model.id } }, BG);
-
-    const session = {
-      id: creation.sessionId,
-      runtime: { conversationId: FIRST_CONVERSATION },
-      model: creation.model,
-      workspace: { id: creation.workspaceId },
-      environment: creation.request.environment ?? null,
-      title: null,
-      archivedAt: null,
-      createdAt: creation.createdAt,
-    };
-
-    // One write: a session that exists always has the repository it was created with.
-    const { repo } = creation.request;
-
-    await this.ctx.storage.transaction(async (tx) => {
-      await writeSession(tx, session);
-
-      if (repo) await registerInitialRepo(tx, repo);
-    });
-
-    if (repo) await startInitialClone(this.host, repo);
+    if ((await readSession(this.ctx.storage)) === undefined) await setUpSession(this.host, creation);
 
     return this.getSession();
   }
@@ -450,6 +424,10 @@ export class SessionThread extends DurableObject<Env> {
     return respond((await this.open()) ?? (await backgroundRequest(this.host, action, () => this.publish())));
   }
 
+  async sandboxRead(read: SandboxRead): Promise<Response> {
+    return respond((await this.open()) ?? (await sandboxRead(this.host, read)));
+  }
+
   async getReceipt(id: string): Promise<Response> {
     return respond((await this.open()) ?? (await messageReceipt(this.host, id)));
   }
@@ -464,12 +442,20 @@ export class SessionThread extends DurableObject<Env> {
     return sessionProjection(this.host, await this.workspaceState());
   }
 
-  /** Renames, archives or unarchives the session; repeating a change changes nothing. The route has checked it. */
-  async update(change: { title?: string; archived?: boolean }): Promise<Response> {
+  /** Renames, archives or unarchives the session, or picks its model; repeating a change changes nothing. */
+  async update(change: { title?: string; archived?: boolean; model?: ModelChoice }): Promise<Response> {
+    const absent = change.model ? await this.open() : undefined;
+
+    if (absent) return respond(absent);
+
     // Under the gate a deletion's claim takes, so a claim never lands between the read and the write.
-    const updated = await whileHeld(this.ctx, async () =>
-      (await changeSession(this.ctx.storage, change)) ? success(undefined) : failure('session_not_found'),
-    );
+    const updated = await whileHeld(this.ctx, async () => {
+      if (!(await changeSession(this.ctx.storage, change))) return failure('session_not_found');
+
+      if (change.model) await changeModel(this.host, change.model);
+
+      return success(undefined);
+    });
 
     if (!updated.ok) return respond(updated);
     this.publish();

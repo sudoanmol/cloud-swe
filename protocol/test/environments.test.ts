@@ -172,7 +172,7 @@ test('a session request may name an environment', () => {
   const request = {
     operationId: crypto.randomUUID(),
     template: 'base',
-    model: { provider: 'anthropic', id: 'm' },
+    model: { provider: 'anthropic', id: 'claude-haiku-5-5' },
   };
 
   assert.ok(CreateSessionRequest.safeParse(request).success);

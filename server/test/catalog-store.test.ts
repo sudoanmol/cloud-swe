@@ -33,6 +33,7 @@ const row = (n: number, updatedAt: string) =>
     preview: null,
     run: { kind: 'idle' },
     openRequests: 0,
+    baseRepo: null,
     archivedAt: null,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt,
@@ -107,7 +108,7 @@ test("a deleted session's tombstone unlists it and refuses every write that coul
   const creation = SessionCreation.parse({
     request: { operationId: id(9) },
     template: 'base',
-    model: { provider: 'anthropic', id: 'm' },
+    model: { provider: 'anthropic', id: 'm', effort: 'high' },
     sessionId: id(1),
     workspaceId: id(8),
     createdAt: '2026-11-01T00:00:00.000Z',

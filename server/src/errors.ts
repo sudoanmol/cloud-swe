@@ -1,6 +1,6 @@
 /**
  * Path: server/src/errors.ts
- * Used by: server/src/{auth,credentials,environments,follow-ups,index}.ts, server/src/git/proxy.ts, server/src/sessions/{attachments,background,cancellation,catalog,compaction,conversations,create,deletion,events,file-deletes,messages,routes,summary,thread,tool-images,transcript,workspace-lifecycle,workspace-ready}.ts, server/src/tools/{environment,questions,secret-requests}.ts, server/src/workspaces/settings.ts.
+ * Used by: server/src/{auth,credentials,environments,follow-ups,index}.ts, server/src/git/{changes,proxy}.ts, server/src/sandbox/files.ts, server/src/sessions/{attachments,background,cancellation,catalog,compaction,conversations,create,deletion,events,file-deletes,messages,routes,sandbox-reads,summary,thread,tool-images,transcript,workspace-lifecycle,workspace-ready}.ts, server/src/tools/{environment,questions,secret-requests}.ts, server/src/workspaces/settings.ts.
  * Purpose: The only place API errors are defined: wire code (the key), HTTP status and the message a client shows a person. Add API errors here and nowhere else. Also the Result domain code returns instead of a response, and the rendering of both as responses.
  */
 
@@ -61,6 +61,12 @@ export const API_ERRORS = {
     status: 404,
     message: "We couldn't find that image. Upload it again, then send your message.",
   },
+  path_not_found: { status: 404, message: "That file or folder isn't in the sandbox." },
+  repo_not_found: { status: 404, message: "That repository isn't in this session. Pick one of its repositories." },
+  ref_not_found: {
+    status: 404,
+    message: "That branch or commit isn't in the repository. Pick another one to compare with.",
+  },
   background_command_not_found: {
     status: 404,
     message: "That background command doesn't exist. It may have ended long ago and been removed.",
@@ -109,6 +115,10 @@ export const API_ERRORS = {
     message: "You've reached your limit of {limit} running sandboxes. Wait for one to stop, then try again.",
   },
   sandbox_not_ready: { status: 503, message: "This session's sandbox isn't ready yet. Try again in a moment." },
+  sandbox_deleted: {
+    status: 409,
+    message: "This session's sandbox was deleted after a long time asleep. Send a message to start a new one.",
+  },
   sandbox_unreachable: { status: 503, message: "We couldn't reach the sandbox service. Try again in a moment." },
   sandbox_not_configured: {
     status: 503,

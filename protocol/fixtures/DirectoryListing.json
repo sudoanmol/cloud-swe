@@ -1,0 +1,24 @@
+{
+  "path": "hello",
+  "entries": [
+    {
+      "name": "src",
+      "path": "hello/src",
+      "kind": "directory",
+      "size": 4096
+    },
+    {
+      "name": "README.md",
+      "path": "hello/README.md",
+      "kind": "file",
+      "size": 1290
+    },
+    {
+      "name": "current",
+      "path": "hello/current",
+      "kind": "symlink",
+      "size": 7
+    }
+  ],
+  "truncated": false
+}

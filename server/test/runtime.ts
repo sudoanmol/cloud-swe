@@ -20,7 +20,7 @@ const template = 'base';
 export const token = randomBytes(32).toString('hex');
 
 /** The model the Worker is configured with when a test sets no MODEL_ID. */
-export const configuredModel = { provider: 'anthropic', id: 'configured-model' };
+export const configuredModel = { provider: 'anthropic', id: 'claude-haiku-5-5' } as const;
 
 /** What `/test/sessions/:sessionId/print` makes that session's Thread print. */
 export const PRINT_CONTROL = 'Thread positive control';
@@ -115,6 +115,11 @@ const signedInEntry = `
       console.error('${PRINT_CONTROL}');
     }
 
+    // Test-only: records a checkout the agent made itself as the session's base repository, as a clone would.
+    async registerTestRepo({ url, path }) {
+      await this.ctx.storage.put('repos', [{ url, path, base: true }]);
+    }
+
     // Test-only: seeds a prepared message intent without submitting it to Pi, simulating a crash between the two writes.
     async seedPreparedMessage(operation) {
       await this.ctx.storage.transaction(async (tx) => {
@@ -130,6 +135,7 @@ const signedInEntry = `
   const callsTest = new RegExp('^/test/sessions/([^/]+)/calls$');
   const printTest = new RegExp('^/test/sessions/([^/]+)/print$');
   const seedPreparedTest = new RegExp('^/test/sessions/([^/]+)/seed-prepared-message$');
+  const repoTest = new RegExp('^/test/sessions/([^/]+)/repo$');
 
   const deletionTest = new RegExp('^/test/deletions/([^/]+)$');
 
@@ -167,6 +173,14 @@ const signedInEntry = `
 
       if (seedPrepared) {
         await env.THREADS.get(env.THREADS.idFromName(seedPrepared[1])).seedPreparedMessage(await request.json());
+
+        return new Response(null, { status: 204 });
+      }
+
+      const repo = repoTest.exec(pathname);
+
+      if (repo) {
+        await env.THREADS.get(env.THREADS.idFromName(repo[1])).registerTestRepo(await request.json());
 
         return new Response(null, { status: 204 });
       }

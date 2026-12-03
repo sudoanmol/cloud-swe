@@ -1,10 +1,10 @@
 /**
  * Path: server/src/sessions/models.ts
- * Used by: server/src/sessions/{projection,thread}.ts.
+ * Used by: server/src/sessions/{projection,setup,thread}.ts.
  * Purpose: Pi model setup: read-only credentials, the usable context cap, and a provider wrapper that replaces provider errors with fixed safe messages Pi classifies the same way.
  */
 
-import type { RunFailureCode, SessionUsage } from '@cloud-swe/protocol';
+import { DEFAULT_EFFORT, type RunFailureCode, type SessionUsage, ThinkingEffort } from '@cloud-swe/protocol';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import type {
   Api,
@@ -161,6 +161,27 @@ export function sessionModels(
 
   return models;
 }
+
+/**
+ * Points a conversation at a model and effort, which Pi reads before every model request. A left-out effort keeps the
+ * effort the conversation reports, and is always written: a conversation configured before efforts holds Pi's `off`,
+ * which Opus and Sonnet run as `high` but Haiku runs without thinking.
+ */
+export async function chooseModel(
+  conversation: Pick<Conversation, 'configure'> & { agent: (context: typeof BG) => Promise<{ thinkingLevel: string }> },
+  choice: { provider: string; id: string; effort?: ThinkingEffort },
+) {
+  const thinkingLevel = choice.effort ?? effortOf((await conversation.agent(BG)).thinkingLevel);
+
+  await conversation.configure({ model: { provider: choice.provider, modelId: choice.id }, thinkingLevel }, BG);
+}
+
+/**
+ * The effort a conversation runs at. One configured before efforts holds Pi's `off`, which Opus and Sonnet 5.5 can't
+ * run (pi-ai's catalog maps it to none), so Pi sends `high`.
+ */
+export const effortOf = (thinkingLevel: string): ThinkingEffort =>
+  ThinkingEffort.safeParse(thinkingLevel).data ?? DEFAULT_EFFORT;
 
 /**
  * Whether the conversation's configured model has a catalog entry and credentials. An unreachable credential store

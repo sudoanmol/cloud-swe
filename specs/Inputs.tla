@@ -37,11 +37,19 @@
   only after the commands were confirmed stopped, so a cancel that could not confirm it lost
   the answer. RestoredUnseen is a wish the code does not grant. Both are .cfg files that must fail.
 
-  Left out: rewind, compaction, attachments, the queue limit, and more than one of each input.
+  Left out: rewind, compaction, attachments, the queue limit, more than one of each input, and
+  a model change. A retry is matched by its operation and request alone (since 2026-12-02): until
+  then submitMessage also compared the model saved with the message to the session's current one,
+  so a PATCH of the model between a message and its retry made the retry a conflict, breaking the
+  promise that retrying the same request finds its receipt. This model has no model step and could
+  not see that; messages.test.ts replays it.
 
   Run it: pnpm verify
 
-  Last confirmed against the code on 2026-12-01 (removing read-time storage upgrades in thread-store.ts leaves all transitions and guards unchanged).
+  Last confirmed against the code on 2026-12-03 (submitMessage no longer compares the model on a retry, which only
+  removes a refusal the model never had; withdraw-input.test.ts checks taking back one waiting steer or follow-up,
+  including the race with the model; removing read-time storage upgrades in thread-store.ts leaves all transitions
+  and guards unchanged).
 *)
 EXTENDS Naturals, FiniteSets
 

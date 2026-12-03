@@ -4,7 +4,7 @@
  * Purpose: The MAX_SANDBOXES cap, and the admission of a session creation or sandbox replacement against it, persisting its intent before any side effect. Also provisions the admitted sandbox. Safe to repeat.
  */
 
-import { type CreateSessionRequest, TemplateName } from '@cloud-swe/protocol';
+import { type CreateSessionRequest, DEFAULT_EFFORT, ModelId, TemplateName } from '@cloud-swe/protocol';
 import { SessionCreation, WorkspaceEntry } from '@cloud-swe/protocol/storage';
 import type { z } from 'zod';
 
@@ -73,9 +73,11 @@ export async function admitCreation(
   const template = TemplateName.safeParse(request.template ?? templates[0]);
 
   if (!template.success || !templates.includes(template.data)) return apiError('unknown_template');
-  const model = request.model ?? { provider: 'anthropic', id: env.MODEL_ID };
+  // The request schema allows only the listed models; the configured default must be one of them too.
+  const id = ModelId.safeParse(request.model?.id ?? env.MODEL_ID);
 
-  if (model.provider !== 'anthropic' || model.id !== env.MODEL_ID) return apiError('unknown_model');
+  if (!id.success) return apiError('unknown_model');
+  const model = { provider: 'anthropic', id: id.data, effort: request.model?.effort ?? DEFAULT_EFFORT };
 
   // The only product limit. Its caller corrected the stored count against the provider first if it looked full.
   if (await atCapacity(storage, env)) return sandboxLimitError(env);

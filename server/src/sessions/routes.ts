@@ -15,7 +15,7 @@ import {
   ListSessionsResponse,
   OperationParams,
   PageQuery,
-  RenameSessionRequest,
+  UpdateSessionRequest,
   RewindRequest,
   SessionParams,
   SubmitMessageRequest,
@@ -23,8 +23,11 @@ import {
 } from '@cloud-swe/protocol';
 import { ATTACHMENT_LIMITS, AttachmentParams, ImageMediaType } from '@cloud-swe/protocol/attachments';
 import { BackgroundCommandParams, BackgroundOutputQuery } from '@cloud-swe/protocol/background';
+import { ChangesQuery, RefsQuery } from '@cloud-swe/protocol/changes';
 import { AnswerSecretRequest, SecretRequestParams } from '@cloud-swe/protocol/environments';
+import { FilePathQuery, FileSearchQuery } from '@cloud-swe/protocol/files';
 import { AnswerQuestionRequest, QuestionParams } from '@cloud-swe/protocol/interaction';
+import { SearchSessionsQuery, SearchSessionsResponse } from '@cloud-swe/protocol/search';
 import { ArchivedListPosition, SummaryListPosition } from '@cloud-swe/protocol/storage';
 import type { Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -33,6 +36,7 @@ import type { z } from 'zod';
 import { catalogStub, type Env, threadStub } from '../env.ts';
 import { apiError } from '../errors.ts';
 import { type AttachmentFile, imageSize, serveFile, storeFile } from './attachments.ts';
+import type { SandboxRead } from './sandbox-reads.ts';
 
 type ThreadStub = ReturnType<typeof threadStub>;
 
@@ -157,6 +161,26 @@ export function sessionRoutes(app: App): void {
     return c.json(ListSessionsResponse.parse({ sessions, nextCursor: next === undefined ? null : btoa(next) }));
   });
 
+  // Before /v1/sessions/:sessionId, which would take `search` as a session ID. Every session, archived ones too.
+  app.get('/v1/sessions/search', async (c) => {
+    const parsed = SearchSessionsQuery.safeParse(c.req.query());
+
+    if (!parsed.success) return apiError('invalid_request');
+    let after: string | undefined;
+
+    if (parsed.data.cursor) {
+      try {
+        after = SummaryListPosition.parse(atob(parsed.data.cursor));
+      } catch {
+        return apiError('invalid_cursor');
+      }
+    }
+
+    const { results, next } = await catalogStub(c.env).searchSessions(parsed.data.query, after, parsed.data.limit);
+
+    return c.json(SearchSessionsResponse.parse({ results, nextCursor: next === undefined ? null : btoa(next) }));
+  });
+
   app.get(
     '/v1/sessions/:sessionId',
     threadRoute(SessionParams, (thread) => thread.session()),
@@ -164,7 +188,7 @@ export function sessionRoutes(app: App): void {
 
   app.patch(
     '/v1/sessions/:sessionId',
-    postToThread(SessionParams, RenameSessionRequest, (thread, { title }) => thread.update({ title })),
+    postToThread(SessionParams, UpdateSessionRequest, (thread, change) => thread.update(change)),
   );
 
   app.post(
@@ -238,6 +262,23 @@ export function sessionRoutes(app: App): void {
     `${backgroundPath}/stop`,
     threadRoute(BackgroundCommandParams, (thread, { commandId }) => thread.background({ kind: 'stop', commandId })),
   );
+
+  // Read-only looks into the running sandbox. Each query is checked here; the Thread answers 404 for an unknown session first.
+  const sandboxRoute = <Q extends z.ZodType>(path: string, query: Q, read: (query: z.output<Q>) => SandboxRead) =>
+    app.get(
+      `/v1/sessions/:sessionId/${path}`,
+      threadRoute(SessionParams, (thread, _params, c) => {
+        const parsed = query.safeParse(c.req.query());
+
+        return parsed.success ? thread.sandboxRead(read(parsed.data)) : thread.refuse('invalid_request');
+      }),
+    );
+
+  sandboxRoute('files', FilePathQuery, ({ path }) => ({ kind: 'list', path }));
+  sandboxRoute('files/search', FileSearchQuery, ({ query }) => ({ kind: 'search', query }));
+  sandboxRoute('files/content', FilePathQuery, ({ path }) => ({ kind: 'content', path }));
+  sandboxRoute('changes', ChangesQuery, (query) => ({ kind: 'changes', query }));
+  sandboxRoute('changes/refs', RefsQuery, ({ repo }) => ({ kind: 'refs', repo }));
 
   // A receipt of any conversation of the session; the receipt names which.
   app.get(

@@ -19,12 +19,18 @@ import {
   SessionId,
   SessionSummary,
   TemplateName,
+  ThinkingEffort,
   Timestamp,
   WorkspaceId,
 } from './index.ts';
 import { Question } from './interaction.ts';
 
 const Model = z.object({ provider: z.string(), id: z.string() });
+
+// A creation's model with the effort it asked for, or (as granted) the effort the session starts with.
+const RequestedModel = Model.extend({ effort: ThinkingEffort.optional() });
+
+const GrantedModel = Model.extend({ effort: ThinkingEffort });
 
 const MessageMode = z.enum(['reject', 'steer', 'followUp']);
 
@@ -53,11 +59,11 @@ export const SessionCreation = z.object({
     template: TemplateName.optional(),
     environment: EnvironmentName.optional(),
     repo: z.object({ url: z.string(), branch: BranchName.optional() }).optional(),
-    model: Model.optional(),
+    model: RequestedModel.optional(),
   }),
-  // What the session got: the request's template and model, or the server's defaults when it left them out.
+  // What the session got: the request's template, model and effort, or the server's defaults for those it left out.
   template: TemplateName,
-  model: Model,
+  model: GrantedModel,
   sessionId: SessionId,
   workspaceId: WorkspaceId,
   createdAt: Timestamp,
@@ -105,8 +111,8 @@ const Attachments = z.array(AttachmentId).optional();
 
 // Receipt identity is reserved before Pi dispatch, but returned only after native admission.
 export const MessageOperation = z.object({
+  // The session's model is not kept here: it can change between messages, so a retry is matched by its request alone.
   request: z.object({ operationId: OperationId, mode: MessageMode, text: z.string(), attachments: Attachments }),
-  model: Model,
   receipt: MessageReceipt,
   state: z.enum(['prepared', 'accepted']),
   // Server-written context for the model, delivered as its own transcript entry before this message. Never part of
@@ -288,6 +294,7 @@ export const StoredSessionSummary = z.object({
   activeConversationId: z.string(),
   title: z.string().nullable(),
   preview: z.string().nullable(),
+  baseRepo: z.object({ url: z.string(), name: z.string() }).nullable(),
   run: z.looseObject({ kind: z.string() }),
   openRequests: z.int().nonnegative(),
   archivedAt: Timestamp.nullable(),
@@ -357,6 +364,7 @@ export const summaryView = (row: StoredSessionSummary): SessionSummary =>
     run: row.run,
     openRequests: row.openRequests,
     activeConversationId: row.activeConversationId,
+    baseRepo: row.baseRepo,
     archivedAt: row.archivedAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

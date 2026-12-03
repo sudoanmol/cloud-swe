@@ -1,0 +1,12 @@
+{
+  "query": "login",
+  "matches": [
+    {
+      "name": "login.ts",
+      "path": "hello/src/login.ts",
+      "kind": "file",
+      "size": 61
+    }
+  ],
+  "truncated": false
+}
