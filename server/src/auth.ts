@@ -51,7 +51,11 @@ const REQUIRED = [
 
 type Configured = Env & Required<Pick<Env, (typeof REQUIRED)[number]>>;
 
-const configured = (env: Env): env is Configured => REQUIRED.every((name) => Boolean(env[name]));
+// The relay gets the key and the app's client secret, so a relay address that isn't https counts as not set up.
+const secureRelay = (url = '') => URL.canParse(url) && new URL(url).protocol === 'https:';
+
+const configured = (env: Env): env is Configured =>
+  REQUIRED.every((name) => Boolean(env[name])) && secureRelay(env.GITHUB_TOKEN_RELAY_URL);
 
 /** Every route behind it needs sign-in set up, so an unset secret is one clear error instead of a failure later. */
 export async function requireAuthSetup(c: Context<{ Bindings: Env }>, next: () => Promise<void>) {

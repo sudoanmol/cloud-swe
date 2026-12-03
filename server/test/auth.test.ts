@@ -186,6 +186,14 @@ test('only the allowed GitHub account can sign in and reach the API', { timeout:
     assert.equal((await fetch(`${PUBLIC_URL}/v1/sessions`, { headers: bearer })).status, 503);
     const exchange = await fetch(`${PUBLIC_URL}/v1/auth/exchange`, { method: 'POST', body: '{}' });
     assert.equal(ApiError.parse(await exchange.json()).error.code, 'api_not_configured');
+
+    // The relay gets the client secret and its key, so a plain-http relay address is not a working setup.
+    await mf.dispose();
+    mf = runtime(storage, { bindings: { ...app, GITHUB_TOKEN_RELAY_URL: 'http://relay.test' }, dev, listen });
+    await mf.ready;
+    const plain = await fetch(`${PUBLIC_URL}/v1/auth/login`, { redirect: 'manual' });
+    assert.equal(ApiError.parse(await plain.json()).error.code, 'api_not_configured');
+    assert.equal(exchanges, before + 1, 'nothing went to a plain-http relay');
   } finally {
     await mf.dispose();
     await rm(storage, { recursive: true, force: true });
