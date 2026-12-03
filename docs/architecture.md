@@ -291,6 +291,13 @@ To install or update it on hazel:
 3. `sudo systemctl daemon-reload && sudo systemctl enable --now cloud-swe-token-relay` (`restart` after an update).
 4. First time only: `sudo tailscale funnel --bg --https=443 http://127.0.0.1:8790`.
 
+Security, checked 2026-12-03:
+
+- **Reachable:** from the internet only Funnel's port 443, which leads to the relay alone; the relay listens on loopback. Funnel's relay servers pass TLS through, and it ends on hazel (TLS 1.3; 1.0 and 1.1 refused), so Tailscale can't read the client secret or the user token. Other ports on hazel, Atuin's tailnet-only 8888 included, can't be reached through it.
+- **The key:** 256 random bits, compared in constant time, checked before the body is read. It lives in `/etc/cloud-swe-relay.env` (root, mode 600), the Worker's secrets and the local `.env`. The Worker treats a relay address that isn't `https://` as not set up, so the key and the client secret never go out unencrypted.
+- **The process:** a throwaway user with no capabilities, devices or writable files (`systemd-analyze security` scores it 1.2, "OK"). A client is cut off after 5 s without headers or 15 s without a full request, and 32 connections at most.
+- **Rotating the key:** write a new `RELAY_KEY` on hazel, restart the service, then `wrangler secret put GITHUB_TOKEN_RELAY_KEY` with the same value. Sign-in fails in between.
+
 Self-hosting needs a relay too: any host GitHub doesn't refuse, behind https.
 
 ## Environments and network secrets

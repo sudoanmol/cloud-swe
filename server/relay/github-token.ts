@@ -99,9 +99,23 @@ if (import.meta.main) {
 
   const relay = relayHandler(key);
 
-  // Loopback only: the public address in front of it (Tailscale Funnel) is the one way in. A client that hangs up
-  // mid-body only loses its own request.
-  createServer((request, response) => {
-    relay(request, response).catch(() => response.destroy());
-  }).listen(port, '127.0.0.1');
+  // It is public, so a slow or crowding client gets cut off: an exchange is one small request a few times a day.
+  const server = createServer(
+    {
+      headersTimeout: 5_000,
+      requestTimeout: 15_000,
+      keepAliveTimeout: 1_000,
+      maxHeaderSize: 8 * 1024,
+      // Node checks the two timeouts above only this often (30 s by default).
+      connectionsCheckingInterval: 1_000,
+    },
+    (request, response) => {
+      // A client that hangs up mid-body only loses its own request.
+      relay(request, response).catch(() => response.destroy());
+    },
+  );
+
+  server.maxConnections = 32;
+  // Loopback only: the public address in front of it (Tailscale Funnel) is the one way in.
+  server.listen(port, '127.0.0.1');
 }
