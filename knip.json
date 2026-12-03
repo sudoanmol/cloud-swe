@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignore": ["tools/oxlint/anti-slop/**", ".agents/**"],
+  "ignore": ["tools/oxlint/anti-slop/**", ".agents/**", "ios/CloudSWE/CodeViewer/CodeViewer.bundle/**"],
   "ignoreBinaries": ["gitleaks", "cloudflared"],
   "workspaces": {
     ".": {
@@ -12,6 +12,9 @@
     "server": {
       "entry": ["test/*.test.ts", "src/codemode.ts", "scripts/*.ts"],
       "ignoreDependencies": ["cloudflare"]
+    },
+    "ios/web": {
+      "entry": ["src/main.ts", "src/no-theme-catalog.ts", "src/unused-backend.ts"]
     }
   }
 }
