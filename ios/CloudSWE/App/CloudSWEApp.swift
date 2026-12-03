@@ -5,6 +5,7 @@ struct CloudSWEApp: App {
     private let options = LaunchOptions.current
 
     init() {
+        DesignSystem.registerFonts()
         #if DEBUG
         FrameWatch.start()
         #endif

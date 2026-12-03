@@ -42,7 +42,7 @@ nonisolated enum DSColor {
     /// Ambient drop shadow for floating chrome (#4C4F69 16% / #000000 35%).
     static let shadow = dynamic(latte: 0x4C4F69, latteAlpha: 0.16, mocha: 0x000000, mochaAlpha: 0.35)
 
-    // MARK: - Text (all >= 4.5:1 on background, surface, and surfaceSubtle)
+    // MARK: - Text
 
     /// Primary body and headline text (#4C4F69 / #CDD6F4).
     static let textPrimary = dynamic(latte: 0x4C4F69, mocha: 0xCDD6F4)
@@ -50,11 +50,11 @@ nonisolated enum DSColor {
     /// Secondary labels, previews, timestamps, and section headers (#5C5F77 / #A6ADC8).
     static let textSecondary = dynamic(latte: 0x5C5F77, mocha: 0xA6ADC8)
 
-    /// Subdued metadata and helper copy, contrast-tuned for 4.5:1 on all surfaces (#62657D / #969CB5).
-    static let textTertiary = dynamic(latte: 0x62657D, mocha: 0x969CB5)
+    /// Subdued metadata and helper copy (#6C6F85 / #9399B2), as the board draws it.
+    static let textTertiary = dynamic(latte: 0x6C6F85, mocha: 0x9399B2)
 
-    /// Input placeholder text (#62657D / #969CB5).
-    static let textPlaceholder = dynamic(latte: 0x62657D, mocha: 0x969CB5)
+    /// Input placeholder text (#7C7F93 / #9399B2), as the board draws it.
+    static let textPlaceholder = dynamic(latte: 0x7C7F93, mocha: 0x9399B2)
 
     /// Foreground on `accent` fills (#FFFFFF / #1E1E2E).
     static let textOnAccent = dynamic(latte: 0xFFFFFF, mocha: 0x1E1E2E)
@@ -137,8 +137,8 @@ nonisolated enum DSColor {
     /// Diff removed-line tint, error icon circle, and stop pill fill (#D20F39 10% / #F38BA8 15%).
     static let statusErrorSoft = dynamic(latte: 0xD20F39, latteAlpha: 0.10, mocha: 0xF38BA8, mochaAlpha: 0.15)
 
-    /// Tappable inline file, pull request, and external links passing 4.5:1 (#1B5EE3 / #89B4FA).
-    static let link = dynamic(latte: 0x1B5EE3, mocha: 0x89B4FA)
+    /// Tappable inline file, pull request, and external links (#1E66F5 / #89B4FA).
+    static let link = dynamic(latte: 0x1E66F5, mocha: 0x89B4FA)
 
     // MARK: - Settings Icon Badges & Avatar
 
