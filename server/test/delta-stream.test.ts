@@ -313,7 +313,6 @@ test(
       });
 
       assert.equal(cancelled.status, 503);
-      stopWrites = false;
 
       const tool = (snapshot: Snapshot) =>
         snapshot.history.entries.find((entry) => entry.kind === 'tool' && entry.toolCallId === call.id);
@@ -324,9 +323,12 @@ test(
         return entry?.kind === 'tool' ? entry.outcome.kind : undefined;
       };
 
+      // The stop marker stays unwritable until the client has seen the uncertain entry: the reconciler runs every
+      // 500 ms, and with the writes already working it could resolve the entry before the stream's first snapshot.
       const stream = await connect(rig, session.id, {});
       const uncertain = await stream.until((snapshot) => outcome(snapshot) === 'uncertain');
       const id = tool(uncertain)?.id;
+      stopWrites = false;
       await stream.until((snapshot) => outcome(snapshot) !== undefined && outcome(snapshot) !== 'uncertain');
       await stream.close();
 

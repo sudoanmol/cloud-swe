@@ -21,7 +21,7 @@ import { credentialsStub, type Env } from './env.ts';
 import * as environments from './environments.ts';
 import { apiError } from './errors.ts';
 import { appInstallations, mintInstallationToken } from './github.ts';
-import { readParsed, reading } from './storage.ts';
+import { readParsed } from './storage.ts';
 
 export function credentialRoutes(app: Hono<{ Bindings: Env }>) {
   app.on(['GET', 'PUT', 'DELETE'], '/v1/credentials/models/:provider', async (c) => {
@@ -219,7 +219,7 @@ export class Credentials extends DurableObject<Env> {
     const pending: number[] = [];
 
     for (const [key, raw] of codes) {
-      const { expiresAt } = reading(StoredSignInCode).parse(raw);
+      const { expiresAt } = StoredSignInCode.parse(raw);
 
       if (expiresAt > now) pending.push(expiresAt);
       else await this.ctx.storage.delete(key);

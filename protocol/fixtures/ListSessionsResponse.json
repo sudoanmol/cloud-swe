@@ -10,6 +10,10 @@
       },
       "openRequests": 2,
       "activeConversationId": "1",
+      "baseRepo": {
+        "url": "https://github.com/octo/hello",
+        "name": "octo/hello"
+      },
       "archivedAt": null,
       "createdAt": "2026-11-16T09:30:00.000Z",
       "updatedAt": "2026-11-16T09:31:00.000Z"

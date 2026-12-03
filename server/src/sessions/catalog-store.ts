@@ -6,15 +6,13 @@
 
 import {
   SessionCreation,
-  SessionListPosition,
   StoredSessionDeletion,
   StoredSessionSummary,
   summaryView,
   WorkspaceEntry,
 } from '@cloud-swe/protocol/storage';
 
-import { type KvReader as Reader, type KvWriter, listParsed, readParsed, reading } from '../storage.ts';
-import { FIRST_CONVERSATION } from './pi.ts';
+import { type KvReader as Reader, type KvWriter, listParsed, readParsed } from '../storage.ts';
 
 type Writer = Pick<DurableObjectStorage, 'put'>;
 
@@ -208,7 +206,7 @@ export async function archivedRows(storage: Pick<DurableObjectStorage, 'list'>) 
   const rows = await storage.list({ prefix: 'archived:' });
 
   return [...rows.values()].flatMap((raw) => {
-    const row = reading(StoredSessionSummary).safeParse(raw);
+    const row = StoredSessionSummary.safeParse(raw);
 
     return row.success ? [row.data] : [];
   });
@@ -232,37 +230,6 @@ export async function indexSession(
 }
 
 /**
- * Sessions created before list rows existed have a `session:<createdAt>:<id>` index row and no summary. Each gets the
- * row the Catalog can derive (idle, untitled, last active at creation) and loses the old index row; the session writes
- * its real row the next time it starts. Runs when the Catalog starts, and finds nothing once done.
- */
-export async function fillSummaries(storage: DurableObjectStorage) {
-  for (const key of (await storage.list({ prefix: 'session:' })).keys()) {
-    const createdAt = key.slice('session:'.length, key.lastIndexOf(':'));
-
-    const row = StoredSessionSummary.safeParse({
-      sessionId: key.slice(key.lastIndexOf(':') + 1),
-      activeConversationId: FIRST_CONVERSATION,
-      title: null,
-      preview: null,
-      run: { kind: 'idle' },
-      openRequests: 0,
-      archivedAt: null,
-      createdAt,
-      updatedAt: createdAt,
-    });
-
-    // A key that isn't in the old format is left as it is rather than guessed at.
-    if (!SessionListPosition.safeParse(key).success || !row.success) continue;
-
-    await storage.transaction(async (tx) => {
-      if ((await tx.get(summaryKey(row.data.sessionId))) === undefined) await putSummary(tx, row.data);
-      await tx.delete(key);
-    });
-  }
-}
-
-/**
  * A page of one list's rows, newest first. `before` is the order key a previous page ended on. A row that no longer
  * parses is left out, and the cursor is still the key of the last row read.
  */
@@ -277,12 +244,25 @@ export async function listSummaries(
 
   return {
     sessions: page.flatMap(([, raw]) => {
-      const row = reading(StoredSessionSummary).safeParse(raw);
+      const row = StoredSessionSummary.safeParse(raw);
 
       return row.success ? [summaryView(row.data)] : [];
     }),
     next: rows.size > limit ? page.at(-1)?.[0] : undefined,
   };
+}
+
+/** Every list row of the account, main and archived, as the list shows them. A row that no longer parses is left out. */
+export async function allSummaries(storage: Pick<DurableObjectStorage, 'list'>) {
+  const lists = await Promise.all(['activity:', 'archived:'].map((prefix) => storage.list({ prefix })));
+
+  return lists.flatMap((rows) =>
+    [...rows.values()].flatMap((raw) => {
+      const row = StoredSessionSummary.safeParse(raw);
+
+      return row.success ? [summaryView(row.data)] : [];
+    }),
+  );
 }
 
 /** Sandboxes that run or are being created. Stored state only, so it costs no provider call. */

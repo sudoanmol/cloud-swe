@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sessions/pi.ts
- * Used by: server/src/sessions/{cancellation,catalog-store,compaction,conversations,events,messages,notice,projection,summary,thread,tool-images,transcript}.ts.
+ * Used by: server/src/sessions/{cancellation,compaction,conversations,events,messages,notice,projection,setup,summary,thread,tool-images,transcript}.ts.
  * Purpose: The one way the server reaches a Pi conversation: by the session's ConversationId, which is Pi's own ID as a string.
  */
 

@@ -1,19 +1,19 @@
 /**
  * Path: server/src/git/repos.ts
- * Used by: server/src/git/{access,clone,tools}.ts, server/src/prompts/index.ts, server/src/sessions/{projection,thread,workspace-ready}.ts.
+ * Used by: server/src/git/{access,clone,tools}.ts, server/src/prompts/index.ts, server/src/sessions/{projection,sandbox-reads,thread,workspace-ready}.ts.
  * Purpose: The session's repository inventory in Thread storage, and the session's short ID that ends its suggested branch names.
  */
 
 import { StoredRepo } from '@cloud-swe/protocol/storage';
 import { z } from 'zod';
 
-import { type KvReader, type KvWriter, reading, readParsed } from '../storage.ts';
+import { type KvReader, type KvWriter, readParsed } from '../storage.ts';
 
 const KEY = 'repos';
 
 // One row holds the list; each repository in it is a stored record of its own.
 export async function readRepos(storage: KvReader): Promise<StoredRepo[]> {
-  return (await readParsed(storage, KEY, z.array(reading(StoredRepo)))) ?? [];
+  return (await readParsed(storage, KEY, z.array(StoredRepo))) ?? [];
 }
 
 /**

@@ -348,6 +348,17 @@ export class WorkspaceLifecycle {
     return 'running';
   }
 
+  /**
+   * The end of client activity, after the app's call reached the sandbox: its deadline becomes the idle TTL from now.
+   * setTimeout sets it exactly, replacing the default an E2B connect leaves, so each look keeps the sandbox awake that
+   * much longer and nothing keeps it awake after. That is never shorter than a run's own deadline in practice, as the
+   * idle TTL equals three keep-alive intervals up to ten minutes. A failed renew changes nothing the read relied on: the
+   * sandbox keeps the deadline it had, so it is left to the provider.
+   */
+  async renewIdle(entry: WorkspaceEntry): Promise<void> {
+    await failure(renewWorkspace(this.env, entry.sandboxId, workspaceSettings(this.env).idleTtlSeconds));
+  }
+
   /** The alarm's sweep: delete sandboxes idle past the limit or delete-pending, then orphans. Returns when it is next due. */
   async sweep(): Promise<number> {
     const { deleteAfterMs } = workspaceSettings(this.env);

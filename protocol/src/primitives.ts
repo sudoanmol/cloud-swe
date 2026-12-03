@@ -1,6 +1,6 @@
 /**
  * Path: protocol/src/primitives.ts
- * Used by: protocol/src/{attachments,background,commands,environments,index,interaction,transcript}.ts.
+ * Used by: protocol/src/{attachments,background,changes,commands,environments,index,interaction,search,transcript}.ts.
  * Purpose: The ID, name and timestamp schemas every other protocol file builds on. Standalone so no file has to import index.ts for them.
  */
 

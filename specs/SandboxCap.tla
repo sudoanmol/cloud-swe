@@ -6,7 +6,7 @@
 
   Code it stands for:
     server/src/sessions/create.ts              admission, provisioning, the provisioning marker
-    server/src/sessions/workspace-lifecycle.ts inspect, resume, keep-alive, the delete sweep
+    server/src/sessions/workspace-lifecycle.ts inspect, resume, keep-alive, client activity, the delete sweep
     server/src/sessions/catalog-store.ts       runningCount (what the cap counts)
 
   What one step is. A Durable Object delivers no other event while it waits on its own storage,
@@ -21,15 +21,21 @@
     - The orphan sweep, the 15 s state cache, and an inspect that fails (it writes nothing).
 
   The first five switches each bring back a bug this model found (2026-11-29 and 30) and the
-  code has since fixed. LateRequests is a guess about the provider that the cap depends on.
+  code has since fixed. LateRequests and RenewResumes are guesses about the provider that the cap
+  depends on; the E2B live test checks that setTimeout leaves a paused sandbox paused.
   SandboxCallResumes is true of E2B and not fixed: there the cap can still be passed by one for
-  each run whose sandbox pauses under it. Each switch has a .cfg that sets it alone, which
-  `pnpm verify` expects to fail, so the check is known to bite.
+  each sandbox that pauses under a run's own call, under an app read of background output that
+  found it running a moment before, or between client activity's wake and its read. Each switch
+  has a .cfg that sets it alone, which `pnpm verify` expects to fail, so the check is known to bite.
 
   Run it: pnpm verify
-  SandboxCap.cfg takes a second with two boxes. Three boxes with Max = 2 take about five minutes.
+  SandboxCap.cfg takes about half a minute with two boxes (12 million states). Three boxes with
+  Max = 2 take far longer; run them by hand.
 
-  Last confirmed against the code on 2026-12-01.
+  Last confirmed against the code on 2026-12-03 (client activity added: the app's files and
+  changes reads wake a stopped sandbox through resume(), under the cap, read, then renew its deadline,
+  the new RenewSend and RenewLands steps; removing fillSummaries and reading() in catalog-store.ts
+  leaves runningCount and the cap guards unchanged).
 *)
 EXTENDS Naturals, FiniteSets
 
@@ -42,7 +48,8 @@ CONSTANTS
   StaleInspectWrites,    \* bug: an inspect writes `stopped` though a resume overlapped it
   ResumeCountsUnchecked, \* bug: a resume that read `running` counts a stopped entry again with no cap check
   LateRequests,          \* guess: a resume the Catalog gave up on may still land at the provider
-  SandboxCallResumes     \* E2B: a run's own file or command call resumes its paused sandbox, unasked
+  SandboxCallResumes,    \* E2B: a run's or an app read's call resumes its paused sandbox, unasked
+  RenewResumes           \* guess: a deadline renew resumes a paused sandbox, as connecting does
 
 VARIABLES
   live,    \* the provider's truth: none, running, stopped (paused), deleted
@@ -57,9 +64,10 @@ VARIABLES
   probe,   \* an inspect from a state read or a full cap: idle, read
   psnap,   \* the entry state that inspect started from
   pseen,   \* what it read at the provider
-  sweep    \* the delete sweep on this box: idle, deleting
+  sweep,   \* the delete sweep on this box: idle, deleting
+  renew    \* client activity's deadline renew: idle, flying
 
-vars == <<live, stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
+vars == <<live, stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep, renew>>
 
 \* runningCount(): entries stored as running, plus markers younger than a day.
 CountedIn(st, b) == st[b] = "running" \/ marker[b] = "held"
@@ -104,6 +112,7 @@ Init ==
   /\ psnap = [b \in Boxes |-> "absent"]
   /\ pseen = [b \in Boxes |-> "none"]
   /\ sweep = [b \in Boxes |-> "idle"]
+  /\ renew = [b \in Boxes |-> "idle"]
 
 ---- \* Creation: create.ts
 
@@ -113,14 +122,14 @@ Admit(b) ==
   /\ ~Full({})
   /\ marker' = [marker EXCEPT ![b] = "held"]
   /\ create' = [create EXCEPT ![b] = "calling"]
-  /\ UNCHANGED <<live, stored, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
+  /\ UNCHANGED <<renew, live, stored, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
 \* The provider makes the sandbox.
 CreateLands(b) ==
   /\ create[b] = "calling"
   /\ live' = [live EXCEPT ![b] = "running"]
   /\ create' = [create EXCEPT ![b] = "landed"]
-  /\ UNCHANGED <<stored, marker, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
+  /\ UNCHANGED <<renew, stored, marker, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
 \* adoptWorkspace(): the entry replaces the marker in one transaction.
 CreateOk(b) ==
@@ -128,20 +137,20 @@ CreateOk(b) ==
   /\ stored' = [stored EXCEPT ![b] = "running"]
   /\ marker' = [marker EXCEPT ![b] = "none"]
   /\ create' = [create EXCEPT ![b] = "done"]
-  /\ UNCHANGED <<live, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
+  /\ UNCHANGED <<renew, live, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
 \* A definite refusal made nothing: releaseProvisioning().
 CreateRefused(b) ==
   /\ create[b] = "calling"
   /\ marker' = [marker EXCEPT ![b] = "none"]
   /\ create' = [create EXCEPT ![b] = "idle"]
-  /\ UNCHANGED <<live, stored, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
+  /\ UNCHANGED <<renew, live, stored, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
 \* A timeout or 5xx: a sandbox may exist, so the marker keeps its slot.
 CreateLost(b) ==
   /\ create[b] \in {"calling", "landed"}
   /\ create' = [create EXCEPT ![b] = "lost"]
-  /\ UNCHANGED <<live, stored, marker, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
+  /\ UNCHANGED <<renew, live, stored, marker, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
 \* A retry of a lost creation: provision() again. A marker that still counts lets it skip the cap
 \* check; one past its day must win a slot again. It adopts the sandbox found by metadata, or
@@ -158,7 +167,7 @@ RetryLost(b) ==
             ELSE /\ stored' = [stored EXCEPT ![b] = "running"]
                  /\ marker' = [marker EXCEPT ![b] = "none"]
                  /\ create' = [create EXCEPT ![b] = "done"]
-  /\ UNCHANGED <<live, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
+  /\ UNCHANGED <<renew, live, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
 \* PROVISIONING_MS: after a day the marker stops counting. By then its sandbox, if any, has paused.
 MarkerExpires(b) ==
@@ -166,7 +175,7 @@ MarkerExpires(b) ==
   /\ marker[b] = "held"
   /\ live[b] # "running"
   /\ marker' = [marker EXCEPT ![b] = "expired"]
-  /\ UNCHANGED <<live, stored, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
+  /\ UNCHANGED <<renew, live, stored, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
 ---- \* The provider on its own
 
@@ -174,22 +183,25 @@ MarkerExpires(b) ==
 AutoStop(b) ==
   /\ live[b] = "running"
   /\ live' = [live EXCEPT ![b] = "stopped"]
-  /\ UNCHANGED <<stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
+  /\ UNCHANGED <<renew, stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
 \* A paused sandbox's saved disk expires.
 Expire(b) ==
   /\ live[b] = "stopped"
   /\ live' = [live EXCEPT ![b] = "deleted"]
-  /\ UNCHANGED <<stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
+  /\ UNCHANGED <<renew, stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
 \* e2bSandbox(): every call connects, and connecting resumes. The Thread makes these calls for a
-\* run's tools and command polls, with a binding it got while the sandbox ran.
+\* run's tools and command polls, with a binding it got while the sandbox ran, and for the app's
+\* reads: background output right after the Catalog's fresh look found it running, and files and
+\* changes right after client activity woke it. The step needs no run, so it covers an idle
+\* session's read too.
 SandboxCall(b) ==
   /\ SandboxCallResumes
   /\ stored[b] \in {"running", "stopped"}
   /\ live[b] = "stopped"
   /\ live' = [live EXCEPT ![b] = "running"]
-  /\ UNCHANGED <<stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
+  /\ UNCHANGED <<renew, stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
 ---- \* inspect(), from state() or from hasRoom() on a full cap
 
@@ -200,7 +212,7 @@ InspectRead(b) ==
   /\ probe' = [probe EXCEPT ![b] = "read"]
   /\ psnap' = [psnap EXCEPT ![b] = stored[b]]
   /\ pseen' = [pseen EXCEPT ![b] = live[b]]
-  /\ UNCHANGED <<live, stored, marker, create, resume, rsnap, rseen, req, keep, sweep>>
+  /\ UNCHANGED <<renew, live, stored, marker, create, resume, rsnap, rseen, req, keep, sweep>>
 
 \* inspect() writes the live state when it differs from the entry it was called with.
 InspectApply(b) ==
@@ -209,7 +221,7 @@ InspectApply(b) ==
   /\ probe' = [probe EXCEPT ![b] = "idle"]
   /\ psnap' = [psnap EXCEPT ![b] = "absent"]
   /\ pseen' = [pseen EXCEPT ![b] = "none"]
-  /\ UNCHANGED <<live, marker, create, resume, rsnap, rseen, req, keep, sweep>>
+  /\ UNCHANGED <<renew, live, marker, create, resume, rsnap, rseen, req, keep, sweep>>
 
 ---- \* resume(), startResume() and wake()
 
@@ -218,20 +230,20 @@ ResumeStart(b) ==
   /\ stored[b] \in {"running", "stopped"}
   /\ resume' = [resume EXCEPT ![b] = "inspect"]
   /\ rsnap' = [rsnap EXCEPT ![b] = stored[b]]
-  /\ UNCHANGED <<live, stored, marker, create, rseen, req, keep, probe, psnap, pseen, sweep>>
+  /\ UNCHANGED <<renew, live, stored, marker, create, rseen, req, keep, probe, psnap, pseen, sweep>>
 
 ResumeRead(b) ==
   /\ resume[b] = "inspect"
   /\ resume' = [resume EXCEPT ![b] = "read"]
   /\ rseen' = [rseen EXCEPT ![b] = live[b]]
-  /\ UNCHANGED <<live, stored, marker, create, rsnap, req, keep, probe, psnap, pseen, sweep>>
+  /\ UNCHANGED <<renew, live, stored, marker, create, rsnap, req, keep, probe, psnap, pseen, sweep>>
 
 \* claim() took the slot; now the provider resume call. A claimed entry is not resumed: wake() gives up.
 SendResume(st, b) ==
   IF st[b] = "deleted" /\ ~SweptResumeGoesOn
     THEN /\ stored' = st
          /\ resume' = [resume EXCEPT ![b] = "idle"]
-         /\ UNCHANGED <<req, pseen>>
+         /\ UNCHANGED <<renew, req, pseen>>
     ELSE /\ stored' = Put(st, b, "running")
          /\ req' = [req EXCEPT ![b] = "flying"]
          /\ resume' = [resume EXCEPT ![b] = "await"]
@@ -246,18 +258,18 @@ ResumeApply(b) ==
               \* claim(): on a full cap, hasRoom() goes to the provider before a second try.
               /\ stored' = TakeSlot(corrected, b)
               /\ resume' = [resume EXCEPT ![b] = IF NoSlot(corrected, b) THEN "roomRunning" ELSE "idle"]
-              /\ UNCHANGED <<req, pseen>>
+              /\ UNCHANGED <<renew, req, pseen>>
          [] seen = "stopped" /\ ~FullIn(corrected, {b}) -> SendResume(corrected, b)
          [] seen = "stopped" /\ FullIn(corrected, {b}) ->
               \* hasRoom() goes to the provider to correct the count before it refuses.
               /\ stored' = corrected
               /\ resume' = [resume EXCEPT ![b] = "room"]
-              /\ UNCHANGED <<req, pseen>>
+              /\ UNCHANGED <<renew, req, pseen>>
          [] OTHER ->
               /\ stored' = corrected
               /\ resume' = [resume EXCEPT ![b] = "idle"]
-              /\ UNCHANGED <<req, pseen>>
-  /\ UNCHANGED <<live, marker, create, rsnap, rseen, keep, probe, psnap, sweep>>
+              /\ UNCHANGED <<renew, req, pseen>>
+  /\ UNCHANGED <<renew, live, marker, create, rsnap, rseen, keep, probe, psnap, sweep>>
 
 \* hasRoom()'s second look, after its inspects.
 ResumeRoom(b) ==
@@ -265,15 +277,15 @@ ResumeRoom(b) ==
   /\ IF ~Full({b})
        THEN SendResume(stored, b)
        ELSE /\ resume' = [resume EXCEPT ![b] = "idle"]
-            /\ UNCHANGED <<stored, req, pseen>>
-  /\ UNCHANGED <<live, marker, create, rsnap, rseen, keep, probe, psnap, sweep>>
+            /\ UNCHANGED <<renew, stored, req, pseen>>
+  /\ UNCHANGED <<renew, live, marker, create, rsnap, rseen, keep, probe, psnap, sweep>>
 
 \* claim()'s second try for a sandbox read as running: it counts again if there is room now.
 ResumeRoomRunning(b) ==
   /\ resume[b] = "roomRunning"
   /\ stored' = TakeSlot(stored, b)
   /\ resume' = [resume EXCEPT ![b] = "idle"]
-  /\ UNCHANGED <<live, marker, create, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
+  /\ UNCHANGED <<renew, live, marker, create, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
 \* The provider handles the resume request. Nobody hears the answer of one that was given up on.
 ReqLands(b) ==
@@ -281,7 +293,7 @@ ReqLands(b) ==
   /\ live' = [live EXCEPT ![b] = IF @ = "stopped" THEN "running" ELSE @]
   /\ req' = [req EXCEPT ![b] =
        IF resume[b] # "await" THEN "none" ELSE IF live[b] = "deleted" THEN "expired" ELSE "ok"]
-  /\ UNCHANGED <<stored, marker, create, resume, rsnap, rseen, keep, probe, psnap, pseen, sweep>>
+  /\ UNCHANGED <<renew, stored, marker, create, resume, rsnap, rseen, keep, probe, psnap, pseen, sweep>>
 
 ResumeOk(b) ==
   /\ resume[b] = "await"
@@ -289,7 +301,7 @@ ResumeOk(b) ==
   /\ resume' = [resume EXCEPT ![b] = "idle"]
   /\ req' = [req EXCEPT ![b] = "none"]
   /\ pseen' = TouchProbe(b)
-  /\ UNCHANGED <<live, stored, marker, create, rsnap, rseen, keep, probe, psnap, sweep>>
+  /\ UNCHANGED <<renew, live, stored, marker, create, rsnap, rseen, keep, probe, psnap, sweep>>
 
 ResumeExpired(b) ==
   /\ resume[b] = "await"
@@ -298,7 +310,7 @@ ResumeExpired(b) ==
   /\ resume' = [resume EXCEPT ![b] = "idle"]
   /\ req' = [req EXCEPT ![b] = "none"]
   /\ pseen' = TouchProbe(b)
-  /\ UNCHANGED <<live, marker, create, rsnap, rseen, keep, probe, psnap, sweep>>
+  /\ UNCHANGED <<renew, live, marker, create, rsnap, rseen, keep, probe, psnap, sweep>>
 
 \* The resume call fails with an unknown outcome, so wake() inspects before it stops counting.
 ResumeFails(b) ==
@@ -307,20 +319,20 @@ ResumeFails(b) ==
   /\ resume' = [resume EXCEPT ![b] = "failInspect"]
   /\ req' = [req EXCEPT ![b] = IF @ = "flying" /\ LateRequests THEN "flying" ELSE "none"]
   /\ pseen' = TouchProbe(b)
-  /\ UNCHANGED <<live, stored, marker, create, rsnap, rseen, keep, probe, psnap, sweep>>
+  /\ UNCHANGED <<renew, live, stored, marker, create, rsnap, rseen, keep, probe, psnap, sweep>>
 
 FailRead(b) ==
   /\ resume[b] = "failInspect"
   /\ resume' = [resume EXCEPT ![b] = "failRead"]
   /\ rseen' = [rseen EXCEPT ![b] = live[b]]
-  /\ UNCHANGED <<live, stored, marker, create, rsnap, req, keep, probe, psnap, pseen, sweep>>
+  /\ UNCHANGED <<renew, live, stored, marker, create, rsnap, req, keep, probe, psnap, pseen, sweep>>
 
 \* inspect({ ...entry, state: 'running' }): only a live state other than running is written.
 FailApply(b) ==
   /\ resume[b] = "failRead"
   /\ stored' = IF Writes(rseen[b], b) /\ rseen[b] # "running" THEN Put(stored, b, rseen[b]) ELSE stored
   /\ resume' = [resume EXCEPT ![b] = "idle"]
-  /\ UNCHANGED <<live, marker, create, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
+  /\ UNCHANGED <<renew, live, marker, create, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
 ---- \* keepAlive(entry, 'active')
 
@@ -332,13 +344,13 @@ KeepSend(b) ==
   /\ keep' = [keep EXCEPT ![b] = "flying"]
   /\ pseen' = TouchProbe(b)
   /\ rseen' = TouchResume(b)
-  /\ UNCHANGED <<live, stored, marker, create, resume, rsnap, req, probe, psnap, sweep>>
+  /\ UNCHANGED <<renew, live, stored, marker, create, resume, rsnap, req, probe, psnap, sweep>>
 
 KeepLands(b) ==
   /\ keep[b] = "flying"
   /\ live' = [live EXCEPT ![b] = IF @ = "stopped" THEN "running" ELSE @]
   /\ keep' = [keep EXCEPT ![b] = IF live[b] = "deleted" THEN "expired" ELSE "ok"]
-  /\ UNCHANGED <<stored, marker, create, resume, rsnap, rseen, req, probe, psnap, pseen, sweep>>
+  /\ UNCHANGED <<renew, stored, marker, create, resume, rsnap, rseen, req, probe, psnap, pseen, sweep>>
 
 \* takeSlot()
 KeepOk(b) ==
@@ -347,7 +359,7 @@ KeepOk(b) ==
   /\ keep' = [keep EXCEPT ![b] = "idle"]
   /\ pseen' = TouchProbe(b)
   /\ rseen' = TouchResume(b)
-  /\ UNCHANGED <<live, marker, create, resume, rsnap, req, probe, psnap, sweep>>
+  /\ UNCHANGED <<renew, live, marker, create, resume, rsnap, req, probe, psnap, sweep>>
 
 \* The call or its answer is lost; the tick throws and the job retries later.
 KeepFails(b) ==
@@ -355,7 +367,29 @@ KeepFails(b) ==
   /\ keep' = [keep EXCEPT ![b] = "idle"]
   /\ pseen' = TouchProbe(b)
   /\ rseen' = TouchResume(b)
-  /\ UNCHANGED <<live, stored, marker, create, resume, rsnap, req, probe, psnap, sweep>>
+  /\ UNCHANGED <<renew, live, stored, marker, create, resume, rsnap, req, probe, psnap, sweep>>
+
+---- \* clientActivity(): the app reads files or changes
+
+\* Its resume() is ResumeStart and the steps after it, as for a message: a stopped entry comes back
+\* only under the cap, and no run starts. Once that left the entry counted as running, the read runs
+\* (a SandboxCall) and then sets the deadline to the idle TTL with E2B's setTimeout. Nothing holds
+\* the box in between: it may pause, an inspect may give its slot away and another box may take it
+\* before the renew lands.
+RenewSend(b) ==
+  /\ renew[b] = "idle"
+  /\ stored[b] = "running"
+  /\ resume[b] = "idle"
+  /\ renew' = [renew EXCEPT ![b] = "flying"]
+  /\ UNCHANGED <<live, stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
+
+\* setTimeout moves a paused sandbox's deadline and leaves it paused. RenewResumes is the guess
+\* that it resumes it, as connecting does: then the renew passes the cap like SandboxCall.
+RenewLands(b) ==
+  /\ renew[b] = "flying"
+  /\ live' = [live EXCEPT ![b] = IF @ = "stopped" /\ RenewResumes THEN "running" ELSE @]
+  /\ renew' = [renew EXCEPT ![b] = "idle"]
+  /\ UNCHANGED <<stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
 ---- \* sweep(): claims the entry as deleted, then deletes at the provider
 
@@ -368,13 +402,13 @@ SweepClaim(b) ==
   /\ keep[b] = "idle"
   /\ stored' = [stored EXCEPT ![b] = "deleted"]
   /\ sweep' = [sweep EXCEPT ![b] = "deleting"]
-  /\ UNCHANGED <<live, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen>>
+  /\ UNCHANGED <<renew, live, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen>>
 
 SweepLands(b) ==
   /\ sweep[b] = "deleting"
   /\ live' = [live EXCEPT ![b] = "deleted"]
   /\ sweep' = [sweep EXCEPT ![b] = "idle"]
-  /\ UNCHANGED <<stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen>>
+  /\ UNCHANGED <<renew, stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen>>
 
 ----
 
@@ -389,6 +423,7 @@ Next ==
     \/ ResumeOk(b) \/ ResumeExpired(b) \/ ResumeFails(b) \/ FailRead(b) \/ FailApply(b)
     \/ KeepSend(b) \/ KeepLands(b) \/ KeepOk(b) \/ KeepFails(b)
     \/ SweepClaim(b) \/ SweepLands(b)
+    \/ RenewSend(b) \/ RenewLands(b)
 
 Spec == Init /\ [][Next]_vars
 
@@ -409,6 +444,7 @@ TypeOK ==
   /\ psnap \in [Boxes -> {"absent", "running", "stopped"}]
   /\ pseen \in [Boxes -> Seen]
   /\ sweep \in [Boxes -> {"idle", "deleting"}]
+  /\ renew \in [Boxes -> {"idle", "flying"}]
 
 \* The promise.
 CapHolds == Cardinality({b \in Boxes : live[b] = "running"}) <= Max
