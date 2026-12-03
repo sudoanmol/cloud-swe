@@ -97,7 +97,8 @@ export const Changes = z.strictObject({
     added: z.int().nonnegative(),
     removed: z.int().nonnegative(),
   }),
-  // More than 1,000 changed files, more than 5,000 untracked files, or more than 3 MB of Git's answer.
+  // More than 1,000 changed files, more than 5,000 untracked files, more than 3 MB of Git's answer, or patches past
+  // `patchBytes`: then one file's patch is cut (`patchTruncated`) and every later file's patch is null.
   truncated: z.boolean(),
 });
 

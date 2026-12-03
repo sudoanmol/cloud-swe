@@ -244,7 +244,8 @@ export async function readChanges(
       head: head || null,
       files,
       totals: { files: records.files.length, added: sum('added'), removed: sum('removed') },
-      truncated: !records.complete || more === '1' || records.files.length > CHANGES_LIMITS.files,
+      truncated:
+        !records.complete || more === '1' || records.files.length > CHANGES_LIMITS.files || (query.patches && cut),
     }),
   );
 }

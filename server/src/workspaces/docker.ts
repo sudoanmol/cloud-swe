@@ -130,11 +130,14 @@ export async function deleteDockerWorkspace(env: DockerEnv, sandboxId: string, s
   await workspaceRequest(env, 'DELETE', sandboxId, signal);
 }
 
+// Room for the largest command output as JSON, where escaping can double it (a NUL becomes six bytes).
+const RESPONSE_BYTES = 8_000_000;
+
 // The Docker double returns JSON bounded by size, which each operation validates with its own schema.
 async function boundedJson<Value>(response: Response, schema: z.ZodType<Value>): Promise<Value> {
   if (!response.body) throw new Error('Sandbox response missing');
 
-  return schema.parse(JSON.parse((await boundedBytes(response.body, 2_000_000)).toString()));
+  return schema.parse(JSON.parse((await boundedBytes(response.body, RESPONSE_BYTES)).toString()));
 }
 
 export function dockerSandbox(env: DockerEnv, sandboxId: string): SandboxApi {

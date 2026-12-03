@@ -213,6 +213,24 @@ test('files and changes are read from a running sandbox, inside the workspace on
 
     assert.equal(await refused(`${base}/files/search?query=%00`, 400), 'invalid_request');
 
+    // Past 2 MB of patches, the file the cut lands in is marked and every later file's patch is left out.
+    const big = await sandboxRun(
+      workspace,
+      'cd hello && rm -rf many && yes line | head -c 1500000 > big1.txt && yes line | head -c 1500000 > big2.txt',
+    );
+
+    assert.equal(big.code, 0, big.output);
+    const cut = Changes.parse(await read(`${base}/changes?scope=uncommitted`));
+    assert.equal(cut.truncated, true);
+
+    const after = (path: string) => cut.files.find((file) => file.path === path);
+    assert.ok(after('big1.txt')?.patch);
+    assert.equal(after('big1.txt')?.patchTruncated, false);
+    assert.equal(after('big2.txt')?.patchTruncated, true);
+    assert.ok(after('big2.txt')?.patch?.startsWith('diff --git a/big2.txt b/big2.txt\n'));
+    assert.equal(after('untracked.txt')?.patch, null);
+    assert.equal(cut.files.filter((file) => file.patchTruncated).length, 1);
+
     // An unknown session is 404 before its query is looked at.
     const unknown = `/v1/sessions/${crypto.randomUUID()}`;
     assert.equal(await refused(`${unknown}/files/search?query=`, 404), 'session_not_found');
