@@ -1,6 +1,6 @@
 /**
  * Path: protocol/src/index.ts
- * Used by: the @cloud-swe/protocol package export; the server and any client, protocol/src/{native,storage,tools}.ts.
+ * Used by: the @cloud-swe/protocol package export; the server and any client, protocol/src/{native,search,storage,tools}.ts.
  * Purpose: The public API contract: sessions, the session list, messages, receipts, snapshots, events and error envelopes.
  */
 

@@ -34,6 +34,7 @@ import {
   ToolOutcome,
 } from '../src/index.ts';
 import { Question } from '../src/interaction.ts';
+import { SearchSessionsResponse } from '../src/search.ts';
 
 const DIR = new URL('../fixtures/', import.meta.url);
 
@@ -289,6 +290,22 @@ const FIXTURES = new Map<string, Sample>([
   [
     'ListSessionsResponse',
     [ListSessionsResponse, { sessions: [sessionSummary(session, 'Fixed the token check.')], nextCursor: null }],
+  ],
+  [
+    'SearchSessionsResponse',
+    [
+      SearchSessionsResponse,
+      {
+        results: [
+          { session: sessionSummary(session, 'Fixed the token check.'), match: { field: 'title' } },
+          {
+            session: sessionSummary(session, 'Fixed the token check.'),
+            match: { field: 'preview', snippet: 'Fixed the token check.' },
+          },
+        ],
+        nextCursor: 'YWN0aXZpdHk6MjAyNi0xMi0wM1QxMDowMDowMC4wMDBaOi4uLg',
+      },
+    ],
   ],
   ['OperationReceipt', [OperationReceipt, { ...receipt, action: 'submit_message' }]],
   [
