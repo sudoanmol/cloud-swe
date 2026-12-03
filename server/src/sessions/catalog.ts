@@ -1,7 +1,7 @@
 /**
  * Path: server/src/sessions/catalog.ts
  * Used by: server/src/{env,index}.ts.
- * Purpose: The Catalog DO: the account-wide session lists and workspace index, session creation, the private RPC a Thread uses to reach its sandbox and update its list row, and the alarm that deletes idle sandboxes and expired archived sessions.
+ * Purpose: The Catalog DO: the account-wide session lists, their search and the workspace index, session creation, the private RPC a Thread uses to reach its sandbox and update its list row, and the alarm that deletes idle sandboxes and expired archived sessions.
  */
 
 import { type CreateSessionRequest, CreateSessionResponse, type Session, sessionSummary } from '@cloud-swe/protocol';
@@ -11,6 +11,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { credentialsStub, type Env, threadStub } from '../env.ts';
 import { apiError, handleError } from '../errors.ts';
 import {
+  allSummaries,
   fillSummaries,
   indexSession,
   isDeleted,
@@ -23,6 +24,7 @@ import {
 } from './catalog-store.ts';
 import { admitCreation } from './create.ts';
 import { runDeletions, scheduleArchived } from './deletion.ts';
+import { searchPage } from './search.ts';
 import { storedSummary } from './summary.ts';
 import { WorkspaceLifecycle } from './workspace-lifecycle.ts';
 
@@ -79,6 +81,14 @@ export class Catalog extends DurableObject<Env> {
   /** A page of a list, read from list rows alone: no session is asked. `before` is a previous page's last key. */
   async listSessions(list: SessionList, before: string | undefined, limit: number) {
     return listSummaries(this.ctx.storage, list, before, limit);
+  }
+
+  /**
+   * Every session whose list row matches `query`, from both lists, read from list rows alone: no session is asked.
+   * `after` is a previous page's last position.
+   */
+  async searchSessions(query: string, after: string | undefined, limit: number) {
+    return searchPage(await allSummaries(this.ctx.storage), query, after, limit);
   }
 
   /** Private RPC: a session's list row, written by the session whenever its summary changes. */

@@ -27,6 +27,7 @@ import { ChangesQuery, RefsQuery } from '@cloud-swe/protocol/changes';
 import { AnswerSecretRequest, SecretRequestParams } from '@cloud-swe/protocol/environments';
 import { FilePathQuery, FileSearchQuery } from '@cloud-swe/protocol/files';
 import { AnswerQuestionRequest, QuestionParams } from '@cloud-swe/protocol/interaction';
+import { SearchSessionsQuery, SearchSessionsResponse } from '@cloud-swe/protocol/search';
 import { ArchivedListPosition, SummaryListPosition } from '@cloud-swe/protocol/storage';
 import type { Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -158,6 +159,26 @@ export function sessionRoutes(app: App): void {
     const { sessions, next } = await catalogStub(c.env).listSessions(list, before, parsed.data.limit);
 
     return c.json(ListSessionsResponse.parse({ sessions, nextCursor: next === undefined ? null : btoa(next) }));
+  });
+
+  // Before /v1/sessions/:sessionId, which would take `search` as a session ID. Every session, archived ones too.
+  app.get('/v1/sessions/search', async (c) => {
+    const parsed = SearchSessionsQuery.safeParse(c.req.query());
+
+    if (!parsed.success) return apiError('invalid_request');
+    let after: string | undefined;
+
+    if (parsed.data.cursor) {
+      try {
+        after = SummaryListPosition.parse(atob(parsed.data.cursor));
+      } catch {
+        return apiError('invalid_cursor');
+      }
+    }
+
+    const { results, next } = await catalogStub(c.env).searchSessions(parsed.data.query, after, parsed.data.limit);
+
+    return c.json(SearchSessionsResponse.parse({ results, nextCursor: next === undefined ? null : btoa(next) }));
   });
 
   app.get(

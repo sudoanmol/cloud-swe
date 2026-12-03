@@ -286,6 +286,19 @@ export async function listSummaries(
   };
 }
 
+/** Every list row of the account, main and archived, as the list shows them. A row that no longer parses is left out. */
+export async function allSummaries(storage: Pick<DurableObjectStorage, 'list'>) {
+  const lists = await Promise.all(['activity:', 'archived:'].map((prefix) => storage.list({ prefix })));
+
+  return lists.flatMap((rows) =>
+    [...rows.values()].flatMap((raw) => {
+      const row = reading(StoredSessionSummary).safeParse(raw);
+
+      return row.success ? [summaryView(row.data)] : [];
+    }),
+  );
+}
+
 /** Sandboxes that run or are being created. Stored state only, so it costs no provider call. */
 export async function runningCount(storage: Pick<DurableObjectStorage, 'list'>, except?: string): Promise<number> {
   const entries = await listWorkspaces(storage);

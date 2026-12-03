@@ -30,9 +30,10 @@
   Run it: pnpm verify
   SandboxCap.cfg takes a second with two boxes. Three boxes with Max = 2 take about five minutes.
 
-  Last confirmed against the code on 2026-12-02 (a model choice at admission adds no step; the
-  app's reads take the binding from Catalog.runningWorkspace, which never resumes, and are
-  SandboxCall steps).
+  Last confirmed against the code on 2026-12-03 (chat search only reads list rows in
+  catalog-store.ts and leaves runningCount unchanged; before that, 2026-12-02: a model choice at
+  admission adds no step, and the app's reads take the binding from Catalog.runningWorkspace,
+  which never resumes, and are SandboxCall steps).
 *)
 EXTENDS Naturals, FiniteSets
 
