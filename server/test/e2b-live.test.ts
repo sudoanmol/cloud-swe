@@ -163,7 +163,7 @@ test('E2B refuses an unknown template with nothing created', { skip: !live, time
 test(
   'through the Worker, a command survives a pause, and a message resumes the sandbox with its processes',
   { skip: !live, timeout: 300_000 },
-  async (t) => {
+  async () => {
     const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-e2b-'));
     const bodies: string[] = [];
     const call = (id: string, name: string, args: ToolCall['arguments']) => ({ id, name, arguments: args });
@@ -311,15 +311,8 @@ test(
       await setTimeout(3000);
       assert.equal(await Sandbox.pause(sandboxId, { apiKey }), true);
 
-      // Mid-run, a read of the paused sandbox answers 409. Its state afterwards is only recorded: the run's own command
-      // can resume it (SandboxCallResumes). The idle read below is the one that proves a read never wakes it.
-      const pausedBefore = (await Sandbox.getInfo(sandboxId, { apiKey })).state;
-      const midRun = await api(`${path}/files`);
-      assert.equal(midRun.status, 409, await midRun.clone().text());
-      assert.equal(ApiError.parse(await midRun.json()).error.code, 'sandbox_not_running');
-      t.diagnostic(
-        `mid-run read: ${pausedBefore} before, ${(await Sandbox.getInfo(sandboxId, { apiKey })).state} after`,
-      );
+      // No read here: while a run is active its keep-alive resumes a paused sandbox every interval (2 s here), so a read
+      // might find it paused or running. The idle read below, with no run, is the one that proves a read never wakes it.
 
       // The branch only E2B takes: a message resumes the sandbox, and its open command stays open.
       await message('A follow-up while paused', 'followUp');
