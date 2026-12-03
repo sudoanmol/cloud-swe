@@ -35,7 +35,7 @@ against a real server.
 | The API contract                    | `protocol/README.md`, `protocol/src/*.ts`, `protocol/fixtures/`                                                      |
 | Server behaviour                    | `server/README.md`                                                                                                   |
 | The design                          | Paper, file "Cloud SWE iOS — Polish", page "V2 — Fusion". Start with the artboard "00 Read me — V2 decisions"        |
-| How to write the Swift              | Skills in `.agents/skills/`: `write-swift`, `liquid-glass-design`, `apple-design`, `ios-app-patterns`                |
+| How to write the Swift              | The existing code in `ios/CloudSWE/` and Apple's documentation (the Xcode MCP's `DocumentationSearch`)               |
 | How to build, run and drive the app | "Commands" below for the Simulator; `ios/scripts/wd.ts` and the Appium line in `AGENTS.md` Lessons for a real iPhone |
 
 ## Rules for every agent
