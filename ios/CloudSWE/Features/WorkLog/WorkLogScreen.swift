@@ -34,7 +34,7 @@ struct WorkLogScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(DSColor.surface)
-        .presentationDetents([.fraction(0.74), .large])
+        .presentationDetents([.fraction(0.80), .large])
         .presentationDragIndicator(.hidden)
         .presentationBackground(DSColor.surface)
         .presentationCornerRadius(DSRadius.sheet)
@@ -84,10 +84,18 @@ struct WorkLogScreen: View {
     }
 
     private var actions: WorkLogActions {
-        let session = store.session?.id
-        return WorkLogActions(
-            openCommand: { entry in if let session { navigator.open(.commandOutput(session, entry)) } },
-            openFile: { path in if let session { navigator.open(.fileView(session, path: path, line: nil)) } },
+        WorkLogActions(
+            openCommand: { entry in
+                if let session = store.session {
+                    navigator.open(.commandOutput(session.id, entry))
+                }
+            },
+            openFile: { path in
+                guard let session = store.session,
+                    let workspace = WorkLogPaths.workspace(path, in: session)
+                else { return }
+                navigator.open(.fileView(session.id, path: workspace, line: nil))
+            },
             openLink: { url in openURL(url) })
     }
 

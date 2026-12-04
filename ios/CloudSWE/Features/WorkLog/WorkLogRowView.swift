@@ -224,7 +224,11 @@ struct WorkLogRowView: View {
     }
 
     private var hint: String {
-        if canExpand { return "Shows the calls this step made" }
+        if canExpand {
+            if step.icon == .thought { return "Shows the whole thought" }
+            if !step.nested.isEmpty { return "Shows the calls this script made" }
+            return "Shows the calls this step made"
+        }
         if step.link != nil { return "Opens in the browser" }
         if step.output != nil { return "Opens the command output" }
         return "Opens the file"

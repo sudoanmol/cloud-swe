@@ -168,6 +168,16 @@ struct WorkLogLayoutTests {
         #expect(log(entries, session: nil).steps.isEmpty)
     }
 
+    @Test func mapsAToolsPathIntoTheBaseRepository() {
+        let session = WorkLogSamples.boardSession
+        #expect(WorkLogPaths.workspace("Scoreboard.tsx", in: session) == "bubbles/Scoreboard.tsx")
+        #expect(WorkLogPaths.workspace("bubbles/Scoreboard.tsx", in: session) == "bubbles/Scoreboard.tsx")
+        #expect(WorkLogPaths.workspace("./bubbles/styles.css", in: session) == "bubbles/styles.css")
+        #expect(WorkLogPaths.workspace("../secret", in: session) == nil)
+        #expect(WorkLogPaths.workspace("/home/user/x", in: session) == nil)
+        #expect(WorkLogPaths.workspace("x", in: nil) == "x")
+    }
+
     private func firstLine(of entry: Entry) -> String {
         guard case .message(let message) = entry.body else { return "" }
         let text =
