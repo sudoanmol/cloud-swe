@@ -1,260 +1,205 @@
-import Foundation
 import Testing
 
 @testable import CloudSWE
 
 @Suite(.timeLimit(.minutes(1)))
 struct ChangesModelTests {
-    private let sessionID = SampleState.retryChat.id
+    private let session = Sample.session()
 
-    private func makeService(
-        changes: Changes? = nil,
-        refs: GitRefs? = Sample.gitRefs()
-    ) -> SampleService {
+    private func makeService(changes: Changes = ChangesSamples.board) -> SampleService {
         var state = SampleState.chats
-        state.changes = changes ?? Self.threeFileChanges
-        state.refs = refs
+        state.store(session)
+        state.changes = changes
+        state.refs = Sample.gitRefs()
         return SampleService(state)
     }
 
-    private static var threeFileChanges: Changes {
-        Changes(
-            repo: "cloud-swe",
-            scope: Open(.branch),
-            base: .init(ref: "origin/main", sha: "9f2c1e7a4b8d"),
-            head: "3a71d05c9e42",
-            files: [
-                Sample.fileChange("server/src/git/proxy.ts", added: 38, removed: 6, patch: CodeViewerSamples.proxyPatch),
-                Sample.fileChange("server/test/proxy.test.ts", status: .added, added: 44, removed: 0, patch: CodeViewerSamples.testPatch),
-                FileChange(
-                    path: "docs/architecture.png", oldPath: nil, status: Open(.added),
-                    added: nil, removed: nil, binary: true, patch: nil, patchTruncated: false
-                ),
-            ],
-            totals: .init(files: 3, added: 82, removed: 6),
-            truncated: false
-        )
+    private func makeModel(_ service: SampleService, session: Session? = nil) -> ChangesModel {
+        ChangesModel(session: session ?? self.session, service: service)
     }
 
-    @Test func loadIfNeededFetchesOnceAndLoadsRefs() async throws {
-        let service = makeService()
-        let model = ChangesModel(sessionID: sessionID, service: service, workspaceState: .running)
-
-        await model.loadIfNeeded()
-        await model.loadIfNeeded()
-
-        #expect(service.calls(to: .changes).count == 1)
-        #expect(service.calls(to: .gitRefs).count == 1)
-        let loaded = try #require(model.state.value)
-        #expect(loaded.files.count == 3)
-        #expect(model.refs?.head.branch == "retry-429")
-        #expect(model.comparisonLabel == .range(from: "retry-429", to: "origin/main"))
-    }
-
-    @Test func wakingIsTrueOnlyWhileSleepingSandboxReadIsInFlight() async {
-        let service = makeService()
-        let gate = service.holdNext(.changes)
-        let model = ChangesModel(sessionID: sessionID, service: service, workspaceState: .stopped)
-
-        #expect(model.isWaking)
-        #expect(!model.canOpenCompare)
-
-        let task = Task { await model.loadIfNeeded() }
-        await Task.yield()
-        #expect(model.isWaking)
-
-        gate.release()
-        await task.value
-
-        #expect(!model.isWaking)
-        #expect(model.canOpenCompare)
-        #expect(model.state.value != nil)
-    }
-
-    @Test func runningSandboxShowsRegularLoadingNotWaking() {
-        let service = makeService()
-        let model = ChangesModel(sessionID: sessionID, service: service, workspaceState: .running)
-        #expect(!model.isWaking)
-    }
-
-    @Test func sandboxDeletedSkipsRefsAndBlocksCompare() async {
-        let service = makeService()
-        service.onEvery(.changes, .fail(.refusal(.sandboxDeleted)))
-        let model = ChangesModel(sessionID: sessionID, service: service, workspaceState: .deleted)
-
-        await model.loadIfNeeded()
-
-        #expect(service.calls(to: .changes).count == 1)
-        #expect(service.calls(to: .gitRefs).isEmpty)
-        if case .failed(let error) = model.state {
-            #expect(error.code == .sandboxDeleted)
-        } else {
-            Issue.record("Expected sandboxDeleted failure")
+    /// The queries of the reads of changes, oldest first.
+    private func changeQueries(_ service: SampleService) -> [ChangesQuery] {
+        service.calls.compactMap { call in
+            if case .changes(_, let query) = call { query } else { nil }
         }
-        #expect(!model.canOpenCompare)
     }
 
-    @Test func sandboxLimitCanRecoverOnRetry() async {
+    private func refQueries(_ service: SampleService) -> [RefsQuery] {
+        service.calls.compactMap { call in
+            if case .gitRefs(_, let query) = call { query } else { nil }
+        }
+    }
+
+    @Test func opensWithOneReadOfEachAndReadsNothingOnComingBack() async {
+        let service = makeService()
+        let model = makeModel(service)
+
+        await model.loadMissing()
+        await model.loadMissing()
+
+        #expect(model.changes.value?.files.count == 3)
+        #expect(model.refs.value?.head.branch == "retry-429")
+        #expect(changeQueries(service) == [ChangesQuery()])
+        #expect(refQueries(service) == [RefsQuery()])
+    }
+
+    @Test func aFailedFirstReadCanBeTriedAgain() async {
         let service = makeService()
         service.onNext(.changes, .fail(.refusal(.sandboxLimitReached)))
-        let model = ChangesModel(sessionID: sessionID, service: service, workspaceState: .stopped)
+        let model = makeModel(service)
 
-        await model.loadIfNeeded()
-        if case .failed(let error) = model.state {
-            #expect(error.code == .sandboxLimitReached)
-        } else {
-            Issue.record("Expected sandboxLimitReached failure")
-        }
+        await model.loadMissing()
+        #expect(model.changes == .failed(.refusal(.sandboxLimitReached)))
+
+        await model.retry()
+        #expect(model.changes.value != nil)
+    }
+
+    @Test func pullingToRefreshKeepsTheDiffUntilTheAnswerComes() async {
+        let service = makeService()
+        let model = makeModel(service)
+        await model.loadMissing()
+        let gate = service.holdNext(.changes)
+        service.update { $0.changes = ChangesSamples.cutShort }
+
+        let refresh = Task { await model.refresh() }
+        await gate.arrived()
+        #expect(model.changes.value?.truncated == false)
+
+        gate.release()
+        await refresh.value
+        #expect(model.changes.value?.truncated == true)
+    }
+
+    @Test func aFailedRefreshKeepsTheDiffAndSaysSoUntilOneWorks() async {
+        let service = makeService()
+        let model = makeModel(service)
+        await model.loadMissing()
+        let shown = model.changes
+        service.onNext(.changes, .fail(.noAnswer))
 
         await model.refresh()
-        #expect(model.state.value != nil)
-        #expect(model.refs != nil)
+        #expect(model.changes == shown)
+        #expect(model.refreshFailure == .noAnswer)
+
+        await model.refresh()
+        #expect(model.refreshFailure == nil)
     }
 
-    @Test func collapseAllOnlyTogglesFoldableFiles() async {
+    @Test func anotherComparisonReadsTheChangesOnly() async {
         let service = makeService()
-        let model = ChangesModel(
-            sessionID: sessionID,
-            service: service,
-            workspaceState: .running,
-            initialCollapsed: ["server/test/proxy.test.ts", "docs/architecture.png"]
-        )
+        let model = makeModel(service)
+        await model.loadMissing()
+        model.collapsed = [CodeViewerSamples.proxyPath]
 
-        await model.loadIfNeeded()
+        model.compare(.uncommitted)
+        #expect(model.changes == .loading)
+        #expect(model.collapsed.isEmpty)
+        await model.loadMissing()
 
-        #expect(model.foldablePaths == ["server/src/git/proxy.ts", "server/test/proxy.test.ts"])
-        #expect(model.collapsedPaths == ["server/test/proxy.test.ts"])
-        #expect(!model.areAllCollapsed)
-
-        model.toggleCollapseAll()
-        #expect(model.collapsedPaths == ["server/src/git/proxy.ts", "server/test/proxy.test.ts"])
-        #expect(model.areAllCollapsed)
-
-        model.toggleCollapseAll()
-        #expect(model.collapsedPaths.isEmpty)
-        #expect(!model.areAllCollapsed)
+        #expect(changeQueries(service).map(\.scope) == [.branch(), .uncommitted])
+        #expect(refQueries(service).count == 1)
+        #expect(model.changes.value?.scope.known == .uncommitted)
     }
 
-    @Test func selectingEquivalentScopeMakesNoExtraRead() async {
+    @Test func theSameComparisonKeepsWhatIsShown() async {
         let service = makeService()
-        let model = ChangesModel(sessionID: sessionID, service: service, workspaceState: .running)
-        await model.loadIfNeeded()
+        let model = makeModel(service)
+        await model.loadMissing()
 
-        model.selectScope(.branch(base: "origin/main"))
-        await Task.yield()
+        model.compare(.branch())
 
-        #expect(service.calls(to: .changes).count == 1)
+        #expect(model.changes.value != nil)
     }
 
-    @Test func selectingNewScopeFetchesChangesWithoutRefetchingRefs() async {
+    @Test func anAnswerForAnEarlierChoiceIsDropped() async {
         let service = makeService()
-        let model = ChangesModel(sessionID: sessionID, service: service, workspaceState: .running)
-        await model.loadIfNeeded()
+        let model = makeModel(service)
+        let gate = service.holdNext(.changes)
 
-        model.selectScope(.uncommitted)
-        while model.state == .loading {
-            await Task.yield()
-        }
+        let first = Task { await model.loadMissing() }
+        await gate.arrived()
+        model.compare(.uncommitted)
+        gate.release()
+        await first.value
 
-        #expect(service.calls(to: .changes).count == 2)
-        #expect(service.calls(to: .gitRefs).count == 1)
-        #expect(model.scope == .uncommitted)
-        #expect(model.state.value?.scope.known == .uncommitted)
+        #expect(model.changes == .loading)
     }
 
-    @Test func truncatedChangesExposesFooter() async {
-        let truncated = Changes(
-            repo: "cloud-swe",
-            scope: Open(.branch),
-            base: .init(ref: "origin/main", sha: "9f2c1e7a4b8d"),
-            head: "3a71d05c9e42",
-            files: [Sample.fileChange("a.ts", patch: nil)],
-            totals: .init(files: 1_000, added: 24_310, removed: 9_877),
-            truncated: true
-        )
-        let service = makeService(changes: truncated)
-        let model = ChangesModel(sessionID: sessionID, service: service, workspaceState: .running)
+    @Test func aCancelledReadIsReadAgain() async {
+        let service = makeService()
+        let model = makeModel(service)
+        let gate = service.holdNext(.changes)
 
-        await model.loadIfNeeded()
+        let first = Task { await model.loadMissing() }
+        await gate.arrived()
+        first.cancel()
+        await first.value
+        #expect(model.changes == .loading)
 
-        #expect(model.footer == "Showing the first 1,000 changed files.")
-        #expect(!model.canToggleCollapseAll)
+        await model.loadMissing()
+        #expect(model.changes.value != nil)
     }
 
-    @Test func refsFailureKeepsLoadedChangesAndCanRetry() async {
+    @Test func anotherRepositoryIsReadWithItsOwnBranches() async {
+        let service = makeService()
+        let repos = [Sample.repo(), ChangesSamples.secondRepo]
+        let model = makeModel(service, session: Sample.session(repos: repos))
+        await model.loadMissing()
+        model.compare(.uncommitted)
+
+        model.show(repo: "bubbles")
+        #expect(model.query == ChangesQuery(repo: "bubbles"))
+        #expect(model.refs == .loading)
+        await model.loadMissing()
+
+        #expect(changeQueries(service).last == ChangesQuery(repo: "bubbles"))
+        #expect(refQueries(service).last == RefsQuery(repo: "bubbles"))
+    }
+
+    @Test func aSessionWithoutABaseRepositoryReadsItsFirst() {
+        let session = Sample.session(repos: [Sample.repo(url: ChangesSamples.secondRepo.url, base: false)])
+
+        #expect(makeModel(makeService(), session: session).query.repo == "bubbles")
+        #expect(makeModel(makeService()).query.repo == nil)
+    }
+
+    @Test func branchesThatFailToLoadCanBeAskedForAgain() async {
         let service = makeService()
         service.onNext(.gitRefs, .fail(.refusal(.sandboxUnreachable)))
-        let model = ChangesModel(sessionID: sessionID, service: service, workspaceState: .running)
+        let model = makeModel(service)
+        await model.loadMissing()
+        #expect(model.changes.value != nil)
+        #expect(model.refs == .failed(.refusal(.sandboxUnreachable)))
 
-        await model.loadIfNeeded()
+        await model.retryRefs()
 
-        #expect(model.state.value != nil)
-        #expect(model.refs == nil)
-        #expect(model.refsError?.code == .sandboxUnreachable)
-
-        await model.reloadRefs()
-        #expect(model.refs != nil)
-        #expect(model.refsError == nil)
+        #expect(model.refs.value != nil)
+        #expect(changeQueries(service).count == 1)
     }
 
-    @Test func showsRepoChipOnlyWhenSessionHasMultipleRepos() {
-        let service = makeService()
-        let single = ChangesModel(
-            sessionID: sessionID, service: service, repos: [Sample.repo(url: "https://github.com/sudoanmol/cloud-swe")]
-        )
-        let multi = ChangesModel(
-            sessionID: sessionID,
-            service: service,
-            repos: [
-                Sample.repo(url: "https://github.com/sudoanmol/cloud-swe", base: true),
-                Sample.repo(url: "https://github.com/sudoanmol/bubbles", base: false),
-            ]
-        )
+    @Test func collapseAllFoldsOnlyFilesWithLines() async {
+        let model = makeModel(makeService(changes: ChangesSamples.cutShort))
+        await model.loadMissing()
+        #expect(model.canFold)
+        #expect(!model.isAllFolded)
 
-        #expect(!single.showsRepoChip)
-        #expect(multi.showsRepoChip)
-        #expect(multi.activeRepo?.path == "cloud-swe")
+        model.toggleAll()
+        #expect(model.collapsed == [CodeViewerSamples.proxyPath])
+        #expect(model.isAllFolded)
+
+        model.toggleAll()
+        #expect(model.collapsed.isEmpty)
     }
 
-    @Test func selectingAnotherRepoResetsScopeAndReloadsRefs() async {
-        let service = makeService()
-        let repos = [
-            Sample.repo(url: "https://github.com/sudoanmol/cloud-swe", base: true),
-            Sample.repo(url: "https://github.com/sudoanmol/bubbles", base: false),
-        ]
-        let model = ChangesModel(sessionID: sessionID, service: service, workspaceState: .running, repos: repos)
-        await model.loadIfNeeded()
+    @Test func thereIsNothingToFoldWithoutLines() async {
+        let binary = Sample.fileChange("logo.png", status: .added, added: nil, removed: nil, patch: nil)
+        let model = makeModel(makeService(changes: ChangesSamples.changes(files: [binary])))
 
-        model.selectScope(.uncommitted)
-        while model.state == .loading {
-            await Task.yield()
-        }
-        #expect(model.scope == .uncommitted)
+        await model.loadMissing()
 
-        // Switching to the non-base repo resets scope to branch and queries the new repo.
-        model.selectRepo("bubbles")
-        while model.state == .loading {
-            await Task.yield()
-        }
-
-        #expect(model.selectedRepo == "bubbles")
-        #expect(model.scope == .branch())
-        #expect(model.refs == nil)
-        #expect(model.activeRepo?.path == "bubbles")
-    }
-
-    @Test func modelDeallocatesCleanlyWhenInFlightFetchIsCancelled() async {
-        let service = makeService()
-        let gate = service.holdNext(.changes)
-        var model: ChangesModel? = ChangesModel(sessionID: sessionID, service: service, workspaceState: .running)
-        weak let weakModel = model
-
-        model?.selectScope(.uncommitted)
-        await Task.yield()
-        model = nil
-        gate.release()
-        await Task.yield()
-
-        #expect(weakModel == nil)
+        #expect(!model.canFold)
+        #expect(!model.isAllFolded)
     }
 }

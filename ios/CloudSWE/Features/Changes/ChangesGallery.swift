@@ -1,10 +1,10 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The gallery entries this folder owns: every Changes and Compare artboard, plus loading and failed states.
+    /// The gallery entries this folder owns: Changes, the Compare sheet and their states.
     static var changes: [GalleryEntry] {
         #if DEBUG
-        ChangesGallery.entries
+        changesScreens + compareSheets
         #else
         []
         #endif
@@ -12,192 +12,160 @@ extension GalleryCatalog {
 }
 
 #if DEBUG
-private enum ChangesGallery {
-    static var entries: [GalleryEntry] {
+extension GalleryCatalog {
+    private static var changesScreens: [GalleryEntry] {
         [
             GalleryEntry("changes", artboard: "18 Changes") {
-                ChangesSample(
-                    state: boardState(changes: boardChanges),
-                    initialCollapsed: [CodeViewerSamples.testPath, CodeViewerSamples.docsPath]
-                )
-            },
-            GalleryEntry("compare", artboard: "18b Compare") {
-                CompareSample(state: boardState(changes: boardChanges))
+                ChangesEntry(ChangesWorld { _, model in
+                    model.collapsed = [CodeViewerSamples.testPath, CodeViewerSamples.docsPath]
+                })
             },
             GalleryEntry("changes", state: "waking", artboard: "18c Changes waking") {
-                ChangesSample(
-                    state: boardState(changes: boardChanges),
-                    workspaceState: .stopped
-                ) { service in
+                ChangesEntry(ChangesWorld(workspace: .stopped) { service, _ in
                     _ = service.holdNext(.changes)
                     _ = service.holdNext(.gitRefs)
-                }
+                })
             },
             GalleryEntry("changes", state: "cut-short", artboard: "18d Changes cut short") {
-                ChangesSample(state: boardState(changes: cutShortChanges))
+                ChangesEntry(ChangesWorld(changes: ChangesSamples.cutShort))
             },
             GalleryEntry("changes", state: "empty", artboard: "18e No changes") {
-                ChangesSample(state: boardState(changes: emptyChanges))
+                ChangesEntry(ChangesWorld(changes: ChangesSamples.changes(files: [])))
             },
             GalleryEntry("changes", state: "deleted", artboard: "18f Sandbox deleted") {
-                ChangesSample(
-                    state: boardState(changes: boardChanges),
-                    workspaceState: .deleted
-                ) { service in
-                    service.onEvery(.changes, .fail(.refusal(.sandboxDeleted)))
-                    service.onEvery(.gitRefs, .fail(.refusal(.sandboxDeleted)))
-                }
+                ChangesEntry(ChangesWorld(workspace: .deleted) { service, _ in service.refuseReads(.sandboxDeleted) })
             },
             GalleryEntry("changes", state: "limit", artboard: "18g Wake blocked by limit") {
-                ChangesSample(
-                    state: boardState(changes: boardChanges),
-                    workspaceState: .stopped
-                ) { service in
-                    service.onEvery(.changes, .fail(.refusal(.sandboxLimitReached)))
-                    service.onEvery(.gitRefs, .fail(.refusal(.sandboxLimitReached)))
-                }
+                ChangesEntry(ChangesWorld(workspace: .stopped) { service, _ in
+                    service.refuseReads(.sandboxLimitReached)
+                })
             },
             GalleryEntry("changes", state: "loading", artboard: "not drawn") {
-                ChangesSample(
-                    state: boardState(changes: boardChanges),
-                    workspaceState: .running
-                ) { service in
+                ChangesEntry(ChangesWorld { service, _ in
                     _ = service.holdNext(.changes)
                     _ = service.holdNext(.gitRefs)
-                }
+                })
             },
             GalleryEntry("changes", state: "failed", artboard: "not drawn") {
-                ChangesSample(
-                    state: boardState(changes: boardChanges),
-                    workspaceState: .running
-                ) { service in
-                    service.onEvery(.changes, .fail(.refusal(.sandboxUnreachable)))
-                    service.onEvery(.gitRefs, .fail(.refusal(.sandboxUnreachable)))
+                ChangesEntry(ChangesWorld { service, _ in service.refuseReads(.sandboxUnreachable) })
+            },
+            // A pull to refresh that got no answer: the diff stays.
+            GalleryEntry("changes", state: "refresh-failed", artboard: "not drawn") {
+                ChangesEntry(ChangesWorld()) { world in
+                    await world.model.loadMissing()
+                    world.service.onNext(.changes, .fail(.noAnswer))
+                    await world.model.refresh()
                 }
+            },
+            // More diff than the screen holds, cut short. Pulling to refresh brings one file more.
+            GalleryEntry("changes", state: "long", artboard: "not drawn") {
+                ChangesEntry(ChangesWorld(changes: ChangesSamples.long(files: 12))) { world in
+                    await world.model.loadMissing()
+                    world.service.update { $0.changes = ChangesSamples.long(files: 13) }
+                }
+            },
+            GalleryEntry("changes", state: "repositories", artboard: "not drawn") {
+                ChangesEntry(ChangesWorld(repos: [Sample.repo(), ChangesSamples.secondRepo]))
             },
         ]
     }
 
-    private static func boardState(changes: Changes) -> SampleState {
-        var state = SampleState.chats
-        state.changes = changes
-        state.refs = Sample.gitRefs()
-        return state
-    }
-
-    private static var boardChanges: Changes {
-        Changes(
-            repo: "cloud-swe",
-            scope: Open(.branch),
-            base: .init(ref: "origin/main", sha: "9f2c1e7a4b8d"),
-            head: "3a71d05c9e42",
-            files: [
-                FileChange(
-                    path: CodeViewerSamples.proxyPath, oldPath: nil, status: Open(.modified),
-                    added: 38, removed: 6, binary: false, patch: CodeViewerSamples.proxyPatch, patchTruncated: false
-                ),
-                FileChange(
-                    path: CodeViewerSamples.testPath, oldPath: nil, status: Open(.added),
-                    added: 44, removed: 0, binary: false, patch: CodeViewerSamples.testPatch, patchTruncated: false
-                ),
-                FileChange(
-                    path: CodeViewerSamples.docsPath, oldPath: nil, status: Open(.modified),
-                    added: 4, removed: 6, binary: false, patch: CodeViewerSamples.docsPatch, patchTruncated: false
-                ),
-            ],
-            totals: .init(files: 3, added: 86, removed: 12),
-            truncated: false
-        )
-    }
-
-    private static var cutShortChanges: Changes {
-        Changes(
-            repo: "cloud-swe",
-            scope: Open(.branch),
-            base: .init(ref: "origin/main", sha: "9f2c1e7a4b8d"),
-            head: "3a71d05c9e42",
-            files: [
-                FileChange(
-                    path: CodeViewerSamples.proxyPath, oldPath: nil, status: Open(.modified),
-                    added: 38, removed: 6, binary: false, patch: CodeViewerSamples.proxyPatch, patchTruncated: true
-                ),
-                FileChange(
-                    path: CodeViewerSamples.testPath, oldPath: nil, status: Open(.added),
-                    added: 44, removed: 0, binary: false, patch: nil, patchTruncated: false
-                ),
-                FileChange(
-                    path: "docs/architecture.png", oldPath: nil, status: Open(.added),
-                    added: nil, removed: nil, binary: true, patch: nil, patchTruncated: false
-                ),
-            ],
-            totals: .init(files: 1_000, added: 24_310, removed: 9_877),
-            truncated: true
-        )
-    }
-
-    private static var emptyChanges: Changes {
-        Changes(
-            repo: "cloud-swe",
-            scope: Open(.branch),
-            base: .init(ref: "origin/main", sha: "9f2c1e7a4b8d"),
-            head: "3a71d05c9e42",
-            files: [],
-            totals: .init(files: 0, added: 0, removed: 0),
-            truncated: false
-        )
+    private static var compareSheets: [GalleryEntry] {
+        [
+            GalleryEntry("compare", artboard: "18b Compare") { CompareEntry(ChangesWorld()) },
+            GalleryEntry("compare", state: "commits", artboard: "not drawn") {
+                CompareEntry(ChangesWorld(), page: .commits)
+            },
+            GalleryEntry("compare", state: "loading", artboard: "not drawn") {
+                CompareEntry(ChangesWorld { service, _ in _ = service.holdNext(.gitRefs) })
+            },
+            GalleryEntry("compare", state: "failed", artboard: "not drawn") {
+                CompareEntry(ChangesWorld { service, _ in service.refuseReads(.sandboxUnreachable) })
+            },
+        ]
     }
 }
 
-private struct ChangesSample: View {
-    @State private var model: ChangesModel
+/// The sample chat of the board's Changes screens, its service and the model on it.
+private struct ChangesWorld {
+    let service: SampleService
+    let session: Session
+    let model: ChangesModel
 
     init(
-        state: SampleState,
-        workspaceState: Workspace.State = .running,
-        initialCollapsed: Set<String> = [],
-        prepare: (SampleService) -> Void = { _ in }
+        changes: Changes = ChangesSamples.board, workspace: Workspace.State = .running,
+        repos: [Repo] = [Sample.repo()], prepare: (SampleService, ChangesModel) -> Void = { _, _ in }
     ) {
-        let service = SampleService(state)
-        prepare(service)
-        _model = State(
-            initialValue: ChangesModel(
-                sessionID: SampleState.retryChat.id,
-                service: service,
-                workspaceState: workspaceState,
-                repos: SampleState.retryChat.repos,
-                initialCollapsed: initialCollapsed
-            )
-        )
+        session = Sample.session(workspace: workspace, repos: repos)
+        var state = SampleState.chats
+        state.store(session)
+        state.changes = changes
+        state.refs = Sample.gitRefs()
+        service = SampleService(state)
+        model = ChangesModel(session: session, service: service)
+        prepare(service, model)
+    }
+}
+
+/// The screen pushed on a stack, as the app shows it, so the bar and its back button are real. `before` runs first,
+/// for a state that takes a read or two to reach.
+private struct ChangesEntry: View {
+    @State private var world: ChangesWorld
+    @State private var isReady: Bool
+    @State private var path = [0]
+    private let before: ((ChangesWorld) async -> Void)?
+
+    init(_ world: ChangesWorld, before: ((ChangesWorld) async -> Void)? = nil) {
+        _world = State(initialValue: world)
+        _isReady = State(initialValue: before == nil)
+        self.before = before
     }
 
     var body: some View {
-        ChangesScreen(model: model)
+        NavigationStack(path: $path) {
+            DSColor.background
+                .ignoresSafeArea()
+                .navigationDestination(for: Int.self) { _ in
+                    if isReady {
+                        ChangesScreen(session: world.session, model: world.model)
+                    } else {
+                        DSColor.background
+                            .ignoresSafeArea()
+                            .task {
+                                await before?(world)
+                                isReady = true
+                            }
+                    }
+                }
+        }
     }
 }
 
-/// 18b Compare, presented in a real sheet over a plain background so its detents and glass are real.
-private struct CompareSample: View {
-    @State private var model: ChangesModel
+/// The Compare sheet in a real sheet over a plain background.
+private struct CompareEntry: View {
+    @State private var world: ChangesWorld
+    private let page: CompareSheet.Page
 
-    init(state: SampleState) {
-        let service = SampleService(state)
-        _model = State(
-            initialValue: ChangesModel(
-                sessionID: SampleState.retryChat.id,
-                service: service,
-                workspaceState: .running,
-                repos: SampleState.retryChat.repos
-            )
-        )
+    init(_ world: ChangesWorld, page: CompareSheet.Page = .comparisons) {
+        _world = State(initialValue: world)
+        self.page = page
     }
 
     var body: some View {
         DSColor.background
             .ignoresSafeArea()
-            .task { await model.loadRefsIfNeeded() }
+            .task { await world.model.loadMissing() }
             .sheet(isPresented: .constant(true)) {
-                CompareSheet(model: model, onDismiss: {})
+                CompareSheet(model: world.model, repo: world.session.repos.first, page: page)
             }
+    }
+}
+
+extension SampleService {
+    /// Every read Changes makes is refused the same way.
+    fileprivate nonisolated func refuseReads(_ code: ApiErrorCode) {
+        onEvery(.changes, .fail(.refusal(code)))
+        onEvery(.gitRefs, .fail(.refusal(code)))
     }
 }
 #endif

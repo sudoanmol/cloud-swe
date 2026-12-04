@@ -1,273 +1,134 @@
-import Foundation
 import Observation
 
-/// Drives `ChangesScreen` and `CompareSheet`: loads diffs and Git refs on open, on scope or repository change,
-/// and on pull to refresh. Never polls (each read wakes a sleeping sandbox and extends its idle timer).
+/// What `ChangesScreen` and `CompareSheet` read from the sandbox: one repository's changes for one comparison, and the
+/// branches and commits to pick another from. A read wakes a sleeping sandbox and costs money, so it happens on open,
+/// for another choice, and when the person pulls to refresh or tries again. Nothing polls.
 @Observable
 final class ChangesModel {
-    let sessionID: SessionID
-    let repos: [Repo]
+    /// The repository and comparison on screen.
+    private(set) var query: ChangesQuery
+    private(set) var changes: Loadable<Changes> = .loading
+    private(set) var refs: Loadable<GitRefs> = .loading
+    /// Why a refresh failed while an answer stayed on screen.
+    private(set) var refreshFailure: ServiceError?
+    /// The paths of the folded files.
+    var collapsed: Set<String> = []
 
-    private(set) var selectedRepo: String?
-    private(set) var scope: ChangesQuery.Scope
-    private(set) var state: Loadable<Changes> = .loading
-    private(set) var refs: GitRefs?
-    private(set) var isLoadingRefs = false
-    private(set) var refsError: ServiceError?
-    var collapsedPaths: Set<String>
-
+    private let sessionID: SessionID
     private let service: any CloudService
-    private var workspaceState: Workspace.State?
-    private var hasLoadedInitial = false
-    private var appliedInitialCollapsed = false
-    private let initialCollapsed: Set<String>
 
-    @ObservationIgnored private var generation = 0
-    @ObservationIgnored private var refsGeneration = 0
-    @ObservationIgnored nonisolated(unsafe) private var activeTask: Task<Void, Never>?
-
-    init(
-        sessionID: SessionID,
-        service: any CloudService,
-        workspaceState: Workspace.State? = nil,
-        repos: [Repo] = [],
-        initialScope: ChangesQuery.Scope = .branch(),
-        initialRepo: String? = nil,
-        initialCollapsed: Set<String> = []
-    ) {
-        self.sessionID = sessionID
+    init(session: Session, service: any CloudService) {
+        sessionID = session.id
         self.service = service
-        self.workspaceState = workspaceState
-        self.repos = repos
-        self.scope = initialScope
-        self.selectedRepo = initialRepo
-        self.initialCollapsed = initialCollapsed
-        self.collapsedPaths = initialCollapsed
+        // Without a repository the server reads the base one, which a session that only cloned others doesn't have.
+        query = ChangesQuery(repo: session.repos.contains(where: \.base) ? nil : session.repos.first?.path)
     }
 
-    deinit {
-        activeTask?.cancel()
+    // MARK: Reading
+
+    /// Reads what the choice on screen doesn't have yet. The screen runs it on open and after another choice, so
+    /// coming back to a screen that has its answers reads nothing.
+    func loadMissing() async {
+        async let diff: Void = loadChangesIfMissing()
+        async let picker: Void = loadRefsIfMissing()
+        _ = await (diff, picker)
     }
 
-    // MARK: Derived state
-
-    /// True while a first or retried read is waking a sandbox that wasn't already running.
-    var isWaking: Bool {
-        guard case .loading = state else { return false }
-        guard let workspaceState else { return false }
-        return workspaceState != .running && workspaceState != .deleted
-    }
-
-    var diffFiles: [CodeDiffFile] {
-        (state.value?.files ?? []).map(ChangesFormatting.diffFile(from:))
-    }
-
-    var foldablePaths: Set<String> {
-        guard let files = state.value?.files else { return [] }
-        return Set(files.filter(ChangesFormatting.isFoldable).map(\.path))
-    }
-
-    var canToggleCollapseAll: Bool {
-        !foldablePaths.isEmpty
-    }
-
-    var areAllCollapsed: Bool {
-        let foldable = foldablePaths
-        return !foldable.isEmpty && foldable.isSubset(of: collapsedPaths)
-    }
-
-    var footer: String? {
-        guard let changes = state.value, changes.truncated else { return nil }
-        return ChangesFormatting.truncatedFooter(shownFiles: changes.totals.files)
-    }
-
-    var comparisonLabel: ComparisonChipLabel? {
-        ChangesFormatting.comparisonLabel(scope: scope, changes: state.value, refs: refs)
-    }
-
-    var resolvedBaseRef: String? {
-        switch scope {
-        case .branch(let base):
-            base ?? state.value?.base?.ref ?? refs?.defaultBase
-        case .uncommitted, .commit:
-            refs?.defaultBase
-        }
-    }
-
-    var showsRepoChip: Bool {
-        repos.count > 1
-    }
-
-    var activeRepo: Repo? {
-        if let selectedRepo, let match = repos.first(where: { $0.path == selectedRepo }) {
-            return match
-        }
-        return repos.first(where: \.base) ?? repos.first
-    }
-
-    var canOpenCompare: Bool {
-        if isWaking { return false }
-        if case .failed(let error) = state, error.code == .sandboxDeleted || error.code == .sandboxLimitReached {
-            return false
-        }
-        return true
-    }
-
-    // MARK: Loading
-
-    /// Called once when the screen opens (`.task`). Does nothing if already started.
-    func loadIfNeeded() async {
-        guard !hasLoadedInitial else { return }
-        hasLoadedInitial = true
-        await performFetch(includeRefs: true, keepCurrentContent: false)
-    }
-
-    /// Pull-to-refresh or "Try again": reloads both changes and refs for the active scope and repo.
+    /// Pull to refresh: reads both again and keeps what is on screen until the answers replace it.
     func refresh() async {
-        activeTask?.cancel()
-        hasLoadedInitial = true
-        await performFetch(includeRefs: true, keepCurrentContent: state.value != nil)
+        async let diff: Void = readChanges()
+        async let picker: Void = readRefs()
+        _ = await (diff, picker)
     }
 
-    /// Applies a new scope chosen in `CompareSheet`. No-ops if it resolves to the current scope.
-    func selectScope(_ newScope: ChangesQuery.Scope) {
-        let defaultBase = refs?.defaultBase ?? state.value?.base?.ref
-        guard !ChangesFormatting.isEquivalentScope(scope, newScope, defaultBase: defaultBase) else { return }
-        scope = newScope
-        collapsedPaths = []
-        appliedInitialCollapsed = true
-        scheduleFetch(includeRefs: refs == nil, keepCurrentContent: false)
+    /// "Try again" under a failed read.
+    func retry() async {
+        if changes.value == nil { changes = .loading }
+        if refs.value == nil { refs = .loading }
+        await refresh()
     }
 
-    /// Switches to another repository in a multi-repo session.
-    func selectRepo(_ path: String?) {
-        let normalized = path == repos.first(where: \.base)?.path ? nil : path
-        guard normalized != selectedRepo else { return }
-        selectedRepo = normalized
-        scope = .branch()
-        refs = nil
-        refsError = nil
-        collapsedPaths = []
-        appliedInitialCollapsed = true
-        scheduleFetch(includeRefs: true, keepCurrentContent: false)
+    /// "Try again" in the picker.
+    func retryRefs() async {
+        refs = .loading
+        await readRefs()
     }
 
-    /// Loads `gitRefs` when `CompareSheet` opens and refs haven't loaded yet.
-    func loadRefsIfNeeded() async {
-        guard refs == nil, !isLoadingRefs else { return }
-        await fetchRefs()
+    private func loadChangesIfMissing() async {
+        if case .loading = changes { await readChanges() }
     }
 
-    func reloadRefs() async {
-        await fetchRefs()
+    private func loadRefsIfMissing() async {
+        if case .loading = refs { await readRefs() }
     }
 
-    func toggleCollapseAll() {
-        let foldable = foldablePaths
-        guard !foldable.isEmpty else { return }
-        if foldable.isSubset(of: collapsedPaths) {
-            collapsedPaths.removeAll()
-        } else {
-            collapsedPaths = foldable
-        }
-    }
-
-    // MARK: Private
-
-    private func scheduleFetch(includeRefs: Bool, keepCurrentContent: Bool) {
-        activeTask?.cancel()
-        generation += 1
-        let ticket = generation
-        let query = ChangesQuery(repo: selectedRepo, scope: scope, patches: true)
-        let refsQuery = RefsQuery(repo: selectedRepo)
-        let service = self.service
-        let sessionID = self.sessionID
-        if !keepCurrentContent {
-            state = .loading
-        }
-        activeTask = Task { [weak self] in
-            do {
-                let loaded = try await service.changes(in: sessionID, query)
-                guard !Task.isCancelled, let self, ticket == self.generation else { return }
-                self.applyLoadedChanges(loaded)
-            } catch is CancellationError {
-                return
-            } catch {
-                guard !Task.isCancelled, let self, ticket == self.generation else { return }
-                self.applyChangesFailure(ServiceError(thrown: error))
-                return
-            }
-
-            if includeRefs {
-                guard let self else { return }
-                await self.fetchRefs(query: refsQuery)
+    private func readChanges() async {
+        let asked = query
+        do {
+            let answer = try await service.changes(in: sessionID, asked)
+            guard asked == query else { return }
+            changes = .loaded(answer)
+            refreshFailure = nil
+        } catch is CancellationError {
+        } catch {
+            guard asked == query else { return }
+            if changes.value == nil {
+                changes = .failed(ServiceError(thrown: error))
+            } else {
+                refreshFailure = ServiceError(thrown: error)
             }
         }
     }
 
-    private func performFetch(includeRefs: Bool, keepCurrentContent: Bool) async {
-        generation += 1
-        let ticket = generation
-        let query = ChangesQuery(repo: selectedRepo, scope: scope, patches: true)
-        let refsQuery = RefsQuery(repo: selectedRepo)
-        if !keepCurrentContent {
-            state = .loading
-        }
-
+    private func readRefs() async {
+        let repo = query.repo
         do {
-            let loaded = try await service.changes(in: sessionID, query)
-            guard !Task.isCancelled, ticket == generation else { return }
-            applyLoadedChanges(loaded)
+            let answer = try await service.gitRefs(in: sessionID, RefsQuery(repo: repo))
+            guard repo == query.repo else { return }
+            refs = .loaded(answer)
         } catch is CancellationError {
-            return
         } catch {
-            guard !Task.isCancelled, ticket == generation else { return }
-            applyChangesFailure(ServiceError(thrown: error))
-            return
-        }
-
-        if includeRefs {
-            await fetchRefs(query: refsQuery)
+            // Held refs stay: a failed refresh is already said for the changes.
+            guard repo == query.repo, refs.value == nil else { return }
+            refs = .failed(ServiceError(thrown: error))
         }
     }
 
-    private func applyLoadedChanges(_ loaded: Changes) {
-        workspaceState = .running
-        state = .loaded(loaded)
-        if !appliedInitialCollapsed {
-            appliedInitialCollapsed = true
-            collapsedPaths = initialCollapsed.intersection(foldablePaths)
-        } else {
-            collapsedPaths = collapsedPaths.intersection(foldablePaths)
-        }
+    // MARK: Choosing
+
+    /// Another comparison of the same repository.
+    func compare(_ scope: ChangesQuery.Scope) {
+        guard scope != query.scope else { return }
+        query.scope = scope
+        startOver()
     }
 
-    private func applyChangesFailure(_ serviceError: ServiceError) {
-        if serviceError.code == .sandboxDeleted {
-            workspaceState = .deleted
-        }
-        state = .failed(serviceError)
+    /// Another of the session's repositories, compared with its own default branch. Nil is the base one.
+    func show(repo: String?) {
+        guard repo != query.repo else { return }
+        query = ChangesQuery(repo: repo)
+        refs = .loading
+        startOver()
     }
 
-    private func fetchRefs(query: RefsQuery? = nil) async {
-        refsGeneration += 1
-        let ticket = refsGeneration
-        isLoadingRefs = true
-        refsError = nil
-        let resolvedQuery = query ?? RefsQuery(repo: selectedRepo)
-        defer {
-            if ticket == refsGeneration { isLoadingRefs = false }
-        }
-        do {
-            let loaded = try await service.gitRefs(in: sessionID, resolvedQuery)
-            guard !Task.isCancelled, ticket == refsGeneration else { return }
-            refs = loaded
-            refsError = nil
-        } catch is CancellationError {
-            return
-        } catch {
-            guard !Task.isCancelled, ticket == refsGeneration else { return }
-            refsError = ServiceError(thrown: error)
-        }
+    private func startOver() {
+        changes = .loading
+        refreshFailure = nil
+        collapsed = []
+    }
+
+    // MARK: Folding
+
+    private var foldable: Set<String> {
+        Set((changes.value?.files ?? []).filter(ChangesFormatting.hasHunks).map(\.path))
+    }
+
+    var canFold: Bool { !foldable.isEmpty }
+
+    var isAllFolded: Bool { canFold && foldable.isSubset(of: collapsed) }
+
+    /// "Collapse all", or "Expand all" once every file is folded.
+    func toggleAll() {
+        collapsed = isAllFolded ? [] : foldable
     }
 }

@@ -1,77 +1,108 @@
-import Foundation
 import Testing
 
 @testable import CloudSWE
 
-@Suite(.timeLimit(.minutes(1)))
 struct ChangesFormattingTests {
-    @Test func fileCountFormatsSingularAndPluralWithGrouping() {
-        #expect(ChangesFormatting.fileCount(0) == "0 files")
-        #expect(ChangesFormatting.fileCount(1) == "1 file")
-        #expect(ChangesFormatting.fileCount(3) == "3 files")
-        #expect(ChangesFormatting.fileCount(1_000) == "1,000 files")
+    private let changes = ChangesSamples.board
+    private let refs = Sample.gitRefs()
+
+    private func shown(_ scope: ChangesQuery.Scope, changes: Changes?, refs: GitRefs?) -> String? {
+        ChangesFormatting.sides(scope, changes: changes, refs: refs)?.shown
     }
 
-    @Test func truncatedFooterFormatsCount() {
-        #expect(ChangesFormatting.truncatedFooter(shownFiles: 1) == "Showing the first 1 changed file.")
-        #expect(ChangesFormatting.truncatedFooter(shownFiles: 1_000) == "Showing the first 1,000 changed files.")
-    }
-
-    @Test func comparisonLabelNeverInventsMissingBranchData() {
-        #expect(ChangesFormatting.comparisonLabel(scope: .branch(), changes: nil, refs: nil) == nil)
-        #expect(ChangesFormatting.comparisonLabel(scope: .uncommitted, changes: Sample.changes(), refs: Sample.gitRefs()) == nil)
+    @Test func theSidesWaitForTheServerToNameBoth() {
+        #expect(shown(.branch(), changes: nil, refs: nil) == nil)
+        #expect(shown(.branch(), changes: changes, refs: nil) == nil)
+        #expect(shown(.branch(), changes: nil, refs: refs) == "retry-429 → origin/main")
+        #expect(shown(.branch(base: "origin/staging"), changes: changes, refs: refs) == "retry-429 → origin/staging")
         #expect(
-            ChangesFormatting.comparisonLabel(scope: .commit(sha: "3a71d05c9e42"), changes: nil, refs: nil)
-                == .single("3a71d05")
-        )
+            ChangesFormatting.sides(.branch(), changes: changes, refs: refs)?.spoken
+                == "retry-429 compared with origin/main")
+    }
+
+    @Test func aDetachedHeadIsNamedByItsCommit() {
+        #expect(shown(.branch(), changes: changes, refs: Sample.gitRefs(branch: nil)) == "3a71d05 → origin/main")
+    }
+
+    @Test func uncommittedWorkHasNoSidesAndACommitHasOne() {
+        #expect(shown(.uncommitted, changes: changes, refs: refs) == nil)
+        #expect(shown(.commit(sha: "3a71d05c9e42"), changes: nil, refs: nil) == "3a71d05")
+    }
+
+    @Test func theTruncationNoteSaysWhatWasCut() {
+        #expect(ChangesFormatting.truncationNote(changes) == nil)
+        #expect(ChangesFormatting.truncationNote(ChangesSamples.cutShort) == "Showing the first 1,000 changed files.")
         #expect(
-            ChangesFormatting.comparisonLabel(scope: .branch(), changes: Sample.changes(), refs: Sample.gitRefs())
-                == .range(from: "retry-429", to: "origin/main")
-        )
+            ChangesFormatting.truncationNote(ChangesSamples.long(files: 2)) == "Showing the first part of the changes.")
+    }
+
+    @Test func onlyFilesWithLinesCanBeFolded() {
+        let rename = Sample.fileChange(
+            "new.ts", status: .renamed, added: 0, removed: 0,
+            patch: "diff --git a/old.ts b/new.ts\nrename from old.ts\nrename to new.ts\n")
+
+        #expect(ChangesFormatting.hasHunks(Sample.fileChange(patch: CodeViewerSamples.proxyPatch)))
+        #expect(!ChangesFormatting.hasHunks(Sample.fileChange(patch: nil)))
+        #expect(!ChangesFormatting.hasHunks(Sample.fileChange(added: nil, removed: nil, patch: "Binary files differ")))
+        #expect(!ChangesFormatting.hasHunks(rename))
+    }
+
+    @Test func theDefaultBranchComesFirstAndASearchNarrows() {
+        let refs = Sample.gitRefs(refs: [
+            .init(name: "main", remote: false, sha: "9f2c1e7a4b8d"),
+            .init(name: "origin/main", remote: true, sha: "9f2c1e7a4b8d"),
+            .init(name: "origin/staging", remote: true, sha: "51be0d93a6f1"),
+        ])
+
         #expect(
-            ChangesFormatting.comparisonLabel(
-                scope: .branch(base: "origin/staging"), changes: Sample.changes(), refs: Sample.gitRefs()
-            ) == .range(from: "retry-429", to: "origin/staging")
-        )
+            ChangesFormatting.branches(refs, matching: "").map(\.name) == ["origin/main", "main", "origin/staging"])
+        #expect(ChangesFormatting.branches(refs, matching: " STAG ").map(\.name) == ["origin/staging"])
+        #expect(ChangesFormatting.branches(refs, matching: "release").isEmpty)
     }
 
-    @Test func isFoldableMatchesCodeDiffViewRules() {
-        let withHunks = Sample.fileChange("a.ts", patch: Sample.proxyPatch)
-        let nullPatch = Sample.fileChange("b.ts", patch: nil)
-        let binary = FileChange(
-            path: "logo.png", oldPath: nil, status: Open(.added),
-            added: nil, removed: nil, binary: true, patch: "Binary files differ", patchTruncated: false
-        )
-        let pureRename = FileChange(
-            path: "new.ts", oldPath: "old.ts", status: Open(.renamed),
-            added: 0, removed: 0, binary: false,
-            patch: "diff --git a/old.ts b/new.ts\nrename from old.ts\nrename to new.ts\n",
-            patchTruncated: false
-        )
+    @Test func aBranchSaysWhereItLives() {
+        let local = GitRefs.Ref(name: "main", remote: false, sha: "9f2c1e7")
+        let remote = GitRefs.Ref(name: "origin/main", remote: true, sha: "9f2c1e7")
 
-        #expect(ChangesFormatting.isFoldable(withHunks))
-        #expect(!ChangesFormatting.isFoldable(nullPatch))
-        #expect(!ChangesFormatting.isFoldable(binary))
-        #expect(!ChangesFormatting.isFoldable(pureRename))
+        #expect(ChangesFormatting.source(of: local, in: Sample.repo()) == "in the sandbox")
+        #expect(ChangesFormatting.source(of: remote, in: Sample.repo()) == "on GitHub")
+        #expect(
+            ChangesFormatting.source(of: remote, in: Sample.repo(url: "https://git.example.com/a/b"))
+                == "on the remote")
     }
 
-    @Test func equivalentScopeResolvesDefaultBase() {
-        #expect(ChangesFormatting.isEquivalentScope(.branch(base: nil), .branch(base: "origin/main"), defaultBase: "origin/main"))
-        #expect(!ChangesFormatting.isEquivalentScope(.branch(base: nil), .branch(base: "origin/staging"), defaultBase: "origin/main"))
-        #expect(ChangesFormatting.isEquivalentScope(.uncommitted, .uncommitted, defaultBase: "origin/main"))
-        #expect(ChangesFormatting.isEquivalentScope(.commit(sha: "abc"), .commit(sha: "abc"), defaultBase: nil))
-        #expect(!ChangesFormatting.isEquivalentScope(.commit(sha: "abc"), .commit(sha: "def"), defaultBase: nil))
+    @Test func aQueryWithoutARepositoryNamesTheBaseOne() {
+        let repos = [ChangesSamples.secondRepo, Sample.repo()]
+
+        #expect(ChangesFormatting.repo(nil, in: repos)?.path == "cloud-swe")
+        #expect(ChangesFormatting.repo("bubbles", in: repos)?.path == "bubbles")
     }
 
-    @Test func refAndCommitFiltersMatchNamesSourcesAndSubjects() {
-        let refs = Sample.gitRefs().refs
-        #expect(ChangesFormatting.filterRefs(refs, query: "").count == 3)
-        #expect(ChangesFormatting.filterRefs(refs, query: "staging").map(\.name) == ["origin/staging"])
-        #expect(ChangesFormatting.filterRefs(refs, query: "sandbox").map(\.name) == ["main"])
+    @Test func theViewerGetsEverythingAboutAFile() {
+        let file = Sample.fileChange(
+            "docs/a.md", status: .added, added: 4, removed: 0, patch: "patch", patchTruncated: true)
 
-        let commits = Sample.gitRefs().commits
-        #expect(ChangesFormatting.filterCommits(commits, query: "").count == 2)
-        #expect(ChangesFormatting.filterCommits(commits, query: "jittered").map(\.sha) == ["3a71d05c9e42"])
-        #expect(ChangesFormatting.filterCommits(commits, query: "9f2c1e7").map(\.sha) == ["9f2c1e7a4b8d"])
+        #expect(
+            CodeDiffFile(file)
+                == CodeDiffFile(
+                    path: "docs/a.md", oldPath: nil, status: "added", added: 4, removed: 0, binary: false,
+                    patch: "patch", patchTruncated: true))
+    }
+}
+
+struct SandboxReadStatesTests {
+    @Test func onlyASleepingSandboxIsWoken() {
+        #expect(!SandboxReadingView.wakes(Open(.running)))
+        #expect(!SandboxReadingView.wakes(Open(.deleted)))
+        #expect(SandboxReadingView.wakes(Open(.stopped)))
+        #expect(SandboxReadingView.wakes(Open(.starting)))
+    }
+
+    @Test func aRefusalKeepsTheServersWords() {
+        #expect(
+            SandboxReadFailedView.message(for: .refusal(.sandboxDeleted))
+                == "This session's sandbox was deleted after a long time asleep. Send a message to start a new one.")
+        #expect(
+            SandboxReadFailedView.message(for: .noAnswer) == "There was no answer. Check your connection and try again.")
     }
 }
