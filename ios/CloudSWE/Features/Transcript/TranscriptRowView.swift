@@ -37,10 +37,6 @@ struct TranscriptRowView: View {
                 .foregroundStyle(DSColor.textSecondary)
         case .reply(let markdown):
             MarkdownView(markdown: markdown)
-                .font(DSType.body)
-                .foregroundStyle(DSColor.textPrimary)
-                .tint(DSColor.link)
-                .lineSpacing(4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
         case .tool(let summary):
