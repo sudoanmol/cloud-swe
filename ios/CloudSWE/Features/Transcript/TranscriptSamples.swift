@@ -171,5 +171,41 @@ nonisolated enum TranscriptSamples {
         let lines = (0..<removed).map { "-  old line \($0)" } + (0..<added).map { "+  new line \($0)" }
         return (header + lines).joined(separator: "\n")
     }
+
+    /// A reply with every kind of markdown a model writes, long enough to scroll, for the streaming sample.
+    static let longReply: String = {
+        let part = """
+            ## What I changed
+
+            The proxy now **retries a push** when GitHub answers `429` or a `5xx`. The wait doubles each time and \
+            has *jitter*, so two sandboxes don't retry in step. See [`server/src/git/proxy.ts:42`](server/src/git/proxy.ts:42).
+
+            1. Wrapped the upstream call in `retry()`
+            2. Capped the total wait at **60 seconds**
+            3. Left a push over 32 MiB alone: it is sent once
+
+            ```ts
+            return retry(() => fetch(url, init), {
+              attempts: 4,
+              baseMs: 250,
+              retryOn: [429, 502, 503],
+            })
+            ```
+
+            | Status | Retried | Why |
+            | --- | --- | --- |
+            | 429 | Yes | Rate limited |
+            | 503 | Yes | GitHub is busy |
+            | 403 | No | The token is wrong |
+
+            > A push that fails four times answers 503, and the agent sees the real error.
+
+            - Tests: `pnpm --filter server test proxy` passes, 6 of 6
+            - Not done: the fetch path still has no retry
+
+
+            """
+        return String(repeating: part, count: 3)
+    }()
 }
 #endif

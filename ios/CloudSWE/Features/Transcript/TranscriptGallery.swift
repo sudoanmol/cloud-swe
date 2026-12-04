@@ -93,6 +93,9 @@ private enum TranscriptGallery {
             GalleryEntry("chat", state: "failed", artboard: "09 Chat running") {
                 GalleryChat(feed: .unreachable)
             },
+            GalleryEntry("chat", state: "streaming", artboard: "09 Chat running") {
+                GalleryChat(feed: .streaming)
+            },
         ]
     }
 
@@ -110,12 +113,13 @@ private enum TranscriptGallery {
 
 /// The chat on a sample: a fixed snapshot, or a live store whose stream never opens or never answers.
 private struct GalleryChat: View {
-    enum Feed { case loading, unreachable }
+    enum Feed { case loading, unreachable, streaming }
 
     @State private var store: ConversationStore
     @State private var service: SampleService
     @State private var outbox: Outbox
     @State private var editor = MessageEditor()
+    private var isStreaming = false
 
     init(_ snapshot: Snapshot, editing target: EntryID? = nil, confirming: Bool = false) {
         let service = SampleService(.chats)
@@ -138,6 +142,8 @@ private struct GalleryChat: View {
         case .unreachable:
             service.onEvery(.events, .fail(.noAnswer))
             service.onEvery(.snapshot, .fail(.noAnswer))
+        case .streaming:
+            isStreaming = true
         }
         _store = State(initialValue: ConversationStore(feed: service, conversation: SampleState.retryConversation))
         _service = State(initialValue: service)
@@ -154,7 +160,20 @@ private struct GalleryChat: View {
             },
             quote: { _ in }, clock: { Sample.now },
             composer: { editor in GalleryComposer(editor: editor, isRunning: isRunning) },
-            requests: { EmptyView() }, menu: { Button("Rename") {} })
+            requests: { EmptyView() }, menu: { Button("Rename") {} }
+        )
+        .task { if isStreaming { await stream() } }
+    }
+
+    /// Grows a long reply the way the server does: the whole text so far, about every 100 ms.
+    private func stream() async {
+        let reply = TranscriptSamples.longReply
+        var end = reply.startIndex
+        while end < reply.endIndex, !Task.isCancelled {
+            end = reply.index(end, offsetBy: 14, limitedBy: reply.endIndex) ?? reply.endIndex
+            service.emit(.live(Sample.live(String(reply[..<end]), tools: [])), to: SampleState.retryConversation)
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     private var isRunning: Bool {
