@@ -1,0 +1,369 @@
+import SwiftUI
+import UIKit
+
+/// What a row can ask the screen to do.
+struct TranscriptActions {
+    var openWorkLog: () -> Void
+    var openCommand: (EntryID) -> Void
+    /// Offered only while the chat is idle; nil hides Edit.
+    var edit: ((EntryID, String) -> Void)?
+    var quote: (String) -> Void
+    var retry: () -> Void
+    var updateKey: () -> Void
+    var newChat: () -> Void
+}
+
+/// One `TranscriptRow`, drawn as the board draws it.
+struct TranscriptRowView: View {
+    let row: TranscriptRow
+    /// The time "Working for …" and a running command's seconds count to. Read once a second by the rows that tick.
+    let clock: () -> Date
+    let actions: TranscriptActions
+
+    var body: some View {
+        switch row.content {
+        case .user(let text, let images):
+            UserBubble(text: text, images: images)
+                .contextMenu { userMenu(text) }
+        case .answers(let pairs):
+            AnswersBubble(pairs: pairs)
+        case .thought(let seconds):
+            Text(seconds.map { "Thought for \($0)s" } ?? "Thought")
+                .font(DSType.caption)
+                .foregroundStyle(DSColor.textSecondary)
+        case .thinking:
+            Text("Thinking…")
+                .font(DSType.caption)
+                .foregroundStyle(DSColor.textSecondary)
+        case .reply(let markdown):
+            MarkdownView(markdown: markdown)
+                .font(DSType.body)
+                .foregroundStyle(DSColor.textPrimary)
+                .tint(DSColor.link)
+                .lineSpacing(4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+        case .tool(let summary):
+            ToolLine(summary: summary)
+                .onTapGesture { if summary.isCommand, let entry = row.entry { actions.openCommand(entry) } }
+                .accessibilityAddTraits(summary.isCommand ? .isButton : [])
+        case .commands(let count):
+            Button(action: actions.openWorkLog) {
+                HStack(spacing: DSSpacing.sm) {
+                    ToolIcon(icon: .terminal)
+                    Text("Ran \(count) commands in parallel")
+                        .font(DSType.subheadline)
+                        .foregroundStyle(DSColor.textSecondary)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(DSColor.chevron)
+                        .accessibilityHidden(true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the work log")
+        case .running(let summary, let startedAt):
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                RunningPill(summary: summary, seconds: startedAt.map { max(0, Int(clock().timeIntervalSince($0))) })
+            }
+            .onTapGesture { if summary.isCommand, let entry = row.entry { actions.openCommand(entry) } }
+        case .uncertain(let command):
+            UncertainCard(command: command)
+        case .worked(let seconds, let steps):
+            Button(action: actions.openWorkLog) {
+                Text("Worked for \(TranscriptFormat.duration(seconds)) · \(steps) \(steps == 1 ? "step" : "steps") ›")
+                    .font(DSType.caption)
+                    .foregroundStyle(DSColor.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the work log")
+        case .summarised:
+            SummarisedDivider()
+        case .status(let line):
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                StatusLineView(line: line, now: clock())
+            }
+        case .failure(let failure):
+            FailureBlock(failure: failure, actions: actions)
+        }
+    }
+
+    @ViewBuilder private func userMenu(_ text: String) -> some View {
+        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+        if let edit = actions.edit, let entry = row.entry {
+            Button("Edit", systemImage: "pencil") { edit(entry, text) }
+        }
+        Button("Quote in reply", systemImage: "arrowshape.turn.up.left") { actions.quote(text) }
+    }
+}
+
+nonisolated enum TranscriptFormat {
+    /// "48s", "1m 48s", "2m 05s", "1h 04m".
+    static func duration(_ seconds: Int) -> String {
+        let seconds = max(0, seconds)
+        if seconds < 60 { return "\(seconds)s" }
+        if seconds < 3600 { return "\(seconds / 60)m \(twoDigits(seconds % 60))s" }
+        return "\(seconds / 3600)h \(twoDigits(seconds % 3600 / 60))m"
+    }
+
+    /// "0:24", "1:05".
+    static func countdown(_ seconds: Int) -> String {
+        let seconds = max(0, seconds)
+        return "\(seconds / 60):\(twoDigits(seconds % 60))"
+    }
+
+    private static func twoDigits(_ value: Int) -> String {
+        value < 10 ? "0\(value)" : "\(value)"
+    }
+}
+
+// MARK: - Messages
+
+private struct UserBubble: View {
+    let text: String
+    let images: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+            if images > 0 {
+                Label(images == 1 ? "1 image" : "\(images) images", systemImage: "photo")
+                    .font(DSType.footnoteMedium)
+                    .foregroundStyle(DSColor.textSecondary)
+            }
+            Text(text)
+                .font(DSType.body)
+                .foregroundStyle(DSColor.textPrimary)
+                .lineSpacing(2)
+        }
+        .padding(.vertical, 11)
+        .padding(.horizontal, 15)
+        .background(DSColor.surfaceMuted, in: RoundedRectangle(cornerRadius: DSRadius.bubble, style: .continuous))
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: DSRadius.bubble, style: .continuous))
+        .frame(maxWidth: 300, alignment: .trailing)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("You: \(text)")
+    }
+}
+
+private struct AnswersBubble: View {
+    let pairs: [QuestionAnswers.Pair]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.ms) {
+            if pairs.isEmpty {
+                Text("You declined to answer.")
+                    .font(DSType.body)
+                    .foregroundStyle(DSColor.textSecondary)
+            }
+            ForEach(pairs, id: \.self) { pair in
+                HStack(spacing: DSSpacing.ms) {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(DSColor.statusIdle)
+                        .frame(width: 3)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(pair.question)
+                            .font(DSType.footnote)
+                            .foregroundStyle(DSColor.textSecondary)
+                        Text(pair.answer)
+                            .font(DSType.bodyMedium)
+                            .foregroundStyle(DSColor.textPrimary)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, DSSpacing.md)
+        .padding(.horizontal, DSSpacing.lg)
+        .background(DSColor.surfaceMuted, in: RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous))
+        .frame(maxWidth: 300, alignment: .trailing)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            pairs.isEmpty
+                ? "You declined to answer."
+                : "Your answers: " + pairs.map { "\($0.question) \($0.answer)" }.joined(separator: ". "))
+    }
+}
+
+// MARK: - Steps
+
+private struct ToolIcon: View {
+    let icon: ToolSummary.Icon
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(DSColor.iconMuted)
+            .frame(width: 18)
+            .accessibilityHidden(true)
+    }
+
+    private var symbol: String {
+        switch icon {
+        case .file: "doc"
+        case .terminal: "apple.terminal"
+        case .edit: "pencil.line"
+        case .search: "magnifyingglass"
+        case .folder: "folder"
+        case .web: "globe"
+        case .script: "curlybraces"
+        case .git: "arrow.triangle.branch"
+        case .environment: "key"
+        case .other: "wrench.and.screwdriver"
+        }
+    }
+}
+
+private struct ToolLine: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let summary: ToolSummary
+
+    /// At accessibility sizes the target goes under the verb and wraps, so a path or command is never cut.
+    var body: some View {
+        let wraps = typeSize.isAccessibilitySize
+        let layout = wraps
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(spacing: DSSpacing.sm))
+        HStack(alignment: wraps ? .firstTextBaseline : .center, spacing: DSSpacing.sm) {
+            ToolIcon(icon: summary.icon)
+            layout {
+                Text(summary.verb)
+                    .font(DSType.subheadline)
+                    .foregroundStyle(DSColor.textSecondary)
+                    .layoutPriority(1)
+                if let target = summary.target {
+                    Text(target)
+                        .font(DSType.monoBody)
+                        .foregroundStyle(DSColor.textPrimary)
+                        .lineLimit(wraps ? nil : 1)
+                        .truncationMode(.middle)
+                }
+                if let added = summary.added, let removed = summary.removed {
+                    DSDiffCountLabel(additions: added, deletions: removed)
+                        .layoutPriority(1)
+                }
+                if summary.failed {
+                    Text("failed")
+                        .font(DSType.footnoteMedium)
+                        .foregroundStyle(DSColor.statusError)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The board's progress ring: a track with a quarter arc that turns, or stands still under Reduce Motion.
+struct ArcSpinner: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var size: CGFloat = 16
+
+    var body: some View {
+        TimelineView(.animation(paused: reduceMotion)) { context in
+            let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)
+            ZStack {
+                Circle().stroke(DSColor.controlTrack, lineWidth: 2.4)
+                Circle()
+                    .trim(from: 0, to: 0.25)
+                    .stroke(DSColor.accent, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+                    .rotationEffect(.degrees(reduceMotion ? 0 : turn * 360))
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct RunningPill: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let summary: ToolSummary
+    let seconds: Int?
+
+    var body: some View {
+        HStack(spacing: DSSpacing.sm) {
+            ArcSpinner()
+                .frame(width: 18)
+            Text(summary.runningText)
+                .font(DSType.monoCode)
+                .foregroundStyle(DSColor.textPrimary)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let seconds {
+                Text(TranscriptFormat.duration(seconds))
+                    .font(DSType.footnoteMedium)
+                    .monospacedDigit()
+                    .foregroundStyle(DSColor.textSecondary)
+            }
+        }
+        .padding(.vertical, DSSpacing.ms)
+        .padding(.horizontal, DSSpacing.md)
+        .background(DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Running \(summary.runningText)")
+    }
+}
+
+private struct UncertainCard: View {
+    let command: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            HStack(alignment: .top, spacing: DSSpacing.sm) {
+                Image(systemName: "questionmark.circle")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(DSColor.statusNeedsYouText)
+                    .frame(width: 18)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Outcome unknown")
+                        .font(DSType.footnoteMedium)
+                        .foregroundStyle(DSColor.statusNeedsYouText)
+                    Text(command)
+                        .font(DSType.monoCode)
+                        .foregroundStyle(DSColor.textPrimary)
+                        .lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, DSSpacing.ms)
+            .padding(.horizontal, DSSpacing.md)
+            .background(DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
+
+            Text(
+                "The sandbox couldn't be reached, so it's not known whether this command finished. Nothing new runs until it is."
+            )
+            .font(DSType.footnote)
+            .foregroundStyle(DSColor.textSecondary)
+            .padding(.horizontal, DSSpacing.md)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct SummarisedDivider: View {
+    var body: some View {
+        HStack(spacing: DSSpacing.md) {
+            line
+            Text("Earlier messages summarised")
+                .font(DSType.footnoteMedium)
+                .foregroundStyle(DSColor.textTertiary)
+                .fixedSize()
+            line
+        }
+        .padding(.vertical, DSSpacing.xxs)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var line: some View {
+        Rectangle().fill(DSColor.separatorSubtle).frame(height: DSSize.hairline)
+    }
+}
