@@ -295,14 +295,15 @@ struct DSComposerShell: View {
 /// Docked glass strip placed directly above the composer for steering queue, kept draft, or edit-message notice.
 struct DSComposerBannerStrip: View {
     let kicker: String
-    let message: String
+    /// The text the strip holds, such as a queued message. A strip that is only a notice has none.
+    let message: String?
     let leadingSystemImage: String?
     let onTap: (() -> Void)?
     let onDismiss: () -> Void
 
     init(
         kicker: String,
-        message: String,
+        message: String? = nil,
         leadingSystemImage: String? = nil,
         onTap: (() -> Void)? = nil,
         onDismiss: @escaping () -> Void
@@ -361,10 +362,12 @@ struct DSComposerBannerStrip: View {
                     .dsMicroKickerStyle()
                     .lineLimit(1)
 
-                Text(message)
-                    .font(DSType.subheadline)
-                    .foregroundStyle(DSColor.textPrimary)
-                    .lineLimit(2)
+                if let message {
+                    Text(message)
+                        .font(DSType.subheadline)
+                        .foregroundStyle(DSColor.textPrimary)
+                        .lineLimit(2)
+                }
             }
         }
         .contentShape(Rectangle())
