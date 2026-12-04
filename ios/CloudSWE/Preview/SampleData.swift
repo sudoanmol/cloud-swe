@@ -369,7 +369,7 @@ nonisolated enum Sample {
         diff --git a/server/src/git/proxy.ts b/server/src/git/proxy.ts
         --- a/server/src/git/proxy.ts
         +++ b/server/src/git/proxy.ts
-        @@ -41,5 +41,9 @@ export async function push
+        @@ -41,4 +41,7 @@ export async function push
            const url = upstream(req)
         -  const res = await fetch(url, init)
         -  return res
@@ -379,7 +379,7 @@ nonisolated enum Sample {
         +    retryOn: [429, 502, 503],
         +  })
          }
-        @@ -88,2 +92,6 @@
+        @@ -88,0 +92,4 @@
         +function backoff(attempt: number) {
         +  const cap = 250 * 2 ** attempt
         +  return Math.random() * cap
