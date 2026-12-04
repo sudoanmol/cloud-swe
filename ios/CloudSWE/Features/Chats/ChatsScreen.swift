@@ -85,15 +85,6 @@ struct ChatsScreen: View {
             ChatsLargeTitle("Chats")
         }
         ToolbarItem(placement: .topBarTrailing) {
-            Menu("Filter", systemImage: "line.3.horizontal.decrease") {
-                Picker("Show", selection: $chip) {
-                    ForEach(ChatChip.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-            }
-            .tint(DSColor.textPrimary)
-        }
-        ToolbarSpacer(.fixed, placement: .topBarTrailing)
-        ToolbarItem(placement: .topBarTrailing) {
             Button("New chat", systemImage: "square.and.pencil") {
                 navigator.present(.newChat)
             }
