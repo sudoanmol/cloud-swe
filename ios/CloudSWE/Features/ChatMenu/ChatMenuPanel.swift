@@ -6,31 +6,23 @@ struct ChatMenuPanel: View {
     @Environment(Navigator.self) private var navigator
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let model: ChatMenuModel
+    let session: Session
+    let showsStop: Bool
+    let stop: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.showsStop {
-                DSMenuRow("Stop the run", systemImage: "stop.fill", layout: .trailingIcon, isDestructive: true) {
-                    model.stopRun()
-                }
+            if showsStop {
+                DSMenuRow(
+                    "Stop the run", systemImage: "stop.fill", layout: .trailingIcon, isDestructive: true, action: stop)
             }
-            DSMenuRow("Rename", systemImage: "pencil", layout: .trailingIcon) {
-                model.beginRename()
-                ChatMenuAlert.rename(model)
-            }
+            DSMenuRow("Rename", systemImage: "pencil", layout: .trailingIcon) { model.beginRename(session) }
             DSMenuRow("Compact context", systemImage: "rectangle.compress.vertical", layout: .trailingIcon) {
-                Task {
-                    await model.compact()
-                    presentFailure()
-                }
+                Task { await model.compact(session) }
             }
             DSMenuRow("Archive", systemImage: "archivebox", layout: .trailingIcon) {
                 Task {
-                    if await model.archive() {
-                        navigator.back()
-                    } else {
-                        presentFailure()
-                    }
+                    if await model.archive(session) { navigator.back() }
                 }
             }
         }
@@ -46,12 +38,6 @@ struct ChatMenuPanel: View {
                 .strokeBorder(DSColor.glassBorder, lineWidth: DSSize.hairline)
         }
         .shadow(color: DSColor.shadow, radius: ChatMenuMetrics.panelShadowRadius, y: ChatMenuMetrics.panelShadowY)
-    }
-
-    private func presentFailure() {
-        guard let failure = model.failure else { return }
-        model.dismissFailure()
-        ChatMenuAlert.failureAlert(failure)
     }
 }
 

@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// The chat's "…" actions: rename, compact, archive and, while the agent works, stop. Each action calls the store
-/// or the service once; the model keeps no operation ID of its own.
+/// The chat's "…" actions: rename, compact and archive. Each calls the store or the service once; the model keeps no
+/// operation ID of its own. The chat's owner keeps one per chat, so an alert outlives the menu closing.
 @Observable
 final class ChatMenuModel {
     nonisolated struct Failure: Hashable, Sendable {
@@ -10,48 +10,32 @@ final class ChatMenuModel {
         let message: String
     }
 
-    let session: Session
-    /// True while the composer would send rather than stop, so stopping belongs in this menu (15b).
-    let showsStop: Bool
-
-    /// The rename alert's text, kept while the alert is up.
+    /// The chat as it was when Rename was tapped, while the rename alert is up.
+    var renaming: Session?
+    /// The rename alert's text.
     var draft = ""
-
+    var failure: Failure?
     private(set) var isCompacting = false
-    private(set) var failure: Failure?
 
     private let store: SessionListStore
     private let service: any CloudService
-    private let stop: () -> Void
 
-    init(
-        session: Session,
-        store: SessionListStore,
-        service: any CloudService,
-        showsStop: Bool,
-        stop: @escaping () -> Void
-    ) {
-        self.session = session
+    init(store: SessionListStore, service: any CloudService) {
         self.store = store
         self.service = service
-        self.showsStop = showsStop
-        self.stop = stop
-    }
-
-    private var conversation: ConversationRef {
-        ConversationRef(session: session.id, conversation: session.activeConversationId)
     }
 
     // MARK: Rename
 
     var canSaveRename: Bool { ChatText.renamed(draft) != nil }
 
-    func beginRename() {
+    func beginRename(_ session: Session) {
         draft = session.title ?? ""
+        renaming = session
     }
 
     /// Saves the trimmed title, cut to `SessionLimits.title`. A blank or unchanged title sends nothing.
-    func saveRename() async {
+    func saveRename(of session: Session) async {
         guard let title = ChatText.renamed(draft), title != session.title else { return }
         do {
             try await store.rename(session.id, to: title)
@@ -65,12 +49,14 @@ final class ChatMenuModel {
     // MARK: Compact
 
     /// Asks Pi to compact the context now. `compaction_running` means it is already going, so nothing went wrong.
-    func compact() async {
+    func compact(_ session: Session) async {
         guard !isCompacting else { return }
         isCompacting = true
         defer { isCompacting = false }
         do {
-            try await service.compact(CompactRequest(), in: conversation)
+            try await service.compact(
+                CompactRequest(),
+                in: ConversationRef(session: session.id, conversation: session.activeConversationId))
         } catch is CancellationError {
         } catch let error as ServiceError where error.code == .compactionRunning {
         } catch {
@@ -79,10 +65,10 @@ final class ChatMenuModel {
         }
     }
 
-    // MARK: Archive and stop
+    // MARK: Archive
 
     /// Archives the chat. True when it is archived, so the caller can leave the chat.
-    func archive() async -> Bool {
+    func archive(_ session: Session) async -> Bool {
         do {
             try await store.archive(session.id)
             return true
@@ -93,14 +79,5 @@ final class ChatMenuModel {
                 title: "Couldn't archive the chat", message: ChatText.failure(ServiceError(thrown: error)))
             return false
         }
-    }
-
-    /// Hands the stop to the composer, which puts the waiting messages back in the box.
-    func stopRun() {
-        stop()
-    }
-
-    func dismissFailure() {
-        failure = nil
     }
 }

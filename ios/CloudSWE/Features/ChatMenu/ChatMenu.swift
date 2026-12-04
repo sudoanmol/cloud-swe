@@ -3,66 +3,66 @@ import SwiftUI
 /// The chat's "…" actions (15, 15b), as a system `Menu`'s content. The transcript's header owns the button and the
 /// presentation; this view is only what the menu holds.
 ///
-/// Stop comes first and only while the composer says a stop belongs here. Rename asks in an alert, which the menu
-/// presents on the window (see `ChatMenuAlert`). Archive leaves the chat once it is archived.
+/// Stop comes first and only while the composer says a stop belongs here (`showsStop`), and goes to the composer
+/// (`stop`), which puts the waiting messages back in the box. Archive leaves the chat once it is archived. The
+/// rename and failure alerts can't hang off a menu's content, which goes away as the menu closes: whoever shows the
+/// chat adds `chatMenuAlerts(_:)` with the same model.
 struct ChatMenu: View {
     @Environment(Navigator.self) private var navigator
-    private let model: ChatMenuModel
-
-    init(
-        session: Session,
-        store: SessionListStore,
-        service: any CloudService,
-        showsStop: Bool,
-        stop: @escaping () -> Void
-    ) {
-        model = ChatMenuModel(session: session, store: store, service: service, showsStop: showsStop, stop: stop)
-    }
+    let model: ChatMenuModel
+    let session: Session
+    let showsStop: Bool
+    let stop: () -> Void
 
     var body: some View {
-        Group {
-            if model.showsStop {
-                Button(role: .destructive) {
-                    model.stopRun()
-                } label: {
-                    Label("Stop the run", systemImage: "stop.fill")
-                }
-            }
-
-            Button {
-                model.beginRename()
-                ChatMenuAlert.rename(model)
-            } label: {
-                Label("Rename", systemImage: "pencil")
-            }
-
-            Button {
-                Task {
-                    await model.compact()
-                    presentFailure()
-                }
-            } label: {
-                Label("Compact context", systemImage: "rectangle.compress.vertical")
-            }
-            .disabled(model.isCompacting)
-
-            Button {
-                Task {
-                    if await model.archive() {
-                        navigator.back()
-                    } else {
-                        presentFailure()
-                    }
-                }
-            } label: {
-                Label("Archive", systemImage: "archivebox")
+        if showsStop {
+            Button("Stop the run", systemImage: "stop.fill", role: .destructive, action: stop)
+        }
+        Button("Rename", systemImage: "pencil") { model.beginRename(session) }
+        Button("Compact context", systemImage: "rectangle.compress.vertical") {
+            Task { await model.compact(session) }
+        }
+        .disabled(model.isCompacting)
+        Button("Archive", systemImage: "archivebox") {
+            Task {
+                if await model.archive(session) { navigator.back() }
             }
         }
     }
+}
 
-    private func presentFailure() {
-        guard let failure = model.failure else { return }
-        model.dismissFailure()
-        ChatMenuAlert.failureAlert(failure)
+extension View {
+    /// The chat menu's rename alert and its alert for a refused action.
+    func chatMenuAlerts(_ model: ChatMenuModel) -> some View {
+        modifier(ChatMenuAlerts(model: model))
+    }
+}
+
+private struct ChatMenuAlerts: ViewModifier {
+    @Bindable var model: ChatMenuModel
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Rename chat", isPresented: isPresent(\.renaming), presenting: model.renaming) { session in
+                TextField("Title", text: $model.draft)
+                Button("Cancel", role: .cancel) {}
+                Button("Save") {
+                    Task { await model.saveRename(of: session) }
+                }
+                .disabled(!model.canSaveRename)
+            }
+            .alert(model.failure?.title ?? "", isPresented: isPresent(\.failure), presenting: model.failure) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { failure in
+                Text(failure.message)
+            }
+    }
+
+    private func isPresent<Value>(_ value: ReferenceWritableKeyPath<ChatMenuModel, Value?>) -> Binding<Bool> {
+        Binding {
+            model[keyPath: value] != nil
+        } set: { presented in
+            if !presented { model[keyPath: value] = nil }
+        }
     }
 }

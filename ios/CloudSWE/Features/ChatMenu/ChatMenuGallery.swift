@@ -38,23 +38,21 @@ private enum ChatMenuGalleryMode {
 
 /// Hosts the menu panel over a plain canvas, backed by a real `SampleService` so every row does its real work.
 private struct ChatMenuGalleryHost: View {
+    let session: Session
+    let showsStop: Bool
     let mode: ChatMenuGalleryMode
-    @State private var rig: ChatMenuGalleryRig
+    @State private var rig = ChatMenuGalleryRig()
     @State private var prepared = false
-
-    init(session: Session, showsStop: Bool, mode: ChatMenuGalleryMode) {
-        self.mode = mode
-        _rig = State(initialValue: ChatMenuGalleryRig(session: session, showsStop: showsStop))
-    }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
             DSColor.background
-            ChatMenuPanel(model: rig.model)
+            ChatMenuPanel(model: rig.model, session: session, showsStop: showsStop, stop: {})
                 .padding(.top, ChatMenuMetrics.panelTop)
                 .padding(.trailing, ChatMenuMetrics.panelTrailing)
         }
         .ignoresSafeArea()
+        .chatMenuAlerts(rig.model)
         .task {
             guard !prepared else { return }
             prepared = true
@@ -63,12 +61,10 @@ private struct ChatMenuGalleryHost: View {
             case .idle, .running:
                 break
             case .renaming:
-                rig.model.beginRename()
-                ChatMenuAlert.rename(rig.model)
+                rig.model.beginRename(session)
             case .failed:
                 rig.service.onNext(.archiveSession, .fail(.refusal(.sessionNotIdle)))
-                _ = await rig.model.archive()
-                if let failure = rig.model.failure { ChatMenuAlert.failureAlert(failure) }
+                _ = await rig.model.archive(session)
             }
         }
     }
@@ -80,11 +76,11 @@ private final class ChatMenuGalleryRig {
     let store: SessionListStore
     let model: ChatMenuModel
 
-    init(session: Session, showsStop: Bool) {
+    init() {
         let service = SampleService(.chats)
         self.service = service
         self.store = SessionListStore(service: service, now: { Sample.now })
-        self.model = ChatMenuModel(session: session, store: store, service: service, showsStop: showsStop, stop: {})
+        self.model = ChatMenuModel(store: store, service: service)
     }
 }
 #endif
