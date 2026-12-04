@@ -54,14 +54,29 @@ struct ChangesDiff: View {
         .padding(.horizontal, DSSpacing.contentMargin)
     }
 
+    /// On one line, or the line counts under the file count when large text leaves no room for both.
     private var totals: some View {
-        HStack(spacing: DSSpacing.md) {
-            Text("^[\(changes.totals.files) file](inflect: true)")
-                .font(DSType.caption)
-                .foregroundStyle(DSColor.textSecondary)
-            DSDiffCountLabel(additions: changes.totals.added, deletions: changes.totals.removed)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: DSSpacing.md) {
+                fileCount
+                lineCounts
+            }
+            VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+                fileCount
+                lineCounts
+            }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private var fileCount: some View {
+        Text("^[\(changes.totals.files) file](inflect: true)")
+            .font(DSType.caption)
+            .foregroundStyle(DSColor.textSecondary)
+    }
+
+    private var lineCounts: some View {
+        DSDiffCountLabel(additions: changes.totals.added, deletions: changes.totals.removed)
     }
 
     @ViewBuilder private var foldButton: some View {

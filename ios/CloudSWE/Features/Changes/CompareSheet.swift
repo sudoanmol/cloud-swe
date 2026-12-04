@@ -12,6 +12,7 @@ struct CompareSheet: View {
     let repo: Repo?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var page: Page
     @State private var choice: ChangesQuery.Scope
     /// The base last picked, kept while another kind of comparison is chosen. Nil is the default one.
@@ -184,15 +185,22 @@ struct CompareSheet: View {
         return CompareRow(isSelected: isSelected) {
             choice = .commit(sha: commit.sha)
         } label: {
+            let sha = Text(ChangesFormatting.shortSHA(commit.sha)).font(DSType.monoSmall)
+            let author = Text(commit.author).font(DSType.footnote)
             VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+                // Two lines keep the list short; at the largest text sizes that would cut most of a subject off.
                 title(commit.subject, isSelected: isSelected)
-                    .lineLimit(2)
-                HStack(spacing: DSSpacing.xs) {
-                    Text(ChangesFormatting.shortSHA(commit.sha))
-                        .font(DSType.monoSmall)
-                    Text("· \(commit.author)")
-                        .font(DSType.footnote)
-                        .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DSSpacing.xs) {
+                        sha
+                        Text("·").font(DSType.footnote)
+                        author.lineLimit(1)
+                    }
+                    VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+                        sha
+                        author
+                    }
                 }
                 .foregroundStyle(DSColor.textSecondary)
             }
