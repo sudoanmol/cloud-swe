@@ -220,30 +220,38 @@ private struct ToolIcon: View {
 }
 
 private struct ToolLine: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let summary: ToolSummary
 
+    /// At accessibility sizes the target goes under the verb and wraps, so a path or command is never cut.
     var body: some View {
-        HStack(spacing: DSSpacing.sm) {
+        let wraps = typeSize.isAccessibilitySize
+        let layout = wraps
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(spacing: DSSpacing.sm))
+        HStack(alignment: wraps ? .firstTextBaseline : .center, spacing: DSSpacing.sm) {
             ToolIcon(icon: summary.icon)
-            Text(summary.verb)
-                .font(DSType.subheadline)
-                .foregroundStyle(DSColor.textSecondary)
-                .layoutPriority(1)
-            if let target = summary.target {
-                Text(target)
-                    .font(DSType.monoBody)
-                    .foregroundStyle(DSColor.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            if let added = summary.added, let removed = summary.removed {
-                DSDiffCountLabel(additions: added, deletions: removed)
+            layout {
+                Text(summary.verb)
+                    .font(DSType.subheadline)
+                    .foregroundStyle(DSColor.textSecondary)
                     .layoutPriority(1)
-            }
-            if summary.failed {
-                Text("failed")
-                    .font(DSType.footnoteMedium)
-                    .foregroundStyle(DSColor.statusError)
+                if let target = summary.target {
+                    Text(target)
+                        .font(DSType.monoBody)
+                        .foregroundStyle(DSColor.textPrimary)
+                        .lineLimit(wraps ? nil : 1)
+                        .truncationMode(.middle)
+                }
+                if let added = summary.added, let removed = summary.removed {
+                    DSDiffCountLabel(additions: added, deletions: removed)
+                        .layoutPriority(1)
+                }
+                if summary.failed {
+                    Text("failed")
+                        .font(DSType.footnoteMedium)
+                        .foregroundStyle(DSColor.statusError)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -274,6 +282,7 @@ struct ArcSpinner: View {
 }
 
 private struct RunningPill: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let summary: ToolSummary
     let seconds: Int?
 
@@ -284,7 +293,7 @@ private struct RunningPill: View {
             Text(summary.runningText)
                 .font(DSType.monoCode)
                 .foregroundStyle(DSColor.textPrimary)
-                .lineLimit(1)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let seconds {
