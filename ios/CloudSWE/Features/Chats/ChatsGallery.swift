@@ -128,19 +128,19 @@ private struct ChatsSample: View {
 }
 
 private struct SearchSample: View {
-    let query: String
     @State private var world: ChatsWorld
+    @State private var model: SearchModel
 
     init(state: SampleState, query: String, prepare: (SampleService) -> Void = { _ in }) {
         let world = ChatsWorld(state)
         prepare(world.service)
-        self.query = query
         _world = State(initialValue: world)
+        _model = State(initialValue: SearchModel(store: world.store, text: query))
     }
 
     var body: some View {
         NavigationStack {
-            SearchScreen(store: world.store, readState: world.readState, query: query)
+            SearchScreen(store: world.store, readState: world.readState, model: model)
         }
     }
 }

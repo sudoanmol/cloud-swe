@@ -1,19 +1,14 @@
 import SwiftUI
 
 /// The Search tab (05): every chat, archived ones too, matched on title, repository or newest message. It is shown in
-/// the tab's `NavigationStack`; in the app's search tab the system puts the field at the bottom.
+/// the tab's `NavigationStack`; in the app's search tab the system puts the field at the bottom. Whoever shows the
+/// screen owns `model`, so the text outlives the screen.
 struct SearchScreen: View {
     let store: SessionListStore
     let readState: ReadState
+    let model: SearchModel
 
     @Environment(Navigator.self) private var navigator
-    @State private var model: SearchModel
-
-    init(store: SessionListStore, readState: ReadState, query: String = "") {
-        self.store = store
-        self.readState = readState
-        _model = State(initialValue: SearchModel(store: store, text: query))
-    }
 
     var body: some View {
         let phase = SearchPhase.of(query: model.query, held: store.searchResults, isSearching: store.isSearching)
@@ -42,9 +37,7 @@ struct SearchScreen: View {
         .scrollContentBackground(.hidden)
         .background(DSColor.background)
         .scrollDismissesKeyboard(.immediately)
-        .searchable(text: $model.text, prompt: "Search chats")
-        .autocorrectionDisabled()
-        .textInputAutocapitalization(.never)
+        .searchField(model)
         .task(id: model.query) { await model.queryChanged() }
         .refreshable { await store.searchResults?.results.refresh() }
         .navigationTitle("Search")
@@ -140,5 +133,14 @@ struct SearchResultRow: View {
             if let font { styled[range].font = font }
         }
         return styled
+    }
+}
+
+private extension View {
+    func searchField(_ model: SearchModel) -> some View {
+        @Bindable var model = model
+        return searchable(text: $model.text, prompt: "Search chats")
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
     }
 }
