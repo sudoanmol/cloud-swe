@@ -14,7 +14,6 @@ struct CloudSWEApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(options: options)
-                .preferredColorScheme(options.theme)
         }
     }
 }

@@ -1,0 +1,170 @@
+import SwiftUI
+
+/// The signed-in app: the tab bar, a navigation stack per tab, the sheets and the chat's panel. Every screen asks
+/// the `Navigator` to go somewhere; this view is the one place that turns a `Route` or a sheet into a screen.
+struct AppShell: View {
+    let app: AppModel
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        @Bindable var navigator = app.navigator
+        TabView(selection: $navigator.tab) {
+            Tab("Inbox", systemImage: "tray", value: AppTab.inbox) {
+                stack(.inbox) { InboxScreen(store: app.sessions, readState: app.readState) }
+            }
+            .badge(app.sessions.chats.rows.reduce(0) { $0 + $1.openRequests })
+            Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: AppTab.chats) {
+                stack(.chats) { ChatsScreen(store: app.sessions, readState: app.readState) }
+            }
+            Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
+                stack(.settings) {
+                    SettingsScreen(environmentStore: app.environments, modelKeyStore: app.modelKey, auth: app.auth)
+                }
+            }
+            Tab(value: AppTab.search, role: .search) {
+                stack(.search) { SearchScreen(store: app.sessions, readState: app.readState, model: app.search) }
+            }
+        }
+        // On iOS 27 the search tab stands apart from the others, and turns into its field when picked, only with
+        // this. The field itself is the search screen's (`searchable` on the tab view draws a line under every title).
+        .tabViewSearchActivation(.searchTabSelection)
+        .tint(DSColor.accent)
+        .modifier(SheetStack(navigator: app.navigator) { sheet($0) })
+        .overlay { panel }
+        .animation(reduceMotion ? nil : DSMotion.sheet, value: app.navigator.panel)
+        .environment(app.navigator)
+    }
+
+    private func stack(_ tab: AppTab, @ViewBuilder root: () -> some View) -> some View {
+        let path = Binding {
+            app.navigator.paths[tab, default: []]
+        } set: { path in
+            app.navigator.paths[tab] = path
+        }
+        return NavigationStack(path: path) {
+            root().navigationDestination(for: Route.self) { destination($0) }
+        }
+    }
+
+    // MARK: Pushed screens
+
+    @ViewBuilder private func destination(_ route: Route) -> some View {
+        switch route {
+        case .chat(let id):
+            ChatHost(app: app, chat: app.chat(id))
+        case .apiKey:
+            APIKeyScreen(store: app.modelKey)
+                .toolbarVisibility(.hidden, for: .tabBar)
+        case .environment(let name):
+            EnvironmentScreen(store: app.environments, name: name)
+                .toolbarVisibility(.hidden, for: .tabBar)
+        case .files(let id, let path):
+            FilesScreen(service: app.service, session: id, path: path, workspace: workspace(of: id))
+                .toolbarVisibility(.hidden, for: .tabBar)
+        case .fileView(let id, let path, let line):
+            FileViewScreen(
+                service: app.service, session: id, path: path, lines: line.map { $0...$0 },
+                workspace: workspace(of: id)
+            )
+            .toolbarVisibility(.hidden, for: .tabBar)
+        case .changes:
+            // The Changes screens are merged next; until then the row leads to a blank page with a back button.
+            Color.clear
+        case .workLog, .commandOutput, .backgroundCommands, .backgroundOutput:
+            // These open as sheets (`Route.opensAsSheet`), so nothing pushes them.
+            EmptyView()
+        }
+    }
+
+    /// The sandbox's state as the chat last heard it, so a file screen knows whether its read has to wake it.
+    private func workspace(of id: SessionID) -> Workspace.State? {
+        app.chat(id).store?.session?.workspace.state.known
+    }
+
+    // MARK: Sheets
+
+    @ViewBuilder private func sheet(_ presented: Presented) -> some View {
+        switch presented {
+        case .sheet(.newChat):
+            NewChatScreen(model: app.newChat)
+        case .sheet(.repoPicker):
+            RepoPicker(model: app.newChat)
+        case .sheet(.modelPicker):
+            if let chat = chatPickingModel {
+                ChatModelPicker(chat: chat)
+            } else {
+                DefaultModelPickerSheet()
+            }
+        case .sheet(.todos(let id)):
+            if let store = app.chat(id).store { TodosSheet(store: store) }
+        case .route(.workLog(let id)):
+            if let store = app.chat(id).store { WorkLogScreen(store: store) }
+        case .route(.commandOutput(let id, let entry)):
+            if let store = app.chat(id).store {
+                ToolDetailScreen(store: store, entryID: entry, service: app.service)
+            }
+        case .route(.backgroundCommands(let id)):
+            if let session = app.chat(id).store?.session {
+                BackgroundCommandsScreen(session: session, service: app.service)
+            }
+        case .route(.backgroundOutput(let id, let command)):
+            BackgroundOutputScreen(sessionID: id, commandID: command, service: app.service)
+        case .sheet(.sessionPanel), .sheet(.compare), .route:
+            // The panel is the card below, Compare is presented by the Changes screen, and other routes are pushed.
+            EmptyView()
+        }
+    }
+
+    /// The chat whose model the picker changes: the one on screen, unless New chat is up, whose chip is the default.
+    private var chatPickingModel: ChatModel? {
+        let navigator = app.navigator
+        guard !navigator.presented.contains(.sheet(.newChat)), case .chat(let id)? = navigator.path.last else {
+            return nil
+        }
+        return app.chat(id)
+    }
+
+    // MARK: The chat's panel
+
+    @ViewBuilder private var panel: some View {
+        if let id = app.navigator.panel, let session = app.chat(id).store?.session {
+            ZStack(alignment: .top) {
+                DSColor.scrim
+                    .ignoresSafeArea()
+                    .onTapGesture { app.navigator.dismissSheet() }
+                    .accessibilityLabel("Close")
+                    .accessibilityAddTraits(.isButton)
+                    .transition(.opacity)
+                SessionPanelSheet(session: session, service: app.service)
+                    .padding(.top, DSSpacing.xxs)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            .accessibilityAddTraits(.isModal)
+            .accessibilityAction(.escape) { app.navigator.dismissSheet() }
+        }
+    }
+}
+
+/// 08 over New chat: the repository goes to the new chat's choices.
+private struct RepoPicker: View {
+    @Bindable var model: NewChatModel
+
+    var body: some View {
+        RepoPickerSheet(sessions: model.sessions, selection: $model.repo)
+    }
+}
+
+/// 07b in a chat: the choice is the chat's model, changed on the server as it is picked.
+private struct ChatModelPicker: View {
+    let chat: ChatModel
+
+    var body: some View {
+        ModelPickerSheet(
+            choice: Binding {
+                chat.modelChoice ?? ModelChoice(id: .opus, effort: nil)
+            } set: { choice in
+                chat.pick(choice)
+            })
+    }
+}
