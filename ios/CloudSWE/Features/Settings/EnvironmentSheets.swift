@@ -391,6 +391,8 @@ private struct SettingsSheetLayout<Content: View>: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .disabled(isSaving)
+                    .opacity(isSaving ? 0.45 : 1)
                 }
             }
             .padding(.horizontal, DSSpacing.screenMargin)
@@ -435,6 +437,7 @@ private struct SettingsTextField: View {
             Text(title)
                 .font(DSType.footnoteSemibold)
                 .foregroundStyle(DSColor.textSecondary)
+                .accessibilityHidden(true)
 
             Group {
                 if isSecure {
@@ -448,7 +451,7 @@ private struct SettingsTextField: View {
             .textInputAutocapitalization(capitalization)
             .autocorrectionDisabled()
             .padding(.horizontal, DSSpacing.md)
-            .padding(.vertical, DSSpacing.ms)
+            .frame(minHeight: DSSize.minTapTarget)
             .background(
                 DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
             )
@@ -467,6 +470,7 @@ private struct SettingsReadOnlyField: View {
             Text(title)
                 .font(DSType.footnoteSemibold)
                 .foregroundStyle(DSColor.textSecondary)
+                .accessibilityHidden(true)
 
             Text(value)
                 .font(DSType.monoBody)
