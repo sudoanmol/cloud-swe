@@ -7,6 +7,8 @@ import SwiftUI
 nonisolated enum DSComposerTrailingAction: Equatable, Sendable {
     case sendEnabled
     case sendDisabled
+    /// A new chat is being created: the send circle spins, and what is being sent stays in the box, dimmed.
+    case sending
     case stop
 }
 
@@ -88,6 +90,7 @@ struct DSComposerShell: View {
         VStack(alignment: .leading, spacing: DSSpacing.ms) {
             if !attachments.isEmpty {
                 attachmentRow
+                    .opacity(contentOpacity)
             }
 
             TextField(placeholder, text: $text, prompt: promptText, axis: .vertical)
@@ -95,6 +98,7 @@ struct DSComposerShell: View {
                 .foregroundStyle(DSColor.textPrimary)
                 .lineLimit(1...6)
                 .padding(.horizontal, DSSpacing.xs)
+                .opacity(contentOpacity)
 
             switch mode {
             case .text:
@@ -110,6 +114,10 @@ struct DSComposerShell: View {
             in: RoundedRectangle(cornerRadius: DSRadius.composer, style: .continuous),
             docked: true
         )
+    }
+
+    private var contentOpacity: Double {
+        trailingAction == .sending ? 0.65 : 1
     }
 
     private var promptText: Text {
@@ -267,6 +275,12 @@ struct DSComposerShell: View {
                         .foregroundStyle(DSColor.textOnAccent)
                         .frame(width: DSSize.circleButton, height: DSSize.circleButton)
                         .background(DSColor.controlTrack, in: Circle())
+                case .sending:
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(DSColor.textOnAccent)
+                        .frame(width: DSSize.circleButton, height: DSSize.circleButton)
+                        .background(DSColor.accent, in: Circle())
                 case .stop:
                     RoundedRectangle(cornerRadius: 3, style: .continuous)
                         .fill(DSColor.textPrimary)
@@ -278,13 +292,14 @@ struct DSComposerShell: View {
             .contentShape(Circle())
         }
         .buttonStyle(DSPressButtonStyle(pressedScale: 0.94))
-        .disabled(trailingAction == .sendDisabled)
+        .disabled(trailingAction == .sendDisabled || trailingAction == .sending)
         .accessibilityLabel(trailingAccessibilityLabel)
     }
 
     private var trailingAccessibilityLabel: String {
         switch trailingAction {
         case .sendEnabled, .sendDisabled: "Send message"
+        case .sending: "Starting chat"
         case .stop: "Stop agent"
         }
     }

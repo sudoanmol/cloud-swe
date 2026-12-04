@@ -5,13 +5,6 @@ import Observation
 /// the chat. Its owner keeps it for as long as the choices should last, across the sheet closing and opening.
 @Observable
 final class NewChatModel {
-    /// A first message on its way: first the session is created, then the message is sent to it.
-    struct Starting: Equatable {
-        let text: String
-        /// The outbox item in flight.
-        var operation: OperationID
-    }
-
     var repo: RepoChoice? {
         didSet {
             if repo?.id != oldValue?.id { branch = nil }
@@ -21,7 +14,8 @@ final class NewChatModel {
     var branch: String?
     /// Nil is the empty default environment.
     var environment: String?
-    private(set) var starting: Starting?
+    /// The outbox item in flight while a chat starts: first the session's, then the first message's.
+    private(set) var inFlight: OperationID?
 
     @ObservationIgnored let environments: EnvironmentStore
     @ObservationIgnored let modelKey: ModelKeyStore
@@ -55,23 +49,22 @@ final class NewChatModel {
 
     /// The request in flight got no answer and the outbox is trying again.
     var isWaitingForAnswer: Bool {
-        guard let operation = starting?.operation, let item = outbox.pending.first(where: { $0.id == operation })
-        else { return false }
+        guard let inFlight, let item = outbox.pending.first(where: { $0.id == inFlight }) else { return false }
         if case .retrying = item.status { return true }
         return false
     }
 
-    /// Creates the session and sends the first message to it. A throw makes the composer take the draft back and show
-    /// the message.
+    /// Creates the session and sends the first message to it. A throw leaves the draft in the composer, with the
+    /// reason.
     func start(_ submission: ComposerSubmission) async throws {
         // The composer is disabled while a chat starts; this keeps a second message from making a second session.
-        guard starting == nil else { throw CancellationError() }
+        guard inFlight == nil else { throw CancellationError() }
         if modelKey.needsKey { throw Self.missingKey }
-        starting = Starting(text: submission.text, operation: submission.operationId)
-        defer { starting = nil }
+        inFlight = submission.operationId
+        defer { inFlight = nil }
 
         let session = try await newSession()
-        starting?.operation = submission.operationId
+        inFlight = submission.operationId
         let conversation = ConversationRef(session: session.id, conversation: session.activeConversationId)
         do {
             try await outbox.send(submission.request(mode: .reject), images: submission.images, to: conversation)
@@ -100,13 +93,13 @@ final class NewChatModel {
             }
         }
         unused = (request, nil)
-        starting?.operation = request.operationId
+        inFlight = request.operationId
         do {
             let session = try await outbox.createSession(request).session
             unused = (request, session)
             return session
         } catch ServiceError.signedOut {
-            // The composer leaves a signed-out message to the outbox, but this one isn't in it yet.
+            // The composer empties itself for a signed-out message the outbox holds, but this one isn't in it yet.
             throw Self.signedOutBeforeSending
         } catch {
             unused = nil

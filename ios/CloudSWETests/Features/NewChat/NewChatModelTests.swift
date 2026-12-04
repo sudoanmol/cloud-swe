@@ -87,7 +87,31 @@ struct NewChatModelTests {
         #expect(rig.opened == [session.id])
         #expect(rig.model.repo == nil)
         #expect(rig.model.environment == nil)
-        #expect(rig.model.starting == nil)
+        #expect(rig.model.inFlight == nil)
+    }
+
+    @Test func theFirstMessageStaysInTheBoxUntilTheChatTakesIt() async throws {
+        let rig = try NewChatRig()
+        let gate = rig.service.holdNext(.createSession)
+        rig.model.composer.text = "Add a retry."
+        rig.model.composer.send(in: .newChat)
+        await gate.arrived()
+        #expect(rig.model.composer.isSubmitting)
+        #expect(rig.model.composer.trailingAction(in: .newChat) == .sending)
+        #expect(rig.model.composer.text == "Add a retry.")
+
+        // A second send while the first is on its way does nothing.
+        rig.model.composer.send(in: .newChat)
+        rig.model.composer.tapTrailing(in: .newChat)
+
+        gate.release()
+        try await waitUntil { !rig.model.composer.isSubmitting }
+        #expect(rig.model.composer.text.isEmpty)
+        #expect(rig.model.composer.notice == nil)
+        #expect(rig.model.composer.trailingAction(in: .newChat) == .sendDisabled)
+        #expect(rig.created.count == 1)
+        #expect(rig.sent.count == 1)
+        #expect(rig.opened.count == 1)
     }
 
     @Test func startsWithTheStoredModel() async throws {
@@ -113,7 +137,7 @@ struct NewChatModelTests {
         #expect(rig.model.branch == nil)
     }
 
-    @Test func withoutAModelKeyNothingIsCreatedAndTheDraftComesBack() async throws {
+    @Test func withoutAModelKeyNothingIsCreatedAndTheDraftStays() async throws {
         var state = SampleState.chats
         state.modelCredential = Sample.credential(.disabled)
         let rig = try NewChatRig(state)
@@ -134,6 +158,7 @@ struct NewChatModelTests {
         rig.model.composer.send(in: .newChat)
         try await waitUntil { rig.model.composer.notice != nil }
         #expect(rig.model.composer.text == "Add a retry.")
+        #expect(rig.model.composer.trailingAction(in: .newChat) == .sendEnabled)
         #expect(rig.model.environment == "staging")
         #expect(rig.opened.isEmpty)
 
@@ -182,7 +207,7 @@ struct NewChatModelTests {
         rig.choose()
         rig.model.composer.text = "Add a retry."
         rig.model.composer.send(in: .newChat)
-        // The message isn't in the outbox yet, so the composer takes it back.
+        // The message isn't in the outbox yet, so it stays in the box.
         try await waitUntil { rig.model.composer.notice != nil }
         #expect(rig.model.composer.text == "Add a retry.")
 
@@ -199,7 +224,10 @@ struct NewChatModelTests {
         let rig = try NewChatRig()
         rig.service.onNext(.submitMessage, .fail(.signedOut))
         rig.choose()
-        await #expect(throws: ServiceError.signedOut) { try await rig.send() }
+        rig.model.composer.text = "Add a retry."
+        rig.model.composer.send(in: .newChat)
+        try await waitUntil { rig.model.composer.text.isEmpty }
+        #expect(rig.model.composer.notice == nil)
         #expect(rig.model.repo == nil)
         #expect(rig.outbox.pending.count == 1)
 
@@ -217,7 +245,7 @@ struct NewChatModelTests {
         #expect(!rig.model.isWaitingForAnswer)
         let sending = Task { try await rig.send("Add a retry.") }
         try await waitUntil { rig.model.isWaitingForAnswer }
-        #expect(rig.model.starting?.text == "Add a retry.")
+        #expect(rig.model.inFlight == rig.created.first?.operationId)
 
         // A second message while one is on its way makes no second chat.
         await #expect(throws: CancellationError.self) { try await rig.send("Again.") }
@@ -225,6 +253,6 @@ struct NewChatModelTests {
 
         sending.cancel()
         await #expect(throws: CancellationError.self) { try await sending.value }
-        #expect(rig.model.starting == nil)
+        #expect(rig.model.inFlight == nil)
     }
 }

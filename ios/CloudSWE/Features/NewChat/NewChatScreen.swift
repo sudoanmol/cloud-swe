@@ -33,7 +33,7 @@ struct NewChatScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: DSSpacing.lg) {
                     NewChatChips(model: model, onRepo: { stacked.present(.repoPicker) }, onBranch: nameBranch)
-                        .disabled(model.starting != nil)
+                        .disabled(model.inFlight != nil)
 
                     if let branchProblem {
                         Text(branchProblem)
@@ -45,19 +45,15 @@ struct NewChatScreen: View {
                         MissingKeyBanner(action: addKey)
                             .padding(.horizontal, DSSpacing.screenMargin)
                     }
-                    if let starting = model.starting {
-                        StartingNotice(text: starting.text, isWaiting: model.isWaitingForAnswer)
-                            .padding(.horizontal, DSSpacing.screenMargin)
-                    }
                     // At accessibility sizes a docked composer fills the sheet and covers all of the above.
-                    if dynamicTypeSize.isAccessibilitySize { composer }
+                    if dynamicTypeSize.isAccessibilitySize { dock }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, DSSpacing.md)
             }
             .scrollBounceBehavior(.basedOnSize)
             .safeAreaInset(edge: .bottom, spacing: DSSpacing.sm) {
-                if !dynamicTypeSize.isAccessibilitySize { composer }
+                if !dynamicTypeSize.isAccessibilitySize { dock }
             }
         }
         .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.height(Self.sheetHeight), .large])
@@ -85,13 +81,25 @@ struct NewChatScreen: View {
         .onDisappear { model.onStarted = nil }
     }
 
+    /// The composer, under the one thing its spinner can't say: that the server hasn't answered yet.
+    private var dock: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            if model.isWaitingForAnswer {
+                Text("No answer from the server. Trying again.")
+                    .font(DSType.footnote)
+                    .foregroundStyle(DSColor.statusNeedsYouText)
+                    .padding(.horizontal, DSSpacing.screenMargin)
+            }
+            composer
+        }
+    }
+
     private var composer: some View {
         ComposerView(
             model: model.composer, context: .newChat, modelName: modelChoice.id.displayName,
             modelEffort: modelChoice.effort?.displayName, placeholder: "Describe a task…"
         )
         .environment(stacked)
-        .disabled(model.starting != nil)
         .padding(.horizontal, DSSpacing.dockMargin)
         .padding(.bottom, DSSpacing.sm)
     }
@@ -149,31 +157,5 @@ private struct MissingKeyBanner: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(DSPressButtonStyle(pressedScale: 0.98))
-    }
-}
-
-/// The message on its way, in place of the emptied composer's text.
-private struct StartingNotice: View {
-    let text: String
-    let isWaiting: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.md) {
-            HStack(spacing: DSSpacing.sm) {
-                ProgressView()
-                Text("Starting chat…")
-                    .font(DSType.subheadlineMedium)
-                    .foregroundStyle(DSColor.textSecondary)
-            }
-            if isWaiting {
-                Text("No answer from the server. Trying again.")
-                    .font(DSType.footnote)
-                    .foregroundStyle(DSColor.statusNeedsYouText)
-            }
-            Text(text)
-                .font(DSType.leadBody)
-                .foregroundStyle(DSColor.textPrimary)
-        }
-        .accessibilityElement(children: .combine)
     }
 }
