@@ -83,7 +83,7 @@ struct StaleListBanner: View {
 struct EmptyListRow: View {
     let systemImage: String
     let title: String
-    var message = ""
+    var message: String?
     var actionTitle: String?
     var action: (() -> Void)?
 
