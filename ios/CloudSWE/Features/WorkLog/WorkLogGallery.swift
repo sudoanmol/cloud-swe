@@ -38,6 +38,11 @@ private enum WorkLogGallery {
                 CommandSheet(.images)
             },
         ]
+            + ToolDetailSamples.Kind.allCases.map { kind in
+                GalleryEntry("command-output", state: kind.state, artboard: "12 Command output") {
+                    DetailSheet(ToolDetailSamples.sample(kind))
+                }
+            }
     }
 }
 
@@ -62,14 +67,22 @@ private struct WorkLogSheet: View {
     }
 }
 
-/// The command sheet on a service that also holds the sample tool's images.
+/// A command's sheet, from 12's samples.
 private struct CommandSheet: View {
+    let kind: WorkLogSamples.CommandKind
+
+    init(_ kind: WorkLogSamples.CommandKind) { self.kind = kind }
+
+    var body: some View { DetailSheet(WorkLogSamples.command(kind)) }
+}
+
+/// A step's detail sheet on a service that also holds the sample tool's images.
+private struct DetailSheet: View {
     @State private var store: ConversationStore
     @State private var service: SampleService
     private let entry: EntryID
 
-    init(_ kind: WorkLogSamples.CommandKind) {
-        let sample = WorkLogSamples.command(kind)
+    init(_ sample: WorkLogSamples.CommandSample) {
         let service = SampleService(.chats)
         service.update { state in
             state.sessions[sample.session.id] = sample.session
@@ -87,7 +100,7 @@ private struct CommandSheet: View {
         DSColor.background
             .ignoresSafeArea()
             .sheet(isPresented: .constant(true)) {
-                CommandOutputScreen(store: store, entryID: entry, service: service, clock: { Sample.now })
+                ToolDetailScreen(store: store, entryID: entry, service: service, clock: { Sample.now })
             }
     }
 }

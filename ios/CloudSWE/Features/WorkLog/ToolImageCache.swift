@@ -28,3 +28,54 @@ final class ToolImageCache {
 nonisolated enum ToolImageError: Error, Equatable {
     case unreadable
 }
+
+/// One image a tool returned: its placeholder keeps the row's height steady until the bytes arrive.
+struct ToolImageView: View {
+    let ref: ImageRef
+    let cache: ToolImageCache?
+
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+            } else if failed {
+                VStack(spacing: DSSpacing.xs) {
+                    Image(systemName: "photo.badge.exclamationmark")
+                        .font(.system(size: 22, weight: .regular))
+                        .accessibilityHidden(true)
+                    Text("Couldn't load this image")
+                        .font(DSType.footnote)
+                }
+                .foregroundStyle(DSColor.textSecondary)
+                .frame(maxWidth: .infinity)
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .background(DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.xl))
+            } else {
+                RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous)
+                    .fill(DSColor.surfaceSubtle)
+                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                    .overlay { ProgressView() }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous)
+                .strokeBorder(DSColor.separator, lineWidth: DSSize.hairline)
+        }
+        .accessibilityLabel("Image the tool returned")
+        .task(id: ref.attachmentId) {
+            guard let cache else { return }
+            do {
+                image = try await cache.image(ref)
+            } catch is CancellationError {
+            } catch {
+                failed = true
+            }
+        }
+    }
+}

@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// 17 Work log: the chat's steps, oldest first, with each step's outcome and a way into its output. A command opens
-/// 12; a step that made several calls opens them in place. The sheet follows the live layer, so it changes while a
-/// run goes.
+/// 17 Work log: the chat's steps, oldest first, with each step's outcome and a way into its detail. A tool call opens
+/// its detail view (`ToolDetailScreen`); a step that made several calls opens them in place. The sheet follows the
+/// live layer, so it changes while a run goes.
 struct WorkLogScreen: View {
     @Environment(Navigator.self) private var navigator
     @Environment(\.openURL) private var openURL
@@ -85,16 +85,10 @@ struct WorkLogScreen: View {
 
     private var actions: WorkLogActions {
         WorkLogActions(
-            openCommand: { entry in
+            openDetail: { entry in
                 if let session = store.session {
                     navigator.open(.commandOutput(session.id, entry))
                 }
-            },
-            openFile: { path in
-                guard let session = store.session,
-                    let workspace = WorkLogPaths.workspace(path, in: session)
-                else { return }
-                navigator.open(.fileView(session.id, path: workspace, line: nil))
             },
             openLink: { url in openURL(url) })
     }
