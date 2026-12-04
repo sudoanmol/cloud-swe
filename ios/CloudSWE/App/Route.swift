@@ -31,7 +31,6 @@ nonisolated enum SheetRoute: Hashable, Sendable, Identifiable {
     case repoPicker
     case sessionPanel(SessionID)
     case todos(SessionID)
-    case compare(SessionID)
 
     var id: Self { self }
 }

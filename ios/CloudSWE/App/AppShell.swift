@@ -68,9 +68,11 @@ struct AppShell: View {
                 workspace: workspace(of: id)
             )
             .toolbarVisibility(.hidden, for: .tabBar)
-        case .changes:
-            // The Changes screens are merged next; until then the row leads to a blank page with a back button.
-            Color.clear
+        case .changes(let id):
+            if let session = app.chat(id).store?.session {
+                ChangesScreen(session: session, service: app.service)
+                    .toolbarVisibility(.hidden, for: .tabBar)
+            }
         case .workLog, .commandOutput, .backgroundCommands, .backgroundOutput:
             // These open as sheets (`Route.opensAsSheet`), so nothing pushes them.
             EmptyView()
@@ -110,8 +112,8 @@ struct AppShell: View {
             }
         case .route(.backgroundOutput(let id, let command)):
             BackgroundOutputScreen(sessionID: id, commandID: command, service: app.service)
-        case .sheet(.sessionPanel), .sheet(.compare), .route:
-            // The panel is the card below, Compare is presented by the Changes screen, and other routes are pushed.
+        case .sheet(.sessionPanel), .route:
+            // The panel is the card below, and other routes are pushed.
             EmptyView()
         }
     }
