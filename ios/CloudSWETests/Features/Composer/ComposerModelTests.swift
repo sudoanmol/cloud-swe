@@ -1,0 +1,408 @@
+import Foundation
+import Testing
+import UIKit
+
+@testable import CloudSWE
+
+/// A composer on a sample chat, with a real outbox over `SampleService` that never waits between retries.
+@MainActor
+private final class ComposerRig {
+    let service: SampleService
+    let outbox: Outbox
+    let drafts: ComposerDrafts
+    let model: ComposerModel
+    let session: SessionID
+
+    init(
+        _ session: Session = SampleState.retryChat, drafts: ComposerDrafts = ComposerDrafts(),
+        transcriber: ScriptedTranscriber = ScriptedTranscriber([], final: "")
+    ) {
+        service = SampleService(.chats)
+        service.update { $0.store(session) }
+        let directory = FileManager.default.temporaryDirectory.appending(path: "composer-tests-\(UUID().uuidString)")
+        outbox = Outbox(service: service, directory: directory, sleep: { _ in })
+        self.drafts = drafts
+        self.session = session.id
+        model = ComposerModel(
+            key: .session(session.id), drafts: drafts, target: .chat(outbox: outbox, service: service),
+            now: { Sample.now }, makeTranscriber: { transcriber })
+    }
+
+    func context() async throws -> ComposerContext {
+        ComposerContext(session: try await service.session(session))
+    }
+
+    var sent: [SubmitMessageRequest] {
+        service.calls(to: .submitMessage).compactMap {
+            if case .submitMessage(let request, _) = $0 { request } else { nil }
+        }
+    }
+
+    var cancels: [CancelRunRequest] {
+        service.calls(to: .cancelRun).compactMap {
+            if case .cancelRun(let request, _) = $0 { request } else { nil }
+        }
+    }
+}
+
+/// Waits up to five seconds for `condition`, checking every 10 ms. Image work runs off the main actor.
+@MainActor
+private func waitUntil(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    for _ in 0..<500 {
+        if condition() { return }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    Issue.record("The condition never held", sourceLocation: sourceLocation)
+    throw CancellationError()
+}
+
+private let waitingMessage = Sample.pendingInput("Cap the wait at 60 seconds.", run: "run-steer")
+
+private var retryingWithWaiting: Session {
+    SampleState.retryChat.changing { $0.pending = [waitingMessage] }
+}
+
+nonisolated private func pngData(width: Int, height: Int) -> Data {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = true
+    return UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).pngData { context in
+        for row in stride(from: 0, to: height, by: 8) {
+            UIColor(hue: CGFloat(row) / CGFloat(height), saturation: 0.8, brightness: 0.9, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: row, width: width, height: 8))
+        }
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct ComposerButtonTests {
+    @Test func idleShowsSendThatNeedsText() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        let context = try await rig.context()
+        #expect(context.activeRun == nil)
+        #expect(rig.model.trailingAction(in: context) == .sendDisabled)
+        #expect(rig.model.placeholder(in: context) == "Reply…")
+        rig.model.text = "  \n"
+        #expect(rig.model.trailingAction(in: context) == .sendDisabled)
+        rig.model.text = "Add a test."
+        #expect(rig.model.trailingAction(in: context) == .sendEnabled)
+    }
+
+    @Test func runningShowsStopUntilSomethingIsTyped() async throws {
+        let rig = ComposerRig()
+        let context = try await rig.context()
+        #expect(context.activeRun == "run-retry")
+        #expect(rig.model.trailingAction(in: context) == .stop)
+        #expect(rig.model.placeholder(in: context) == "Steer the agent…")
+        #expect(!rig.model.offersStopInMenu(in: context))
+        rig.model.text = "Also retry on 502."
+        #expect(rig.model.trailingAction(in: context) == .sendEnabled)
+        #expect(rig.model.offersStopInMenu(in: context))
+    }
+
+    @Test func aRetryingOrCancellingRunStillCountsAsRunning() {
+        let retrying = SampleState.retryChat.changing {
+            $0.run = .retrying(.init(runId: "run-r", code: Open(.overloaded), message: "busy", nextAttemptAt: Sample.now))
+        }
+        #expect(ComposerContext(session: retrying).activeRun == "run-r")
+        let cancelling = ComposerContext(session: SampleState.retryChat.changing { $0.run = .cancelling("run-c") })
+        #expect(cancelling.activeRun == "run-c")
+        #expect(cancelling.isStopping)
+        #expect(ComposerContext(session: SampleState.retryChat.changing { $0.run = .completed("x") }).activeRun == nil)
+    }
+
+    @Test func stoppingKeepsTheDraftAndCancelsTheRun() async throws {
+        let rig = ComposerRig()
+        let context = try await rig.context()
+        rig.model.stop(in: context)
+        try await waitUntil { rig.cancels.count == 1 }
+        #expect(rig.cancels.first?.runId == "run-retry")
+        try await waitUntil { rig.model.cancels.isEmpty }
+        #expect(try await rig.service.session(rig.session).run == .cancelled("run-retry"))
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct ComposerSendTests {
+    @Test func aMessageDuringARunSteers() async throws {
+        let rig = ComposerRig()
+        rig.model.text = "  Also retry on 502.  "
+        rig.model.send(in: try await rig.context())
+        #expect(rig.model.text.isEmpty)
+        try await waitUntil { rig.sent.count == 1 }
+        #expect(rig.sent.first?.mode == .steer)
+        #expect(rig.sent.first?.text == "Also retry on 502.")
+        #expect(rig.sent.first?.attachments == nil)
+    }
+
+    @Test func aMessageWhileIdleIsANormalSend() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        rig.model.text = "Add a test for the manual override."
+        rig.model.send(in: try await rig.context())
+        try await waitUntil { rig.sent.count == 1 }
+        #expect(rig.sent.first?.mode == .reject)
+    }
+
+    @Test func aMessageWithNoAnswerIsSentAgainUnderTheSameOperationID() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        rig.service.onNext(.submitMessage, .fail(.noAnswer))
+        rig.model.text = "Add a test."
+        rig.model.send(in: try await rig.context())
+        try await waitUntil { rig.sent.count == 2 }
+        #expect(rig.sent[0].operationId == rig.sent[1].operationId)
+        await rig.outbox.waitUntilIdle()
+        #expect(rig.model.text.isEmpty)
+        #expect(rig.model.notice == nil)
+    }
+
+    @Test func aRefusedMessageComesBackWithTheServersReason() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        rig.service.onNext(.submitMessage, .fail(.refusal(.modelUnavailable)))
+        rig.model.text = "Add a test."
+        rig.model.send(in: try await rig.context())
+        try await waitUntil { rig.model.notice != nil }
+        #expect(rig.model.text == "Add a test.")
+        #expect(rig.model.notice?.hasPrefix("No model is ready") == true)
+    }
+
+    @Test func theNewChatScreenGetsTheSubmission() async throws {
+        var submissions: [ComposerSubmission] = []
+        let model = ComposerModel(
+            key: .newChat, drafts: ComposerDrafts(), target: .newChat(submit: { submissions.append($0) }))
+        model.text = "Pushes fail on GitHub 429s."
+        #expect(model.trailingAction(in: .newChat) == .sendEnabled)
+        model.send(in: .newChat)
+        try await waitUntil { submissions.count == 1 }
+        #expect(submissions.first?.request(mode: .reject).text == "Pushes fail on GitHub 429s.")
+        #expect(model.text.isEmpty)
+    }
+
+    @Test func theDraftSurvivesLeavingTheChat() {
+        let drafts = ComposerDrafts()
+        let first = ComposerRig(drafts: drafts)
+        first.model.text = "Half a thought"
+        let again = ComposerRig(drafts: drafts)
+        #expect(again.model.text == "Half a thought")
+        let other = ComposerModel(key: .newChat, drafts: drafts, target: .newChat(submit: { _ in }))
+        #expect(other.text.isEmpty)
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct ComposerTakeBackTests {
+    @Test func takingBackWithoutADraftFillsTheComposer() async throws {
+        let rig = ComposerRig(retryingWithWaiting)
+        let context = try await rig.context()
+        #expect(rig.model.waiting(in: context) == [waitingMessage])
+        rig.model.takeBack(waitingMessage, in: context)
+        #expect(rig.model.waiting(in: context).isEmpty)
+        try await waitUntil { rig.model.text == "Cap the wait at 60 seconds." }
+        #expect(rig.cancels.map(\.runId) == ["run-steer"])
+        #expect(rig.model.kept == nil)
+        #expect(try await rig.service.session(rig.session).run == .running("run-retry"))
+    }
+
+    @Test func takingBackOverADraftKeepsItInThePill() async throws {
+        let rig = ComposerRig(retryingWithWaiting)
+        rig.model.text = "Here is the 429 body"
+        rig.model.takeBack(waitingMessage, in: try await rig.context())
+        try await waitUntil { rig.model.text == "Cap the wait at 60 seconds." }
+        #expect(rig.model.kept?.text == "Here is the 429 body")
+        #expect(rig.model.kept?.summary == "Here is the 429 body")
+
+        rig.model.restoreKept()
+        #expect(rig.model.text == "Here is the 429 body")
+        #expect(rig.model.kept?.text == "Cap the wait at 60 seconds.")
+        rig.model.discardKept()
+        #expect(rig.model.kept == nil)
+    }
+
+    @Test func aMessageTheModelTookFirstBringsNothingBack() async throws {
+        let rig = ComposerRig(retryingWithWaiting)
+        let context = try await rig.context()
+        rig.service.update { state in
+            state.store(retryingWithWaiting.changing { $0.pending = [] })
+        }
+        rig.model.text = "Here is the 429 body"
+        rig.model.takeBack(waitingMessage, in: context)
+        try await waitUntil { rig.cancels.count == 1 && rig.model.cancels.isEmpty }
+        #expect(rig.model.text == "Here is the 429 body")
+        #expect(rig.model.kept == nil)
+        #expect(rig.model.notice == nil)
+    }
+
+    @Test func thePillsCrossWithdrawsWithoutRestoring() async throws {
+        let rig = ComposerRig(retryingWithWaiting)
+        rig.model.discard(waitingMessage, in: try await rig.context())
+        try await waitUntil { rig.cancels.count == 1 && rig.model.cancels.isEmpty }
+        #expect(rig.model.text.isEmpty)
+        #expect(try await rig.service.session(rig.session).pending.isEmpty)
+    }
+
+    @Test func aTakenBackMessageBringsItsImagesBack() async throws {
+        let image: AttachmentID = "image-1"
+        let png = pngData(width: 40, height: 30)
+        let waiting = Sample.pendingInput("Here is the 429 body", run: "run-steer", attachments: [image])
+        let rig = ComposerRig(SampleState.retryChat.changing { $0.pending = [waiting] })
+        rig.service.update {
+            $0.attachments[SampleAttachmentKey(id: image, original: false)] = AttachmentBytes(data: png, mediaType: "image/png")
+        }
+        rig.model.takeBack(waiting, in: try await rig.context())
+        try await waitUntil { rig.model.images.first?.upload != nil }
+        #expect(rig.model.images.map(\.id) == [image])
+        #expect(rig.model.images.first?.upload?.model == OutboxImageFile(data: png, mediaType: .png))
+        #expect(rig.model.images.first?.thumbnail != nil)
+
+        rig.model.send(in: try await rig.context())
+        try await waitUntil { rig.sent.count == 1 }
+        #expect(rig.sent.first?.attachments == [image])
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct ComposerEditTests {
+    @Test func editingAsksThenRewindsAndSends() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        var rewound: [EntryID] = []
+        rig.model.onRewound = { _, entry in rewound.append(entry) }
+        rig.model.text = "My draft"
+        rig.model.beginEditing(entry: "3", text: "Add a dark mode.", laterMessages: 1, in: rig.session)
+        #expect(rig.model.text == "Add a dark mode.")
+        #expect(rig.model.editConfirmation.hasPrefix("The message after this one is removed"))
+        let context = try await rig.context()
+        rig.model.send(in: context)
+        #expect(rig.model.isConfirmingEdit)
+        #expect(rig.sent.isEmpty)
+
+        rig.model.confirmEdit(in: context)
+        #expect(rig.model.text == "My draft")
+        try await waitUntil { rig.sent.count == 1 }
+        #expect(rewound == ["3"])
+        guard case .submitMessage(_, let conversation) = rig.service.calls(to: .submitMessage).first else {
+            Issue.record("No message")
+            return
+        }
+        #expect(conversation.conversation == "2")
+        #expect(rig.sent.first?.text == "Add a dark mode.")
+    }
+
+    @Test func cancellingAnEditBringsTheDraftBack() {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        rig.model.text = "My draft"
+        rig.model.beginEditing(entry: "1", text: "Old text", laterMessages: 3, in: rig.session)
+        rig.model.cancelEditing()
+        #expect(rig.model.text == "My draft")
+        #expect(rig.model.edit == nil)
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct ComposerImageTests {
+    @Test func atMostFiveImagesFit() async throws {
+        let rig = ComposerRig()
+        let png = pngData(width: 64, height: 48)
+        rig.model.addImages(Array(repeating: { png }, count: 7))
+        #expect(rig.model.images.count == AttachmentLimits.perMessage)
+        #expect(rig.model.notice == nil)
+        #expect(rig.model.imageRoom == 0)
+        try await waitUntil { rig.model.images.allSatisfy { $0.upload != nil } }
+        #expect(Set(rig.model.images.map(\.id)).count == 5)
+    }
+
+    @Test func imagesMustBeReadyAndTextIsStillRequired() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        let gate = AsyncStream<Void>.makeStream()
+        rig.model.addImages([{
+            for await _ in gate.stream { break }
+            return pngData(width: 64, height: 48)
+        }])
+        let context = try await rig.context()
+        #expect(rig.model.trailingAction(in: context) == .sendDisabled)
+        rig.model.text = "Here is the 429 body"
+        #expect(rig.model.trailingAction(in: context) == .sendDisabled)
+        gate.continuation.yield()
+        try await waitUntil { rig.model.trailingAction(in: context) == .sendEnabled }
+
+        rig.model.send(in: context)
+        try await waitUntil { rig.sent.count == 1 }
+        let uploads = rig.service.calls(to: .uploadAttachment)
+        #expect(uploads.count == 2)
+        #expect(rig.sent.first?.attachments?.count == 1)
+    }
+
+    @Test func aBigPhotoIsMadeSmallEnoughForTheModel() throws {
+        let files = try ComposerImageMaker.makeNow(from: pngData(width: 4032, height: 3024))
+        let size = try #require(ComposerImageMaker.pixelSize(of: files.model.data))
+        #expect(max(size.width, size.height) == CGFloat(AttachmentLimits.modelEdge))
+        #expect(files.model.data.count <= AttachmentLimits.modelBytes)
+        #expect([.jpeg, .png].contains(files.model.mediaType))
+        let original = try #require(files.original)
+        #expect(original.data.count <= AttachmentLimits.originalBytes)
+        #expect(ComposerImageMaker.pixelSize(of: original.data) == CGSize(width: 4032, height: 3024))
+        #expect(max(files.thumbnail.width, files.thumbnail.height) == ComposerImageMaker.thumbnailEdge)
+    }
+
+    @Test func aSmallPhotoIsNotScaledUp() throws {
+        let files = try ComposerImageMaker.makeNow(from: pngData(width: 300, height: 200))
+        #expect(ComposerImageMaker.pixelSize(of: files.model.data) == CGSize(width: 300, height: 200))
+    }
+
+    @Test func bytesThatAreNotAnImageAreRefused() {
+        #expect(throws: ComposerImageError.unreadable) {
+            try ComposerImageMaker.makeNow(from: Data("not an image".utf8))
+        }
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct ComposerVoiceTests {
+    private static var script: ScriptedTranscriber {
+        ScriptedTranscriber(
+            [.level(0.5), .words(settled: "Also retry on 502", volatile: " and 503")],
+            final: "Also retry on 502 and 503.")
+    }
+
+    @Test func wordsShowAsTheyAreHeardAndDoneKeepsThem() async throws {
+        let transcriber = Self.script
+        let rig = ComposerRig(transcriber: transcriber)
+        rig.model.text = "Note:"
+        rig.model.startListening()
+        try await waitUntil { rig.model.listening?.volatile == " and 503" }
+        #expect(rig.model.listening?.settledText == "Note: Also retry on 502")
+        #expect(rig.model.listening?.fullText == "Note: Also retry on 502 and 503")
+        #expect(rig.model.listening?.levels == [0.5])
+        #expect(rig.model.listening?.elapsed(at: Sample.now.addingTimeInterval(67)) == "1:07")
+        #expect(rig.model.trailingAction(in: try await rig.context()) == .sendDisabled)
+
+        await rig.model.finishListening()
+        #expect(rig.model.listening == nil)
+        #expect(rig.model.text == "Note: Also retry on 502 and 503.")
+        #expect(transcriber.log == ["start", "finish"])
+        #expect(rig.sent.isEmpty)
+    }
+
+    @Test func cancelThrowsTheWordsAway() async throws {
+        let transcriber = Self.script
+        let rig = ComposerRig(transcriber: transcriber)
+        rig.model.text = "Note:"
+        rig.model.startListening()
+        try await waitUntil { rig.model.listening?.settled == "Also retry on 502" }
+        rig.model.cancelListening()
+        #expect(rig.model.listening == nil)
+        #expect(rig.model.text == "Note:")
+        try await waitUntil { transcriber.log == ["start", "cancel"] }
+    }
+
+    @Test func aRefusedMicrophoneSaysWhy() async throws {
+        let rig = ComposerRig(transcriber: ScriptedTranscriber([], final: "", failure: TranscriptionError.microphoneDenied))
+        rig.model.startListening()
+        try await waitUntil { rig.model.listening == nil }
+        #expect(rig.model.notice == TranscriptionError.microphoneDenied.message)
+    }
+}

@@ -1,0 +1,131 @@
+import AVFAudio
+import Foundation
+import Speech
+
+/// Dictation with `SpeechAnalyzer` and `SpeechTranscriber`, entirely on the iPhone: the microphone's audio goes to the
+/// on-device model and nowhere else. The language model for the iPhone's language is downloaded once if missing.
+actor OnDeviceTranscriber: Transcribing {
+    private struct Running {
+        let engine: AVAudioEngine
+        let analyzer: SpeechAnalyzer
+        let inputs: AsyncStream<AnalyzerInput>.Continuation
+        let results: Task<Void, Never>
+    }
+
+    private var running: Running?
+
+    func start() async throws -> AsyncThrowingStream<TranscriptionEvent, any Error> {
+        await stopNow()
+        guard await AVAudioApplication.requestRecordPermission() else { throw TranscriptionError.microphoneDenied }
+        guard SpeechTranscriber.isAvailable else { throw TranscriptionError.unavailable }
+        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: .current) else {
+            throw TranscriptionError.unsupportedLanguage
+        }
+        let transcriber = SpeechTranscriber(
+            locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults],
+            attributeOptions: [])
+        if let install = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            try await install.downloadAndInstall()
+        }
+
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+        try session.setActive(true, options: .notifyOthersOnDeactivation)
+
+        let converter = try await AnalyzerInputConverter.converter(compatibleWith: [transcriber])
+        let (inputs, inputContinuation) = AsyncStream<AnalyzerInput>.makeStream()
+        let (events, eventContinuation) = AsyncThrowingStream<TranscriptionEvent, any Error>.makeStream()
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        try await analyzer.start(inputSequence: inputs)
+
+        let results = Task {
+            var settled = ""
+            do {
+                for try await result in transcriber.results {
+                    let text = String(result.text.characters)
+                    if result.isFinal {
+                        settled += text
+                        eventContinuation.yield(.words(settled: settled, volatile: ""))
+                    } else {
+                        eventContinuation.yield(.words(settled: settled, volatile: text))
+                    }
+                }
+                eventContinuation.finish()
+            } catch {
+                eventContinuation.finish(throwing: error)
+            }
+        }
+
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        do {
+            try input.installAudioTap(
+                onBus: 0, bufferSize: 2048, format: input.outputFormat(forBus: 0),
+                tapProvider: Self.tap(converter: converter, inputs: inputContinuation, events: eventContinuation))
+            engine.prepare()
+            try engine.start()
+        } catch {
+            input.removeTap(onBus: 0)
+            inputContinuation.finish()
+            await analyzer.cancelAndFinishNow()
+            results.cancel()
+            throw error
+        }
+        running = Running(engine: engine, analyzer: analyzer, inputs: inputContinuation, results: results)
+        return events
+    }
+
+    func finish() async {
+        guard let running else { return }
+        self.running = nil
+        running.engine.stop()
+        running.engine.inputNode.removeTap(onBus: 0)
+        running.inputs.finish()
+        do {
+            try await running.analyzer.finalizeAndFinishThroughEndOfInput()
+        } catch {
+            await running.analyzer.cancelAndFinishNow()
+        }
+        await running.results.value
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    func cancel() async {
+        await stopNow()
+    }
+
+    private func stopNow() async {
+        guard let running else { return }
+        self.running = nil
+        running.engine.stop()
+        running.engine.inputNode.removeTap(onBus: 0)
+        running.inputs.finish()
+        await running.analyzer.cancelAndFinishNow()
+        running.results.cancel()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    /// The microphone tap. It runs on the audio thread, so it is made outside the actor and isolated to nothing.
+    private nonisolated static func tap(
+        converter: AnalyzerInputConverter,
+        inputs: AsyncStream<AnalyzerInput>.Continuation,
+        events: AsyncThrowingStream<TranscriptionEvent, any Error>.Continuation
+    ) -> @Sendable (AVReadOnlyAudioPCMBuffer, AVAudioTime) -> Void {
+        nonisolated(unsafe) let converter = converter
+        return { buffer, time in
+            events.yield(.level(level(of: buffer)))
+            guard let converted = try? converter.convert(AVAudioPCMBuffer(copying: buffer), at: time) else { return }
+            for input in converted { inputs.yield(input) }
+        }
+    }
+
+    /// The buffer's loudness, mapped from about -50 dB (silence) to 0 dB.
+    private nonisolated static func level(of buffer: AVReadOnlyAudioPCMBuffer) -> Double {
+        let count = buffer.frameLength
+        guard count > 0, case .float(let samples) = buffer.channelData(0) else { return 0 }
+        var sum: Float = 0
+        for index in 0..<min(count, samples.count) { sum += samples[index] * samples[index] }
+        let decibels = 20 * log10(max(sqrt(sum / Float(count)), 0.000_01))
+        return Double(min(max((decibels + 50) / 50, 0), 1))
+    }
+}
