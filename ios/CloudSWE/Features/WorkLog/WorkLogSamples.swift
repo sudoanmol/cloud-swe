@@ -149,8 +149,9 @@ nonisolated enum WorkLogSamples {
         let entries: [Entry]
         let entry: EntryID
         var attachments: [(ImageRef, Data)] = []
+        var live: LiveState = .idle
 
-        var snapshot: Snapshot { WorkLogSamples.snapshot(session, entries) }
+        var snapshot: Snapshot { WorkLogSamples.snapshot(session, entries, live: live) }
     }
 
     static var commandSession: Session {

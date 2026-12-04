@@ -2,13 +2,13 @@ import SwiftUI
 
 /// What a work-log row can ask the screen to do.
 struct WorkLogActions {
-    var openCommand: (EntryID) -> Void
-    var openFile: (String) -> Void
+    /// Opens the detail view of the step behind an entry.
+    var openDetail: (EntryID) -> Void
     var openLink: (URL) -> Void
 }
 
 /// One step of 17's work log: a circle icon, what happened, and either a disclosure for its calls or the place it
-/// opens. A row is one button; its grouped calls and a script's nested calls open below it.
+/// opens. A row is one button: a tool call opens its detail, a group's calls and a long thought open below it.
 struct WorkLogRowView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -156,13 +156,6 @@ struct WorkLogRowView: View {
                 .padding(.leading, DSSize.rowIconCircle + DSSpacing.md)
                 .padding(.trailing, DSSpacing.xxs)
                 .padding(.bottom, DSSpacing.md)
-        } else if !step.nested.isEmpty {
-            VStack(alignment: .leading, spacing: DSSpacing.sm) {
-                ForEach(step.nested) { call in NestedCallRow(call: call) }
-            }
-            .padding(.leading, DSSize.rowIconCircle + DSSpacing.md)
-            .padding(.trailing, DSSpacing.xxs)
-            .padding(.bottom, DSSpacing.md)
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(step.entries, id: \.self) { id in
@@ -190,27 +183,15 @@ struct WorkLogRowView: View {
     // MARK: Actions
 
     private var canExpand: Bool {
-        if !step.nested.isEmpty { return true }
         if step.entries.count > 1 { return true }
         if let reasoning = fullReasoning { return reasoning.count > 90 || reasoning.contains("\n") }
         return false
     }
 
     private var directAction: (() -> Void)? {
-        if let output = step.output { return { actions.openCommand(output) } }
+        if let entry = step.opens { return { actions.openDetail(entry) } }
         if let link = step.link { return { actions.openLink(link) } }
-        if let path = filePath { return { actions.openFile(path) } }
         return nil
-    }
-
-    private var filePath: String? {
-        guard step.entries.count == 1, let id = step.entries.first,
-            let entry = entries[id], case .tool(let tool) = entry.body
-        else { return nil }
-        switch step.icon {
-        case .file, .edit: return tool.workLogString("path")
-        default: return nil
-        }
     }
 
     private var canAct: Bool { canExpand || directAction != nil }
@@ -226,12 +207,10 @@ struct WorkLogRowView: View {
     private var hint: String {
         if canExpand {
             if step.icon == .thought { return "Shows the whole thought" }
-            if !step.nested.isEmpty { return "Shows the calls this script made" }
             return "Shows the calls this step made"
         }
         if step.link != nil { return "Opens in the browser" }
-        if step.output != nil { return "Opens the command output" }
-        return "Opens the file"
+        return "Opens the step's details"
     }
 
     // MARK: Colours and symbols
@@ -282,7 +261,7 @@ struct WorkLogRowView: View {
     }
 }
 
-/// One call inside a grouped step: a command opens its output, a read or edit opens the file.
+/// One call inside a grouped step: it opens its own detail.
 private struct WorkLogCallRow: View {
     let tool: ToolActivity
     let entry: EntryID
@@ -292,22 +271,10 @@ private struct WorkLogCallRow: View {
         if let summary = ToolSummary(tool) {
             let isCommand = tool.name == "bash"
             let path = tool.workLogString("path")
-            if let action {
-                Button(action: action) { label(summary, isCommand: isCommand, path: path) }
-                    .buttonStyle(.plain)
-                    .accessibilityHint(isCommand ? "Opens the command output" : "Opens the file")
-            } else {
-                label(summary, isCommand: isCommand, path: path)
-            }
+            Button { actions.openDetail(entry) } label: { label(summary, isCommand: isCommand, path: path) }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the step's details")
         }
-    }
-
-    private var action: (() -> Void)? {
-        if tool.name == "bash" { return { actions.openCommand(entry) } }
-        if let path = tool.workLogString("path"), ["read", "edit", "write"].contains(tool.name) {
-            return { actions.openFile(path) }
-        }
-        return nil
     }
 
     @ViewBuilder
@@ -350,7 +317,7 @@ private struct WorkLogCallRow: View {
 }
 
 /// One call a code-mode script made, with its status and time.
-private struct NestedCallRow: View {
+struct NestedCallRow: View {
     let call: NestedCallSummary
 
     var body: some View {

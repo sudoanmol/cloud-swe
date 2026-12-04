@@ -27,10 +27,11 @@ struct WorkLogLayoutTests {
         #expect(thought.detail == .prose(firstLine(of: WorkLogSamples.boardEntries[1])))
         #expect(thought.duration == 4)
         #expect(thought.entries == ["2"])
-        #expect(thought.output == nil)
+        #expect(thought.opens == nil)
 
         #expect(log.steps[1].detail == .code("Scoreboard.tsx, styles.css, package.json"))
         #expect(log.steps[1].entries == ["4", "5", "6"])
+        #expect(log.steps[1].opens == nil)
         #expect(log.steps[2].detail == .code("rg \"color:\" · pnpm ls · git status"))
         #expect(log.steps[2].entries == ["8", "9", "10"])
         #expect(log.steps[3].detail == .diff("Scoreboard.tsx +3 more", added: 412, removed: 37))
@@ -38,7 +39,7 @@ struct WorkLogLayoutTests {
 
         #expect(log.steps[4].title == "pnpm typecheck")
         #expect(log.steps[4].isCodeTitle)
-        #expect(log.steps[4].output == "17")
+        #expect(log.steps[4].opens == "17")
         #expect(log.steps[4].outcome == .init(word: "Failed", tone: .failed, rest: "exit 2"))
 
         #expect(log.steps[5].title == "pnpm test")
@@ -49,6 +50,7 @@ struct WorkLogLayoutTests {
         #expect(pull.detail == .code("github.com/sudoanmol/bubbles/pull/8"))
         #expect(pull.link == URL(string: "https://github.com/sudoanmol/bubbles/pull/8"))
         #expect(pull.tone == .success)
+        #expect(pull.opens == nil)
     }
 
     @Test func readsEveryOutcome() throws {
@@ -128,6 +130,19 @@ struct WorkLogLayoutTests {
         #expect(steps.first?.duration == 3)
     }
 
+    @Test func opensEverySingleToolStep() throws {
+        let base = Sample.ago(minutes: 1)
+        let entries = [
+            WorkLogSamples.tool(
+                "1", at: base, "web_search", ["query": .string("retry-after")], outcome: .succeeded(output: "")),
+            WorkLogSamples.tool(
+                "2", at: base.addingTimeInterval(30), "read", ["path": .string("a.ts")], outcome: .succeeded(output: "")),
+            WorkLogSamples.tool(
+                "3", at: base.addingTimeInterval(60), "image_resize", [:], outcome: .succeeded(output: nil)),
+        ]
+        #expect(log(entries, session: nil).steps.map(\.opens) == ["1", "2", "3"])
+    }
+
     @Test func readsACodeModeScriptsNestedCalls() throws {
         let nested = [
             NestedCallSummary(
@@ -142,7 +157,7 @@ struct WorkLogLayoutTests {
         let step = try #require(log([entry], session: nil).steps.first)
         #expect(step.title == "Ran a script")
         #expect(step.detail == .code("read \"src/theme.ts\" +1 more"))
-        #expect(step.nested == nested)
+        #expect(step.opens == "1")
     }
 
     @Test func countsALiveRunAndTimesItFromNow() throws {
@@ -157,7 +172,8 @@ struct WorkLogLayoutTests {
         #expect(live.first?.isWorking == true)
         #expect(live.first?.duration == 12)
         #expect(live.last?.outcome?.rest == "3s")
-        #expect(live.last?.nested.count == 2)
+        #expect(live.first?.opens == ToolDetail.liveID("toolu_live"))
+        #expect(live.last?.opens == ToolDetail.liveID("toolu_script"))
     }
 
     @Test func leavesOutTheToolsTheChatShowsElsewhere() {
@@ -182,7 +198,10 @@ struct WorkLogLayoutTests {
         #expect(
             GalleryCatalog.workLog.map(\.id) == [
                 "work-log/default", "work-log/running", "command-output/default", "command-output/failed",
-                "command-output/running", "command-output/images",
+                "command-output/running", "command-output/images", "command-output/read", "command-output/edit",
+                "command-output/write", "command-output/grep", "command-output/web-search", "command-output/web-fetch",
+                "command-output/script", "command-output/git", "command-output/environment",
+                "command-output/unknown-tool", "command-output/tool-failed", "command-output/tool-running",
             ])
     }
 

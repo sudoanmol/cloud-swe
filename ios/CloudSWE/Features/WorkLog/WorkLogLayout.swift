@@ -67,12 +67,11 @@ nonisolated enum WorkLogLayout {
         let outcome: Outcome?
         /// The entries this step stands for, oldest first. Empty for a live call, which has no entry yet.
         let entries: [EntryID]
-        /// The one command whose output this row opens.
-        let output: EntryID?
-        /// Where an external row goes, such as a pull request.
+        /// The entry whose detail this row opens: every step that stands for one tool call has one. A live call's is
+        /// `ToolDetail.liveID(_:)`.
+        let opens: EntryID?
+        /// Where an external row goes: a pull request.
         let link: URL?
-        /// A code-mode script's calls, shown when the row is opened.
-        let nested: [NestedCallSummary]
         let duration: Int?
         /// The call is still going: the leading circle turns a spinner.
         let isWorking: Bool
@@ -255,14 +254,14 @@ nonisolated enum WorkLogLayout {
         return Step(
             id: "t-\(entry.id.rawValue)", icon: .thought, tone: .neutral,
             title: positive.map { "Thought for \($0)s" } ?? "Thought", isCodeTitle: false,
-            detail: preview.isEmpty ? nil : .prose(preview), outcome: nil, entries: [entry.id], output: nil, link: nil,
-            nested: [], duration: positive, isWorking: false)
+            detail: preview.isEmpty ? nil : .prose(preview), outcome: nil, entries: [entry.id], opens: nil, link: nil,
+            duration: positive, isWorking: false)
     }
 
     private static func thinkingStep() -> Step {
         Step(
             id: "live-thinking", icon: .thought, tone: .working, title: "Thinking…", isCodeTitle: false, detail: nil,
-            outcome: nil, entries: [], output: nil, link: nil, nested: [], duration: nil, isWorking: true)
+            outcome: nil, entries: [], opens: nil, link: nil, duration: nil, isWorking: true)
     }
 
     private static func singleStep(_ draft: ToolDraft) -> Step {
@@ -280,8 +279,8 @@ nonisolated enum WorkLogLayout {
         return Step(
             id: "x-\(draft.entry.id.rawValue)", icon: draft.icon, tone: tone(draft), title: title(draft),
             isCodeTitle: draft.isCommand, detail: detail, outcome: outcome(draft),
-            entries: [draft.entry.id], output: draft.isCommand ? draft.entry.id : nil, link: link(draft),
-            nested: draft.tool.nestedCalls, duration: draft.duration, isWorking: isWorking(draft.tool.outcome))
+            entries: [draft.entry.id], opens: draft.entry.id, link: nil, duration: draft.duration,
+            isWorking: isWorking(draft.tool.outcome))
     }
 
     private static func title(_ draft: ToolDraft) -> String {
@@ -318,17 +317,6 @@ nonisolated enum WorkLogLayout {
         return .code(preview + more)
     }
 
-    private static func link(_ draft: ToolDraft) -> URL? {
-        switch draft.tool.name {
-        case "web_fetch":
-            return draft.tool.workLogString("url").flatMap(URL.init(string:))
-        case "git_clone":
-            return draft.tool.workLogString("url").flatMap(URL.init(string:))
-        default:
-            return nil
-        }
-    }
-
     // MARK: Groups
 
     private static func groupStep(_ group: [ToolDraft], first: ToolDraft) -> Step {
@@ -356,7 +344,7 @@ nonisolated enum WorkLogLayout {
             id: "g-\(first.entry.id.rawValue)", icon: first.icon, tone: .neutral, title: title,
             isCodeTitle: kind == .command && count == 1, detail: detail,
             outcome: count == 1 ? outcome(first) : nil, entries: group.map(\.entry.id),
-            output: kind == .command && count == 1 ? first.entry.id : nil, link: nil, nested: [],
+            opens: count == 1 ? first.entry.id : nil, link: nil,
             duration: group.compactMap(\.duration).max(),
             isWorking: group.contains { isWorking($0.tool.outcome) })
     }
@@ -365,7 +353,7 @@ nonisolated enum WorkLogLayout {
         Step(
             id: "pr-\(draft.entry.id.rawValue)", icon: .git, tone: .success,
             title: "Opened pull request #\(pull.number)", isCodeTitle: false, detail: .code(pull.display),
-            outcome: nil, entries: [draft.entry.id], output: nil, link: pull.url, nested: [], duration: draft.duration,
+            outcome: nil, entries: [draft.entry.id], opens: nil, link: pull.url, duration: draft.duration,
             isWorking: false)
     }
 
@@ -429,7 +417,7 @@ nonisolated enum WorkLogLayout {
         let duration = start.map { max(0, Int(now.timeIntervalSince($0).rounded())) }
         let shown = duration.flatMap { $0 >= 1 ? TranscriptFormat.duration($0) : nil }
         let draft = ToolDraft(
-            entry: Entry(id: EntryID("live-\(tool.id.rawValue)"), createdAt: start ?? now, body: .tool(tool)),
+            entry: Entry(id: ToolDetail.liveID(tool.id), createdAt: start ?? now, body: .tool(tool)),
             tool: tool, icon: icon(tool.name, summary.icon), summary: summary, group: groupKind(tool),
             path: tool.workLogString("path"), command: tool.workLogCommand, start: start ?? now,
             duration: duration.flatMap { $0 >= 1 ? $0 : nil }, pullRequest: nil)
@@ -460,8 +448,9 @@ nonisolated enum WorkLogLayout {
         return Step(
             id: "live-\(tool.id.rawValue)", icon: draft.icon, tone: tone(draft),
             title: tool.name == "bash" ? (summary.target ?? summary.runningText) : title(draft),
-            isCodeTitle: tool.name == "bash", detail: detail, outcome: running, entries: [], output: nil, link: nil,
-            nested: tool.nestedCalls, duration: draft.duration, isWorking: isWorking(tool.outcome))
+            isCodeTitle: tool.name == "bash", detail: detail, outcome: running, entries: [],
+            opens: ToolDetail.liveID(tool.id), link: nil, duration: draft.duration,
+            isWorking: isWorking(tool.outcome))
     }
 
     // MARK: Summary
