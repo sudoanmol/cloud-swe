@@ -269,7 +269,7 @@ struct APIKeyScreen: View {
             EmptyView()
 
         case .loaded where hasSavedKey:
-            VStack(spacing: DSSpacing.ml) {
+            VStack(spacing: DSSpacing.xxs) {
                 DSPrimaryButton(
                     "Done",
                     style: .accent,
@@ -288,11 +288,10 @@ struct APIKeyScreen: View {
             }
             .padding(.horizontal, DSSpacing.xxl)
             .padding(.top, DSSpacing.md)
-            .padding(.bottom, DSSpacing.ms)
             .background(DSColor.background)
 
         case .loaded:
-            VStack(spacing: DSSpacing.ml) {
+            VStack(spacing: DSSpacing.xxs) {
                 DSPrimaryButton(
                     "Save key",
                     style: .accent,
@@ -317,7 +316,6 @@ struct APIKeyScreen: View {
             }
             .padding(.horizontal, DSSpacing.xxl)
             .padding(.top, DSSpacing.md)
-            .padding(.bottom, DSSpacing.ms)
             .background(DSColor.background)
         }
     }
@@ -354,8 +352,8 @@ struct APIKeyScreen: View {
     }
 }
 
-/// A plain text action that keeps the board's compact spacing while its touch region reaches the 44-point minimum: the
-/// shape extends past the text without taking layout space.
+/// A plain text action at the 44-point minimum height: the space around the words is the tap target, so the board's
+/// compact look keeps a full-size control.
 private struct AuthTextButton: View {
     let title: String
     let color: Color
@@ -372,8 +370,8 @@ private struct AuthTextButton: View {
             Text(title)
                 .font(DSType.subheadlineMedium)
                 .foregroundStyle(color)
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle().inset(by: -13))
+                .frame(maxWidth: .infinity, minHeight: DSSize.minTapTarget)
+                .contentShape(Rectangle())
         }
         .buttonStyle(DSPressButtonStyle())
     }
