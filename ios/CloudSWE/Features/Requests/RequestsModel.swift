@@ -1,0 +1,461 @@
+import Foundation
+import Observation
+
+/// One pending request waiting on the user inside a chat: either a question or a secret request.
+nonisolated enum PendingRequestItem: Hashable, Sendable, Identifiable {
+    case question(Question)
+    case secret(SecretRequest)
+
+    var id: String {
+        switch self {
+        case .question(let question): "q:\(question.id.rawValue)"
+        case .secret(let secret): "s:\(secret.id.rawValue)"
+        }
+    }
+
+    var createdAt: Date {
+        switch self {
+        case .question(let question): question.createdAt
+        case .secret(let secret): secret.createdAt
+        }
+    }
+}
+
+/// Draft state for a single item within a `Question`.
+nonisolated struct QuestionItemDraft: Hashable, Sendable {
+    var selectedOptionIndexes: Set<Int> = []
+    var customText: String = ""
+    var notes: String = ""
+
+    var trimmedCustomText: String? {
+        let trimmed = customText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    var trimmedNotes: String? {
+        let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    func isValid(for item: QuestionItem) -> Bool {
+        validationProblem(for: item) == nil
+    }
+
+    func validationProblem(for item: QuestionItem) -> String? {
+        let validOptions = selectedOptionIndexes.filter { item.options.indices.contains($0) }
+        let hasText = trimmedCustomText != nil
+        if customText.utf16.count > QuestionLimits.answer {
+            return "Answer must be \(QuestionLimits.answer) characters or fewer."
+        }
+        if notes.utf16.count > QuestionLimits.note {
+            return "Note must be \(QuestionLimits.note) characters or fewer."
+        }
+        let count = validOptions.count + (hasText ? 1 : 0)
+        if item.multiSelect {
+            return count > 0 ? nil : "Choose an option or type an answer."
+        }
+        return count == 1 ? nil : "Choose one option or type an answer."
+    }
+
+    func answerItem(at index: Int, for item: QuestionItem) -> AnswerItem? {
+        guard validationProblem(for: item) == nil else { return nil }
+        let validIndexes = selectedOptionIndexes.filter { item.options.indices.contains($0) }.sorted()
+        return AnswerItem(
+            questionIndex: index,
+            optionIndexes: validIndexes,
+            text: trimmedCustomText,
+            notes: trimmedNotes
+        )
+    }
+}
+
+/// Draft state for all items of one `Question`.
+nonisolated struct QuestionDraft: Hashable, Sendable {
+    var pageIndex: Int = 0
+    var items: [QuestionItemDraft]
+    var globalNote: String = ""
+    var isNotesExpanded: Bool = false
+
+    init(questionCount: Int) {
+        self.items = Array(repeating: QuestionItemDraft(), count: max(1, questionCount))
+    }
+
+    mutating func syncCount(_ count: Int) {
+        let target = max(1, count)
+        if items.count < target {
+            items.append(contentsOf: Array(repeating: QuestionItemDraft(), count: target - items.count))
+        } else if items.count > target {
+            items = Array(items.prefix(target))
+        }
+        pageIndex = min(max(0, pageIndex), target - 1)
+    }
+
+    mutating func toggleOption(_ optionIndex: Int, for item: QuestionItem, at questionIndex: Int) {
+        guard items.indices.contains(questionIndex), item.options.indices.contains(optionIndex) else { return }
+        if item.multiSelect {
+            if items[questionIndex].selectedOptionIndexes.contains(optionIndex) {
+                items[questionIndex].selectedOptionIndexes.remove(optionIndex)
+            } else {
+                items[questionIndex].selectedOptionIndexes.insert(optionIndex)
+            }
+        } else {
+            items[questionIndex].selectedOptionIndexes = [optionIndex]
+            items[questionIndex].customText = ""
+        }
+    }
+
+    mutating func setCustomText(_ text: String, for item: QuestionItem, at questionIndex: Int) {
+        guard items.indices.contains(questionIndex) else { return }
+        items[questionIndex].customText = text
+        if !item.multiSelect && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            items[questionIndex].selectedOptionIndexes.removeAll()
+        }
+    }
+
+    func firstUnansweredIndex(for question: Question) -> Int? {
+        question.questions.indices.first { index in
+            guard items.indices.contains(index) else { return true }
+            return !items[index].isValid(for: question.questions[index])
+        }
+    }
+
+    func allValid(for question: Question) -> Bool {
+        guard !question.questions.isEmpty else { return false }
+        if globalNote.utf16.count > QuestionLimits.note { return false }
+        return firstUnansweredIndex(for: question) == nil
+    }
+
+    func buildRequest(for question: Question) -> AnswerQuestionRequest? {
+        guard allValid(for: question) else { return nil }
+        var built: [AnswerItem] = []
+        built.reserveCapacity(question.questions.count)
+        for (index, item) in question.questions.enumerated() {
+            guard items.indices.contains(index),
+                  let answer = items[index].answerItem(at: index, for: item)
+            else { return nil }
+            built.append(answer)
+        }
+        let trimmedGlobal = globalNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .answers(built, globalNote: trimmedGlobal.isEmpty ? nil : trimmedGlobal)
+    }
+}
+
+/// Ephemeral draft state for one `SecretRequest`. The secret `value` is never persisted, never sent through the
+/// outbox, and wiped as soon as submission finishes or the request is dismissed.
+nonisolated struct SecretDraft: Hashable, Sendable {
+    var value: String = ""
+    var hosts: [String]
+    var isAddingHost: Bool = false
+    var newHostText: String = ""
+    var hostInputError: String?
+
+    init(hosts: [String]) {
+        self.hosts = hosts
+    }
+
+    mutating func removeHost(_ host: String) {
+        hosts.removeAll { $0 == host }
+        hostInputError = nil
+    }
+
+    @discardableResult
+    mutating func commitNewHost() -> Bool {
+        let trimmed = newHostText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let problem = RequestHostRules.newHostProblem(trimmed, existing: hosts) {
+            hostInputError = problem
+            return false
+        }
+        hosts.append(trimmed)
+        newHostText = ""
+        hostInputError = nil
+        isAddingHost = false
+        return true
+    }
+
+    var validationProblem: String? {
+        RequestHostRules.hostsProblem(hosts) ?? RequestHostRules.secretValueProblem(value)
+    }
+
+    var canSave: Bool {
+        validationProblem == nil
+    }
+
+    mutating func wipeValue() {
+        value = ""
+    }
+}
+
+/// In-flight or failed submission status for one request card.
+nonisolated enum RequestSubmission: Hashable, Sendable {
+    enum Action: Hashable, Sendable {
+        case answer
+        case save
+        case decline
+    }
+
+    case idle
+    case sending(Action)
+    case failed(String)
+
+    var isSending: Bool {
+        if case .sending = self { return true }
+        return false
+    }
+
+    var errorMessage: String? {
+        if case .failed(let message) = self { return message }
+        return nil
+    }
+}
+
+/// Manages drafts, host editing, validation, and single-flight submission for a session's docked requests.
+@Observable
+final class RequestsModel {
+    private(set) var sessionID: SessionID
+    private let service: any CloudService
+    private let onResolved: (() -> Void)?
+
+    private var questionDrafts: [QuestionID: QuestionDraft] = [:]
+    private var secretDrafts: [SecretRequestID: SecretDraft] = [:]
+    private var submissions: [String: RequestSubmission] = [:]
+    private var resolvedQuestionIDs: Set<QuestionID> = []
+    private var resolvedSecretIDs: Set<SecretRequestID> = []
+
+    /// Tracks the single in-flight submission task so deallocation cancels it cleanly.
+    @ObservationIgnored nonisolated(unsafe) private var activeTask: Task<Void, Never>?
+
+    init(
+        sessionID: SessionID,
+        service: any CloudService,
+        onResolved: (() -> Void)? = nil
+    ) {
+        self.sessionID = sessionID
+        self.service = service
+        self.onResolved = onResolved
+    }
+
+    deinit {
+        activeTask?.cancel()
+    }
+
+    /// Pending items from the session, oldest first, excluding any already answered or declined locally.
+    func pendingItems(questions: [Question], secretRequests: [SecretRequest]) -> [PendingRequestItem] {
+        let openQuestions = questions
+            .filter { $0.state == .pending && !resolvedQuestionIDs.contains($0.id) }
+            .map(PendingRequestItem.question)
+        let openSecrets = secretRequests
+            .filter { $0.state.known == .pending && !resolvedSecretIDs.contains($0.id) }
+            .map(PendingRequestItem.secret)
+        return (openQuestions + openSecrets).sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+    }
+
+    /// Drops stale drafts (and wipes any held secret value) when requests leave the session or the session changes.
+    func sync(sessionID: SessionID, questions: [Question], secretRequests: [SecretRequest]) {
+        if sessionID != self.sessionID {
+            activeTask?.cancel()
+            activeTask = nil
+            wipeAllSecrets()
+            questionDrafts.removeAll()
+            secretDrafts.removeAll()
+            submissions.removeAll()
+            resolvedQuestionIDs.removeAll()
+            resolvedSecretIDs.removeAll()
+            self.sessionID = sessionID
+        }
+
+        let liveQuestionIDs = Set(questions.filter { $0.state == .pending }.map(\.id))
+        let liveSecretIDs = Set(secretRequests.filter { $0.state.known == .pending }.map(\.id))
+
+        for id in questionDrafts.keys where !liveQuestionIDs.contains(id) {
+            questionDrafts.removeValue(forKey: id)
+            submissions.removeValue(forKey: "q:\(id.rawValue)")
+        }
+        for id in secretDrafts.keys where !liveSecretIDs.contains(id) {
+            secretDrafts[id]?.wipeValue()
+            secretDrafts.removeValue(forKey: id)
+            submissions.removeValue(forKey: "s:\(id.rawValue)")
+        }
+
+        resolvedQuestionIDs.formIntersection(liveQuestionIDs)
+        resolvedSecretIDs.formIntersection(liveSecretIDs)
+    }
+
+    func wipeAllSecrets() {
+        for id in secretDrafts.keys {
+            secretDrafts[id]?.wipeValue()
+        }
+    }
+
+    // MARK: - Question Draft Access
+
+    func questionDraft(for question: Question) -> QuestionDraft {
+        var draft = questionDrafts[question.id] ?? QuestionDraft(questionCount: question.questions.count)
+        draft.syncCount(question.questions.count)
+        return draft
+    }
+
+    func updateQuestionDraft(for question: Question, _ edit: (inout QuestionDraft) -> Void) {
+        var draft = questionDraft(for: question)
+        edit(&draft)
+        draft.syncCount(question.questions.count)
+        questionDrafts[question.id] = draft
+        clearFailure(forKey: "q:\(question.id.rawValue)")
+    }
+
+    // MARK: - Secret Draft Access
+
+    func secretDraft(for request: SecretRequest) -> SecretDraft {
+        secretDrafts[request.id] ?? SecretDraft(hosts: request.hosts)
+    }
+
+    func updateSecretDraft(for request: SecretRequest, _ edit: (inout SecretDraft) -> Void) {
+        var draft = secretDraft(for: request)
+        edit(&draft)
+        secretDrafts[request.id] = draft
+        clearFailure(forKey: "s:\(request.id.rawValue)")
+    }
+
+    // MARK: - Submission State
+
+    func submission(for questionID: QuestionID) -> RequestSubmission {
+        submissions["q:\(questionID.rawValue)"] ?? .idle
+    }
+
+    func submission(for secretID: SecretRequestID) -> RequestSubmission {
+        submissions["s:\(secretID.rawValue)"] ?? .idle
+    }
+
+    private func clearFailure(forKey key: String) {
+        if case .failed = submissions[key] {
+            submissions[key] = .idle
+        }
+    }
+
+    // MARK: - Actions
+
+    /// Submits the current draft's answers for `question`. Ignores repeat taps while already sending.
+    @discardableResult
+    func submitQuestion(_ question: Question) -> Task<Void, Never>? {
+        let key = "q:\(question.id.rawValue)"
+        guard !(submissions[key]?.isSending ?? false) else { return nil }
+        let draft = questionDraft(for: question)
+        guard let payload = draft.buildRequest(for: question) else { return nil }
+
+        submissions[key] = .sending(.answer)
+        let session = sessionID
+        let service = service
+        let task = Task { [weak self] in
+            do {
+                _ = try await service.answerQuestion(question.id, in: session, payload)
+                guard let self, self.sessionID == session else { return }
+                self.resolvedQuestionIDs.insert(question.id)
+                self.questionDrafts.removeValue(forKey: question.id)
+                self.submissions.removeValue(forKey: key)
+                self.onResolved?()
+            } catch is CancellationError {
+                guard let self, self.sessionID == session else { return }
+                self.submissions[key] = .idle
+            } catch {
+                guard let self, self.sessionID == session else { return }
+                self.submissions[key] = .failed(RequestErrorText.message(for: error))
+            }
+        }
+        activeTask = task
+        return task
+    }
+
+    /// Declines `question`. Ignores repeat taps while already sending.
+    @discardableResult
+    func declineQuestion(_ question: Question) -> Task<Void, Never>? {
+        let key = "q:\(question.id.rawValue)"
+        guard !(submissions[key]?.isSending ?? false) else { return nil }
+
+        submissions[key] = .sending(.decline)
+        let session = sessionID
+        let service = service
+        let task = Task { [weak self] in
+            do {
+                _ = try await service.answerQuestion(question.id, in: session, .decline)
+                guard let self, self.sessionID == session else { return }
+                self.resolvedQuestionIDs.insert(question.id)
+                self.questionDrafts.removeValue(forKey: question.id)
+                self.submissions.removeValue(forKey: key)
+                self.onResolved?()
+            } catch is CancellationError {
+                guard let self, self.sessionID == session else { return }
+                self.submissions[key] = .idle
+            } catch {
+                guard let self, self.sessionID == session else { return }
+                self.submissions[key] = .failed(RequestErrorText.message(for: error))
+            }
+        }
+        activeTask = task
+        return task
+    }
+
+    /// Saves the secret straight to the server (never through the outbox) and wipes the local value on success.
+    /// On `.noAnswer` or another error, leaves the draft in place so the person can try again.
+    @discardableResult
+    func saveSecret(_ request: SecretRequest) -> Task<Void, Never>? {
+        let key = "s:\(request.id.rawValue)"
+        guard !(submissions[key]?.isSending ?? false) else { return nil }
+        let draft = secretDraft(for: request)
+        guard draft.canSave else { return nil }
+
+        submissions[key] = .sending(.save)
+        let session = sessionID
+        let service = service
+        let value = draft.value
+        let hosts = draft.hosts
+        let task = Task { [weak self] in
+            do {
+                _ = try await service.answerSecretRequest(request.id, in: session, .provide(value: value, hosts: hosts))
+                guard let self, self.sessionID == session else { return }
+                self.secretDrafts[request.id]?.wipeValue()
+                self.secretDrafts.removeValue(forKey: request.id)
+                self.resolvedSecretIDs.insert(request.id)
+                self.submissions.removeValue(forKey: key)
+                self.onResolved?()
+            } catch is CancellationError {
+                guard let self, self.sessionID == session else { return }
+                self.submissions[key] = .idle
+            } catch {
+                guard let self, self.sessionID == session else { return }
+                self.submissions[key] = .failed(RequestErrorText.message(for: error))
+            }
+        }
+        activeTask = task
+        return task
+    }
+
+    /// Declines `request` and immediately wipes any typed secret value.
+    @discardableResult
+    func declineSecret(_ request: SecretRequest) -> Task<Void, Never>? {
+        let key = "s:\(request.id.rawValue)"
+        guard !(submissions[key]?.isSending ?? false) else { return nil }
+
+        secretDrafts[request.id]?.wipeValue()
+        submissions[key] = .sending(.decline)
+        let session = sessionID
+        let service = service
+        let task = Task { [weak self] in
+            do {
+                _ = try await service.answerSecretRequest(request.id, in: session, .decline)
+                guard let self, self.sessionID == session else { return }
+                self.secretDrafts[request.id]?.wipeValue()
+                self.secretDrafts.removeValue(forKey: request.id)
+                self.resolvedSecretIDs.insert(request.id)
+                self.submissions.removeValue(forKey: key)
+                self.onResolved?()
+            } catch is CancellationError {
+                guard let self, self.sessionID == session else { return }
+                self.submissions[key] = .idle
+            } catch {
+                guard let self, self.sessionID == session else { return }
+                self.submissions[key] = .failed(RequestErrorText.message(for: error))
+            }
+        }
+        activeTask = task
+        return task
+    }
+}
