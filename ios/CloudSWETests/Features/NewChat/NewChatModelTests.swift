@@ -1,0 +1,230 @@
+import Foundation
+import Testing
+
+@testable import CloudSWE
+
+/// A new chat on a sample account, with real stores, a real outbox and defaults of its own.
+@MainActor
+private final class NewChatRig {
+    let service: SampleService
+    let outbox: Outbox
+    let drafts = ComposerDrafts()
+    let defaults: UserDefaults
+    let model: NewChatModel
+    private(set) var opened: [SessionID] = []
+    private let suite = "new-chat-tests-\(UUID().uuidString)"
+
+    init(_ state: SampleState = .chats, sleep: @escaping Outbox.Sleep = { _ in }) throws {
+        service = SampleService(state)
+        let directory = FileManager.default.temporaryDirectory.appending(path: suite)
+        outbox = Outbox(service: service, directory: directory, sleep: sleep)
+        defaults = try #require(UserDefaults(suiteName: suite))
+        model = NewChatModel(
+            environments: EnvironmentStore(service: service), modelKey: ModelKeyStore(service: service),
+            sessions: SessionListStore(service: service, now: { Sample.now }), outbox: outbox, drafts: drafts,
+            defaults: defaults)
+        model.onStarted = { [weak self] id in self?.opened.append(id) }
+    }
+
+    isolated deinit {
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    func choose() {
+        model.repo = RepoChoice(pasted: "sudoanmol/cloud-swe")
+        model.branch = "main"
+        model.environment = "staging"
+    }
+
+    func send(_ text: String = "Add a retry.") async throws {
+        try await model.start(ComposerSubmission(operationId: .random(), text: text, images: []))
+    }
+
+    var created: [CreateSessionRequest] {
+        service.calls(to: .createSession).compactMap {
+            if case .createSession(let request) = $0 { request } else { nil }
+        }
+    }
+
+    var sent: [(request: SubmitMessageRequest, conversation: ConversationRef)] {
+        service.calls(to: .submitMessage).compactMap {
+            if case .submitMessage(let request, let conversation) = $0 { (request, conversation) } else { nil }
+        }
+    }
+}
+
+/// Waits up to five seconds for `condition`, checking every 10 ms.
+@MainActor
+private func waitUntil(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    for _ in 0..<500 {
+        if condition() { return }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    Issue.record("The condition never held", sourceLocation: sourceLocation)
+    throw CancellationError()
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct NewChatModelTests {
+    @Test func createsTheChatThenSendsItsFirstMessage() async throws {
+        let rig = try NewChatRig()
+        rig.choose()
+        try await rig.send("Add a retry.")
+
+        let request = try #require(rig.created.first)
+        #expect(rig.created.count == 1)
+        #expect(request.environment == "staging")
+        #expect(request.repo == InitialRepo(url: "https://github.com/sudoanmol/cloud-swe", branch: "main"))
+        // The effort is sent even for the default: the server's own default is high.
+        #expect(request.model == ModelChoice(id: .opus, effort: .medium))
+
+        let message = try #require(rig.sent.first)
+        #expect(message.request.text == "Add a retry.")
+        #expect(message.request.mode == .reject)
+        let session = try await rig.service.session(message.conversation.session)
+        #expect(message.conversation.conversation == session.activeConversationId)
+        #expect(rig.opened == [session.id])
+        #expect(rig.model.repo == nil)
+        #expect(rig.model.environment == nil)
+        #expect(rig.model.starting == nil)
+    }
+
+    @Test func startsWithTheStoredModel() async throws {
+        let rig = try NewChatRig()
+        rig.defaults.set(ModelID.sonnet.rawValue, forKey: SettingsDefaults.modelKey)
+        rig.defaults.set(ThinkingEffort.xhigh.rawValue, forKey: SettingsDefaults.effortKey)
+        try await rig.send()
+        #expect(rig.created.first?.model == ModelChoice(id: .sonnet, effort: .xhigh))
+        #expect(rig.created.first?.repo == nil)
+        #expect(rig.created.first?.environment == nil)
+    }
+
+    @Test func anUnknownStoredModelFallsBackToTheDefault() {
+        #expect(ModelChoice(storedModel: "claude-9", storedEffort: "extreme") == ModelChoice(id: .opus, effort: .medium))
+    }
+
+    @Test func anotherRepositoryStartsAtItsDefaultBranch() throws {
+        let rig = try NewChatRig()
+        rig.choose()
+        rig.model.repo = RepoChoice(pasted: "SudoAnmol/cloud-swe")
+        #expect(rig.model.branch == "main")
+        rig.model.repo = RepoChoice(pasted: "sudoanmol/bubbles")
+        #expect(rig.model.branch == nil)
+    }
+
+    @Test func withoutAModelKeyNothingIsCreatedAndTheDraftComesBack() async throws {
+        var state = SampleState.chats
+        state.modelCredential = Sample.credential(.disabled)
+        let rig = try NewChatRig(state)
+        await rig.model.modelKey.refresh()
+        rig.model.composer.text = "Add a retry."
+        rig.model.composer.send(in: .newChat)
+        try await waitUntil { rig.model.composer.notice != nil }
+        #expect(rig.model.composer.notice == "Add your Anthropic API key to start a chat.")
+        #expect(rig.model.composer.text == "Add a retry.")
+        #expect(rig.created.isEmpty)
+    }
+
+    @Test func aRefusedChatKeepsTheDraftAndTheChoices() async throws {
+        let rig = try NewChatRig()
+        rig.service.onNext(.createSession, .fail(.refusal(.sandboxLimitReached)))
+        rig.choose()
+        rig.model.composer.text = "Add a retry."
+        rig.model.composer.send(in: .newChat)
+        try await waitUntil { rig.model.composer.notice != nil }
+        #expect(rig.model.composer.text == "Add a retry.")
+        #expect(rig.model.environment == "staging")
+        #expect(rig.opened.isEmpty)
+
+        rig.model.composer.send(in: .newChat)
+        try await waitUntil { !rig.opened.isEmpty }
+        // A refusal is the server's answer, so the next try is a new action.
+        #expect(Set(rig.created.map(\.operationId)).count == 2)
+    }
+
+    @Test func aRefusedFirstMessageReusesItsSession() async throws {
+        let rig = try NewChatRig()
+        rig.service.onNext(.submitMessage, .fail(.refusal(.modelUnavailable)))
+        rig.choose()
+        await #expect(throws: ServiceError.self) { try await rig.send() }
+        #expect(rig.opened.isEmpty)
+
+        try await rig.send()
+        #expect(rig.created.count == 1)
+        #expect(Set(rig.sent.map(\.conversation)).count == 1)
+        #expect(rig.opened.count == 1)
+    }
+
+    @Test func changedChoicesAfterARefusedMessageMakeANewSession() async throws {
+        let rig = try NewChatRig()
+        rig.service.onNext(.submitMessage, .fail(.refusal(.modelUnavailable)))
+        rig.choose()
+        await #expect(throws: ServiceError.self) { try await rig.send() }
+
+        rig.model.environment = "production"
+        try await rig.send()
+        #expect(rig.created.map(\.environment) == ["staging", "production"])
+        #expect(Set(rig.sent.map(\.conversation)).count == 2)
+    }
+
+    @Test func aSessionThatIsGoneIsNotReused() async throws {
+        let rig = try NewChatRig()
+        rig.service.onNext(.submitMessage, .fail(.refusal(.sessionNotFound)))
+        await #expect(throws: ServiceError.self) { try await rig.send() }
+        try await rig.send()
+        #expect(rig.created.count == 2)
+    }
+
+    @Test func aSignOutWhileCreatingKeepsTheOperationID() async throws {
+        let rig = try NewChatRig()
+        rig.service.onNext(.createSession, .fail(.signedOut))
+        rig.choose()
+        rig.model.composer.text = "Add a retry."
+        rig.model.composer.send(in: .newChat)
+        // The message isn't in the outbox yet, so the composer takes it back.
+        try await waitUntil { rig.model.composer.notice != nil }
+        #expect(rig.model.composer.text == "Add a retry.")
+
+        rig.outbox.resume()
+        await rig.outbox.waitUntilIdle()
+        rig.model.composer.send(in: .newChat)
+        try await waitUntil { !rig.opened.isEmpty }
+        #expect(Set(rig.created.map(\.operationId)).count == 1)
+        #expect(Set(rig.created).count == 1)
+        #expect(Set(rig.sent.map(\.conversation.session)) == Set(rig.opened))
+    }
+
+    @Test func aSignOutWhileSendingLeavesTheMessageToTheOutbox() async throws {
+        let rig = try NewChatRig()
+        rig.service.onNext(.submitMessage, .fail(.signedOut))
+        rig.choose()
+        await #expect(throws: ServiceError.signedOut) { try await rig.send() }
+        #expect(rig.model.repo == nil)
+        #expect(rig.outbox.pending.count == 1)
+
+        rig.outbox.resume()
+        await rig.outbox.waitUntilIdle()
+        #expect(rig.sent.count == 2)
+        #expect(Set(rig.sent.map(\.request)).count == 1)
+        #expect(rig.created.count == 1)
+    }
+
+    @Test func saysWhenTheServerHasNotAnswered() async throws {
+        // The outbox's wait between tries never ends here, so the retrying state holds still.
+        let rig = try NewChatRig(sleep: { _ in try await Task.sleep(for: .seconds(3_600)) })
+        rig.service.onEvery(.createSession, .fail(.noAnswer))
+        #expect(!rig.model.isWaitingForAnswer)
+        let sending = Task { try await rig.send("Add a retry.") }
+        try await waitUntil { rig.model.isWaitingForAnswer }
+        #expect(rig.model.starting?.text == "Add a retry.")
+
+        // A second message while one is on its way makes no second chat.
+        await #expect(throws: CancellationError.self) { try await rig.send("Again.") }
+        #expect(rig.created.count == 1)
+
+        sending.cancel()
+        await #expect(throws: CancellationError.self) { try await sending.value }
+        #expect(rig.model.starting == nil)
+    }
+}
