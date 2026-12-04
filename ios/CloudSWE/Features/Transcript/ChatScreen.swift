@@ -3,23 +3,25 @@ import SwiftUI
 /// The chat (09, 13 and their states): the floating header, the live transcript, and a dock above the bottom edge
 /// holding the request cards, the notices and the composer.
 ///
-/// The screen owns the header and the transcript. Three slots belong to other features: `composer` (given the
-/// `MessageEditor`, so it can show an edit's text and send it through `requestSend()`), `requests` (docked question
-/// and secret cards) and `menu` (what "…" holds).
+/// The screen owns the header and the transcript. Three slots belong to other features: `composer` (which also
+/// holds an edit of an earlier message: its text, its strip and its confirmation), `requests` (docked question and
+/// secret cards) and `menu` (what "…" holds).
 struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     @Environment(Navigator.self) private var navigator
 
     let store: ConversationStore
-    let outbox: Outbox
     let service: any CloudService
-    let editor: MessageEditor
-    /// Sends a message the normal way; used after an edit's rewind and by Try again.
+    /// The message the composer is editing, if any: what comes after it is dimmed.
+    let editing: EntryID?
+    /// Starts an edit of a user message in the composer, given the message and its text.
+    let beginEdit: (EntryID, String) -> Void
+    /// Sends a message the normal way; used by Try again.
     let send: ChatSend
     /// Puts quoted text in the composer.
     let quote: (String) -> Void
     /// The time counters count to. The gallery fixes it.
     let clock: () -> Date
-    let composer: (MessageEditor) -> Composer
+    let composer: Composer
     let requests: Requests
     let menu: Menu
 
@@ -29,25 +31,25 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     @State private var failure: String?
 
     init(
-        store: ConversationStore, outbox: Outbox, service: any CloudService, editor: MessageEditor,
-        send: @escaping ChatSend, quote: @escaping (String) -> Void, clock: @escaping () -> Date = Date.init,
-        @ViewBuilder composer: @escaping (MessageEditor) -> Composer, @ViewBuilder requests: () -> Requests,
+        store: ConversationStore, service: any CloudService, editing: EntryID?,
+        beginEdit: @escaping (EntryID, String) -> Void, send: @escaping ChatSend,
+        quote: @escaping (String) -> Void, clock: @escaping () -> Date = Date.init,
+        @ViewBuilder composer: () -> Composer, @ViewBuilder requests: () -> Requests,
         @ViewBuilder menu: () -> Menu
     ) {
         self.store = store
-        self.outbox = outbox
         self.service = service
-        self.editor = editor
+        self.editing = editing
+        self.beginEdit = beginEdit
         self.send = send
         self.quote = quote
         self.clock = clock
-        self.composer = composer
+        self.composer = composer()
         self.requests = requests()
         self.menu = menu()
     }
 
     var body: some View {
-        @Bindable var editor = editor
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(DSColor.background.ignoresSafeArea())
@@ -60,18 +62,10 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             .onAppear { store.start() }
             .onDisappear { store.stop() }
             .onChange(of: store.live.tools.map(\.id), initial: true) { _, ids in noteLiveTools(ids) }
-            .alert("Remove what came after?", isPresented: $editor.isConfirming) {
-                Button("Remove and send", role: .destructive) {
-                    Task { await editor.commit(store: store, outbox: outbox, send: send) }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(confirmMessage)
-            }
             .alert("Couldn't do that", isPresented: failureShown) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text(failure ?? editor.failure ?? "")
+                Text(failure ?? "")
             }
     }
 
@@ -94,7 +88,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
 
     private var transcript: some View {
         let rows = rows
-        let dimmedAfter = editor.target.flatMap { target in rows.firstIndex { $0.entry == target } }
+        let dimmedAfter = editing.flatMap { target in rows.firstIndex { $0.entry == target } }
         let actions = actions
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -133,14 +127,10 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         VStack(spacing: DSSpacing.sm) {
             requests
             if let session = store.session {
-                if session.compactionFailure != nil && session.compaction == nil && !editor.isEditing {
+                if session.compactionFailure != nil && session.compaction == nil && editing == nil {
                     CompactionFailureBanner(isRetrying: isAskingToCompact, retry: compact)
                 }
-                if editor.isEditing {
-                    DSComposerBannerStrip(
-                        kicker: "Editing an earlier message", leadingSystemImage: "pencil",
-                        onDismiss: editor.cancel)
-                } else if let strip = TodoProgress(session.todos) {
+                if editing == nil, let strip = TodoProgress(session.todos) {
                     DSTodoStrip(
                         activeTitle: strip.title, progressText: strip.text, progressFraction: strip.fraction
                     ) {
@@ -148,7 +138,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
                     }
                 }
             }
-            composer(editor)
+            composer
         }
         .padding(.horizontal, DSSpacing.dockMargin)
         .padding(.bottom, DSSpacing.xs)
@@ -168,7 +158,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         return TranscriptActions(
             openWorkLog: { if let session { navigator.open(.workLog(session)) } },
             openCommand: { entry in if let session { navigator.open(.commandOutput(session, entry)) } },
-            edit: isIdle ? { entry, text in editor.begin(entry, text: text) } : nil,
+            edit: isIdle ? beginEdit : nil,
             quote: quote,
             retry: { run { try await send("Try again.", store.conversation) } },
             updateKey: { navigator.open(.apiKey) },
@@ -208,24 +198,10 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         if starts != liveStarts { liveStarts = starts }
     }
 
-    private var confirmMessage: String {
-        guard let target = editor.target, let index = store.entries.firstIndex(where: { $0.id == target }) else {
-            return "Everything after this message is removed from the chat for good. Files stay as they are."
-        }
-        let count = store.entries[(index + 1)...].count { if case .message = $0.body { true } else { false } }
-        let messages = count == 1 ? "The message after this one is" : "The \(count) messages after this one are"
-        return "\(messages) removed from the chat for good. Files the agent changed stay as they are."
-    }
-
     private var failureShown: Binding<Bool> {
         Binding(
-            get: { failure != nil || editor.failure != nil },
-            set: { shown in
-                if !shown {
-                    failure = nil
-                    editor.failure = nil
-                }
-            })
+            get: { failure != nil },
+            set: { shown in if !shown { failure = nil } })
     }
 }
 

@@ -118,20 +118,22 @@ private struct GalleryChat: View {
     @State private var store: ConversationStore
     @State private var service: SampleService
     @State private var outbox: Outbox
-    @State private var editor = MessageEditor()
+    @State private var composer: ComposerModel
     private var isStreaming = false
 
     init(_ snapshot: Snapshot, editing target: EntryID? = nil, confirming: Bool = false) {
         let service = SampleService(.chats)
-        _store = State(initialValue: ConversationStore(snapshot: snapshot))
-        _service = State(initialValue: service)
-        _outbox = State(initialValue: Self.outbox(service))
-        let editor = MessageEditor()
+        let store = ConversationStore(snapshot: snapshot)
+        let outbox = Self.outbox(service)
+        let composer = Self.composer(for: snapshot.session.id, outbox, service)
         if let target, let text = snapshot.history.entries.first(where: { $0.id == target }).flatMap(Self.text) {
-            editor.begin(target, text: text)
-            editor.isConfirming = confirming
+            composer.beginEditing(target, text: text, in: store)
+            composer.isConfirmingEdit = confirming
         }
-        _editor = State(initialValue: editor)
+        _store = State(initialValue: store)
+        _service = State(initialValue: service)
+        _outbox = State(initialValue: outbox)
+        _composer = State(initialValue: composer)
     }
 
     init(feed: Feed) {
@@ -145,21 +147,29 @@ private struct GalleryChat: View {
         case .streaming:
             isStreaming = true
         }
+        let outbox = Self.outbox(service)
         _store = State(initialValue: ConversationStore(feed: service, conversation: SampleState.retryConversation))
         _service = State(initialValue: service)
-        _outbox = State(initialValue: Self.outbox(service))
+        _outbox = State(initialValue: outbox)
+        _composer = State(
+            initialValue: Self.composer(for: SampleState.retryConversation.session, outbox, service))
     }
 
     var body: some View {
         ChatScreen(
-            store: store, outbox: outbox, service: service, editor: editor,
+            store: store, service: service, editing: composer.edit?.entry,
+            beginEdit: { entry, text in composer.beginEditing(entry, text: text, in: store) },
             send: { text, conversation in
                 _ = try await outbox.send(
                     SubmitMessageRequest(operationId: .random(), mode: .steer, text: text, attachments: []),
                     to: conversation)
             },
             quote: { _ in }, clock: { Sample.now },
-            composer: { editor in GalleryComposer(editor: editor, isRunning: isRunning) },
+            composer: {
+                ComposerView(
+                    model: composer, context: store.session.map(ComposerContext.init(session:)) ?? ComposerContext(),
+                    modelName: "Opus 5.5", modelEffort: "Medium")
+            },
             requests: { EmptyView() }, menu: { Button("Rename") {} }
         )
         .task { if isStreaming { await stream() } }
@@ -176,35 +186,21 @@ private struct GalleryChat: View {
         }
     }
 
-    private var isRunning: Bool {
-        store.session.map { TranscriptLayout.isActive(session: $0, live: store.live) } ?? false
-    }
-
     private static func outbox(_ service: SampleService) -> Outbox {
         Outbox(
             service: service,
             directory: FileManager.default.temporaryDirectory.appending(path: "gallery-outbox-\(UUID().uuidString)"))
     }
 
+    private static func composer(for session: SessionID, _ outbox: Outbox, _ service: SampleService) -> ComposerModel {
+        ComposerModel(
+            key: .session(session), drafts: ComposerDrafts(), target: .chat(outbox: outbox, service: service),
+            makeTranscriber: { ScriptedTranscriber([], final: "") })
+    }
+
     private static func text(_ entry: Entry) -> String? {
         guard case .message(let message) = entry.body else { return nil }
         return message.content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined()
-    }
-}
-
-/// Stands in for the composer feature's view: the shell, holding an edit's text while one is open.
-private struct GalleryComposer: View {
-    @Bindable var editor: MessageEditor
-    let isRunning: Bool
-    @State private var reply = ""
-
-    var body: some View {
-        DSComposerShell(
-            text: editor.isEditing ? $editor.draft : $reply,
-            placeholder: isRunning ? "Steer the agent…" : "Reply…", modelName: "Opus 5.5", modelEffort: "Medium",
-            trailingAction: editor.isEditing || !reply.isEmpty || !isRunning ? .sendEnabled : .stop,
-            onAdd: {}, onModelTap: {}, onVoiceTap: {},
-            onTrailingAction: { if editor.isEditing { editor.requestSend() } })
     }
 }
 
