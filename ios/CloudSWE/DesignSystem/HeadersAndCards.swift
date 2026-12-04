@@ -44,8 +44,7 @@ struct DSSheetHeader<Leading: View, Trailing: View>: View {
             switch layout {
             case .centered:
                 HStack(spacing: DSSpacing.sm) {
-                    leading
-                        .frame(minWidth: DSSize.circleButton, alignment: .leading)
+                    side(.leading) { leading }
 
                     Text(title)
                         .font(DSType.rowTitleSemibold)
@@ -54,8 +53,7 @@ struct DSSheetHeader<Leading: View, Trailing: View>: View {
                         .frame(maxWidth: .infinity)
                         .accessibilityAddTraits(.isHeader)
 
-                    trailing
-                        .frame(minWidth: DSSize.circleButton, alignment: .trailing)
+                    side(.trailing) { trailing }
                 }
                 .frame(minHeight: DSSize.circleButton)
 
@@ -77,6 +75,22 @@ struct DSSheetHeader<Leading: View, Trailing: View>: View {
                 }
             }
         }
+    }
+
+    /// One side of the centred layout. Each side is as wide as the wider of the two, so the title stays centred
+    /// when a side is empty or the two differ.
+    private func side(_ alignment: Alignment, @ViewBuilder content: () -> some View) -> some View {
+        ZStack(alignment: alignment) {
+            Group {
+                leading
+                trailing
+            }
+            .hidden()
+            .accessibilityHidden(true)
+
+            content()
+        }
+        .frame(minWidth: DSSize.circleButton, alignment: alignment)
     }
 }
 
@@ -295,23 +309,21 @@ struct DSDockedRequestCard<Content: View, Footer: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.ml) {
-            HStack(spacing: DSSpacing.sm) {
-                HStack(spacing: DSSpacing.xs) {
-                    Image(systemName: kickerSystemImage)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(DSColor.statusNeedsYouText)
-                        .accessibilityHidden(true)
-
-                    Text(kicker)
-                        .font(DSType.footnoteSemibold)
-                        .foregroundStyle(DSColor.statusNeedsYouText)
+            if let pager, pager.totalCount > 1 {
+                // At the largest text sizes the two don't fit on one row, and "1 of 2" would be cut.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DSSpacing.sm) {
+                        kickerLabel
+                        Spacer(minLength: DSSpacing.sm)
+                        pagerControls(pager)
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        kickerLabel
+                        pagerControls(pager)
+                    }
                 }
-
-                Spacer(minLength: DSSpacing.sm)
-
-                if let pager, pager.totalCount > 1 {
-                    pagerControls(pager)
-                }
+            } else {
+                kickerLabel
             }
 
             VStack(alignment: .leading, spacing: DSSpacing.xs) {
@@ -343,6 +355,19 @@ struct DSDockedRequestCard<Content: View, Footer: View>: View {
         )
     }
 
+    private var kickerLabel: some View {
+        HStack(spacing: DSSpacing.xs) {
+            Image(systemName: kickerSystemImage)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DSColor.statusNeedsYouText)
+                .accessibilityHidden(true)
+
+            Text(kicker)
+                .font(DSType.footnoteSemibold)
+                .foregroundStyle(DSColor.statusNeedsYouText)
+        }
+    }
+
     private func pagerControls(_ pager: Pager) -> some View {
         HStack(spacing: DSSpacing.xxs) {
             Button {
@@ -361,6 +386,7 @@ struct DSDockedRequestCard<Content: View, Footer: View>: View {
             Text("\(pager.currentIndex + 1) of \(pager.totalCount)")
                 .font(DSType.footnoteSemibold)
                 .monospacedDigit()
+                .fixedSize()
                 .foregroundStyle(DSColor.textSecondary)
 
             Button {

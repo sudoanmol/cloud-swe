@@ -25,7 +25,7 @@ struct NewChatScreen: View {
             DSSheetHeader(title: "New chat", showsGrabber: false) {
                 DSGlassCircleButton(.close, appearance: .subtle) { dismiss() }
             } trailing: {
-                SheetHeaderBalance()
+                EmptyView()
             }
                 .padding(.horizontal, DSSpacing.screenMargin)
                 .padding(.top, DSSpacing.xl)

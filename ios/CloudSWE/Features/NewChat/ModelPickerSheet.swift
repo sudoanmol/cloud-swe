@@ -33,7 +33,7 @@ struct ModelPickerSheet: View {
 
     private var header: some View {
         DSSheetHeader(title: "Model", showsGrabber: false) {
-            SheetHeaderBalance()
+            EmptyView()
         } trailing: {
             DSGlassCircleButton(.checkmark, appearance: .muted) { dismiss() }
         }

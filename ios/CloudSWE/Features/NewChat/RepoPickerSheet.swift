@@ -15,7 +15,7 @@ struct RepoPickerSheet: View {
             DSSheetHeader(title: "Repository", showsGrabber: false) {
                 DSGlassCircleButton(.back, appearance: .subtle) { dismiss() }
             } trailing: {
-                SheetHeaderBalance()
+                EmptyView()
             }
                 .padding(.horizontal, DSSpacing.screenMargin)
                 .padding(.top, DSSpacing.xl)

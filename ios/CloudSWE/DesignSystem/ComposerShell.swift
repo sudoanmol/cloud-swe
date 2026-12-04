@@ -312,6 +312,8 @@ struct DSComposerBannerStrip: View {
     let kicker: String
     /// The text the strip holds, such as a queued message. A strip that is only a notice has none.
     let message: String?
+    /// Two lines for a summary of someone's own message. Nil shows the whole text, as an error needs.
+    let messageLineLimit: Int?
     let leadingSystemImage: String?
     let onTap: (() -> Void)?
     let onDismiss: () -> Void
@@ -319,12 +321,14 @@ struct DSComposerBannerStrip: View {
     init(
         kicker: String,
         message: String? = nil,
+        messageLineLimit: Int? = 2,
         leadingSystemImage: String? = nil,
         onTap: (() -> Void)? = nil,
         onDismiss: @escaping () -> Void
     ) {
         self.kicker = kicker
         self.message = message
+        self.messageLineLimit = messageLineLimit
         self.leadingSystemImage = leadingSystemImage
         self.onTap = onTap
         self.onDismiss = onDismiss
@@ -381,7 +385,8 @@ struct DSComposerBannerStrip: View {
                     Text(message)
                         .font(DSType.subheadline)
                         .foregroundStyle(DSColor.textPrimary)
-                        .lineLimit(2)
+                        .lineLimit(messageLineLimit)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

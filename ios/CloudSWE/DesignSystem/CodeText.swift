@@ -176,7 +176,7 @@ struct DSCodeBlock: View {
         wrapsLines: Bool = true,
         showsCardBackground: Bool = true
     ) {
-        let split = code.split(separator: "\n", omittingEmptySubsequences: false)
+        let split = Self.textMarks(code).split(separator: "\n", omittingEmptySubsequences: false)
         self.lines = split.enumerated().map { offset, slice in
             DSCodeLine(
                 id: offset,
@@ -187,6 +187,23 @@ struct DSCodeBlock: View {
         self.showsLineNumbers = showsLineNumbers
         self.wrapsLines = wrapsLines
         self.showsCardBackground = showsCardBackground
+    }
+
+    /// The info mark tools print (`ℹ tests 6`) is drawn as a blue emoji square unless it is marked as text.
+    nonisolated static func textMarks(_ text: String) -> String {
+        guard text.unicodeScalars.contains("\u{2139}") else { return text }
+        var result = String.UnicodeScalarView()
+        var afterInfo = false
+        for scalar in text.unicodeScalars {
+            if afterInfo, scalar == "\u{FE0F}" || scalar == "\u{FE0E}" {
+                afterInfo = false
+                continue
+            }
+            result.append(scalar)
+            afterInfo = scalar == "\u{2139}"
+            if afterInfo { result.append("\u{FE0E}") }
+        }
+        return String(result)
     }
 
     init(
