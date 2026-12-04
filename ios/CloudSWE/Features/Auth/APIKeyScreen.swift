@@ -11,6 +11,7 @@ struct APIKeyScreen: View {
     private let startsSaving: Bool
 
     @Environment(Navigator.self) private var navigator
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var draft: String
     @State private var isReplacing = false
@@ -92,6 +93,7 @@ struct APIKeyScreen: View {
         }
         .padding(.horizontal, DSSpacing.screenMargin)
         .padding(.top, DSSpacing.xxs)
+        .dynamicTypeSize(.xSmall ... .accessibility2)
     }
 
     // MARK: Content
@@ -171,47 +173,24 @@ struct APIKeyScreen: View {
     }
 
     private var keyField: some View {
-        HStack(spacing: DSSpacing.ms) {
-            if hasSavedKey {
-                Text(APIKeyInput.storedMask)
-                    .font(DSType.monoRow)
-                    .foregroundStyle(DSColor.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    .accessibilityLabel("A key is saved")
-            } else {
-                SecureField(
-                    "",
-                    text: $draft,
-                    prompt: Text("Your key").foregroundStyle(DSColor.textPlaceholder)
-                )
-                .font(DSType.monoRow)
-                .foregroundStyle(DSColor.textPrimary)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .textContentType(.password)
-                .submitLabel(.done)
-                .focused($isFieldFocused)
-                .disabled(isSaving)
-                .onSubmit { Task { await save() } }
-                .accessibilityLabel("API key")
-            }
-
-            Spacer(minLength: 0)
-
-            DSSecondaryButton(hasSavedKey ? "Replace" : "Paste", style: .filled) {
-                if hasSavedKey {
-                    isReplacing = true
-                    draft = ""
-                } else if let pasted = UIPasteboard.general.string {
-                    draft = pasted
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: DSSpacing.sm) {
+                    keyText
+                    pasteButton
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
-                isFieldFocused = true
+                .padding(DSSpacing.lg)
+            } else {
+                HStack(spacing: DSSpacing.ms) {
+                    keyText
+                    Spacer(minLength: 0)
+                    pasteButton
+                }
+                .padding(.leading, DSSpacing.lg)
+                .padding(.trailing, DSSpacing.sm)
             }
-            .disabled(isSaving)
         }
-        .padding(.leading, DSSpacing.lg)
-        .padding(.trailing, DSSpacing.sm)
         .frame(minHeight: 56)
         .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
         .overlay {
@@ -223,6 +202,46 @@ struct APIKeyScreen: View {
                 .strokeBorder(DSColor.accentRing, lineWidth: 4)
                 .padding(-4)
         }
+    }
+
+    @ViewBuilder private var keyText: some View {
+        if hasSavedKey {
+            Text(APIKeyInput.storedMask)
+                .font(DSType.monoRow)
+                .foregroundStyle(DSColor.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .accessibilityLabel("A key is saved")
+        } else {
+            SecureField(
+                "",
+                text: $draft,
+                prompt: Text("Your key").foregroundStyle(DSColor.textPlaceholder)
+            )
+            .font(DSType.monoRow)
+            .foregroundStyle(DSColor.textPrimary)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .textContentType(.password)
+            .submitLabel(.done)
+            .focused($isFieldFocused)
+            .disabled(isSaving)
+            .onSubmit { Task { await save() } }
+            .accessibilityLabel("API key")
+        }
+    }
+
+    private var pasteButton: some View {
+        DSSecondaryButton(hasSavedKey ? "Replace" : "Paste", style: .filled) {
+            if hasSavedKey {
+                isReplacing = true
+                draft = ""
+            } else if let pasted = UIPasteboard.general.string {
+                draft = pasted
+            }
+            isFieldFocused = true
+        }
+        .disabled(isSaving)
     }
 
     private var linkRow: some View {
@@ -262,13 +281,9 @@ struct APIKeyScreen: View {
                     navigator.back()
                 }
 
-                Button("Remove key") {
+                AuthTextButton("Remove key", color: DSColor.statusError) {
                     isConfirmingRemove = true
                 }
-                .font(DSType.subheadlineMedium)
-                .foregroundStyle(DSColor.statusError)
-                .frame(minHeight: DSSize.minTapTarget)
-                .buttonStyle(DSPressButtonStyle())
                 .disabled(isRemoving)
             }
             .padding(.horizontal, DSSpacing.xxl)
@@ -279,7 +294,7 @@ struct APIKeyScreen: View {
         case .loaded:
             VStack(spacing: DSSpacing.ml) {
                 DSPrimaryButton(
-                    failure == nil ? "Save key" : "Try again",
+                    "Save key",
                     style: .accent,
                     size: .large,
                     fullWidth: true,
@@ -289,9 +304,7 @@ struct APIKeyScreen: View {
                     Task { await save() }
                 }
 
-                DSSecondaryButton(
-                    isReplacing ? "Cancel" : "I'll add it later", style: .plain
-                ) {
+                AuthTextButton(isReplacing ? "Cancel" : "I'll add it later", color: DSColor.textSecondary) {
                     if isReplacing {
                         isReplacing = false
                         draft = ""
@@ -338,5 +351,30 @@ struct APIKeyScreen: View {
             failure = AuthCopy.serviceFailure(error)
         }
         isRemoving = false
+    }
+}
+
+/// A plain text action that keeps the board's compact spacing while its touch region reaches the 44-point minimum: the
+/// shape extends past the text without taking layout space.
+private struct AuthTextButton: View {
+    let title: String
+    let color: Color
+    let action: () -> Void
+
+    init(_ title: String, color: Color, action: @escaping () -> Void) {
+        self.title = title
+        self.color = color
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(DSType.subheadlineMedium)
+                .foregroundStyle(color)
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle().inset(by: -13))
+        }
+        .buttonStyle(DSPressButtonStyle())
     }
 }

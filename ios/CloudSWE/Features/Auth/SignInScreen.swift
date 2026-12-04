@@ -23,11 +23,28 @@ struct SignInScreen: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            brand
-            bottomBar
-                .padding(.horizontal, DSSpacing.xxl)
-                .padding(.bottom, DSSpacing.ms)
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: DSSpacing.lg) {
+                    ScrollView {
+                        brandContent.padding(.vertical, DSSpacing.xl)
+                    }
+
+                    bottomBar
+                        .padding(.horizontal, DSSpacing.xxl)
+                        .padding(.bottom, DSSpacing.ms)
+                }
+            } else {
+                ZStack(alignment: .bottom) {
+                    brandContent
+                        .padding(.bottom, 111)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    bottomBar
+                        .padding(.horizontal, DSSpacing.xxl)
+                        .padding(.bottom, DSSpacing.ms)
+                }
+            }
         }
         .background(DSColor.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
@@ -40,21 +57,8 @@ struct SignInScreen: View {
 
     // MARK: Brand
 
-    @ViewBuilder private var brand: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            ScrollView {
-                brandContent.padding(.vertical, DSSpacing.xxl)
-            }
-            .safeAreaPadding(.bottom, DSSpacing.xxl * 4)
-        } else {
-            brandContent
-                .padding(.bottom, 150)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
     private var brandContent: some View {
-        VStack(spacing: DSSpacing.ml) {
+        VStack(spacing: DSSpacing.xs) {
             TerminalMark()
                 .frame(width: 28, height: 28)
                 .frame(width: 52, height: 52)

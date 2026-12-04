@@ -37,6 +37,12 @@ private enum AuthGallery {
             GalleryEntry("api-key", state: "failed", artboard: "02 API key") {
                 failedKeyScreen()
             },
+            GalleryEntry("api-key", state: "loading", artboard: "02 API key") {
+                loadingKeyScreen()
+            },
+            GalleryEntry("api-key", state: "load-failed", artboard: "02 API key") {
+                loadFailedKeyScreen()
+            },
         ]
     }
 
@@ -64,6 +70,20 @@ private enum AuthGallery {
         var state = SampleState()
         state.modelCredential = Sample.credential(source)
         return SampleService(state)
+    }
+
+    /// The status is still on its way, so the field shows a spinner.
+    private static func loadingKeyScreen() -> some View {
+        let service = keyService(.noKey)
+        _ = service.holdNext(.modelCredential)
+        return APIKeyScreen(store: ModelKeyStore(service: service))
+    }
+
+    /// The status couldn't be read, so the field offers Try again.
+    private static func loadFailedKeyScreen() -> some View {
+        let service = keyService(.noKey)
+        service.onEvery(.modelCredential, .fail(.noAnswer))
+        return APIKeyScreen(store: ModelKeyStore(service: service))
     }
 }
 
