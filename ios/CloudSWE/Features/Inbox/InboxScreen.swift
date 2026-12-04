@@ -87,10 +87,10 @@ struct InboxScreen: View {
     }
 
     private func failed(_ error: ServiceError) -> some View {
-        InboxNotice(
+        DSEmptyStateView(
             systemImage: "exclamationmark.triangle",
             title: "Can't load your inbox",
-            message: InboxFormat.serverMessage(for: error),
+            message: InboxFormat.serverMessage(for: error) ?? "",
             actionTitle: "Try again"
         ) {
             Task { await store.inbox.refresh() }
@@ -126,10 +126,12 @@ struct InboxScreen: View {
     }
 
     private var empty: some View {
-        InboxNotice(
+        // `DSEmptyStateView.message` is required on this base, and 03b has no sentence under its title; the lead
+        // makes the message optional at merge, which drops the empty line.
+        DSEmptyStateView(
             systemImage: emptySystemImage,
             title: emptyTitle,
-            message: emptyMessage
+            message: ""
         )
         .frame(maxWidth: .infinity)
         .padding(.top, 96)
@@ -147,15 +149,6 @@ struct InboxScreen: View {
         case .all, .needsYou: "Nothing needs you"
         case .unread: "You're all caught up"
         case .done: "Nothing finished yet"
-        }
-    }
-
-    /// Only the board's own sentence for 03b. The undrawn chips get no line of their own: it would only restate the
-    /// list that is already empty.
-    private var emptyMessage: String? {
-        switch filter {
-        case .all, .needsYou: "Questions and secret requests from your agents show up here."
-        case .unread, .done: nil
         }
     }
 
