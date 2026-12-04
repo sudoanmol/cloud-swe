@@ -13,4 +13,11 @@ extension ComposerModel {
         beginEditing(
             entry: entry, text: text, images: images, laterMessages: later, in: store.conversation.session)
     }
+
+    /// Adds text picked in the transcript to the draft as a Markdown quote, ready for a reply under it.
+    func quote(_ quoted: String) {
+        let lines = quoted.split(separator: "\n", omittingEmptySubsequences: false).map { "> \($0)" }
+        let block = lines.joined(separator: "\n") + "\n\n"
+        text = text.isEmpty ? block : text + (text.hasSuffix("\n") ? "\n" : "\n\n") + block
+    }
 }
