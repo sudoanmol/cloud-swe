@@ -45,8 +45,8 @@ nonisolated enum CodeViewerPayload {
         try json(DiffBody(files: files.map(DiffFileBody.init), footer: footer, strings: strings))
     }
 
-    static func file(path: String, text: String, highlight: ClosedRange<Int>?, footer: String?) throws -> String {
-        try json(FileBody(path: path, text: text, highlight: highlight, footer: footer))
+    static func file(path: String, text: String, highlight: ClosedRange<Int>?) throws -> String {
+        try json(FileBody(path: path, text: text, highlight: highlight))
     }
 
     static func collapsed(_ paths: Set<String>) throws -> String {
@@ -105,10 +105,9 @@ nonisolated enum CodeViewerPayload {
         let path: String
         let text: String
         let highlight: ClosedRange<Int>?
-        let footer: String?
 
         enum Keys: String, CodingKey {
-            case path, text, language, highlight, footer
+            case path, text, language, highlight
         }
 
         enum RangeKeys: String, CodingKey {
@@ -120,7 +119,6 @@ nonisolated enum CodeViewerPayload {
             try c.encode(path, forKey: .path)
             try c.encode(text, forKey: .text)
             try c.encode(CodeLanguage.forPath(path)?.id, forKey: .language)
-            try c.encode(footer, forKey: .footer)
             if let highlight {
                 var range = c.nestedContainer(keyedBy: RangeKeys.self, forKey: .highlight)
                 try range.encode(highlight.lowerBound, forKey: .start)

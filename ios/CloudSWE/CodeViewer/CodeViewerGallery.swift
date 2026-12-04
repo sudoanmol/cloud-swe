@@ -43,10 +43,7 @@ private struct CodeFileSample: View {
     var wrap = false
 
     var body: some View {
-        let path = CodeViewerSamples.proxyPath
-        let count = text.split(separator: "\n", omittingEmptySubsequences: false).count - 1
-        let language = CodeLanguage.forPath(path)?.name ?? "Plain text"
-        CodeFileView(path: path, text: text, highlightedLines: lines, wrap: wrap, footer: "Read only. \(count) lines · \(language)")
+        CodeFileView(path: CodeViewerSamples.proxyPath, text: text, highlightedLines: lines, wrap: wrap)
     }
 }
 

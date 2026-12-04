@@ -36,7 +36,6 @@ export interface FilePayload {
   text: string;
   language: string | null;
   highlight: LineRange | null;
-  footer: string | null;
 }
 
 export interface Appearance {

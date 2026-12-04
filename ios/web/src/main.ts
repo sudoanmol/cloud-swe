@@ -81,7 +81,7 @@ const api = {
     const payload: FilePayload = JSON.parse(payloadJSON);
     document.documentElement.dataset.mode = 'file';
     list = undefined;
-    show([fileItem(payload)], payload.footer);
+    show([fileItem(payload)], null);
 
     if (payload.highlight === null) {
       viewer.clearSelectedLines();
