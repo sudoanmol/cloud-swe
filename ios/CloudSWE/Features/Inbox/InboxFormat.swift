@@ -31,13 +31,9 @@ nonisolated enum InboxFormat {
         }
     }
 
-    /// The server's message, or a plain one when the request never got an answer.
-    static func message(for error: ServiceError) -> String {
-        switch error {
-        case .api(_, let message, _): message
-        case .signedOut: "You're signed out. Sign in again, then try again."
-        case .noAnswer: "The server didn't answer. Check your connection and try again."
-        case .badAnswer: "The server's answer wasn't something we could read. Try again."
-        }
+    /// The server's own message for a failed call. A call that never reached it has none, and the screen shows only
+    /// its title and `Try again` rather than a sentence of its own.
+    static func serverMessage(for error: ServiceError) -> String? {
+        if case .api(_, let message, _) = error { message } else { nil }
     }
 }

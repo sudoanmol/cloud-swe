@@ -11,7 +11,7 @@ struct InboxScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var filter: InboxFilter = .all
     @State private var declining: SecretRequestID?
-    @State private var actionError: String?
+    @State private var declineFailure: ServiceError?
 
     var body: some View {
         ScrollView {
@@ -36,11 +36,13 @@ struct InboxScreen: View {
         .toolbar(.hidden, for: .navigationBar)
         .alert(
             "Couldn't decline the request",
-            isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })
+            isPresented: Binding(get: { declineFailure != nil }, set: { if !$0 { declineFailure = nil } })
         ) {
-            Button("OK", role: .cancel) { actionError = nil }
+            Button("OK", role: .cancel) { declineFailure = nil }
         } message: {
-            Text(actionError ?? "")
+            if let declineFailure, let message = InboxFormat.serverMessage(for: declineFailure) {
+                Text(message)
+            }
         }
     }
 
@@ -85,10 +87,10 @@ struct InboxScreen: View {
     }
 
     private func failed(_ error: ServiceError) -> some View {
-        DSEmptyStateView(
-            systemImage: "wifi.exclamationmark",
+        InboxNotice(
+            systemImage: "exclamationmark.triangle",
             title: "Can't load your inbox",
-            message: InboxFormat.message(for: error),
+            message: InboxFormat.serverMessage(for: error),
             actionTitle: "Try again"
         ) {
             Task { await store.inbox.refresh() }
@@ -124,7 +126,7 @@ struct InboxScreen: View {
     }
 
     private var empty: some View {
-        DSEmptyStateView(
+        InboxNotice(
             systemImage: emptySystemImage,
             title: emptyTitle,
             message: emptyMessage
@@ -148,11 +150,12 @@ struct InboxScreen: View {
         }
     }
 
-    private var emptyMessage: String {
+    /// Only the board's own sentence for 03b. The undrawn chips get no line of their own: it would only restate the
+    /// list that is already empty.
+    private var emptyMessage: String? {
         switch filter {
         case .all, .needsYou: "Questions and secret requests from your agents show up here."
-        case .unread: "Chats that changed since you last opened them show up here."
-        case .done: "Chats whose runs have finished show up here."
+        case .unread, .done: nil
         }
     }
 
@@ -220,7 +223,7 @@ struct InboxScreen: View {
                 try await store.answerSecretRequest(secret.id, in: item.session.id, .decline)
             } catch is CancellationError {
             } catch {
-                actionError = InboxFormat.message(for: ServiceError(thrown: error))
+                declineFailure = ServiceError(thrown: error)
             }
         }
     }

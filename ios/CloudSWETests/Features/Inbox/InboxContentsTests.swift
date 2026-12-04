@@ -32,10 +32,12 @@ import Testing
         #expect(InboxFormat.title(of: Sample.summary(title: "Fix the flaky test")) == "Fix the flaky test")
     }
 
-    @Test func everyFailureHasAPlainMessage() {
+    @Test func onlyTheServersOwnMessageIsShown() {
         let queueFull = "Too many messages are waiting in this session. Wait for some to finish, then try again."
-        #expect(InboxFormat.message(for: .noAnswer) == "The server didn't answer. Check your connection and try again.")
-        #expect(InboxFormat.message(for: .refusal(.inputQueueFull)) == queueFull)
+        #expect(InboxFormat.serverMessage(for: .refusal(.inputQueueFull)) == queueFull)
+        #expect(InboxFormat.serverMessage(for: .noAnswer) == nil)
+        #expect(InboxFormat.serverMessage(for: .signedOut) == nil)
+        #expect(InboxFormat.serverMessage(for: .badAnswer(status: 502)) == nil)
     }
 }
 
