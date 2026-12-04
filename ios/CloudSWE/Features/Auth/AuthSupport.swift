@@ -28,15 +28,9 @@ nonisolated enum AuthCopy {
         }
     }
 
-    /// Where the model key comes from, in the fewest words: the status line under the key field.
+    /// The one key state the field can't show by itself: no key of the person's own, and the server's is in use.
     static func keySource(_ source: ModelCredentialSource?) -> String? {
-        switch source {
-        case .client: return "Saved on your server."
-        case .worker: return "The server's own key."
-        case .disabled: return "Removed."
-        case .noKey: return "No key saved."
-        case nil: return nil
-        }
+        source == .worker ? "The server's own key." : nil
     }
 }
 
@@ -51,7 +45,6 @@ nonisolated enum APIKeyInput {
         !normalized(text).isEmpty
     }
 
-    /// What a stored key looks like on screen. The server never returns the key, so this is a fixed mask after the
-    /// prefix every Anthropic key starts with.
-    static let storedMask = "sk-ant-api03-••••••••••"
+    /// What a stored key looks like on screen. The server never returns any part of the key, so this is only dots.
+    static let storedMask = "••••••••••••••••"
 }

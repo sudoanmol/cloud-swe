@@ -40,10 +40,10 @@ struct AuthCopyTests {
     }
 
     @Test func theKeySourceIsNamed() {
-        #expect(AuthCopy.keySource(.client) == "Saved on your server.")
+        #expect(AuthCopy.keySource(.client) == nil)
         #expect(AuthCopy.keySource(.worker) == "The server's own key.")
-        #expect(AuthCopy.keySource(.disabled) == "Removed.")
-        #expect(AuthCopy.keySource(.noKey) == "No key saved.")
+        #expect(AuthCopy.keySource(.disabled) == nil)
+        #expect(AuthCopy.keySource(.noKey) == nil)
         #expect(AuthCopy.keySource(nil) == nil)
     }
 
@@ -54,8 +54,6 @@ struct AuthCopyTests {
     }
 
     @Test func aStoredKeyIsOnlyEverAMask() {
-        #expect(APIKeyInput.storedMask == "sk-ant-api03-••••••••••")
-        #expect(APIKeyInput.storedMask.hasPrefix("sk-ant-api03-"))
-        #expect(!APIKeyInput.storedMask.contains("sk-ant-api03-x"))
+        #expect(APIKeyInput.storedMask.allSatisfy { $0 == "•" })
     }
 }
