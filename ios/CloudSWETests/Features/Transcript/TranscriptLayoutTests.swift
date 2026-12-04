@@ -28,6 +28,19 @@ struct TranscriptLayoutTests {
         #expect(rows[7] == .status(.working(since: S.retryStart)))
     }
 
+    @Test func namesTheFirstPageOfAWebFetch() throws {
+        func fetch(_ urls: [String]) throws -> ToolSummary {
+            let entry = WorkLogSamples.tool(
+                "1", at: Sample.now, "web_fetch", ["urls": .array(urls.map(JSONValue.string))],
+                outcome: .succeeded(output: nil))
+            guard case .tool(let tool) = entry.body else { throw CancellationError() }
+            return try #require(ToolSummary(tool))
+        }
+        #expect(try fetch(["https://a.example/x"]).target == "https://a.example/x")
+        #expect(try fetch(["https://a.example/x", "https://b.example"]).target == "https://a.example/x +1 more")
+        #expect(try fetch([]).target == nil)
+    }
+
     @Test func collapsesAFinishedTurnToItsReply() {
         #expect(
             rows(S.darkSession(), S.darkEntries()) == [

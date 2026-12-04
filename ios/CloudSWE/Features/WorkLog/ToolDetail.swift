@@ -187,25 +187,3 @@ nonisolated struct ToolDetail: Hashable, Sendable {
         }
     }
 }
-
-nonisolated extension ToolDetail {
-    /// The info mark a command prints (`ℹ tests 6`) defaults to a blue emoji square in monospace text: ask for the
-    /// text glyph instead, dropping any presentation selector the output already had after it.
-    static func textPresentation(_ text: String) -> String {
-        var result = ""
-        var afterInfo = false
-        for scalar in text.unicodeScalars {
-            if scalar == "\u{2139}" {
-                result.unicodeScalars.append(scalar)
-                result.unicodeScalars.append("\u{FE0E}")
-                afterInfo = true
-            } else if scalar == "\u{FE0F}" || scalar == "\u{FE0E}", afterInfo {
-                afterInfo = false
-            } else {
-                result.unicodeScalars.append(scalar)
-                afterInfo = false
-            }
-        }
-        return result
-    }
-}

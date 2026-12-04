@@ -95,12 +95,6 @@ struct ToolDetailTests {
         #expect(detail.content.headline == "bash_output bg-3")
     }
 
-    @Test func drawsTheInfoMarkAsText() {
-        #expect(ToolDetail.textPresentation("ℹ tests 6") == "\u{2139}\u{FE0E} tests 6")
-        #expect(ToolDetail.textPresentation("\u{2139}\u{FE0F} pass 6") == "\u{2139}\u{FE0E} pass 6")
-        #expect(ToolDetail.textPresentation("✔ ok") == "✔ ok")
-    }
-
     @Test func keepsAnImageAfterTheFirstRead() async throws {
         let sample = WorkLogSamples.command(.images)
         let service = SampleService(.chats)

@@ -47,7 +47,7 @@ nonisolated struct ToolSummary: Hashable, Sendable {
         case "web_search":
             self.init(.web, "Searched the web for", tool.string("query"))
         case "web_fetch":
-            self.init(.web, "Read", tool.string("url"))
+            self.init(.web, "Read", tool.firstURL)
         case "codemode":
             self.init(.script, "Ran a script", nil)
         case "git":
@@ -85,6 +85,14 @@ nonisolated struct ToolSummary: Hashable, Sendable {
 nonisolated fileprivate extension ToolActivity {
     func string(_ key: String) -> String? {
         if case .string(let value) = arguments?[key], !value.isEmpty { value } else { nil }
+    }
+
+    /// The first page a `web_fetch` asks for: its `urls` argument is a list.
+    var firstURL: String? {
+        guard case .array(let urls) = arguments?["urls"], case .string(let url)? = urls.first, !url.isEmpty else {
+            return nil
+        }
+        return urls.count > 1 ? "\(url) +\(urls.count - 1) more" : url
     }
 
     /// A shell command's first line.

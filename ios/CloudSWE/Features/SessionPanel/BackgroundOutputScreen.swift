@@ -142,7 +142,7 @@ struct BackgroundOutputScreen: View {
                         .foregroundStyle(DSColor.textSecondary)
                 } else {
                     DSCodeBlock(
-                        SessionPanelText.textPresentation(model.text), showsLineNumbers: false,
+                        model.text, showsLineNumbers: false,
                         showsCardBackground: false)
                 }
             }

@@ -126,10 +126,4 @@ import Testing
         #expect(SessionPanelText.elapsed(12 * 60) == "12m")
         #expect(SessionPanelText.elapsed(3_720) == "1h 2m")
     }
-
-    @Test func theInfoMarkKeepsItsTextGlyph() {
-        #expect(SessionPanelText.textPresentation("\u{2139} tests 6") == "\u{2139}\u{FE0E} tests 6")
-        #expect(SessionPanelText.textPresentation("\u{2139}\u{FE0F} tests 6") == "\u{2139}\u{FE0E} tests 6")
-        #expect(SessionPanelText.textPresentation("plain output") == "plain output")
-    }
 }

@@ -80,7 +80,7 @@ struct ToolDetailSections: View {
 
     @ViewBuilder private func codeOrNothing(_ text: String?, empty: String) -> some View {
         if let text, !text.isBlank {
-            DSCodeBlock(ToolDetail.textPresentation(text))
+            DSCodeBlock(text)
         } else {
             nothing(empty)
         }
