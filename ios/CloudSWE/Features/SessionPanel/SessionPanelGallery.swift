@@ -56,7 +56,10 @@ private enum SessionPanelGallery {
         [
             GalleryEntry("background-commands", state: "output", artboard: "12 Command output") {
                 OutputPreview()
-            }
+            },
+            GalleryEntry("background-commands", state: "failed", artboard: "not drawn") {
+                OutputPreview(failing: true)
+            },
         ]
     }
 
@@ -131,6 +134,8 @@ private struct CommandsPreview: View {
 
 /// 12: the proxy test command's output, with the board's 14.2 s run and its saved text.
 private struct OutputPreview: View {
+    var failing = false
+
     private static let command = Sample.backgroundCommand(
         "pnpm --filter server test proxy",
         state: Sample.exited(code: 0, at: Sample.ago(minutes: 2)),
@@ -145,13 +150,19 @@ private struct OutputPreview: View {
         return state
     }
 
+    private var service: SampleService {
+        let service = SampleService(Self.state)
+        if failing { service.onEvery(.backgroundOutput, .fail(.noAnswer)) }
+        return service
+    }
+
     var body: some View {
         DSColor.background
             .ignoresSafeArea()
             .sheet(isPresented: .constant(true)) {
                 BackgroundOutputScreen(
                     sessionID: Self.session.id, commandID: Self.command.id,
-                    service: SampleService(Self.state), now: { Sample.now })
+                    service: service, now: { Sample.now })
                     .presentationBackground(DSColor.background)
                     .presentationCornerRadius(DSRadius.sheet)
             }

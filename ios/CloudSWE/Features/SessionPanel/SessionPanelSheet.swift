@@ -5,7 +5,6 @@ import SwiftUI
 /// and it scrolls when the text is too large to fit.
 struct SessionPanelSheet: View {
     let session: Session
-    let service: any CloudService
 
     @Environment(Navigator.self) private var navigator
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -13,7 +12,6 @@ struct SessionPanelSheet: View {
 
     init(session: Session, service: any CloudService) {
         self.session = session
-        self.service = service
         _model = State(initialValue: SessionPanelModel(session: session, service: service))
     }
 

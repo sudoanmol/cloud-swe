@@ -196,7 +196,7 @@ nonisolated enum SessionPanelText {
                 result.unicodeScalars.append(scalar)
                 result.unicodeScalars.append("\u{FE0E}")
                 afterInfo = true
-            } else if scalar == "\u{FE0F}", afterInfo {
+            } else if scalar == "\u{FE0F}" || scalar == "\u{FE0E}", afterInfo {
                 afterInfo = false
             } else {
                 result.unicodeScalars.append(scalar)

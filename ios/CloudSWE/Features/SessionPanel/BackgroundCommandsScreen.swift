@@ -25,7 +25,7 @@ struct BackgroundCommandsScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(DSColor.background)
-        .presentationDetents([.fraction(0.82), .large])
+        .presentationDetents([.fraction(0.83), .large])
         .presentationDragIndicator(.visible)
         .onChange(of: session.backgroundCommands) { _, _ in model.adopt(session) }
         .alert("Couldn't stop the command", isPresented: failureShown) {
@@ -144,6 +144,7 @@ struct BackgroundCommandsScreen: View {
     private func commandLabel(_ command: BackgroundCommand, asleep: Bool) -> some View {
         HStack(spacing: DSSpacing.md) {
             DSStatusDot(tone: SessionPanelText.commandTone(command), size: .medium)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(command.command)

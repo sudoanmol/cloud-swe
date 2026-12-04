@@ -10,6 +10,7 @@ struct BackgroundOutputScreen: View {
     let now: () -> Date
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var model: BackgroundOutputModel
 
     init(
@@ -37,6 +38,7 @@ struct BackgroundOutputScreen: View {
             ScrollView {
                 content
             }
+            .scrollBounceBehavior(.always)
             .refreshable { await model.refresh() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -102,7 +104,12 @@ struct BackgroundOutputScreen: View {
     }
 
     private func pills(_ command: BackgroundCommand) -> some View {
-        HStack(spacing: DSSpacing.xs) {
+        let layout =
+            dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DSSpacing.xs))
+            : AnyLayout(HStackLayout(spacing: DSSpacing.xs))
+
+        return layout {
             DSMetadataPill(
                 SessionPanelText.statePill(command),
                 systemImage: statePillIcon(command),
