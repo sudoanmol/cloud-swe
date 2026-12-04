@@ -57,7 +57,7 @@ struct ComposerView: View {
     @ViewBuilder private var strips: some View {
         if let notice = model.notice {
             DSComposerBannerStrip(
-                kicker: "Something went wrong", message: notice,
+                kicker: "Error", message: notice,
                 onDismiss: { model.notice = nil }
             )
             .transition(stripTransition)
@@ -65,7 +65,7 @@ struct ComposerView: View {
         if model.edit != nil {
             DSComposerBannerStrip(
                 kicker: "Editing an earlier message",
-                message: "Sending removes everything after it. Files stay as they are.",
+                message: "",
                 leadingSystemImage: "pencil",
                 onDismiss: { model.cancelEditing() }
             )
@@ -82,7 +82,7 @@ struct ComposerView: View {
         }
         ForEach(model.waiting(in: context)) { input in
             DSComposerBannerStrip(
-                kicker: "Lands at the next step · Tap to edit", message: Self.summary(of: input),
+                kicker: "Lands at the next step", message: Self.summary(of: input),
                 onTap: { model.takeBack(input, in: context) },
                 onDismiss: { model.discard(input, in: context) }
             )
@@ -158,11 +158,7 @@ struct ComposerView: View {
     }
 
     private func addPhotos() {
-        if model.imageRoom == 0 {
-            model.notice = "Only \(AttachmentLimits.perMessage) images fit in one message."
-        } else {
-            isPickingPhotos = true
-        }
+        if model.imageRoom > 0 { isPickingPhotos = true }
     }
 
     private static func source(_ item: PhotosPickerItem) -> ComposerImageSource {

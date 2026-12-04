@@ -37,14 +37,10 @@ extension ComposerModel {
 
     var imageRoom: Int { max(0, AttachmentLimits.perMessage - draft.images.count) }
 
-    /// Adds picked images, at most five in the composer. Each gets its attachment ID now and is made ready off the
-    /// main actor.
+    /// Adds picked images, at most five in the composer; more are left out. Each gets its attachment ID now and is
+    /// made ready off the main actor.
     func addImages(_ sources: [ComposerImageSource]) {
-        let accepted = sources.prefix(imageRoom)
-        if accepted.count < sources.count {
-            notice = "Only \(AttachmentLimits.perMessage) images fit in one message."
-        }
-        for source in accepted {
+        for source in sources.prefix(imageRoom) {
             let id = AttachmentID.random()
             draft.images.append(ComposerImage(id: id, state: .loading))
             Task {

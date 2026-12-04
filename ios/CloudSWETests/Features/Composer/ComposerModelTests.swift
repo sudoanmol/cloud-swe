@@ -308,7 +308,7 @@ struct ComposerImageTests {
         let png = pngData(width: 64, height: 48)
         rig.model.addImages(Array(repeating: { png }, count: 7))
         #expect(rig.model.images.count == AttachmentLimits.perMessage)
-        #expect(rig.model.notice == "Only 5 images fit in one message.")
+        #expect(rig.model.notice == nil)
         #expect(rig.model.imageRoom == 0)
         try await waitUntil { rig.model.images.allSatisfy { $0.upload != nil } }
         #expect(Set(rig.model.images.map(\.id)).count == 5)

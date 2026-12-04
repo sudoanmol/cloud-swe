@@ -218,9 +218,7 @@ final class ComposerModel {
         } else {
             draft.text = [draft.text, text].joined(separator: "\n\n")
         }
-        let room = AttachmentLimits.perMessage - draft.images.count
-        if ids.count > room { notice = "Only \(AttachmentLimits.perMessage) images fit in one message." }
-        fetch(Array(ids.prefix(max(room, 0))), in: session)
+        fetch(Array(ids.prefix(imageRoom)), in: session)
     }
 
     /// The kept draft's pill was tapped: it comes back, and anything in the composer takes its place in the pill.
