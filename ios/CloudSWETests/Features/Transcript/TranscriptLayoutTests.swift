@@ -1,0 +1,123 @@
+import Foundation
+import Testing
+
+@testable import CloudSWE
+
+/// The transcript's rows for the board's chats, built from the same samples the gallery draws.
+struct TranscriptLayoutTests {
+    typealias S = TranscriptSamples
+
+    private func rows(_ session: Session, _ entries: [Entry], live: LiveState = .idle) -> [TranscriptRow.Content] {
+        TranscriptLayout.rows(entries: entries, live: live, session: session).map(\.content)
+    }
+
+    @Test func showsEveryStepOfTheRunningTurn() throws {
+        let rows = rows(S.retrySession(), S.retryEntries())
+        try #require(rows.count == 8)
+        #expect(rows[0] == .user(text: Sample.user().userText, images: 0))
+        #expect(rows[1] == .thought(seconds: 4))
+        #expect(rows[2] == .reply("I'll find where the proxy forwards pushes, then wrap the upstream call in a bounded retry."))
+        guard case .tool(let read) = rows[3] else { Issue.record("no read row"); return }
+        #expect(read.verb == "Read" && read.target == "git/proxy.ts")
+        #expect(rows[4] == .commands(count: 3))
+        guard case .tool(let edit) = rows[5] else { Issue.record("no edit row"); return }
+        #expect(edit.verb == "Edited" && edit.added == 38 && edit.removed == 6)
+        guard case .running(let command, let startedAt) = rows[6] else { Issue.record("no running row"); return }
+        #expect(command.target == "pnpm --filter server test proxy")
+        #expect(startedAt == Sample.now.addingTimeInterval(-12))
+        #expect(rows[7] == .status(.working(since: S.retryStart)))
+    }
+
+    @Test func collapsesAFinishedTurnToItsReply() {
+        #expect(
+            rows(S.darkSession(), S.darkEntries()) == [
+                .user(
+                    text: "Add a dark mode to the scoreboard that follows the system setting, with a manual override.",
+                    images: 0),
+                .worked(seconds: 372, steps: 14),
+                .reply(S.darkReply),
+            ])
+    }
+
+    @Test func showsAnAnswerAsQuestionAndAnswerPairs() {
+        let answers = rows(S.flakySession, S.flakyEntries).compactMap { row -> [QuestionAnswers.Pair]? in
+            if case .answers(let pairs) = row { pairs } else { nil }
+        }
+        #expect(
+            answers == [
+                [
+                    .init(question: "How should the test fake time?", answer: "node:test mock timers"),
+                    .init(question: "Keep the old real-timer test?", answer: "No, replace it"),
+                ]
+            ])
+    }
+
+    @Test func endsAFailedRunWithItsFailure() {
+        let rows = rows(S.darkSession(run: Sample.failure(.auth, message: "", run: "run-dark")), S.darkEntries(reply: false))
+        #expect(rows.last == .failure(.key))
+        #expect(rows.contains(.worked(seconds: 372, steps: 14)))
+    }
+
+    @Test func marksWhereEarlierMessagesWereSummarised() {
+        let rows = rows(S.darkSession(), S.darkEntries() + [S.compactionMarker] + S.darkFollowUp)
+        let summarised = rows.firstIndex(of: .summarised)
+        #expect(summarised == 3)
+        #expect(rows.last == .reply("Added two tests in theme.test.ts. All 14 pass."))
+    }
+
+    @Test func showsAnUnknownCommandOutcomeAndChecksTheSandbox() {
+        let session = S.retrySession(
+            run: .uncertain(.init(runId: "run-retry", operationId: "op-1", reason: "restarted")))
+        let rows = rows(
+            session, S.retryEntries(last: .uncertain(.init(operationId: "op-2", reason: "restarted", output: nil))))
+        #expect(rows.suffix(2) == [.uncertain(command: "pnpm --filter server test proxy"), .status(.checking)])
+    }
+
+    @Test func saysTheSandboxIsStarting() {
+        let rows = rows(S.retrySession(workspace: .starting), [Sample.user(id: "1", at: S.retryStart)])
+        #expect(rows.last == .status(.starting))
+    }
+
+    @Test func putsCompactionAboveTheWorkingLine() {
+        let compaction = CompactionState(reason: Open(.threshold), blocking: true, attempt: 1, nextAttemptAt: nil)
+        #expect(rows(S.retrySession(compaction: compaction), S.retryEntries()).last == .status(.compacting))
+    }
+
+    @Test func countsDownToTheNextAttempt() {
+        let next = Sample.now.addingTimeInterval(24)
+        let run = RunState.retrying(.init(runId: "run-retry", code: Open(.rateLimited), message: "", nextAttemptAt: next))
+        #expect(rows(S.retrySession(run: run), S.retryEntries()).last == .status(.retrying(Open(.rateLimited), at: next)))
+    }
+
+    @Test func showsTheStreamingAnswerAndLiveToolsAfterTheHistory() {
+        let live = Sample.live(
+            "Running the proxy tests now.",
+            tools: [Sample.toolActivity(outcome: .running(output: nil), callID: "toolu_live")])
+        let started = Sample.now.addingTimeInterval(-5)
+        let rows = TranscriptLayout.rows(
+            entries: [Sample.user(id: "1", at: S.retryStart)], live: live, session: S.retrySession(),
+            liveStarts: ["toolu_live": started])
+        #expect(rows.map { $0.id }.suffix(3) == ["live-message", "live-toolu_live", "status"])
+        guard case .running(_, let startedAt) = rows[rows.count - 2].content else {
+            Issue.record("no live tool row")
+            return
+        }
+        #expect(startedAt == started)
+    }
+
+    @Test func hidesTodoAndQuestionToolsFromTheSteps() {
+        let entries = [
+            Sample.user(id: "1", at: S.retryStart),
+            Sample.tool("todo", arguments: [:], outcome: .succeeded(output: nil), id: "2", at: S.retryStart),
+            Sample.tool("ask_user_question", arguments: [:], outcome: .succeeded(output: nil), id: "3", at: S.retryStart),
+        ]
+        #expect(rows(S.retrySession(), entries).allSatisfy { if case .tool = $0 { false } else { true } })
+    }
+}
+
+private extension Entry {
+    var userText: String {
+        guard case .message(let message) = body else { return "" }
+        return message.content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined()
+    }
+}
