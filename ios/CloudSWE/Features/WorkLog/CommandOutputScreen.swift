@@ -248,6 +248,10 @@ private struct ToolImageView: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous)
+                .strokeBorder(DSColor.separator, lineWidth: DSSize.hairline)
+        }
         .accessibilityLabel("Image the tool returned")
         .task(id: ref.attachmentId) {
             guard let cache else { return }

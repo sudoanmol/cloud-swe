@@ -178,6 +178,14 @@ struct WorkLogLayoutTests {
         #expect(WorkLogPaths.workspace("x", in: nil) == "x")
     }
 
+    @Test func wiresEveryGalleryState() {
+        #expect(
+            GalleryCatalog.workLog.map(\.id) == [
+                "work-log/default", "work-log/running", "command-output/default", "command-output/failed",
+                "command-output/running", "command-output/images",
+            ])
+    }
+
     private func firstLine(of entry: Entry) -> String {
         guard case .message(let message) = entry.body else { return "" }
         let text =
