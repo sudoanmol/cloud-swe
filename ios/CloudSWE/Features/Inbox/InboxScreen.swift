@@ -90,7 +90,7 @@ struct InboxScreen: View {
         DSEmptyStateView(
             systemImage: "exclamationmark.triangle",
             title: "Can't load your inbox",
-            message: InboxFormat.serverMessage(for: error) ?? "",
+            message: InboxFormat.serverMessage(for: error),
             actionTitle: "Try again"
         ) {
             Task { await store.inbox.refresh() }
@@ -126,13 +126,7 @@ struct InboxScreen: View {
     }
 
     private var empty: some View {
-        // `DSEmptyStateView.message` is required on this base, and 03b has no sentence under its title; the lead
-        // makes the message optional at merge, which drops the empty line.
-        DSEmptyStateView(
-            systemImage: emptySystemImage,
-            title: emptyTitle,
-            message: ""
-        )
+        DSEmptyStateView(systemImage: emptySystemImage, title: emptyTitle)
         .frame(maxWidth: .infinity)
         .padding(.top, 96)
     }

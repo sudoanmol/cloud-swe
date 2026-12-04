@@ -65,7 +65,6 @@ struct ComposerView: View {
         if model.edit != nil {
             DSComposerBannerStrip(
                 kicker: "Editing an earlier message",
-                message: "",
                 leadingSystemImage: "pencil",
                 onDismiss: { model.cancelEditing() }
             )
