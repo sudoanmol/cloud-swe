@@ -307,35 +307,52 @@ struct DSComposerShell: View {
 
 // MARK: - Composer Banner Strip
 
-/// Docked glass strip placed directly above the composer for steering queue, kept draft, or edit-message notice.
+/// Docked glass strip placed directly above the composer for steering queue, kept draft, or edit-message notice,
+/// and for an error, which has an icon in place of the small label and is shown in full.
 struct DSComposerBannerStrip: View {
-    let kicker: String
+    /// The small label over the text. An error has none.
+    let kicker: String?
     /// The text the strip holds, such as a queued message. A strip that is only a notice has none.
     let message: String?
     /// Two lines for a summary of someone's own message. Nil shows the whole text, as an error needs.
     let messageLineLimit: Int?
     let leadingSystemImage: String?
+    let leadingTint: Color
+    let dismissLabel: String
     let onTap: (() -> Void)?
     let onDismiss: () -> Void
 
     init(
         kicker: String,
         message: String? = nil,
-        messageLineLimit: Int? = 2,
         leadingSystemImage: String? = nil,
         onTap: (() -> Void)? = nil,
         onDismiss: @escaping () -> Void
     ) {
         self.kicker = kicker
         self.message = message
-        self.messageLineLimit = messageLineLimit
+        messageLineLimit = 2
         self.leadingSystemImage = leadingSystemImage
+        leadingTint = DSColor.accent
+        dismissLabel = "Dismiss \(kicker.lowercased())"
         self.onTap = onTap
         self.onDismiss = onDismiss
     }
 
+    /// Something didn't work: the whole sentence beside a warning mark.
+    init(error: String, onDismiss: @escaping () -> Void) {
+        kicker = nil
+        message = error
+        messageLineLimit = nil
+        leadingSystemImage = "exclamationmark.triangle"
+        leadingTint = DSColor.statusError
+        dismissLabel = "Dismiss error"
+        onTap = nil
+        self.onDismiss = onDismiss
+    }
+
     var body: some View {
-        HStack(spacing: DSSpacing.ms) {
+        HStack(spacing: DSSpacing.sm) {
             Group {
                 if let onTap {
                     Button(action: onTap) {
@@ -356,10 +373,10 @@ struct DSComposerBannerStrip: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss \(kicker.lowercased())")
+            .accessibilityLabel(dismissLabel)
         }
         .padding(.vertical, DSSpacing.xs)
-        .padding(.leading, DSSpacing.ml)
+        .padding(.leading, DSSpacing.lg)
         .padding(.trailing, DSSpacing.xs)
         .dsGlassSurface(
             in: RoundedRectangle(cornerRadius: DSRadius.bubble, style: .continuous),
@@ -368,28 +385,32 @@ struct DSComposerBannerStrip: View {
     }
 
     private var labelContent: some View {
-        HStack(spacing: DSSpacing.ms) {
+        HStack(alignment: .firstTextBaseline, spacing: DSSpacing.ms) {
             if let leadingSystemImage {
                 Image(systemName: leadingSystemImage)
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(DSColor.accent)
+                    .foregroundStyle(leadingTint)
                     .accessibilityHidden(true)
             }
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(kicker)
-                    .dsMicroKickerStyle()
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+                if let kicker {
+                    Text(kicker)
+                        .dsMicroKickerStyle()
+                        .lineLimit(1)
+                }
 
                 if let message {
                     Text(message)
                         .font(DSType.subheadline)
                         .foregroundStyle(DSColor.textPrimary)
+                        .lineSpacing(2)
                         .lineLimit(messageLineLimit)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
+        .padding(.vertical, DSSpacing.sm)
         .contentShape(Rectangle())
     }
 }

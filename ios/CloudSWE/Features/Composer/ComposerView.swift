@@ -56,10 +56,7 @@ struct ComposerView: View {
 
     @ViewBuilder private var strips: some View {
         if let notice = model.notice {
-            DSComposerBannerStrip(
-                kicker: "Error", message: notice, messageLineLimit: nil,
-                onDismiss: { model.notice = nil }
-            )
+            DSComposerBannerStrip(error: notice) { model.notice = nil }
             .transition(stripTransition)
         }
         if model.edit != nil {
