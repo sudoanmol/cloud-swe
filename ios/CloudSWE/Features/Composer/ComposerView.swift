@@ -128,6 +128,8 @@ struct ComposerView: View {
             onCancelVoice: { model.cancelListening() },
             onConfirmVoice: { Task { await model.finishListening() } }
         )
+        // While a new chat takes the message, nothing in the box can be changed.
+        .disabled(model.isSubmitting)
     }
 
     /// While listening the box shows what was heard and can't be typed in.

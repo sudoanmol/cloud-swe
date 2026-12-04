@@ -6,7 +6,8 @@ enum ComposerTarget {
     /// An existing chat: messages, stops and take-backs go through the outbox; `service` fetches the images of a
     /// message taken back.
     case chat(outbox: Outbox, service: any CloudService)
-    /// The new-chat screen: it creates the session and sends the submission itself. A throw puts the draft back.
+    /// The new-chat screen: it creates the session and sends the submission itself. The draft stays in the box until
+    /// that returns; a throw leaves it there.
     case newChat(submit: (ComposerSubmission) async throws -> Void)
 }
 
@@ -21,6 +22,8 @@ final class ComposerModel {
     /// A plain line shown above the composer after something didn't work.
     var notice: String?
     private(set) var listening: ComposerListening?
+    /// True while the new-chat screen's `submit` runs. The draft is in the box and can't be changed.
+    private(set) var isSubmitting = false
 
     @ObservationIgnored let key: ComposerDrafts.Key
     @ObservationIgnored let drafts: ComposerDrafts
@@ -81,8 +84,10 @@ final class ComposerModel {
             && listening == nil
     }
 
-    /// Stop while the agent runs and the box is empty; otherwise Send, enabled once there is something to send.
+    /// Stop while the agent runs and the box is empty; otherwise Send, enabled once there is something to send. A
+    /// spinner while a new chat takes its first message.
     func trailingAction(in context: ComposerContext) -> DSComposerTrailingAction {
+        if isSubmitting { return .sending }
         if context.activeRun != nil, draft.isEmpty, edit == nil { return .stop }
         return canSend ? .sendEnabled : .sendDisabled
     }
@@ -104,37 +109,63 @@ final class ComposerModel {
 
     /// Sends the draft. During a run it steers; there is no queue. While editing, it asks first.
     func send(in context: ComposerContext) {
-        guard canSend else { return }
+        guard canSend, !isSubmitting else { return }
         if edit != nil {
             isConfirmingEdit = true
             return
         }
-        let submission = takeSubmission()
-        let mode: MessageMode = context.activeRun == nil ? .reject : .steer
-        Task { await deliver(submission.0, mode: mode, sent: submission.1, in: context) }
+        switch target {
+        case .newChat(let submit):
+            submitKeepingDraft(through: submit)
+        case .chat(let outbox, _):
+            let (submission, sent) = takeSubmission()
+            let mode: MessageMode = context.activeRun == nil ? .reject : .steer
+            Task { await deliver(submission, mode: mode, sent: sent, through: outbox, in: context) }
+        }
     }
 
-    /// Empties the composer into a submission with a new operation ID. That ID goes with the message for good.
+    /// Empties the composer into a submission.
     private func takeSubmission() -> (ComposerSubmission, ComposerDraft) {
         let sent = draft
         draft = ComposerDraft()
         notice = nil
-        let submission = ComposerSubmission(
-            operationId: .random(), text: sent.trimmedText, images: sent.images.compactMap(\.upload))
-        return (submission, sent)
+        return (Self.submission(of: sent), sent)
     }
 
-    private func deliver(_ submission: ComposerSubmission, mode: MessageMode, sent: ComposerDraft, in context: ComposerContext) async {
+    /// The draft as a message with a new operation ID. That ID goes with the message for good.
+    private static func submission(of draft: ComposerDraft) -> ComposerSubmission {
+        ComposerSubmission(operationId: .random(), text: draft.trimmedText, images: draft.images.compactMap(\.upload))
+    }
+
+    private func deliver(
+        _ submission: ComposerSubmission, mode: MessageMode, sent: ComposerDraft, through outbox: Outbox,
+        in context: ComposerContext
+    ) async {
         do {
-            switch target {
-            case .chat(let outbox, _):
-                guard let conversation = context.conversation else { return putBack(sent, because: nil) }
-                try await outbox.send(submission.request(mode: mode), images: submission.images, to: conversation)
-            case .newChat(let submit):
-                try await submit(submission)
-            }
+            guard let conversation = context.conversation else { return putBack(sent, because: nil) }
+            try await outbox.send(submission.request(mode: mode), images: submission.images, to: conversation)
         } catch {
             putBack(sent, because: error)
+        }
+    }
+
+    /// A new chat's first message stays in the box until the chat has taken it, and stays on a refusal, with the
+    /// reason. After a sign-out the outbox holds the message and sends it after sign-in, so the box empties.
+    private func submitKeepingDraft(through submit: @escaping (ComposerSubmission) async throws -> Void) {
+        let submission = Self.submission(of: draft)
+        notice = nil
+        isSubmitting = true
+        Task {
+            defer { isSubmitting = false }
+            do {
+                try await submit(submission)
+                draft = ComposerDraft()
+            } catch is CancellationError {
+            } catch ServiceError.signedOut {
+                draft = ComposerDraft()
+            } catch {
+                notice = Self.message(for: error)
+            }
         }
     }
 
