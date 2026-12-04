@@ -1,0 +1,160 @@
+import SwiftUI
+
+/// Docked request cards shown above the composer inside `ChatScreen`'s `requests` slot when the agent has an open
+/// question (`10 Chat question`) or secret request (`11 Secret request`). Renders nothing once all pending requests
+/// are answered or declined (`10b Question answered`).
+///
+/// The parent dock (`ChatScreen`) already provides outer horizontal margins (`DSSpacing.dockMargin`), so this view
+/// adds none.
+struct RequestsDock: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let sessionID: SessionID
+    let questions: [Question]
+    let secretRequests: [SecretRequest]
+
+    @State private var model: RequestsModel
+
+    /// Standard initializer used by `ChatScreen` and live wiring.
+    init(
+        sessionID: SessionID,
+        questions: [Question],
+        secretRequests: [SecretRequest],
+        service: any CloudService,
+        onResolved: (() -> Void)? = nil
+    ) {
+        self.sessionID = sessionID
+        self.questions = questions
+        self.secretRequests = secretRequests
+        _model = State(initialValue: RequestsModel(sessionID: sessionID, service: service, onResolved: onResolved))
+    }
+
+    /// Initializer taking a pre-configured `RequestsModel` (used by the gallery and tests to stage drafts/states).
+    init(
+        model: RequestsModel,
+        questions: [Question],
+        secretRequests: [SecretRequest]
+    ) {
+        self.sessionID = model.sessionID
+        self.questions = questions
+        self.secretRequests = secretRequests
+        _model = State(initialValue: model)
+    }
+
+    var body: some View {
+        let active = model.pendingItems(questions: questions, secretRequests: secretRequests).first
+
+        Group {
+            if let active {
+                switch active {
+                case .question(let question):
+                    QuestionRequestCard(question: question, model: model)
+                        .id(active.id)
+                case .secret(let secret):
+                    SecretRequestCard(request: secret, model: model)
+                        .id(active.id)
+                }
+            }
+        }
+        .animation(DSMotion.adaptive(DSMotion.standard, reduceMotion: reduceMotion), value: active?.id)
+        .onChange(of: syncKey, initial: true) { _, _ in
+            model.sync(sessionID: sessionID, questions: questions, secretRequests: secretRequests)
+        }
+        .onDisappear {
+            model.wipeAllSecrets()
+        }
+    }
+
+    private var syncKey: SyncKey {
+        SyncKey(
+            sessionID: sessionID,
+            pendingQuestionIDs: questions.filter { $0.state == .pending }.map(\.id),
+            pendingSecretIDs: secretRequests.filter { $0.state.known == .pending }.map(\.id)
+        )
+    }
+
+    private struct SyncKey: Equatable {
+        let sessionID: SessionID
+        let pendingQuestionIDs: [QuestionID]
+        let pendingSecretIDs: [SecretRequestID]
+    }
+}
+
+/// Shrink-wraps its content to its natural height up to `maxHeight`, then scrolls vertically without stealing focus
+/// or expanding into empty space.
+struct BoundedCardScrollView<Content: View>: View {
+    let maxHeight: CGFloat
+    let content: Content
+
+    @State private var contentHeight: CGFloat?
+
+    init(maxHeight: CGFloat, @ViewBuilder content: () -> Content) {
+        self.maxHeight = maxHeight
+        self.content = content()
+    }
+
+    var body: some View {
+        ScrollView {
+            content
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { newHeight in
+                    if newHeight > 0 {
+                        contentHeight = newHeight
+                    }
+                }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: contentHeight.map { min($0, maxHeight) })
+    }
+}
+
+/// Wrapping flow layout for host chips and the "+ Add host" button inside `SecretRequestCard`.
+nonisolated struct WrappingFlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 8
+    var verticalSpacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        let placement = place(subviews: subviews, maxWidth: maxWidth)
+        return placement.size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let placement = place(subviews: subviews, maxWidth: bounds.width)
+        for (index, subview) in subviews.enumerated() where placement.origins.indices.contains(index) {
+            let origin = placement.origins[index]
+            subview.place(
+                at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y),
+                proposal: ProposedViewSize(width: bounds.width, height: nil)
+            )
+        }
+    }
+
+    private func place(subviews: Subviews, maxWidth: CGFloat) -> (size: CGSize, origins: [CGPoint]) {
+        var origins: [CGPoint] = []
+        origins.reserveCapacity(subviews.count)
+
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var widestRow: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            origins.append(CGPoint(x: x, y: y))
+            x += size.width + horizontalSpacing
+            widestRow = max(widestRow, x - horizontalSpacing)
+            rowHeight = max(rowHeight, size.height)
+        }
+
+        let totalWidth = maxWidth.isFinite ? maxWidth : widestRow
+        let totalHeight = y + rowHeight
+        return (CGSize(width: totalWidth, height: totalHeight), origins)
+    }
+}
