@@ -1,0 +1,342 @@
+import SwiftUI
+import UIKit
+
+/// 02 API key, step 2 of onboarding: whether the server has a model key and where it comes from, a secure field that
+/// replaces it, and removal with a confirmation. The key goes to the server and is cleared from the field as soon as
+/// the call returns; nothing on this screen keeps it.
+struct APIKeyScreen: View {
+    let store: ModelKeyStore
+
+    /// Saves the draft as the screen appears, for the gallery's saving and failed states.
+    private let startsSaving: Bool
+
+    @Environment(Navigator.self) private var navigator
+
+    @State private var draft: String
+    @State private var isReplacing = false
+    @State private var isSaving = false
+    @State private var isRemoving = false
+    @State private var isConfirmingRemove = false
+    @State private var failure: String?
+    @State private var started = false
+    @FocusState private var isFieldFocused: Bool
+
+    private static let keyConsole = URL(string: "https://console.anthropic.com/settings/keys")!
+
+    init(store: ModelKeyStore, draft: String = "", startsSaving: Bool = false) {
+        self.store = store
+        self.startsSaving = startsSaving
+        _draft = State(initialValue: draft)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+
+            ScrollView {
+                content
+                    .padding(.bottom, DSSpacing.xxl)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+
+            bottomBar
+        }
+        .background(DSColor.background.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .task {
+            await store.refresh()
+            guard startsSaving, !started else { return }
+            started = true
+            await save()
+        }
+        .confirmationDialog(
+            "Remove your key?", isPresented: $isConfirmingRemove, titleVisibility: .visible
+        ) {
+            Button("Remove key", role: .destructive) { Task { await remove() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("New chats won't run until you add another key.")
+        }
+    }
+
+    // MARK: State
+
+    private var status: ModelCredentialStatus? { store.status.value }
+
+    /// A key this person saved, which is the only one there is to remove.
+    private var hasSavedKey: Bool {
+        status?.configured == true && status?.source.known == .client && !isReplacing
+    }
+
+    private var sourceLine: String? {
+        AuthCopy.keySource(status?.source.known)
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 0) {
+            DSGlassCircleButton(.back) { navigator.back() }
+
+            Spacer(minLength: DSSpacing.sm)
+
+            Text("Step 2 of 2")
+                .font(DSType.subheadlineMedium)
+                .foregroundStyle(DSColor.textSecondary)
+                .lineLimit(1)
+
+            Spacer(minLength: DSSpacing.sm)
+
+            Color.clear
+                .frame(width: DSSize.circleButton, height: DSSize.circleButton)
+        }
+        .padding(.horizontal, DSSpacing.screenMargin)
+        .padding(.top, DSSpacing.xxs)
+    }
+
+    // MARK: Content
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            heading
+            keySection
+                .padding(.top, 32)
+        }
+        .padding(.horizontal, DSSpacing.xxl)
+        .padding(.top, 40)
+    }
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.md) {
+            Image(systemName: "key")
+                .font(.system(size: 22, weight: .regular))
+                .foregroundStyle(DSColor.accent)
+                .frame(width: 44, height: 44)
+                .background(
+                    DSColor.accentSoft, in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
+                )
+                .accessibilityHidden(true)
+
+            Text("Add your\nAnthropic key")
+                .dsScreenTitleStyle()
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel("Add your Anthropic key")
+        }
+    }
+
+    private var keySection: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.ms) {
+            Text("API KEY")
+                .dsSectionHeaderStyle()
+
+            field
+
+            linkRow
+
+            if let failure {
+                DSBannerCard(failure, style: .error(systemImage: "exclamationmark.triangle"))
+            }
+
+            if let sourceLine {
+                Text(sourceLine)
+                    .font(DSType.footnote)
+                    .foregroundStyle(DSColor.textSecondary)
+                    .accessibilityLabel("Key status: \(sourceLine)")
+            }
+        }
+    }
+
+    @ViewBuilder private var field: some View {
+        switch store.status {
+        case .loading:
+            ProgressView()
+                .tint(DSColor.accent)
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .accessibilityLabel("Checking for a key")
+
+        case .failed(let error):
+            VStack(alignment: .leading, spacing: DSSpacing.md) {
+                DSBannerCard(
+                    AuthCopy.serviceFailure(error), style: .error(systemImage: "exclamationmark.triangle")
+                )
+
+                DSSecondaryButton("Try again", style: .outlined) {
+                    Task { await store.refresh() }
+                }
+            }
+
+        case .loaded:
+            keyField
+        }
+    }
+
+    private var keyField: some View {
+        HStack(spacing: DSSpacing.ms) {
+            if hasSavedKey {
+                Text(APIKeyInput.storedMask)
+                    .font(DSType.monoRow)
+                    .foregroundStyle(DSColor.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .accessibilityLabel("A key is saved")
+            } else {
+                SecureField(
+                    "",
+                    text: $draft,
+                    prompt: Text("Your key").foregroundStyle(DSColor.textPlaceholder)
+                )
+                .font(DSType.monoRow)
+                .foregroundStyle(DSColor.textPrimary)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .textContentType(.password)
+                .submitLabel(.done)
+                .focused($isFieldFocused)
+                .disabled(isSaving)
+                .onSubmit { Task { await save() } }
+                .accessibilityLabel("API key")
+            }
+
+            Spacer(minLength: 0)
+
+            DSSecondaryButton(hasSavedKey ? "Replace" : "Paste", style: .filled) {
+                if hasSavedKey {
+                    isReplacing = true
+                    draft = ""
+                } else if let pasted = UIPasteboard.general.string {
+                    draft = pasted
+                }
+                isFieldFocused = true
+            }
+            .disabled(isSaving)
+        }
+        .padding(.leading, DSSpacing.lg)
+        .padding(.trailing, DSSpacing.sm)
+        .frame(minHeight: 56)
+        .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
+                .strokeBorder(DSColor.accent, lineWidth: 1.5)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: DSRadius.lg + 4, style: .continuous)
+                .strokeBorder(DSColor.accentRing, lineWidth: 4)
+                .padding(-4)
+        }
+    }
+
+    private var linkRow: some View {
+        Link(destination: Self.keyConsole) {
+            HStack(spacing: DSSpacing.xs) {
+                Text("Get a key at console.anthropic.com")
+                    .font(DSType.subheadline)
+
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(DSColor.link)
+            .frame(minHeight: DSSize.minTapTarget, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Get a key at console.anthropic.com")
+    }
+
+    // MARK: Bottom
+
+    @ViewBuilder private var bottomBar: some View {
+        switch store.status {
+        case .loading, .failed:
+            EmptyView()
+
+        case .loaded where hasSavedKey:
+            VStack(spacing: DSSpacing.ml) {
+                DSPrimaryButton(
+                    "Done",
+                    style: .accent,
+                    size: .large,
+                    fullWidth: true,
+                    isLoading: isRemoving,
+                    isDisabled: isRemoving
+                ) {
+                    navigator.back()
+                }
+
+                Button("Remove key") {
+                    isConfirmingRemove = true
+                }
+                .font(DSType.subheadlineMedium)
+                .foregroundStyle(DSColor.statusError)
+                .frame(minHeight: DSSize.minTapTarget)
+                .buttonStyle(DSPressButtonStyle())
+                .disabled(isRemoving)
+            }
+            .padding(.horizontal, DSSpacing.xxl)
+            .padding(.top, DSSpacing.md)
+            .padding(.bottom, DSSpacing.ms)
+            .background(DSColor.background)
+
+        case .loaded:
+            VStack(spacing: DSSpacing.ml) {
+                DSPrimaryButton(
+                    failure == nil ? "Save key" : "Try again",
+                    style: .accent,
+                    size: .large,
+                    fullWidth: true,
+                    isLoading: isSaving,
+                    isDisabled: !APIKeyInput.isUsable(draft)
+                ) {
+                    Task { await save() }
+                }
+
+                DSSecondaryButton(
+                    isReplacing ? "Cancel" : "I'll add it later", style: .plain
+                ) {
+                    if isReplacing {
+                        isReplacing = false
+                        draft = ""
+                        failure = nil
+                    } else {
+                        navigator.back()
+                    }
+                }
+                .disabled(isSaving)
+            }
+            .padding(.horizontal, DSSpacing.xxl)
+            .padding(.top, DSSpacing.md)
+            .padding(.bottom, DSSpacing.ms)
+            .background(DSColor.background)
+        }
+    }
+
+    // MARK: Actions
+
+    private func save() async {
+        guard !isSaving, APIKeyInput.isUsable(draft) else { return }
+        let key = APIKeyInput.normalized(draft)
+        isSaving = true
+        failure = nil
+        do {
+            try await store.set(key)
+            isReplacing = false
+        } catch is CancellationError {
+        } catch {
+            failure = AuthCopy.serviceFailure(error)
+        }
+        draft = ""
+        isSaving = false
+    }
+
+    private func remove() async {
+        guard !isRemoving else { return }
+        isRemoving = true
+        failure = nil
+        do {
+            try await store.delete()
+        } catch is CancellationError {
+        } catch {
+            failure = AuthCopy.serviceFailure(error)
+        }
+        isRemoving = false
+    }
+}

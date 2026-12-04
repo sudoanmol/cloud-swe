@@ -1,0 +1,134 @@
+import SwiftUI
+
+/// 01 Sign in: the brand, its tagline and the one way in, GitHub. Closing the system sheet is not a failure; any other
+/// failure shows its plain message above the button, whose label becomes "Try again".
+struct SignInScreen: View {
+    let auth: any Authenticating
+
+    /// Starts the sign-in as the screen appears, for the gallery's signing-in and failed states.
+    private let startsSigningIn: Bool
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    @State private var isSigningIn = false
+    @State private var failure: String?
+    @State private var started = false
+
+    private static let tagline =
+        "Hand off a task. It codes in a cloud sandbox and comes back with a pull request."
+
+    init(auth: any Authenticating, startsSigningIn: Bool = false) {
+        self.auth = auth
+        self.startsSigningIn = startsSigningIn
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            brand
+            bottomBar
+                .padding(.horizontal, DSSpacing.xxl)
+                .padding(.bottom, DSSpacing.ms)
+        }
+        .background(DSColor.background.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .task {
+            guard startsSigningIn, !started else { return }
+            started = true
+            await signIn()
+        }
+    }
+
+    // MARK: Brand
+
+    @ViewBuilder private var brand: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            ScrollView {
+                brandContent.padding(.vertical, DSSpacing.xxl)
+            }
+            .safeAreaPadding(.bottom, DSSpacing.xxl * 4)
+        } else {
+            brandContent
+                .padding(.bottom, 150)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var brandContent: some View {
+        VStack(spacing: DSSpacing.ml) {
+            TerminalMark()
+                .frame(width: 28, height: 28)
+                .frame(width: 52, height: 52)
+                .background(DSColor.accent, in: RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
+
+            Text("Cloud SWE")
+                .dsBrandWordmarkStyle()
+                .multilineTextAlignment(.center)
+
+            Text(Self.tagline)
+                .font(DSType.leadBody)
+                .foregroundStyle(DSColor.textTertiary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 300)
+        }
+        .padding(.horizontal, 28)
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: Bottom
+
+    private var bottomBar: some View {
+        VStack(spacing: DSSpacing.lg) {
+            if let failure {
+                DSBannerCard(failure, style: .error(systemImage: "exclamationmark.triangle"))
+            }
+
+            signInButton
+        }
+    }
+
+    private var signInButton: some View {
+        Button {
+            Task { await signIn() }
+        } label: {
+            HStack(spacing: DSSpacing.ms) {
+                if isSigningIn {
+                    ProgressView()
+                        .tint(DSColor.textOnInverted)
+                } else {
+                    GitHubMark()
+                        .frame(width: 20, height: 20)
+                }
+
+                Text(buttonTitle)
+                    .font(DSType.rowTitleSemibold)
+            }
+            .foregroundStyle(DSColor.textOnInverted)
+            .frame(maxWidth: .infinity, minHeight: DSSize.primaryButtonLarge)
+            .background(DSColor.invertedSurface, in: Capsule())
+            .frame(minHeight: DSSize.minTapTarget)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(DSPressButtonStyle())
+        .disabled(isSigningIn)
+        .accessibilityLabel(isSigningIn ? "Signing in with GitHub" : buttonTitle)
+    }
+
+    private var buttonTitle: String {
+        if isSigningIn { return "Signing in…" }
+        return failure == nil ? "Continue with GitHub" : "Try again"
+    }
+
+    // MARK: Actions
+
+    private func signIn() async {
+        guard !isSigningIn else { return }
+        isSigningIn = true
+        failure = nil
+        do {
+            try await auth.signIn()
+        } catch {
+            failure = AuthCopy.signInFailure(error)
+        }
+        isSigningIn = false
+    }
+}
