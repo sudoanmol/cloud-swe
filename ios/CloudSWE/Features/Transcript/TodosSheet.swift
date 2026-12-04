@@ -22,16 +22,10 @@ struct TodosSheet: View {
                     .frame(maxWidth: .infinity, minHeight: 80)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: DSSpacing.md) {
-                        list
-                        Text("The agent updates this list as it works.")
-                            .font(DSType.footnote)
-                            .foregroundStyle(DSColor.textSecondary)
-                            .padding(.horizontal, DSSpacing.md)
-                    }
-                    .padding(.horizontal, DSSpacing.screenMargin)
-                    .padding(.bottom, DSSpacing.xl)
-                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { listHeight = $0 }
+                    list
+                        .padding(.horizontal, DSSpacing.screenMargin)
+                        .padding(.bottom, DSSpacing.xl)
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { listHeight = $0 }
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }

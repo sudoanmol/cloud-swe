@@ -139,7 +139,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
                 if editor.isEditing {
                     DSComposerBannerStrip(
                         kicker: "Editing an earlier message",
-                        message: "Sending removes everything after it. Files stay as they are.",
+                        message: "",
                         leadingSystemImage: "pencil", onDismiss: editor.cancel)
                 } else if let strip = TodoProgress(session.todos) {
                     DSTodoStrip(
@@ -257,7 +257,7 @@ private struct ChatPlaceholder: View {
         case .reconnecting:
             DSEmptyStateView(
                 systemImage: "wifi.exclamationmark", title: "Can't reach the server",
-                message: "The chat loads once the connection is back.", actionTitle: "Try again", action: retry)
+                message: "", actionTitle: "Try again", action: retry)
         case .signedOut:
             DSEmptyStateView(
                 systemImage: "person.crop.circle.badge.exclamationmark", title: "You're signed out",
