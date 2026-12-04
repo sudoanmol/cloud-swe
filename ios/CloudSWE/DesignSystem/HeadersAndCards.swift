@@ -386,7 +386,8 @@ struct DSEmptyStateView: View {
     let systemImage: String?
     let isLoading: Bool
     let title: String
-    let message: String
+    /// Only for what the person can't see and needs to know, such as an error. An empty list needs no sentence.
+    let message: String?
     let actionTitle: String?
     let action: (() -> Void)?
 
@@ -394,7 +395,7 @@ struct DSEmptyStateView: View {
         systemImage: String? = nil,
         isLoading: Bool = false,
         title: String,
-        message: String,
+        message: String? = nil,
         actionTitle: String? = nil,
         action: (() -> Void)? = nil
     ) {
@@ -431,11 +432,13 @@ struct DSEmptyStateView: View {
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
 
-            Text(message)
-                .font(DSType.subheadline)
-                .foregroundStyle(DSColor.textSecondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 280)
+            if let message {
+                Text(message)
+                    .font(DSType.subheadline)
+                    .foregroundStyle(DSColor.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 280)
+            }
 
             if let actionTitle, let action {
                 DSPrimaryButton(actionTitle, style: .accent, size: .regular, action: action)

@@ -81,7 +81,7 @@ private struct DSColorsGalleryView: View {
                             Text("textSecondary — Backoff is in. Running the proxy tests…")
                                 .font(DSType.subheadline)
                                 .foregroundStyle(DSColor.textSecondary)
-                            Text("textTertiary — Read only. 214 lines · TypeScript")
+                            Text("textTertiary — Finished · exit 0 · 2m ago")
                                 .font(DSType.footnote)
                                 .foregroundStyle(DSColor.textTertiary)
                             Text("link — src/theme.ts:42 · sudoanmol/bubbles#8")
@@ -203,7 +203,7 @@ private struct DSTypeGalleryView: View {
                             Text("Backoff is in. Running the proxy tests… — Subheadline 15")
                                 .font(DSType.subheadline)
                                 .foregroundStyle(DSColor.textSecondary)
-                            Text("Lands at the next step · Tap to edit")
+                            Text("Lands at the next step")
                                 .dsMicroKickerStyle()
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)

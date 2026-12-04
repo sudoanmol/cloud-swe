@@ -37,7 +37,7 @@ struct DSCardsGalleryView: View {
                     DSSectionHeader("Banner Cards", alignment: .grouped)
                     VStack(spacing: DSSpacing.sm) {
                         DSBannerCard(
-                            "Sandbox stopped. Your next message starts it again with its files intact.",
+                            "Sandbox stopped",
                             style: .neutral(dotTone: .idle)
                         )
                         DSBannerCard(
@@ -46,7 +46,7 @@ struct DSCardsGalleryView: View {
                         )
                         DSBannerCard(
                             "The model is busy. Trying again in 12s",
-                            subtitle: "Attempt 2. Your work is saved.",
+                            subtitle: "Attempt 2",
                             style: .warning(systemImage: "arrow.clockwise")
                         )
                     }
@@ -97,7 +97,6 @@ struct DSCardsGalleryView: View {
                         DSEmptyStateView(
                             systemImage: "bubble.left.and.bubble.right",
                             title: "No chats yet",
-                            message: "Start a task and Cloud SWE will code it in a cloud sandbox.",
                             actionTitle: "New chat",
                             action: {}
                         )

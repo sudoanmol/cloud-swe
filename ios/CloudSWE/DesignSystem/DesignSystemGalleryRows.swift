@@ -96,7 +96,7 @@ struct DSRowsGalleryView: View {
                     DSSectionHeader("Banner Cards", alignment: .grouped)
                     VStack(spacing: DSSpacing.sm) {
                         DSBannerCard(
-                            "Sandbox stopped. Your next message starts it again with its files intact.",
+                            "Sandbox stopped",
                             style: .neutral(dotTone: .idle)
                         )
                         DSBannerCard(
@@ -105,7 +105,7 @@ struct DSRowsGalleryView: View {
                         )
                         DSBannerCard(
                             "The model is busy. Trying again in 12s",
-                            subtitle: "Attempt 2. Your work is saved.",
+                            subtitle: "Attempt 2",
                             style: .warning(systemImage: "arrow.clockwise")
                         )
                     }
@@ -164,7 +164,7 @@ struct DSComposerGalleryView: View {
                     DSSectionHeader("Steer Strip + Attachments", alignment: .grouped)
                     VStack(spacing: DSSpacing.sm) {
                         DSComposerBannerStrip(
-                            kicker: "Lands at the next step · Tap to edit",
+                            kicker: "Lands at the next step",
                             message: "Cap the wait at 60 seconds.",
                             onTap: {},
                             onDismiss: {}
