@@ -12,15 +12,11 @@ struct NewChatScreen: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @DefaultModelChoice private var modelChoice
 
-    /// The sheets stacked on this one. The composer's model chip asks its navigator for the picker; giving it this one
-    /// opens the picker over New chat, where the shared navigator would replace New chat with it.
-    @State private var stacked = Navigator()
     @State private var isNamingBranch = false
     @State private var branchText = ""
     @State private var branchProblem: String?
 
     var body: some View {
-        @Bindable var stacked = stacked
         VStack(spacing: 0) {
             DSSheetHeader(title: "New chat", showsGrabber: false) {
                 DSGlassCircleButton(.close, appearance: .subtle) { dismiss() }
@@ -32,7 +28,7 @@ struct NewChatScreen: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: DSSpacing.lg) {
-                    NewChatChips(model: model, onRepo: { stacked.present(.repoPicker) }, onBranch: nameBranch)
+                    NewChatChips(model: model, onRepo: { navigator.present(.repoPicker) }, onBranch: nameBranch)
                         .disabled(model.inFlight != nil)
 
                     if let branchProblem {
@@ -60,13 +56,6 @@ struct NewChatScreen: View {
         .presentationDragIndicator(.visible)
         // The board draws this sheet almost solid; the system's glass turns it grey over the dimmed list.
         .presentationBackground(DSColor.surfaceElevated)
-        .sheet(item: $stacked.sheet) { route in
-            switch route {
-            case .modelPicker: DefaultModelPickerSheet()
-            case .repoPicker: RepoPickerSheet(sessions: model.sessions, selection: $model.repo)
-            case .newChat, .sessionPanel, .todos, .compare: EmptyView()
-            }
-        }
         .alert("Branch", isPresented: $isNamingBranch) {
             TextField("Branch name", text: $branchText)
                 .textInputAutocapitalization(.never)
@@ -99,7 +88,6 @@ struct NewChatScreen: View {
             model: model.composer, context: .newChat, modelName: modelChoice.id.displayName,
             modelEffort: modelChoice.effort?.displayName, placeholder: "Describe a task…"
         )
-        .environment(stacked)
         .padding(.horizontal, DSSpacing.dockMargin)
         .padding(.bottom, DSSpacing.sm)
     }
@@ -121,9 +109,8 @@ struct NewChatScreen: View {
         }
     }
 
-    /// The API key screen is pushed on the tab, so the sheet closes first. The draft and the choices are kept.
+    /// The API key screen is pushed on the tab, which closes this sheet. The draft and the choices are kept.
     private func addKey() {
-        dismiss()
         navigator.open(.apiKey)
     }
 }

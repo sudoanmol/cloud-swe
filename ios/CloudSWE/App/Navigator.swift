@@ -1,13 +1,35 @@
 import SwiftUI
 
-/// Where the app is: the tab, each tab's stack of pushed screens, and the sheet on top. Screens read it from the
-/// environment (`@Environment(Navigator.self)`) and ask it to go somewhere; they never push or present by themselves.
-/// The root view binds its `NavigationStack`s and sheet to it. In the screen gallery it is there but drives nothing.
+/// One sheet on screen: a named sheet, or a screen that opens as a sheet over the chat instead of being pushed.
+nonisolated enum Presented: Hashable, Sendable, Identifiable {
+    case sheet(SheetRoute)
+    case route(Route)
+
+    var id: Self { self }
+}
+
+nonisolated extension Route {
+    /// The chat's detail screens slide up over it, so the chat stays where it was underneath.
+    var opensAsSheet: Bool {
+        switch self {
+        case .workLog, .commandOutput, .backgroundCommands, .backgroundOutput: true
+        case .chat, .apiKey, .environment, .changes, .files, .fileView: false
+        }
+    }
+}
+
+/// Where the app is: the tab, each tab's stack of pushed screens, the sheets stacked on top, and the chat whose
+/// panel is pulled down. Screens read it from the environment (`@Environment(Navigator.self)`) and ask it to go
+/// somewhere; they never push or present by themselves. The app shell binds its `NavigationStack`s and sheets to it.
+/// In the screen gallery it is there but drives nothing.
 @Observable
 final class Navigator {
     var tab: AppTab = .chats
     var paths: [AppTab: [Route]] = [:]
-    var sheet: SheetRoute?
+    /// The sheets on screen, bottom first. A sheet asked for while another is up opens over it.
+    private(set) var presented: [Presented] = []
+    /// The chat whose panel (16) is down. It is a card over the chat, not a sheet.
+    private(set) var panel: SessionID?
 
     /// The stack of the tab on screen.
     var path: [Route] {
@@ -15,9 +37,16 @@ final class Navigator {
         set { paths[tab] = newValue }
     }
 
-    /// Pushes a screen on the current tab.
+    /// Goes to a screen. One that opens as a sheet stacks on what is up; any other closes every sheet and is pushed
+    /// on the current tab.
     func open(_ route: Route) {
-        path.append(route)
+        if route.opensAsSheet {
+            presented.append(.route(route))
+        } else {
+            presented = []
+            panel = nil
+            path.append(route)
+        }
     }
 
     /// Pops the top screen of the current tab.
@@ -26,16 +55,31 @@ final class Navigator {
     }
 
     func present(_ sheet: SheetRoute) {
-        self.sheet = sheet
+        if case .sessionPanel(let session) = sheet {
+            panel = session
+        } else {
+            presented.append(.sheet(sheet))
+        }
     }
 
+    /// Closes the top sheet, or the panel when no sheet is up.
     func dismissSheet() {
-        sheet = nil
+        if presented.isEmpty {
+            panel = nil
+        } else {
+            presented.removeLast()
+        }
+    }
+
+    /// Closes the sheet at `depth` and every sheet over it: what a swipe down on that sheet does.
+    func dismissSheets(from depth: Int) {
+        if depth < presented.count { presented.removeSubrange(depth...) }
     }
 
     /// Jumps to a chat from anywhere, such as an inbox row or a notification: the Chats tab with only that chat open.
     func show(chat session: SessionID) {
-        sheet = nil
+        presented = []
+        panel = nil
         tab = .chats
         paths[.chats] = [.chat(session)]
     }
