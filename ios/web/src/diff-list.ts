@@ -26,12 +26,16 @@ interface Card {
 // when the patch was cut short, so the header shows those instead, as T3 Code does for files it loads lazily.
 export const hideLibraryCounts = '[data-additions-count], [data-deletions-count] { display: none; }';
 
+// CodeView keeps an item it already has unless its version is new, so no two records ever share one.
+let versions = 0;
+
 export class DiffList {
   private cards = new Map<string, Card>();
   private collapsed = new Set<string>();
 
   constructor(private readonly payload: DiffPayload) {
-    for (const file of payload.files) this.cards.set(file.path, { file, body: bodyOf(file, payload), version: 0 });
+    for (const file of payload.files)
+      this.cards.set(file.path, { file, body: bodyOf(file, payload), version: ++versions });
   }
 
   items(collapsed: Set<string>): CodeViewItem<undefined>[] {
@@ -48,7 +52,7 @@ export class DiffList {
 
     for (const card of this.cards.values()) {
       if (before.has(card.file.path) === collapsed.has(card.file.path)) continue;
-      card.version += 1;
+      card.version = ++versions;
       changed.push(this.item(card));
     }
 
@@ -123,7 +127,9 @@ function bodyOf(file: DiffFile, payload: DiffPayload): Body {
   if (file.patch === null) return { kind: 'note', text: payload.notShown };
 
   try {
-    const diff = parsePatchFiles(file.patch, { cacheKeyPrefix: file.path }).at(0)?.files.at(0);
+    const diff = parsePatchFiles(file.patch, { cacheKeyPrefix: `${++versions}:${file.path}` })
+      .at(0)
+      ?.files.at(0);
 
     if (diff === undefined) return { kind: 'none', diff: null };
     diff.lang = file.language ?? 'text';

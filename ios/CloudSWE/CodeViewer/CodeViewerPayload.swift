@@ -58,7 +58,10 @@ nonisolated enum CodeViewerPayload {
     }
 
     private static func json(_ value: some Encodable) throws -> String {
-        String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
+        // Sorted, so the same content always encodes to the same string and a fold isn't taken for new content.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return String(decoding: try encoder.encode(value), as: UTF8.self)
     }
 
     private struct DiffFileBody: Encodable {
