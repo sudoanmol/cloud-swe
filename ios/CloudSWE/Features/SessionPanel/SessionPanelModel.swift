@@ -8,7 +8,7 @@ final class SessionPanelModel {
     enum ChangesSummary: Equatable {
         case loading
         case loaded(Changes.Totals)
-        /// The sandbox isn't running, so no read was made; the row says `Asleep`.
+        /// The sandbox isn't running, so no read was made; the row says `Sandbox asleep`.
         case asleep
         /// The chat has no repository, so there is nothing to read.
         case noRepository

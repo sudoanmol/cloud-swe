@@ -39,10 +39,6 @@ struct SessionPanelSheet: View {
                 .frame(height: DSSize.hairline)
 
             usageRow
-
-            if let banner = SessionPanelText.sandboxBanner(session.workspace.state) {
-                DSBannerCard(banner, style: .neutral())
-            }
         }
     }
 
