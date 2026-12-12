@@ -2,9 +2,9 @@
 //
 // Tokens (Catppuccin Latte light / Mocha dark, automatic via system appearance, >= 4.5:1 text contrast):
 //   Colors.swift        — DSColor: backgrounds, surfaces, glass, text, icons, borders, accent, status, badges, syntax.
-//   Typography.swift    — DSType: Dynamic Type scaled SF Pro, JetBrains Mono, Instrument Serif + .dsScreenTitleStyle/.dsBrandWordmarkStyle/.dsSectionHeaderStyle/.dsMicroKickerStyle.
+//   Typography.swift    — DSType: Dynamic Type scaled Allo (all text) and OpenMono (code only) + .dsScreenTitleStyle/.dsBrandWordmarkStyle/.dsSectionHeaderStyle/.dsMicroKickerStyle.
 //   Metrics.swift       — DSSpacing, DSRadius, DSSize: screen/dock margins, radii, row heights, 44pt tap targets.
-//   DesignSystem.swift  — DesignSystem.registerFonts(), DSMotion (springs & reduced motion), DSPressButtonStyle.
+//   DesignSystem.swift  — DesignSystem.registerFonts(), .styleSystemChrome(), DSMotion (springs & reduced motion), DSPressButtonStyle.
 //
 // Components (plain values & closures only — no API model dependencies):
 //   GlassChrome.swift   — .dsGlassSurface(), DSGlassCircleButton (back/close/more/compose/search/filter/copy), DSTitlePill.
@@ -19,23 +19,28 @@
 import CoreText
 import Foundation
 import SwiftUI
+import UIKit
 
-/// Entry point for design system setup. Call `DesignSystem.registerFonts()` once at app launch.
+/// Entry point for design system setup. Call `DesignSystem.registerFonts()` and `styleSystemChrome()` once at app
+/// launch, and put `.dsDefaultFont()` on the root view.
 nonisolated enum DesignSystem {
-    private static let bundledFontFiles: [String] = [
-        "JetBrainsMono-Regular",
-        "JetBrainsMono-Medium",
-        "JetBrainsMono-SemiBold",
-        "InstrumentSerif-Regular",
-        "InstrumentSerif-Italic",
+    /// Every font file in `DesignSystem/Fonts`, by file name. Each family's OFL licence sits beside it.
+    static let bundledFontFiles: [(name: String, ext: String)] = [
+        ("Allo-Regular", "otf"),
+        ("Allo-Medium", "otf"),
+        ("Allo-SemiBold", "otf"),
+        ("Allo-Bold", "otf"),
+        ("OpenMono-Regular", "ttf"),
+        ("OpenMono-Medium", "ttf"),
+        ("OpenMono-SemiBold", "ttf"),
     ]
 
     private static let registerOnce: Void = {
         let bundle = Bundle.main
-        for name in bundledFontFiles {
-            guard let url = bundle.url(forResource: name, withExtension: "ttf")
-                ?? bundle.url(forResource: name, withExtension: "ttf", subdirectory: "Fonts")
-                ?? bundle.url(forResource: name, withExtension: "ttf", subdirectory: "DesignSystem/Fonts")
+        for (name, ext) in bundledFontFiles {
+            guard let url = bundle.url(forResource: name, withExtension: ext)
+                ?? bundle.url(forResource: name, withExtension: ext, subdirectory: "Fonts")
+                ?? bundle.url(forResource: name, withExtension: ext, subdirectory: "DesignSystem/Fonts")
             else {
                 continue
             }
@@ -43,9 +48,28 @@ nonisolated enum DesignSystem {
         }
     }()
 
-    /// Registers JetBrains Mono and Instrument Serif for the process. Safe to call repeatedly.
+    /// Registers Allo and OpenMono for the process. Safe to call repeatedly.
     static func registerFonts() {
         _ = registerOnce
+    }
+
+    /// Sets Allo on the UIKit chrome SwiftUI draws for us: navigation bar titles and tab bar labels. Sizes follow the
+    /// system's (17pt semibold inline title, 34pt bold large title, 10pt medium tab label), scaled once at launch.
+    @MainActor static func styleSystemChrome() {
+        registerFonts()
+        let bar = UINavigationBar.appearance()
+        bar.titleTextAttributes = [.font: DSType.scaledAlloUIFont(.semibold, baseSize: 17, textStyle: .headline)]
+        bar.largeTitleTextAttributes = [.font: DSType.scaledAlloUIFont(.bold, baseSize: 34, textStyle: .largeTitle)]
+        let tabLabel: [NSAttributedString.Key: Any] = [.font: DSType.alloUIFont(.medium, size: 10)]
+        UITabBarItem.appearance().setTitleTextAttributes(tabLabel, for: .normal)
+        UITabBarItem.appearance().setTitleTextAttributes(tabLabel, for: .selected)
+    }
+}
+
+extension View {
+    /// Allo for any text in this view that sets no font of its own, as SwiftUI's default `.body` would.
+    func dsDefaultFont() -> some View {
+        font(DSType.rowTitle)
     }
 }
 

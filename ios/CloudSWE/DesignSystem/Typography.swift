@@ -1,153 +1,222 @@
 import SwiftUI
 import UIKit
 
-/// Dynamic Type-scaled typography tokens matching the board's exact scale.
-/// System SF Pro for prose/UI, JetBrains Mono for code/paths/commands, Instrument Serif for the Sign in wordmark.
+/// Dynamic Type-scaled typography tokens matching the board's size scale.
+/// Allo for every word of text, OpenMono only for code: commands and their output, file names and paths, branches,
+/// commit SHAs, environment-variable and secret names, and repository slugs. A number that must not jitter (a timer,
+/// a count, a diff stat) is Allo with `.monospacedDigit()`, never mono.
 nonisolated enum DSType {
     // MARK: - Brand & Display
 
-    /// Sign in screen wordmark: Instrument Serif Italic 56pt.
-    static var brandWordmark: Font {
-        DesignSystem.registerFonts()
-        return .custom("InstrumentSerif-Italic", size: 56, relativeTo: .largeTitle)
-    }
+    /// Sign in screen wordmark: Allo Bold 56pt.
+    static let brandWordmark = allo(.bold, 56, relativeTo: .largeTitle)
 
     /// Top-level screen title ("Chats", "Inbox", "Settings", "Search"): 34pt bold (`.largeTitle`).
-    static let screenTitle: Font = .system(.largeTitle, weight: .bold)
+    static let screenTitle = allo(.bold, 34, relativeTo: .largeTitle)
 
     /// Docked request card headline and Work Log sheet title: 20pt bold (`.title3`).
-    static let cardTitle: Font = .system(.title3, weight: .bold)
+    static let cardTitle = allo(.bold, 20, relativeTo: .title3)
 
     /// Empty state headline ("No chats yet", "Nothing needs you"): 20pt semibold (`.title3`).
-    static let emptyTitle: Font = .system(.title3, weight: .semibold)
+    static let emptyTitle = allo(.semibold, 20, relativeTo: .title3)
 
     /// Sign in tagline and New Chat composer body: 19pt regular, scaled relative to `.title3`.
-    static var leadBody: Font { scaledSystem(size: 19, weight: .regular, relativeTo: .title3) }
+    static let leadBody = allo(.regular, 19, relativeTo: .title3)
 
     // MARK: - Rows & Body
 
-    /// Settings rows, Menu rows, Session panel rows, and composer input: 17pt regular (`.body`).
-    static let rowTitle: Font = .system(.body, weight: .regular)
+    /// Settings rows, Menu rows, Session panel rows, composer input, and any text without its own font: 17pt regular
+    /// (`.body`).
+    static let rowTitle = allo(.regular, 17, relativeTo: .body)
 
     /// Read chat row title and destructive button rows: 17pt medium (`.body`).
-    static let rowTitleMedium: Font = .system(.body, weight: .medium)
+    static let rowTitleMedium = allo(.medium, 17, relativeTo: .body)
 
-    /// Unread/active chat row title, nav/sheet titles, and full-width primary buttons: 17pt semibold (`.headline`).
-    static let rowTitleSemibold: Font = .system(.body, weight: .semibold)
+    /// Unread/active chat row title, nav/sheet titles, and full-width primary buttons: 17pt semibold (`.body`).
+    static let rowTitleSemibold = allo(.semibold, 17, relativeTo: .body)
 
-    /// Chat message prose (user bubble and assistant reply): 16pt regular (`.callout`).
-    static let body: Font = .system(.callout, weight: .regular)
+    /// Chat message prose (user bubble and assistant reply), and settings row values: 16pt regular (`.callout`).
+    static let body = allo(.regular, 16, relativeTo: .callout)
 
     /// Answered question text and add-item accent rows: 16pt medium (`.callout`).
-    static let bodyMedium: Font = .system(.callout, weight: .medium)
+    static let bodyMedium = allo(.medium, 16, relativeTo: .callout)
 
     /// Inbox card title, option row title, and regular pill CTAs: 16pt semibold (`.callout`).
-    static let bodySemibold: Font = .system(.callout, weight: .semibold)
+    static let bodySemibold = allo(.semibold, 16, relativeTo: .callout)
 
     /// Chat row preview, empty-state copy, and tool verb: 15pt regular (`.subheadline`).
-    static let subheadline: Font = .system(.subheadline, weight: .regular)
+    static let subheadline = allo(.regular, 15, relativeTo: .subheadline)
 
-    /// Status subtitle ("Needs you · 2 requests"), to-do strip, segmented control: 15pt medium (`.subheadline`).
-    static let subheadlineMedium: Font = .system(.subheadline, weight: .medium)
+    /// Status subtitle ("Needs you · 2 requests"), to-do strip, segmented control, and the saved API key: 15pt
+    /// medium (`.subheadline`).
+    static let subheadlineMedium = allo(.medium, 15, relativeTo: .subheadline)
 
     /// Title pill heading, compact pill buttons, and retry banner title: 15pt semibold (`.subheadline`).
-    static let subheadlineSemibold: Font = .system(.subheadline, weight: .semibold)
+    static let subheadlineSemibold = allo(.semibold, 15, relativeTo: .subheadline)
 
     // MARK: - Captions & Kickers
 
-    /// Relative timestamps, inbox subtitle, and option descriptions: 14pt regular, scaled relative to `.subheadline`.
-    static var caption: Font { scaledSystem(size: 14, weight: .regular, relativeTo: .subheadline) }
+    /// Relative timestamps, inbox subtitle, option descriptions, and regular diff counts: 14pt regular, scaled
+    /// relative to `.subheadline`.
+    static let caption = allo(.regular, 14, relativeTo: .subheadline)
 
     /// Unselected filter chip, metadata chip, and working timer: 14pt medium, scaled relative to `.subheadline`.
-    static var captionMedium: Font { scaledSystem(size: 14, weight: .medium, relativeTo: .subheadline) }
+    static let captionMedium = allo(.medium, 14, relativeTo: .subheadline)
 
     /// Selected filter chip, chip badge count, and model chip name: 14pt semibold, scaled relative to `.subheadline`.
-    static var captionSemibold: Font { scaledSystem(size: 14, weight: .semibold, relativeTo: .subheadline) }
+    static let captionSemibold = allo(.semibold, 14, relativeTo: .subheadline)
 
     /// Uppercase section header ("ACTIVE", "TODAY", "MODEL"): 13pt semibold (`.footnote`).
-    static let sectionHeader: Font = .system(.footnote, weight: .semibold)
+    static let sectionHeader = allo(.semibold, 13, relativeTo: .footnote)
 
-    /// Banner descriptions, footnotes, and secondary timestamps: 13pt regular (`.footnote`).
-    static let footnote: Font = .system(.footnote, weight: .regular)
+    /// Banner descriptions, footnotes, secondary timestamps, compact diff counts, and the voice timer: 13pt regular
+    /// (`.footnote`).
+    static let footnote = allo(.regular, 13, relativeTo: .footnote)
 
     /// Running command elapsed time and panel subtitle: 13pt medium (`.footnote`).
-    static let footnoteMedium: Font = .system(.footnote, weight: .medium)
+    static let footnoteMedium = allo(.medium, 13, relativeTo: .footnote)
 
     /// Request kicker ("Secret request", "Fake clock"), pager ("1 of 2"), and exit badges: 13pt semibold (`.footnote`).
-    static let footnoteSemibold: Font = .system(.footnote, weight: .semibold)
+    static let footnoteSemibold = allo(.semibold, 13, relativeTo: .footnote)
+
+    /// Settings footer version line: 12pt regular (`.caption`).
+    static let microRegular = allo(.regular, 12, relativeTo: .caption)
 
     /// Title pill status line ("Running · cloud-swe"): 12pt medium (`.caption`).
-    static let micro: Font = .system(.caption, weight: .medium)
+    static let micro = allo(.medium, 12, relativeTo: .caption)
 
     /// Uppercase strip kicker ("LANDS AT THE NEXT STEP"): 12pt semibold (`.caption`).
-    static let microKicker: Font = .system(.caption, weight: .semibold)
+    static let microKicker = allo(.semibold, 12, relativeTo: .caption)
 
     /// Tab bar notification badge count: 11pt bold (`.caption2`).
-    static let badge: Font = .system(.caption2, weight: .bold)
+    static let badge = allo(.bold, 11, relativeTo: .caption2)
 
-    // MARK: - Monospace (JetBrains Mono)
+    /// Account monogram inside its 40pt badge: 19pt bold at a fixed size, because it is decoration that must stay
+    /// inside the badge at every text size.
+    static let monogram: Font = {
+        DesignSystem.registerFonts()
+        return .custom(AlloWeight.bold.postScriptName, fixedSize: 19)
+    }()
+
+    // MARK: - Monospace (OpenMono): code only
 
     /// Secret name heading on Secret request card: 19pt semibold mono.
-    static var monoTitle: Font { monoFont("JetBrainsMono-SemiBold", size: 19, relativeTo: .title3) }
+    static let monoTitle = mono(.semibold, 19, relativeTo: .title3)
 
     /// Command headline (`$ pnpm ...`) in Command output sheet: 16pt medium mono.
-    static var monoCommandLarge: Font { monoFont("JetBrainsMono-Medium", size: 16, relativeTo: .callout) }
+    static let monoCommandLarge = mono(.medium, 16, relativeTo: .callout)
 
-    /// Background command title row: 15pt medium mono.
-    static var monoRow: Font { monoFont("JetBrainsMono-Medium", size: 15, relativeTo: .subheadline) }
+    /// Background command title row and a selected branch: 15pt medium mono.
+    static let monoRow = mono(.medium, 15, relativeTo: .subheadline)
 
-    /// Inline code, file names, settings values, and environment variables: 14pt regular mono.
-    static var monoBody: Font { monoFont("JetBrainsMono-Regular", size: 14, relativeTo: .subheadline) }
+    /// Inline code, file names, environment-variable names and values: 14pt regular mono.
+    static let monoBody = mono(.regular, 14, relativeTo: .subheadline)
 
     /// Work log command row: 14pt medium mono.
-    static var monoBodyMedium: Font { monoFont("JetBrainsMono-Medium", size: 14, relativeTo: .subheadline) }
+    static let monoBodyMedium = mono(.medium, 14, relativeTo: .subheadline)
 
     /// File viewer header file name: 14pt semibold mono.
-    static var monoBodySemibold: Font { monoFont("JetBrainsMono-SemiBold", size: 14, relativeTo: .subheadline) }
+    static let monoBodySemibold = mono(.semibold, 14, relativeTo: .subheadline)
 
-    /// Running command pill, diff counts, branch chips, and voice timer: 13pt regular mono.
-    static var monoCode: Font { monoFont("JetBrainsMono-Regular", size: 13, relativeTo: .footnote) }
+    /// Running command pill, branch chips, hosts, and paths in a line of text: 13pt regular mono.
+    static let monoCode = mono(.regular, 13, relativeTo: .footnote)
 
     /// Diff file card path header: 13pt medium mono.
-    static var monoCodeMedium: Font { monoFont("JetBrainsMono-Medium", size: 13, relativeTo: .footnote) }
+    static let monoCodeMedium = mono(.medium, 13, relativeTo: .footnote)
 
     /// Chat row repository label, code block lines, and command output: 12pt regular mono.
-    static var monoSmall: Font { monoFont("JetBrainsMono-Regular", size: 12, relativeTo: .caption) }
+    static let monoSmall = mono(.regular, 12, relativeTo: .caption)
 
     /// Modified file status letter ("M"): 12pt semibold mono.
-    static var monoSmallSemibold: Font { monoFont("JetBrainsMono-SemiBold", size: 12, relativeTo: .caption) }
+    static let monoSmallSemibold = mono(.semibold, 12, relativeTo: .caption)
 
     /// Diff/file gutter line numbers and file header directory path: 11pt regular mono.
-    static var monoLineNumber: Font { monoFont("JetBrainsMono-Regular", size: 11, relativeTo: .caption2) }
+    static let monoLineNumber = mono(.regular, 11, relativeTo: .caption2)
 
-    // MARK: - UIFont Bridge (for monospace layout measurement)
+    // MARK: - Font files
 
-    /// Returns a Dynamic Type-scaled UIFont for JetBrains Mono at the given base point size.
+    /// The Allo faces the app bundles. Each is a static file at Allo's Text optical size.
+    enum AlloWeight: CaseIterable {
+        case regular, medium, semibold, bold
+
+        var postScriptName: String {
+            switch self {
+            case .regular: "Allo-Regular"
+            case .medium: "Allo-Medium"
+            case .semibold: "Allo-SemiBold"
+            case .bold: "Allo-Bold"
+            }
+        }
+    }
+
+    /// The OpenMono faces the app bundles (Normal width, upright).
+    enum MonoWeight: CaseIterable {
+        case regular, medium, semibold
+
+        var postScriptName: String {
+            switch self {
+            case .regular: "OpenMono-Regular"
+            case .medium: "OpenMono-Medium"
+            case .semibold: "OpenMono-SemiBold"
+            }
+        }
+    }
+
+    // MARK: - UIFont Bridge
+
+    /// A Dynamic Type-scaled OpenMono UIFont at the given base point size, for monospace layout measurement.
     static func scaledMonoUIFont(
-        name: String = "JetBrainsMono-Regular",
+        _ weight: MonoWeight = .regular,
         baseSize: CGFloat,
         textStyle: UIFont.TextStyle = .caption1,
         traitCollection: UITraitCollection? = nil
     ) -> UIFont {
-        DesignSystem.registerFonts()
-        let base = UIFont(name: name, size: baseSize) ?? .monospacedSystemFont(ofSize: baseSize, weight: .regular)
-        let metrics = UIFontMetrics(forTextStyle: textStyle)
-        if let traitCollection {
-            return metrics.scaledFont(for: base, compatibleWith: traitCollection)
-        }
-        return metrics.scaledFont(for: base)
+        scaled(uiFont(weight.postScriptName, size: baseSize), textStyle: textStyle, traitCollection: traitCollection)
+    }
+
+    /// Allo at a fixed size, for UIKit chrome that doesn't follow Dynamic Type (tab bar labels).
+    static func alloUIFont(_ weight: AlloWeight, size: CGFloat) -> UIFont {
+        uiFont(weight.postScriptName, size: size)
+    }
+
+    /// A Dynamic Type-scaled Allo UIFont, for UIKit chrome the app can't style through SwiftUI.
+    static func scaledAlloUIFont(
+        _ weight: AlloWeight,
+        baseSize: CGFloat,
+        textStyle: UIFont.TextStyle,
+        traitCollection: UITraitCollection? = nil
+    ) -> UIFont {
+        scaled(uiFont(weight.postScriptName, size: baseSize), textStyle: textStyle, traitCollection: traitCollection)
     }
 
     // MARK: - Helpers
 
-    private static func monoFont(_ name: String, size: CGFloat, relativeTo style: Font.TextStyle) -> Font {
+    private static func allo(_ weight: AlloWeight, _ size: CGFloat, relativeTo style: Font.TextStyle) -> Font {
         DesignSystem.registerFonts()
-        return .custom(name, size: size, relativeTo: style)
+        return .custom(weight.postScriptName, size: size, relativeTo: style)
     }
 
-    private static func scaledSystem(size: CGFloat, weight: Font.Weight, relativeTo style: UIFont.TextStyle) -> Font {
-        let scaledSize = UIFontMetrics(forTextStyle: style).scaledValue(for: size)
-        return .system(size: scaledSize, weight: weight)
+    private static func mono(_ weight: MonoWeight, _ size: CGFloat, relativeTo style: Font.TextStyle) -> Font {
+        DesignSystem.registerFonts()
+        return .custom(weight.postScriptName, size: size, relativeTo: style)
+    }
+
+    private static func uiFont(_ name: String, size: CGFloat) -> UIFont {
+        DesignSystem.registerFonts()
+        guard let font = UIFont(name: name, size: size) else {
+            preconditionFailure("\(name) is not bundled: check DesignSystem/Fonts and DesignSystem.registerFonts()")
+        }
+        return font
+    }
+
+    private static func scaled(
+        _ font: UIFont, textStyle: UIFont.TextStyle, traitCollection: UITraitCollection?
+    ) -> UIFont {
+        let metrics = UIFontMetrics(forTextStyle: textStyle)
+        if let traitCollection {
+            return metrics.scaledFont(for: font, compatibleWith: traitCollection)
+        }
+        return metrics.scaledFont(for: font)
     }
 }
 

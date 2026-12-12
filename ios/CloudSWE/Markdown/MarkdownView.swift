@@ -19,7 +19,17 @@ struct MarkdownView: View {
                     .strong(.fontWeight(.semibold))
                     .link(.foregroundColor(DSColor.link))
             )
+            .textual.codeBlockStyle(ChatCodeBlockStyle())
             .textual.textSelection(.enabled)
+    }
+}
+
+/// Textual's default code block, set in OpenMono. The default asks for `.monospaced()`, which turns Allo into the
+/// system's monospaced font, since Allo has no monospaced face.
+private struct ChatCodeBlockStyle: StructuredText.CodeBlockStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        StructuredText.DefaultCodeBlockStyle().makeBody(configuration: configuration)
+            .font(DSType.monoBody)
     }
 }
 

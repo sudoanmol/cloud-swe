@@ -6,6 +6,7 @@ struct CloudSWEApp: App {
 
     init() {
         DesignSystem.registerFonts()
+        DesignSystem.styleSystemChrome()
         #if DEBUG
         FrameWatch.start()
         #endif
@@ -18,10 +19,10 @@ struct CloudSWEApp: App {
             if LaunchOptions.isHostingTests {
                 Color.clear
             } else {
-                RootView(options: options)
+                RootView(options: options).dsDefaultFont()
             }
             #else
-            RootView(options: options)
+            RootView(options: options).dsDefaultFont()
             #endif
         }
     }

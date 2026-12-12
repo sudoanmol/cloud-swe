@@ -3,7 +3,7 @@ import UIKit
 
 // MARK: - Inline Code
 
-/// Styled inline JetBrains Mono code span (`git/proxy.ts`, `pnpm test proxy`, `src/theme.ts:42`).
+/// Styled inline OpenMono code span (`git/proxy.ts`, `pnpm test proxy`, `src/theme.ts:42`).
 struct DSInlineCode: View {
     nonisolated enum Tone: Sendable {
         case primary
@@ -317,7 +317,7 @@ struct DSCodeBlock: View {
     }
 
     private var characterAdvance: CGFloat {
-        // Measure JetBrains Mono 12pt advance scaled for the current Dynamic Type size.
+        // Measure OpenMono 12pt advance scaled for the current Dynamic Type size.
         let traits = UITraitCollection(preferredContentSizeCategory: uiContentSizeCategory)
         let uiFont = DSType.scaledMonoUIFont(baseSize: 12, textStyle: .caption1, traitCollection: traits)
         let width = ("M" as NSString).size(withAttributes: [.font: uiFont]).width

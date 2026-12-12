@@ -213,7 +213,7 @@ private struct DSTypeGalleryView: View {
                 }
 
                 VStack(alignment: .leading, spacing: DSSpacing.sm) {
-                    DSSectionHeader("JetBrains Mono & Inline Code", alignment: .grouped)
+                    DSSectionHeader("OpenMono & Inline Code", alignment: .grouped)
                     DSGroupedCard {
                         VStack(alignment: .leading, spacing: DSSpacing.ms) {
                             Text("STRIPE_API_KEY")

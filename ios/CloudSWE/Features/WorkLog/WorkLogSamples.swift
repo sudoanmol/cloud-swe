@@ -284,10 +284,10 @@ nonisolated enum WorkLogSamples {
         let view = VStack(alignment: .leading, spacing: DSSpacing.xl) {
             HStack {
                 Text("Scoreboard")
-                    .font(.title2.bold())
+                    .font(DSType.cardTitle)
                 Spacer()
                 Text("Tonight")
-                    .font(.caption)
+                    .font(DSType.microRegular)
             }
             .foregroundStyle(DSColor.textPrimary)
 
@@ -309,10 +309,10 @@ nonisolated enum WorkLogSamples {
     @MainActor private static func column(_ name: String, _ score: String) -> some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
             Text(name)
-                .font(.subheadline)
+                .font(DSType.subheadline)
                 .foregroundStyle(DSColor.textSecondary)
             Text(score)
-                .font(.largeTitle.bold())
+                .font(DSType.screenTitle)
                 .foregroundStyle(DSColor.textPrimary)
         }
         .padding(DSSpacing.lg)
