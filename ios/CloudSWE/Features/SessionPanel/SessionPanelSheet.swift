@@ -47,14 +47,7 @@ struct SessionPanelSheet: View {
             .padding(.top, DSSpacing.sm)
             .padding(.horizontal, DSSpacing.sm)
             .padding(.bottom, DSSpacing.md)
-            .background(DSColor.surfaceElevated, in: RoundedRectangle(cornerRadius: DSRadius.dock, style: .continuous))
-            // The elevated surface lets a little through; over a chat the text behind would show in the card.
-            .background(DSColor.background, in: RoundedRectangle(cornerRadius: DSRadius.dock, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: DSRadius.dock, style: .continuous)
-                    .strokeBorder(DSColor.glassBorder, lineWidth: DSSize.hairline)
-            }
-            .shadow(color: DSColor.shadow, radius: 24, x: 0, y: 18)
+            .modifier(PanelCardChrome())
             .padding(.horizontal, DSSpacing.dockMargin)
     }
 

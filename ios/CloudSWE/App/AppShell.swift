@@ -149,9 +149,11 @@ struct AppShell: View {
 
     // MARK: The chat's panel
 
-    @ViewBuilder private var panel: some View {
-        if let id = app.navigator.panel, let session = app.chat(id).store?.session {
-            ZStack(alignment: .top) {
+    /// The scrim and the card are what comes and goes, inside a stack that is always there: a transition on a view
+    /// inside a container that is itself inserted never runs, and the whole container fades instead.
+    private var panel: some View {
+        ZStack(alignment: .top) {
+            if let id = app.navigator.panel, let session = app.chat(id).store?.session {
                 DSColor.scrim
                     .ignoresSafeArea()
                     .onTapGesture { app.navigator.dismissSheet() }
@@ -160,10 +162,11 @@ struct AppShell: View {
                     .transition(.opacity)
                 SessionPanelSheet(session: session, service: app.service)
                     .padding(.top, DSSpacing.xs)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .environment(\.panelSource, app.navigator.panelSource)
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityAction(.escape) { app.navigator.dismissSheet() }
+                    .transition(reduceMotion ? .opacity : .panelGrowth)
             }
-            .accessibilityAddTraits(.isModal)
-            .accessibilityAction(.escape) { app.navigator.dismissSheet() }
         }
     }
 }
