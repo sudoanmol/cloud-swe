@@ -165,3 +165,59 @@ struct SignInTests {
         #expect(tokens.token() == "new")
     }
 }
+
+struct SignInRefusalTests {
+    @Test func aRefusedTokenSignsOutOnceWithNoFurtherRequests() async throws {
+        let server = StubServer(always: .apiError("unauthorized", status: 401))
+        let tokens = InMemoryTokenStore(token: "kept")
+        let signIn = SignIn(server: server.baseURL, session: server.session, tokens: tokens, web: FakeWebAuthentication { $0 })
+        let client = signIn.client
+        #expect(!signIn.wasRefused)
+
+        await #expect(throws: ServiceError.signedOut) { try await client.session(SessionID("s1")) }
+        #expect(signIn.wasRefused)
+        #expect(!signIn.isSignedIn)
+
+        // Everything the app still has in flight now fails at once, without asking the server again.
+        for _ in 0..<5 {
+            await #expect(throws: ServiceError.signedOut) { try await client.session(SessionID("s1")) }
+        }
+        #expect(server.requests.count == 1)
+    }
+
+    @Test func anExplicitSignOutIsNotARefusal() {
+        let signIn = SignIn(tokens: InMemoryTokenStore(token: "kept"), web: FakeWebAuthentication { $0 })
+        signIn.signOut()
+        #expect(!signIn.wasRefused)
+    }
+
+    @Test func aNewSignInClearsTheRefusal() async throws {
+        let exchanged = try StubReply.fixture("AuthToken.json")
+        let server = StubServer { $0.method == "POST" ? exchanged : .apiError("unauthorized", status: 401) }
+        let tokens = InMemoryTokenStore(token: "kept")
+        let web = FakeWebAuthentication { _ in URL(string: "com.anmolhurkat.cloudswe:/sign-in?code=one-time")! }
+        let signIn = SignIn(server: server.baseURL, session: server.session, tokens: tokens, web: web)
+        _ = try? await signIn.client.session(SessionID("s1"))
+        #expect(signIn.wasRefused)
+
+        try await signIn.signIn()
+
+        #expect(!signIn.wasRefused)
+        #expect(signIn.isSignedIn)
+    }
+
+    @Test func aRefusedCodeAndARefusedRedirectShowTheServersPlainWords() {
+        let code = ServiceError.api(
+            code: .known(.invalidSignInCode), message: "That sign-in expired or was already used. Sign in again.",
+            status: 400)
+        let redirect = ServiceError.api(
+            code: .known(.invalidRedirect), message: "That redirect isn't allowed for this app.", status: 400)
+        #expect(AuthCopy.signInFailure(code) == "That sign-in expired or was already used. Sign in again.")
+        #expect(AuthCopy.signInFailure(redirect) == "That redirect isn't allowed for this app.")
+    }
+
+    @Test func aClosedSheetHasItsOwnPlainSentence() {
+        #expect(AuthCopy.signInFailure(CancellationError()) == nil)
+        #expect(AuthCopy.sheetClosed == "GitHub didn't send you back. Tap Continue with GitHub again.")
+    }
+}
