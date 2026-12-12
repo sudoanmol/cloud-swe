@@ -120,7 +120,9 @@ diffs-container {
 .list-footer {
   padding: 16px 16px 24px;
   text-align: center;
-  font: calc(13px * var(--cv-scale)) / 1.4 'Allo', system-ui;
+  font:
+    calc(13px * var(--cv-scale)) / 1.4 'Allo',
+    system-ui;
   color: light-dark(#6c6f85, #a6adc8);
 }
 
