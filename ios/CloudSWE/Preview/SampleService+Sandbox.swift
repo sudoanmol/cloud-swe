@@ -73,7 +73,7 @@ nonisolated extension SampleService {
             let first = saved?.offset ?? 0
             let start = min(max(query.offset, first), written)
             return BackgroundOutput(
-                command: held, live: held.isOpen, offset: start, outputBytes: written,
+                command: held, live: held.isOpen && saved?.live != false, offset: start, outputBytes: written,
                 skippedBytes: max(0, start - query.offset),
                 text: String(decoding: bytes.dropFirst(start - first), as: UTF8.self))
         }

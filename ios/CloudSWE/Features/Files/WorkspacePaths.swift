@@ -35,7 +35,7 @@ nonisolated struct WorkspacePaths: Hashable, Sendable {
         if text.hasPrefix("@") { text.removeFirst() }
         if text == "~" || text.hasPrefix("~/") { return clean(String(text.dropFirst(2))) }
         if text.hasPrefix("/") { return absolute(text) }
-        guard let parts = segments(text) else { return nil }
+        guard let parts = segments(text), !parts.isEmpty else { return nil }
         if let base, !startsWithRepository(parts) {
             return join([base] + parts)
         }

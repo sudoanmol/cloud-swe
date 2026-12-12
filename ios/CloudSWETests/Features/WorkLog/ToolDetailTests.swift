@@ -369,7 +369,9 @@ struct ToolDetailTests {
             ["name": .string("STRIPE_API_KEY"), "hosts": .array([.string("api.stripe.com")]), "reason": .string("x")],
             outcome: .succeeded(output: "Your request for STRIPE_API_KEY was sent to the user."))
         #expect(
-            detail.content == .environment(name: "STRIPE_API_KEY", fields: [.init(label: "Hosts", value: "api.stripe.com")]))
+            detail.content == .environment(
+                name: "STRIPE_API_KEY",
+                fields: [.init(label: "Hosts", value: "api.stripe.com"), .init(label: "Reason", value: "x")]))
     }
 
     @Test func showsAnUnknownToolsArgumentsAsJSON() throws {

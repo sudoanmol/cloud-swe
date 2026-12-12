@@ -125,7 +125,7 @@ struct SandboxReadTests {
             try await service.fileContent(in: SampleState.retryChat.id, FilePathQuery(path: "cloud-swe/server/src/git/proxy.ts"))
         }
         await read.load()
-        guard case .failed(.other) = read.phase(workspace: .running) else { return #expect(Bool(false), "failed") }
+        guard case .failed(.unreachable) = read.phase(workspace: .running) else { return #expect(Bool(false), "failed") }
         await read.load()
         guard case .loaded(let file) = read.phase(workspace: .running), case .text = file.kind else {
             return #expect(Bool(false), "the retry loads the text")
