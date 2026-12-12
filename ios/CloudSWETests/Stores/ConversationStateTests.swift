@@ -156,6 +156,21 @@ nonisolated struct ConversationStateTests {
         #expect(state.resume == .lastEventID("6"))
     }
 
+    @Test func aSnapshotDropsAnOlderPageHoldingAnUncertainTool() throws {
+        var state = try started()
+        state.prepend(
+            HistoryResponse(entries: [try S.message("1"), try S.tool("2", try S.uncertain())], nextCursor: nil),
+            requestedWith: Cursor("eyJzZXNzaW9uSWQiOiIuLi4ifQ"))
+        #expect(state.holdsUncertainTool)
+
+        // The snapshot's tail starts at a held entry, but what is held before it can't be trusted: it is fetched again.
+        _ = state.apply(.snapshot(try S.snapshot(entries: [try S.message("3"), try S.message("4")], cursor: "c3")))
+        #expect(ids(state) == ["3", "4"])
+        #expect(state.nextCursor == Cursor("c3"))
+        #expect(!state.holdsUncertainTool)
+        #expect(state.resume == .lastEventID("4"))
+    }
+
     // MARK: Rule 7: live replaces the live layer whole
 
     @Test func liveReplacesTheLiveLayerWhole() throws {
