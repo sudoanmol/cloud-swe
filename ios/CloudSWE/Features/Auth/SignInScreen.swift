@@ -19,9 +19,10 @@ struct SignInScreen: View {
     private static let tagline =
         "Hand off a task. It codes in a cloud sandbox and comes back with a pull request."
 
-    init(auth: any Authenticating, startsSigningIn: Bool = false) {
+    init(auth: any Authenticating, notice: String? = nil, startsSigningIn: Bool = false) {
         self.auth = auth
         self.startsSigningIn = startsSigningIn
+        _notice = State(initialValue: notice)
     }
 
     var body: some View {

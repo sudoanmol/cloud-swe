@@ -5,6 +5,9 @@ import Foundation
 nonisolated enum AuthCopy {
     /// Said when the sign-in sheet closes without a code: the person closed it, or GitHub left them on its own page
     /// (after a password, a device check or a passkey) instead of returning to the app.
+    /// Said above the sign-in button when the server refused the stored token and the app signed out by itself.
+    static let tokenRefused = "You were signed out. Sign in with GitHub again."
+
     static let sheetClosed = "GitHub didn't send you back. Tap Continue with GitHub again."
 
     /// Why a sign-in failed, or nil when the person simply closed the sheet.

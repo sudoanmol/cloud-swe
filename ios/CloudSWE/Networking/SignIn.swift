@@ -16,6 +16,8 @@ nonisolated enum SignInError: Error, Hashable, Sendable {
 @Observable
 final class SignIn: Authenticating {
     private(set) var isSignedIn: Bool
+    /// The server refused the stored token (401), so the app signed out by itself. Cleared by the next sign-in.
+    private(set) var wasRefused = false
 
     @ObservationIgnored let server: URL
     @ObservationIgnored private let session: URLSession
@@ -58,6 +60,7 @@ final class SignIn: Authenticating {
         } catch {
             throw SignInError.notSaved
         }
+        wasRefused = false
         isSignedIn = true
     }
 
@@ -81,6 +84,7 @@ final class SignIn: Authenticating {
     /// before a new sign-in doesn't undo it.
     private func tokenRefused(_ refused: String) {
         guard tokens.token() == refused else { return }
+        wasRefused = true
         signOut()
     }
 }

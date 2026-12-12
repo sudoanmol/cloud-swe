@@ -50,6 +50,12 @@ final class AppModel {
         return chat
     }
 
+    /// The person left a chat: it counts as read up to what they saw of it.
+    func chatClosed(_ id: SessionID) {
+        guard let session = chats[id]?.store?.session else { return }
+        readState.markRead(id, updatedAt: session.updatedAt)
+    }
+
     /// The app is in the foreground again: lists fetched a moment ago stay as they are.
     func becameActive() async {
         await sessions.refreshLoaded(ifOlderThan: SessionListStore.foregroundRefreshAfter)
