@@ -215,8 +215,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     }
 
     private func open(_ url: URL) -> OpenURLAction.Result {
-        let repo = store.session.flatMap { $0.repos.first(where: \.base) ?? $0.repos.first }
-        switch ChatLink(url, repoPath: repo?.path, repos: store.session?.repos.map(\.path) ?? []) {
+        switch ChatLink(url, paths: WorkspacePaths(session: store.session)) {
         case .file(let path, let line):
             guard let session = store.session else { return .discarded }
             navigator.open(.fileView(session.id, path: path, line: line))

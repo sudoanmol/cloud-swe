@@ -4,9 +4,14 @@ import Testing
 @testable import CloudSWE
 
 struct ChatLinkTests {
+    private let paths = WorkspacePaths(repos: [
+        Repo(url: "https://github.com/sudoanmol/bubbles", path: "bubbles", base: true),
+        Repo(url: "https://github.com/sudoanmol/lint", path: "tools/lint", base: false),
+    ])
+
     @Test func opensWebAddressesOutsideTheApp() throws {
         let url = try #require(URL(string: "https://github.com/sudoanmol/bubbles/pull/8"))
-        #expect(ChatLink(url, repoPath: "bubbles") == .web(url))
+        #expect(ChatLink(url, paths: paths) == .web(url))
     }
 
     @Test(arguments: [
@@ -18,7 +23,7 @@ struct ChatLinkTests {
     ] as [(String, String, Int?)])
     func opensFilesInTheRepository(link: String, path: String, line: Int?) throws {
         let url = try #require(URL(string: link))
-        #expect(ChatLink(url, repoPath: "bubbles") == .file(path: path, line: line))
+        #expect(ChatLink(url, paths: paths) == .file(path: path, line: line))
     }
 
     @Test(arguments: [
@@ -30,18 +35,18 @@ struct ChatLinkTests {
     ] as [(String, String, Int?)])
     func opensAbsoluteSandboxPathsInTheWorkspace(link: String, path: String, line: Int?) throws {
         let url = try #require(URL(string: link))
-        #expect(ChatLink(url, repoPath: "bubbles", repos: ["bubbles", "tools/lint"]) == .file(path: path, line: line))
+        #expect(ChatLink(url, paths: paths) == .file(path: path, line: line))
     }
 
     @Test func refusesAnAbsolutePathOutsideTheWorkspace() throws {
         let url = try #require(URL(string: "/etc/passwd"))
-        #expect(ChatLink(url, repoPath: "bubbles") == nil)
+        #expect(ChatLink(url, paths: paths) == nil)
     }
 
     @Test(arguments: ["../secrets.txt", "javascript:alert(1)", "ftp://example.com/a"])
     func refusesLinksThatLeaveTheWorkspace(link: String) throws {
         let url = try #require(URL(string: link))
-        #expect(ChatLink(url, repoPath: "bubbles") == nil)
+        #expect(ChatLink(url, paths: paths) == nil)
     }
 }
 
