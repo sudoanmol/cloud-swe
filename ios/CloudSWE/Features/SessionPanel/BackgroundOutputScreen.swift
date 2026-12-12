@@ -47,14 +47,14 @@ struct BackgroundOutputScreen: View {
             .scrollBounceBehavior(.always)
             .scrollPosition($position)
             .onScrollGeometryChange(for: Bool.self) { geometry in
-                Self.isAtBottom(geometry)
+                geometry.isAtBottom
             } action: { _, atBottom in
                 isAtBottom = atBottom
             }
             .onScrollPhaseChange { old, new, context in
                 // Only a scroll the person made decides whether to keep following, never one the output caused.
                 if new == .idle, old == .interacting || old == .decelerating {
-                    follows = Self.isAtBottom(context.geometry)
+                    follows = context.geometry.isAtBottom
                 }
             }
             // A running command's log keeps to its newest line while the person is there; a finished one stays where
@@ -87,10 +87,6 @@ struct BackgroundOutputScreen: View {
         // Following starts whenever the command is known to be running, so a first read that failed and a Try again
         // that worked still follow. It ends by itself when the command ends, and with the screen.
         .task(id: model.isRunning) { await model.follow() }
-    }
-
-    private static func isAtBottom(_ geometry: ScrollGeometry) -> Bool {
-        geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 40
     }
 
     private var header: some View {

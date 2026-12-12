@@ -33,11 +33,13 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     @State private var isKeyboardUp = false
     /// The person is typing into a card in the dock; the composer gives it its room meanwhile.
     @State private var isTypingInDock = false
-    /// Where the transcript is scrolled. It follows the newest message whenever the person's message lands, wherever
-    /// they had scrolled to, as a messaging app does. Opening at the bottom is the scroll anchor's job.
+    /// Where the transcript is scrolled.
     @State private var position = ScrollPosition()
-    /// The chat has been put at its newest row once.
-    @State private var hasOpened = false
+    /// The transcript keeps its newest row in view, as a messaging app does. It opens following; scrolling up to read
+    /// stops it, and scrolling back to the bottom or sending starts it again.
+    @State private var isFollowing = true
+    /// What the transcript's scroll is doing: following waits while the person scrolls.
+    @State private var scrollPhase = ScrollPhase.idle
     /// The images messages sent, fetched once each while the chat is open.
     @State private var images: ToolImageCache
     @State private var failure: String?
@@ -135,19 +137,40 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         .scrollPosition($position)
         .scrollDismissesKeyboard(.interactively)
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
-        // The anchor alone opened a long chat past its end at large text sizes, blank until scrolled: the lazy stack
-        // guesses the height of rows it hasn't drawn. Scrolling to the newest row by its ID makes it draw that row.
-        .onChange(of: rows.last?.id, initial: true) { _, last in
-            guard !hasOpened, let last else { return }
-            hasOpened = true
-            position.scrollTo(id: last, anchor: .bottom)
+        // Scrolling to the newest row by its ID, not to the bottom edge: the lazy stack guesses the height of rows it
+        // hasn't drawn, and at large text sizes the edge was past the end, blank until scrolled. Once a row is placed
+        // by ID it stays put as rows land around it, so a new last row, or rows growing above the status line during
+        // a run, scroll to it again.
+        .onChange(of: rows.last, initial: true) { if isFollowing { followNewest() } }
+        .onScrollGeometryChange(for: CGFloat.self, of: \.contentSize.height) { _, _ in
+            if isFollowing, scrollPhase == .idle { followNewest() }
         }
-        // A message sent while scrolled up into older work landed out of sight, so the send looked lost. The first
-        // message the chat loads is skipped: it opens at the bottom already.
-        .onChange(of: TranscriptLayout.newestOwnMessage(in: store.entries)) { old, _ in
-            guard old != nil, let last = rows.last?.id else { return }
-            withAnimation { position.scrollTo(id: last, anchor: .bottom) }
+        .onScrollGeometryChange(for: Bool.self, of: \.isAtBottom) { _, atBottom in
+            // Landing at the bottom without a drag, as when a finished turn folds up under the reader, follows again.
+            if atBottom, scrollPhase == .idle { isFollowing = true }
         }
+        .onScrollPhaseChange { old, new, context in
+            scrollPhase = new
+            // Only a scroll the person made decides whether to keep following, never one the transcript caused.
+            if new == .interacting { isFollowing = false }
+            guard new == .idle else { return }
+            if old == .interacting || old == .decelerating { isFollowing = context.geometry.isAtBottom }
+            // A tap on the status bar scrolls to the top: reading from there, nothing pulls the person back down.
+            if old == .animating, context.geometry.isAtTop, !context.geometry.isAtBottom { isFollowing = false }
+        }
+    }
+
+    private func followNewest() {
+        if let last = rows.last?.id { position.scrollTo(id: last, anchor: .bottom) }
+    }
+
+    /// The person sent from this screen: follow again from wherever they had scrolled, so their message and the reply
+    /// land in view. A steer the agent takes later, or another device's message, leaves someone reading older work
+    /// where they were.
+    private func followLatest() {
+        isFollowing = true
+        guard let last = rows.last?.id else { return }
+        withAnimation { position.scrollTo(id: last, anchor: .bottom) }
     }
 
     /// The board's rhythm: 14 between items, 8 between steps of one model answer, 12 above the status line.
@@ -186,6 +209,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
                 composer
             }
         }
+        // A message sent while scrolled up into older work landed out of sight, so the send looked lost.
+        .environment(\.followLatest, followLatest)
         .padding(.horizontal, DSSpacing.dockMargin)
         .padding(.bottom, DSSpacing.xs)
     }
@@ -275,7 +300,23 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     }
 }
 
-/// The to-do strip's words: the task in progress (or next), its place in the list, and how much is done.
+extension EnvironmentValues {
+    /// Scrolls the chat to its newest row and keeps following. The chat hands it to its dock, so the composer can
+    /// follow a message the person sends. Elsewhere it does nothing.
+    @Entry var followLatest: @MainActor () -> Void = {}
+}
+
+extension ScrollGeometry {
+    /// Scrolled to within a short distance of the end. The offset runs past the content by the insets, and a view
+    /// docked over the bottom (the composer, the keyboard) is an inset, so the end is where the visible area stops.
+    var isAtBottom: Bool {
+        contentOffset.y + containerSize.height - contentInsets.bottom >= contentSize.height - 40
+    }
+
+    /// Scrolled to within a short distance of the start.
+    var isAtTop: Bool { contentOffset.y <= -contentInsets.top + 40 }
+}
+
 /// True while the person types into a card in the chat's dock: a question's own answer or note, a secret's value or a
 /// host. The chat hides its composer meanwhile. With the keyboard up the card needs that room: without it, the hosts a
 /// secret goes to scrolled out of sight while its value was typed.
@@ -284,6 +325,7 @@ struct DockTypingKey: PreferenceKey {
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
+/// The to-do strip's words: the task in progress (or next), its place in the list, and how much is done.
 nonisolated struct TodoProgress: Hashable, Sendable {
     let title: String
     let text: String

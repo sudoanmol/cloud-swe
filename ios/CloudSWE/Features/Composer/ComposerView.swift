@@ -7,6 +7,7 @@ import SwiftUI
 struct ComposerView: View {
     @Environment(Navigator.self) private var navigator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.followLatest) private var followLatest
 
     let model: ComposerModel
     let context: ComposerContext
@@ -45,7 +46,10 @@ struct ComposerView: View {
             model.addImages(items.map { item in Self.source(item) })
         }
         .alert("Remove what came after?", isPresented: confirmingEdit) {
-            Button("Remove and send", role: .destructive) { model.confirmEdit(in: context) }
+            Button("Remove and send", role: .destructive) {
+                model.confirmEdit(in: context)
+                followLatest()
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(model.editConfirmation)
@@ -125,7 +129,11 @@ struct ComposerView: View {
             onAdd: addPhotos,
             onModelTap: { navigator.present(.modelPicker) },
             onVoiceTap: { model.startListening() },
-            onTrailingAction: { model.tapTrailing(in: context) },
+            onTrailingAction: {
+                let sends = model.trailingAction(in: context) == .sendEnabled && model.edit == nil
+                model.tapTrailing(in: context)
+                if sends { followLatest() }
+            },
             onRemoveAttachment: { model.removeImage(AttachmentID($0)) },
             onCancelVoice: { model.cancelListening() },
             onConfirmVoice: { Task { await model.finishListening() } }

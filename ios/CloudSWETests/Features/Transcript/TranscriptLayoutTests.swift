@@ -182,19 +182,6 @@ struct TranscriptLayoutTests {
         #expect(rows(S.retrySession(), entries).allSatisfy { if case .tool = $0 { false } else { true } })
     }
 
-    // MARK: Following the person's message
-
-    @Test func followsTheNewestUserMessageNotTheRepliesAfterIt() {
-        let entries = [
-            Sample.user("First ask.", id: "1"),
-            Sample.assistant("Done.", id: "2"),
-            Sample.user("Now add a test.", id: "3"),
-            Sample.assistant("Working on it.", id: "4"),
-        ]
-        #expect(TranscriptLayout.newestOwnMessage(in: entries) == "3")
-        #expect(TranscriptLayout.newestOwnMessage(in: [Sample.assistant("Hello.", id: "1")]) == nil)
-    }
-
     // MARK: Try again
 
     @Test func tryAgainSendsThePersonsNewestMessageWithItsImages() {
