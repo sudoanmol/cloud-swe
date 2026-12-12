@@ -83,6 +83,9 @@ nonisolated enum DSMotion {
     /// Momentum spring for sheets and docked surfaces.
     static let sheet: Animation = .spring(response: 0.34, dampingFraction: 0.86)
 
+    /// The voice wave's slide to its next bar: even, and as long as one bar's worth of sound.
+    static let wave: Animation = .linear(duration: 0.09)
+
     /// Returns a subtle opacity-friendly linear transition when Reduce Motion is enabled.
     static func adaptive(_ animation: Animation = standard, reduceMotion: Bool) -> Animation {
         reduceMotion ? .linear(duration: 0.12) : animation

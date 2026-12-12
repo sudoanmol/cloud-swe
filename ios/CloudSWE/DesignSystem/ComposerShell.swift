@@ -29,7 +29,9 @@ struct DSComposerAttachment: Identifiable, Sendable {
 nonisolated enum DSComposerMode: Equatable, Sendable {
     case text
     /// Voice dictation mode: cancel, live waveform, mono timer, confirm.
-    case listening(elapsed: String, levels: [CGFloat])
+    /// `first` is the place of the first bar in everything heard so far: it grows by one as each level arrives, which
+    /// is what lets the wave slide instead of redrawing.
+    case listening(elapsed: String, levels: [CGFloat], first: Int = 0)
 }
 
 // MARK: - Composer Shell
@@ -104,8 +106,8 @@ struct DSComposerShell: View {
             switch mode {
             case .text:
                 standardBottomRow
-            case .listening(let elapsed, let levels):
-                voiceBottomRow(elapsed: elapsed, levels: levels)
+            case .listening(let elapsed, let levels, let first):
+                voiceBottomRow(elapsed: elapsed, levels: levels, first: first)
             }
         }
         .padding(.top, DSSpacing.md)
@@ -198,14 +200,13 @@ struct DSComposerShell: View {
         }
     }
 
-    private func voiceBottomRow(elapsed: String, levels: [CGFloat]) -> some View {
+    private func voiceBottomRow(elapsed: String, levels: [CGFloat], first: Int) -> some View {
         HStack(spacing: DSSpacing.sm) {
             composerIconButton(systemName: "xmark", accessibilityLabel: "Discard voice input") {
                 onCancelVoice?()
             }
 
-            waveformView(levels: levels)
-                .frame(maxWidth: .infinity)
+            waveformView(levels: levels, first: first)
                 .accessibilityHidden(true)
 
             Text(elapsed)
@@ -228,19 +229,25 @@ struct DSComposerShell: View {
         }
     }
 
-    private func waveformView(levels: [CGFloat]) -> some View {
+    /// The voice wave: one bar per level, the newest at the right edge. A bar keeps its height for as long as it
+    /// shows and is named by its place in everything heard, so each new level slides the whole wave one bar to the
+    /// left, the way a recorder's wave runs, instead of every bar changing height at once.
+    private func waveformView(levels: [CGFloat], first: Int) -> some View {
         let bars = levels.isEmpty ? [0.2, 0.4, 0.7, 0.9, 0.5, 0.3, 0.6, 0.85, 0.4, 0.25] : levels
         return HStack(spacing: DSSpacing.xs) {
-            ForEach(Array(bars.enumerated()), id: \.offset) { _, rawLevel in
-                let clamped = min(max(rawLevel, 0.12), 1.0)
-                let height = reduceMotion ? 10 : (4 + clamped * 22)
+            ForEach(Array(zip(first..., bars)), id: \.0) { _, rawLevel in
+                let clamped = min(max(rawLevel, 0), 1)
                 Capsule()
-                    .fill(clamped > 0.15 ? DSColor.accent : DSColor.grabber)
-                    .frame(width: 3, height: height)
+                    .fill(clamped > 0.08 ? DSColor.accent : DSColor.grabber)
+                    .frame(width: 3, height: reduceMotion ? 10 : (4 + clamped * 22))
+                    .transition(.opacity)
             }
         }
+        // A narrow composer shows the newest bars: the oldest run off its left edge.
+        .frame(maxWidth: .infinity, alignment: .trailing)
         .frame(height: DSSize.tagHeight)
-        .animation(DSMotion.adaptive(DSMotion.snappy, reduceMotion: reduceMotion), value: levels)
+        .clipped()
+        .animation(reduceMotion ? nil : DSMotion.wave, value: first)
     }
 
     private func composerIconButton(

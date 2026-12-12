@@ -583,3 +583,74 @@ struct ComposerVoiceTests {
         #expect(rig.model.notice == TranscriptionError.microphoneDenied.message)
     }
 }
+
+/// The wave's level meter, on made-up loudness: a quiet room at -62 dB and voices at different distances.
+@Suite struct VoiceMeterTests {
+    /// Feeds one level a slot, as the microphone does, and returns the last level.
+    private func settle(_ meter: inout VoiceMeter, at decibels: Float, slots: Int) -> Double {
+        var last = 0.0
+        for _ in 0..<slots { last = meter.level(decibels: decibels, seconds: VoiceMeter.slot) }
+        return last
+    }
+
+    @Test func aQuietRoomLeavesTheWaveFlat() {
+        var meter = VoiceMeter()
+        let settled = settle(&meter, at: -62, slots: 20)
+        #expect(settled == 0)
+        // The room's own flutter stays under the margin.
+        let flutter = meter.level(decibels: -58, seconds: VoiceMeter.slot)
+        #expect(flutter == 0)
+    }
+
+    @Test func aSoftVoiceStillLiftsTheBars() {
+        var meter = VoiceMeter()
+        _ = settle(&meter, at: -62, slots: 20)
+        // 20 dB over the room: on the old fixed scale (-50 to 0 dB) this was 0.16, a bar barely off the floor.
+        let soft = meter.level(decibels: -42, seconds: VoiceMeter.slot)
+        #expect(soft > 0.6)
+    }
+
+    @Test func aLoudVoiceFillsTheBarAndItsSofterSyllablesShowUnderIt() {
+        var meter = VoiceMeter()
+        _ = settle(&meter, at: -62, slots: 20)
+        let loud = meter.level(decibels: -20, seconds: VoiceMeter.slot)
+        #expect(loud == 1)
+        let softer = meter.level(decibels: -35, seconds: VoiceMeter.slot)
+        #expect(softer > 0.4 && softer < 0.8)
+        // A pause between words drops back to nothing.
+        let pause = meter.level(decibels: -62, seconds: VoiceMeter.slot)
+        #expect(pause == 0)
+    }
+
+    @Test func oneLoudNoiseDoesNotFlattenWhatFollows() {
+        var meter = VoiceMeter()
+        _ = settle(&meter, at: -62, slots: 20)
+        _ = meter.level(decibels: -5, seconds: VoiceMeter.slot)
+        let justAfter = meter.level(decibels: -40, seconds: VoiceMeter.slot)
+        _ = settle(&meter, at: -62, slots: 200)
+        let later = meter.level(decibels: -40, seconds: VoiceMeter.slot)
+        #expect(later > justAfter)
+    }
+
+    @Test func aLevelComesOncePerSlotOfAudioHoweverLongTheBuffersAre() {
+        var short = VoiceMeter()
+        // 1,024 samples at 48 kHz is 21 ms: five of them make one 90 ms slot.
+        let levels = (0..<10).compactMap { _ in short.hear(power: 1, frames: 1024, sampleRate: 48_000) }
+        #expect(levels.count == 2)
+        var long = VoiceMeter()
+        let whole = long.hear(power: 1, frames: 4800, sampleRate: 48_000)
+        #expect(whole != nil)
+        let empty = long.hear(power: 0, frames: 0, sampleRate: 48_000)
+        #expect(empty == nil)
+    }
+}
+
+@Suite struct ComposerListeningWaveTests {
+    @Test func theWaveKeepsTheNewestBarsAndCountsEveryLevelHeard() {
+        var listening = ComposerListening(startedAt: Sample.now, before: "")
+        for index in 0..<(ComposerListening.bars + 5) { listening.hear(level: Double(index)) }
+        #expect(listening.levels.count == ComposerListening.bars)
+        #expect(listening.levels.first == 5)
+        #expect(listening.heard == ComposerListening.bars + 5)
+    }
+}

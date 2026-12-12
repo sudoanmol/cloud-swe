@@ -117,7 +117,10 @@ struct ComposerView: View {
     @ViewBuilder private var shell: some View {
         if let listening = model.listening {
             TimelineView(.periodic(from: listening.startedAt, by: 1)) { _ in
-                shell(mode: .listening(elapsed: listening.elapsed(at: model.now()), levels: wave(listening.levels)))
+                shell(
+                    mode: .listening(
+                        elapsed: listening.elapsed(at: model.now()), levels: wave(listening.levels),
+                        first: listening.heard - ComposerListening.bars))
             }
         } else {
             shell(mode: .text)
@@ -165,10 +168,10 @@ struct ComposerView: View {
         }
     }
 
-    /// The bars heard so far, then low ones for the rest of the wave.
+    /// Flat bars for the time before listening began, then the bars heard: the newest is at the right edge.
     private func wave(_ levels: [Double]) -> [CGFloat] {
-        let quiet = Array(repeating: CGFloat(0.14), count: max(0, ComposerListening.bars - levels.count))
-        return levels.map { CGFloat($0) } + quiet
+        let quiet = Array(repeating: CGFloat(0), count: max(0, ComposerListening.bars - levels.count))
+        return quiet + levels.map { CGFloat($0) }
     }
 
     private var confirmingEdit: Binding<Bool> {

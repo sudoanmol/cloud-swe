@@ -14,7 +14,15 @@ struct ComposerListening: Equatable {
     var settled = ""
     var volatile = ""
     /// The newest loudness levels, oldest first, for the wave.
-    var levels: [Double] = []
+    private(set) var levels: [Double] = []
+    /// How many levels have been heard in all. It names each bar, so the wave slides by one as a level arrives.
+    private(set) var heard = 0
+
+    mutating func hear(level: Double) {
+        heard += 1
+        levels.append(level)
+        if levels.count > Self.bars { levels.removeFirst(levels.count - Self.bars) }
+    }
 
     /// The text before, then the settled words; the volatile ones follow in grey.
     var settledText: String { Self.join(before, settled) }
@@ -162,10 +170,7 @@ extension ComposerModel {
             listening.settled = settled
             listening.volatile = volatile
         case .level(let level):
-            listening.levels.append(level)
-            if listening.levels.count > ComposerListening.bars {
-                listening.levels.removeFirst(listening.levels.count - ComposerListening.bars)
-            }
+            listening.hear(level: level)
         }
         setListening(listening)
     }

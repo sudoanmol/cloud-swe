@@ -46,6 +46,11 @@ private enum ComposerGallery {
                     rig.clock.date = Sample.now.addingTimeInterval(7)
                 }
             },
+            GalleryEntry("composer", state: "listening-live", title: "Voice listening, wave moving") {
+                ComposerGalleryScreen(session: SampleState.retryChat, transcriber: speakingScript) { rig in
+                    rig.model.startListening()
+                }
+            },
             GalleryEntry("composer", state: "editing", title: "Edit message") {
                 ComposerGalleryScreen(session: SampleState.darkModeChat) { rig in
                     rig.model.text = "Also add a toggle on the settings page."
@@ -74,6 +79,21 @@ private enum ComposerGallery {
                     nextAttemptAt: Sample.now.addingTimeInterval(12)))
             $0.pending = [Sample.pendingInput("Cap the wait at 60 seconds.")]
         }
+    }
+
+    /// A voice as the microphone hears it: three phrases with pauses between, measured by the real meter from a quiet
+    /// room at -62 dB, one level every slot.
+    static var speakingScript: ScriptedTranscriber {
+        let room: Float = -62
+        let phrases: [[Float]] = [
+            [-38, -30, -27, -33, -29, -41, -31, -26, -35, -44], [-36, -28, -31, -25, -39, -30, -34],
+            [-42, -33, -29, -37, -27, -31, -45, -30, -28, -36, -40],
+        ]
+        var meter = VoiceMeter()
+        let heard = phrases.flatMap { $0 + Array(repeating: room, count: 6) }
+        return ScriptedTranscriber(
+            heard.map { .level(meter.level(decibels: $0, seconds: VoiceMeter.slot)) },
+            final: "Also retry on 502 and 503.", pace: .seconds(VoiceMeter.slot))
     }
 
     static var listeningScript: ScriptedTranscriber {

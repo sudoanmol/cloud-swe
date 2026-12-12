@@ -1,6 +1,7 @@
 import AVFAudio
 import Foundation
 import Speech
+import os
 
 /// Dictation with `SpeechAnalyzer` and `SpeechTranscriber`, entirely on the iPhone: the microphone's audio goes to the
 /// on-device model and nowhere else. The language model for the iPhone's language is downloaded once if missing.
@@ -59,9 +60,12 @@ actor OnDeviceTranscriber: Transcribing {
         let engine = AVAudioEngine()
         let input = engine.inputNode
         do {
+            let format = input.outputFormat(forBus: 0)
             try input.installAudioTap(
-                onBus: 0, bufferSize: 2048, format: input.outputFormat(forBus: 0),
-                tapProvider: Self.tap(converter: converter, inputs: inputContinuation, events: eventContinuation))
+                onBus: 0, bufferSize: 2048, format: format,
+                tapProvider: Self.tap(
+                    converter: converter, sampleRate: format.sampleRate, inputs: inputContinuation,
+                    events: eventContinuation))
             engine.prepare()
             try engine.start()
         } catch {
@@ -108,24 +112,28 @@ actor OnDeviceTranscriber: Transcribing {
     /// The microphone tap. It runs on the audio thread, so it is made outside the actor and isolated to nothing.
     private nonisolated static func tap(
         converter: AnalyzerInputConverter,
+        sampleRate: Double,
         inputs: AsyncStream<AnalyzerInput>.Continuation,
         events: AsyncThrowingStream<TranscriptionEvent, any Error>.Continuation
     ) -> @Sendable (AVReadOnlyAudioPCMBuffer, AVAudioTime) -> Void {
         nonisolated(unsafe) let converter = converter
+        let meter = OSAllocatedUnfairLock(initialState: VoiceMeter())
         return { buffer, time in
-            events.yield(.level(level(of: buffer)))
+            let (power, frames) = power(of: buffer)
+            if let level = meter.withLock({ $0.hear(power: power, frames: frames, sampleRate: sampleRate) }) {
+                events.yield(.level(level))
+            }
             guard let converted = try? converter.convert(AVAudioPCMBuffer(copying: buffer), at: time) else { return }
             for input in converted { inputs.yield(input) }
         }
     }
 
-    /// The buffer's loudness, mapped from about -50 dB (silence) to 0 dB.
-    private nonisolated static func level(of buffer: AVReadOnlyAudioPCMBuffer) -> Double {
-        let count = buffer.frameLength
-        guard count > 0, case .float(let samples) = buffer.channelData(0) else { return 0 }
+    /// The sum of the buffer's samples squared, and how many there were: what `VoiceMeter` measures loudness from.
+    private nonisolated static func power(of buffer: AVReadOnlyAudioPCMBuffer) -> (Float, Int) {
+        guard case .float(let samples) = buffer.channelData(0) else { return (0, 0) }
+        let count = min(Int(buffer.frameLength), samples.count)
         var sum: Float = 0
-        for index in 0..<min(count, samples.count) { sum += samples[index] * samples[index] }
-        let decibels = 20 * log10(max(sqrt(sum / Float(count)), 0.000_01))
-        return Double(min(max((decibels + 50) / 50, 0), 1))
+        for index in 0..<count { sum += samples[index] * samples[index] }
+        return (sum, count)
     }
 }
