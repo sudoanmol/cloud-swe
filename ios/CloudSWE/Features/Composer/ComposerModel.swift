@@ -280,18 +280,25 @@ final class ComposerModel {
     /// Stops the run. Its waiting messages come back to the composer; a draft there is kept in the pill.
     func stop(in context: ComposerContext) {
         guard let run = context.activeRun, !context.isStopping, !stopped.contains(run) else { return }
-        cancel(run, restoring: true, in: context)
+        cancel(run, then: .restore, in: context)
     }
 
     /// Takes a waiting message back into the composer. If the model took it first, nothing comes back and its pill
     /// becomes a sent message.
     func takeBack(_ input: PendingInput, in context: ComposerContext) {
-        cancel(input.runId, restoring: true, in: context)
+        cancel(input.runId, then: .restore, in: context)
     }
 
     /// The pill's ✕: withdraws the waiting message and drops its text.
     func discard(_ input: PendingInput, in context: ComposerContext) {
-        cancel(input.runId, restoring: false, in: context)
+        cancel(input.runId, then: .drop, in: context)
+    }
+
+    /// The pill's arrow: a queued message goes to the agent now, as a steer. The server can't move a waiting message,
+    /// so it is withdrawn and sent again under a new operation ID, without passing through the composer. If its turn
+    /// started first, nothing comes back and it runs as it was.
+    func steerNow(_ input: PendingInput, in context: ComposerContext) {
+        cancel(input.runId, then: .steer, in: context)
     }
 
     /// Messages sent from this chat that the server hasn't taken yet: their images uploading, or no answer so far. An
@@ -333,7 +340,12 @@ final class ComposerModel {
         }
     }
 
-    private func cancel(_ run: RunID, restoring: Bool, in context: ComposerContext) {
+    /// What becomes of the messages a cancel gives back.
+    private enum Withdrawn {
+        case restore, drop, steer
+    }
+
+    private func cancel(_ run: RunID, then fate: Withdrawn, in context: ComposerContext) {
         guard case .chat(let outbox, _) = target, let conversation = context.conversation, cancels[run] == nil else {
             return
         }
@@ -349,12 +361,42 @@ final class ComposerModel {
                 withdrawn.insert(run)
                 // Steers taken back, discarded or returned by a stop leave the transcript.
                 steerLog.forget(response.restoredMessages.map(\.operationId))
-                if restoring { restore(response.restoredMessages, in: conversation.session) }
+                switch fate {
+                case .restore: restore(response.restoredMessages, in: conversation.session)
+                case .drop: break
+                case .steer:
+                    await steer(
+                        response.restoredMessages, through: outbox, in: conversation, after: context.newestEntry)
+                }
             } catch let error as ServiceError where error.code == .runNotActive {
                 // The model took it first, or the run already ended: nothing to bring back.
             } catch is CancellationError {
             } catch {
                 noteMoved(error)
+                notice = Self.message(for: error)
+            }
+        }
+    }
+
+    /// Sends withdrawn messages again as steers, which show in the transcript at once like any steer. Each gets a new
+    /// operation ID, since its old one is the cancelled message's for good, and names its images by ID: they are the
+    /// session's already. One the server refuses comes back to the composer.
+    private func steer(
+        _ messages: [RestoredMessage], through outbox: Outbox, in conversation: ConversationRef, after newest: EntryID?
+    ) async {
+        for message in messages {
+            let request = SubmitMessageRequest(
+                operationId: .random(), mode: .steer, text: message.text,
+                attachments: message.attachments.isEmpty ? nil : message.attachments)
+            steerLog.record(request, to: conversation, after: newest)
+            do {
+                try await outbox.send(request, to: conversation)
+                steerLog.accept(request.operationId)
+            } catch {
+                if error is CancellationError || (error as? ServiceError) == .signedOut { continue }
+                steerLog.forget([request.operationId])
+                noteMoved(error)
+                restore([message], in: conversation.session)
                 notice = Self.message(for: error)
             }
         }

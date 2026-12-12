@@ -361,6 +361,8 @@ struct DSComposerBannerStrip: View {
     let leadingTint: Color
     let dismissLabel: String
     let onTap: (() -> Void)?
+    /// A queued message's arrow: sends it now. Nil leaves the arrow out.
+    let onSendNow: (() -> Void)?
     let onDismiss: () -> Void
 
     init(
@@ -377,6 +379,25 @@ struct DSComposerBannerStrip: View {
         leadingTint = DSColor.accent
         dismissLabel = "Dismiss \(kicker.lowercased())"
         self.onTap = onTap
+        onSendNow = nil
+        self.onDismiss = onDismiss
+    }
+
+    /// A message waiting in the queue: its text alone, an arrow that sends it now and an ✕ that drops it.
+    init(
+        queued message: String,
+        onTap: @escaping () -> Void,
+        onSendNow: @escaping () -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        kicker = nil
+        self.message = message
+        messageLineLimit = 2
+        leadingSystemImage = nil
+        leadingTint = DSColor.accent
+        dismissLabel = "Remove queued message"
+        self.onTap = onTap
+        self.onSendNow = onSendNow
         self.onDismiss = onDismiss
     }
 
@@ -389,6 +410,7 @@ struct DSComposerBannerStrip: View {
         leadingTint = DSColor.statusError
         dismissLabel = "Dismiss error"
         onTap = nil
+        onSendNow = nil
         self.onDismiss = onDismiss
     }
 
@@ -405,6 +427,18 @@ struct DSComposerBannerStrip: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let onSendNow {
+                Button(action: onSendNow) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(DSColor.accent)
+                        .frame(width: DSSize.minTapTarget, height: DSSize.minTapTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Steer now")
+            }
 
             Button(action: onDismiss) {
                 Image(systemName: "xmark")

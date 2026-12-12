@@ -352,13 +352,46 @@ struct ComposerTakeBackTests {
         #expect(rig.cancels.map(\.runId) == ["run-queued"])
     }
 
-    @Test func aWaitingMessageSaysWhenItReachesTheAgent() {
-        #expect(Sample.pendingInput(mode: .steer).waitingLine == "Lands at the next step")
-        #expect(Sample.pendingInput(mode: .followUp).waitingLine == "Runs after this turn")
-        let unknown = PendingInput(
-            operationId: .random(), runId: "run-x", mode: .unknown("later"), status: Open(.queued), text: "Hi",
-            attachments: [])
-        #expect(unknown.waitingLine == "Lands at the next step")
+    @Test func steeringAQueuedMessageNowSendsItAgainAsASteer() async throws {
+        let image: AttachmentID = "image-1"
+        let queued = Sample.pendingInput(
+            "After this, run the tests.", mode: .followUp, run: "run-queued", attachments: [image])
+        let rig = ComposerRig(SampleState.retryChat.changing { $0.pending = [queued] })
+        rig.service.update {
+            $0.attachments[SampleAttachmentKey(id: image, original: false)] = AttachmentBytes(
+                data: pngData(width: 40, height: 30), mediaType: "image/png")
+        }
+        rig.model.text = "Half a thought"
+        let context = try await rig.context()
+        rig.model.steerNow(queued, in: context)
+        #expect(rig.model.waiting(in: context).isEmpty)
+        try await waitUntil { rig.sent.count == 1 }
+        #expect(rig.cancels.map(\.runId) == ["run-queued"])
+        #expect(rig.sent.first?.mode == .steer)
+        #expect(rig.sent.first?.text == "After this, run the tests.")
+        #expect(rig.sent.first?.attachments == [image])
+        #expect(rig.sent.first?.operationId != queued.operationId)
+        // It shows in the chat as a steer, like one sent with Send.
+        #expect(rig.model.steerLog.steers.map(\.text) == ["After this, run the tests."])
+        // The draft being typed is left alone.
+        #expect(rig.model.text == "Half a thought")
+        #expect(rig.model.kept == nil)
+        let pending = try await rig.service.session(rig.session).pending
+        #expect(pending.map(\.mode) == [Open(.steer)])
+    }
+
+    @Test func steeringAQueuedMessageItsTurnAlreadyTookSendsNothing() async throws {
+        let queued = Sample.pendingInput("After this, run the tests.", mode: .followUp, run: "run-queued")
+        let rig = ComposerRig(SampleState.retryChat.changing { $0.pending = [queued] })
+        let context = try await rig.context()
+        // The model picks the message up before the arrow's cancel arrives.
+        rig.service.update { $0.store(SampleState.retryChat) }
+        rig.model.steerNow(queued, in: context)
+        try await waitUntil { rig.cancels.count == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(rig.sent.isEmpty)
+        #expect(rig.model.text.isEmpty)
+        #expect(rig.model.notice == nil)
     }
 
     @Test func takingBackOverADraftKeepsItInThePill() async throws {

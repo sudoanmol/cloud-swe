@@ -85,11 +85,22 @@ struct ComposerView: View {
             .transition(stripTransition)
         }
         ForEach(model.waiting(in: context)) { input in
-            DSComposerBannerStrip(
-                kicker: input.waitingLine, message: Self.summary(of: input),
-                onTap: { model.takeBack(input, in: context) },
-                onDismiss: { model.discard(input, in: context) }
-            )
+            Group {
+                if input.mode.known == .followUp {
+                    DSComposerBannerStrip(
+                        queued: Self.summary(of: input),
+                        onTap: { model.takeBack(input, in: context) },
+                        onSendNow: { model.steerNow(input, in: context) },
+                        onDismiss: { model.discard(input, in: context) }
+                    )
+                } else {
+                    DSComposerBannerStrip(
+                        kicker: "Lands at the next step", message: Self.summary(of: input),
+                        onTap: { model.takeBack(input, in: context) },
+                        onDismiss: { model.discard(input, in: context) }
+                    )
+                }
+            }
             .accessibilityHint("Takes the message back to edit it")
             .transition(stripTransition)
         }

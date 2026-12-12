@@ -159,11 +159,3 @@ nonisolated struct ComposerContext: Equatable, Sendable {
         pending.filter { $0.status.known != .running }
     }
 }
-
-extension PendingInput {
-    /// The label over a waiting message's strip: when it will reach the agent. A mode this app doesn't know reads as
-    /// a steer.
-    var waitingLine: String {
-        mode.known == .followUp ? "Runs after this turn" : "Lands at the next step"
-    }
-}

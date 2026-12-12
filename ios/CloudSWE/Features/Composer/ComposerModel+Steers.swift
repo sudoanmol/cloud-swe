@@ -25,6 +25,14 @@ nonisolated struct SteerLog: Hashable, Sendable {
                 images: submission.images.map(\.id), after: after, accepted: false))
     }
 
+    /// A queued message sent again as a steer. Its images are the session's already, so the request names them.
+    mutating func record(_ request: SubmitMessageRequest, to conversation: ConversationRef, after: EntryID?) {
+        steers.append(
+            Steer(
+                operationId: request.operationId, conversation: conversation, text: request.text,
+                images: request.attachments ?? [], after: after, accepted: false))
+    }
+
     mutating func accept(_ operation: OperationID) {
         guard let index = steers.firstIndex(where: { $0.operationId == operation }) else { return }
         steers[index].accepted = true
