@@ -330,7 +330,7 @@ private struct EnvironmentSecretRow: View {
                 .font(DSType.code)
                 .foregroundStyle(DSColor.textPrimary)
 
-            Text(EnvironmentRules.hostsSummary(hosts))
+            hostsLine
                 .font(DSType.footnote)
                 .foregroundStyle(DSColor.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)

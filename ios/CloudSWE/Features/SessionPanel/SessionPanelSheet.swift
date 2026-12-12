@@ -266,7 +266,9 @@ private struct SessionPanelRow<Trailing: View>: View {
                     .font(DSType.body)
                     .foregroundStyle(DSColor.textPrimary)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                // The value takes the width it needs first, so a long one isn't squeezed into half the row.
                 trailing()
+                    .layoutPriority(1)
             }
 
             if showsChevron {

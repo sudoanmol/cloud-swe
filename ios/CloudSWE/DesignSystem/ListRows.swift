@@ -115,19 +115,25 @@ struct DSSettingsRow: View {
                     } else {
                         // The title keeps its line and its size; a value too long for what is left is cut short.
                         titleBlock
+                            .layoutPriority(1)
+
+                        Spacer(minLength: 0)
+
                         if let value {
                             valueLabel(value)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    titleBlock
 
-                    Spacer(minLength: DSSpacing.xs)
-
-                    if let value {
-                        valueLabel(value)
-                            .layoutPriority(1)
+                    if isSelected {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(DSColor.accent)
+                            .accessibilityHidden(true)
+                    } else if showsChevron {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DSColor.chevron)
+                            .accessibilityHidden(true)
                     }
                 }
             }

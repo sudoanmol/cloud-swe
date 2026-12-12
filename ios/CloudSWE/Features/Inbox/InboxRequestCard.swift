@@ -32,12 +32,12 @@ struct InboxRequestCard: View {
                             .lineLimit(1)
                     }
 
-                    Text(headline)
+                    headline
                         .font(DSType.bodyStrong)
                         .foregroundStyle(DSColor.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    Text(detail)
+                    detail
                         .font(DSType.detail)
                         .foregroundStyle(DSColor.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -89,25 +89,27 @@ struct InboxRequestCard: View {
         }
     }
 
-    private var headline: String {
+    /// A secret's name and its hosts are code, so they are set in the code face inside the sentence, one size under
+    /// the words around them, as inline code is in a message.
+    private var headline: Text {
         switch item.request {
         case .secret(let secret):
             Text("Needs \(Text(secret.name).font(DSType.codeStrong))")
         case .question(let question):
-            question.questions.first?.question ?? InboxFormat.title(of: item.session)
+            Text(question.questions.first?.question ?? InboxFormat.title(of: item.session))
         }
     }
 
-    private var detail: String {
+    private var detail: Text {
         let chat = InboxFormat.title(of: item.session)
         switch item.request {
         case .secret(let secret):
-            guard !secret.hosts.isEmpty else { return chat }
+            guard !secret.hosts.isEmpty else { return Text(chat) }
             return Text("\(chat) · for \(Text(secret.hosts.joined(separator: ", ")).font(DSType.codeSmall))")
         case .question:
             // Not the run's state: asking a question ends the run, so the server calls it completed ("finished")
             // while the agent waits for the answer, and the card is itself the news that it waits.
-            return chat
+            return Text(chat)
         }
     }
 

@@ -140,8 +140,11 @@ struct DSDiffCountLabel: View {
         }
         .font(font)
         .monospacedDigit()
+        // A count is never broken across lines or cut short, however large.
+        .lineLimit(1)
+        .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(additions) lines added, \(deletions) lines removed")
+        .accessibilityLabel(Text("^[\(additions) line](inflect: true) added, ^[\(deletions) line](inflect: true) removed"))
     }
 }
 

@@ -6,13 +6,9 @@ import SwiftUI
 /// `DSSpacing.sectionGap` above it and `DSSpacing.sm` between it and its content.
 struct DSSectionHeader: View {
     enum Alignment {
-        /// 16pt leading padding (Settings, Environment, Background commands, Pickers).
+        /// Starts at the screen's edge. For a header in a stack that has no margin of its own.
         case grouped
-        /// 4pt leading padding (Inbox, Search, Output cards).
-        case card
-        /// 44pt leading padding aligning with chat row titles past the status dot column.
-        case chatList
-        /// No extra horizontal padding.
+        /// Adds no margin. For a header inside a stack that already starts at the screen's edge.
         case flush
 
         var leadingPadding: CGFloat {
@@ -69,7 +65,7 @@ struct DSChatStatusColumn: View {
     }
 }
 
-/// Monospace repository tag displayed on the trailing edge of a chat row (`cloud-swe`, `bubbles`).
+/// The repository's name on the trailing edge of a chat row (`cloud-swe`, `bubbles`). A name, so it is Allo.
 struct DSRepoLabel: View {
     let name: String
 
@@ -105,7 +101,7 @@ struct DSRelativeTimeLabel: View {
     }
 }
 
-/// Shared chat list row combining status dot column, title, relative time, preview/status line, and mono repo label.
+/// Shared chat list row combining status dot column, title, relative time, preview/status line, and repository name.
 /// Switches to a stacked layout at accessibility Dynamic Type sizes to prevent clipping.
 struct DSChatListRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize

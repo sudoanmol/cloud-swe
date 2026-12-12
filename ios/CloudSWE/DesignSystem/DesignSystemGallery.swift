@@ -107,8 +107,8 @@ private struct DSColorsGalleryView: View {
                                 DSStatusDot(tone: .done, size: .small)
                             }
                             HStack(spacing: DSSpacing.lg) {
-                                DSDiffCountLabel(additions: 412, deletions: 37, scale: .regular)
-                                DSDiffCountLabel(additions: 38, deletions: 6, scale: .compact)
+                                DSDiffCountLabel(additions: 412, deletions: 37)
+                                DSDiffCountLabel(additions: 38, deletions: 6)
                             }
                             HStack(spacing: DSSpacing.sm) {
                                 DSMetadataPill("Exit 0", systemImage: "checkmark", tone: .success)

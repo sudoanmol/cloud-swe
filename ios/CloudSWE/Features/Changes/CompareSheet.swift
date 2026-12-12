@@ -88,13 +88,13 @@ struct CompareSheet: View {
             CompareRow(isSelected: isBranch) {
                 choice = .branch(base: base)
             } label: {
-                title("Changes on this branch", isSelected: isBranch)
+                title("Changes on this branch")
             }
             CompareSeparator()
             CompareRow(isSelected: choice == .uncommitted) {
                 choice = .uncommitted
             } label: {
-                title("Uncommitted", isSelected: choice == .uncommitted)
+                title("Uncommitted")
             }
             CompareSeparator()
             CompareRow(isSelected: chosenCommit != nil, opensPage: true) {
@@ -102,7 +102,7 @@ struct CompareSheet: View {
                 page = .commits
             } label: {
                 HStack(spacing: DSSpacing.sm) {
-                    title("A commit", isSelected: chosenCommit != nil)
+                    title("A commit")
                     if let chosenCommit {
                         Text(ChangesFormatting.shortSHA(chosenCommit))
                             .font(DSType.code)
@@ -189,7 +189,7 @@ struct CompareSheet: View {
             let author = Text(commit.author).font(DSType.footnote)
             VStack(alignment: .leading, spacing: DSSpacing.xs) {
                 // Two lines keep the list short; at the largest text sizes that would cut most of a subject off.
-                title(commit.subject, isSelected: isSelected)
+                title(commit.subject)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: DSSpacing.sm) {
@@ -243,7 +243,7 @@ struct CompareSheet: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func title(_ text: String, isSelected: Bool) -> some View {
+    private func title(_ text: String) -> some View {
         Text(text)
             .font(DSType.body)
             .foregroundStyle(DSColor.textPrimary)
