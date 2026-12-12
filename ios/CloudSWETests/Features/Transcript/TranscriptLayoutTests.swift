@@ -89,6 +89,15 @@ struct TranscriptLayoutTests {
         #expect(rows.contains(.worked(seconds: 372, steps: 14)))
     }
 
+    @Test func timesAFinishedTurnByItsMessagesAndTools() {
+        // After an edit the server writes a notice into the turn with a time older than the turn's first message.
+        let notice = Entry(
+            id: "17", createdAt: S.darkStart.addingTimeInterval(-3),
+            body: .native(.init(nativeKind: "cloud-swe.notice", payload: .object([:]))))
+        let rows = rows(S.darkSession(), S.darkEntries() + [notice])
+        #expect(rows.contains(.worked(seconds: 372, steps: 14)))
+    }
+
     @Test func marksWhereEarlierMessagesWereSummarised() {
         let rows = rows(S.darkSession(), S.darkEntries() + [S.compactionMarker] + S.darkFollowUp)
         let summarised = rows.firstIndex(of: .summarised)

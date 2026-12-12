@@ -149,8 +149,8 @@ nonisolated private struct Builder {
         let lastTool = turn.lastIndex { $0.toolActivity != nil }
         // The same count as the Work log's header, so "Worked for … · N steps" agrees with the log it opens.
         let steps = WorkLogLayout.stepCount(turn)
-        if steps > 0, let first = turn.first, let last = turn.last {
-            let seconds = Int(last.createdAt.timeIntervalSince(first.createdAt).rounded())
+        if steps > 0, let first = turn.first, let times = WorkLogLayout.span(turn) {
+            let seconds = Int(times.upperBound.timeIntervalSince(times.lowerBound).rounded())
             append(.worked(seconds: max(0, seconds), steps: steps), id: "w-\(first.id.rawValue)", entry: first.id)
         }
         // The person's answers to the agent's questions stay visible in a finished turn (10b), after its steps.

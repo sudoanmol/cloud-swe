@@ -54,6 +54,14 @@ struct WorkLogLayoutTests {
         #expect(pull.opens == nil)
     }
 
+    @Test func timesTheWorkByItsMessagesAndTools() {
+        let first = WorkLogSamples.boardEntries[0].createdAt
+        let notice = Entry(
+            id: "99", createdAt: first.addingTimeInterval(-3),
+            body: .native(.init(nativeKind: "cloud-swe.notice", payload: .object([:]))))
+        #expect(log(WorkLogSamples.boardEntries + [notice]).summary.text == "Worked for 6m 12s · 13 steps")
+    }
+
     @Test func readsEveryOutcome() throws {
         let base = Sample.ago(minutes: 10)
         let entries: [Entry] = [

@@ -464,11 +464,26 @@ nonisolated enum WorkLogLayout {
     // MARK: Summary
 
     private static func summary(steps: [Step], entries: [Entry], working: Bool, now: Date) -> Summary {
-        let start = entries.first?.createdAt ?? now
-        let end = working ? now : (entries.last?.createdAt ?? now)
+        let times = span(entries)
+        let start = times?.lowerBound ?? now
+        let end = working ? now : (times?.upperBound ?? now)
         return Summary(
             seconds: max(0, Int(end.timeIntervalSince(start).rounded())),
             steps: steps.reduce(0) { $0 + $1.count }, groups: steps.count, isWorking: working)
+    }
+
+    /// When a turn's work began and ended: its oldest and newest message or tool entry. "Worked for …" on the chat's
+    /// line and the work log's header both read it. Native records are left out: the server writes some (a notice
+    /// after an edit) with a time older than the turn they sit in, which made a finished turn read "Worked for 0s".
+    static func span(_ entries: [Entry]) -> ClosedRange<Date>? {
+        let times = entries.compactMap { entry -> Date? in
+            switch entry.body {
+            case .message, .tool: entry.createdAt
+            case .native, .unknown: nil
+            }
+        }
+        guard let start = times.min(), let end = times.max() else { return nil }
+        return start...end
     }
 
     // MARK: Helpers
