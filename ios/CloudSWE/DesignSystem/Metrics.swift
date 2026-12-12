@@ -1,117 +1,115 @@
 import CoreFoundation
 import SwiftUI
 
-/// Spacing constants used across the app.
+/// The app's whole spacing scale: a 4-point grid. Every `.padding(` and `spacing:` takes one of these, or `0`;
+/// `DesignTokenUseTests` fails on a raw number.
+///
+/// Pick a step by what the gap separates:
+///
+/// | The gap is between                                                        | Step       |
+/// | ------------------------------------------------------------------------- | ---------- |
+/// | A title and the line under it                                             | `lineGap`  |
+/// | Two parts of one label (a name and its count), a chip's text and its edge | `xs`       |
+/// | An icon and its label, two chips, two buttons, the steps of one answer    | `sm`       |
+/// | A row's icon and its title, a row's text and its top edge, two cards      | `md`       |
+/// | A card's edge and its content, two blocks inside a card or sheet          | `lg`       |
+/// | A sheet's header and its content                                          | `xl`       |
+/// | Two sections                                                              | `xxl`      |
+/// | A screen's title block and what follows, the foot of a scrolling screen   | `xxxl`     |
+///
+/// An indent that lines text up under a row's title is a sum, such as `DSSize.rowIcon + DSSpacing.md`, never a number
+/// of its own.
 nonisolated enum DSSpacing {
-    static let xxs: CGFloat = 4
-    static let xs: CGFloat = 6
+    /// Between a title and the line under it. The one step off the grid, because 4 pulls a pair apart.
+    static let lineGap: CGFloat = 2
+    static let xs: CGFloat = 4
     static let sm: CGFloat = 8
-    static let ms: CGFloat = 10
     static let md: CGFloat = 12
-    static let ml: CGFloat = 14
     static let lg: CGFloat = 16
     static let xl: CGFloat = 20
     static let xxl: CGFloat = 24
+    static let xxxl: CGFloat = 32
 
-    /// Standard horizontal inset for nav bars, grouped cards, and inbox cards.
+    /// The one left and right edge of every screen and sheet: tab titles, chips, section headers, cards and rows all
+    /// start here, so they line up from tab to tab. The system puts a tab's large title at the same 16.
     static let screenMargin: CGFloat = 16
 
-    /// Horizontal inset for large titles, chat transcript, and chat row trailing edge.
-    static let contentMargin: CGFloat = 20
-
-    /// Outer inset for floating composer, docked request cards, and diff/file cards.
+    /// The edge of what floats over content: the composer, a docked request card, and the file and diff cards.
     static let dockMargin: CGFloat = 12
 
-    /// Vertical spacing between grouped sections.
+    /// Between two sections of a screen.
     static let sectionGap: CGFloat = 24
 
-    /// Leading inset aligning chat section headers and inset dividers with row titles (16 + 16 + 12).
-    static let chatSectionIndent: CGFloat = 44
+    /// How far an empty, loading or failed state sits below a screen's header, and how far a centred one is lifted
+    /// above the middle.
+    static let emptyStateTop: CGFloat = 96
+
+    /// Where a chat row's title starts, past the status dot's column (16 + 16 + 12). The row's separator starts here
+    /// too.
+    static let chatTitleIndent: CGFloat = 44
 }
 
-/// Corner radius constants.
+/// The app's corner radii, by what the shape is. A capsule needs none of these.
 nonisolated enum DSRadius {
-    static let xs: CGFloat = 6
-    /// Settings 30x30 icon badge.
-    static let badge: CGFloat = 9
-    /// Inbox 36x36 icon badge and compact offline banner.
-    static let md: CGFloat = 12
-    /// Running command pill, attachment thumbnail, and secret input field.
-    static let control: CGFloat = 14
-    /// Filter chips, banner cards, option rows, and segmented control track.
-    static let lg: CGFloat = 16
-    /// Warning banners, diff cards, file cards, and dropdown chips.
-    static let xl: CGFloat = 18
-    /// User message bubbles and docked composer strips.
-    static let bubble: CGFloat = 20
-    /// Grouped cards, inbox cards, and 44pt circle buttons.
-    static let card: CGFloat = 22
-    /// Floating action menu container.
-    static let menu: CGFloat = 24
-    /// Floating composer shell, docked request cards, and 56pt full-width buttons.
-    static let composer: CGFloat = 28
-    /// Session pull-down panel.
-    static let panel: CGFloat = 30
-    /// Modal bottom sheets.
+    /// A row's icon badge and a checkbox.
+    static let icon: CGFloat = 8
+    /// A text field, a thumbnail, a pill that holds more than one line, a compact banner.
+    static let control: CGFloat = 12
+    /// A block inside a screen or card: a banner, an option row, a code, diff or file card.
+    static let block: CGFloat = 16
+    /// A grouped card, an inbox card, a message bubble, a menu.
+    static let card: CGFloat = 24
+    /// What docks to an edge: the composer, a docked request card, the session panel.
+    static let dock: CGFloat = 28
+    /// A bottom sheet.
     static let sheet: CGFloat = 38
 }
 
-/// Control sizes, row heights, and icon dimensions used across the app.
+/// Control sizes, row heights and icon sizes. One height per kind of thing, so the same kind is the same size on
+/// every screen.
 nonisolated enum DSSize {
-    /// Minimum interactive touch target (HIG rule).
+    /// The smallest touch target. A smaller control is drawn inside a region this tall.
     static let minTapTarget: CGFloat = 44
 
-    /// Glass circle buttons (back, close, more, compose, filter, copy) and composer icon buttons.
+    /// Glass circle buttons (back, close, more, compose, filter, copy) and the composer's icon buttons.
     static let circleButton: CGFloat = 44
 
-    /// Floating chat title pill minimum height.
-    static let titlePillHeight: CGFloat = 44
+    /// A full-width button, and the field that sits with one (Sign in, Save key).
+    static let buttonLarge: CGFloat = 56
 
-    /// Filter chip visual height (wrapped in a 44pt hit region).
-    static let chipHeight: CGFloat = 32
+    /// A pill button (Next, Save secret, New chat, Try again).
+    static let buttonRegular: CGFloat = 44
 
-    /// Dropdown/metadata chip visual height (wrapped in a 44pt hit region).
-    static let dropdownChipHeight: CGFloat = 36
+    /// A compact button inside a card and every chip (filter, dropdown, host), each inside a 44-point touch target.
+    static let controlCompact: CGFloat = 36
 
-    /// Full-width primary button height (Sign in, Save key).
-    static let primaryButtonLarge: CGFloat = 56
+    /// A tag that isn't tapped: a status or folder pill.
+    static let tagHeight: CGFloat = 28
 
-    /// Standard primary pill CTA height (Next, Save secret, New chat, Try again).
-    static let primaryButtonRegular: CGFloat = 44
+    /// A text field inside a card.
+    static let fieldHeight: CGFloat = 48
 
-    /// Compact inline card button visual height (Enter secret, Decline, Try again).
-    static let primaryButtonCompact: CGFloat = 36
+    /// A row in a grouped card or a panel: settings, environments, pickers, the session panel.
+    static let rowHeight: CGFloat = 56
 
-    /// Grouped settings row minimum height.
-    static let settingsRowHeight: CGFloat = 56
-
-    /// Session panel and environment row minimum height.
-    static let panelRowHeight: CGFloat = 52
-
-    /// Menu action row minimum height.
+    /// A row in a menu or in a sheet that lists choices.
     static let menuRowHeight: CGFloat = 48
 
-    /// Settings row leading coloured icon badge size.
-    static let settingsBadge: CGFloat = 30
+    /// A row's leading icon badge or circle.
+    static let rowIcon: CGFloat = 32
 
-    /// Inbox card leading tinted icon badge size.
-    static let cardBadge: CGFloat = 36
-
-    /// Update/work-log leading circle icon badge size.
-    static let rowIconCircle: CGFloat = 32
-
-    /// Status dot sizes: small (title pill), medium (unread / bg command / banner), large (active chat row).
+    /// Status dots: small in the title pill, medium for unread and background commands, large on an active chat row.
     static let statusDotSmall: CGFloat = 6
     static let statusDotMedium: CGFloat = 8
     static let statusDotLarge: CGFloat = 10
 
-    /// Leading status column width on chat list rows.
+    /// The status dot's column on a chat row, and its height, so the dot centres on the title's first line.
     static let statusDotSlot: CGFloat = 16
 
-    /// Sheet drag indicator dimensions.
+    /// A sheet's drag indicator.
     static let grabberWidth: CGFloat = 36
     static let grabberHeight: CGFloat = 5
 
-    /// Standard hairline divider thickness.
+    /// A divider's thickness.
     static let hairline: CGFloat = 1
 }

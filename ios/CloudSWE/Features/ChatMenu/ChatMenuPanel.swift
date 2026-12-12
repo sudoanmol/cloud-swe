@@ -32,15 +32,15 @@ struct ChatMenuPanel: View {
                 }
             }
         }
-        .padding(DSSpacing.xs)
+        .padding(DSSpacing.sm)
         .frame(
             width: dynamicTypeSize.isAccessibilitySize
                 ? ChatMenuMetrics.panelAccessibleWidth : ChatMenuMetrics.panelWidth)
         .background(
-            DSColor.surfaceElevated, in: RoundedRectangle(cornerRadius: DSRadius.menu, style: .continuous)
+            DSColor.surfaceElevated, in: RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous)
         )
         .overlay {
-            RoundedRectangle(cornerRadius: DSRadius.menu, style: .continuous)
+            RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous)
                 .strokeBorder(DSColor.glassBorder, lineWidth: DSSize.hairline)
         }
         .shadow(color: DSColor.shadow, radius: ChatMenuMetrics.panelShadowRadius, y: ChatMenuMetrics.panelShadowY)

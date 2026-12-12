@@ -50,12 +50,12 @@ struct SessionPanelSheet: View {
         content
             .padding(.top, DSSpacing.sm)
             .padding(.horizontal, DSSpacing.sm)
-            .padding(.bottom, DSSpacing.ml)
-            .background(DSColor.surfaceElevated, in: RoundedRectangle(cornerRadius: DSRadius.panel, style: .continuous))
+            .padding(.bottom, DSSpacing.md)
+            .background(DSColor.surfaceElevated, in: RoundedRectangle(cornerRadius: DSRadius.dock, style: .continuous))
             // The elevated surface lets a little through; over a chat the text behind would show in the card.
-            .background(DSColor.background, in: RoundedRectangle(cornerRadius: DSRadius.panel, style: .continuous))
+            .background(DSColor.background, in: RoundedRectangle(cornerRadius: DSRadius.dock, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: DSRadius.panel, style: .continuous)
+                RoundedRectangle(cornerRadius: DSRadius.dock, style: .continuous)
                     .strokeBorder(DSColor.glassBorder, lineWidth: DSSize.hairline)
             }
             .shadow(color: DSColor.shadow, radius: 24, x: 0, y: 18)
@@ -65,34 +65,37 @@ struct SessionPanelSheet: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(alignment: .top, spacing: DSSpacing.ms) {
+        HStack(alignment: .top, spacing: DSSpacing.sm) {
             DSGlassCircleButton(.close, appearance: .subtle) { navigator.dismissSheet() }
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                 Text(session.title ?? "New chat")
-                    .font(DSType.rowTitleSemibold)
+                    .font(DSType.bodyStrong)
                     .foregroundStyle(DSColor.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
 
-                HStack(spacing: 5) {
+                // The dot sits in a slot one line tall, so it stays beside the first line when the repository's name
+                // wraps.
+                HStack(alignment: .top, spacing: DSSpacing.xs) {
                     if !dynamicTypeSize.isAccessibilitySize {
                         DSStatusDot(tone: SessionPanelText.statusTone(session), size: .small)
+                            .frame(height: DSSize.statusDotSlot)
                             .accessibilityHidden(true)
                     }
                     Text(SessionPanelText.header(session))
-                        .font(DSType.footnoteMedium)
+                        .font(DSType.footnote)
                         .foregroundStyle(DSColor.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 1)
+            .padding(.top, DSSpacing.lineGap)
         }
-        .padding(.leading, DSSpacing.xs)
+        .padding(.leading, DSSpacing.sm)
         .padding(.trailing, DSSpacing.sm)
-        .padding(.top, DSSpacing.xs)
-        .padding(.bottom, DSSpacing.ml)
+        .padding(.top, DSSpacing.sm)
+        .padding(.bottom, DSSpacing.md)
     }
 
     // MARK: Rows
@@ -136,7 +139,7 @@ struct SessionPanelSheet: View {
     private var usageRow: some View {
         SessionPanelRow("Usage", systemImage: "chart.bar", showsChevron: false) {
             Text(SessionPanelText.usage(session.usage))
-                .font(DSType.subheadline)
+                .font(DSType.detail)
                 .foregroundStyle(DSColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -153,25 +156,26 @@ struct SessionPanelSheet: View {
         case .loaded(let totals):
             let layout =
                 dynamicTypeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                : AnyLayout(HStackLayout(spacing: DSSpacing.xs))
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: DSSpacing.lineGap))
+                : AnyLayout(HStackLayout(spacing: DSSpacing.sm))
             layout {
                 Text(SessionPanelText.fileCount(totals.files))
-                    .font(DSType.subheadline)
+                    .font(DSType.detail)
                     .foregroundStyle(DSColor.textSecondary)
-                DSDiffCountLabel(additions: totals.added, deletions: totals.removed, scale: .regular)
+                    .lineLimit(1)
+                DSDiffCountLabel(additions: totals.added, deletions: totals.removed, font: DSType.detail)
             }
         case .asleep:
             Text(SessionPanelText.sandboxRowValue(session.workspace.state))
-                .font(DSType.subheadline)
+                .font(DSType.detail)
                 .foregroundStyle(DSColor.textSecondary)
         case .noRepository:
             Text("No repository")
-                .font(DSType.subheadline)
+                .font(DSType.detail)
                 .foregroundStyle(DSColor.textSecondary)
         case .unavailable:
             Text("Not loaded")
-                .font(DSType.subheadline)
+                .font(DSType.detail)
                 .foregroundStyle(DSColor.textSecondary)
         }
     }
@@ -180,7 +184,7 @@ struct SessionPanelSheet: View {
         Group {
             if session.workspace.state.known != .running {
                 Text(SessionPanelText.sandboxRowValue(session.workspace.state))
-                    .font(DSType.subheadline)
+                    .font(DSType.detail)
                     .foregroundStyle(DSColor.textSecondary)
             }
         }
@@ -190,7 +194,7 @@ struct SessionPanelSheet: View {
         Group {
             if let count = SessionPanelText.commandCount(running: runningCommands, ended: endedCommands) {
                 Text(count)
-                    .font(DSType.subheadline)
+                    .font(DSType.detail)
                     .foregroundStyle(DSColor.textSecondary)
             }
         }
@@ -237,7 +241,7 @@ private struct SessionPanelRow<Trailing: View>: View {
     var body: some View {
         if let action {
             Button(action: action) { content }
-                .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+                .buttonStyle(DSPressButtonStyle(.row))
                 .accessibilityHint(accessibilityHint ?? "")
         } else {
             content
@@ -247,8 +251,8 @@ private struct SessionPanelRow<Trailing: View>: View {
     private var content: some View {
         let layout =
             dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-            : AnyLayout(HStackLayout(spacing: DSSpacing.xs))
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DSSpacing.lineGap))
+            : AnyLayout(HStackLayout(spacing: DSSpacing.sm))
 
         return HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: DSSpacing.md) {
             Image(systemName: systemImage)
@@ -259,10 +263,12 @@ private struct SessionPanelRow<Trailing: View>: View {
 
             layout {
                 Text(title)
-                    .font(DSType.rowTitle)
+                    .font(DSType.body)
                     .foregroundStyle(DSColor.textPrimary)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                // The value takes the width it needs first, so a long one isn't squeezed into half the row.
                 trailing()
+                    .layoutPriority(1)
             }
 
             if showsChevron {
@@ -274,7 +280,7 @@ private struct SessionPanelRow<Trailing: View>: View {
             }
         }
         .padding(.horizontal, DSSpacing.md)
-        .frame(minHeight: DSSize.panelRowHeight)
+        .frame(minHeight: DSSize.rowHeight)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }

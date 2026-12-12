@@ -16,10 +16,10 @@ struct InboxRequestCard: View {
             HStack(alignment: .top, spacing: DSSpacing.md) {
                 badge
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                     HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
                         Text(kicker)
-                            .font(DSType.footnoteSemibold)
+                            .font(DSType.footnoteStrong)
                             .foregroundStyle(DSColor.statusNeedsYouText)
                             .lineLimit(2)
 
@@ -32,13 +32,13 @@ struct InboxRequestCard: View {
                             .lineLimit(1)
                     }
 
-                    Text(headline)
-                        .font(DSType.bodySemibold)
+                    headline
+                        .font(DSType.bodyStrong)
                         .foregroundStyle(DSColor.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    Text(detail)
-                        .font(DSType.caption)
+                    detail
+                        .font(DSType.detail)
                         .foregroundStyle(DSColor.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -73,7 +73,7 @@ struct InboxRequestCard: View {
                 }
             }
         }
-        .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : DSSize.cardBadge + DSSpacing.md)
+        .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : DSSize.rowIcon + DSSpacing.md)
     }
 
     private var secret: SecretRequest? {
@@ -89,25 +89,27 @@ struct InboxRequestCard: View {
         }
     }
 
-    private var headline: String {
+    /// A secret's name and its hosts are code, so they are set in the code face inside the sentence, one size under
+    /// the words around them, as inline code is in a message.
+    private var headline: Text {
         switch item.request {
         case .secret(let secret):
-            "Needs \(secret.name)"
+            Text("Needs \(Text(secret.name).font(DSType.codeStrong))")
         case .question(let question):
-            question.questions.first?.question ?? InboxFormat.title(of: item.session)
+            Text(question.questions.first?.question ?? InboxFormat.title(of: item.session))
         }
     }
 
-    private var detail: String {
+    private var detail: Text {
         let chat = InboxFormat.title(of: item.session)
         switch item.request {
         case .secret(let secret):
-            guard !secret.hosts.isEmpty else { return chat }
-            return "\(chat) · for \(secret.hosts.joined(separator: ", "))"
+            guard !secret.hosts.isEmpty else { return Text(chat) }
+            return Text("\(chat) · for \(Text(secret.hosts.joined(separator: ", ")).font(DSType.codeSmall))")
         case .question:
             // Not the run's state: asking a question ends the run, so the server calls it completed ("finished")
             // while the agent waits for the answer, and the card is itself the news that it waits.
-            return chat
+            return Text(chat)
         }
     }
 
@@ -119,10 +121,10 @@ struct InboxRequestCard: View {
         Image(systemName: secret == nil ? "questionmark.circle" : "exclamationmark.shield")
             .font(.system(size: 18, weight: .medium))
             .foregroundStyle(DSColor.statusNeedsYou)
-            .frame(width: DSSize.cardBadge, height: DSSize.cardBadge)
+            .frame(width: DSSize.rowIcon, height: DSSize.rowIcon)
             .background(
                 DSColor.statusNeedsYouSoft,
-                in: RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous)
+                in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
             )
             .accessibilityHidden(true)
     }

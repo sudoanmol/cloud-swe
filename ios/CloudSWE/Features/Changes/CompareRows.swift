@@ -32,19 +32,19 @@ struct CompareRow<Label: View>: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: DSSpacing.ms) {
+            HStack(spacing: DSSpacing.md) {
                 label
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if isSelected {
                     Image(systemName: "checkmark")
-                        .font(DSType.rowTitleSemibold)
+                        .font(DSType.bodyStrong)
                         .foregroundStyle(DSColor.accent)
                         .accessibilityHidden(true)
                 }
                 if opensPage {
                     Image(systemName: "chevron.right")
-                        .font(DSType.footnoteSemibold)
+                        .font(DSType.footnoteStrong)
                         .foregroundStyle(DSColor.chevron)
                         .accessibilityHidden(true)
                 }
@@ -53,7 +53,7 @@ struct CompareRow<Label: View>: View {
             .frame(minHeight: DSSize.menuRowHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+        .buttonStyle(DSPressButtonStyle(.row))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

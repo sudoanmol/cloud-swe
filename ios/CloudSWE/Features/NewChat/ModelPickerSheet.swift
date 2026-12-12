@@ -15,8 +15,8 @@ struct ModelPickerSheet: View {
             VStack(alignment: .leading, spacing: 0) {
                 header
                 models
-                DSSectionHeader("Thinking")
-                    .padding(.top, DSSpacing.xl)
+                DSSectionHeader("Thinking", alignment: .flush)
+                    .padding(.top, DSSpacing.sectionGap)
                     .padding(.bottom, DSSpacing.sm)
                 efforts
             }
@@ -50,7 +50,7 @@ struct ModelPickerSheet: View {
                         title: id.displayName, showsChevron: false, isSelected: choice.id == id,
                         showsSeparator: id != ModelID.allCases.last)
                 }
-                .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+                .buttonStyle(DSPressButtonStyle(.row))
             }
         }
     }
@@ -67,7 +67,7 @@ struct ModelPickerSheet: View {
                             title: effort.pickerName, showsChevron: false, isSelected: choice.effort == effort,
                             showsSeparator: effort != ThinkingEffort.allCases.last)
                     }
-                    .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+                    .buttonStyle(DSPressButtonStyle(.row))
                 }
             }
         } else {

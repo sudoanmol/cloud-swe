@@ -50,8 +50,8 @@ struct ChangesDiff: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, DSSpacing.sm)
         }
-        .frame(minHeight: DSSize.dropdownChipHeight)
-        .padding(.horizontal, DSSpacing.contentMargin)
+        .frame(minHeight: DSSize.controlCompact)
+        .padding(.horizontal, DSSpacing.screenMargin)
     }
 
     /// On one line, or the line counts under the file count when large text leaves no room for both.
@@ -61,7 +61,7 @@ struct ChangesDiff: View {
                 fileCount
                 lineCounts
             }
-            VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+            VStack(alignment: .leading, spacing: DSSpacing.xs) {
                 fileCount
                 lineCounts
             }
@@ -71,7 +71,7 @@ struct ChangesDiff: View {
 
     private var fileCount: some View {
         Text("^[\(changes.totals.files) file](inflect: true)")
-            .font(DSType.caption)
+            .font(DSType.footnote)
             .foregroundStyle(DSColor.textSecondary)
     }
 
@@ -85,14 +85,14 @@ struct ChangesDiff: View {
                 model.toggleAll()
             } label: {
                 Text(model.isAllFolded ? "Expand all" : "Collapse all")
-                    .font(DSType.captionMedium)
+                    .font(DSType.footnoteStrong)
                     .foregroundStyle(DSColor.textSecondary)
                     .frame(minHeight: DSSize.minTapTarget)
                     .contentShape(Rectangle())
             }
             .buttonStyle(DSPressButtonStyle())
             // The tap target reaches past the row, without making it taller.
-            .padding(.vertical, -DSSpacing.xxs)
+            .padding(.vertical, -DSSpacing.xs)
         }
     }
 }

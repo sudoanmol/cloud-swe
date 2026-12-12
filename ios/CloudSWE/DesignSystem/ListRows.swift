@@ -93,55 +93,60 @@ struct DSSettingsRow: View {
                     Image(systemName: badgeSystemImage)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(badgeTone.foreground)
-                        .frame(width: DSSize.settingsBadge, height: DSSize.settingsBadge)
+                        .frame(width: DSSize.rowIcon, height: DSSize.rowIcon)
                         .background(
                             badgeTone.background,
-                            in: RoundedRectangle(cornerRadius: DSRadius.badge, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: DSRadius.icon, style: .continuous)
                         )
                         .accessibilityHidden(true)
                 }
 
-                if dynamicTypeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+                // The value and the chevron sit closer to each other than the icon does to the title, which leaves a
+                // value such as "Opus 5.5 · Medium" its full width on the narrowest phone.
+                HStack(spacing: DSSpacing.sm) {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+                            titleBlock
+                            if let value {
+                                valueLabel(value)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        // The title keeps its line and its size; a value too long for what is left is cut short.
                         titleBlock
+                            .layoutPriority(1)
+
+                        Spacer(minLength: 0)
+
                         if let value {
                             valueLabel(value)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    titleBlock
 
-                    Spacer(minLength: DSSpacing.xs)
-
-                    if let value {
-                        valueLabel(value)
-                            .layoutPriority(1)
+                    if isSelected {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(DSColor.accent)
+                            .accessibilityHidden(true)
+                    } else if showsChevron {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DSColor.chevron)
+                            .accessibilityHidden(true)
                     }
-                }
-
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(DSColor.accent)
-                        .accessibilityHidden(true)
-                } else if showsChevron {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(DSColor.chevron)
-                        .accessibilityHidden(true)
                 }
             }
             .padding(.horizontal, DSSpacing.lg)
             .padding(.vertical, DSSpacing.md)
-            .frame(minHeight: DSSize.settingsRowHeight)
+            .frame(minHeight: DSSize.rowHeight)
             .contentShape(Rectangle())
 
             if showsSeparator {
                 Rectangle()
                     .fill(DSColor.separatorSubtle)
                     .frame(height: DSSize.hairline)
-                    .padding(.leading, badgeSystemImage != nil ? 58 : DSSpacing.lg)
+                    .padding(.leading, DSSpacing.lg + (badgeSystemImage != nil ? DSSize.rowIcon + DSSpacing.md : 0))
             }
         }
         .accessibilityElement(children: .combine)
@@ -149,14 +154,14 @@ struct DSSettingsRow: View {
     }
 
     private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
             Text(title)
-                .font(isTitleMonospaced ? DSType.monoBody : (isSelected ? DSType.rowTitleSemibold : DSType.rowTitle))
+                .font(isTitleMonospaced ? DSType.code : DSType.body)
                 .foregroundStyle(DSColor.textPrimary)
 
             if let subtitle {
                 Text(subtitle)
-                    .font(DSType.caption)
+                    .font(DSType.detail)
                     .foregroundStyle(DSColor.textSecondary)
             }
         }
@@ -164,7 +169,7 @@ struct DSSettingsRow: View {
 
     private func valueLabel(_ text: String) -> some View {
         Text(text)
-            .font(isValueMonospaced ? DSType.monoBody : DSType.body)
+            .font(isValueMonospaced ? DSType.codeSmall : DSType.detail)
             .foregroundStyle(DSColor.textSecondary)
             .lineLimit(1)
     }
@@ -196,23 +201,23 @@ struct DSActionRow: View {
                         .font(.system(size: 15, weight: .bold))
                         .accessibilityHidden(true)
                     Text(title)
-                        .font(DSType.bodyMedium)
+                        .font(DSType.body)
                 }
                 .foregroundStyle(DSColor.accent)
-                .frame(maxWidth: .infinity, minHeight: DSSize.panelRowHeight, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: DSSize.rowHeight, alignment: .leading)
                 .padding(.horizontal, DSSpacing.lg)
                 .contentShape(Rectangle())
 
             case .destructive:
                 Text(title)
-                    .font(DSType.rowTitleMedium)
+                    .font(DSType.body)
                     .foregroundStyle(DSColor.statusError)
-                    .frame(maxWidth: .infinity, minHeight: DSSize.panelRowHeight, alignment: .center)
+                    .frame(maxWidth: .infinity, minHeight: DSSize.rowHeight, alignment: .center)
                     .padding(.horizontal, DSSpacing.lg)
                     .contentShape(Rectangle())
             }
         }
-        .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+        .buttonStyle(DSPressButtonStyle(.row))
     }
 }
 
@@ -261,7 +266,7 @@ struct DSMenuRow<Trailing: View>: View {
                 Button(action: action) {
                     rowContent
                 }
-                .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+                .buttonStyle(DSPressButtonStyle(.row))
             } else {
                 rowContent
             }
@@ -279,7 +284,7 @@ struct DSMenuRow<Trailing: View>: View {
             }
 
             Text(title)
-                .font(DSType.rowTitle)
+                .font(DSType.body)
                 .foregroundStyle(tintColor)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -301,7 +306,7 @@ struct DSMenuRow<Trailing: View>: View {
         }
         .padding(.horizontal, DSSpacing.md)
         .padding(.vertical, DSSpacing.sm)
-        .frame(minHeight: layout == .leadingIcon ? DSSize.panelRowHeight : DSSize.menuRowHeight)
+        .frame(minHeight: layout == .leadingIcon ? DSSize.rowHeight : DSSize.menuRowHeight)
         .contentShape(Rectangle())
     }
 

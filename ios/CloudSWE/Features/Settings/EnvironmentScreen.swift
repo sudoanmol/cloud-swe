@@ -25,7 +25,7 @@ struct EnvironmentScreen: View {
 
             ScrollView {
                 content
-                    .padding(.bottom, 40)
+                    .padding(.bottom, DSSpacing.xxxl)
             }
             .refreshable { await store.environments.refresh() }
         }
@@ -68,7 +68,7 @@ struct EnvironmentScreen: View {
             Spacer(minLength: DSSpacing.sm)
 
             Text("Environment")
-                .font(DSType.rowTitleSemibold)
+                .font(DSType.bodyStrong)
                 .foregroundStyle(DSColor.textPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -80,7 +80,7 @@ struct EnvironmentScreen: View {
                 .frame(width: DSSize.circleButton, height: DSSize.circleButton)
         }
         .padding(.horizontal, DSSpacing.screenMargin)
-        .padding(.top, 2)
+        .padding(.top, DSSpacing.lineGap)
     }
 
     // MARK: Content
@@ -92,10 +92,10 @@ struct EnvironmentScreen: View {
             switch store.environments.state {
             case .loading:
                 ProgressView("Loading \(name)…")
-                    .font(DSType.subheadline)
+                    .font(DSType.detail)
                     .tint(DSColor.accent)
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 64)
+                    .padding(.top, DSSpacing.emptyStateTop)
             case .failed(let error):
                 DSEmptyStateView(
                     systemImage: "exclamationmark.triangle",
@@ -104,7 +104,7 @@ struct EnvironmentScreen: View {
                     actionTitle: "Try again",
                     action: { Task { await store.environments.refresh() } }
                 )
-                .padding(.top, 64)
+                .padding(.top, DSSpacing.emptyStateTop)
             case .loaded:
                 DSEmptyStateView(
                     systemImage: "tray",
@@ -113,7 +113,7 @@ struct EnvironmentScreen: View {
                     actionTitle: "Back",
                     action: { navigator.back() }
                 )
-                .padding(.top, 64)
+                .padding(.top, DSSpacing.emptyStateTop)
             }
         }
     }
@@ -122,9 +122,9 @@ struct EnvironmentScreen: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(environment.name)
                 .dsScreenTitleStyle()
-                .padding(.horizontal, DSSpacing.contentMargin)
-                .padding(.top, DSSpacing.ms)
-                .padding(.bottom, 18)
+                .padding(.horizontal, DSSpacing.screenMargin)
+                .padding(.top, DSSpacing.md)
+                .padding(.bottom, DSSpacing.lg)
 
             if let failure = store.environments.failure {
                 DSBannerCard(failure.settingsMessage, style: .compact(systemImage: "exclamationmark.triangle"))
@@ -253,7 +253,7 @@ private struct EnvironmentVariableRow: View {
         Button(action: action) {
             Group {
                 if dynamicTypeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+                    VStack(alignment: .leading, spacing: DSSpacing.xs) {
                         nameText
                         valueText
                     }
@@ -266,10 +266,10 @@ private struct EnvironmentVariableRow: View {
                 }
             }
             .padding(.horizontal, DSSpacing.lg)
-            .frame(minHeight: 52)
+            .frame(minHeight: DSSize.rowHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+        .buttonStyle(DSPressButtonStyle(.row))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(name), \(value)")
         .accessibilityHint("Edit variable")
@@ -277,14 +277,14 @@ private struct EnvironmentVariableRow: View {
 
     private var nameText: some View {
         Text(name)
-            .font(DSType.monoBody)
+            .font(DSType.code)
             .foregroundStyle(DSColor.textPrimary)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
     }
 
     private var valueText: some View {
         Text(value)
-            .font(DSType.monoBody)
+            .font(DSType.codeSmall)
             .foregroundStyle(DSColor.textTertiary)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
     }
@@ -302,7 +302,7 @@ private struct EnvironmentSecretRow: View {
         Button(action: action) {
             Group {
                 if dynamicTypeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: DSSpacing.xs) {
+                    VStack(alignment: .leading, spacing: DSSpacing.sm) {
                         details
                         replaceLabel
                     }
@@ -313,24 +313,24 @@ private struct EnvironmentSecretRow: View {
                     }
                 }
             }
-            .padding(.vertical, 11)
+            .padding(.vertical, DSSpacing.md)
             .padding(.horizontal, DSSpacing.lg)
-            .frame(minHeight: 52)
+            .frame(minHeight: DSSize.rowHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+        .buttonStyle(DSPressButtonStyle(.row))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(name). \(EnvironmentRules.hostsSummary(hosts)).")
         .accessibilityHint("Replace the value")
     }
 
     private var details: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
             Text(name)
-                .font(DSType.monoBody)
+                .font(DSType.code)
                 .foregroundStyle(DSColor.textPrimary)
 
-            Text(EnvironmentRules.hostsSummary(hosts))
+            hostsLine
                 .font(DSType.footnote)
                 .foregroundStyle(DSColor.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -338,9 +338,17 @@ private struct EnvironmentSecretRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// `EnvironmentRules.hostsSummary` with the host name in the code face.
+    private var hostsLine: Text {
+        guard let first = hosts.first else { return Text(EnvironmentRules.hostsSummary(hosts)) }
+        let host = Text(first).font(DSType.codeSmall)
+        if hosts.count == 1 { return Text("Only sent to \(host)") }
+        return Text("Only sent to \(host) and \(hosts.count - 1) more")
+    }
+
     private var replaceLabel: some View {
         Text("Replace")
-            .font(DSType.caption)
+            .font(DSType.detail)
             .foregroundStyle(DSColor.textTertiary)
     }
 }

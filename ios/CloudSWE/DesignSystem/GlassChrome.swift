@@ -149,7 +149,7 @@ struct DSGlassCircleButton: View {
                 .contentShape(Circle())
                 .modifier(CircleBackgroundModifier(appearance: appearance))
         }
-        .buttonStyle(DSPressButtonStyle(pressedScale: 0.94))
+        .buttonStyle(DSPressButtonStyle(.icon))
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.4 : 1.0)
         .accessibilityLabel(accessibilityLabel)
@@ -215,16 +215,16 @@ struct DSTitlePill: View {
 
         Button(action: action) {
             HStack(spacing: DSSpacing.sm) {
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                     Text(title)
-                        .font(DSType.subheadlineSemibold)
+                        .font(DSType.detailStrong)
                         .foregroundStyle(DSColor.textPrimary)
                         .lineLimit(1)
 
-                    HStack(spacing: 5) {
+                    HStack(spacing: DSSpacing.xs) {
                         DSStatusDot(tone: statusTone, size: .small)
                         Text(statusText)
-                            .font(DSType.micro)
+                            .font(DSType.footnote)
                             .foregroundStyle(DSColor.textSecondary)
                             .lineLimit(1)
                     }
@@ -241,12 +241,12 @@ struct DSTitlePill: View {
             .padding(.leading, DSSpacing.lg)
             .padding(.trailing, DSSpacing.md)
             .padding(.vertical, DSSpacing.xs)
-            .frame(minHeight: DSSize.titlePillHeight)
+            .frame(minHeight: DSSize.minTapTarget)
             .contentShape(pillShape)
             .dsGlassSurface(in: pillShape, interactive: true)
         }
         .dynamicTypeSize(.xSmall ... .accessibility2)
-        .buttonStyle(DSPressButtonStyle(pressedScale: 0.98))
+        .buttonStyle(DSPressButtonStyle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title), \(statusText)")
         .accessibilityHint("Opens session details")

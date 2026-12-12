@@ -45,7 +45,7 @@ struct CompareSheet: View {
                     }
                 }
                 .padding(.horizontal, DSSpacing.screenMargin)
-                .padding(.bottom, DSSpacing.ms)
+                .padding(.bottom, DSSpacing.md)
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in
                     // A search shortens the list; the sheet keeps its height while one is typed.
                     if search.isEmpty { pageHeight = height }
@@ -88,24 +88,24 @@ struct CompareSheet: View {
             CompareRow(isSelected: isBranch) {
                 choice = .branch(base: base)
             } label: {
-                title("Changes on this branch", isSelected: isBranch)
+                title("Changes on this branch")
             }
             CompareSeparator()
             CompareRow(isSelected: choice == .uncommitted) {
                 choice = .uncommitted
             } label: {
-                title("Uncommitted", isSelected: choice == .uncommitted)
+                title("Uncommitted")
             }
             CompareSeparator()
             CompareRow(isSelected: chosenCommit != nil, opensPage: true) {
                 search = ""
                 page = .commits
             } label: {
-                HStack(spacing: DSSpacing.ms) {
-                    title("A commit", isSelected: chosenCommit != nil)
+                HStack(spacing: DSSpacing.sm) {
+                    title("A commit")
                     if let chosenCommit {
                         Text(ChangesFormatting.shortSHA(chosenCommit))
-                            .font(DSType.monoBody)
+                            .font(DSType.code)
                             .foregroundStyle(DSColor.textSecondary)
                     }
                 }
@@ -162,17 +162,17 @@ struct CompareSheet: View {
             choice = .branch(base: base)
         } label: {
             let name = Text(ref.name)
-                .font(isSelected ? DSType.monoRow : DSType.monoBody)
+                .font(DSType.code)
                 .foregroundStyle(DSColor.textPrimary)
             let source = Text(ChangesFormatting.source(of: ref, in: repo))
                 .font(DSType.footnote)
                 .foregroundStyle(DSColor.textSecondary)
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: DSSpacing.ms) {
+                HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
                     name.lineLimit(1)
                     source.lineLimit(1)
                 }
-                VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+                VStack(alignment: .leading, spacing: DSSpacing.xs) {
                     name
                     source
                 }
@@ -185,19 +185,19 @@ struct CompareSheet: View {
         return CompareRow(isSelected: isSelected) {
             choice = .commit(sha: commit.sha)
         } label: {
-            let sha = Text(ChangesFormatting.shortSHA(commit.sha)).font(DSType.monoSmall)
+            let sha = Text(ChangesFormatting.shortSHA(commit.sha)).font(DSType.codeSmall)
             let author = Text(commit.author).font(DSType.footnote)
-            VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+            VStack(alignment: .leading, spacing: DSSpacing.xs) {
                 // Two lines keep the list short; at the largest text sizes that would cut most of a subject off.
-                title(commit.subject, isSelected: isSelected)
+                title(commit.subject)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: DSSpacing.xs) {
+                    HStack(spacing: DSSpacing.sm) {
                         sha
                         Text("·").font(DSType.footnote)
                         author.lineLimit(1)
                     }
-                    VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+                    VStack(alignment: .leading, spacing: DSSpacing.xs) {
                         sha
                         author
                     }
@@ -238,21 +238,21 @@ struct CompareSheet: View {
     private func sectionTitle(_ text: String) -> some View {
         Text(text)
             .dsSectionHeaderStyle()
-            .padding(.horizontal, DSSpacing.lg)
+            .padding(.horizontal, DSSpacing.screenMargin)
             .padding(.bottom, DSSpacing.sm)
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func title(_ text: String, isSelected: Bool) -> some View {
+    private func title(_ text: String) -> some View {
         Text(text)
-            .font(isSelected ? DSType.bodySemibold : DSType.body)
+            .font(DSType.body)
             .foregroundStyle(DSColor.textPrimary)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func note(_ text: String) -> some View {
         Text(text)
-            .font(DSType.subheadline)
+            .font(DSType.detail)
             .foregroundStyle(DSColor.textSecondary)
             .frame(maxWidth: .infinity, minHeight: DSSize.menuRowHeight, alignment: .leading)
     }

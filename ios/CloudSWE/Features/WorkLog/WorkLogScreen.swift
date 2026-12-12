@@ -51,7 +51,7 @@ struct WorkLogScreen: View {
             liveStarts: fixedStarts ?? seenStarts, turn: turn)
         return VStack(spacing: 0) {
             DSSheetHeader(title: "Work log", subtitle: log.summary.text) { navigator.dismissSheet() }
-                .padding(.horizontal, DSSpacing.contentMargin)
+                .padding(.horizontal, DSSpacing.screenMargin)
                 .padding(.bottom, DSSpacing.md)
 
             if log.steps.isEmpty {

@@ -10,7 +10,6 @@ struct SettingsScreen: View {
 
     @Environment(Navigator.self) private var navigator
     @Environment(\.openURL) private var openURL
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @AppStorage(SettingsDefaults.modelKey) private var defaultModel = SettingsDefaults.model
     @AppStorage(SettingsDefaults.effortKey) private var defaultEffort = SettingsDefaults.effort
@@ -46,7 +45,7 @@ struct SettingsScreen: View {
                 sandboxSection
                 signOutSection
             }
-            .padding(.bottom, 96)
+            .padding(.bottom, DSSpacing.xxxl)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(DSColor.background.ignoresSafeArea())
@@ -82,7 +81,7 @@ struct SettingsScreen: View {
                         showsSeparator: true
                     )
                 }
-                .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+                .buttonStyle(DSPressButtonStyle(.row))
                 .redacted(reason: keyIsLoading ? .placeholder : [])
 
                 Button {
@@ -94,11 +93,8 @@ struct SettingsScreen: View {
                         badgeSystemImage: "star",
                         badgeTone: .model
                     )
-                    // The row would break its label over two lines to give a long value room; both shrink instead.
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                    .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 1 : 0.75)
                 }
-                .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+                .buttonStyle(DSPressButtonStyle(.row))
             }
             .padding(.horizontal, DSSpacing.screenMargin)
         }
@@ -123,7 +119,7 @@ struct SettingsScreen: View {
                         showsSeparator: true
                     )
                 }
-                .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+                .buttonStyle(DSPressButtonStyle(.row))
 
                 environmentsRow
 
@@ -141,7 +137,7 @@ struct SettingsScreen: View {
             } label: {
                 environmentsLabel(value: "Try again")
             }
-            .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+            .buttonStyle(DSPressButtonStyle(.row))
         } else {
             Menu {
                 if environmentIsLoading {
@@ -290,17 +286,17 @@ private struct SettingsAccountCard: View {
     let store: AccountStore
 
     var body: some View {
-        HStack(spacing: DSSpacing.ml) {
+        HStack(spacing: DSSpacing.md) {
             avatar
 
             Text(title)
-                .font(DSType.rowTitleSemibold)
+                .font(DSType.bodyStrong)
                 .foregroundStyle(DSColor.textPrimary)
                 .lineLimit(1)
                 .redacted(reason: store.account.value == nil && store.error == nil ? .placeholder : [])
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, DSSpacing.ml)
+        .padding(.vertical, DSSpacing.lg)
         .padding(.horizontal, DSSpacing.lg)
         .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous))
         .accessibilityElement(children: .ignore)

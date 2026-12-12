@@ -52,7 +52,7 @@ struct ToolDetailSections: View {
                     }
                     .padding(DSSpacing.lg)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous))
+                    .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous))
                 }
             }
             section("Result") { codeOrNothing(result, empty: detail.isRunning ? "Not finished" : "No output") }
@@ -73,7 +73,6 @@ struct ToolDetailSections: View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
             Text(label)
                 .dsSectionHeaderStyle()
-                .padding(.horizontal, DSSpacing.xxs)
             content()
         }
     }
@@ -90,24 +89,24 @@ struct ToolDetailSections: View {
         Text(text)
             .font(DSType.footnote)
             .foregroundStyle(DSColor.textSecondary)
-            .padding(.horizontal, DSSpacing.xxs)
+            .padding(.horizontal, DSSpacing.xs)
     }
 
     private func prose(_ text: String) -> some View {
         Text(text)
-            .font(DSType.subheadline)
+            .font(DSType.detail)
             .foregroundStyle(DSColor.textPrimary)
             .lineSpacing(3)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(DSSpacing.lg)
-            .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous))
+            .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous))
     }
 
     private func card(@ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous))
+            .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous))
     }
 
     private func divider(after index: Int, of count: Int) -> some View {
@@ -124,7 +123,7 @@ struct ToolDetailSections: View {
             ForEach(results) { result in
                 let row = HStack(spacing: DSSpacing.sm) {
                     Text(result.text)
-                        .font(DSType.monoCode)
+                        .font(DSType.codeSmall)
                         .foregroundStyle(DSColor.textPrimary)
                         .lineLimit(3)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -136,12 +135,12 @@ struct ToolDetailSections: View {
                     }
                 }
                 .padding(.horizontal, DSSpacing.lg)
-                .padding(.vertical, DSSpacing.ms)
+                .padding(.vertical, DSSpacing.md)
                 .frame(minHeight: DSSize.minTapTarget)
                 .contentShape(Rectangle())
                 if let path = result.path {
                     Button { actions.openFile(path, result.line) } label: { row }
-                        .buttonStyle(.plain)
+                        .buttonStyle(DSPressButtonStyle(.row))
                         .accessibilityHint("Opens the file")
                 } else {
                     row
@@ -157,13 +156,13 @@ struct ToolDetailSections: View {
         card {
             ForEach(Array(results.enumerated()), id: \.element.id) { index, result in
                 Button { actions.openLink(result.url) } label: {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                         Text(result.title)
-                            .font(DSType.subheadlineMedium)
+                            .font(DSType.detail)
                             .foregroundStyle(DSColor.textPrimary)
                             .lineLimit(2)
                         Text(Self.display(result.url))
-                            .font(DSType.monoSmall)
+                            .font(DSType.codeSmall)
                             .foregroundStyle(DSColor.accentText)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -172,7 +171,7 @@ struct ToolDetailSections: View {
                                 .font(DSType.footnote)
                                 .foregroundStyle(DSColor.textSecondary)
                                 .lineLimit(3)
-                                .padding(.top, 2)
+                                .padding(.top, DSSpacing.lineGap)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -180,7 +179,7 @@ struct ToolDetailSections: View {
                     .padding(.vertical, DSSpacing.md)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DSPressButtonStyle(.row))
                 .accessibilityElement(children: .combine)
                 .accessibilityHint("Opens in the browser")
                 divider(after: index, of: results.count)
@@ -193,7 +192,7 @@ struct ToolDetailSections: View {
             ForEach(Array(urls.enumerated()), id: \.offset) { index, url in
                 Button { actions.openLink(url) } label: {
                     Text(Self.display(url))
-                        .font(DSType.monoCode)
+                        .font(DSType.codeSmall)
                         .foregroundStyle(DSColor.accentText)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -201,7 +200,7 @@ struct ToolDetailSections: View {
                         .padding(.horizontal, DSSpacing.lg)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DSPressButtonStyle(.row))
                 .accessibilityHint("Opens in the browser")
                 divider(after: index, of: urls.count)
             }
@@ -224,17 +223,17 @@ struct ToolDetailSections: View {
             ForEach(Array(fields.enumerated()), id: \.offset) { index, field in
                 HStack(alignment: .firstTextBaseline, spacing: DSSpacing.md) {
                     Text(field.label)
-                        .font(DSType.subheadline)
+                        .font(DSType.detail)
                         .foregroundStyle(DSColor.textSecondary)
                     Spacer(minLength: DSSpacing.sm)
                     Text(field.value)
-                        .font(DSType.monoCode)
+                        .font(DSType.codeSmall)
                         .foregroundStyle(DSColor.textPrimary)
                         .multilineTextAlignment(.trailing)
                         .textSelection(.enabled)
                 }
                 .padding(.horizontal, DSSpacing.lg)
-                .padding(.vertical, DSSpacing.ms)
+                .padding(.vertical, DSSpacing.md)
                 .frame(minHeight: DSSize.minTapTarget)
                 .accessibilityElement(children: .combine)
                 divider(after: index, of: fields.count)

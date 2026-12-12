@@ -126,39 +126,25 @@ struct DSStatusDot: View {
 
 /// Additions and removals label (`+412 −37`) with tabular digits and semantic green/red contrast.
 struct DSDiffCountLabel: View {
-    enum Scale {
-        case regular
-        case compact
-
-        var font: Font {
-            switch self {
-            case .regular: DSType.caption
-            case .compact: DSType.footnote
-            }
-        }
-    }
-
     let additions: Int
     let deletions: Int
-    let scale: Scale
-
-    init(additions: Int, deletions: Int, scale: Scale = .compact) {
-        self.additions = additions
-        self.deletions = deletions
-        self.scale = scale
-    }
+    /// The size of the text the counts sit beside, when that isn't `footnote`.
+    var font = DSType.footnote
 
     var body: some View {
-        HStack(spacing: DSSpacing.xs) {
+        HStack(spacing: DSSpacing.sm) {
             Text("+\(additions)")
                 .foregroundStyle(DSColor.statusSuccessText)
             Text("\u{2212}\(deletions)")
                 .foregroundStyle(DSColor.statusError)
         }
-        .font(scale.font)
+        .font(font)
         .monospacedDigit()
+        // A count is never broken across lines or cut short, however large.
+        .lineLimit(1)
+        .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(additions) lines added, \(deletions) lines removed")
+        .accessibilityLabel(Text("^[\(additions) line](inflect: true) added, ^[\(deletions) line](inflect: true) removed"))
     }
 }
 
@@ -218,7 +204,7 @@ struct DSMetadataPill: View {
     }
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: DSSpacing.xs) {
             if let systemImage {
                 Image(systemName: systemImage)
                     .font(.system(size: 11, weight: .bold))
@@ -226,13 +212,14 @@ struct DSMetadataPill: View {
                     .accessibilityHidden(true)
             }
             Text(text)
-                .font(isMonospaced ? DSType.monoSmall : (tone == .neutral ? DSType.footnoteMedium : DSType.footnoteSemibold))
+                .font(isMonospaced ? DSType.codeSmall : DSType.footnoteStrong)
+                .monospacedDigit()
                 .foregroundStyle(tone.foreground)
                 .lineLimit(1)
         }
-        .padding(.horizontal, DSSpacing.ms)
+        .padding(.horizontal, DSSpacing.md)
         .padding(.vertical, DSSpacing.xs)
-        .frame(minHeight: 28)
+        .frame(minHeight: DSSize.tagHeight)
         .background(tone.background, in: Capsule())
     }
 }

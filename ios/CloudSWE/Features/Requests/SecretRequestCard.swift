@@ -32,7 +32,7 @@ struct SecretRequestCard: View {
             subtitle: request.reason
         ) {
             BoundedCardScrollView(maxHeight: dynamicTypeSize.isAccessibilitySize ? 220 : 360) {
-                VStack(alignment: .leading, spacing: DSSpacing.ml) {
+                VStack(alignment: .leading, spacing: DSSpacing.md) {
                     secretValueField(draft: draft, isSending: isSending)
                     hostsSection(draft: draft, isSending: isSending)
 
@@ -79,8 +79,8 @@ struct SecretRequestCard: View {
                 DSColor.borderSubtle
             }
 
-        return VStack(alignment: .leading, spacing: DSSpacing.xxs) {
-            HStack(spacing: DSSpacing.ms) {
+        return VStack(alignment: .leading, spacing: DSSpacing.xs) {
+            HStack(spacing: DSSpacing.sm) {
                 SecureField(
                     "",
                     text: valueBinding,
@@ -100,9 +100,9 @@ struct SecretRequestCard: View {
                     }
                 } label: {
                     Text("Paste")
-                        .font(DSType.subheadlineSemibold)
+                        .font(DSType.detailStrong)
                         .foregroundStyle(DSColor.accentText)
-                        .padding(.horizontal, DSSpacing.xs)
+                        .padding(.horizontal, DSSpacing.sm)
                         .frame(minWidth: DSSize.minTapTarget, minHeight: DSSize.minTapTarget)
                         .contentShape(Rectangle())
                 }
@@ -111,9 +111,9 @@ struct SecretRequestCard: View {
                 .opacity(isSending ? 0.45 : 1)
                 .accessibilityLabel("Paste secret value")
             }
-            .padding(.leading, DSSpacing.ml)
-            .padding(.trailing, DSSpacing.xs)
-            .frame(minHeight: 50)
+            .padding(.leading, DSSpacing.md)
+            .padding(.trailing, DSSpacing.sm)
+            .frame(minHeight: DSSize.fieldHeight)
             .background(
                 DSColor.surfaceSubtle,
                 in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
@@ -138,21 +138,21 @@ struct SecretRequestCard: View {
         let hostProblem = draft.hostInputError ?? RequestHostRules.hostsProblem(draft.hosts)
         let showsHeader = request.header != EnvironmentLimits.defaultHeader
 
-        return VStack(alignment: .leading, spacing: DSSpacing.xs) {
+        return VStack(alignment: .leading, spacing: DSSpacing.sm) {
             HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
                 Text("Only sent to")
                     .dsSectionHeaderStyle()
 
                 if showsHeader {
-                    Spacer(minLength: DSSpacing.xs)
+                    Spacer(minLength: DSSpacing.sm)
                     Text("Header: \(request.header)")
-                        .font(DSType.monoSmall)
+                        .font(DSType.codeSmall)
                         .foregroundStyle(DSColor.textSecondary)
                         .lineLimit(1)
                 }
             }
 
-            WrappingFlowLayout(horizontalSpacing: DSSpacing.sm, verticalSpacing: DSSpacing.xxs) {
+            WrappingFlowLayout(horizontalSpacing: DSSpacing.sm, verticalSpacing: DSSpacing.xs) {
                 ForEach(draft.hosts, id: \.self) { host in
                     hostChip(host, isSending: isSending)
                 }
@@ -185,7 +185,7 @@ struct SecretRequestCard: View {
         } label: {
             HStack(spacing: DSSpacing.sm) {
                 Text(host)
-                    .font(DSType.monoCode)
+                    .font(DSType.codeSmall)
                     .foregroundStyle(isInvalid ? DSColor.statusError : DSColor.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
@@ -196,16 +196,16 @@ struct SecretRequestCard: View {
                     .accessibilityHidden(true)
             }
             .padding(.leading, DSSpacing.md)
-            .padding(.trailing, DSSpacing.ms)
+            .padding(.trailing, DSSpacing.sm)
             .padding(.vertical, DSSpacing.xs)
-            .frame(minHeight: 34)
+            .frame(minHeight: DSSize.controlCompact)
             .background(
                 isInvalid ? DSColor.statusErrorSoft : DSColor.surfaceSubtle,
-                in: RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous)
+                in: RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
             )
             .overlay {
                 if isInvalid {
-                    RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous)
+                    RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
                         .strokeBorder(DSColor.statusError, lineWidth: DSSize.hairline)
                 }
             }
@@ -228,18 +228,18 @@ struct SecretRequestCard: View {
             }
             focusedField = .newHost
         } label: {
-            HStack(spacing: DSSpacing.xs) {
+            HStack(spacing: DSSpacing.sm) {
                 Image(systemName: "plus")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(DSColor.textSecondary)
                     .accessibilityHidden(true)
 
                 Text("Add host")
-                    .font(DSType.caption)
+                    .font(DSType.footnoteStrong)
                     .foregroundStyle(DSColor.textSecondary)
             }
             .padding(.horizontal, DSSpacing.md)
-            .frame(minHeight: 34)
+            .frame(minHeight: DSSize.controlCompact)
             .overlay {
                 Capsule()
                     .strokeBorder(DSColor.borderSubtle, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
@@ -264,13 +264,13 @@ struct SecretRequestCard: View {
         )
         let hasText = !draft.newHostText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
-        return HStack(spacing: DSSpacing.xxs) {
+        return HStack(spacing: DSSpacing.xs) {
             TextField(
                 "",
                 text: hostBinding,
                 prompt: Text("api.example.com").foregroundStyle(DSColor.textPlaceholder)
             )
-                .font(DSType.monoCode)
+                .font(DSType.code)
                 .foregroundStyle(DSColor.textPrimary)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -284,7 +284,7 @@ struct SecretRequestCard: View {
             Button("Add") {
                 commitHost()
             }
-            .font(DSType.captionSemibold)
+            .font(DSType.detailStrong)
             .foregroundStyle(DSColor.accentText)
             .frame(minWidth: DSSize.minTapTarget, minHeight: DSSize.minTapTarget)
             .contentShape(Rectangle())
@@ -313,7 +313,7 @@ struct SecretRequestCard: View {
             .accessibilityLabel("Cancel adding host")
         }
         .padding(.leading, DSSpacing.md)
-        .padding(.trailing, DSSpacing.xxs)
+        .padding(.trailing, DSSpacing.xs)
         .frame(minHeight: DSSize.minTapTarget)
         .background(
             DSColor.surfaceSubtle,
@@ -381,15 +381,15 @@ struct SecretRequestCard: View {
     @ViewBuilder
     private func declineButton(isSending: Bool, isDeclining: Bool) -> some View {
         if isDeclining {
-            HStack(spacing: DSSpacing.xs) {
+            HStack(spacing: DSSpacing.sm) {
                 ProgressView()
                     .tint(DSColor.textSecondary)
                 Text("Declining…")
-                    .font(DSType.subheadlineMedium)
+                    .font(DSType.detail)
                     .foregroundStyle(DSColor.textSecondary)
             }
             .frame(minHeight: DSSize.minTapTarget)
-            .padding(.horizontal, DSSpacing.xs)
+            .padding(.horizontal, DSSpacing.sm)
         } else {
             DSSecondaryButton("Decline", style: .plain, isDisabled: isSending) {
                 focusedField = nil

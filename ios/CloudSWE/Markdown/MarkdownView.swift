@@ -15,7 +15,7 @@ struct MarkdownView: View {
             .lineSpacing(4)
             .textual.inlineStyle(
                 InlineStyle()
-                    .code(.font(DSType.monoBody))
+                    .code(.font(DSType.code))
                     .strong(.fontWeight(.semibold))
                     .link(.foregroundColor(DSColor.link))
             )
@@ -29,7 +29,7 @@ struct MarkdownView: View {
 private struct ChatCodeBlockStyle: StructuredText.CodeBlockStyle {
     func makeBody(configuration: Configuration) -> some View {
         StructuredText.DefaultCodeBlockStyle().makeBody(configuration: configuration)
-            .font(DSType.monoBody)
+            .font(DSType.code)
     }
 }
 

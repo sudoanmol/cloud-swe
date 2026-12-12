@@ -159,7 +159,7 @@ struct AppShell: View {
                     .accessibilityAddTraits(.isButton)
                     .transition(.opacity)
                 SessionPanelSheet(session: session, service: app.service)
-                    .padding(.top, DSSpacing.xxs)
+                    .padding(.top, DSSpacing.xs)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
             .accessibilityAddTraits(.isModal)

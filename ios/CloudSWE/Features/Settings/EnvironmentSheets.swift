@@ -386,7 +386,7 @@ private struct SettingsSheetLayout<Content: View>: View {
                 if let destructiveTitle, let onDestructive {
                     Button(action: onDestructive) {
                         Text(destructiveTitle)
-                            .font(DSType.rowTitleMedium)
+                            .font(DSType.body)
                             .foregroundStyle(DSColor.statusError)
                             .frame(maxWidth: .infinity, minHeight: DSSize.minTapTarget)
                             .contentShape(Rectangle())
@@ -436,9 +436,9 @@ private struct SettingsTextField: View {
     var isCode = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
             Text(title)
-                .font(DSType.footnoteSemibold)
+                .font(DSType.footnoteStrong)
                 .foregroundStyle(DSColor.textSecondary)
                 .accessibilityHidden(true)
 
@@ -449,7 +449,7 @@ private struct SettingsTextField: View {
                     TextField(prompt, text: $text)
                 }
             }
-            .font(isCode ? DSType.monoBody : DSType.body)
+            .font(isCode ? DSType.code : DSType.body)
             .foregroundStyle(DSColor.textPrimary)
             .textInputAutocapitalization(capitalization)
             .autocorrectionDisabled()
@@ -469,18 +469,18 @@ private struct SettingsReadOnlyField: View {
     let value: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
             Text(title)
-                .font(DSType.footnoteSemibold)
+                .font(DSType.footnoteStrong)
                 .foregroundStyle(DSColor.textSecondary)
                 .accessibilityHidden(true)
 
             Text(value)
-                .font(DSType.monoBody)
+                .font(DSType.code)
                 .foregroundStyle(DSColor.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, DSSpacing.md)
-                .padding(.vertical, DSSpacing.ms)
+                .padding(.vertical, DSSpacing.md)
                 .background(
                     DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
                 )

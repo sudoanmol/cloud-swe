@@ -1,141 +1,94 @@
 import SwiftUI
 import UIKit
 
-/// Dynamic Type-scaled typography tokens on the app's size scale.
-/// Allo for every word of text, OpenMono only for code: commands and their output, file names and paths, branches,
-/// commit SHAs, environment-variable and secret names, and repository slugs. A number that must not jitter (a timer,
-/// a count, a diff stat) is Allo with `.monospacedDigit()`, never mono.
+/// The app's whole type scale. Every text in the app takes one of these tokens; nothing sets a size of its own.
+///
+/// Allo for every word of text, in six sizes (34, 20, 17, 15, 13, 11) and two weights: regular for reading and
+/// semibold for emphasis. Bold is only for the screen title and the sign-in wordmark. OpenMono only for code, in
+/// three sizes (17, 15, 13): commands and their output, file names and paths, branches, commit SHAs,
+/// environment-variable and secret names and values, hosts and URLs. A repository's name is a name, so it is Allo.
+/// A number that must not jitter (a timer, a count, a diff stat) is Allo with `.monospacedDigit()`, never mono.
+///
+/// Pick a token by what the text is, not by how big it should look:
+///
+/// | The text is                                                              | Token            |
+/// | ------------------------------------------------------------------------ | ---------------- |
+/// | A tab's large title                                                      | `screenTitle`    |
+/// | The headline of a card, a sheet or an empty state                        | `title`          |
+/// | A row's title, message prose, typed input                                | `body`           |
+/// | An unread row's title, a bar or sheet title, a large button              | `bodyStrong`     |
+/// | A line under a title (a preview, a description, a tool step), a row's value | `detail`      |
+/// | A chip, a compact or text button, a banner's title                       | `detailStrong`   |
+/// | A time, a footer, a hint                                                 | `footnote`       |
+/// | A section header or kicker, a small text button, a status tag            | `footnoteStrong` |
+/// | A count in a badge                                                       | `badge`          |
+///
+/// Three rules place the rest. A line under a title, or a value beside it, is one size down from the title:
+/// `detail` under `body`, `footnote` under `detail`, `codeSmall` beside `code`. Code inside a sentence is one size
+/// down from the words around it: `code` in `body`, `codeSmall` in `detail` or `footnote`. A count set in a line of
+/// text (a chip's count, a diff stat) takes that line's size.
+///
+/// Semibold marks what is new or under way (an unread chat, the to-do being worked on), never what is selected: a
+/// checkmark or a fill says that, so a row or chip keeps its width when it is picked.
 nonisolated enum DSType {
-    // MARK: - Brand & Display
+    // MARK: - Allo: every word of text
 
-    /// Sign in screen wordmark: Allo Bold 56pt.
-    static let brandWordmark = allo(.bold, 56, relativeTo: .largeTitle)
+    /// The sign-in wordmark: 56pt bold. The one size outside the scale.
+    static let wordmark = allo(.bold, 56, relativeTo: .largeTitle)
 
-    /// Top-level screen title ("Chats", "Inbox", "Settings", "Search"): 34pt bold (`.largeTitle`).
+    /// A tab's large title ("Chats", "Inbox", "Settings"): 34pt bold.
     static let screenTitle = allo(.bold, 34, relativeTo: .largeTitle)
 
-    /// Docked request card headline and Work Log sheet title: 20pt bold (`.title3`).
-    static let cardTitle = allo(.bold, 20, relativeTo: .title3)
+    /// The headline of a card, a sheet or an empty state: 20pt semibold.
+    static let title = allo(.semibold, 20, relativeTo: .title3)
 
-    /// Empty state headline ("No chats yet", "Nothing needs you"): 20pt semibold (`.title3`).
-    static let emptyTitle = allo(.semibold, 20, relativeTo: .title3)
+    /// A row's title, message prose and typed input, and any text without its own font: 17pt regular.
+    static let body = allo(.regular, 17, relativeTo: .body)
 
-    /// Sign in tagline and New Chat composer body: 19pt regular, scaled relative to `.title3`.
-    static let leadBody = allo(.regular, 19, relativeTo: .title3)
+    /// An unread row's title, a navigation bar or sheet title, and a large button: 17pt semibold.
+    static let bodyStrong = allo(.semibold, 17, relativeTo: .body)
 
-    // MARK: - Rows & Body
+    /// A line under a title (a chat's preview, an option's description, a tool step), a row's value and empty-state
+    /// copy: 15pt regular.
+    static let detail = allo(.regular, 15, relativeTo: .subheadline)
 
-    /// Settings rows, Menu rows, Session panel rows, composer input, and any text without its own font: 17pt regular
-    /// (`.body`).
-    static let rowTitle = allo(.regular, 17, relativeTo: .body)
+    /// A chip, a compact or text button, the title pill and a banner's title: 15pt semibold.
+    static let detailStrong = allo(.semibold, 15, relativeTo: .subheadline)
 
-    /// Read chat row title and destructive button rows: 17pt medium (`.body`).
-    static let rowTitleMedium = allo(.medium, 17, relativeTo: .body)
-
-    /// Unread/active chat row title, nav/sheet titles, and full-width primary buttons: 17pt semibold (`.body`).
-    static let rowTitleSemibold = allo(.semibold, 17, relativeTo: .body)
-
-    /// Chat message prose (user bubble and assistant reply), and settings row values: 16pt regular (`.callout`).
-    static let body = allo(.regular, 16, relativeTo: .callout)
-
-    /// Answered question text and add-item accent rows: 16pt medium (`.callout`).
-    static let bodyMedium = allo(.medium, 16, relativeTo: .callout)
-
-    /// Inbox card title, option row title, and regular pill CTAs: 16pt semibold (`.callout`).
-    static let bodySemibold = allo(.semibold, 16, relativeTo: .callout)
-
-    /// Chat row preview, empty-state copy, and tool verb: 15pt regular (`.subheadline`).
-    static let subheadline = allo(.regular, 15, relativeTo: .subheadline)
-
-    /// Status subtitle ("Needs you · 2 requests"), to-do strip, segmented control, and the saved API key: 15pt
-    /// medium (`.subheadline`).
-    static let subheadlineMedium = allo(.medium, 15, relativeTo: .subheadline)
-
-    /// Title pill heading, compact pill buttons, and retry banner title: 15pt semibold (`.subheadline`).
-    static let subheadlineSemibold = allo(.semibold, 15, relativeTo: .subheadline)
-
-    // MARK: - Captions & Kickers
-
-    /// Relative timestamps, inbox subtitle, option descriptions, and regular diff counts: 14pt regular, scaled
-    /// relative to `.subheadline`.
-    static let caption = allo(.regular, 14, relativeTo: .subheadline)
-
-    /// Unselected filter chip, metadata chip, and working timer: 14pt medium, scaled relative to `.subheadline`.
-    static let captionMedium = allo(.medium, 14, relativeTo: .subheadline)
-
-    /// Selected filter chip, chip badge count, and model chip name: 14pt semibold, scaled relative to `.subheadline`.
-    static let captionSemibold = allo(.semibold, 14, relativeTo: .subheadline)
-
-    /// Uppercase section header ("ACTIVE", "TODAY", "MODEL"): 13pt semibold (`.footnote`).
-    static let sectionHeader = allo(.semibold, 13, relativeTo: .footnote)
-
-    /// Banner descriptions, footnotes, secondary timestamps, compact diff counts, and the voice timer: 13pt regular
-    /// (`.footnote`).
+    /// A time, a footer and a hint: 13pt regular.
     static let footnote = allo(.regular, 13, relativeTo: .footnote)
 
-    /// Running command elapsed time and panel subtitle: 13pt medium (`.footnote`).
-    static let footnoteMedium = allo(.medium, 13, relativeTo: .footnote)
+    /// A section header or kicker (through `dsSectionHeaderStyle()`), a small text button and a status tag: 13pt
+    /// semibold.
+    static let footnoteStrong = allo(.semibold, 13, relativeTo: .footnote)
 
-    /// Request kicker ("Secret request", "Fake clock"), pager ("1 of 2"), and exit badges: 13pt semibold (`.footnote`).
-    static let footnoteSemibold = allo(.semibold, 13, relativeTo: .footnote)
+    /// A count in a badge: 11pt semibold.
+    static let badge = allo(.semibold, 11, relativeTo: .caption2)
 
-    /// Settings footer version line: 12pt regular (`.caption`).
-    static let microRegular = allo(.regular, 12, relativeTo: .caption)
+    // MARK: - OpenMono: code only
 
-    /// Title pill status line ("Running · cloud-swe"): 12pt medium (`.caption`).
-    static let micro = allo(.medium, 12, relativeTo: .caption)
+    /// A secret's or variable's name as a card's headline: 17pt semibold mono, which sits level with `title`.
+    static let codeTitle = mono(.semibold, 17, relativeTo: .body)
 
-    /// Uppercase strip kicker ("LANDS AT THE NEXT STEP"): 12pt semibold (`.caption`).
-    static let microKicker = allo(.semibold, 12, relativeTo: .caption)
+    /// Code in body text, a file name in a row, a branch, an environment variable's name: 15pt regular mono.
+    static let code = mono(.regular, 15, relativeTo: .subheadline)
 
-    /// Tab bar notification badge count: 11pt bold (`.caption2`).
-    static let badge = allo(.bold, 11, relativeTo: .caption2)
+    /// A command as a headline, the open file's name: 15pt semibold mono.
+    static let codeStrong = mono(.semibold, 15, relativeTo: .subheadline)
 
-    // MARK: - Monospace (OpenMono): code only
-
-    /// Secret name heading on Secret request card: 19pt semibold mono.
-    static let monoTitle = mono(.semibold, 19, relativeTo: .title3)
-
-    /// Command headline (`$ pnpm ...`) in Command output sheet: 16pt medium mono.
-    static let monoCommandLarge = mono(.medium, 16, relativeTo: .callout)
-
-    /// Background command title row and a selected branch: 15pt medium mono.
-    static let monoRow = mono(.medium, 15, relativeTo: .subheadline)
-
-    /// Inline code, file names, environment-variable names and values: 14pt regular mono.
-    static let monoBody = mono(.regular, 14, relativeTo: .subheadline)
-
-    /// Work log command row: 14pt medium mono.
-    static let monoBodyMedium = mono(.medium, 14, relativeTo: .subheadline)
-
-    /// File viewer header file name: 14pt semibold mono.
-    static let monoBodySemibold = mono(.semibold, 14, relativeTo: .subheadline)
-
-    /// Running command pill, branch chips, hosts, and paths in a line of text: 13pt regular mono.
-    static let monoCode = mono(.regular, 13, relativeTo: .footnote)
-
-    /// Diff file card path header: 13pt medium mono.
-    static let monoCodeMedium = mono(.medium, 13, relativeTo: .footnote)
-
-    /// Chat row repository label, code block lines, and command output: 12pt regular mono.
-    static let monoSmall = mono(.regular, 12, relativeTo: .caption)
-
-    /// Modified file status letter ("M"): 12pt semibold mono.
-    static let monoSmallSemibold = mono(.semibold, 12, relativeTo: .caption)
-
-    /// Diff/file gutter line numbers and file header directory path: 11pt regular mono.
-    static let monoLineNumber = mono(.regular, 11, relativeTo: .caption2)
+    /// Code blocks, command output, line numbers, a variable's value, and a path, host or SHA inside a line of small
+    /// text: 13pt regular mono. The code viewer's web page uses the same size (`ios/web/src/style.css`).
+    static let codeSmall = mono(.regular, 13, relativeTo: .footnote)
 
     // MARK: - Font files
 
     /// The Allo faces the app bundles. Each is a static file at Allo's Text optical size.
     enum AlloWeight: CaseIterable {
-        case regular, medium, semibold, bold
+        case regular, semibold, bold
 
         var postScriptName: String {
             switch self {
             case .regular: "Allo-Regular"
-            case .medium: "Allo-Medium"
             case .semibold: "Allo-SemiBold"
             case .bold: "Allo-Bold"
             }
@@ -144,12 +97,11 @@ nonisolated enum DSType {
 
     /// The OpenMono faces the app bundles (Normal width, upright).
     enum MonoWeight: CaseIterable {
-        case regular, medium, semibold
+        case regular, semibold
 
         var postScriptName: String {
             switch self {
             case .regular: "OpenMono-Regular"
-            case .medium: "OpenMono-Medium"
             case .semibold: "OpenMono-SemiBold"
             }
         }
@@ -161,7 +113,7 @@ nonisolated enum DSType {
     static func scaledMonoUIFont(
         _ weight: MonoWeight = .regular,
         baseSize: CGFloat,
-        textStyle: UIFont.TextStyle = .caption1,
+        textStyle: UIFont.TextStyle = .footnote,
         traitCollection: UITraitCollection? = nil
     ) -> UIFont {
         scaled(uiFont(weight.postScriptName, size: baseSize), textStyle: textStyle, traitCollection: traitCollection)
@@ -213,30 +165,26 @@ nonisolated enum DSType {
     }
 }
 
-/// Applies the tracking, casing, and colour for named text styles.
+/// The text styles that are more than a font: tracking, case and colour go with them.
 extension View {
+    /// A tab's large title. Large text is tracked tighter.
     func dsScreenTitleStyle() -> some View {
         font(DSType.screenTitle)
             .tracking(-0.85)
             .foregroundStyle(DSColor.textPrimary)
     }
 
-    func dsBrandWordmarkStyle() -> some View {
-        font(DSType.brandWordmark)
+    func dsWordmarkStyle() -> some View {
+        font(DSType.wordmark)
             .tracking(-1.12)
             .foregroundStyle(DSColor.textPrimary)
     }
 
+    /// The one section header and kicker style ("ACTIVE", "MODEL", "LANDS AT THE NEXT STEP"): small capitals are
+    /// tracked wider.
     func dsSectionHeaderStyle() -> some View {
-        font(DSType.sectionHeader)
+        font(DSType.footnoteStrong)
             .tracking(0.52)
-            .textCase(.uppercase)
-            .foregroundStyle(DSColor.textSecondary)
-    }
-
-    func dsMicroKickerStyle() -> some View {
-        font(DSType.microKicker)
-            .tracking(0.36)
             .textCase(.uppercase)
             .foregroundStyle(DSColor.textSecondary)
     }

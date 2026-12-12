@@ -2,23 +2,18 @@ import SwiftUI
 
 // MARK: - Section Header
 
-/// Uppercase section header repeated across Chats, Inbox, Settings, Pickers, and Command output.
+/// The one section header: uppercase, at the screen's edge, in every tab, sheet and card. A section leaves
+/// `DSSpacing.sectionGap` above it and `DSSpacing.sm` between it and its content.
 struct DSSectionHeader: View {
     enum Alignment {
-        /// 16pt leading padding (Settings, Environment, Background commands, Pickers).
+        /// Starts at the screen's edge. For a header in a stack that has no margin of its own.
         case grouped
-        /// 4pt leading padding (Inbox, Search, Output cards).
-        case card
-        /// 44pt leading padding aligning with chat row titles past the status dot column.
-        case chatList
-        /// No extra horizontal padding.
+        /// Adds no margin. For a header inside a stack that already starts at the screen's edge.
         case flush
 
         var leadingPadding: CGFloat {
             switch self {
             case .grouped: DSSpacing.screenMargin
-            case .card: DSSpacing.xxs
-            case .chatList: DSSpacing.chatSectionIndent
             case .flush: 0
             }
         }
@@ -36,8 +31,7 @@ struct DSSectionHeader: View {
         Text(title)
             .dsSectionHeaderStyle()
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, alignment.leadingPadding)
-            .padding(.trailing, DSSpacing.contentMargin)
+            .padding(.horizontal, alignment.leadingPadding)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -67,11 +61,11 @@ struct DSChatStatusColumn: View {
                     .frame(width: DSSize.statusDotLarge, height: DSSize.statusDotLarge)
             }
         }
-        .frame(width: DSSize.statusDotSlot, alignment: .center)
+        .frame(width: DSSize.statusDotSlot, height: DSSize.statusDotSlot, alignment: .center)
     }
 }
 
-/// Monospace repository tag displayed on the trailing edge of a chat row (`cloud-swe`, `bubbles`).
+/// The repository's name on the trailing edge of a chat row (`cloud-swe`, `bubbles`). A name, so it is Allo.
 struct DSRepoLabel: View {
     let name: String
 
@@ -81,7 +75,7 @@ struct DSRepoLabel: View {
 
     var body: some View {
         Text(name)
-            .font(DSType.monoSmall)
+            .font(DSType.footnote)
             .foregroundStyle(DSColor.textSecondary)
             .lineLimit(1)
             .truncationMode(.middle)
@@ -100,14 +94,14 @@ struct DSRelativeTimeLabel: View {
 
     var body: some View {
         Text(text)
-            .font(isActive ? DSType.captionMedium : DSType.caption)
+            .font(DSType.footnote)
             .foregroundStyle(isActive ? DSColor.accent : DSColor.textSecondary)
             .monospacedDigit()
             .lineLimit(1)
     }
 }
 
-/// Shared chat list row combining status dot column, title, relative time, preview/status line, and mono repo label.
+/// Shared chat list row combining status dot column, title, relative time, preview/status line, and repository name.
 /// Switches to a stacked layout at accessibility Dynamic Type sizes to prevent clipping.
 struct DSChatListRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -148,12 +142,12 @@ struct DSChatListRow: View {
         VStack(spacing: 0) {
             HStack(alignment: .top, spacing: DSSpacing.md) {
                 DSChatStatusColumn(tone: statusTone, showsHalo: isRunning)
-                    .padding(.top, statusTone == .unread ? 7 : 6)
+                    .padding(.top, DSSpacing.xs)
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                     if dynamicTypeSize.isAccessibilitySize {
                         Text(title)
-                            .font(isEmphasized ? DSType.rowTitleSemibold : DSType.rowTitleMedium)
+                            .font(isEmphasized ? DSType.bodyStrong : DSType.body)
                             .foregroundStyle(DSColor.textPrimary)
                             .fixedSize(horizontal: false, vertical: true)
 
@@ -171,7 +165,7 @@ struct DSChatListRow: View {
                     } else {
                         HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
                             Text(title)
-                                .font(isEmphasized ? DSType.rowTitleSemibold : DSType.rowTitleMedium)
+                                .font(isEmphasized ? DSType.bodyStrong : DSType.body)
                                 .foregroundStyle(DSColor.textPrimary)
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -179,7 +173,7 @@ struct DSChatListRow: View {
                             DSRelativeTimeLabel(relativeTime, isActive: isRunning)
                         }
 
-                        HStack(alignment: .firstTextBaseline, spacing: DSSpacing.ms) {
+                        HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
                             Text(preview)
                                 .font(previewFont)
                                 .foregroundStyle(previewColor)
@@ -195,7 +189,7 @@ struct DSChatListRow: View {
             }
             .padding(.vertical, DSSpacing.md)
             .padding(.leading, DSSpacing.screenMargin)
-            .padding(.trailing, DSSpacing.contentMargin)
+            .padding(.trailing, DSSpacing.screenMargin)
             .frame(minHeight: DSSize.minTapTarget)
             .contentShape(Rectangle())
 
@@ -203,7 +197,7 @@ struct DSChatListRow: View {
                 Rectangle()
                     .fill(DSColor.separator)
                     .frame(height: DSSize.hairline)
-                    .padding(.leading, DSSpacing.chatSectionIndent)
+                    .padding(.leading, DSSpacing.chatTitleIndent)
             }
         }
         .accessibilityElement(children: .combine)
@@ -215,7 +209,7 @@ struct DSChatListRow: View {
     }
 
     private var previewFont: Font {
-        previewTone == .needsYou ? DSType.subheadlineMedium : DSType.subheadline
+        DSType.detail
     }
 
     private var accessibilityLabel: String {

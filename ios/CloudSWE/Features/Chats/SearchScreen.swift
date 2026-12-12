@@ -20,7 +20,7 @@ struct SearchScreen: View {
                 ProgressView()
                     .accessibilityLabel("Searching")
                     .frame(maxWidth: .infinity)
-                    .padding(.top, ChatsMetrics.emptyTop)
+                    .padding(.top, DSSpacing.emptyStateTop)
                     .chatListChrome()
             case .failed(let search, let error):
                 ListFailureRow(title: "Search didn't work", error: error) { await search.results.refresh() }
@@ -60,7 +60,7 @@ struct SearchScreen: View {
                 }
             }
         } header: {
-            DSSectionHeader("Chats", alignment: .card)
+            DSSectionHeader("Chats", alignment: .flush)
                 .listRowInsets(EdgeInsets())
         }
         NextPageRow(list: search.results)
@@ -75,8 +75,8 @@ private struct SearchCount: View {
         let count = search.results.rows.count
         let more = search.results.hasMore
         let noun = count == 1 && !more ? "chat matches" : "chats match"
-        Text("\(count)\(more ? "+" : "") \(noun) \(Text("“\(search.query)”").bold())")
-            .font(DSType.subheadline)
+        Text("\(count)\(more ? "+" : "") \(noun) \(Text("“\(search.query)”").fontWeight(.semibold))")
+            .font(DSType.detail)
             .foregroundStyle(DSColor.textSecondary)
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -94,16 +94,16 @@ struct SearchResultRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: DSSpacing.ms) {
+            HStack(spacing: DSSpacing.md) {
                 DSChatStatusColumn(tone: content.statusTone, showsHalo: content.isRunning)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                     Text(highlighted(content.title, font: nil))
-                        .font(DSType.bodySemibold)
+                        .font(DSType.bodyStrong)
                         .foregroundStyle(DSColor.textPrimary)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                    Text(highlighted(content.detail, font: DSType.caption.weight(.semibold)))
-                        .font(DSType.caption)
+                    Text(highlighted(content.detail, font: DSType.detailStrong))
+                        .font(DSType.detail)
                         .foregroundStyle(DSColor.textTertiary)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
                 }

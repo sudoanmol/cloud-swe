@@ -7,10 +7,10 @@ struct ChatPreviewCard: View {
     let now: Date
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.ms) {
-            VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: DSSpacing.md) {
+            VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                 Text(ChatText.title(chat))
-                    .font(DSType.rowTitleSemibold)
+                    .font(DSType.bodyStrong)
                     .foregroundStyle(DSColor.textPrimary)
                 Text(ChatText.headline(chat, now: now))
                     .font(DSType.footnote)
@@ -20,7 +20,7 @@ struct ChatPreviewCard: View {
                 .fill(DSColor.separatorSubtle)
                 .frame(height: DSSize.hairline)
             Text(ChatText.preview(chat))
-                .font(DSType.subheadline)
+                .font(DSType.detail)
                 .foregroundStyle(DSColor.textPrimary)
             if chat.preview != nil {
                 Text("Newest message")
@@ -30,7 +30,7 @@ struct ChatPreviewCard: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, DSSpacing.lg)
-        .padding(.horizontal, 18)
+        .padding(.horizontal, DSSpacing.lg)
         .frame(width: ChatsMetrics.previewWidth, alignment: .leading)
         .background(DSColor.surface)
         .accessibilityElement(children: .combine)

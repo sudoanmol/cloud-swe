@@ -25,13 +25,13 @@ struct FileRow: View {
                     .foregroundStyle(DSColor.textTertiary)
                     .frame(width: iconWidth)
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                     Text(entry.name)
-                        .font(entry.opensAsFolder ? DSType.subheadlineMedium : DSType.monoBody)
+                        .font(DSType.code)
                         .foregroundStyle(DSColor.textPrimary)
                     if showsFolder, !entry.folderPath.isEmpty {
                         Text(entry.folderPath)
-                            .font(DSType.monoLineNumber)
+                            .font(DSType.codeSmall)
                             .foregroundStyle(DSColor.textSecondary)
                     }
                 }
@@ -39,12 +39,12 @@ struct FileRow: View {
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, DSSpacing.ml)
-            .padding(.vertical, showsFolder ? DSSpacing.xs : DSSpacing.xxs)
+            .padding(.horizontal, DSSpacing.md)
+            .padding(.vertical, showsFolder ? DSSpacing.sm : DSSpacing.xs)
             .frame(minHeight: DSSize.minTapTarget)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DSPressButtonStyle(.row))
         .disabled(entry.kind.known == .other || entry.kind.known == nil)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)

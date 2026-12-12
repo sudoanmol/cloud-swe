@@ -49,7 +49,7 @@ nonisolated enum WorkLogLayout {
         }
 
         enum Detail: Hashable, Sendable {
-            /// File names, commands, a pattern or a repository: drawn in the code font.
+            /// File names, commands, a pattern or a URL: drawn in the code font.
             case code(String)
             /// A thought's first line: drawn as secondary prose.
             case prose(String)

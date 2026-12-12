@@ -124,26 +124,26 @@ private struct MissingKeyBanner: View {
     var body: some View {
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: DSSpacing.sm))
-            : AnyLayout(HStackLayout(spacing: DSSpacing.ms))
+            : AnyLayout(HStackLayout(spacing: DSSpacing.sm))
         Button(action: action) {
             layout {
                 Image(systemName: "key")
-                    .font(DSType.rowTitle)
+                    .font(DSType.body)
                     .accessibilityHidden(true)
                 Text("Add your Anthropic API key to start a chat")
-                    .font(DSType.captionMedium)
+                    .font(DSType.detail)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text("Add key")
-                    .font(DSType.captionSemibold)
+                    .font(DSType.detailStrong)
             }
             .foregroundStyle(DSColor.statusNeedsYouText)
             .padding(.horizontal, DSSpacing.md)
-            .padding(.vertical, DSSpacing.ms)
+            .padding(.vertical, DSSpacing.md)
             .frame(minHeight: DSSize.minTapTarget)
             .background(DSColor.statusNeedsYouSoft, in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
             .contentShape(Rectangle())
         }
-        .buttonStyle(DSPressButtonStyle(pressedScale: 0.98))
+        .buttonStyle(DSPressButtonStyle(.row))
     }
 }

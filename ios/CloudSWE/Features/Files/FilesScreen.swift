@@ -31,7 +31,7 @@ struct FilesScreen: View {
         .environment(\.defaultMinListRowHeight, 0)
         .listSectionSpacing(DSSpacing.md)
         .contentMargins(.horizontal, DSSpacing.dockMargin, for: .scrollContent)
-        .contentMargins(.top, DSSpacing.xs, for: .scrollContent)
+        .contentMargins(.top, DSSpacing.sm, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(DSColor.background)
         .overlay { state }
@@ -142,17 +142,17 @@ private struct FolderHeader: View {
                 if path.isEmpty {
                     Text("In the sandbox")
                 } else {
-                    Text("In the sandbox · \(Text(path).font(DSType.monoCode))")
+                    Text("In the sandbox · \(Text(path).font(DSType.codeSmall))")
                 }
             }
-            .font(DSType.caption)
+            .font(DSType.footnote)
             .foregroundStyle(DSColor.textSecondary)
             .lineLimit(3)
             .truncationMode(.middle)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Button("Refresh", action: refresh)
-                .font(DSType.captionMedium)
+                .font(DSType.footnoteStrong)
                 .foregroundStyle(DSColor.textSecondary)
                 .frame(minHeight: DSSize.minTapTarget)
                 .contentShape(Rectangle())
@@ -178,7 +178,7 @@ private struct CutShortNote: View {
             .foregroundStyle(DSColor.textSecondary)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
-            .padding(.top, DSSpacing.xs)
+            .padding(.top, DSSpacing.sm)
     }
 }
 

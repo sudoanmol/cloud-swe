@@ -128,7 +128,7 @@ nonisolated struct CardRoom: Equatable {
 
     /// The chat header's row below the status bar, and some air, which the card may not cover. The title pill is two
     /// lines tall (about 46 pt) and sits 4 pt down, so the air is about 10 pt.
-    static let headerClearance = DSSize.circleButton + DSSpacing.xxs + DSSpacing.md
+    static let headerClearance = DSSize.circleButton + DSSpacing.xs + DSSpacing.md
 
     /// From just under the chat's header to the card's bottom edge, in the window's coordinates.
     static func room(cardBottom: CGFloat, statusBarHeight: CGFloat) -> CGFloat {

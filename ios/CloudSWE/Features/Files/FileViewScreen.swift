@@ -65,7 +65,7 @@ struct FileViewScreen: View {
                 Spacer(minLength: 0)
                 buttons
             }
-            VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+            VStack(alignment: .leading, spacing: DSSpacing.xs) {
                 linesChip
                 HStack(spacing: DSSpacing.sm) { buttons }
             }
@@ -73,14 +73,14 @@ struct FileViewScreen: View {
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .padding(.horizontal, DSSpacing.screenMargin)
-        .padding(.top, DSSpacing.xs)
-        .padding(.bottom, DSSpacing.xxs)
+        .padding(.top, DSSpacing.sm)
+        .padding(.bottom, DSSpacing.xs)
     }
 
     @ViewBuilder private var linesChip: some View {
         if let lines {
             DSMetadataPill(FileViewText.linesChip(lines), tone: .accent)
-                .frame(minHeight: DSSize.chipHeight)
+                .frame(minHeight: DSSize.controlCompact)
                 .fixedSize()
         }
     }
@@ -149,11 +149,11 @@ private struct WrapChip: View {
     var body: some View {
         Button(action: action) {
             Text("Wrap")
-                .font(DSType.footnoteMedium)
+                .font(DSType.footnoteStrong)
                 .foregroundStyle(isOn ? DSColor.accentText : DSColor.textPrimary)
                 .padding(.horizontal, DSSpacing.md)
                 .padding(.vertical, DSSpacing.xs)
-                .frame(minHeight: DSSize.chipHeight)
+                .frame(minHeight: DSSize.controlCompact)
                 .background(isOn ? DSColor.accentSoft : DSColor.surface, in: Capsule())
                 .frame(minHeight: DSSize.minTapTarget)
                 .contentShape(Rectangle())
@@ -170,12 +170,12 @@ private struct FileTitle: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(FilePaths.name(of: path))
-                .font(DSType.monoBodySemibold)
+                .font(DSType.codeStrong)
                 .foregroundStyle(DSColor.textPrimary)
             let folder = FilePaths.folder(of: path)
             if !folder.isEmpty {
                 Text(folder)
-                    .font(DSType.monoLineNumber)
+                    .font(DSType.codeSmall)
                     .foregroundStyle(DSColor.textSecondary)
             }
         }

@@ -10,12 +10,6 @@
 
 @font-face {
   font-family: 'OpenMono';
-  font-weight: 500;
-  src: url('fonts/OpenMono-Medium.ttf');
-}
-
-@font-face {
-  font-family: 'OpenMono';
   font-weight: 600;
   src: url('fonts/OpenMono-SemiBold.ttf');
 }
@@ -28,8 +22,8 @@
 
 @font-face {
   font-family: 'Allo';
-  font-weight: 500;
-  src: url('fonts/Allo-Medium.otf');
+  font-weight: 600;
+  src: url('fonts/Allo-SemiBold.otf');
 }
 
 :root {
@@ -120,7 +114,9 @@ diffs-container {
 .list-footer {
   padding: 16px 16px 24px;
   text-align: center;
-  font: calc(13px * var(--cv-scale)) / 1.4 'Allo', system-ui;
+  font:
+    calc(13px * var(--cv-scale)) / 1.4 'Allo',
+    system-ui;
   color: light-dark(#6c6f85, #a6adc8);
 }
 

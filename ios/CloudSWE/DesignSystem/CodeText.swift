@@ -29,14 +29,14 @@ struct DSInlineCode: View {
 
     var body: some View {
         Text(text)
-            .font(DSType.monoBody)
+            .font(DSType.code)
             .foregroundStyle(tone.color)
     }
 
     /// Creates an `AttributedString` fragment for embedding inline code inside prose `Text`.
     nonisolated static func attributed(_ text: String, tone: Tone = .primary) -> AttributedString {
         var result = AttributedString(text)
-        result.font = DSType.monoBody
+        result.font = DSType.code
         result.foregroundColor = tone.color
         return result
     }
@@ -255,11 +255,11 @@ struct DSCodeBlock: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             if showsCardBackground {
-                RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous)
+                RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
                     .fill(DSColor.surface)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: showsCardBackground ? DSRadius.xl : 0, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: showsCardBackground ? DSRadius.block : 0, style: .continuous))
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { width in
@@ -283,23 +283,23 @@ struct DSCodeBlock: View {
                             if showsLineNumbers {
                                 let gutterText = offset == 0 ? (pair.line.lineNumber.map(String.init) ?? " ") : " "
                                 Text(gutterText)
-                                    .font(DSType.monoLineNumber)
+                                    .font(DSType.codeSmall)
                                     .monospacedDigit()
                                     .foregroundStyle(DSColor.textTertiary)
-                                    .frame(width: gutterWidth - DSSpacing.ms, alignment: .trailing)
-                                    .padding(.trailing, DSSpacing.ms)
+                                    .frame(width: gutterWidth - DSSpacing.sm, alignment: .trailing)
+                                    .padding(.trailing, DSSpacing.sm)
                                     .accessibilityHidden(true)
                             }
 
                             Text(visualLine.text.isEmpty ? " " : visualLine.text)
-                                .font(DSType.monoSmall)
+                                .font(DSType.codeSmall)
                                 .foregroundStyle(DSColor.textPrimary)
                                 .lineLimit(1)
                                 .fixedSize(horizontal: allowOverflow, vertical: false)
                                 .frame(maxWidth: allowOverflow ? nil : .infinity, alignment: .leading)
                         }
                         .padding(.horizontal, showsCardBackground ? DSSpacing.md : 0)
-                        .padding(.vertical, 2)
+                        .padding(.vertical, DSSpacing.lineGap)
                     }
                 }
                 .frame(minWidth: minRowWidth, alignment: .leading)
@@ -317,9 +317,9 @@ struct DSCodeBlock: View {
     }
 
     private var characterAdvance: CGFloat {
-        // Measure OpenMono 12pt advance scaled for the current Dynamic Type size.
+        // Measure the advance of `DSType.codeSmall` (OpenMono 13pt) scaled for the current Dynamic Type size.
         let traits = UITraitCollection(preferredContentSizeCategory: uiContentSizeCategory)
-        let uiFont = DSType.scaledMonoUIFont(baseSize: 12, textStyle: .caption1, traitCollection: traits)
+        let uiFont = DSType.scaledMonoUIFont(baseSize: 13, textStyle: .footnote, traitCollection: traits)
         let width = ("M" as NSString).size(withAttributes: [.font: uiFont]).width
         return max(6, width)
     }
