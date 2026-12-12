@@ -95,6 +95,8 @@ export const ApiErrorCode = z.enum([
   'run_not_active',
   'session_busy',
   'compaction_running',
+  // A manual compaction of a conversation whose context is under twice what a summary keeps: it would cut too little.
+  'nothing_to_compact',
   'session_settling',
   // A rewind while the active conversation has a run, a queued message, a cancellation in flight or a compaction.
   'session_not_idle',
