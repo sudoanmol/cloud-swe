@@ -91,9 +91,12 @@ private struct SampleApp: View {
     @State private var app: AppModel
 
     init(state: SampleState) {
+        let service = SampleService(state)
+        // A new chat takes about three seconds to start, then gets a reply, so the whole flow can be watched.
+        service.actLikeTheServer()
         _app = State(
             initialValue: AppModel(
-                auth: SampleAuth(), service: SampleService(state),
+                auth: SampleAuth(), service: service,
                 outboxDirectory: FileManager.default.temporaryDirectory
                     .appending(path: "sample-outbox-\(UUID().uuidString)"),
                 fetchAvatar: { _ in Sample.avatarBytes() }))

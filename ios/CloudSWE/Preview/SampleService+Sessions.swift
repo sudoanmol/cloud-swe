@@ -18,7 +18,8 @@ nonisolated extension SampleService {
             let session = Sample.session(
                 id: id, title: nil,
                 model: Sample.model(request.model?.id ?? .opus, effort: request.model?.effort ?? .default),
-                workspace: .starting, environment: request.environment, run: .idle,
+                // The server answers once the sandbox runs; without `actLikeTheServer` it stays starting, for tests.
+                workspace: box.playsAgent ? .running : .starting, environment: request.environment, run: .idle,
                 repos: request.repo.map { [Sample.repo(url: $0.url)] } ?? [],
                 createdAt: box.state.now, updatedAt: box.state.now)
             box.state.add(session)
@@ -105,7 +106,7 @@ nonisolated extension SampleService {
     func submitMessage(
         _ request: SubmitMessageRequest, to conversation: ConversationRef
     ) async throws -> OperationReceipt {
-        try await answer(.submitMessage(request, conversation)) { box in
+        let receipt = try await answer(.submitMessage(request, conversation)) { box in
             if let first = box.receipts[request.operationId] {
                 guard case .message(let body, let ref, let receipt) = first, body == request, ref == conversation else {
                     throw ServiceError.refusal(.operationConflict)
@@ -153,6 +154,8 @@ nonisolated extension SampleService {
             box.receipts[request.operationId] = .message(request, conversation, receipt)
             return receipt
         }
+        reply(to: receipt.runId, in: conversation)
+        return receipt
     }
 
     /// A waiting message is withdrawn and restored. Cancelling the run itself ends it at once and restores every

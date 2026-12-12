@@ -20,6 +20,9 @@ nonisolated struct SampleBox: Sendable {
     var standing: [SampleRoute: SampleBehaviour] = [:]
     var receipts: [OperationID: SampleReceipt] = [:]
     var streams: [ConversationRef: [Int: Stream]] = [:]
+    /// Set by `actLikeTheServer()`: new chats start with a running sandbox, and a message that starts a run gets a reply.
+    var playsAgent = false
+    var thinking: Duration = .zero
     private var serial = 0
 
     init(state: SampleState) {
