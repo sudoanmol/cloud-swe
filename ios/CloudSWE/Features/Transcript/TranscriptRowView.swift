@@ -289,7 +289,7 @@ private struct ToolLine: View {
                     .layoutPriority(1)
                 if let target = summary.target {
                     Text(target)
-                        .font(DSType.monoBody)
+                        .font(summary.isTargetCode ? DSType.monoBody : DSType.subheadline)
                         .foregroundStyle(DSColor.textPrimary)
                         .lineLimit(wraps ? nil : 1)
                         .truncationMode(.middle)
@@ -341,8 +341,7 @@ private struct RunningPill: View {
         HStack(spacing: DSSpacing.sm) {
             ArcSpinner()
                 .frame(width: 18)
-            Text(summary.runningText)
-                .font(DSType.monoCode)
+            summary.styledText(prose: DSType.footnote, code: DSType.monoCode)
                 .foregroundStyle(DSColor.textPrimary)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                 .truncationMode(.middle)
@@ -416,5 +415,15 @@ private struct SummarisedDivider: View {
 
     private var line: some View {
         Rectangle().fill(DSColor.separatorSubtle).frame(height: DSSize.hairline)
+    }
+}
+
+extension ToolSummary {
+    /// The verb and target as one line: the verb in the text font and the target in the code font when it is code.
+    /// A shell command is the command alone, all code.
+    func styledText(prose: Font, code: Font) -> Text {
+        if isCommand, let target { return Text(target).font(code) }
+        guard let target else { return Text(verb).font(prose) }
+        return Text("\(Text(verb).font(prose)) \(Text(target).font(isTargetCode ? code : prose))")
     }
 }

@@ -10,8 +10,11 @@ nonisolated struct ToolSummary: Hashable, Sendable {
 
     let icon: Icon
     let verb: String
-    /// The path, command, pattern or address, drawn in the code font.
+    /// The path, command, pattern, address or search query the call acted on.
     let target: String?
+    /// The target is code (a path, command, pattern or address), drawn in the code font. A web search's query is
+    /// words, drawn in the text font.
+    let isTargetCode: Bool
     let added: Int?
     let removed: Int?
     let failed: Bool
@@ -45,7 +48,7 @@ nonisolated struct ToolSummary: Hashable, Sendable {
         case "ls":
             self.init(.folder, "Listed", path ?? ".")
         case "web_search":
-            self.init(.web, "Searched the web for", tool.string("query"))
+            self.init(.web, "Searched the web for", tool.string("query"), isTargetCode: false)
         case "web_fetch":
             self.init(.web, "Read", tool.firstURL)
         case "codemode":
@@ -58,13 +61,15 @@ nonisolated struct ToolSummary: Hashable, Sendable {
             self.init(.other, "Used \(tool.name)", nil)
         }
         if case .failed = tool.outcome {
-            self = ToolSummary(icon, verb, target, added: added, removed: removed, failed: true, isCommand: isCommand)
+            self = ToolSummary(
+                icon, verb, target, added: added, removed: removed, failed: true, isCommand: isCommand,
+                isTargetCode: isTargetCode)
         }
     }
 
     private init(
         _ icon: Icon, _ verb: String, _ target: String?, added: Int? = nil, removed: Int? = nil, failed: Bool = false,
-        isCommand: Bool = false
+        isCommand: Bool = false, isTargetCode: Bool = true
     ) {
         self.icon = icon
         self.verb = verb
@@ -73,6 +78,7 @@ nonisolated struct ToolSummary: Hashable, Sendable {
         self.removed = removed
         self.failed = failed
         self.isCommand = isCommand
+        self.isTargetCode = isTargetCode
     }
 
     /// The words for a call still running: the command itself, or the verb and target.

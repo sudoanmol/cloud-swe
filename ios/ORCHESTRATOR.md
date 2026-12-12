@@ -48,8 +48,12 @@ against a real server.
    When the drawn look fights the system control, take the system's and note it.
 3. **Two themes from one set of tokens.** Catppuccin Latte (light) and Mocha (dark), following the system setting.
    No colour literal outside `DesignSystem/`.
-4. **Fonts:** system for text, JetBrains Mono for code, paths and commands, Instrument Serif only where the board
-   uses it. Text uses Dynamic Type styles, so sizes scale.
+4. **Fonts:** Allo for all text and OpenMono for code, through `DSType` only (no `.font(.system…)` except an SF
+   Symbol's size). Mono is only for code: commands and their output, file names and paths, branches, commit SHAs,
+   environment-variable and secret names, and repository slugs. Everything else is Allo, settings values, labels,
+   statuses, timers and counts included; a number that must not jitter is Allo with `.monospacedDigit()`. The owner
+   set this on 12 Dec ("Mono should only be for code related things as well as file names"), and it overrides the
+   board's fonts. Text uses Dynamic Type styles, so sizes scale.
 5. **Swift 6, main-actor by default, `@Observable` models, no third-party packages** unless you name what the
    system lacks. Check any iOS 26 or 27 API against the Xcode MCP's `DocumentationSearch` before using it.
 6. **Stay in your folder.** Each worker owns the folders its task names and edits nothing else. Need a change in

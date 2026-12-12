@@ -82,7 +82,6 @@ struct SettingsScreen: View {
                     DSSettingsRow(
                         title: "Anthropic key",
                         value: keyValue,
-                        isValueMonospaced: true,
                         badgeSystemImage: "key",
                         badgeTone: .key,
                         showsSeparator: true
@@ -178,7 +177,6 @@ struct SettingsScreen: View {
         DSSettingsRow(
             title: "Environments",
             value: value,
-            isValueMonospaced: true,
             badgeSystemImage: "cloud",
             badgeTone: .environment,
             showsSeparator: true

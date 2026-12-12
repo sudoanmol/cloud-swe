@@ -56,7 +56,6 @@ struct DSRowsGalleryView: View {
                         DSSettingsRow(
                             title: "Anthropic key",
                             value: "Added",
-                            isValueMonospaced: true,
                             badgeSystemImage: "key",
                             badgeTone: .key,
                             showsSeparator: true

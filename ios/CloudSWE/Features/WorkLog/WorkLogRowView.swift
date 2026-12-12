@@ -286,11 +286,10 @@ private struct WorkLogCallRow: View {
                         .font(DSType.monoCode)
                         .foregroundStyle(DSColor.textPrimary)
                 } else if let path, summary.icon == .file || summary.icon == .edit {
-                    Text("\(summary.verb) \(path)")
-                        .font(DSType.monoCode)
+                    Text("\(Text(summary.verb).font(DSType.subheadline)) \(Text(path).font(DSType.monoCode))")
                         .foregroundStyle(DSColor.textPrimary)
                 } else {
-                    Text([summary.verb, summary.target].compactMap(\.self).joined(separator: " "))
+                    summary.styledText(prose: DSType.subheadline, code: DSType.monoCode)
                         .foregroundStyle(DSColor.textSecondary)
                 }
             }

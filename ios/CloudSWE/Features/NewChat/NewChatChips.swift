@@ -63,8 +63,7 @@ struct NewChatChips: View {
             }
         } label: {
             MenuChipLabel(
-                title: model.environment ?? "No environment", systemImage: "square.2.layers.3d",
-                isMonospaced: model.environment != nil)
+                title: model.environment ?? "No environment", systemImage: "square.2.layers.3d")
         }
         .accessibilityLabel("Environment, \(model.environment ?? "none")")
     }
@@ -74,7 +73,6 @@ struct NewChatChips: View {
 private struct MenuChipLabel: View {
     let title: String
     let systemImage: String
-    let isMonospaced: Bool
 
     var body: some View {
         HStack(spacing: DSSpacing.xs) {
@@ -82,7 +80,7 @@ private struct MenuChipLabel: View {
                 .font(.system(size: 13, weight: .semibold))
                 .accessibilityHidden(true)
             Text(title)
-                .font(isMonospaced ? DSType.monoCode : DSType.captionSemibold)
+                .font(DSType.captionSemibold)
                 .lineLimit(1)
         }
         .foregroundStyle(DSColor.textPrimary)

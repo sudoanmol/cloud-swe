@@ -1,17 +1,35 @@
 /* The page around the library's own look. The library styles the diff; this sets only the code font and size, the
  * surface behind the list, and the few things the app adds to a file header. */
 
-/* The app bundles JetBrains Mono; the scheme handler serves it from the app's resources. */
+/* The app bundles OpenMono for code and Allo for words; the scheme handler serves both from the app's resources. */
 @font-face {
-  font-family: 'JetBrains Mono';
+  font-family: 'OpenMono';
   font-weight: 400;
-  src: url('fonts/JetBrainsMono-Regular.ttf');
+  src: url('fonts/OpenMono-Regular.ttf');
 }
 
 @font-face {
-  font-family: 'JetBrains Mono';
+  font-family: 'OpenMono';
   font-weight: 500;
-  src: url('fonts/JetBrainsMono-Medium.ttf');
+  src: url('fonts/OpenMono-Medium.ttf');
+}
+
+@font-face {
+  font-family: 'OpenMono';
+  font-weight: 600;
+  src: url('fonts/OpenMono-SemiBold.ttf');
+}
+
+@font-face {
+  font-family: 'Allo';
+  font-weight: 400;
+  src: url('fonts/Allo-Regular.otf');
+}
+
+@font-face {
+  font-family: 'Allo';
+  font-weight: 500;
+  src: url('fonts/Allo-Medium.otf');
 }
 
 :root {
@@ -42,9 +60,11 @@ body {
   padding-bottom: env(safe-area-inset-bottom);
 }
 
-/* The library's own sizes (13px on 20px), scaled with the user's text size. */
+/* The library's own sizes (13px on 20px), scaled with the user's text size. Code and the header's file name are
+ * OpenMono; the header's words and counts are Allo (below). */
 diffs-container {
-  --diffs-font-family: 'JetBrains Mono', ui-monospace, monospace;
+  --diffs-font-family: 'OpenMono', ui-monospace, monospace;
+  --diffs-header-font-family: 'OpenMono', ui-monospace, monospace;
   --diffs-font-size: calc(13px * var(--cv-scale));
   --diffs-line-height: calc(20px * var(--cv-scale));
 }
@@ -77,6 +97,7 @@ diffs-container {
 }
 
 .note {
+  font-family: 'Allo', system-ui;
   color: var(--diffs-fg-number);
   white-space: nowrap;
 }
@@ -84,7 +105,8 @@ diffs-container {
 .counts {
   display: flex;
   gap: 1ch;
-  font-family: var(--diffs-font-family);
+  font-family: 'Allo', system-ui;
+  font-variant-numeric: tabular-nums;
 }
 
 .counts .additions {
@@ -98,7 +120,7 @@ diffs-container {
 .list-footer {
   padding: 16px 16px 24px;
   text-align: center;
-  font: calc(13px * var(--cv-scale)) / 1.4 system-ui;
+  font: calc(13px * var(--cv-scale)) / 1.4 'Allo', system-ui;
   color: light-dark(#6c6f85, #a6adc8);
 }
 

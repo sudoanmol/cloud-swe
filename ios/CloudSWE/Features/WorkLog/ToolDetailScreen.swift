@@ -138,7 +138,7 @@ struct ToolDetailScreen: View {
                         .accessibilityHidden(true)
                 }
                 Text(headline)
-                    .font(DSType.monoCommandLarge)
+                    .font(Self.isProse(detail.content) ? DSType.bodyMedium : DSType.monoCommandLarge)
                     .foregroundStyle(DSColor.textPrimary)
                     .textSelection(.enabled)
             }
@@ -293,6 +293,11 @@ struct ToolDetailScreen: View {
             try? await Task.sleep(for: .seconds(1.5))
             if !Task.isCancelled { copied = false }
         }
+    }
+
+    /// A web search's query is words, so its headline is in the text font; every other headline is code.
+    private static func isProse(_ content: ToolDetailContent) -> Bool {
+        if case .webSearch = content { true } else { false }
     }
 
     private static func count(_ count: Int, _ noun: String) -> String {
