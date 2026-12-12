@@ -188,8 +188,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             image: { [images] ref in try await images.image(ref) })
     }
 
-    /// "Try again" on a failed run sends the person's newest message again, as a new message
-    /// (`TranscriptLayout.retryMessage(in:)`).
+    /// "Try again" on a failed run sends the person's message that started it again, as a new message, or "Try
+    /// again." when the server's text started it (`TranscriptLayout.retryMessage(in:)`).
     private func retry() {
         guard !isRetrying else { return }
         let message = TranscriptLayout.retryMessage(in: store.entries) ?? RetryMessage(text: "Try again.", images: [])
