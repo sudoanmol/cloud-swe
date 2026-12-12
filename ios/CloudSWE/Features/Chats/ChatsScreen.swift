@@ -64,8 +64,7 @@ struct ChatsScreen: View {
         .task(id: chip == .archived) {
             if chip == .archived { await store.archived.refresh() }
         }
-        .navigationTitle("Chats")
-        .toolbarTitleDisplayMode(.large)
+        .tabTitle("Chats")
         .toolbar { toolbar }
         .modifier(ChatAlerts(actions: actions))
     }
@@ -84,9 +83,6 @@ struct ChatsScreen: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .largeTitle) {
-            ChatsLargeTitle("Chats")
-        }
         ToolbarItem(placement: .topBarTrailing) {
             Button("New chat", systemImage: "square.and.pencil") {
                 navigator.present(.newChat)
@@ -95,6 +91,20 @@ struct ChatsScreen: View {
             .tint(DSColor.accent)
             .disabled(store.chats.isOffline)
         }
+    }
+}
+
+extension View {
+    /// The title of one of the four tabs: large, on the same row as the tab's toolbar buttons, so it sits in the same
+    /// place on every tab. The tab's own buttons stay trailing: this mode moves leading and centred items to overflow.
+    func tabTitle(_ title: String) -> some View {
+        navigationTitle(title)
+            .toolbarTitleDisplayMode(.inlineLarge)
+            .toolbar {
+                ToolbarItem(placement: .largeTitle) {
+                    ChatsLargeTitle(title)
+                }
+            }
     }
 }
 

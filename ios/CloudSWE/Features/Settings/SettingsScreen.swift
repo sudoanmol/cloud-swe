@@ -34,14 +34,9 @@ struct SettingsScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Settings")
-                    .dsScreenTitleStyle()
-                    .padding(.horizontal, DSSpacing.contentMargin)
-                    .padding(.top, 54)
-
                 SettingsAccountCard(store: accountStore)
                     .padding(.horizontal, DSSpacing.screenMargin)
-                    .padding(.top, DSSpacing.lg)
+                    .padding(.top, DSSpacing.sm)
 
                 if let failure = loadFailure {
                     failureNotice(failure)
@@ -55,7 +50,7 @@ struct SettingsScreen: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(DSColor.background.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
+        .tabTitle("Settings")
         .refreshable { await load(refreshingAccount: true) }
         .task { await load() }
         .sheet(isPresented: $isNamingEnvironment) {
