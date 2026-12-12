@@ -472,16 +472,11 @@ final class Outbox {
         }
     }
 
+    /// Drops an item that can't go on (an unreadable image file, an undecodable record) and answers everyone waiting
+    /// on it the way `finish` does, so a started chat's first-message waiter hears too.
     private func handleUnexpectedError(_ error: any Error, for operationId: OperationID) {
         Self.logger.error("Unexpected outbox error for \(operationId.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)")
-        storage.remove(operationId: operationId)
-        records.removeAll { $0.operationId == operationId }
-        pending.removeAll { $0.id == operationId }
-
-        let itemWaiters = waiters.removeValue(forKey: operationId) ?? []
-        for waiter in itemWaiters {
-            waiter.continuation.resume(throwing: error)
-        }
+        finish(operationId: operationId, outcome: .failed(ServiceError(thrown: error)))
     }
 
     // MARK: - State Transitions

@@ -163,6 +163,26 @@ struct OutboxStartChatTests {
         #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
     }
 
+    @Test("An unexpected error after the chat was created still answers the first message's waiter")
+    func unexpectedErrorAfterCreationAnswersTheMessage() async throws {
+        struct Unreadable: Error {}
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let service = OutboxTestService(onSubmit: { _, _, _ in throw Unreadable() })
+        let outbox = Outbox(service: service, directory: dir, sleep: { _ in })
+        let first = message()
+
+        var told: [SessionID] = []
+        await #expect(throws: ServiceError.badAnswer(status: 0)) {
+            try await outbox.startChat(request(), firstMessage: first) { told.append($0.session.id) }
+        }
+        #expect(told == [created.session])
+        #expect(outbox.pending.isEmpty)
+        #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
+        #expect(outbox.recentEvents.last == OutboxEvent(
+            id: first.operationId, sessionID: created.session, outcome: .failed(.badAnswer(status: 0))))
+    }
+
     @Test("The first message's images go to the new chat, after its creation and before the message")
     func imagesWaitForTheSession() async throws {
         let dir = try makeTempDir()
