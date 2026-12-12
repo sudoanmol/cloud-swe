@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// 12: one background command's output. It reads when it opens and on pull to refresh, appending what the command
-/// wrote since; it never polls.
+/// 12: one background command's output. It reads when it opens, then every couple of seconds while the command runs
+/// and the screen is open, appending what the command wrote since. A pull to refresh reads at once.
 struct BackgroundOutputScreen: View {
     let sessionID: SessionID
     let commandID: BackgroundCommandID
@@ -39,13 +39,18 @@ struct BackgroundOutputScreen: View {
                 content
             }
             .scrollBounceBehavior(.always)
+            // A running command's log follows its newest line; a finished one opens at the top.
+            .defaultScrollAnchor(model.isRunning ? .bottom : .top, for: .sizeChanges)
             .refreshable { await model.refresh() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(DSColor.background)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .task { await model.load() }
+        .task {
+            await model.load()
+            await model.follow()
+        }
     }
 
     private var header: some View {
