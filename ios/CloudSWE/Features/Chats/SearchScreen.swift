@@ -40,7 +40,7 @@ struct SearchScreen: View {
         .searchField(model)
         .task(id: model.query) { await model.queryChanged() }
         .refreshable { await store.searchResults?.results.refresh() }
-        .tabTitle("Search")
+        .searchTabTitle("Search")
         .toolbar {
             if case .results(let search) = phase {
                 ToolbarItem(placement: .largeSubtitle) {
