@@ -94,6 +94,7 @@ struct DSComposerShell: View {
             }
 
             TextField(placeholder, text: $text, prompt: promptText, axis: .vertical)
+                .accessibilityLabel("Message")
                 .font(DSType.rowTitle)
                 .foregroundStyle(DSColor.textPrimary)
                 .lineLimit(1...6)
