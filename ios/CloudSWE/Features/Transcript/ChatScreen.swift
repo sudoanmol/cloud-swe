@@ -31,6 +31,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     /// True while a Try again is on its way, so a second tap doesn't send the message twice.
     @State private var isRetrying = false
     @State private var isKeyboardUp = false
+    /// The person is typing into a card in the dock; the composer gives it its room meanwhile.
+    @State private var isTypingInDock = false
     /// Where the transcript is scrolled. It opens at the newest message and follows it there whenever the person's
     /// message lands, wherever they had scrolled to, as a messaging app does.
     @State private var position = ScrollPosition(edge: .bottom)
@@ -150,6 +152,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     private var dock: some View {
         VStack(spacing: DSSpacing.sm) {
             requests
+                .onPreferenceChange(DockTypingKey.self) { isTypingInDock = $0 }
             // The placeholder says it when nothing is on screen yet. With the transcript up it stays, but nothing new
             // reaches it: say so here rather than freeze without a word.
             if case .refused(let message) = store.connection, !showsPlaceholder {
@@ -169,7 +172,9 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
                     }
                 }
             }
-            composer
+            if !isTypingInDock {
+                composer
+            }
         }
         .padding(.horizontal, DSSpacing.dockMargin)
         .padding(.bottom, DSSpacing.xs)
@@ -261,6 +266,14 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
 }
 
 /// The to-do strip's words: the task in progress (or next), its place in the list, and how much is done.
+/// True while the person types into a card in the chat's dock: a question's own answer or note, a secret's value or a
+/// host. The chat hides its composer meanwhile. With the keyboard up the card needs that room: without it, the hosts a
+/// secret goes to scrolled out of sight while its value was typed.
+struct DockTypingKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
 nonisolated struct TodoProgress: Hashable, Sendable {
     let title: String
     let text: String

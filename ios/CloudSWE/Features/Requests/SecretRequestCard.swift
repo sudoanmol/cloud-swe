@@ -56,6 +56,7 @@ struct SecretRequestCard: View {
             footer(draft: draft, submission: submission)
         }
         .accessibilityElement(children: .contain)
+        .preference(key: DockTypingKey.self, value: focusedField != nil)
     }
 
     // MARK: - Secret Value

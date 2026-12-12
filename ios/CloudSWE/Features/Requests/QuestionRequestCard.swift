@@ -10,6 +10,8 @@ struct QuestionRequestCard: View {
     let model: RequestsModel
 
     @State private var expandedPreviewOptions: Set<String> = []
+    /// The field being typed into, named by its accessibility label.
+    @FocusState private var typing: String?
 
     var body: some View {
         let draft = model.questionDraft(for: question)
@@ -57,6 +59,7 @@ struct QuestionRequestCard: View {
                 footer(draft: draft, currentItem: currentItem, itemDraft: itemDraft, submission: submission)
             }
             .accessibilityElement(children: .contain)
+            .preference(key: DockTypingKey.self, value: typing != nil)
         }
     }
 
@@ -147,6 +150,7 @@ struct QuestionRequestCard: View {
                     .foregroundStyle(DSColor.textPrimary)
                     .lineLimit(1...4)
                     .disabled(isSending)
+                    .focused($typing, equals: "Something else")
                     .accessibilityLabel("Something else")
             }
             .padding(.horizontal, DSSpacing.ml)
@@ -241,6 +245,7 @@ struct QuestionRequestCard: View {
             .foregroundStyle(DSColor.textPrimary)
             .lineLimit(1...3)
             .disabled(isDisabled)
+            .focused($typing, equals: accessibilityLabel)
             .padding(.horizontal, DSSpacing.ml)
             .padding(.vertical, DSSpacing.ms)
             .frame(minHeight: DSSize.minTapTarget)
