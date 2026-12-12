@@ -194,10 +194,13 @@ struct SessionListCurrentTests {
         await store.chats.refresh()
         let row = try #require(store.chats.rows.first { $0.title == "Dark mode for the scoreboard" })
         #expect(!row.isRunning)
-        store.fold(newer(row, run: .running(RunID(Sample.uuid(1)))))
+        // A minute newer than the newest row, so the fold must move it to the top.
+        let newest = try #require(store.chats.rows.map(\.updatedAt).max())
+        let later = newest.timeIntervalSince(row.updatedAt) + 60
+        store.fold(newer(row, run: .running(RunID(Sample.uuid(1))), by: later))
         let folded = try #require(store.chats.rows.first { $0.id == row.id })
         #expect(folded.isRunning)
-        #expect(folded.updatedAt == row.updatedAt.addingTimeInterval(60))
+        #expect(folded.updatedAt == row.updatedAt.addingTimeInterval(later))
         #expect(folded.preview == row.preview)
         // It is now the newest, so it leads the list.
         #expect(store.chats.rows.first?.id == row.id)
