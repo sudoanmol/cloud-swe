@@ -58,6 +58,11 @@ struct ChatHost: View {
         )
         // The server's session now says what was picked, or something else changed it: stop showing the pick.
         .onChange(of: store.session?.model) { chat.pickedModel = nil }
+        // What the person watches here is read, up to the newest message, so the list doesn't call it unread after.
+        // The store only streams while the chat is on screen, so nothing is marked read behind the person's back.
+        .onChange(of: store.session?.updatedAt, initial: true) {
+            if let session = store.session { app.readState.markRead(session.id, updatedAt: session.updatedAt) }
+        }
     }
 }
 
