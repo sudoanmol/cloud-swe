@@ -111,7 +111,7 @@ struct AppShell: View {
         case .sheet(.newChat):
             NewChatScreen(model: app.newChat)
         case .sheet(.repoPicker):
-            RepoPicker(model: app.newChat)
+            RepoPicker(model: app.newChat, repositories: app.repositories)
         case .sheet(.modelPicker):
             if let chat = chatPickingModel {
                 ChatModelPicker(chat: chat)
@@ -171,9 +171,10 @@ struct AppShell: View {
 /// 08 over New chat: the repository goes to the new chat's choices.
 private struct RepoPicker: View {
     @Bindable var model: NewChatModel
+    let repositories: RepositoriesStore
 
     var body: some View {
-        RepoPickerSheet(sessions: model.sessions, selection: $model.repo)
+        RepoPickerSheet(sessions: model.sessions, repositories: repositories, selection: $model.repo)
     }
 }
 

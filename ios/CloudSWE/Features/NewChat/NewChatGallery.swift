@@ -48,7 +48,19 @@ private enum NewChatGallery {
                 RepoPickerGalleryScreen(service: SampleService(repositories))
             },
             GalleryEntry("repo-picker", state: "empty", artboard: "08 Repo picker") {
-                RepoPickerGalleryScreen(service: SampleService(SampleState()), selected: nil)
+                var state = SampleState()
+                state.repositories = []
+                return RepoPickerGalleryScreen(service: SampleService(state), selected: nil)
+            },
+            GalleryEntry("repo-picker", state: "loading-repositories", artboard: "Not drawn: repositories still loading") {
+                let service = SampleService(repositories)
+                _ = service.holdNext(.repositories)
+                return RepoPickerGalleryScreen(service: service)
+            },
+            GalleryEntry("repo-picker", state: "failed-repositories", artboard: "Not drawn: repositories didn't load") {
+                let service = SampleService(repositories)
+                service.onEvery(.repositories, .fail(.refusal(.internalError)))
+                return RepoPickerGalleryScreen(service: service)
             },
             GalleryEntry("repo-picker", state: "loading", artboard: "Not drawn: chats still loading") {
                 let service = SampleService(repositories)
@@ -147,17 +159,20 @@ private struct ModelPickerGalleryScreen: View {
 
 private struct RepoPickerGalleryScreen: View {
     @State private var store: SessionListStore
+    @State private var repositories: RepositoriesStore
     @State private var selection: RepoChoice?
 
     init(service: SampleService, selected: String? = "sudoanmol/cloud-swe") {
         _store = State(initialValue: SessionListStore(service: service, now: { Sample.now }))
+        _repositories = State(initialValue: RepositoriesStore(service: service, now: { Sample.now }))
         _selection = State(initialValue: selected.flatMap(RepoChoice.init(pasted:)))
     }
 
     var body: some View {
         DSColor.background
             .ignoresSafeArea()
-            .sheet(isPresented: .constant(true)) { RepoPickerSheet(sessions: store, selection: $selection) }
+            .sheet(isPresented: .constant(true)) { RepoPickerSheet(sessions: store, repositories: repositories, selection: $selection)
+            }
     }
 }
 #endif
