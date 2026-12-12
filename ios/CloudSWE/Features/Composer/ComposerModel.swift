@@ -20,6 +20,9 @@ final class ComposerModel {
     /// Runs a stop was accepted for. Accepted is not stopped: the session says `cancelling`, then `cancelled`, and
     /// until it does the button may still read Stop, so a second tap mustn't send a second cancel.
     private(set) var stopped: Set<RunID> = []
+    /// Waiting messages taken back or dropped. Their pills stay hidden after the cancel answers, until the session
+    /// stops listing them, which its next update does.
+    private(set) var withdrawn: Set<RunID> = []
     /// True while the edit confirmation (13d) is up.
     var isConfirmingEdit = false
     /// A plain line shown above the composer after something didn't work.
@@ -266,7 +269,7 @@ final class ComposerModel {
 
     /// The waiting messages to show as pills: those not yet picked up and not being taken back.
     func waiting(in context: ComposerContext) -> [PendingInput] {
-        context.waiting.filter { cancels[$0.runId] == nil }
+        context.waiting.filter { cancels[$0.runId] == nil && !withdrawn.contains($0.runId) }
     }
 
     private func cancel(_ run: RunID, restoring: Bool, in context: ComposerContext) {
@@ -280,6 +283,9 @@ final class ComposerModel {
             do {
                 let response = try await outbox.cancelRun(CancelRunRequest(operationId: operation, runId: run), in: conversation)
                 if run == context.activeRun { stopped.insert(run) }
+                // Only runs the session may still list are worth keeping hidden.
+                withdrawn.formIntersection(context.pending.map(\.runId))
+                withdrawn.insert(run)
                 if restoring { restore(response.restoredMessages, in: conversation.session) }
             } catch let error as ServiceError where error.code == .runNotActive {
                 // The model took it first, or the run already ended: nothing to bring back.

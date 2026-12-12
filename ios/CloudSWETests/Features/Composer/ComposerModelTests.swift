@@ -426,6 +426,17 @@ struct ComposerOutboxTests {
         #expect(rig.model.text.isEmpty)
         #expect(rig.model.notice == nil)
     }
+
+    @Test func aTakenBackPillStaysHiddenUntilTheSessionDropsIt() async throws {
+        let rig = ComposerRig(retryingWithWaiting)
+        let context = try await rig.context()
+        rig.model.takeBack(waitingMessage, in: context)
+        try await waitUntil { rig.cancels.count == 1 && rig.model.cancels.isEmpty }
+        // The session this screen holds still lists the message until its next update.
+        #expect(context.waiting == [waitingMessage])
+        #expect(rig.model.waiting(in: context).isEmpty)
+        #expect(try await rig.model.waiting(in: rig.context()).isEmpty)
+    }
 }
 
 @MainActor
