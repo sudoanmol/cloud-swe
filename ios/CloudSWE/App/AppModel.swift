@@ -33,7 +33,10 @@ final class AppModel {
         // An explicit sign-out also forgets what this phone kept of the account; a refused token does not, so the
         // messages it left unsent go out after the next sign-in.
         let readState = readState
+        let outbox = outbox
         self.auth = ExplicitSignOut(wrapping: auth) {
+            // Stopped first, so no worker in backoff sends the dropped messages under the next sign-in's token.
+            outbox.discardAll()
             try? FileManager.default.removeItem(at: outboxDirectory)
             readState.reset()
         }

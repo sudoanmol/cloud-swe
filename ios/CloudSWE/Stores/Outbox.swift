@@ -51,6 +51,8 @@ final class Outbox {
     @ObservationIgnored private var nextSequence: UInt64 = 1
     @ObservationIgnored private var waiters: [OperationID: [Waiter]] = [:]
     @ObservationIgnored private var laneWorkers: [Lane: ActiveWorker] = [:]
+    /// Set by `discardAll()`: this outbox belongs to an account the person signed out of, and takes nothing more.
+    @ObservationIgnored private var isDiscarded = false
 
     init(
         service: any CloudService,
@@ -95,6 +97,7 @@ final class Outbox {
 
     /// Loads any persisted items from disk, clears the signed-out pause, and continues draining every lane in order.
     func resume() {
+        guard !isDiscarded else { return }
         isPaused = false
         loadFromDisk()
         for index in pending.indices where pending[index].status == .paused {
@@ -103,6 +106,22 @@ final class Outbox {
         for lane in Set(records.map(Self.lane(for:))) {
             ensureWorker(for: lane)
         }
+    }
+
+    /// The person signed out on purpose: everything unsent is dropped, not paused. Every lane worker stops, the items
+    /// and their files go, and everyone waiting hears `.signedOut`. The outbox stays paused, so nothing more is sent
+    /// from it, even under the next account's token; the next sign-in makes a new one. A later request is refused
+    /// without being saved, so it can't wait on disk for the next account's outbox either.
+    func discardAll() {
+        isDiscarded = true
+        pauseAllForSignOut()
+        for record in records {
+            storage.remove(operationId: record.operationId)
+        }
+        records.removeAll()
+        pending.removeAll()
+        uploadedImages.removeAll()
+        recentEvents.removeAll()
     }
 
     /// Waits until all active lane workers finish draining or pause on sign-out.
@@ -220,6 +239,7 @@ final class Outbox {
         images: [OutboxImage],
         firstMessage: OutboxRecord.FirstMessage? = nil
     ) async throws -> OutboxAnswer {
+        if isDiscarded { throw ServiceError.signedOut }
         let requestBody = try JSONEncoder.cloudSWE.encode(request)
 
         if let existing = records.first(where: { $0.operationId == operationId }) {

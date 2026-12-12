@@ -709,6 +709,51 @@ struct OutboxTests {
         ])
     }
 
+    @Test("An explicit sign-out drops everything unsent, tells every waiter, and sends nothing more")
+    func discardAllStopsTheOutbox() async throws {
+        let dir = try makeTempDir()
+        defer { removeTempDir(dir) }
+
+        let storage = OutboxStorage(directory: dir)
+        let backoff = AsyncGate()
+        let sleeper = TestSleeper()
+        await sleeper.setHook { _, _ in try await backoff.wait() }
+        // Offline: every send gets no answer, so the worker sleeps in backoff between attempts.
+        let service = OutboxTestService(onSubmit: { _, _, _ in throw ServiceError.noAnswer })
+        let outbox = Outbox(service: service, directory: dir, sleep: { try await sleeper.sleep($0) })
+        let first = SubmitMessageRequest(operationId: .random(), mode: .steer, text: "First")
+        let second = SubmitMessageRequest(operationId: .random(), mode: .steer, text: "Second")
+
+        let sendingFirst = Task { try await outbox.send(first, to: conversationA) }
+        let sendingSecond = Task { try await outbox.send(second, to: conversationB) }
+        await backoff.waitUntilEntered()
+        await yieldUntil { outbox.pending.count == 2 }
+
+        outbox.discardAll()
+
+        await #expect(throws: ServiceError.signedOut) { try await sendingFirst.value }
+        await #expect(throws: ServiceError.signedOut) { try await sendingSecond.value }
+        #expect(outbox.isPaused)
+        #expect(outbox.pending.isEmpty)
+        #expect(storage.loadAll().isEmpty)
+
+        // A worker woken from its backoff finds nothing to send.
+        let sent = await service.calls.count
+        await backoff.release()
+        await outbox.waitUntilIdle()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(await service.calls.count == sent)
+
+        // A later send under the old outbox is refused, not queued for the next account.
+        await #expect(throws: ServiceError.signedOut) {
+            try await outbox.send(SubmitMessageRequest(operationId: .random(), mode: .steer, text: "Late"), to: conversationA)
+        }
+        #expect(outbox.pending.isEmpty)
+        #expect(storage.loadAll().isEmpty)
+        outbox.resume()
+        #expect(outbox.isPaused)
+    }
+
     // MARK: - Duplicate enqueue & storage resilience
 
     @Test("Re-enqueuing the same operation ID with a different body fails with operation_conflict without altering the queued item")
