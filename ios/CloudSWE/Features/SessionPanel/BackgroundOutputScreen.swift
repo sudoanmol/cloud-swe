@@ -71,8 +71,10 @@ struct BackgroundOutputScreen: View {
             await model.load()
             // A running command opens at its newest line; the anchor above only holds it there as lines arrive.
             if model.isRunning { position.scrollTo(edge: .bottom) }
-            await model.follow()
         }
+        // Following starts whenever the command is known to be running, so a first read that failed and a Try again
+        // that worked still follow. It ends by itself when the command ends, and with the screen.
+        .task(id: model.isRunning) { await model.follow() }
     }
 
     private var header: some View {

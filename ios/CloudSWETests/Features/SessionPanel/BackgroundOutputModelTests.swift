@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Testing
 
@@ -176,6 +177,40 @@ struct BackgroundOutputModelTests {
         await model.follow()
 
         #expect(waits.durations.isEmpty)
+    }
+
+    @Test func followingWorksAfterATryAgainThatSucceeded() async {
+        let (state, session, command) = running()
+        let (model, service, waits) = following(state, session, command)
+        waits.during = { _ in
+            service.update { $0.store(Sample.session(id: session.id, title: session.title, backgroundCommands: [self.ending(command)])) }
+        }
+        service.onNext(.backgroundOutput, .fail(.noAnswer))
+
+        await model.load()
+        await model.follow()
+        #expect(!model.isRunning)
+        #expect(waits.durations.isEmpty)
+
+        await model.retry()
+        #expect(model.isRunning)
+        // What the screen does when `isRunning` turns true: follow again.
+        await model.follow()
+
+        #expect(waits.durations == [.seconds(2)])
+        #expect(!model.isRunning)
+    }
+
+    @Test func everyReadHandsTheCommandToTheListUnderTheScreen() async throws {
+        let (state, session, command) = running()
+        let model = BackgroundOutputModel(session: session.id, commandID: command.id, service: SampleService(state))
+        var seen: [BackgroundCommand] = []
+        let subscription = BackgroundCommandReads.commands(in: session.id).sink { seen.append($0) }
+        defer { subscription.cancel() }
+
+        await model.load()
+
+        #expect(seen.map(\.id) == [command.id])
     }
 
     @Test func followingStopsWhenTheServerNoLongerKnowsTheCommand() async {
