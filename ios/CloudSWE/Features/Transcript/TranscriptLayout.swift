@@ -147,10 +147,16 @@ nonisolated private struct Builder {
             append(.user(text: text, images: first.images), id: "u-\(first.id.rawValue)", entry: first.id)
         }
         let lastTool = turn.lastIndex { $0.toolActivity != nil }
-        let steps = turn.count { $0.toolActivity != nil }
+        // The same count as the Work log's header, so "Worked for … · N steps" agrees with the log it opens.
+        let steps = WorkLogLayout.stepCount(turn)
         if steps > 0, let first = turn.first, let last = turn.last {
             let seconds = Int(last.createdAt.timeIntervalSince(first.createdAt).rounded())
             append(.worked(seconds: max(0, seconds), steps: steps), id: "w-\(first.id.rawValue)", entry: first.id)
+        }
+        // The person's answers to the agent's questions stay visible in a finished turn (10b), after its steps.
+        for entry in turn where entry.userText.map(QuestionAnswers.isAnswer) == true {
+            group += 1
+            user(entry, text: entry.userText ?? "")
         }
         let replies = turn.indices.filter { index in
             (lastTool.map { index > $0 } ?? true) && turn[index].assistantText != nil

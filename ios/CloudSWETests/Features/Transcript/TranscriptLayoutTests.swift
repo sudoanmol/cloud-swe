@@ -65,6 +65,24 @@ struct TranscriptLayoutTests {
             ])
     }
 
+    @Test func keepsTheAnswersInAFinishedTurn() throws {
+        let session = Sample.session(
+            id: "flaky-keep-alive", title: "Fix the flaky keep-alive test", run: .completed("run-flaky"),
+            repos: [S.retryRepo], questions: S.flakySession.questions, updatedAt: Sample.now)
+        let entries = S.flakyEntries.dropLast() + [
+            Sample.assistant("The keep-alive test uses mock timers now.", id: "11", at: Sample.now),
+        ]
+        let rows = rows(session, Array(entries))
+        try #require(rows.count == 4)
+        guard case .user = rows[0], case .worked = rows[1] else { Issue.record("no question or line: \(rows)"); return }
+        #expect(
+            rows[2] == .answers([
+                .init(question: "How should the test fake time?", answer: "node:test mock timers"),
+                .init(question: "Keep the old real-timer test?", answer: "No, replace it"),
+            ]))
+        #expect(rows[3] == .reply("The keep-alive test uses mock timers now."))
+    }
+
     @Test func endsAFailedRunWithItsFailure() {
         let rows = rows(S.darkSession(run: Sample.failure(.auth, message: "", run: "run-dark")), S.darkEntries(reply: false))
         #expect(rows.last == .failure(.key))
