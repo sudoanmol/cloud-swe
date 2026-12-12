@@ -34,28 +34,28 @@ import UIKit
     }
 
     @Test func tokensDrawInAlloNotTheSystemFont() throws {
-        let token = try png(Text(Self.sample).font(DSType.rowTitle))
+        let token = try png(Text(Self.sample).font(DSType.body))
         #expect(token == (try png(Text(Self.sample).font(.custom("Allo-Regular", fixedSize: 17)))))
         #expect(token != (try png(Text(Self.sample).font(.system(size: 17)))))
     }
 
     /// Markdown's bold and headings ask for a weight on the body font; it must land on Allo's own face.
-    @Test(arguments: [(Font.Weight.medium, "Allo-Medium"), (.semibold, "Allo-SemiBold"), (.bold, "Allo-Bold")])
+    @Test(arguments: [(Font.Weight.semibold, "Allo-SemiBold"), (.bold, "Allo-Bold")])
     func aWeightOnAlloPicksAlloFace(weight: Font.Weight, face: String) throws {
-        let asked = try png(Text(Self.sample).font(DSType.rowTitle).fontWeight(weight))
+        let asked = try png(Text(Self.sample).font(DSType.body).fontWeight(weight))
         #expect(asked == (try png(Text(Self.sample).font(.custom(face, fixedSize: 17)))))
-        #expect(asked != (try png(Text(Self.sample).font(DSType.rowTitle))))
+        #expect(asked != (try png(Text(Self.sample).font(DSType.body))))
     }
 
     /// Markdown code blocks keep Textual's `.monospaced()`; OpenMono must stay OpenMono under it.
     @Test func openMonoSurvivesMonospaced() throws {
-        let plain = try png(Text(Self.code).font(DSType.monoBody))
-        #expect(plain == (try png(Text(Self.code).font(DSType.monoBody).monospaced())))
-        #expect(plain != (try png(Text(Self.code).font(.system(size: 14, design: .monospaced)))))
+        let plain = try png(Text(Self.code).font(DSType.code))
+        #expect(plain == (try png(Text(Self.code).font(DSType.code).monospaced())))
+        #expect(plain != (try png(Text(Self.code).font(.system(size: 15, design: .monospaced)))))
     }
 
     /// Body sizes more than double at AX3; the large-title style grows least (34pt to about 50pt).
-    @Test(arguments: [("body", DSType.body), ("caption", DSType.caption), ("monoBody", DSType.monoBody),
+    @Test(arguments: [("body", DSType.body), ("footnote", DSType.footnote), ("code", DSType.code),
                       ("screenTitle", DSType.screenTitle)])
     func tokensFollowDynamicType(name: String, font: Font) throws {
         let regular = try size(Text(Self.sample).font(font), .large)
@@ -64,7 +64,7 @@ import UIKit
     }
 
     @Test func theMeasurementBridgeIsOpenMonoAndMonospaced() {
-        let font = DSType.scaledMonoUIFont(baseSize: 12)
+        let font = DSType.scaledMonoUIFont(baseSize: 13)
         #expect(font.familyName == "OpenMono")
         let width = { (text: String) in (text as NSString).size(withAttributes: [.font: font]).width }
         #expect(abs(width("M") - width("i")) < 0.01)

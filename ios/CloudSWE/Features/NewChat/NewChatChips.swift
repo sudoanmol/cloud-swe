@@ -80,7 +80,7 @@ private struct MenuChipLabel: View {
                 .font(.system(size: 13, weight: .semibold))
                 .accessibilityHidden(true)
             Text(title)
-                .font(DSType.captionSemibold)
+                .font(DSType.detailStrong)
                 .lineLimit(1)
         }
         .foregroundStyle(DSColor.textPrimary)

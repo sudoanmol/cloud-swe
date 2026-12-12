@@ -67,10 +67,10 @@ struct DSCardsGalleryView: View {
                                 .foregroundStyle(DSColor.accent)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("node:test mock timers")
-                                    .font(DSType.bodySemibold)
+                                    .font(DSType.bodyStrong)
                                     .foregroundStyle(DSColor.textPrimary)
                                 Text("Built into the runner we use, no new dependency.")
-                                    .font(DSType.caption)
+                                    .font(DSType.footnote)
                                     .foregroundStyle(DSColor.textSecondary)
                             }
                             Spacer(minLength: 0)

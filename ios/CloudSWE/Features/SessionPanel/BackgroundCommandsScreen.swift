@@ -149,12 +149,12 @@ struct BackgroundCommandsScreen: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(command.command)
-                    .font(DSType.monoRow)
+                    .font(DSType.codeStrong)
                     .foregroundStyle(DSColor.textPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 Text(SessionPanelText.commandSubtitle(command, asleep: asleep, now: now()))
-                    .font(DSType.caption)
+                    .font(DSType.footnote)
                     .foregroundStyle(DSColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)

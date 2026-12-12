@@ -32,11 +32,11 @@ struct TranscriptRowView: View {
             AnswersBubble(pairs: pairs)
         case .thought(let seconds):
             Text(seconds.map { "Thought for \($0)s" } ?? "Thought")
-                .font(DSType.caption)
+                .font(DSType.detail)
                 .foregroundStyle(DSColor.textSecondary)
         case .thinking:
             Text("Thinking…")
-                .font(DSType.caption)
+                .font(DSType.detail)
                 .foregroundStyle(DSColor.textSecondary)
         case .reply(let markdown):
             MarkdownView(markdown: markdown, isLive: row.entry == nil)
@@ -51,7 +51,7 @@ struct TranscriptRowView: View {
                 HStack(spacing: DSSpacing.sm) {
                     ToolIcon(icon: .terminal)
                     Text("Ran \(count) commands in parallel")
-                        .font(DSType.subheadline)
+                        .font(DSType.detail)
                         .foregroundStyle(DSColor.textSecondary)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
@@ -73,7 +73,7 @@ struct TranscriptRowView: View {
         case .worked(let seconds, let steps):
             Button { actions.openWorkLog(row.turn) } label: {
                 Text("Worked for \(TranscriptFormat.duration(seconds)) · \(steps) \(steps == 1 ? "step" : "steps") ›")
-                    .font(DSType.caption)
+                    .font(DSType.detail)
                     .foregroundStyle(DSColor.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -221,7 +221,7 @@ private struct AnswersBubble: View {
                             .font(DSType.footnote)
                             .foregroundStyle(DSColor.textSecondary)
                         Text(pair.answer)
-                            .font(DSType.bodyMedium)
+                            .font(DSType.body)
                             .foregroundStyle(DSColor.textPrimary)
                     }
                 }
@@ -284,23 +284,23 @@ private struct ToolLine: View {
             ToolIcon(icon: summary.icon)
             layout {
                 Text(summary.verb)
-                    .font(DSType.subheadline)
+                    .font(DSType.detail)
                     .foregroundStyle(DSColor.textSecondary)
                     .layoutPriority(1)
                 if let target = summary.target {
                     Text(target)
-                        .font(summary.isTargetCode ? DSType.monoBody : DSType.subheadline)
+                        .font(summary.isTargetCode ? DSType.code : DSType.detail)
                         .foregroundStyle(DSColor.textPrimary)
                         .lineLimit(wraps ? nil : 1)
                         .truncationMode(.middle)
                 }
                 if let added = summary.added, let removed = summary.removed {
-                    DSDiffCountLabel(additions: added, deletions: removed)
+                    DSDiffCountLabel(additions: added, deletions: removed, font: DSType.detail)
                         .layoutPriority(1)
                 }
                 if summary.failed {
                     Text("failed")
-                        .font(DSType.footnoteMedium)
+                        .font(DSType.footnote)
                         .foregroundStyle(DSColor.statusError)
                 }
             }
@@ -341,14 +341,14 @@ private struct RunningPill: View {
         HStack(spacing: DSSpacing.sm) {
             ArcSpinner()
                 .frame(width: 18)
-            summary.styledText(prose: DSType.footnote, code: DSType.monoCode)
+            summary.styledText(prose: DSType.footnote, code: DSType.codeSmall)
                 .foregroundStyle(DSColor.textPrimary)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let seconds {
                 Text(TranscriptFormat.duration(seconds))
-                    .font(DSType.footnoteMedium)
+                    .font(DSType.footnote)
                     .monospacedDigit()
                     .foregroundStyle(DSColor.textSecondary)
             }
@@ -375,10 +375,10 @@ private struct UncertainCard: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Outcome unknown")
-                        .font(DSType.footnoteMedium)
+                        .font(DSType.footnoteStrong)
                         .foregroundStyle(DSColor.statusNeedsYouText)
                     Text(command)
-                        .font(DSType.monoCode)
+                        .font(DSType.codeSmall)
                         .foregroundStyle(DSColor.textPrimary)
                         .lineLimit(2)
                 }
@@ -404,7 +404,7 @@ private struct SummarisedDivider: View {
         HStack(spacing: DSSpacing.md) {
             line
             Text("Earlier messages summarised")
-                .font(DSType.footnoteMedium)
+                .font(DSType.footnote)
                 .foregroundStyle(DSColor.textTertiary)
                 .fixedSize()
             line

@@ -68,11 +68,11 @@ struct SignInScreen: View {
                 .background(DSColor.accent, in: RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
 
             Text("Cloud SWE")
-                .dsBrandWordmarkStyle()
+                .dsWordmarkStyle()
                 .multilineTextAlignment(.center)
 
             Text(Self.tagline)
-                .font(DSType.leadBody)
+                .font(DSType.body)
                 .foregroundStyle(DSColor.textTertiary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 300)
@@ -109,7 +109,7 @@ struct SignInScreen: View {
                 }
 
                 Text(buttonTitle)
-                    .font(DSType.rowTitleSemibold)
+                    .font(DSType.bodyStrong)
             }
             .foregroundStyle(DSColor.textOnInverted)
             .frame(maxWidth: .infinity, minHeight: DSSize.primaryButtonLarge)

@@ -294,7 +294,7 @@ private struct SettingsAccountCard: View {
             avatar
 
             Text(title)
-                .font(DSType.rowTitleSemibold)
+                .font(DSType.bodyStrong)
                 .foregroundStyle(DSColor.textPrimary)
                 .lineLimit(1)
                 .redacted(reason: store.account.value == nil && store.error == nil ? .placeholder : [])

@@ -32,7 +32,7 @@ struct CodeViewerSchemeHandlerTests {
 
     /// The page's `@font-face` rules load these (`ios/web/src/style.css`).
     @Test(arguments: [
-        "OpenMono-Regular.ttf", "OpenMono-Medium.ttf", "OpenMono-SemiBold.ttf", "Allo-Regular.otf", "Allo-Medium.otf",
+        "OpenMono-Regular.ttf", "OpenMono-SemiBold.ttf", "Allo-Regular.otf", "Allo-SemiBold.otf",
     ])
     func servesTheBundledFonts(name: String) throws {
         let font = try #require(file("cloudswe-code://app/fonts/\(name)"))

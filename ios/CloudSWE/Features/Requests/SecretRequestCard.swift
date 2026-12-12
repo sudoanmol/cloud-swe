@@ -100,7 +100,7 @@ struct SecretRequestCard: View {
                     }
                 } label: {
                     Text("Paste")
-                        .font(DSType.subheadlineSemibold)
+                        .font(DSType.detailStrong)
                         .foregroundStyle(DSColor.accentText)
                         .padding(.horizontal, DSSpacing.xs)
                         .frame(minWidth: DSSize.minTapTarget, minHeight: DSSize.minTapTarget)
@@ -146,7 +146,7 @@ struct SecretRequestCard: View {
                 if showsHeader {
                     Spacer(minLength: DSSpacing.xs)
                     Text("Header: \(request.header)")
-                        .font(DSType.monoSmall)
+                        .font(DSType.codeSmall)
                         .foregroundStyle(DSColor.textSecondary)
                         .lineLimit(1)
                 }
@@ -185,7 +185,7 @@ struct SecretRequestCard: View {
         } label: {
             HStack(spacing: DSSpacing.sm) {
                 Text(host)
-                    .font(DSType.monoCode)
+                    .font(DSType.codeSmall)
                     .foregroundStyle(isInvalid ? DSColor.statusError : DSColor.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
@@ -235,7 +235,7 @@ struct SecretRequestCard: View {
                     .accessibilityHidden(true)
 
                 Text("Add host")
-                    .font(DSType.caption)
+                    .font(DSType.footnoteStrong)
                     .foregroundStyle(DSColor.textSecondary)
             }
             .padding(.horizontal, DSSpacing.md)
@@ -270,7 +270,7 @@ struct SecretRequestCard: View {
                 text: hostBinding,
                 prompt: Text("api.example.com").foregroundStyle(DSColor.textPlaceholder)
             )
-                .font(DSType.monoCode)
+                .font(DSType.code)
                 .foregroundStyle(DSColor.textPrimary)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -284,7 +284,7 @@ struct SecretRequestCard: View {
             Button("Add") {
                 commitHost()
             }
-            .font(DSType.captionSemibold)
+            .font(DSType.detailStrong)
             .foregroundStyle(DSColor.accentText)
             .frame(minWidth: DSSize.minTapTarget, minHeight: DSSize.minTapTarget)
             .contentShape(Rectangle())
@@ -385,7 +385,7 @@ struct SecretRequestCard: View {
                 ProgressView()
                     .tint(DSColor.textSecondary)
                 Text("Declining…")
-                    .font(DSType.subheadlineMedium)
+                    .font(DSType.detail)
                     .foregroundStyle(DSColor.textSecondary)
             }
             .frame(minHeight: DSSize.minTapTarget)

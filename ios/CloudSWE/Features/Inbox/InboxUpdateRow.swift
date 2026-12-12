@@ -39,12 +39,12 @@ struct InboxUpdateRow: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     titleText
-                        .font(DSType.subheadline)
+                        .font(DSType.body)
                         .foregroundStyle(DSColor.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
 
                     Text(subtitle)
-                        .font(DSType.caption)
+                        .font(DSType.detail)
                         .foregroundStyle(DSColor.textSecondary)
                         .lineLimit(2)
                 }

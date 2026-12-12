@@ -40,9 +40,9 @@ struct DSPrimaryButton: View {
 
         var font: Font {
             switch self {
-            case .large: DSType.rowTitleSemibold
-            case .regular: DSType.bodySemibold
-            case .compact: DSType.subheadlineSemibold
+            case .large: DSType.bodyStrong
+            case .regular: DSType.bodyStrong
+            case .compact: DSType.detailStrong
             }
         }
     }
@@ -184,9 +184,8 @@ struct DSSecondaryButton: View {
 
     private var labelFont: Font {
         switch style {
-        case .filled, .outlined: DSType.subheadlineSemibold
-        case .plain: DSType.subheadlineMedium
-        case .surface: DSType.footnoteMedium
+        case .filled, .outlined, .plain: DSType.detailStrong
+        case .surface: DSType.footnoteStrong
         }
     }
 
@@ -272,12 +271,12 @@ struct DSFilterChip: View {
         Button(action: action) {
             HStack(spacing: DSSpacing.xs) {
                 Text(title)
-                    .font(isSelected ? DSType.captionSemibold : DSType.captionMedium)
+                    .font(DSType.detailStrong)
                     .foregroundStyle(isSelected ? DSColor.textOnInverted : DSColor.textPrimary)
 
                 if let count, count > 0 {
                     Text("\(count)")
-                        .font(DSType.captionSemibold)
+                        .font(DSType.detailStrong)
                         .monospacedDigit()
                         .foregroundStyle(isSelected ? DSColor.textOnInverted : countTone.color)
                 }
@@ -366,12 +365,12 @@ struct DSDropdownChip: View {
 
                 HStack(spacing: DSSpacing.xxs) {
                     Text(title)
-                        .font(isMonospaced ? DSType.monoCode : DSType.captionSemibold)
+                        .font(isMonospaced ? DSType.codeSmall : DSType.detailStrong)
                         .foregroundStyle(DSColor.textPrimary)
 
                     if let secondaryTitle {
                         Text(secondaryTitle)
-                            .font(DSType.captionMedium)
+                            .font(DSType.detail)
                             .foregroundStyle(DSColor.textSecondary)
                     }
                 }

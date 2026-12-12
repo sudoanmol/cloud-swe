@@ -33,7 +33,7 @@ struct ChangesScreen: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Text("Changes")
-                    .font(DSType.rowTitleSemibold)
+                    .font(DSType.bodyStrong)
                     .foregroundStyle(DSColor.textPrimary)
                     .accessibilityAddTraits(.isHeader)
             }

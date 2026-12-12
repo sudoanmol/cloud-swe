@@ -386,7 +386,7 @@ private struct SettingsSheetLayout<Content: View>: View {
                 if let destructiveTitle, let onDestructive {
                     Button(action: onDestructive) {
                         Text(destructiveTitle)
-                            .font(DSType.rowTitleMedium)
+                            .font(DSType.body)
                             .foregroundStyle(DSColor.statusError)
                             .frame(maxWidth: .infinity, minHeight: DSSize.minTapTarget)
                             .contentShape(Rectangle())
@@ -438,7 +438,7 @@ private struct SettingsTextField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.xs) {
             Text(title)
-                .font(DSType.footnoteSemibold)
+                .font(DSType.footnoteStrong)
                 .foregroundStyle(DSColor.textSecondary)
                 .accessibilityHidden(true)
 
@@ -449,7 +449,7 @@ private struct SettingsTextField: View {
                     TextField(prompt, text: $text)
                 }
             }
-            .font(isCode ? DSType.monoBody : DSType.body)
+            .font(isCode ? DSType.code : DSType.body)
             .foregroundStyle(DSColor.textPrimary)
             .textInputAutocapitalization(capitalization)
             .autocorrectionDisabled()
@@ -471,12 +471,12 @@ private struct SettingsReadOnlyField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.xs) {
             Text(title)
-                .font(DSType.footnoteSemibold)
+                .font(DSType.footnoteStrong)
                 .foregroundStyle(DSColor.textSecondary)
                 .accessibilityHidden(true)
 
             Text(value)
-                .font(DSType.monoBody)
+                .font(DSType.code)
                 .foregroundStyle(DSColor.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, DSSpacing.md)

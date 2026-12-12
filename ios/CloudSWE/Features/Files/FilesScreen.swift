@@ -142,17 +142,17 @@ private struct FolderHeader: View {
                 if path.isEmpty {
                     Text("In the sandbox")
                 } else {
-                    Text("In the sandbox · \(Text(path).font(DSType.monoCode))")
+                    Text("In the sandbox · \(Text(path).font(DSType.codeSmall))")
                 }
             }
-            .font(DSType.caption)
+            .font(DSType.footnote)
             .foregroundStyle(DSColor.textSecondary)
             .lineLimit(3)
             .truncationMode(.middle)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Button("Refresh", action: refresh)
-                .font(DSType.captionMedium)
+                .font(DSType.footnoteStrong)
                 .foregroundStyle(DSColor.textSecondary)
                 .frame(minHeight: DSSize.minTapTarget)
                 .contentShape(Rectangle())

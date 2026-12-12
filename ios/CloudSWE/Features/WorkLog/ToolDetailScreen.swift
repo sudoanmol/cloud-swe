@@ -122,7 +122,7 @@ struct ToolDetailScreen: View {
         if case .webFetch(let urls, _) = detail.content, let url = urls.first {
             Button { openURL(url) } label: {
                 Text(headline)
-                    .font(DSType.monoCommandLarge)
+                    .font(DSType.codeStrong)
                     .foregroundStyle(DSColor.accentText)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -133,12 +133,12 @@ struct ToolDetailScreen: View {
             HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
                 if detail.kind == .command {
                     Text("$")
-                        .font(DSType.monoCommandLarge)
+                        .font(DSType.codeStrong)
                         .foregroundStyle(DSColor.accent)
                         .accessibilityHidden(true)
                 }
                 Text(headline)
-                    .font(Self.isProse(detail.content) ? DSType.bodyMedium : DSType.monoCommandLarge)
+                    .font(Self.isProse(detail.content) ? DSType.body : DSType.codeStrong)
                     .foregroundStyle(DSColor.textPrimary)
                     .textSelection(.enabled)
             }
@@ -204,7 +204,7 @@ struct ToolDetailScreen: View {
                 Spacer(minLength: DSSpacing.sm)
                 if let path = detail.content.workspacePath, store.session != nil {
                     Button("Open in Files") { actions.openWorkspaceFile(path, detail.openLine) }
-                        .font(DSType.footnoteSemibold)
+                        .font(DSType.footnoteStrong)
                         .foregroundStyle(DSColor.accentText)
                         .frame(minHeight: DSSize.minTapTarget)
                         .contentShape(Rectangle())

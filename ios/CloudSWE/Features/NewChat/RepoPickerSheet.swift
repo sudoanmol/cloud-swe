@@ -78,7 +78,7 @@ struct RepoPickerSheet: View {
         HStack(spacing: DSSpacing.ms) {
             if !dynamicTypeSize.isAccessibilitySize {
                 Image(systemName: "magnifyingglass")
-                    .font(DSType.rowTitle)
+                    .font(DSType.body)
                     .foregroundStyle(DSColor.iconMuted)
                     .accessibilityHidden(true)
             }
@@ -263,18 +263,18 @@ private struct RepoRow: View {
                     if showsIcon { icon }
                     VStack(alignment: .leading, spacing: 1) {
                         Text(title)
-                            .font(hasBadge ? DSType.bodyMedium : DSType.bodySemibold)
+                            .font(DSType.body)
                             .foregroundStyle(DSColor.textPrimary)
                         if let subtitle {
                             Text(subtitle)
-                                .font(DSType.footnote)
+                                .font(DSType.detail)
                                 .foregroundStyle(DSColor.textTertiary)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if isSelected {
                         Image(systemName: "checkmark")
-                            .font(DSType.rowTitleSemibold)
+                            .font(DSType.bodyStrong)
                             .foregroundStyle(DSColor.accent)
                             .accessibilityHidden(true)
                     }
@@ -299,7 +299,7 @@ private struct RepoRow: View {
 
     @ViewBuilder private var icon: some View {
         let image = Image(systemName: systemImage)
-            .font(DSType.subheadlineMedium)
+            .font(DSType.detail)
             .accessibilityHidden(true)
         if hasBadge {
             image

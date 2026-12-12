@@ -19,7 +19,7 @@ struct StatusLineView: View {
             HStack(spacing: DSSpacing.ms) {
                 ArcSpinner(size: 16)
                 Text("Summarising earlier messages to make room")
-                    .font(DSType.subheadlineMedium)
+                    .font(DSType.detail)
                     .foregroundStyle(DSColor.accentText)
             }
             .accessibilityElement(children: .combine)
@@ -29,7 +29,7 @@ struct StatusLineView: View {
                     .font(.system(size: 16, weight: .medium))
                     .accessibilityHidden(true)
                 Text(retryText(code, seconds: Int(at.timeIntervalSince(now).rounded(.up))))
-                    .font(DSType.subheadline)
+                    .font(DSType.detail)
                     .monospacedDigit()
             }
             .foregroundStyle(DSColor.statusNeedsYouText)
@@ -39,7 +39,7 @@ struct StatusLineView: View {
 
     private func accentText(_ text: String) -> some View {
         Text(text)
-            .font(DSType.captionMedium)
+            .font(DSType.detail)
             .foregroundStyle(DSColor.accentText)
             .monospacedDigit()
     }
@@ -69,12 +69,12 @@ struct FailureBlock: View {
                     .frame(width: 18)
                     .accessibilityHidden(true)
                 Text(title)
-                    .font(DSType.bodySemibold)
+                    .font(DSType.bodyStrong)
                     .foregroundStyle(DSColor.textPrimary)
                     .accessibilityAddTraits(.isHeader)
             }
             Text(message)
-                .font(DSType.subheadline)
+                .font(DSType.detail)
                 .foregroundStyle(DSColor.textSecondary)
                 .lineSpacing(3)
                 .padding(.leading, 26)
@@ -112,7 +112,7 @@ struct FailureBlock: View {
             DSSecondaryButton("New chat", style: .outlined, action: actions.newChat)
             Button(action: actions.retry) {
                 Text("Try again")
-                    .font(DSType.subheadlineSemibold)
+                    .font(DSType.detailStrong)
                     .foregroundStyle(DSColor.accentText)
                     .padding(.horizontal, DSSpacing.md)
                     .frame(minHeight: DSSize.minTapTarget)
@@ -143,12 +143,12 @@ struct DockFailureBanner: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: DSSpacing.xs) {
                 Text(message)
-                    .font(DSType.subheadline)
+                    .font(DSType.detail)
                     .foregroundStyle(DSColor.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                 Button(action: retry) {
                     Text("Try again")
-                        .font(DSType.subheadlineSemibold)
+                        .font(DSType.detailStrong)
                         .foregroundStyle(DSColor.statusNeedsYouText)
                         .padding(.vertical, DSSpacing.ms)
                         .contentShape(Rectangle())

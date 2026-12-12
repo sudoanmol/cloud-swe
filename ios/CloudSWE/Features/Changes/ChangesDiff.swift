@@ -71,7 +71,7 @@ struct ChangesDiff: View {
 
     private var fileCount: some View {
         Text("^[\(changes.totals.files) file](inflect: true)")
-            .font(DSType.caption)
+            .font(DSType.footnote)
             .foregroundStyle(DSColor.textSecondary)
     }
 
@@ -85,7 +85,7 @@ struct ChangesDiff: View {
                 model.toggleAll()
             } label: {
                 Text(model.isAllFolded ? "Expand all" : "Collapse all")
-                    .font(DSType.captionMedium)
+                    .font(DSType.footnoteStrong)
                     .foregroundStyle(DSColor.textSecondary)
                     .frame(minHeight: DSSize.minTapTarget)
                     .contentShape(Rectangle())

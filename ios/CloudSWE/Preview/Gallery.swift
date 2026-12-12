@@ -60,7 +60,7 @@ private struct GalleryIndex: View {
                     VStack(alignment: .leading) {
                         Text(entry.artboard)
                         Text("-screen \(entry.screen) -state \(entry.state)")
-                            .font(DSType.monoSmall)
+                            .font(DSType.codeSmall)
                             .foregroundStyle(.secondary)
                     }
                 }

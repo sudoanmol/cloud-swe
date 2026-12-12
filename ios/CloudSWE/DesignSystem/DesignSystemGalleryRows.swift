@@ -78,9 +78,9 @@ struct DSRowsGalleryView: View {
                         DSMenuRow("Changes", systemImage: "plus.forwardslash.minus", layout: .leadingIcon, showsChevron: true) {
                             HStack(spacing: DSSpacing.sm) {
                                 Text("6 files")
-                                    .font(DSType.subheadline)
+                                    .font(DSType.detail)
                                     .foregroundStyle(DSColor.textSecondary)
-                                DSDiffCountLabel(additions: 412, deletions: 37, scale: .regular)
+                                DSDiffCountLabel(additions: 412, deletions: 37, font: DSType.detail)
                             }
                         }
                         Rectangle().fill(DSColor.separatorSubtle).frame(height: DSSize.hairline)
@@ -225,10 +225,10 @@ struct DSComposerGalleryView: View {
                                     .foregroundStyle(DSColor.accent)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("node:test mock timers")
-                                        .font(DSType.bodySemibold)
+                                        .font(DSType.bodyStrong)
                                         .foregroundStyle(DSColor.textPrimary)
                                     Text("Built into the runner we use, no new dependency.")
-                                        .font(DSType.caption)
+                                        .font(DSType.footnote)
                                         .foregroundStyle(DSColor.textSecondary)
                                 }
                                 Spacer(minLength: 0)

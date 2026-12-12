@@ -105,7 +105,7 @@ struct CompareSheet: View {
                     title("A commit", isSelected: chosenCommit != nil)
                     if let chosenCommit {
                         Text(ChangesFormatting.shortSHA(chosenCommit))
-                            .font(DSType.monoBody)
+                            .font(DSType.code)
                             .foregroundStyle(DSColor.textSecondary)
                     }
                 }
@@ -162,7 +162,7 @@ struct CompareSheet: View {
             choice = .branch(base: base)
         } label: {
             let name = Text(ref.name)
-                .font(isSelected ? DSType.monoRow : DSType.monoBody)
+                .font(DSType.code)
                 .foregroundStyle(DSColor.textPrimary)
             let source = Text(ChangesFormatting.source(of: ref, in: repo))
                 .font(DSType.footnote)
@@ -185,7 +185,7 @@ struct CompareSheet: View {
         return CompareRow(isSelected: isSelected) {
             choice = .commit(sha: commit.sha)
         } label: {
-            let sha = Text(ChangesFormatting.shortSHA(commit.sha)).font(DSType.monoSmall)
+            let sha = Text(ChangesFormatting.shortSHA(commit.sha)).font(DSType.codeSmall)
             let author = Text(commit.author).font(DSType.footnote)
             VStack(alignment: .leading, spacing: DSSpacing.xxs) {
                 // Two lines keep the list short; at the largest text sizes that would cut most of a subject off.
@@ -245,14 +245,14 @@ struct CompareSheet: View {
 
     private func title(_ text: String, isSelected: Bool) -> some View {
         Text(text)
-            .font(isSelected ? DSType.bodySemibold : DSType.body)
+            .font(DSType.body)
             .foregroundStyle(DSColor.textPrimary)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func note(_ text: String) -> some View {
         Text(text)
-            .font(DSType.subheadline)
+            .font(DSType.detail)
             .foregroundStyle(DSColor.textSecondary)
             .frame(maxWidth: .infinity, minHeight: DSSize.menuRowHeight, alignment: .leading)
     }

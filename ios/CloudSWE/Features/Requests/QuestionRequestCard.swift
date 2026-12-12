@@ -146,7 +146,7 @@ struct QuestionRequestCard: View {
                     prompt: Text("Something else…").foregroundStyle(DSColor.textPlaceholder),
                     axis: .vertical
                 )
-                    .font(DSType.subheadline)
+                    .font(DSType.body)
                     .foregroundStyle(DSColor.textPrimary)
                     .lineLimit(1...4)
                     .disabled(isSending)
@@ -241,7 +241,7 @@ struct QuestionRequestCard: View {
         isDisabled: Bool
     ) -> some View {
         TextField("", text: text, prompt: Text(placeholder).foregroundStyle(DSColor.textPlaceholder), axis: .vertical)
-            .font(DSType.caption)
+            .font(DSType.body)
             .foregroundStyle(DSColor.textPrimary)
             .lineLimit(1...3)
             .disabled(isDisabled)
@@ -327,7 +327,7 @@ struct QuestionRequestCard: View {
                 ProgressView()
                     .tint(DSColor.textSecondary)
                 Text("Declining…")
-                    .font(DSType.subheadlineMedium)
+                    .font(DSType.detail)
                     .foregroundStyle(DSColor.textSecondary)
             }
             .frame(minHeight: DSSize.minTapTarget)
@@ -378,7 +378,7 @@ private struct QuestionOptionRow: View {
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(option.label)
-                            .font(DSType.bodySemibold)
+                            .font(DSType.bodyStrong)
                             .foregroundStyle(DSColor.textPrimary)
                             .fixedSize(horizontal: false, vertical: true)
 
@@ -403,7 +403,7 @@ private struct QuestionOptionRow: View {
                         showsPreview ? "Hide preview" : "Show preview",
                         systemImage: showsPreview ? "chevron.up" : "chevron.down"
                     )
-                    .font(DSType.footnoteMedium)
+                    .font(DSType.footnoteStrong)
                     .foregroundStyle(DSColor.accentText)
                     .frame(minHeight: DSSize.minTapTarget, alignment: .leading)
                     .contentShape(Rectangle())
@@ -417,7 +417,7 @@ private struct QuestionOptionRow: View {
             if showsPreview, let preview = option.preview {
                 ScrollView(.horizontal, showsIndicators: false) {
                     Text(preview)
-                        .font(DSType.monoSmall)
+                        .font(DSType.codeSmall)
                         .foregroundStyle(DSColor.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -470,18 +470,18 @@ private struct QuestionOptionRow: View {
         let prefix = "Recommended."
         if text.hasPrefix(prefix) {
             var lead = AttributedString(prefix)
-            lead.font = DSType.captionSemibold
+            lead.font = DSType.detailStrong
             lead.foregroundColor = DSColor.accentText
 
             var rest = AttributedString(String(text.dropFirst(prefix.count)))
-            rest.font = DSType.caption
+            rest.font = DSType.detail
             rest.foregroundColor = DSColor.textSecondary
 
             return lead + rest
         }
 
         var plain = AttributedString(text)
-        plain.font = DSType.caption
+        plain.font = DSType.detail
         plain.foregroundColor = DSColor.textSecondary
         return plain
     }

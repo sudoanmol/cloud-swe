@@ -47,7 +47,7 @@ struct DSSheetHeader<Leading: View, Trailing: View>: View {
                     side(.leading) { leading }
 
                     Text(title)
-                        .font(DSType.rowTitleSemibold)
+                        .font(DSType.bodyStrong)
                         .foregroundStyle(DSColor.textPrimary)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
@@ -61,7 +61,7 @@ struct DSSheetHeader<Leading: View, Trailing: View>: View {
                 HStack(alignment: .center, spacing: DSSpacing.md) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)
-                            .font(DSType.cardTitle)
+                            .font(DSType.title)
                             .foregroundStyle(DSColor.textPrimary)
                             .accessibilityAddTraits(.isHeader)
 
@@ -209,7 +209,7 @@ struct DSBannerCard: View {
     private var titleFont: Font {
         switch style {
         case .neutral, .compact: DSType.footnote
-        case .warning, .error: DSType.subheadlineSemibold
+        case .warning, .error: DSType.detailStrong
         }
     }
 
@@ -328,14 +328,14 @@ struct DSDockedRequestCard<Content: View, Footer: View>: View {
 
             VStack(alignment: .leading, spacing: DSSpacing.xs) {
                 Text(title)
-                    .font(isTitleMonospaced ? DSType.monoTitle : DSType.cardTitle)
+                    .font(isTitleMonospaced ? DSType.codeTitle : DSType.title)
                     .foregroundStyle(DSColor.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
 
                 if let subtitle {
                     Text(subtitle)
-                        .font(DSType.subheadline)
+                        .font(DSType.detail)
                         .foregroundStyle(DSColor.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -363,7 +363,7 @@ struct DSDockedRequestCard<Content: View, Footer: View>: View {
                 .accessibilityHidden(true)
 
             Text(kicker)
-                .font(DSType.footnoteSemibold)
+                .font(DSType.footnoteStrong)
                 .foregroundStyle(DSColor.statusNeedsYouText)
         }
     }
@@ -384,7 +384,7 @@ struct DSDockedRequestCard<Content: View, Footer: View>: View {
             .accessibilityLabel("Previous question")
 
             Text("\(pager.currentIndex + 1) of \(pager.totalCount)")
-                .font(DSType.footnoteSemibold)
+                .font(DSType.footnoteStrong)
                 .monospacedDigit()
                 .fixedSize()
                 .foregroundStyle(DSColor.textSecondary)
@@ -453,14 +453,14 @@ struct DSEmptyStateView: View {
             .padding(.bottom, DSSpacing.ms)
 
             Text(title)
-                .font(DSType.emptyTitle)
+                .font(DSType.title)
                 .foregroundStyle(DSColor.textPrimary)
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
 
             if let message {
                 Text(message)
-                    .font(DSType.subheadline)
+                    .font(DSType.detail)
                     .foregroundStyle(DSColor.textSecondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 280)

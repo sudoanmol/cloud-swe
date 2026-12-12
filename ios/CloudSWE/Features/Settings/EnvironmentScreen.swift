@@ -68,7 +68,7 @@ struct EnvironmentScreen: View {
             Spacer(minLength: DSSpacing.sm)
 
             Text("Environment")
-                .font(DSType.rowTitleSemibold)
+                .font(DSType.bodyStrong)
                 .foregroundStyle(DSColor.textPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -92,7 +92,7 @@ struct EnvironmentScreen: View {
             switch store.environments.state {
             case .loading:
                 ProgressView("Loading \(name)…")
-                    .font(DSType.subheadline)
+                    .font(DSType.detail)
                     .tint(DSColor.accent)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 64)
@@ -277,14 +277,14 @@ private struct EnvironmentVariableRow: View {
 
     private var nameText: some View {
         Text(name)
-            .font(DSType.monoBody)
+            .font(DSType.code)
             .foregroundStyle(DSColor.textPrimary)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
     }
 
     private var valueText: some View {
         Text(value)
-            .font(DSType.monoBody)
+            .font(DSType.codeSmall)
             .foregroundStyle(DSColor.textTertiary)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
     }
@@ -327,7 +327,7 @@ private struct EnvironmentSecretRow: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(name)
-                .font(DSType.monoBody)
+                .font(DSType.code)
                 .foregroundStyle(DSColor.textPrimary)
 
             Text(EnvironmentRules.hostsSummary(hosts))
@@ -338,9 +338,17 @@ private struct EnvironmentSecretRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// `EnvironmentRules.hostsSummary` with the host name in the code face.
+    private var hostsLine: Text {
+        guard let first = hosts.first else { return Text(EnvironmentRules.hostsSummary(hosts)) }
+        let host = Text(first).font(DSType.codeSmall)
+        if hosts.count == 1 { return Text("Only sent to \(host)") }
+        return Text("Only sent to \(host) and \(hosts.count - 1) more")
+    }
+
     private var replaceLabel: some View {
         Text("Replace")
-            .font(DSType.caption)
+            .font(DSType.detail)
             .foregroundStyle(DSColor.textTertiary)
     }
 }

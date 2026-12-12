@@ -27,11 +27,11 @@ struct FileRow: View {
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(entry.name)
-                        .font(entry.opensAsFolder ? DSType.subheadlineMedium : DSType.monoBody)
+                        .font(DSType.code)
                         .foregroundStyle(DSColor.textPrimary)
                     if showsFolder, !entry.folderPath.isEmpty {
                         Text(entry.folderPath)
-                            .font(DSType.monoLineNumber)
+                            .font(DSType.codeSmall)
                             .foregroundStyle(DSColor.textSecondary)
                     }
                 }

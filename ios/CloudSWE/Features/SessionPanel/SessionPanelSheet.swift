@@ -70,7 +70,7 @@ struct SessionPanelSheet: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(session.title ?? "New chat")
-                    .font(DSType.rowTitleSemibold)
+                    .font(DSType.bodyStrong)
                     .foregroundStyle(DSColor.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
@@ -81,7 +81,7 @@ struct SessionPanelSheet: View {
                             .accessibilityHidden(true)
                     }
                     Text(SessionPanelText.header(session))
-                        .font(DSType.footnoteMedium)
+                        .font(DSType.footnote)
                         .foregroundStyle(DSColor.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -136,7 +136,7 @@ struct SessionPanelSheet: View {
     private var usageRow: some View {
         SessionPanelRow("Usage", systemImage: "chart.bar", showsChevron: false) {
             Text(SessionPanelText.usage(session.usage))
-                .font(DSType.subheadline)
+                .font(DSType.detail)
                 .foregroundStyle(DSColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -157,21 +157,22 @@ struct SessionPanelSheet: View {
                 : AnyLayout(HStackLayout(spacing: DSSpacing.xs))
             layout {
                 Text(SessionPanelText.fileCount(totals.files))
-                    .font(DSType.subheadline)
+                    .font(DSType.detail)
                     .foregroundStyle(DSColor.textSecondary)
-                DSDiffCountLabel(additions: totals.added, deletions: totals.removed, scale: .regular)
+                    .lineLimit(1)
+                DSDiffCountLabel(additions: totals.added, deletions: totals.removed, font: DSType.detail)
             }
         case .asleep:
             Text(SessionPanelText.sandboxRowValue(session.workspace.state))
-                .font(DSType.subheadline)
+                .font(DSType.detail)
                 .foregroundStyle(DSColor.textSecondary)
         case .noRepository:
             Text("No repository")
-                .font(DSType.subheadline)
+                .font(DSType.detail)
                 .foregroundStyle(DSColor.textSecondary)
         case .unavailable:
             Text("Not loaded")
-                .font(DSType.subheadline)
+                .font(DSType.detail)
                 .foregroundStyle(DSColor.textSecondary)
         }
     }
@@ -180,7 +181,7 @@ struct SessionPanelSheet: View {
         Group {
             if session.workspace.state.known != .running {
                 Text(SessionPanelText.sandboxRowValue(session.workspace.state))
-                    .font(DSType.subheadline)
+                    .font(DSType.detail)
                     .foregroundStyle(DSColor.textSecondary)
             }
         }
@@ -190,7 +191,7 @@ struct SessionPanelSheet: View {
         Group {
             if let count = SessionPanelText.commandCount(running: runningCommands, ended: endedCommands) {
                 Text(count)
-                    .font(DSType.subheadline)
+                    .font(DSType.detail)
                     .foregroundStyle(DSColor.textSecondary)
             }
         }
@@ -259,7 +260,7 @@ private struct SessionPanelRow<Trailing: View>: View {
 
             layout {
                 Text(title)
-                    .font(DSType.rowTitle)
+                    .font(DSType.body)
                     .foregroundStyle(DSColor.textPrimary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 trailing()

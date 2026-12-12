@@ -47,7 +47,7 @@ private struct RepoMenuChip: View {
         } label: {
             HStack(spacing: DSSpacing.xs) {
                 Text(selection.wrappedValue)
-                    .font(DSType.monoCode)
+                    .font(DSType.codeSmall)
                     .foregroundStyle(DSColor.textPrimary)
                     .lineLimit(1)
                 Image(systemName: "chevron.down")

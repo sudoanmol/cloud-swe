@@ -81,7 +81,7 @@ struct DSRepoLabel: View {
 
     var body: some View {
         Text(name)
-            .font(DSType.monoSmall)
+            .font(DSType.footnote)
             .foregroundStyle(DSColor.textSecondary)
             .lineLimit(1)
             .truncationMode(.middle)
@@ -100,7 +100,7 @@ struct DSRelativeTimeLabel: View {
 
     var body: some View {
         Text(text)
-            .font(isActive ? DSType.captionMedium : DSType.caption)
+            .font(DSType.footnote)
             .foregroundStyle(isActive ? DSColor.accent : DSColor.textSecondary)
             .monospacedDigit()
             .lineLimit(1)
@@ -153,7 +153,7 @@ struct DSChatListRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     if dynamicTypeSize.isAccessibilitySize {
                         Text(title)
-                            .font(isEmphasized ? DSType.rowTitleSemibold : DSType.rowTitleMedium)
+                            .font(isEmphasized ? DSType.bodyStrong : DSType.body)
                             .foregroundStyle(DSColor.textPrimary)
                             .fixedSize(horizontal: false, vertical: true)
 
@@ -171,7 +171,7 @@ struct DSChatListRow: View {
                     } else {
                         HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
                             Text(title)
-                                .font(isEmphasized ? DSType.rowTitleSemibold : DSType.rowTitleMedium)
+                                .font(isEmphasized ? DSType.bodyStrong : DSType.body)
                                 .foregroundStyle(DSColor.textPrimary)
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -215,7 +215,7 @@ struct DSChatListRow: View {
     }
 
     private var previewFont: Font {
-        previewTone == .needsYou ? DSType.subheadlineMedium : DSType.subheadline
+        DSType.detail
     }
 
     private var accessibilityLabel: String {

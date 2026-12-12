@@ -119,18 +119,6 @@ struct DSSettingsRow: View {
                             .layoutPriority(1)
                     }
                 }
-
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(DSColor.accent)
-                        .accessibilityHidden(true)
-                } else if showsChevron {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(DSColor.chevron)
-                        .accessibilityHidden(true)
-                }
             }
             .padding(.horizontal, DSSpacing.lg)
             .padding(.vertical, DSSpacing.md)
@@ -151,12 +139,12 @@ struct DSSettingsRow: View {
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(isTitleMonospaced ? DSType.monoBody : (isSelected ? DSType.rowTitleSemibold : DSType.rowTitle))
+                .font(isTitleMonospaced ? DSType.code : DSType.body)
                 .foregroundStyle(DSColor.textPrimary)
 
             if let subtitle {
                 Text(subtitle)
-                    .font(DSType.caption)
+                    .font(DSType.detail)
                     .foregroundStyle(DSColor.textSecondary)
             }
         }
@@ -164,7 +152,7 @@ struct DSSettingsRow: View {
 
     private func valueLabel(_ text: String) -> some View {
         Text(text)
-            .font(isValueMonospaced ? DSType.monoBody : DSType.body)
+            .font(isValueMonospaced ? DSType.codeSmall : DSType.detail)
             .foregroundStyle(DSColor.textSecondary)
             .lineLimit(1)
     }
@@ -196,7 +184,7 @@ struct DSActionRow: View {
                         .font(.system(size: 15, weight: .bold))
                         .accessibilityHidden(true)
                     Text(title)
-                        .font(DSType.bodyMedium)
+                        .font(DSType.body)
                 }
                 .foregroundStyle(DSColor.accent)
                 .frame(maxWidth: .infinity, minHeight: DSSize.panelRowHeight, alignment: .leading)
@@ -205,7 +193,7 @@ struct DSActionRow: View {
 
             case .destructive:
                 Text(title)
-                    .font(DSType.rowTitleMedium)
+                    .font(DSType.body)
                     .foregroundStyle(DSColor.statusError)
                     .frame(maxWidth: .infinity, minHeight: DSSize.panelRowHeight, alignment: .center)
                     .padding(.horizontal, DSSpacing.lg)
@@ -279,7 +267,7 @@ struct DSMenuRow<Trailing: View>: View {
             }
 
             Text(title)
-                .font(DSType.rowTitle)
+                .font(DSType.body)
                 .foregroundStyle(tintColor)
                 .frame(maxWidth: .infinity, alignment: .leading)
 

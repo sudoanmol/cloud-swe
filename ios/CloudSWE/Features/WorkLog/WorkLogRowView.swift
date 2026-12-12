@@ -45,7 +45,7 @@ struct WorkLogRowView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(step.title)
-                    .font(step.isCodeTitle ? DSType.monoBodyMedium : DSType.subheadlineMedium)
+                    .font(step.isCodeTitle ? DSType.code : DSType.detail)
                     .foregroundStyle(DSColor.textPrimary)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                     .truncationMode(.middle)
@@ -107,7 +107,7 @@ struct WorkLogRowView: View {
     private func outcomeLine(_ outcome: WorkLogLayout.Step.Outcome) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text(outcome.word)
-                .font(DSType.footnoteSemibold)
+                .font(DSType.footnoteStrong)
                 .foregroundStyle(outcomeColour(outcome.tone))
             if let rest = outcome.rest, !rest.isEmpty {
                 Text(" · \(rest)")
@@ -122,7 +122,7 @@ struct WorkLogRowView: View {
         switch detail {
         case .code(let text):
             Text(text)
-                .font(DSType.monoSmall)
+                .font(DSType.codeSmall)
                 .foregroundStyle(DSColor.textSecondary)
                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 .truncationMode(.middle)
@@ -134,7 +134,7 @@ struct WorkLogRowView: View {
         case .diff(let prefix, let added, let removed):
             HStack(spacing: DSSpacing.xxs) {
                 Text("\(prefix) ·")
-                    .font(DSType.monoSmall)
+                    .font(DSType.codeSmall)
                     .foregroundStyle(DSColor.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -149,7 +149,7 @@ struct WorkLogRowView: View {
     @ViewBuilder private var expanded: some View {
         if let reasoning = fullReasoning {
             Text(reasoning)
-                .font(DSType.subheadline)
+                .font(DSType.detail)
                 .foregroundStyle(DSColor.textSecondary)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -283,28 +283,28 @@ private struct WorkLogCallRow: View {
             Group {
                 if isCommand {
                     Text(summary.target ?? summary.runningText)
-                        .font(DSType.monoCode)
+                        .font(DSType.codeSmall)
                         .foregroundStyle(DSColor.textPrimary)
                 } else if let path, summary.icon == .file || summary.icon == .edit {
-                    Text("\(Text(summary.verb).font(DSType.subheadline)) \(Text(path).font(DSType.monoCode))")
+                    Text("\(Text(summary.verb).font(DSType.detail)) \(Text(path).font(DSType.codeSmall))")
                         .foregroundStyle(DSColor.textPrimary)
                 } else {
-                    summary.styledText(prose: DSType.subheadline, code: DSType.monoCode)
+                    summary.styledText(prose: DSType.detail, code: DSType.codeSmall)
                         .foregroundStyle(DSColor.textSecondary)
                 }
             }
-            .font(DSType.subheadline)
+            .font(DSType.detail)
             .lineLimit(1)
             .truncationMode(.middle)
 
             Spacer(minLength: DSSpacing.xs)
 
             if let counts = tool.workLogPatchCounts {
-                DSDiffCountLabel(additions: counts.added, deletions: counts.removed)
+                DSDiffCountLabel(additions: counts.added, deletions: counts.removed, font: DSType.detail)
             }
             if case .failed = tool.outcome {
                 Text("Failed")
-                    .font(DSType.footnoteSemibold)
+                    .font(DSType.footnoteStrong)
                     .foregroundStyle(DSColor.statusError)
             }
         }
@@ -325,17 +325,17 @@ struct NestedCallRow: View {
                 statusIcon
                     .frame(width: 14)
                 Text(call.name)
-                    .font(DSType.monoCode)
+                    .font(DSType.codeSmall)
                     .foregroundStyle(DSColor.textPrimary)
                 Text(call.argumentsPreview)
-                    .font(DSType.monoSmall)
+                    .font(DSType.codeSmall)
                     .foregroundStyle(DSColor.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: DSSpacing.xs)
                 if let milliseconds = call.durationMs {
                     Text(Self.duration(milliseconds))
-                        .font(DSType.footnoteMedium)
+                        .font(DSType.footnote)
                         .monospacedDigit()
                         .foregroundStyle(DSColor.textSecondary)
                 }

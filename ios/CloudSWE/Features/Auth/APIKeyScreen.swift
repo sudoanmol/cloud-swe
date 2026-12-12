@@ -87,7 +87,7 @@ struct APIKeyScreen: View {
             Spacer(minLength: DSSpacing.sm)
 
             Text(isOnboarding ? "Step 2 of 2" : "Anthropic key")
-                .font(isOnboarding ? DSType.subheadlineMedium : DSType.rowTitleSemibold)
+                .font(isOnboarding ? DSType.detail : DSType.bodyStrong)
                 .foregroundStyle(isOnboarding ? DSColor.textSecondary : DSColor.textPrimary)
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
@@ -213,7 +213,7 @@ struct APIKeyScreen: View {
     @ViewBuilder private var keyText: some View {
         if hasSavedKey {
             Text(APIKeyInput.storedMask)
-                .font(DSType.subheadlineMedium)
+                .font(DSType.body)
                 .foregroundStyle(DSColor.textPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
@@ -224,7 +224,7 @@ struct APIKeyScreen: View {
                 text: $draft,
                 prompt: Text("Your key").foregroundStyle(DSColor.textPlaceholder)
             )
-            .font(DSType.subheadlineMedium)
+            .font(DSType.body)
             .foregroundStyle(DSColor.textPrimary)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -254,7 +254,7 @@ struct APIKeyScreen: View {
         Link(destination: Self.keyConsole) {
             HStack(spacing: DSSpacing.xs) {
                 Text("Get a key at console.anthropic.com")
-                    .font(DSType.subheadline)
+                    .font(DSType.detail)
 
                 Image(systemName: "arrow.up.right")
                     .font(.system(size: 14, weight: .semibold))
@@ -376,7 +376,7 @@ private struct AuthTextButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(DSType.subheadlineMedium)
+                .font(DSType.detailStrong)
                 .foregroundStyle(color)
                 .frame(maxWidth: .infinity, minHeight: DSSize.minTapTarget)
                 .contentShape(Rectangle())

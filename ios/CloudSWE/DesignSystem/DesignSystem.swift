@@ -2,7 +2,7 @@
 //
 // Tokens (Catppuccin Latte light / Mocha dark, automatic via system appearance, >= 4.5:1 text contrast):
 //   Colors.swift        — DSColor: backgrounds, surfaces, glass, text, icons, borders, accent, status, badges, syntax.
-//   Typography.swift    — DSType: Dynamic Type scaled Allo (all text) and OpenMono (code only) + .dsScreenTitleStyle/.dsBrandWordmarkStyle/.dsSectionHeaderStyle/.dsMicroKickerStyle.
+//   Typography.swift    — DSType: Dynamic Type scaled Allo (all text) and OpenMono (code only) + .dsScreenTitleStyle/.dsWordmarkStyle/.dsSectionHeaderStyle.
 //   Metrics.swift       — DSSpacing, DSRadius, DSSize: screen/dock margins, radii, row heights, 44pt tap targets.
 //   DesignSystem.swift  — DesignSystem.registerFonts(), .styleSystemChrome(), DSMotion (springs & reduced motion), DSPressButtonStyle.
 //
@@ -27,11 +27,9 @@ nonisolated enum DesignSystem {
     /// Every font file in `DesignSystem/Fonts`, by file name. Each family's OFL licence sits beside it.
     static let bundledFontFiles: [(name: String, ext: String)] = [
         ("Allo-Regular", "otf"),
-        ("Allo-Medium", "otf"),
         ("Allo-SemiBold", "otf"),
         ("Allo-Bold", "otf"),
         ("OpenMono-Regular", "ttf"),
-        ("OpenMono-Medium", "ttf"),
         ("OpenMono-SemiBold", "ttf"),
     ]
 
@@ -60,7 +58,7 @@ nonisolated enum DesignSystem {
         let bar = UINavigationBar.appearance()
         bar.titleTextAttributes = [.font: DSType.scaledAlloUIFont(.semibold, baseSize: 17, textStyle: .headline)]
         bar.largeTitleTextAttributes = [.font: DSType.scaledAlloUIFont(.bold, baseSize: 34, textStyle: .largeTitle)]
-        let tabLabel: [NSAttributedString.Key: Any] = [.font: DSType.alloUIFont(.medium, size: 10)]
+        let tabLabel: [NSAttributedString.Key: Any] = [.font: DSType.alloUIFont(.semibold, size: 11)]
         UITabBarItem.appearance().setTitleTextAttributes(tabLabel, for: .normal)
         UITabBarItem.appearance().setTitleTextAttributes(tabLabel, for: .selected)
     }
@@ -69,7 +67,7 @@ nonisolated enum DesignSystem {
 extension View {
     /// Allo for any text in this view that sets no font of its own, as SwiftUI's default `.body` would.
     func dsDefaultFont() -> some View {
-        font(DSType.rowTitle)
+        font(DSType.body)
     }
 }
 

@@ -128,14 +128,14 @@ private struct MissingKeyBanner: View {
         Button(action: action) {
             layout {
                 Image(systemName: "key")
-                    .font(DSType.rowTitle)
+                    .font(DSType.body)
                     .accessibilityHidden(true)
                 Text("Add your Anthropic API key to start a chat")
-                    .font(DSType.captionMedium)
+                    .font(DSType.detail)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text("Add key")
-                    .font(DSType.captionSemibold)
+                    .font(DSType.detailStrong)
             }
             .foregroundStyle(DSColor.statusNeedsYouText)
             .padding(.horizontal, DSSpacing.md)

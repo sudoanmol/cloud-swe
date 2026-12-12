@@ -126,27 +126,10 @@ struct DSStatusDot: View {
 
 /// Additions and removals label (`+412 −37`) with tabular digits and semantic green/red contrast.
 struct DSDiffCountLabel: View {
-    enum Scale {
-        case regular
-        case compact
-
-        var font: Font {
-            switch self {
-            case .regular: DSType.caption
-            case .compact: DSType.footnote
-            }
-        }
-    }
-
     let additions: Int
     let deletions: Int
-    let scale: Scale
-
-    init(additions: Int, deletions: Int, scale: Scale = .compact) {
-        self.additions = additions
-        self.deletions = deletions
-        self.scale = scale
-    }
+    /// The size of the text the counts sit beside, when that isn't `footnote`.
+    var font = DSType.footnote
 
     var body: some View {
         HStack(spacing: DSSpacing.xs) {
@@ -155,7 +138,7 @@ struct DSDiffCountLabel: View {
             Text("\u{2212}\(deletions)")
                 .foregroundStyle(DSColor.statusError)
         }
-        .font(scale.font)
+        .font(font)
         .monospacedDigit()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(additions) lines added, \(deletions) lines removed")
@@ -226,7 +209,8 @@ struct DSMetadataPill: View {
                     .accessibilityHidden(true)
             }
             Text(text)
-                .font(isMonospaced ? DSType.monoSmall : (tone == .neutral ? DSType.footnoteMedium : DSType.footnoteSemibold))
+                .font(isMonospaced ? DSType.codeSmall : DSType.footnoteStrong)
+                .monospacedDigit()
                 .foregroundStyle(tone.foreground)
                 .lineLimit(1)
         }

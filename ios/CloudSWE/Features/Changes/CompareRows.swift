@@ -38,13 +38,13 @@ struct CompareRow<Label: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if isSelected {
                     Image(systemName: "checkmark")
-                        .font(DSType.rowTitleSemibold)
+                        .font(DSType.bodyStrong)
                         .foregroundStyle(DSColor.accent)
                         .accessibilityHidden(true)
                 }
                 if opensPage {
                     Image(systemName: "chevron.right")
-                        .font(DSType.footnoteSemibold)
+                        .font(DSType.footnoteStrong)
                         .foregroundStyle(DSColor.chevron)
                         .accessibilityHidden(true)
                 }

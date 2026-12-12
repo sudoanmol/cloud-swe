@@ -17,7 +17,7 @@ struct TodosSheet: View {
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { headerHeight = $0 }
             if todos.isEmpty {
                 Text("No to-dos yet.")
-                    .font(DSType.subheadline)
+                    .font(DSType.detail)
                     .foregroundStyle(DSColor.textSecondary)
                     .frame(maxWidth: .infinity, minHeight: 80)
             } else {
@@ -45,7 +45,7 @@ struct TodosSheet: View {
         ZStack {
             VStack(spacing: 1) {
                 Text("To-dos")
-                    .font(DSType.rowTitleSemibold)
+                    .font(DSType.bodyStrong)
                     .foregroundStyle(DSColor.textPrimary)
                     .accessibilityAddTraits(.isHeader)
                 Text("\(todos.count { $0.status.known == .completed }) of \(todos.count) done")
@@ -87,12 +87,12 @@ private struct TodoRow: View {
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
             VStack(alignment: .leading, spacing: 2) {
                 Text(todo.subject)
-                    .font(status == .inProgress ? DSType.rowTitleSemibold : DSType.rowTitle)
+                    .font(status == .inProgress ? DSType.bodyStrong : DSType.body)
                     .strikethrough(status == .completed)
                     .foregroundStyle(status == .completed ? DSColor.textSecondary : DSColor.textPrimary)
                 if status == .inProgress {
                     Text("Working on this now")
-                        .font(DSType.caption)
+                        .font(DSType.detail)
                         .foregroundStyle(DSColor.accentText)
                 }
             }

@@ -75,8 +75,8 @@ private struct SearchCount: View {
         let count = search.results.rows.count
         let more = search.results.hasMore
         let noun = count == 1 && !more ? "chat matches" : "chats match"
-        Text("\(count)\(more ? "+" : "") \(noun) \(Text("“\(search.query)”").bold())")
-            .font(DSType.subheadline)
+        Text("\(count)\(more ? "+" : "") \(noun) \(Text("“\(search.query)”").fontWeight(.semibold))")
+            .font(DSType.detail)
             .foregroundStyle(DSColor.textSecondary)
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -99,11 +99,11 @@ struct SearchResultRow: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(highlighted(content.title, font: nil))
-                        .font(DSType.bodySemibold)
+                        .font(DSType.bodyStrong)
                         .foregroundStyle(DSColor.textPrimary)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                    Text(highlighted(content.detail, font: DSType.caption.weight(.semibold)))
-                        .font(DSType.caption)
+                    Text(highlighted(content.detail, font: DSType.detailStrong))
+                        .font(DSType.detail)
                         .foregroundStyle(DSColor.textTertiary)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
                 }

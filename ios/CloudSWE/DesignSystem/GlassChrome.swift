@@ -217,14 +217,14 @@ struct DSTitlePill: View {
             HStack(spacing: DSSpacing.sm) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(DSType.subheadlineSemibold)
+                        .font(DSType.detailStrong)
                         .foregroundStyle(DSColor.textPrimary)
                         .lineLimit(1)
 
                     HStack(spacing: 5) {
                         DSStatusDot(tone: statusTone, size: .small)
                         Text(statusText)
-                            .font(DSType.micro)
+                            .font(DSType.footnote)
                             .foregroundStyle(DSColor.textSecondary)
                             .lineLimit(1)
                     }

@@ -76,16 +76,16 @@ private struct DSColorsGalleryView: View {
                     DSGroupedCard {
                         VStack(alignment: .leading, spacing: DSSpacing.sm) {
                             Text("textPrimary — Retry Git proxy pushes on 429")
-                                .font(DSType.rowTitleSemibold)
+                                .font(DSType.bodyStrong)
                                 .foregroundStyle(DSColor.textPrimary)
                             Text("textSecondary — Backoff is in. Running the proxy tests…")
-                                .font(DSType.subheadline)
+                                .font(DSType.detail)
                                 .foregroundStyle(DSColor.textSecondary)
                             Text("textTertiary — Finished · exit 0 · 2m ago")
                                 .font(DSType.footnote)
                                 .foregroundStyle(DSColor.textTertiary)
                             Text("link — src/theme.ts:42 · sudoanmol/bubbles#8")
-                                .font(DSType.subheadlineMedium)
+                                .font(DSType.detail)
                                 .foregroundStyle(DSColor.link)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -142,7 +142,7 @@ private struct DSColorsGalleryView: View {
                                     .strokeBorder(DSColor.separatorSubtle, lineWidth: DSSize.hairline)
                             )
                         Text(name)
-                            .font(DSType.monoLineNumber)
+                            .font(DSType.codeSmall)
                             .foregroundStyle(DSColor.textSecondary)
                             .lineLimit(1)
                     }
@@ -178,9 +178,9 @@ private struct DSTypeGalleryView: View {
             VStack(alignment: .leading, spacing: DSSpacing.xl) {
                 VStack(alignment: .leading, spacing: DSSpacing.xs) {
                     Text("Cloud SWE")
-                        .dsBrandWordmarkStyle()
+                        .dsWordmarkStyle()
                     Text("Hand off a task. It codes in a cloud sandbox.")
-                        .font(DSType.leadBody)
+                        .font(DSType.body)
                         .foregroundStyle(DSColor.textSecondary)
                 }
                 .padding(.horizontal, DSSpacing.contentMargin)
@@ -192,19 +192,19 @@ private struct DSTypeGalleryView: View {
                             Text("Chats — Screen Title 34")
                                 .dsScreenTitleStyle()
                             Text("How should the test fake time? — Card 20")
-                                .font(DSType.cardTitle)
+                                .font(DSType.title)
                                 .foregroundStyle(DSColor.textPrimary)
                             Text("Retry Git proxy pushes — Row Semibold 17")
-                                .font(DSType.rowTitleSemibold)
+                                .font(DSType.bodyStrong)
                                 .foregroundStyle(DSColor.textPrimary)
                             Text("Dark mode is in. The scoreboard follows the system setting. — Body 16")
                                 .font(DSType.body)
                                 .foregroundStyle(DSColor.textPrimary)
                             Text("Backoff is in. Running the proxy tests… — Subheadline 15")
-                                .font(DSType.subheadline)
+                                .font(DSType.detail)
                                 .foregroundStyle(DSColor.textSecondary)
                             Text("Lands at the next step")
-                                .dsMicroKickerStyle()
+                                .dsSectionHeaderStyle()
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(DSSpacing.lg)
@@ -217,10 +217,10 @@ private struct DSTypeGalleryView: View {
                     DSGroupedCard {
                         VStack(alignment: .leading, spacing: DSSpacing.ms) {
                             Text("STRIPE_API_KEY")
-                                .font(DSType.monoTitle)
+                                .font(DSType.codeTitle)
                                 .foregroundStyle(DSColor.textPrimary)
                             Text("$ pnpm --filter server test proxy")
-                                .font(DSType.monoCommandLarge)
+                                .font(DSType.codeStrong)
                                 .foregroundStyle(DSColor.textPrimary)
                             proseWithInlineCode
                             HStack(spacing: DSSpacing.md) {

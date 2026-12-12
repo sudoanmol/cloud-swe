@@ -95,7 +95,7 @@ struct ToolDetailSections: View {
 
     private func prose(_ text: String) -> some View {
         Text(text)
-            .font(DSType.subheadline)
+            .font(DSType.detail)
             .foregroundStyle(DSColor.textPrimary)
             .lineSpacing(3)
             .textSelection(.enabled)
@@ -124,7 +124,7 @@ struct ToolDetailSections: View {
             ForEach(results) { result in
                 let row = HStack(spacing: DSSpacing.sm) {
                     Text(result.text)
-                        .font(DSType.monoCode)
+                        .font(DSType.codeSmall)
                         .foregroundStyle(DSColor.textPrimary)
                         .lineLimit(3)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -159,11 +159,11 @@ struct ToolDetailSections: View {
                 Button { actions.openLink(result.url) } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(result.title)
-                            .font(DSType.subheadlineMedium)
+                            .font(DSType.detail)
                             .foregroundStyle(DSColor.textPrimary)
                             .lineLimit(2)
                         Text(Self.display(result.url))
-                            .font(DSType.monoSmall)
+                            .font(DSType.codeSmall)
                             .foregroundStyle(DSColor.accentText)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -193,7 +193,7 @@ struct ToolDetailSections: View {
             ForEach(Array(urls.enumerated()), id: \.offset) { index, url in
                 Button { actions.openLink(url) } label: {
                     Text(Self.display(url))
-                        .font(DSType.monoCode)
+                        .font(DSType.codeSmall)
                         .foregroundStyle(DSColor.accentText)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -224,11 +224,11 @@ struct ToolDetailSections: View {
             ForEach(Array(fields.enumerated()), id: \.offset) { index, field in
                 HStack(alignment: .firstTextBaseline, spacing: DSSpacing.md) {
                     Text(field.label)
-                        .font(DSType.subheadline)
+                        .font(DSType.detail)
                         .foregroundStyle(DSColor.textSecondary)
                     Spacer(minLength: DSSpacing.sm)
                     Text(field.value)
-                        .font(DSType.monoCode)
+                        .font(DSType.codeSmall)
                         .foregroundStyle(DSColor.textPrimary)
                         .multilineTextAlignment(.trailing)
                         .textSelection(.enabled)

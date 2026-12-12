@@ -139,7 +139,7 @@ struct BackgroundOutputScreen: View {
                 .foregroundStyle(DSColor.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .font(DSType.monoCommandLarge)
+        .font(DSType.codeStrong)
         .frame(maxWidth: .infinity, alignment: .leading)
         .textSelection(.enabled)
     }

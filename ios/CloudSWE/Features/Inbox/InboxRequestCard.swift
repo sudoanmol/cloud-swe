@@ -19,7 +19,7 @@ struct InboxRequestCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
                         Text(kicker)
-                            .font(DSType.footnoteSemibold)
+                            .font(DSType.footnoteStrong)
                             .foregroundStyle(DSColor.statusNeedsYouText)
                             .lineLimit(2)
 
@@ -33,12 +33,12 @@ struct InboxRequestCard: View {
                     }
 
                     Text(headline)
-                        .font(DSType.bodySemibold)
+                        .font(DSType.bodyStrong)
                         .foregroundStyle(DSColor.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
 
                     Text(detail)
-                        .font(DSType.caption)
+                        .font(DSType.detail)
                         .foregroundStyle(DSColor.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -92,7 +92,7 @@ struct InboxRequestCard: View {
     private var headline: String {
         switch item.request {
         case .secret(let secret):
-            "Needs \(secret.name)"
+            Text("Needs \(Text(secret.name).font(DSType.codeStrong))")
         case .question(let question):
             question.questions.first?.question ?? InboxFormat.title(of: item.session)
         }
@@ -103,7 +103,7 @@ struct InboxRequestCard: View {
         switch item.request {
         case .secret(let secret):
             guard !secret.hosts.isEmpty else { return chat }
-            return "\(chat) · for \(secret.hosts.joined(separator: ", "))"
+            return Text("\(chat) · for \(Text(secret.hosts.joined(separator: ", ")).font(DSType.codeSmall))")
         case .question:
             // Not the run's state: asking a question ends the run, so the server calls it completed ("finished")
             // while the agent waits for the answer, and the card is itself the news that it waits.

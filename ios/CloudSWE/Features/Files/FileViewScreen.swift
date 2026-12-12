@@ -149,7 +149,7 @@ private struct WrapChip: View {
     var body: some View {
         Button(action: action) {
             Text("Wrap")
-                .font(DSType.footnoteMedium)
+                .font(DSType.footnoteStrong)
                 .foregroundStyle(isOn ? DSColor.accentText : DSColor.textPrimary)
                 .padding(.horizontal, DSSpacing.md)
                 .padding(.vertical, DSSpacing.xs)
@@ -170,12 +170,12 @@ private struct FileTitle: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(FilePaths.name(of: path))
-                .font(DSType.monoBodySemibold)
+                .font(DSType.codeStrong)
                 .foregroundStyle(DSColor.textPrimary)
             let folder = FilePaths.folder(of: path)
             if !folder.isEmpty {
                 Text(folder)
-                    .font(DSType.monoLineNumber)
+                    .font(DSType.codeSmall)
                     .foregroundStyle(DSColor.textSecondary)
             }
         }

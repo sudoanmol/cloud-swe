@@ -95,7 +95,7 @@ struct DSComposerShell: View {
 
             TextField(placeholder, text: $text, prompt: promptText, axis: .vertical)
                 .accessibilityLabel("Message")
-                .font(DSType.rowTitle)
+                .font(DSType.body)
                 .foregroundStyle(DSColor.textPrimary)
                 .lineLimit(1...6)
                 .padding(.horizontal, DSSpacing.xs)
@@ -397,13 +397,13 @@ struct DSComposerBannerStrip: View {
             VStack(alignment: .leading, spacing: DSSpacing.xxs) {
                 if let kicker {
                     Text(kicker)
-                        .dsMicroKickerStyle()
+                        .dsSectionHeaderStyle()
                         .lineLimit(1)
                 }
 
                 if let message {
                     Text(message)
-                        .font(DSType.subheadline)
+                        .font(DSType.detail)
                         .foregroundStyle(DSColor.textPrimary)
                         .lineSpacing(2)
                         .lineLimit(messageLineLimit)
@@ -452,13 +452,13 @@ struct DSTodoStrip: View {
                 .accessibilityHidden(true)
 
                 Text(activeTitle)
-                    .font(DSType.subheadlineMedium)
+                    .font(DSType.detail)
                     .foregroundStyle(DSColor.textPrimary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 Text(progressText)
-                    .font(DSType.footnoteSemibold)
+                    .font(DSType.footnoteStrong)
                     .monospacedDigit()
                     .foregroundStyle(DSColor.textSecondary)
 
