@@ -21,6 +21,9 @@ nonisolated final class SleepRecorder: Sendable {
 }
 
 extension SampleService {
+    /// The calls that are not reads of the environments list, which every environment change follows with.
+    var mutations: [SampleCall] { calls.filter { $0.route != .environments } }
+
     /// The held session of the chat with that title.
     func chat(_ title: String) throws -> Session {
         let row = try #require(state.summaries.first { $0.title == title })

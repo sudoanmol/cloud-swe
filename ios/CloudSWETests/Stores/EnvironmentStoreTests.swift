@@ -36,7 +36,7 @@ struct EnvironmentStoreTests {
         try await store.setVariable("LOG_LEVEL", to: "debug", in: "staging")
         #expect(store.environment(named: "staging")?.variables["LOG_LEVEL"]?.value == "debug")
         #expect(
-            service.calls.last == .setVariable("LOG_LEVEL", environment: "staging", SetVariableRequest(value: "debug")))
+            service.mutations.last == .setVariable("LOG_LEVEL", environment: "staging", SetVariableRequest(value: "debug")))
         try await store.deleteVariable("LOG_LEVEL", in: "staging")
         #expect(store.environment(named: "staging")?.variables["LOG_LEVEL"] == nil)
     }
@@ -51,7 +51,7 @@ struct EnvironmentStoreTests {
         #expect(secret.hosts == ["api.openai.com"])
         #expect(secret.header == "Authorization")
         #expect(
-            service.calls.last
+            service.mutations.last
                 == .setNetworkSecret(
                     "OPENAI_API_KEY", environment: "dev", hosts: ["api.openai.com"], header: "Authorization",
                     valueLength: 13))
