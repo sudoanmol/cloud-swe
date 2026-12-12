@@ -16,25 +16,25 @@ extension GalleryCatalog {
 private enum SettingsGallery {
     static var entries: [GalleryEntry] {
         [
-            GalleryEntry("settings", artboard: "06 Settings") {
+            GalleryEntry("settings", title: "Settings") {
                 settingsScreen(SampleService(.chats))
             },
-            GalleryEntry("settings", state: "loading", artboard: "06 Settings") {
+            GalleryEntry("settings", state: "loading", title: "Settings") {
                 settingsScreen(loadingService())
             },
-            GalleryEntry("settings", state: "failed", artboard: "06 Settings") {
+            GalleryEntry("settings", state: "failed", title: "Settings") {
                 settingsScreen(failingService())
             },
-            GalleryEntry("environment", artboard: "06b Environment") {
+            GalleryEntry("environment", title: "Environment") {
                 environmentScreen(SampleService(.chats))
             },
-            GalleryEntry("environment", state: "empty", artboard: "06b Environment") {
+            GalleryEntry("environment", state: "empty", title: "Environment") {
                 environmentScreen(SampleService(emptyState()))
             },
-            GalleryEntry("environment", state: "loading", artboard: "06b Environment") {
+            GalleryEntry("environment", state: "loading", title: "Environment") {
                 environmentScreen(loadingService())
             },
-            GalleryEntry("environment", state: "failed", artboard: "06b Environment") {
+            GalleryEntry("environment", state: "failed", title: "Environment") {
                 environmentScreen(failingService())
             },
         ]

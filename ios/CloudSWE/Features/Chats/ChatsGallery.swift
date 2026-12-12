@@ -15,24 +15,24 @@ extension GalleryCatalog {
 extension GalleryCatalog {
     private static var chatList: [GalleryEntry] {
         [
-            GalleryEntry("chats", artboard: "04 Chats") { ChatsSample() },
+            GalleryEntry("chats", title: "Chats") { ChatsSample() },
             // The system reveals swipe actions and lifts the preview only for a finger: swipe the third row left.
-            GalleryEntry("chats", state: "swipe", artboard: "04b Chats swipe") { ChatsSample() },
+            GalleryEntry("chats", state: "swipe", title: "Chats swipe") { ChatsSample() },
             // Long-press the third row. The card shows the message written out in full.
-            GalleryEntry("chats", state: "preview", artboard: "04c Chats preview") {
+            GalleryEntry("chats", state: "preview", title: "Chats preview") {
                 ChatsSample(state: .chatsWithLongNewestMessage)
             },
-            GalleryEntry("chats", state: "archived", artboard: "04d Chats archived") { ChatsSample(chip: .archived) },
+            GalleryEntry("chats", state: "archived", title: "Chats archived") { ChatsSample(chip: .archived) },
             // Swipe the first row left.
-            GalleryEntry("chats", state: "archived-swipe", artboard: "04e Chats archived swipe") {
+            GalleryEntry("chats", state: "archived-swipe", title: "Chats archived swipe") {
                 ChatsSample(chip: .archived)
             },
-            GalleryEntry("chats", state: "empty", artboard: "04f Chats empty") { ChatsSample(state: SampleState()) },
-            GalleryEntry("chats", state: "offline", artboard: "04g Chats offline") { ChatsSample(goesOffline: true) },
-            GalleryEntry("chats", state: "loading", artboard: "not drawn") {
+            GalleryEntry("chats", state: "empty", title: "Chats empty") { ChatsSample(state: SampleState()) },
+            GalleryEntry("chats", state: "offline", title: "Chats offline") { ChatsSample(goesOffline: true) },
+            GalleryEntry("chats", state: "loading", title: "Chats — loading") {
                 ChatsSample { _ = $0.holdNext(.sessions) }
             },
-            GalleryEntry("chats", state: "failed", artboard: "not drawn") {
+            GalleryEntry("chats", state: "failed", title: "Chats — failed") {
                 ChatsSample { $0.onEvery(.sessions, .fail(.refusal(.internalError))) }
             },
         ]
@@ -40,14 +40,14 @@ extension GalleryCatalog {
 
     private static var search: [GalleryEntry] {
         [
-            GalleryEntry("search", artboard: "05 Search") { SearchSample(state: .searchAsDrawn, query: "retry") },
-            GalleryEntry("search", state: "no-results", artboard: "05b Search no results") {
+            GalleryEntry("search", title: "Search") { SearchSample(state: .searchAsDrawn, query: "retry") },
+            GalleryEntry("search", state: "no-results", title: "Search no results") {
                 SearchSample(state: .chats, query: "webhook retry")
             },
-            GalleryEntry("search", state: "loading", artboard: "not drawn") {
+            GalleryEntry("search", state: "loading", title: "Search — loading") {
                 SearchSample(state: .search, query: "retry") { _ = $0.holdNext(.searchSessions) }
             },
-            GalleryEntry("search", state: "failed", artboard: "not drawn") {
+            GalleryEntry("search", state: "failed", title: "Search — failed") {
                 SearchSample(state: .search, query: "retry") { $0.onEvery(.searchSessions, .fail(.noAnswer)) }
             },
         ]

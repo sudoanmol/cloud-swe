@@ -15,62 +15,62 @@ extension GalleryCatalog {
 private enum FilesGallery {
     static var folders: [GalleryEntry] {
         [
-            GalleryEntry("files", artboard: "19 Files") { FilesSample() },
-            GalleryEntry("files", state: "folder", artboard: "19 Files") {
+            GalleryEntry("files", title: "Files") { FilesSample() },
+            GalleryEntry("files", state: "folder", title: "Files") {
                 FilesSample(path: "cloud-swe/server/src/git")
             },
-            GalleryEntry("files", state: "search", artboard: "not drawn") { FilesSample(query: "ts") },
-            GalleryEntry("files", state: "waking", artboard: "19c Files waking") {
+            GalleryEntry("files", state: "search", title: "Files — search") { FilesSample(query: "ts") },
+            GalleryEntry("files", state: "waking", title: "Files waking") {
                 FilesSample(workspace: .stopped) { _ = $0.holdNext(.files) }
             },
-            GalleryEntry("files", state: "cut-short", artboard: "19d Files cut short") {
+            GalleryEntry("files", state: "cut-short", title: "Files cut short") {
                 FilesSample { service in
                     service.update { $0.directories[root] = Sample.directory(root, truncated: true) }
                 }
             },
-            GalleryEntry("files", state: "failed", artboard: "not drawn") {
+            GalleryEntry("files", state: "failed", title: "Files — failed") {
                 FilesSample { $0.onEvery(.files, .fail(.refusal(.sandboxUnreachable))) }
             },
-            GalleryEntry("files", state: "loading", artboard: "not drawn") {
+            GalleryEntry("files", state: "loading", title: "Files — loading") {
                 FilesSample { _ = $0.holdNext(.files) }
             },
-            GalleryEntry("files", state: "deleted", artboard: "18f Sandbox deleted") {
+            GalleryEntry("files", state: "deleted", title: "Sandbox deleted") {
                 FilesSample(workspace: .deleted) { $0.onEvery(.files, .fail(.refusal(.sandboxDeleted))) }
             },
-            GalleryEntry("files", state: "limit", artboard: "18g Wake blocked by limit") {
+            GalleryEntry("files", state: "limit", title: "Wake blocked by limit") {
                 FilesSample(workspace: .stopped) { $0.onEvery(.files, .fail(.refusal(.sandboxLimitReached))) }
             },
-            GalleryEntry("files", state: "empty", artboard: "not drawn") {
+            GalleryEntry("files", state: "empty", title: "Files — empty") {
                 FilesSample(path: "cloud-swe/docs") { service in
                     service.update { $0.directories["cloud-swe/docs"] = Sample.directory("cloud-swe/docs", entries: []) }
                 }
             },
-            GalleryEntry("files", state: "no-results", artboard: "not drawn") { FilesSample(query: "webhook") },
+            GalleryEntry("files", state: "no-results", title: "Files — no results") { FilesSample(query: "webhook") },
         ]
     }
 
     static var fileViews: [GalleryEntry] {
         [
-            GalleryEntry("file-view", artboard: "19b File view") { FileViewSample() },
-            GalleryEntry("file-view", state: "line-range", artboard: "19b File view") {
+            GalleryEntry("file-view", title: "File view") { FileViewSample() },
+            GalleryEntry("file-view", state: "line-range", title: "File view") {
                 FileViewSample(lines: 42...46)
             },
-            GalleryEntry("file-view", state: "wrap", artboard: "19b File view") {
+            GalleryEntry("file-view", state: "wrap", title: "File view") {
                 FileViewSample(lines: 42...46, wrap: true)
             },
-            GalleryEntry("file-view", state: "too-large", artboard: "19e File too large") {
+            GalleryEntry("file-view", state: "too-large", title: "File too large") {
                 FileViewSample(path: seedData)
             },
-            GalleryEntry("file-view", state: "binary", artboard: "19f Binary file") {
+            GalleryEntry("file-view", state: "binary", title: "Binary file") {
                 FileViewSample(path: architecture)
             },
-            GalleryEntry("file-view", state: "waking", artboard: "19c Files waking") {
+            GalleryEntry("file-view", state: "waking", title: "Files waking") {
                 FileViewSample(workspace: .stopped) { _ = $0.holdNext(.fileContent) }
             },
-            GalleryEntry("file-view", state: "loading", artboard: "not drawn") {
+            GalleryEntry("file-view", state: "loading", title: "File view — loading") {
                 FileViewSample { _ = $0.holdNext(.fileContent) }
             },
-            GalleryEntry("file-view", state: "failed", artboard: "not drawn") {
+            GalleryEntry("file-view", state: "failed", title: "File view — failed") {
                 FileViewSample(path: "cloud-swe/server/src/git/missing.ts")
             },
         ]

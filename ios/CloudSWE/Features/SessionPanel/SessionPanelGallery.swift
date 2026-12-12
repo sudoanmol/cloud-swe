@@ -21,15 +21,15 @@ private enum SessionPanelGallery {
 
     private static var panel: [GalleryEntry] {
         [
-            GalleryEntry("session-panel", artboard: "16 Session panel") {
+            GalleryEntry("session-panel", title: "Session panel") {
                 PanelPreview(
                     session: SampleState.darkModeChat.changing { $0.workspace = Workspace(id: $0.workspace.id, state: Open(.running)) },
                     service: SampleService(boardState(.running)))
             },
-            GalleryEntry("session-panel", state: "asleep", artboard: "16c Panel, sandbox asleep") {
+            GalleryEntry("session-panel", state: "asleep", title: "Panel, sandbox asleep") {
                 PanelPreview(session: SampleState.darkModeChat, service: SampleService(SampleState.chats))
             },
-            GalleryEntry("session-panel", state: "loading", artboard: "not drawn") {
+            GalleryEntry("session-panel", state: "loading", title: "Session panel — loading") {
                 loadingPanel()
             },
         ]
@@ -39,10 +39,10 @@ private enum SessionPanelGallery {
 
     private static var commands: [GalleryEntry] {
         [
-            GalleryEntry("background-commands", artboard: "16b Background commands") {
+            GalleryEntry("background-commands", title: "Background commands") {
                 CommandsPreview(session: SampleState.retryChat, service: SampleService(.chats))
             },
-            GalleryEntry("background-commands", state: "empty", artboard: "not drawn") {
+            GalleryEntry("background-commands", state: "empty", title: "Background commands — empty") {
                 CommandsPreview(
                     session: Sample.session(title: "Try E2B desktop sandboxes", workspace: .running),
                     service: SampleService(.chats))
@@ -54,10 +54,10 @@ private enum SessionPanelGallery {
 
     private static var output: [GalleryEntry] {
         [
-            GalleryEntry("background-commands", state: "output", artboard: "12 Command output") {
+            GalleryEntry("background-commands", state: "output", title: "Command output") {
                 OutputPreview()
             },
-            GalleryEntry("background-commands", state: "failed", artboard: "not drawn") {
+            GalleryEntry("background-commands", state: "failed", title: "Background commands — failed") {
                 OutputPreview(failing: true)
             },
         ]

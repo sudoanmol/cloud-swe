@@ -15,38 +15,38 @@ extension GalleryCatalog {
 private enum ComposerGallery {
     static var entries: [GalleryEntry] {
         [
-            GalleryEntry("composer", state: "idle", artboard: "13 Chat done") {
+            GalleryEntry("composer", state: "idle", title: "Chat done") {
                 ComposerGalleryScreen(session: SampleState.darkModeChat)
             },
-            GalleryEntry("composer", state: "running", artboard: "09 Chat running") {
+            GalleryEntry("composer", state: "running", title: "Chat running") {
                 ComposerGalleryScreen(session: SampleState.retryChat)
             },
-            GalleryEntry("composer", state: "typing-while-running", artboard: "09 Chat running") {
+            GalleryEntry("composer", state: "typing-while-running", title: "Chat running") {
                 ComposerGalleryScreen(session: SampleState.retryChat) { rig in
                     rig.model.text = "Also retry on 502 and 503."
                 }
             },
-            GalleryEntry("composer", state: "waiting-message", artboard: "09b Retry, steer, images") {
+            GalleryEntry("composer", state: "waiting-message", title: "Retry, steer, images") {
                 ComposerGalleryScreen(session: retrying)
             },
-            GalleryEntry("composer", state: "images", artboard: "09b Retry, steer, images") {
+            GalleryEntry("composer", state: "images", title: "Retry, steer, images") {
                 ComposerGalleryScreen(session: retrying) { rig in
                     rig.typeDraftWithImages()
                 }
             },
-            GalleryEntry("composer", state: "taken-back", artboard: "09d Message taken back") {
+            GalleryEntry("composer", state: "taken-back", title: "Message taken back") {
                 ComposerGalleryScreen(session: retrying) { rig in
                     rig.typeDraftWithImages()
                     if let waiting = rig.context.waiting.first { rig.model.takeBack(waiting, in: rig.context) }
                 }
             },
-            GalleryEntry("composer", state: "listening", artboard: "09e Voice listening") {
+            GalleryEntry("composer", state: "listening", title: "Voice listening") {
                 ComposerGalleryScreen(session: SampleState.retryChat, transcriber: listeningScript) { rig in
                     rig.model.startListening()
                     rig.clock.date = Sample.now.addingTimeInterval(7)
                 }
             },
-            GalleryEntry("composer", state: "editing", artboard: "13c Edit message") {
+            GalleryEntry("composer", state: "editing", title: "Edit message") {
                 ComposerGalleryScreen(session: SampleState.darkModeChat) { rig in
                     rig.model.text = "Also add a toggle on the settings page."
                     rig.model.beginEditing(
@@ -55,7 +55,7 @@ private enum ComposerGallery {
                         laterMessages: 3, in: rig.session.id)
                 }
             },
-            GalleryEntry("composer", state: "failed", artboard: "Not drawn: a message the server refused") {
+            GalleryEntry("composer", state: "failed", title: "A message the server refused") {
                 ComposerGalleryScreen(session: SampleState.darkModeChat) { rig in
                     rig.service.onNext(.submitMessage, .fail(.refusal(.modelUnavailable)))
                     rig.model.text = "Add a test for the manual override."

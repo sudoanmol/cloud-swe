@@ -4,22 +4,22 @@ extension GalleryCatalog {
     /// The code viewer on its own, on sample data: `-screen code-diff` and `-screen code-file`.
     static var codeViewer: [GalleryEntry] {
         [
-            GalleryEntry("code-diff", artboard: "18 Changes") {
+            GalleryEntry("code-diff", title: "Changes") {
                 CodeDiffSample(files: CodeViewerSamples.changes, collapsed: [CodeViewerSamples.testPath, CodeViewerSamples.docsPath])
             },
-            GalleryEntry("code-diff", state: "cut-short", artboard: "18d Changes cut short") {
+            GalleryEntry("code-diff", state: "cut-short", title: "Changes cut short") {
                 CodeDiffSample(files: CodeViewerSamples.cutShort, footer: "Showing the first 1,000 changed files.")
             },
-            GalleryEntry("code-diff", state: "fixture", artboard: "18 Changes") {
+            GalleryEntry("code-diff", state: "fixture", title: "Changes") {
                 CodeDiffSample(files: CodeViewerSamples.fixture)
             },
-            GalleryEntry("code-file", artboard: "19b File view") {
+            GalleryEntry("code-file", title: "File view") {
                 CodeFileSample(text: CodeViewerSamples.proxySource, lines: 42...46)
             },
-            GalleryEntry("code-file", state: "wrap", artboard: "19b File view") {
+            GalleryEntry("code-file", state: "wrap", title: "File view") {
                 CodeFileSample(text: CodeViewerSamples.longSource, lines: 2...3, wrap: true)
             },
-            GalleryEntry("code-file", state: "long", artboard: "19b File view") {
+            GalleryEntry("code-file", state: "long", title: "File view") {
                 CodeFileSample(text: CodeViewerSamples.longSource, lines: 1_500...1_504)
             },
         ]

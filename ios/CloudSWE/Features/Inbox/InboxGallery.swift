@@ -5,21 +5,21 @@ extension GalleryCatalog {
     static var inbox: [GalleryEntry] {
         #if DEBUG
         return [
-            GalleryEntry("inbox", artboard: "03 Inbox") {
+            GalleryEntry("inbox", title: "Inbox") {
                 let sample = InboxSample(
                     .inbox, name: "default",
                     seen: ["Bump Pi and rerun codemode tests", "Audit the sandbox_not_ready path"])
                 InboxScreen(store: sample.store, requests: sample.requests, readState: sample.read)
             },
-            GalleryEntry("inbox", state: "empty", artboard: "03b Inbox empty") {
+            GalleryEntry("inbox", state: "empty", title: "Inbox empty") {
                 let sample = InboxSample(SampleState(), name: "empty")
                 InboxScreen(store: sample.store, requests: sample.requests, readState: sample.read)
             },
-            GalleryEntry("inbox", state: "loading", artboard: "03 Inbox — loading") {
+            GalleryEntry("inbox", state: "loading", title: "Inbox — loading") {
                 let sample = InboxSample(.inbox, name: "loading", calls: .hold)
                 InboxScreen(store: sample.store, requests: sample.requests, readState: sample.read)
             },
-            GalleryEntry("inbox", state: "failed", artboard: "03 Inbox — failed") {
+            GalleryEntry("inbox", state: "failed", title: "Inbox — failed") {
                 let sample = InboxSample(.inbox, name: "failed", calls: .fail)
                 InboxScreen(store: sample.store, requests: sample.requests, readState: sample.read)
             },

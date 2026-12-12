@@ -16,37 +16,37 @@ extension GalleryCatalog {
 private enum AuthGallery {
     static var entries: [GalleryEntry] {
         [
-            GalleryEntry("sign-in", artboard: "01 Sign in") {
+            GalleryEntry("sign-in", title: "Sign in") {
                 SignInScreen(auth: GalleryAuth())
             },
-            GalleryEntry("sign-in", state: "signing-in", artboard: "01 Sign in") {
+            GalleryEntry("sign-in", state: "signing-in", title: "Sign in") {
                 SignInScreen(auth: GalleryAuth(holdFor: .seconds(600)), startsSigningIn: true)
             },
-            GalleryEntry("sign-in", state: "failed", artboard: "01 Sign in") {
+            GalleryEntry("sign-in", state: "failed", title: "Sign in") {
                 SignInScreen(auth: GalleryAuth(failure: ServiceError.noAnswer), startsSigningIn: true)
             },
-            GalleryEntry("sign-in", state: "sheet-closed", artboard: "01 Sign in") {
+            GalleryEntry("sign-in", state: "sheet-closed", title: "Sign in") {
                 SignInScreen(auth: GalleryAuth(failure: CancellationError()), startsSigningIn: true)
             },
-            GalleryEntry("api-key", state: "none", artboard: "02 API key") {
+            GalleryEntry("api-key", state: "none", title: "API key") {
                 keyScreen(.noKey)
             },
-            GalleryEntry("api-key", state: "added", artboard: "02 API key") {
+            GalleryEntry("api-key", state: "added", title: "API key") {
                 keyScreen(.client)
             },
-            GalleryEntry("api-key", state: "server-key", artboard: "02 API key") {
+            GalleryEntry("api-key", state: "server-key", title: "API key") {
                 keyScreen(.worker)
             },
-            GalleryEntry("api-key", state: "saving", artboard: "02 API key") {
+            GalleryEntry("api-key", state: "saving", title: "API key") {
                 savingKeyScreen()
             },
-            GalleryEntry("api-key", state: "failed", artboard: "02 API key") {
+            GalleryEntry("api-key", state: "failed", title: "API key") {
                 failedKeyScreen()
             },
-            GalleryEntry("api-key", state: "loading", artboard: "02 API key") {
+            GalleryEntry("api-key", state: "loading", title: "API key") {
                 loadingKeyScreen()
             },
-            GalleryEntry("api-key", state: "load-failed", artboard: "02 API key") {
+            GalleryEntry("api-key", state: "load-failed", title: "API key") {
                 loadFailedKeyScreen()
             },
         ]
