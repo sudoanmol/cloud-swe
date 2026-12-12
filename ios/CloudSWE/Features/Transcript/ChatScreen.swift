@@ -33,9 +33,11 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     @State private var isKeyboardUp = false
     /// The person is typing into a card in the dock; the composer gives it its room meanwhile.
     @State private var isTypingInDock = false
-    /// Where the transcript is scrolled. It opens at the newest message and follows it there whenever the person's
-    /// message lands, wherever they had scrolled to, as a messaging app does.
-    @State private var position = ScrollPosition(edge: .bottom)
+    /// Where the transcript is scrolled. It follows the newest message whenever the person's message lands, wherever
+    /// they had scrolled to, as a messaging app does. Opening at the bottom is the scroll anchor's job.
+    @State private var position = ScrollPosition()
+    /// The chat has been put at its newest row once.
+    @State private var hasOpened = false
     /// The images messages sent, fetched once each while the chat is open.
     @State private var images: ToolImageCache
     @State private var failure: String?
@@ -133,10 +135,18 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         .scrollPosition($position)
         .scrollDismissesKeyboard(.interactively)
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+        // The anchor alone opened a long chat past its end at large text sizes, blank until scrolled: the lazy stack
+        // guesses the height of rows it hasn't drawn. Scrolling to the newest row by its ID makes it draw that row.
+        .onChange(of: rows.last?.id, initial: true) { _, last in
+            guard !hasOpened, let last else { return }
+            hasOpened = true
+            position.scrollTo(id: last, anchor: .bottom)
+        }
         // A message sent while scrolled up into older work landed out of sight, so the send looked lost. The first
         // message the chat loads is skipped: it opens at the bottom already.
         .onChange(of: TranscriptLayout.newestOwnMessage(in: store.entries)) { old, _ in
-            if old != nil { withAnimation { position.scrollTo(edge: .bottom) } }
+            guard old != nil, let last = rows.last?.id else { return }
+            withAnimation { position.scrollTo(id: last, anchor: .bottom) }
         }
     }
 
