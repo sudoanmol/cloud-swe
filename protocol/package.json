@@ -16,7 +16,8 @@
     "./background": "./src/background.ts",
     "./files": "./src/files.ts",
     "./changes": "./src/changes.ts",
-    "./search": "./src/search.ts"
+    "./search": "./src/search.ts",
+    "./account": "./src/account.ts"
   },
   "scripts": {
     "test": "node --experimental-strip-types --test test/*.test.ts",

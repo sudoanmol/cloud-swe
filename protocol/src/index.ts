@@ -91,10 +91,16 @@ export const ApiErrorCode = z.enum([
   'invalid_sign_in_code',
   // The login route was given a redirect other than APP_REDIRECT_URI.
   'invalid_redirect',
+  // GET /v1/account before sign-in has stored the account's GitHub profile.
+  'github_identity_missing',
+  // GET /v1/repositories: GitHub failed or refused, so the list can't be read.
+  'github_unavailable',
   'operation_conflict',
   'run_not_active',
   'session_busy',
   'compaction_running',
+  // A manual compaction of a conversation whose context is under twice what a summary keeps: it would cut too little.
+  'nothing_to_compact',
   'session_settling',
   // A rewind while the active conversation has a run, a queued message, a cancellation in flight or a compaction.
   'session_not_idle',

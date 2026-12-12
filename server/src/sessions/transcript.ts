@@ -35,7 +35,7 @@ import type { PiHarness } from 'agents/harness/pi';
 
 import { failure, type Result, success } from '../errors.ts';
 import { imageBlocks } from './attachments.ts';
-import { NOTICE_KIND } from './notice.ts';
+import { isModelOnly, NOTICE_KIND } from './notice.ts';
 import { requireConversation } from './pi.ts';
 import { imageReplacer, nestedResults, toolImages } from './tool-images.ts';
 
@@ -276,7 +276,12 @@ function projectRecord(
   const createdAt = message ? new Date(message.timestamp).toISOString() : session.createdAt;
   const content = message ? [...NativeContent.parse(message.content), ...imageBlocks(record)] : [];
 
-  if (message && (message.role === 'user' || message.role === 'assistant') && content.length > 0) {
+  if (
+    message &&
+    !isModelOnly(record) &&
+    (message.role === 'user' || message.role === 'assistant') &&
+    content.length > 0
+  ) {
     return Entry.parse({
       id,
       createdAt,

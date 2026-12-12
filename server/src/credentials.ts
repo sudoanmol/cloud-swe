@@ -94,29 +94,50 @@ export class Credentials extends DurableObject<Env> {
     return this.modelStatus();
   }
 
-  /** The token of the installation `pick` chooses among the accounts the App is installed on, or undefined. */
-  private async installationToken(pick: (byLogin: Map<string, number>) => number | undefined) {
+  /** Runs a GitHub lookup, failing fast while a recent one failed. */
+  private async remembered<T>(lookup: () => Promise<T>): Promise<T> {
     if (this.githubFailedUntil > Date.now()) throw new Error('GitHub token lookup failed recently');
 
     try {
-      if (!this.installations || Date.now() - this.installations.readAt > INSTALLATIONS_MEMORY_MS) {
-        this.installations = { byLogin: await appInstallations(this.env), readAt: Date.now() };
-      }
-
-      const installation = pick(this.installations.byLogin);
-
-      if (installation === undefined) return undefined;
-      const cached = this.installationTokens.get(installation);
-
-      if (cached && cached.expiresAt - Date.now() > TOKEN_MARGIN_MS) return cached.token;
-      const minted = await mintInstallationToken(this.env, installation);
-      this.installationTokens.set(installation, { token: minted.token, expiresAt: Date.parse(minted.expires_at) });
-
-      return minted.token;
+      return await lookup();
     } catch (error) {
       this.githubFailedUntil = Date.now() + FAILURE_MEMORY_MS;
       throw error;
     }
+  }
+
+  private async installationsByLogin() {
+    if (!this.installations || Date.now() - this.installations.readAt > INSTALLATIONS_MEMORY_MS) {
+      this.installations = { byLogin: await appInstallations(this.env), readAt: Date.now() };
+    }
+
+    return this.installations.byLogin;
+  }
+
+  private async tokenFor(installation: number) {
+    const cached = this.installationTokens.get(installation);
+
+    if (cached && cached.expiresAt - Date.now() > TOKEN_MARGIN_MS) return cached.token;
+    const minted = await mintInstallationToken(this.env, installation);
+    this.installationTokens.set(installation, { token: minted.token, expiresAt: Date.parse(minted.expires_at) });
+
+    return minted.token;
+  }
+
+  /** The token of the installation `pick` chooses among the accounts the App is installed on, or undefined. */
+  private installationToken(pick: (byLogin: Map<string, number>) => number | undefined) {
+    return this.remembered(async () => {
+      const installation = pick(await this.installationsByLogin());
+
+      return installation === undefined ? undefined : this.tokenFor(installation);
+    });
+  }
+
+  /** For the repository list: one token per account the App is installed on; empty when it is installed nowhere. */
+  everyInstallationToken(): Promise<string[]> {
+    return this.remembered(async () =>
+      Promise.all([...new Set((await this.installationsByLogin()).values())].map((id) => this.tokenFor(id))),
+    );
   }
 
   /**

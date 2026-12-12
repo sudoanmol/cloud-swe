@@ -6,13 +6,20 @@
 
 import { NOTICE_LIMIT } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
-import type { EntryDraft } from '@earendil-works/pi-durable';
+import { CompactionEntry, type EntryDraft, type EntryRecord, ResetEntry } from '@earendil-works/pi-durable';
 import type { PiHarness } from 'agents/harness/pi';
 
 import { requireConversation } from './pi.ts';
 
 // Not `pi.*`: an application kind. The entry's model message is the notice; clients never see it.
 export const NOTICE_KIND = 'cloud-swe.notice';
+
+// Records whose user-role message only the model reads: the notice, and Pi's context markers (a compaction's summary,
+// a reset). Nobody wrote them, so no client sees them as a message and no list row shows them as its preview.
+const MODEL_ONLY: ReadonlySet<string> = new Set([NOTICE_KIND, CompactionEntry.kind, ResetEntry.kind]);
+
+/** Whether a Pi record's message is for the model only, not something the person or the agent said. */
+export const isModelOnly = (record: Pick<EntryRecord, 'kind'>) => MODEL_ONLY.has(record.kind);
 
 // Request IDs of notice writes. They share Pi's request namespace with message operations.
 const NOTICE_PREFIX = 'notice:';

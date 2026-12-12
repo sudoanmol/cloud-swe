@@ -1,6 +1,6 @@
 /**
  * Path: server/src/errors.ts
- * Used by: server/src/{auth,credentials,environments,follow-ups,index}.ts, server/src/git/{changes,proxy}.ts, server/src/sandbox/files.ts, server/src/sessions/{attachments,background,cancellation,catalog,compaction,conversations,create,deletion,events,file-deletes,messages,routes,sandbox-reads,summary,thread,tool-images,transcript,workspace-lifecycle,workspace-ready}.ts, server/src/tools/{environment,questions,secret-requests}.ts, server/src/workspaces/settings.ts.
+ * Used by: server/src/{account,auth,credentials,environments,follow-ups,index}.ts, server/src/git/{changes,proxy}.ts, server/src/sandbox/files.ts, server/src/sessions/{attachments,background,cancellation,catalog,compaction,conversations,create,deletion,events,file-deletes,messages,routes,sandbox-reads,summary,thread,tool-images,transcript,workspace-lifecycle,workspace-ready}.ts, server/src/tools/{environment,questions,secret-requests}.ts, server/src/workspaces/settings.ts.
  * Purpose: The only place API errors are defined: wire code (the key), HTTP status and the message a client shows a person. Add API errors here and nowhere else. Also the Result domain code returns instead of a response, and the rendering of both as responses.
  */
 
@@ -85,6 +85,11 @@ export const API_ERRORS = {
     status: 400,
     message: "This sign-in can't return to your app. Update the app, then sign in again.",
   },
+  github_identity_missing: {
+    status: 409,
+    message: "The server doesn't have your GitHub profile yet. Sign out, then sign in again.",
+  },
+  github_unavailable: { status: 503, message: "Couldn't reach GitHub. Try again in a moment." },
   operation_conflict: {
     status: 409,
     message: 'That action ID was already used for something different. Start the action again.',
@@ -94,6 +99,7 @@ export const API_ERRORS = {
     message: "That work already finished or isn't running, so there is nothing to cancel.",
   },
   compaction_running: { status: 409, message: 'This session is already compacting. Wait for it to finish.' },
+  nothing_to_compact: { status: 409, message: 'This chat is too short to compact yet. Try again once it is longer.' },
   session_busy: {
     status: 409,
     message: 'This session is still working. Wait for it to finish, or send your message as a follow-up.',
