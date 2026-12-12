@@ -306,6 +306,34 @@ struct ComposerTakeBackTests {
         #expect(rig.model.notice == nil)
     }
 
+    @Test func aMessageReturnedToAFullComposerKeepsItsImages() {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        let image = OutboxImage(id: .random(), model: OutboxImageFile(data: pngData(width: 8, height: 8), mediaType: .png))
+        rig.model.saved.kept = ComposerDraft(text: "Kept for later")
+        rig.model.text = "Half a thought"
+        rig.model.putBack(
+            ComposerDraft(text: "Here is the 429 body", images: [ComposerImage(id: image.id, state: .ready(image))]),
+            because: ServiceError.badAnswer(status: 500))
+        #expect(rig.model.text == "Here is the 429 body\n\nHalf a thought")
+        #expect(rig.model.images.map(\.id) == [image.id])
+        #expect(rig.model.kept?.text == "Kept for later")
+        #expect(rig.model.overLimit == nil)
+    }
+
+    @Test func withdrawnMessagesBringEveryImageBackAndSayWhySendWaits() {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        let first = (1...3).map { AttachmentID("first-\($0)") }
+        let second = (1...3).map { AttachmentID("second-\($0)") }
+        rig.model.restore([
+            RestoredMessage(operationId: .random(), mode: .init(.steer), text: "Use these.", attachments: first),
+            RestoredMessage(operationId: .random(), mode: .init(.steer), text: "And these.", attachments: second),
+        ], in: rig.session)
+        #expect(rig.model.images.map(\.id) == first + second)
+        #expect(rig.model.overLimit == "A message takes up to 5 images. Remove 1 to send it.")
+        rig.model.removeImage(second[2])
+        #expect(rig.model.overLimit == nil)
+    }
+
     @Test func thePillsCrossWithdrawsWithoutRestoring() async throws {
         let rig = ComposerRig(retryingWithWaiting)
         rig.model.discard(waitingMessage, in: try await rig.context())

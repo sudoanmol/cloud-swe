@@ -94,6 +94,17 @@ final class ComposerModel {
             && listening == nil
     }
 
+    /// Why Send is off for a draft over a limit. Typing can pass the text limit, and a returned or withdrawn message
+    /// joined to a draft can pass the image limit. Nothing is dropped, so the person trims it first.
+    var overLimit: String? {
+        let extra = draft.images.count - AttachmentLimits.perMessage
+        if extra > 0 {
+            return "A message takes up to \(AttachmentLimits.perMessage) images. Remove \(extra) to send it."
+        }
+        if draft.text.utf16.count > MessageLimits.text { return "This message is too long to send. Shorten it first." }
+        return nil
+    }
+
     /// Stop while the agent runs and the box is empty; otherwise Send, enabled once there is something to send. A
     /// spinner while a new chat takes its first message.
     func trailingAction(in context: ComposerContext) -> DSComposerTrailingAction {
@@ -201,7 +212,10 @@ final class ComposerModel {
         } else if saved.kept == nil {
             saved.kept = sent
         } else {
+            // Both places are full: join the message into the draft, images too. Over the per-message limit, Send
+            // waits until the person removes some (`overLimit` says so), rather than losing them.
             draft.text = [sent.text, draft.text].joined(separator: "\n\n")
+            draft.images = sent.images + draft.images
         }
         notice = Self.message(for: error)
     }
@@ -307,6 +321,7 @@ final class ComposerModel {
     }
 
     /// Puts withdrawn messages in the composer. A draft already there moves to the pill, unless one is kept already.
+    /// Every image comes back, as with `putBack`: over the per-message limit, Send waits until the person removes some.
     func restore(_ messages: [RestoredMessage], in session: SessionID) {
         guard !messages.isEmpty else { return }
         let text = messages.map(\.text).joined(separator: "\n\n")
@@ -319,7 +334,7 @@ final class ComposerModel {
         } else {
             draft.text = [draft.text, text].joined(separator: "\n\n")
         }
-        fetch(Array(ids.prefix(imageRoom)), in: session)
+        fetch(ids, in: session)
     }
 
     /// The kept draft's pill was tapped: it comes back, and anything in the composer takes its place in the pill.

@@ -63,7 +63,7 @@ struct ComposerView: View {
             SendingLine(sending: sending)
                 .transition(stripTransition)
         }
-        if let notice = model.notice {
+        if let notice = notice {
             DSComposerBannerStrip(error: notice) { model.notice = nil }
             .transition(stripTransition)
         }
@@ -95,13 +95,20 @@ struct ComposerView: View {
         }
     }
 
+    /// The last refusal, and why Send is off when the draft is over a limit. Dismissing clears the refusal; the limit
+    /// line stays until the draft fits.
+    private var notice: String? {
+        let lines = [model.notice, model.overLimit].compactMap(\.self)
+        return lines.isEmpty ? nil : lines.joined(separator: " ")
+    }
+
     private var stripTransition: AnyTransition {
         reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity)
     }
 
     private var stripIDs: [String] {
         model.sending(in: context).map(\.id.rawValue)
-            + [model.notice, model.edit.map { _ in "edit" }, model.kept.map { _ in "kept" }].compactMap(\.self)
+            + [notice, model.edit.map { _ in "edit" }, model.kept.map { _ in "kept" }].compactMap(\.self)
             + model.waiting(in: context).map(\.runId.rawValue)
     }
 
