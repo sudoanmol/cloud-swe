@@ -404,6 +404,29 @@ struct ComposerEditTests {
     }
 }
 
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct ComposerOutboxTests {
+    @Test func aSecondMessageWhileTheFirstIsStillInTheOutboxSteers() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        let context = try await rig.context()
+        #expect(!context.isBusy)
+        let first = rig.service.holdNext(.submitMessage)
+        rig.model.text = "Fix the header"
+        rig.model.send(in: context)
+        await first.arrived()
+
+        rig.model.text = "Also the footer"
+        rig.model.send(in: context)
+        first.release()
+        try await waitUntil { rig.sent.count == 2 }
+        await rig.outbox.waitUntilIdle()
+        #expect(rig.sent.map(\.text) == ["Fix the header", "Also the footer"])
+        #expect(rig.sent.map(\.mode) == [.reject, .steer])
+        #expect(rig.model.text.isEmpty)
+        #expect(rig.model.notice == nil)
+    }
+}
 
 @MainActor
 @Suite(.timeLimit(.minutes(1)))

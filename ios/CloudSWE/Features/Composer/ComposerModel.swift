@@ -114,7 +114,9 @@ final class ComposerModel {
 
     // MARK: Send
 
-    /// Sends the draft. During a run it steers; there is no queue. While editing, it asks first.
+    /// Sends the draft. During a run it steers; there is no queue. It steers too while an earlier message of this
+    /// chat is still in the outbox: that one may start a run first, and a steer to an idle chat starts normally.
+    /// While editing, it asks first.
     func send(in context: ComposerContext) {
         guard canSend, !isSubmitting else { return }
         if edit != nil {
@@ -125,8 +127,9 @@ final class ComposerModel {
         case .newChat(let submit):
             submitKeepingDraft(through: submit)
         case .chat(let outbox, _):
+            let queued = context.conversation.map { !outbox.pendingMessages(in: $0).isEmpty } ?? false
             let (submission, sent) = takeSubmission()
-            let mode: MessageMode = context.isBusy ? .steer : .reject
+            let mode: MessageMode = context.isBusy || queued ? .steer : .reject
             Task { await deliver(submission, mode: mode, sent: sent, through: outbox, in: context) }
         }
     }
