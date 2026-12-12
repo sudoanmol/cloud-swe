@@ -116,7 +116,7 @@ nonisolated struct ComposerSending: Hashable, Sendable, Identifiable {
 nonisolated struct ComposerContext: Equatable, Sendable {
     /// Where messages go; nil before the chat exists.
     var conversation: ConversationRef?
-    /// The run the agent is working on, while it works. Stop cancels it, and a message sent meanwhile steers.
+    /// The run the agent is working on, while it works. Stop cancels it, and a message sent meanwhile steers, or queues from the send button's menu.
     var activeRun: RunID?
     /// True once a stop was asked for and the run hasn't ended yet.
     var isStopping = false
@@ -155,5 +155,13 @@ nonisolated struct ComposerContext: Equatable, Sendable {
     /// The waiting messages the person can still take back: the ones the model hasn't picked up.
     var waiting: [PendingInput] {
         pending.filter { $0.status.known != .running }
+    }
+}
+
+extension PendingInput {
+    /// The label over a waiting message's strip: when it will reach the agent. A mode this app doesn't know reads as
+    /// a steer.
+    var waitingLine: String {
+        mode.known == .followUp ? "Runs after this turn" : "Lands at the next step"
     }
 }

@@ -86,7 +86,7 @@ struct ComposerView: View {
         }
         ForEach(model.waiting(in: context)) { input in
             DSComposerBannerStrip(
-                kicker: "Lands at the next step", message: Self.summary(of: input),
+                kicker: input.waitingLine, message: Self.summary(of: input),
                 onTap: { model.takeBack(input, in: context) },
                 onDismiss: { model.discard(input, in: context) }
             )
@@ -144,12 +144,28 @@ struct ComposerView: View {
                 model.tapTrailing(in: context)
                 if sends { followLatest() }
             },
+            sendChoices: sendChoices,
             onRemoveAttachment: { model.removeImage(AttachmentID($0)) },
             onCancelVoice: { model.cancelListening() },
             onConfirmVoice: { Task { await model.finishListening() } }
         )
         // While a new chat takes the message, nothing in the box can be changed.
         .disabled(model.isSubmitting)
+    }
+
+    /// What holding Send offers while a tap would steer: steer now, or wait for the end of the turn.
+    private var sendChoices: [DSComposerSendChoice] {
+        guard model.offersSendChoice(in: context) else { return [] }
+        return [
+            DSComposerSendChoice(title: "Steer now", subtitle: "Lands at the agent's next step") {
+                model.send(in: context)
+                followLatest()
+            },
+            DSComposerSendChoice(title: "Queue", subtitle: "Runs after this turn") {
+                model.send(in: context, queueing: true)
+                followLatest()
+            },
+        ]
     }
 
     /// While listening the box shows what was heard and can't be typed in.

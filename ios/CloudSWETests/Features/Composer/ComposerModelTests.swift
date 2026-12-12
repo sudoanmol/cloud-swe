@@ -142,6 +142,65 @@ struct ComposerSendTests {
         #expect(rig.sent.first?.attachments == nil)
     }
 
+    @Test func aQueuedMessageDuringARunIsAFollowUp() async throws {
+        let rig = ComposerRig()
+        rig.model.text = "After this, run the tests."
+        rig.model.send(in: try await rig.context(), queueing: true)
+        #expect(rig.model.text.isEmpty)
+        try await waitUntil { rig.sent.count == 1 }
+        #expect(rig.sent.first?.mode == .followUp)
+        #expect(rig.sent.first?.text == "After this, run the tests.")
+    }
+
+    @Test func aQueuedMessageStillWaitsInTheOutboxLikeASteer() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat.changing { $0.pending = [waitingMessage] })
+        rig.model.text = "After this, run the tests."
+        rig.model.send(in: try await rig.context(), queueing: true)
+        try await waitUntil { rig.sent.count == 1 }
+        #expect(rig.sent.first?.mode == .followUp)
+    }
+
+    @Test func queueingWhileIdleIsStillANormalSend() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        rig.model.text = "Add a test for the manual override."
+        rig.model.send(in: try await rig.context(), queueing: true)
+        try await waitUntil { rig.sent.count == 1 }
+        #expect(rig.sent.first?.mode == .reject)
+    }
+
+    @Test func aQueuedMessageWithNoAnswerIsSentAgainUnderTheSameOperationID() async throws {
+        let rig = ComposerRig()
+        rig.service.onNext(.submitMessage, .fail(.noAnswer))
+        rig.model.text = "After this, run the tests."
+        rig.model.send(in: try await rig.context(), queueing: true)
+        try await waitUntil { rig.sent.count == 2 }
+        #expect(rig.sent.map(\.mode) == [.followUp, .followUp])
+        #expect(rig.sent[0].operationId == rig.sent[1].operationId)
+        await rig.outbox.waitUntilIdle()
+        #expect(rig.model.text.isEmpty)
+    }
+
+    @Test func theSendChoiceIsOfferedOnlyWhereATapWouldSteer() async throws {
+        let running = ComposerRig()
+        let runningContext = try await running.context()
+        #expect(!running.model.offersSendChoice(in: runningContext))  // nothing to send
+        running.model.text = "Also retry on 502."
+        #expect(running.model.offersSendChoice(in: runningContext))
+
+        let idle = ComposerRig(SampleState.darkModeChat)
+        idle.model.text = "Add a test."
+        #expect(!idle.model.offersSendChoice(in: try await idle.context()))
+
+        let waiting = ComposerRig(SampleState.darkModeChat.changing { $0.pending = [waitingMessage] })
+        waiting.model.text = "One more thing."
+        #expect(waiting.model.offersSendChoice(in: try await waiting.context()))
+
+        let newChat = ComposerModel(
+            key: .newChat, drafts: ComposerDrafts(), target: .newChat(submit: { _ in }))
+        newChat.text = "Start here."
+        #expect(!newChat.offersSendChoice(in: .newChat))
+    }
+
     @Test func aMessageWhileIdleIsANormalSend() async throws {
         let rig = ComposerRig(SampleState.darkModeChat)
         rig.model.text = "Add a test for the manual override."
@@ -275,6 +334,26 @@ struct ComposerTakeBackTests {
         #expect(rig.cancels.map(\.runId) == ["run-steer"])
         #expect(rig.model.kept == nil)
         #expect(try await rig.service.session(rig.session).run == .running("run-retry"))
+    }
+
+    @Test func takingBackAQueuedMessageFillsTheComposer() async throws {
+        let queued = Sample.pendingInput("After this, run the tests.", mode: .followUp, run: "run-queued")
+        let rig = ComposerRig(SampleState.retryChat.changing { $0.pending = [queued] })
+        let context = try await rig.context()
+        #expect(rig.model.waiting(in: context) == [queued])
+        rig.model.takeBack(queued, in: context)
+        #expect(rig.model.waiting(in: context).isEmpty)
+        try await waitUntil { rig.model.text == "After this, run the tests." }
+        #expect(rig.cancels.map(\.runId) == ["run-queued"])
+    }
+
+    @Test func aWaitingMessageSaysWhenItReachesTheAgent() {
+        #expect(Sample.pendingInput(mode: .steer).waitingLine == "Lands at the next step")
+        #expect(Sample.pendingInput(mode: .followUp).waitingLine == "Runs after this turn")
+        let unknown = PendingInput(
+            operationId: .random(), runId: "run-x", mode: .unknown("later"), status: Open(.queued), text: "Hi",
+            attachments: [])
+        #expect(unknown.waitingLine == "Lands at the next step")
     }
 
     @Test func takingBackOverADraftKeepsItInThePill() async throws {

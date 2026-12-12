@@ -137,10 +137,29 @@ final class ComposerModel {
 
     // MARK: Send
 
-    /// Sends the draft. During a run it steers; there is no queue. It steers too while an earlier message of this
+    /// True when a plain send would steer, so the person may pick another way for this one message: Send is on, no
+    /// edit is under way, and the chat is busy or has an earlier message of its own still in the outbox. The button's
+    /// hold menu shows only then; an idle chat just sends.
+    func offersSendChoice(in context: ComposerContext) -> Bool {
+        guard trailingAction(in: context) == .sendEnabled, edit == nil, case .chat(let outbox, _) = target else {
+            return false
+        }
+        return steers(in: context, outbox: outbox)
+    }
+
+    /// True when a message sent now joins a chat that is busy or soon will be, so it can't be sent as `reject`. The
+    /// outbox counts: an earlier message of this chat may start a run first, and a steer to an idle chat starts
+    /// normally.
+    private func steers(in context: ComposerContext, outbox: Outbox) -> Bool {
+        let earlier = context.conversation.map { !outbox.pendingMessages(in: $0).isEmpty } ?? false
+        return context.isBusy || earlier
+    }
+
+    /// Sends the draft. While the chat is busy it steers, and with `queueing` it waits for the end of the turn
+    /// instead (`followUp`). `queueing` changes nothing for an idle chat. It steers too while an earlier message of this
     /// chat is still in the outbox: that one may start a run first, and a steer to an idle chat starts normally.
     /// While editing, it asks first.
-    func send(in context: ComposerContext) {
+    func send(in context: ComposerContext, queueing: Bool = false) {
         guard canSend, !isSubmitting, !isGoingBack(in: context) else { return }
         if edit != nil {
             isConfirmingEdit = true
@@ -150,9 +169,9 @@ final class ComposerModel {
         case .newChat(let submit):
             submitKeepingDraft(through: submit)
         case .chat(let outbox, _):
-            let queued = context.conversation.map { !outbox.pendingMessages(in: $0).isEmpty } ?? false
             let (submission, sent) = takeSubmission()
-            let mode: MessageMode = context.isBusy || queued ? .steer : .reject
+            let mode: MessageMode =
+                if steers(in: context, outbox: outbox) { queueing ? .followUp : .steer } else { .reject }
             Task { await deliver(submission, mode: mode, sent: sent, through: outbox, in: context) }
         }
     }
@@ -229,8 +248,8 @@ final class ComposerModel {
         switch error {
         case let error as ServiceError:
             switch error.code {
-            // The server's text offers a follow-up, which the app doesn't have: a message sent while the agent works
-            // steers it, so sending again does just that.
+            // The server's text offers a follow-up: a message sent while the agent works steers it (or queues, from the
+            // send button's menu), so sending again does just that.
             case .sessionBusy: "The agent started working meanwhile. Send it again to steer the agent."
             // The server's text says to reload; the chat follows the new conversation by itself.
             case .conversationNotActive:

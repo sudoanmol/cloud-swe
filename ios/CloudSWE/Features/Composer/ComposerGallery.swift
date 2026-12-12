@@ -29,6 +29,9 @@ private enum ComposerGallery {
             GalleryEntry("composer", state: "waiting-message", title: "Retry, steer, images") {
                 ComposerGalleryScreen(session: retrying)
             },
+            GalleryEntry("composer", state: "queued", title: "Retry, a queued message waiting") {
+                ComposerGalleryScreen(session: retrying(.followUp))
+            },
             GalleryEntry("composer", state: "images", title: "Retry, steer, images") {
                 ComposerGalleryScreen(session: retrying) { rig in
                     rig.typeDraftWithImages()
@@ -71,13 +74,16 @@ private enum ComposerGallery {
     }
 
     /// The server is retrying the model, and "Cap the wait at 60 seconds." waits for the next step.
-    static var retrying: Session {
+    static var retrying: Session { retrying(.steer) }
+
+    /// The same, with the waiting message sent in `mode`.
+    static func retrying(_ mode: MessageMode) -> Session {
         SampleState.retryChat.changing {
             $0.run = .retrying(
                 .init(
                     runId: "run-retry", code: Open(.overloaded), message: "The model is busy.",
                     nextAttemptAt: Sample.now.addingTimeInterval(12)))
-            $0.pending = [Sample.pendingInput("Cap the wait at 60 seconds.")]
+            $0.pending = [Sample.pendingInput("Cap the wait at 60 seconds.", mode: mode)]
         }
     }
 
