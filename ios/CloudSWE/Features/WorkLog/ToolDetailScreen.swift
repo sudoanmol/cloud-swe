@@ -203,7 +203,7 @@ struct ToolDetailScreen: View {
                     .dsSectionHeaderStyle()
                 Spacer(minLength: DSSpacing.sm)
                 if let path = detail.content.workspacePath, store.session != nil {
-                    Button("Open in Files") { actions.openFile(path, nil) }
+                    Button("Open in Files") { actions.openWorkspaceFile(path, detail.openLine) }
                         .font(DSType.footnoteSemibold)
                         .foregroundStyle(DSColor.accentText)
                         .frame(minHeight: DSSize.minTapTarget)
@@ -273,10 +273,14 @@ struct ToolDetailScreen: View {
     private var actions: ToolDetailActions {
         ToolDetailActions(
             openFile: { path, line in
-                guard let session = store.session, let workspace = WorkLogPaths.workspace(path, in: session) else {
+                guard let session = store.session, let workspace = WorkspacePaths(session: session).resolve(path) else {
                     return
                 }
                 navigator.open(.fileView(session.id, path: workspace, line: line))
+            },
+            openWorkspaceFile: { path, line in
+                guard let session = store.session else { return }
+                navigator.open(.fileView(session.id, path: path, line: line))
             },
             openLink: { url in openURL(url) })
     }
@@ -298,8 +302,10 @@ struct ToolDetailScreen: View {
 
 /// What a section can ask the screen to do.
 struct ToolDetailActions {
-    /// Opens a file the step named, in the repository's terms, at a line when it has one.
+    /// Opens a file a step's output named, as the tool wrote its path, at a line when it has one.
     var openFile: (String, Int?) -> Void
+    /// Opens a file by its workspace path, already worked out (`WorkspacePaths`).
+    var openWorkspaceFile: (String, Int?) -> Void
     var openLink: (URL) -> Void
 }
 

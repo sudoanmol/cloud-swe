@@ -139,6 +139,33 @@ struct ToolDetailTests {
         #expect(lines == nil)
     }
 
+    @Test func openInFilesGoesToTheLineARangedReadBeganOrAnEditFirstChanged() throws {
+        let ranged = try single(
+            "read", ["path": .string("a.ts"), "offset": .number(40), "limit": .number(2)],
+            outcome: .succeeded(output: "x\ny"))
+        #expect(ranged.openLine == 40)
+        let whole = try single("read", ["path": .string("a.ts")], outcome: .succeeded(output: "x"))
+        #expect(whole.openLine == nil)
+        let entry = WorkLogSamples.tool(
+            "1", at: Sample.ago(minutes: 1), "edit", ["path": .string("a.ts")], outcome: .succeeded(output: nil),
+            details: .object(["patch": .string("--- a.ts\n+++ a.ts\n"), "firstChangedLine": .number(17)]))
+        let edit = try #require(ToolDetail(entries: [entry], id: "1", session: nil, now: Sample.now))
+        #expect(edit.openLine == 17)
+    }
+
+    @Test func aToolsAbsolutePathOpensTheSameFileAsItsRepositoryRelativeOne() throws {
+        let session = Sample.session(repos: [Sample.repo(url: "https://github.com/sudoanmol/cloud-swe-e2e")])
+        let paths = [
+            "/home/user/cloud-swe-e2e/src/x.ts", "cloud-swe-e2e/src/x.ts", "src/x.ts", "./src/x.ts",
+        ]
+        for path in paths {
+            let entry = WorkLogSamples.tool("1", at: Sample.ago(minutes: 1), "write", ["path": .string(path)],
+                outcome: .succeeded(output: nil))
+            let detail = try #require(ToolDetail(entries: [entry], id: "1", session: session, now: Sample.now))
+            #expect(detail.content.workspacePath == "cloud-swe-e2e/src/x.ts", "\(path)")
+        }
+    }
+
     @Test func usesThePatchAnEditCarries() throws {
         let detail = try detail(.edit)
         #expect(

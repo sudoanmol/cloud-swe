@@ -48,7 +48,7 @@ nonisolated enum ToolDetailContent: Hashable, Sendable {
     init(_ tool: ToolActivity, kind: ToolDetail.Kind, session: Session?) {
         let output = tool.workLogOutput.flatMap { $0.isEmpty ? nil : $0 }
         let path = tool.workLogString("path")
-        let workspace = path.flatMap { WorkLogPaths.workspace($0, in: session) }
+        let workspace = path.flatMap(WorkspacePaths(session: session).resolve)
         switch kind {
         case .command:
             let id = tool.workLogString("id").map { "\(tool.name) \($0)" }

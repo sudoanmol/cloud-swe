@@ -2,22 +2,6 @@ import Foundation
 
 // MARK: - Tool helpers
 
-/// Where a tool's file path points in the workspace: a read or edit names a file relative to the repository, while the
-/// Files routes take a workspace path.
-nonisolated enum WorkLogPaths {
-    static func workspace(_ path: String, in session: Session?) -> String? {
-        guard !path.hasPrefix("/") else { return nil }
-        let parts = path.split(separator: "/").filter { $0 != "." }
-        guard !parts.isEmpty, !parts.contains("..") else { return nil }
-        var clean = parts.joined(separator: "/")
-        guard let repo = session?.repos.first(where: \.base) ?? session?.repos.first, !repo.path.isEmpty,
-            clean != repo.path, !clean.hasPrefix(repo.path + "/")
-        else { return clean }
-        clean = "\(repo.path)/\(clean)"
-        return clean
-    }
-}
-
 nonisolated extension ToolActivity {
     /// An argument as a non-empty string.
     func workLogString(_ key: String) -> String? {
