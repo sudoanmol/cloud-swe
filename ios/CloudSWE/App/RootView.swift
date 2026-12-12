@@ -17,7 +17,7 @@ struct RootView: View {
             GalleryHost(options: options)
                 .environment(Navigator())
         } else if options.usesSampleData {
-            SampleApp()
+            SampleApp(state: options.usesWorstCaseData ? .worstCase : .chats)
         } else {
             LiveApp(server: options.server)
         }
@@ -85,12 +85,19 @@ private struct LiveApp: View {
 }
 
 #if DEBUG
-/// The whole app on sample data, with no network and no sign-in: `-sample 1`. For walking the screens by hand.
+/// The whole app on sample data, with no network and no sign-in: `-sample 1`, or `-sample worst`. For walking the
+/// screens by hand.
 private struct SampleApp: View {
-    @State private var app = AppModel(
-        auth: SampleAuth(), service: SampleService(.chats),
-        outboxDirectory: FileManager.default.temporaryDirectory.appending(path: "sample-outbox-\(UUID().uuidString)"),
-        fetchAvatar: { _ in Sample.avatarBytes() })
+    @State private var app: AppModel
+
+    init(state: SampleState) {
+        _app = State(
+            initialValue: AppModel(
+                auth: SampleAuth(), service: SampleService(state),
+                outboxDirectory: FileManager.default.temporaryDirectory
+                    .appending(path: "sample-outbox-\(UUID().uuidString)"),
+                fetchAvatar: { _ in Sample.avatarBytes() }))
+    }
 
     var body: some View {
         AppShell(app: app)
