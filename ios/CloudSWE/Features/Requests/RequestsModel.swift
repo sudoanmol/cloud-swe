@@ -310,9 +310,10 @@ final class RequestsModel {
     }
 
     /// The chat's request card has left the screen: no typed secret outlives it, and no secret is still on its way.
-    /// A save the server never got stays open, and the card asks for the value again.
+    /// A save the server never got stays open, and the card asks for the value again. A decline carries no value, so
+    /// it keeps going: the model is shared with the Inbox, where the person may have started it.
     func leave() {
-        for (key, task) in tasks where key.hasPrefix("s:") { task.cancel() }
+        for (key, task) in tasks where key.hasPrefix("s:") && submissions[key] == .sending(.save) { task.cancel() }
         wipeAllSecrets()
     }
 

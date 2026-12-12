@@ -400,6 +400,22 @@ struct RequestsModelTests {
         #expect(!model.isWaitingForConnection(secret.id))
     }
 
+    @Test func aSecretDeclineKeepsSendingAfterTheChatIsLeft() async throws {
+        let secret = Sample.secretRequest()
+        let gate = SampleGate()
+        let (_, service, model) = makeRig(secretRequests: [secret], sleep: { _ in try await gate.pass() })
+        service.onNext(.answerSecretRequest, .fail(.noAnswer))
+
+        let task = try #require(model.declineSecret(secret))
+        await gate.arrived()
+        model.leave()
+        gate.release()
+        await task.value
+
+        #expect(service.calls(to: .answerSecretRequest).count == 2, "the decline went again after the person left")
+        #expect(model.pendingItems(questions: [], secretRequests: [secret]).isEmpty)
+    }
+
     @Test func aQuestionKeepsSendingAfterTheChatIsLeft() async throws {
         let question = Sample.question(items: [Sample.questionItem()])
         let gate = SampleGate()
