@@ -67,8 +67,10 @@ nonisolated enum SessionPanelText {
         return "\(oneDecimal(Double(count) / 1_000_000))M tokens"
     }
 
+    /// `$1.42`; `<$0.01` for a cost above zero and under a cent, so a chat that cost something doesn't read as free.
     static func money(_ amount: Double) -> String {
-        String(format: "$%.2f", locale: Locale(identifier: "en_US_POSIX"), max(0, amount))
+        if amount > 0, amount < 0.01 { return "<$0.01" }
+        return String(format: "$%.2f", locale: Locale(identifier: "en_US_POSIX"), max(0, amount))
     }
 
     /// What the Background commands row says: running first, then how many ended, or nothing while the list is empty.

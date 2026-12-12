@@ -32,6 +32,13 @@ import Testing
         #expect(SessionPanelText.usage(Sample.usage(totalTokens: 1_500_000, cost: 12.5)) == "1.5M tokens · $12.50")
     }
 
+    @Test func aCostUnderACentIsNotShownAsFree() {
+        #expect(SessionPanelText.usage(Sample.usage(totalTokens: 44_800, cost: 0.0049)) == "44.8k tokens · <$0.01")
+        #expect(SessionPanelText.money(0.0001) == "<$0.01")
+        #expect(SessionPanelText.money(0) == "$0.00")
+        #expect(SessionPanelText.money(0.01) == "$0.01")
+    }
+
     @Test func theCommandCountSaysRunningFirst() {
         #expect(SessionPanelText.commandCount(running: 2, ended: 3) == "2 running")
         #expect(SessionPanelText.commandCount(running: 0, ended: 1) == "1 ended")

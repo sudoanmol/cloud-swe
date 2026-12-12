@@ -98,6 +98,59 @@ struct BackgroundCommandsModelTests {
         #expect(model.commands.map(\.id) == [added.id])
     }
 
+    @Test func aCommandTheOutputScreenSawEndedShowsAsEnded() async throws {
+        let (session, command) = running()
+        let model = BackgroundCommandsModel(session: session, service: SampleService(state(session)))
+        let ended = BackgroundCommand(
+            id: command.id, command: command.command, cwd: command.cwd, conversationId: command.conversationId,
+            startedAt: command.startedAt, checkedAt: Sample.now, state: Sample.exited())
+
+        model.observe(ended)
+
+        #expect(model.running.isEmpty)
+        #expect(model.ended.map(\.id) == [command.id])
+    }
+
+    @Test func aSnapshotThatIsStillRunningDoesNotUndoWhatTheOutputScreenSaw() async throws {
+        let (session, command) = running()
+        let model = BackgroundCommandsModel(session: session, service: SampleService(state(session)))
+        model.observe(
+            BackgroundCommand(
+                id: command.id, command: command.command, cwd: command.cwd, conversationId: command.conversationId,
+                startedAt: command.startedAt, checkedAt: Sample.now, state: Sample.exited()))
+
+        model.adopt(session)
+
+        #expect(model.running.isEmpty)
+        #expect(model.ended.count == 1)
+    }
+
+    @Test func aLaterCheckOfARunningCommandReplacesAnEarlierOneAndAnEarlierOneDoesNot() async throws {
+        let (session, command) = running()
+        let model = BackgroundCommandsModel(session: session, service: SampleService(state(session)))
+        func checked(_ at: Date?) -> BackgroundCommand {
+            BackgroundCommand(
+                id: command.id, command: command.command, cwd: command.cwd, conversationId: command.conversationId,
+                startedAt: command.startedAt, checkedAt: at, state: .running(stopping: false))
+        }
+        let later = Sample.now
+        let earlier = later.addingTimeInterval(-90)
+
+        model.observe(checked(later))
+        #expect(model.commands.first?.checkedAt == later)
+        model.observe(checked(earlier))
+        #expect(model.commands.first?.checkedAt == later)
+    }
+
+    @Test func aCommandTheListDoesNotHoldIsNotAdded() async throws {
+        let (session, _) = running()
+        let model = BackgroundCommandsModel(session: session, service: SampleService(state(session)))
+
+        model.observe(Sample.backgroundCommand("other", state: .running(stopping: false)))
+
+        #expect(model.commands.count == 1)
+    }
+
     private func running() -> (Session, BackgroundCommand) {
         let command = Sample.backgroundCommand(
             "pnpm dev", state: .running(stopping: false), startedAt: Sample.ago(minutes: 12))

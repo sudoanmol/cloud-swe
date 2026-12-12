@@ -3,8 +3,6 @@ import SwiftUI
 /// 07 New chat, and 07c without a model key: the repository, branch and environment chips over the composer, which
 /// holds the first message and the model chip. It is a sheet's content; sending creates the chat and opens it.
 struct NewChatScreen: View {
-    private static let sheetHeight: CGFloat = 420
-
     @Bindable var model: NewChatModel
 
     @Environment(Navigator.self) private var navigator
@@ -52,7 +50,10 @@ struct NewChatScreen: View {
                 if !dynamicTypeSize.isAccessibilitySize { dock }
             }
         }
-        .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.height(Self.sheetHeight), .large])
+        // Large only. At half height the sheet grew to large when the keyboard rose: the composer sat about 170 pt
+        // above the keyboard, and a tap on Send during the growth missed the button. Opening at the final size
+        // leaves no growth to get wrong.
+        .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         // The board draws this sheet almost solid; the system's glass turns it grey over the dimmed list.
         .presentationBackground(DSColor.surfaceElevated)

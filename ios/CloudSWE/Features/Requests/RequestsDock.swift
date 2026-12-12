@@ -57,7 +57,7 @@ struct RequestsDock: View {
 
     var body: some View {
         let model = model
-        let clearance = Self.headerClearance
+        let statusBar = Self.statusBarHeight
         let active = model.pendingItems(
             questions: questions, secretRequests: secretRequests, focus: navigator?.focusedRequest
         ).first
@@ -70,7 +70,7 @@ struct RequestsDock: View {
                     .onGeometryChange(for: CardRoom.Frame.self) { proxy in
                         CardRoom.Frame(
                             height: proxy.size.height,
-                            above: proxy.frame(in: .global).maxY - proxy.safeAreaInsets.top - clearance)
+                            above: CardRoom.room(cardBottom: proxy.frame(in: .global).maxY, statusBarHeight: statusBar))
                     } action: { room.frame = $0 }
                     .onPreferenceChange(ScrollHeightKey.self) { room.scrollHeight = $0 }
             }
@@ -85,8 +85,14 @@ struct RequestsDock: View {
         }
     }
 
-    /// The chat header's row below the status bar, and a little air, which the card may not cover.
-    private static let headerClearance = DSSize.circleButton + DSSpacing.xxs + DSSpacing.sm
+    /// The window's top safe area, which is where the chat's header starts. The card's own `safeAreaInsets.top` was
+    /// used before and let the card grow up under the title pill with the keyboard up: inside the chat's bottom
+    /// inset it is not the status bar's height.
+    private static var statusBarHeight: CGFloat {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.first { $0.activationState == .foregroundActive }?.keyWindow ?? scenes.first?.keyWindow
+        return window?.safeAreaInsets.top ?? 0
+    }
 
     @ViewBuilder private func card(for item: PendingRequestItem, model: RequestsModel) -> some View {
         switch item {
@@ -118,6 +124,15 @@ nonisolated struct CardRoom: Equatable {
         var height: CGFloat = 0
         /// From just under the chat's header to the card's bottom edge, which does not move as the card grows.
         var above: CGFloat = 0
+    }
+
+    /// The chat header's row below the status bar, and some air, which the card may not cover. The title pill is two
+    /// lines tall (about 46 pt) and sits 4 pt down, so the air is about 10 pt.
+    static let headerClearance = DSSize.circleButton + DSSpacing.xxs + DSSpacing.md
+
+    /// From just under the chat's header to the card's bottom edge, in the window's coordinates.
+    static func room(cardBottom: CGFloat, statusBarHeight: CGFloat) -> CGFloat {
+        cardBottom - statusBarHeight - headerClearance
     }
 
     /// The least the scrolling middle gets, so an option is still reachable.
