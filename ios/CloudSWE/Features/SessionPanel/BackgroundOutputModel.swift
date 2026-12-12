@@ -1,8 +1,10 @@
 import Foundation
 import Observation
 
-/// One background command's output. It reads from a byte offset: the first read replaces the text, and a pull to
-/// refresh appends what the command wrote since. It never polls, because a live read keeps the sandbox awake.
+/// One background command's output. It reads from a byte offset: the first read replaces the text, and each later read
+/// appends what the command wrote since. While the screen is open and the command runs, `follow()` reads again every
+/// couple of seconds: the protocol lets an open output view keep the sandbox awake. It stops when the command ends or
+/// the screen closes, and a pull to refresh reads at once.
 @Observable
 final class BackgroundOutputModel {
     private(set) var command: BackgroundCommand?
@@ -19,11 +21,37 @@ final class BackgroundOutputModel {
     private let service: any CloudService
     @ObservationIgnored private var nextOffset = 0
     @ObservationIgnored private var loaded = false
+    @ObservationIgnored private let sleep: (Duration) async throws -> Void
 
-    init(session: SessionID, commandID: BackgroundCommandID, service: any CloudService) {
+    /// How long to wait between reads of a command whose sandbox is awake, and of one that isn't: the saved tail of a
+    /// sleeping sandbox changes only when it wakes, and reading it never wakes it.
+    static let liveInterval: Duration = .seconds(2)
+    static let savedInterval: Duration = .seconds(10)
+
+    init(
+        session: SessionID, commandID: BackgroundCommandID, service: any CloudService,
+        sleep: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) {
         self.session = session
         self.commandID = commandID
         self.service = service
+        self.sleep = sleep
+    }
+
+    /// Whether the command was still running at the last read.
+    var isRunning: Bool {
+        command.map { SessionPanelText.isOpen($0.state) } ?? false
+    }
+
+    /// Reads new output on a timer for as long as the command runs. Run it in the screen's `.task`, after `load()`:
+    /// closing the screen cancels it. It stops for good when the command ends, or when the server no longer knows it.
+    func follow() async {
+        while isRunning, !Task.isCancelled {
+            do { try await sleep(isLive ? Self.liveInterval : Self.savedInterval) } catch { return }
+            if Task.isCancelled { return }
+            await fetch(from: nextOffset, replacing: false)
+            if failure?.code == .backgroundCommandNotFound { return }
+        }
     }
 
     /// The first read, on open. Later opens of the same screen make a new model and read again.

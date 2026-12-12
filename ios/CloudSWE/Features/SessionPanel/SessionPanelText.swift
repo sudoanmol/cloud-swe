@@ -35,6 +35,22 @@ nonisolated enum SessionPanelText {
         return ([host] + parts).joined(separator: "/")
     }
 
+    /// The panel's line about a sandbox that isn't running (16c), or nil while it is.
+    static func sandboxBanner(_ state: Open<Workspace.State>) -> String? {
+        switch state.known {
+        case .running: nil
+        case .starting: "Sandbox starting"
+        case .deleted: "Sandbox deleted"
+        case .unreachable: "Sandbox unreachable"
+        case .stopped, nil: "Sandbox stopped"
+        }
+    }
+
+    /// What the Changes and Files rows say instead of a count while the panel doesn't read a sandbox that isn't running.
+    static func sandboxRowValue(_ state: Open<Workspace.State>) -> String {
+        state.known == .deleted ? "Deleted" : "Asleep"
+    }
+
     /// `184k tokens · $1.42`.
     static func usage(_ usage: SessionUsage) -> String {
         "\(tokens(usage.totalTokens)) · \(money(usage.cost.total))"
@@ -184,6 +200,16 @@ nonisolated enum SessionPanelText {
         if path == "/home/user" { return "~" }
         if path.hasPrefix("/home/user/") { return "~/" + path.dropFirst("/home/user/".count) }
         return path
+    }
+
+    /// The folder to show for a command: only one the server sent that isn't the workspace root, where every command
+    /// runs without a `cwd` of its own. Nil for the root, which says nothing.
+    static func workingFolder(_ path: String) -> String? {
+        let parts = path.split(separator: "/").map(String.init)
+        let isRoot =
+            parts == ["home", "user"] || parts == ["workspace"]
+            || (parts.count == 2 && parts[0] == "workspace" && parts[1].count == 36)
+        return isRoot ? nil : homePath(path)
     }
 
     private static func oneDecimal(_ value: Double) -> String {

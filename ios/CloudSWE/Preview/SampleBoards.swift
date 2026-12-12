@@ -121,9 +121,13 @@ nonisolated extension SampleState {
         [
             Sample.user(),
             Sample.assistant(reasoning: "The push path forwards once and gives up on any error."),
-            Sample.tool("read", arguments: ["path": .string("git/proxy.ts")], outcome: .succeeded(output: nil), id: "3"),
+            // The sample sandbox holds this file, so "Open in Files" from these steps finds it.
             Sample.tool(
-                "edit", arguments: ["path": .string("git/proxy.ts")], outcome: .succeeded(output: nil), id: "4",
+                "read", arguments: ["path": .string("cloud-swe/server/src/git/proxy.ts")],
+                outcome: .succeeded(output: nil), id: "3"),
+            Sample.tool(
+                "edit", arguments: ["path": .string("cloud-swe/server/src/git/proxy.ts")],
+                outcome: .succeeded(output: nil), id: "4",
                 details: .object(["patch": .string(Sample.proxyPatch)])),
         ]
     }

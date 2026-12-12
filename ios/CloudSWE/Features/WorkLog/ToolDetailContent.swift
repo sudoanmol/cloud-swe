@@ -48,13 +48,13 @@ nonisolated enum ToolDetailContent: Hashable, Sendable {
     init(_ tool: ToolActivity, kind: ToolDetail.Kind, session: Session?) {
         let output = tool.workLogOutput.flatMap { $0.isEmpty ? nil : $0 }
         let path = tool.workLogString("path")
-        let workspace = path.flatMap { WorkLogPaths.workspace($0, in: session) }
+        let workspace = path.flatMap(WorkspacePaths(session: session).resolve)
         switch kind {
         case .command:
             let id = tool.workLogString("id").map { "\(tool.name) \($0)" }
             self = .command(
                 command: tool.workLogString("command") ?? id ?? tool.name,
-                cwd: tool.workLogString("cwd") ?? Self.workingDirectory(session), output: output)
+                cwd: tool.workLogString("cwd"), output: output)
         case .read:
             self = .read(
                 path: path ?? "", text: output, lines: Self.readRange(tool, text: output), workspacePath: workspace)
@@ -147,14 +147,6 @@ nonisolated enum ToolDetailContent: Hashable, Sendable {
             ([name].compactMap(\.self) + fields.map { "\($0.label): \($0.value)" }).joined(separator: "\n")
         case .other(let arguments, let output): output ?? arguments ?? ""
         }
-    }
-
-    // MARK: Commands
-
-    /// The sandbox root is the session's base repository: show the folder the person knows, not the sandbox path.
-    private static func workingDirectory(_ session: Session?) -> String? {
-        guard let repo = session?.repos.first(where: \.base) ?? session?.repos.first else { return nil }
-        return "~/\(repo.path)"
     }
 
     // MARK: Files
@@ -316,6 +308,10 @@ nonisolated enum ToolDetailContent: Hashable, Sendable {
             if !names.isEmpty { fields.append(Field(label: "Hosts", value: names.joined(separator: ", "))) }
         }
         if let header = tool.workLogString("header") { fields.append(Field(label: "Header", value: header)) }
+        // `request_network_secret` says why it needs the key: words for the person, not the value.
+        if tool.name == "request_network_secret", let reason = tool.workLogString("reason") {
+            fields.append(Field(label: "Reason", value: reason))
+        }
         return fields
     }
 

@@ -29,6 +29,12 @@ nonisolated enum ChangesFormatting {
         }
     }
 
+    /// The headline when the server can't find what the screen asked for: no repository in the chat yet, or a branch or
+    /// commit that isn't in it.
+    static func missingTitle(_ error: ServiceError) -> String {
+        error.code == .refNotFound ? "That branch isn’t there" : "No repository yet"
+    }
+
     /// What the chip beside the scope chip says, on screen and to VoiceOver.
     struct Sides: Equatable {
         let shown: String

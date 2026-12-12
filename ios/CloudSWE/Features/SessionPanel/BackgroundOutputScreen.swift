@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// 12: one background command's output. It reads when it opens and on pull to refresh, appending what the command
-/// wrote since; it never polls.
+/// 12: one background command's output. It reads when it opens, then every couple of seconds while the command runs
+/// and the screen is open, appending what the command wrote since. A pull to refresh reads at once.
 struct BackgroundOutputScreen: View {
     let sessionID: SessionID
     let commandID: BackgroundCommandID
@@ -12,6 +12,9 @@ struct BackgroundOutputScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var model: BackgroundOutputModel
+    @State private var position = ScrollPosition()
+    /// The newest output is on screen (or close to it).
+    @State private var isAtBottom = true
 
     init(
         sessionID: SessionID, commandID: BackgroundCommandID, service: any CloudService,
@@ -39,13 +42,35 @@ struct BackgroundOutputScreen: View {
                 content
             }
             .scrollBounceBehavior(.always)
+            .scrollPosition($position)
+            // A running command's log sticks to its newest line while the person is there; a finished one opens at
+            // the top.
+            .defaultScrollAnchor(model.isRunning ? .bottom : .top, for: .sizeChanges)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 40
+            } action: { _, atBottom in
+                isAtBottom = atBottom
+            }
+            .overlay(alignment: .bottom) {
+                if model.isRunning, !isAtBottom {
+                    DSSecondaryButton("Jump to latest", style: .surface) {
+                        withAnimation { position.scrollTo(edge: .bottom) }
+                    }
+                    .fixedSize()
+                    .padding(.bottom, DSSpacing.lg)
+                    .transition(.opacity)
+                }
+            }
             .refreshable { await model.refresh() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(DSColor.background)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .task { await model.load() }
+        .task {
+            await model.load()
+            await model.follow()
+        }
     }
 
     private var header: some View {
@@ -118,8 +143,10 @@ struct BackgroundOutputScreen: View {
 
             DSMetadataPill(SessionPanelText.duration(duration(command)))
 
-            DSMetadataPill(SessionPanelText.homePath(command.cwd), isMonospaced: true)
-                .lineLimit(1)
+            if let folder = SessionPanelText.workingFolder(command.cwd) {
+                DSMetadataPill(folder, isMonospaced: true)
+                    .lineLimit(1)
+            }
         }
     }
 

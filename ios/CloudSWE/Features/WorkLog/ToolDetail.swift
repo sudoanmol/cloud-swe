@@ -44,6 +44,8 @@ nonisolated struct ToolDetail: Hashable, Sendable {
     /// Seconds from the call's message to its result, or to `now` while it still runs.
     let seconds: Double?
     let images: [ImageRef]
+    /// The line "Open in Files" scrolls to: where a ranged read began, or the first line an edit changed.
+    let openLine: Int?
     let isRunning: Bool
     /// The text the tool sent back, whatever the view draws of it.
     private let output: String?
@@ -58,6 +60,7 @@ nonisolated struct ToolDetail: Hashable, Sendable {
         content = ToolDetailContent(tool, kind: kind, session: session)
         status = Self.status(of: tool)
         images = tool.images
+        openLine = Self.openLine(of: tool, content: content)
         output = tool.workLogOutput
         isRunning = Self.isRunning(tool.outcome)
         let start = Self.callStart(of: tool, in: entries) ?? found.seenAt
@@ -159,6 +162,20 @@ nonisolated struct ToolDetail: Hashable, Sendable {
         case .unavailable(let reason): return .unavailable(reason: reason)
         case .pending: return .pending
         case .unknown: return .unknown
+        }
+    }
+
+    /// Pi's `edit` records `firstChangedLine` in its details.
+    private static func openLine(of tool: ToolActivity, content: ToolDetailContent) -> Int? {
+        switch content {
+        case .read(_, _, let lines, _):
+            return lines?.lowerBound
+        case .edit:
+            guard case .object(let fields) = tool.details, case .number(let line) = fields["firstChangedLine"], line >= 1
+            else { return nil }
+            return Int(line)
+        default:
+            return nil
         }
     }
 

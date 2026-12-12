@@ -106,10 +106,15 @@ struct SandboxReadTests {
 
     @Test func theSandboxFailuresAreToldApart() {
         let deleted = ServiceError.refusal(.sandboxDeleted)
-        #expect(SandboxFailure(deleted) == .deleted(message: deleted.filesMessage))
+        #expect(SandboxFailure(deleted) == .deleted(message: deleted.readMessage))
         let limit = ServiceError.refusal(.sandboxLimitReached)
-        #expect(SandboxFailure(limit) == .limit(message: limit.filesMessage))
-        #expect(SandboxFailure(.refusal(.pathNotFound)) == .other(message: "That file or folder isn't in the sandbox."))
+        #expect(SandboxFailure(limit) == .limit(message: limit.readMessage))
+        let unreachable = ServiceError.refusal(.sandboxUnreachable)
+        #expect(SandboxFailure(unreachable) == .unreachable(message: unreachable.readMessage))
+        for code in [ApiErrorCode.pathNotFound, .repoNotFound, .refNotFound] {
+            let missing = ServiceError.refusal(code)
+            #expect(SandboxFailure(missing) == .notFound(message: missing.readMessage), "\(code)")
+        }
         #expect(SandboxFailure(.noAnswer) == .other(message: "No connection. Check your network and try again."))
     }
 

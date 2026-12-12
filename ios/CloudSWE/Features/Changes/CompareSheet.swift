@@ -220,7 +220,7 @@ struct CompareSheet: View {
         case .failed(let error):
             waiting()
             VStack(spacing: DSSpacing.sm) {
-                Text(SandboxReadFailedView.message(for: error))
+                Text(error.readMessage)
                     .font(DSType.footnote)
                     .foregroundStyle(DSColor.textSecondary)
                     .multilineTextAlignment(.center)

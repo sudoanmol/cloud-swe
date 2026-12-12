@@ -40,8 +40,8 @@ struct SessionPanelSheet: View {
 
             usageRow
 
-            if session.workspace.state.known != .running {
-                DSBannerCard("Sandbox stopped", style: .neutral())
+            if let banner = SessionPanelText.sandboxBanner(session.workspace.state) {
+                DSBannerCard(banner, style: .neutral())
             }
         }
     }
@@ -162,7 +162,11 @@ struct SessionPanelSheet: View {
                 DSDiffCountLabel(additions: totals.added, deletions: totals.removed, scale: .regular)
             }
         case .asleep:
-            Text("Asleep")
+            Text(SessionPanelText.sandboxRowValue(session.workspace.state))
+                .font(DSType.subheadline)
+                .foregroundStyle(DSColor.textSecondary)
+        case .noRepository:
+            Text("No repository")
                 .font(DSType.subheadline)
                 .foregroundStyle(DSColor.textSecondary)
         case .unavailable:
@@ -175,7 +179,7 @@ struct SessionPanelSheet: View {
     private var asleepValue: some View {
         Group {
             if session.workspace.state.known != .running {
-                Text("Asleep")
+                Text(SessionPanelText.sandboxRowValue(session.workspace.state))
                     .font(DSType.subheadline)
                     .foregroundStyle(DSColor.textSecondary)
             }

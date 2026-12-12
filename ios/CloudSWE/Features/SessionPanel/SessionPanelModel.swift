@@ -10,6 +10,8 @@ final class SessionPanelModel {
         case loaded(Changes.Totals)
         /// The sandbox isn't running, so no read was made; the row says `Asleep`.
         case asleep
+        /// The chat has no repository, so there is nothing to read.
+        case noRepository
         /// The one read failed; the row says `Not loaded` and still opens Changes, which shows the reason.
         case unavailable
     }
@@ -23,7 +25,8 @@ final class SessionPanelModel {
     init(session: Session, service: any CloudService) {
         self.session = session.id
         self.service = service
-        changes = session.workspace.state.known == .running ? .loading : .asleep
+        changes =
+            session.repos.isEmpty ? .noRepository : session.workspace.state.known == .running ? .loading : .asleep
     }
 
     func load() async {

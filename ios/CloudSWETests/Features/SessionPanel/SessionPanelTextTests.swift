@@ -119,6 +119,24 @@ import Testing
         #expect(SessionPanelText.homePath("/opt/repo") == "/opt/repo")
     }
 
+    @Test func theSandboxLineSaysWhyItIsNotRunning() {
+        #expect(SessionPanelText.sandboxBanner(Open(.running)) == nil)
+        #expect(SessionPanelText.sandboxBanner(Open(.stopped)) == "Sandbox stopped")
+        #expect(SessionPanelText.sandboxBanner(Open(.starting)) == "Sandbox starting")
+        #expect(SessionPanelText.sandboxBanner(Open(.deleted)) == "Sandbox deleted")
+        #expect(SessionPanelText.sandboxBanner(Open(.unreachable)) == "Sandbox unreachable")
+        #expect(SessionPanelText.sandboxRowValue(Open(.stopped)) == "Asleep")
+        #expect(SessionPanelText.sandboxRowValue(Open(.deleted)) == "Deleted")
+    }
+
+    @Test func aCommandShowsAFolderOnlyWhenItIsNotTheWorkspaceRoot() {
+        #expect(SessionPanelText.workingFolder("/home/user") == nil)
+        #expect(SessionPanelText.workingFolder("/home/user/") == nil)
+        #expect(SessionPanelText.workingFolder("/workspace/0b9c1c64-8f61-4a43-b3e1-5a2f1c5e9a10") == nil)
+        #expect(SessionPanelText.workingFolder("/home/user/cloud-swe") == "~/cloud-swe")
+        #expect(SessionPanelText.workingFolder("/opt/repo") == "/opt/repo")
+    }
+
     @Test func durationsReadLikeTheBoard() {
         #expect(SessionPanelText.duration(14.2) == "14.2 s")
         #expect(SessionPanelText.duration(12 * 60) == "12m")

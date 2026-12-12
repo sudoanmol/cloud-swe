@@ -38,6 +38,16 @@ struct SessionPanelModelTests {
         #expect(service.calls(to: .changes).isEmpty)
     }
 
+    @Test func aChatWithoutARepositoryReadsNothing() async {
+        let service = SampleService(.chats)
+        let session = Sample.session(title: "Try E2B desktop sandboxes", workspace: .running, repos: [])
+        let model = SessionPanelModel(session: session, service: service)
+
+        #expect(model.changes == .noRepository)
+        await model.load()
+        #expect(service.calls(to: .changes).isEmpty)
+    }
+
     @Test func aFailedReadLeavesTheRowWithoutATotal() async {
         let (state, session) = running()
         let service = SampleService(state)
