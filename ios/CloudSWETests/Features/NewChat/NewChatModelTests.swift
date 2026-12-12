@@ -201,23 +201,24 @@ struct NewChatModelTests {
         #expect(rig.created.count == 2)
     }
 
-    @Test func aSignOutWhileCreatingKeepsTheOperationID() async throws {
+    @Test func aSignOutWhileCreatingLeavesTheChatAndItsMessageToTheOutbox() async throws {
         let rig = try NewChatRig()
         rig.service.onNext(.createSession, .fail(.signedOut))
         rig.choose()
         rig.model.composer.text = "Add a retry."
         rig.model.composer.send(in: .newChat)
-        // The message isn't in the outbox yet, so it stays in the box.
-        try await waitUntil { rig.model.composer.notice != nil }
-        #expect(rig.model.composer.text == "Add a retry.")
+        // The outbox holds the chat and its message as one item, so the box empties.
+        try await waitUntil { rig.model.composer.text.isEmpty }
+        #expect(rig.model.composer.notice == nil)
+        #expect(rig.outbox.pending.count == 1)
 
         rig.outbox.resume()
         await rig.outbox.waitUntilIdle()
-        rig.model.composer.send(in: .newChat)
-        try await waitUntil { !rig.opened.isEmpty }
-        #expect(Set(rig.created.map(\.operationId)).count == 1)
+        #expect(rig.outbox.pending.isEmpty)
+        #expect(rig.created.count == 2)
         #expect(Set(rig.created).count == 1)
-        #expect(Set(rig.sent.map(\.conversation.session)) == Set(rig.opened))
+        #expect(rig.sent.count == 1)
+        #expect(rig.sent.first?.request.text == "Add a retry.")
     }
 
     @Test func aSignOutWhileSendingLeavesTheMessageToTheOutbox() async throws {

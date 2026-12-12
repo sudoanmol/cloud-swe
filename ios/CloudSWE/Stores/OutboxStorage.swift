@@ -24,6 +24,23 @@ nonisolated struct OutboxRecord: Hashable, Sendable, Codable {
         var uploadedOriginal: Bool
     }
 
+    /// A new chat's first message, kept in its session creation's record so the two are one intent: after a restart
+    /// the outbox finishes the creation and then sends the message, and never leaves an empty chat behind. Its images
+    /// are the record's `images`, uploaded once the session exists.
+    struct FirstMessage: Hashable, Sendable, Codable {
+        let operationId: OperationID
+        /// The message's UTF-8 JSON, encoded once like `requestBody`.
+        let requestBody: Data
+        /// Where the message goes, set once the creation is confirmed.
+        var session: SessionID?
+        var conversation: ConversationID?
+
+        var target: ConversationRef? {
+            guard let session, let conversation else { return nil }
+            return ConversationRef(session: session, conversation: conversation)
+        }
+    }
+
     let sequence: UInt64
     let operationId: OperationID
     let createdAt: Date
@@ -31,11 +48,22 @@ nonisolated struct OutboxRecord: Hashable, Sendable, Codable {
     /// UTF-8 JSON bytes produced once by `JSONEncoder.cloudSWE`.
     let requestBody: Data
     var images: [StoredImage]
+    /// Only on a `createSession` that starts a chat.
+    var firstMessage: FirstMessage?
+
+    /// The session the images go to: the message's, or a started chat's once it exists.
+    var imageSession: SessionID? {
+        switch kind {
+        case .submitMessage(let session, _): session
+        case .createSession: firstMessage?.session
+        case .cancelRun, .rewind: nil
+        }
+    }
 
     var conversation: ConversationRef? {
         switch kind {
         case .createSession:
-            nil
+            firstMessage?.target
         case .submitMessage(let session, let conversation),
              .cancelRun(let session, let conversation),
              .rewind(let session, let conversation):
@@ -49,7 +77,11 @@ nonisolated struct OutboxRecord: Hashable, Sendable, Codable {
         switch kind {
         case .createSession:
             let decoded = try decoder.decode(DecodedCreateSessionRequest.self, from: requestBody)
-            return .createSession(decoded.request)
+            guard let firstMessage else { return .createSession(decoded.request) }
+            let message = try decoder.decode(DecodedSubmitMessageRequest.self, from: firstMessage.requestBody)
+            return .startChat(
+                request: decoded.request, message: message.request, imageIDs: images.map(\.id),
+                created: firstMessage.target)
         case .submitMessage(let session, let conversation):
             let decoded = try decoder.decode(DecodedSubmitMessageRequest.self, from: requestBody)
             return .submitMessage(
