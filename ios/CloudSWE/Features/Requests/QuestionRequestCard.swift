@@ -45,6 +45,10 @@ struct QuestionRequestCard: View {
                         }
                     }
 
+                    if model.isWaitingForConnection(question.id) {
+                        DSBannerCard("No connection. Sending again…", style: .compact(systemImage: "wifi.slash"))
+                    }
+
                     if let errorMessage = submission.errorMessage {
                         DSBannerCard(errorMessage, style: .error(systemImage: "exclamationmark.triangle"))
                     }

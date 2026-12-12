@@ -9,19 +9,19 @@ extension GalleryCatalog {
                 let sample = InboxSample(
                     .inbox, name: "default",
                     seen: ["Bump Pi and rerun codemode tests", "Audit the sandbox_not_ready path"])
-                InboxScreen(store: sample.store, readState: sample.read)
+                InboxScreen(store: sample.store, requests: sample.requests, readState: sample.read)
             },
             GalleryEntry("inbox", state: "empty", artboard: "03b Inbox empty") {
                 let sample = InboxSample(SampleState(), name: "empty")
-                InboxScreen(store: sample.store, readState: sample.read)
+                InboxScreen(store: sample.store, requests: sample.requests, readState: sample.read)
             },
             GalleryEntry("inbox", state: "loading", artboard: "03 Inbox — loading") {
                 let sample = InboxSample(.inbox, name: "loading", calls: .hold)
-                InboxScreen(store: sample.store, readState: sample.read)
+                InboxScreen(store: sample.store, requests: sample.requests, readState: sample.read)
             },
             GalleryEntry("inbox", state: "failed", artboard: "03 Inbox — failed") {
                 let sample = InboxSample(.inbox, name: "failed", calls: .fail)
-                InboxScreen(store: sample.store, readState: sample.read)
+                InboxScreen(store: sample.store, requests: sample.requests, readState: sample.read)
             },
         ]
         #else
@@ -45,6 +45,7 @@ private struct InboxSample {
 
     let service: SampleService
     let store: SessionListStore
+    let requests: InboxRequests
     let read: ReadState
 
     /// `name` keeps each entry's read state apart. Chats listed in `seen` were opened before the sample's now; every
@@ -62,11 +63,13 @@ private struct InboxSample {
         case .answer:
             break
         case .hold:
-            _ = service.holdNext(.sessions)
+            // The inbox reads the chat list twice (its own pages, and the rows under them): hold both.
+            service.onEvery(.sessions, .hold(SampleGate()))
         case .fail:
             service.onEvery(.sessions, .fail(.noAnswer))
         }
         store = SessionListStore(service: service, now: { Sample.now })
+        requests = InboxRequests(service: service, sessions: store)
         self.read = read
     }
 }

@@ -6,14 +6,22 @@ struct AppShell: View {
     let app: AppModel
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    /// Every open question and secret request, for the Inbox and its badge. Kept while this shell is.
+    @State private var requests: InboxRequests
+
+    init(app: AppModel) {
+        self.app = app
+        _requests = State(initialValue: InboxRequests(service: app.service, sessions: app.sessions))
+    }
 
     var body: some View {
         @Bindable var navigator = app.navigator
         TabView(selection: $navigator.tab) {
             Tab("Inbox", systemImage: "tray", value: AppTab.inbox) {
-                stack(.inbox) { InboxScreen(store: app.sessions, readState: app.readState) }
+                stack(.inbox) { InboxScreen(store: app.sessions, requests: requests, readState: app.readState) }
             }
-            .badge(app.sessions.chats.rows.reduce(0) { $0 + $1.openRequests })
+            .badge(requests.count)
             Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: AppTab.chats) {
                 stack(.chats) { ChatsScreen(store: app.sessions, readState: app.readState) }
             }
@@ -34,6 +42,16 @@ struct AppShell: View {
         .overlay { panel }
         .animation(reduceMotion ? nil : DSMotion.sheet, value: app.navigator.panel)
         .environment(app.navigator)
+        .environment(requests)
+        .background { OpenChatRequestsWatcher(app: app, inbox: requests) }
+        // The badge is right from the first frame and after the app has been away.
+        .task { await requests.refresh() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await requests.refresh() } }
+        }
+        .onOpenURL { url in
+            if let session = ChatDeepLink.session(in: url) { app.navigator.show(chat: session) }
+        }
     }
 
     private func stack(_ tab: AppTab, @ViewBuilder root: () -> some View) -> some View {
