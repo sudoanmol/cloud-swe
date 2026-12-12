@@ -88,6 +88,9 @@ final class SessionListStore {
     /// The sessions the app's open chats already know, which can be newer than a row the list last fetched. Set by the
     /// app model; nothing reads it until a screen asks for `foldOpenChats()`.
     @ObservationIgnored var openChatSessions: @MainActor () -> [Session] = { [] }
+    /// Told when a chat leaves the main list for Archived (true) or is back in it (false), so the Inbox's cards, which
+    /// count only chats in the main list, follow at once. Set by `InboxRequests`.
+    @ObservationIgnored var archivedChanged: @MainActor (SessionID, _ isArchived: Bool) -> Void = { _, _ in }
 
     init(service: any CloudService, now: @escaping @MainActor () -> Date = { .now }) {
         self.service = service
@@ -257,27 +260,33 @@ final class SessionListStore {
     }
 
     /// Moves the chat to Archived at once and back when the server refuses. Archiving an archived chat changes nothing.
+    /// Its Inbox cards go at once too, and again once the server agrees, in case a refresh brought them back meanwhile.
     func archive(_ id: SessionID) async throws {
         let before = heldRow(id)
         if let before, before.archivedAt == nil { shelve(before.archived(at: now())) }
+        archivedChanged(id, true)
         do {
             let session = try await service.archiveSession(id)
             let row = (heldRow(id) ?? before)?.updated(from: session)
             inbox.apply { items, _ in items.removeAll { $0.session.id == id } }
             if let row { shelve(row) }
+            archivedChanged(id, true)
         } catch {
             if let before, before.archivedAt == nil { unshelve(before) }
+            archivedChanged(id, false)
             throw error
         }
     }
 
-    /// Moves the chat back to Chats at once, and to Archived again when the server refuses.
+    /// Moves the chat back to Chats at once, and to Archived again when the server refuses. Its Inbox cards come back
+    /// once the server agrees: a list read before then would still leave the chat out.
     func unarchive(_ id: SessionID) async throws {
         let before = heldRow(id)
         if let before, before.archivedAt != nil { unshelve(before.archived(at: nil)) }
         do {
             let session = try await service.unarchiveSession(id)
             if let row = (heldRow(id) ?? before)?.updated(from: session) { unshelve(row) }
+            archivedChanged(id, false)
         } catch {
             if let before, before.archivedAt != nil { shelve(before) }
             throw error

@@ -41,6 +41,7 @@ final class InboxRequests {
         self.service = service
         self.sessions = sessions
         self.sleep = sleep
+        sessions.archivedChanged = { [weak self] id, isArchived in self?.chat(id, isArchived: isArchived) }
     }
 
     /// The cards, newest first. Empty until the first refresh answers.
@@ -130,6 +131,16 @@ final class InboxRequests {
             return
         }
         set(pending.map { InboxItem(session: row, request: $0) }, in: id)
+    }
+
+    /// A chat left the main list for Archived, and its cards and their count go with it; or it is back, and a refresh
+    /// finds what it still waits on.
+    func chat(_ id: SessionID, isArchived: Bool) {
+        if isArchived {
+            set([], in: id)
+        } else {
+            Task { await refresh() }
+        }
     }
 
     /// The server took an answer or a decline.
