@@ -14,6 +14,9 @@ struct TranscriptActions {
     var newChat: () -> Void
     /// An image a message sent, from the server (`GET …/attachments/:id`), cached for the chat.
     var image: (ImageRef) async throws -> UIImage
+    /// A steer the model hasn't read, by its operation ID: back into the composer, or dropped.
+    var takeBack: (OperationID) -> Void = { _ in }
+    var discard: (OperationID) -> Void = { _ in }
 }
 
 /// One `TranscriptRow`.
@@ -26,8 +29,10 @@ struct TranscriptRowView: View {
     var body: some View {
         switch row.content {
         case .user(let text, let images):
-            UserBubble(text: text, images: images, load: actions.image)
+            UserBubble(
+                text: text, images: images, steer: row.steer, showsBadge: !row.joinsNextSteer, load: actions.image)
                 .contextMenu { userMenu(text) }
+                .frame(maxWidth: .infinity, alignment: .trailing)
         case .answers(let pairs):
             AnswersBubble(pairs: pairs)
         case .thought(let seconds):
@@ -105,6 +110,11 @@ struct TranscriptRowView: View {
     }
 
     @ViewBuilder private func userMenu(_ text: String) -> some View {
+        // A steer still waiting can come back to the composer, as its strip over the composer once did.
+        if row.steer?.canTakeBack == true, let operation = row.steerOperation {
+            Button("Take back", systemImage: "arrow.uturn.backward") { actions.takeBack(operation) }
+            Button("Discard", systemImage: "xmark", role: .destructive) { actions.discard(operation) }
+        }
         Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
         if let edit = actions.edit, let entry = row.entry {
             Button("Edit", systemImage: "pencil") { edit(entry, text) }
@@ -138,13 +148,30 @@ nonisolated enum TranscriptFormat {
 private struct UserBubble: View {
     let text: String
     let images: [ImageRef]
+    let steer: TranscriptRow.Steer?
+    /// False on a steer clubbed with the next one, which carries the badge for both.
+    var showsBadge = true
     let load: (ImageRef) async throws -> UIImage
 
     var body: some View {
+        VStack(alignment: .trailing, spacing: DSSpacing.xs) {
+            bubble
+            if let steer, showsBadge {
+                SteerBadge(steer: steer)
+            }
+        }
+        // A long press lifts the bubble with its badge.
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(steer.map { "You, \($0.spoken): \(text)" } ?? "You: \(text)")
+    }
+
+    private var bubble: some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
             if !images.isEmpty {
                 HStack(spacing: DSSpacing.sm) {
-                    ForEach(images, id: \.attachmentId) { SentImage(ref: $0, load: load) }
+                    // A steer's images may still be uploading: each new state of it tries a failed one again.
+                    ForEach(images, id: \.attachmentId) { SentImage(ref: $0, attempt: steer?.label, load: load) }
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(images.count == 1 ? "1 image" : "\(images.count) images")
@@ -157,11 +184,24 @@ private struct UserBubble: View {
         .padding(.vertical, DSSpacing.md)
         .padding(.horizontal, DSSpacing.lg)
         .background(DSColor.surfaceMuted, in: RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous))
-        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous))
         .frame(maxWidth: 300, alignment: .trailing)
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("You: \(text)")
+    }
+}
+
+/// "Steer · waiting to be read" under a steered message's bubble, trailing, as T3 Code places it.
+private struct SteerBadge: View {
+    let steer: TranscriptRow.Steer
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: DSSpacing.xs) {
+            Image(systemName: "arrow.uturn.forward")
+                .font(DSType.footnote)
+            Text(steer.label)
+                .font(DSType.detail)
+                .multilineTextAlignment(.trailing)
+        }
+        .foregroundStyle(steer.needsAttention ? DSColor.statusNeedsYouText : DSColor.textSecondary)
+        .padding(.trailing, DSSpacing.xs)
     }
 }
 
@@ -171,6 +211,8 @@ private struct SentImage: View {
     static let side: CGFloat = 56
 
     let ref: ImageRef
+    /// Changes when it is worth asking again after a failure.
+    var attempt: String? = nil
     let load: (ImageRef) async throws -> UIImage
 
     @State private var image: UIImage?
@@ -190,7 +232,9 @@ private struct SentImage: View {
             }
             .frame(width: Self.side, height: Self.side)
             .clipShape(RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
-            .task(id: ref.attachmentId) {
+            .task(id: [ref.attachmentId.rawValue, attempt]) {
+                guard image == nil else { return }
+                failed = false
                 do {
                     image = try await load(ref)
                 } catch is CancellationError {

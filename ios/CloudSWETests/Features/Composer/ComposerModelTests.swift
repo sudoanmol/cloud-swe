@@ -15,12 +15,13 @@ private final class ComposerRig {
 
     init(
         _ session: Session = SampleState.retryChat, drafts: ComposerDrafts = ComposerDrafts(),
-        transcriber: ScriptedTranscriber = ScriptedTranscriber([], final: "")
+        transcriber: ScriptedTranscriber = ScriptedTranscriber([], final: ""),
+        sleep: @escaping Outbox.Sleep = { _ in }
     ) {
         service = SampleService(.chats)
         service.update { $0.store(session) }
         let directory = FileManager.default.temporaryDirectory.appending(path: "composer-tests-\(UUID().uuidString)")
-        outbox = Outbox(service: service, directory: directory, sleep: { _ in })
+        outbox = Outbox(service: service, directory: directory, sleep: sleep)
         self.drafts = drafts
         self.session = session.id
         model = ComposerModel(
@@ -61,6 +62,9 @@ private let waitingMessage = Sample.pendingInput("Cap the wait at 60 seconds.", 
 private var retryingWithWaiting: Session {
     SampleState.retryChat.changing { $0.pending = [waitingMessage] }
 }
+
+/// A message queued to run after the turn (`followUp`): the only kind the strip over the composer lists.
+private let queuedMessage = Sample.pendingInput("Then run the full suite.", mode: .followUp, run: "run-queued")
 
 nonisolated private func pngData(width: Int, height: Int) -> Data {
     let format = UIGraphicsImageRendererFormat()
@@ -327,9 +331,10 @@ struct ComposerTakeBackTests {
     @Test func takingBackWithoutADraftFillsTheComposer() async throws {
         let rig = ComposerRig(retryingWithWaiting)
         let context = try await rig.context()
-        #expect(rig.model.waiting(in: context) == [waitingMessage])
+        rig.model.steering(in: context).note(context.pending, "9")
+        #expect(rig.model.steers(in: context).map(\.state) == [.waiting])
         rig.model.takeBack(waitingMessage, in: context)
-        #expect(rig.model.waiting(in: context).isEmpty)
+        #expect(rig.model.steers(in: context).isEmpty)
         try await waitUntil { rig.model.text == "Cap the wait at 60 seconds." }
         #expect(rig.cancels.map(\.runId) == ["run-steer"])
         #expect(rig.model.kept == nil)
@@ -545,12 +550,13 @@ struct ComposerOutboxTests {
     }
 
     @Test func aTakenBackPillStaysHiddenUntilTheSessionDropsIt() async throws {
-        let rig = ComposerRig(retryingWithWaiting)
+        let rig = ComposerRig(SampleState.retryChat.changing { $0.pending = [queuedMessage] })
         let context = try await rig.context()
-        rig.model.takeBack(waitingMessage, in: context)
+        #expect(rig.model.waiting(in: context) == [queuedMessage])
+        rig.model.takeBack(queuedMessage, in: context)
         try await waitUntil { rig.cancels.count == 1 && rig.model.cancels.isEmpty }
         // The session this screen holds still lists the message until its next update.
-        #expect(context.waiting == [waitingMessage])
+        #expect(context.waiting == [queuedMessage])
         #expect(rig.model.waiting(in: context).isEmpty)
         #expect(try await rig.model.waiting(in: rig.context()).isEmpty)
     }
@@ -731,5 +737,115 @@ struct ComposerVoiceTests {
         #expect(listening.levels.count == ComposerListening.bars)
         #expect(listening.levels.first == 5)
         #expect(listening.heard == ComposerListening.bars + 5)
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct ComposerSteerTests {
+    @Test func aSteerShowsInTheTranscriptBeforeTheServerAnswers() async throws {
+        let rig = ComposerRig()
+        var context = try await rig.context()
+        context.newestEntry = "9"
+        let held = rig.service.holdNext(.submitMessage)
+        rig.model.text = "Also retry on 502."
+        rig.model.send(in: context)
+        let sending = rig.model.steers(in: context)
+        #expect(sending.map(\.text) == ["Also retry on 502."])
+        #expect(sending.map(\.state) == [.sending])
+        #expect(sending.first?.after == "9")
+        // Its line over the composer is gone: the bubble says it instead.
+        await held.arrived()
+        #expect(rig.model.sending(in: context).isEmpty)
+
+        held.release()
+        await rig.outbox.waitUntilIdle()
+        // Accepted, and not listed by the session this screen holds yet: still a bubble while the agent works.
+        #expect(rig.model.steers(in: context).map(\.state) == [.unlisted])
+        let listed = try await rig.context()
+        #expect(rig.model.steers(in: listed).map(\.state) == [.waiting])
+        #expect(rig.model.waiting(in: listed).isEmpty)
+    }
+
+    @Test func aSteerWithNoAnswerSaysSo() async throws {
+        let rig = ComposerRig(sleep: { _ in try await Task.sleep(for: .seconds(30)) })
+        let context = try await rig.context()
+        rig.service.onNext(.submitMessage, .fail(.noAnswer))
+        rig.model.text = "Also retry on 502."
+        rig.model.send(in: context)
+        try await waitUntil { rig.model.steers(in: context).first?.state == .noAnswer }
+        #expect(rig.model.sending(in: context).isEmpty)
+    }
+
+    @Test func aRefusedSteerLeavesTheChatAndComesBack() async throws {
+        let rig = ComposerRig()
+        let context = try await rig.context()
+        rig.service.onNext(.submitMessage, .fail(.refusal(.inputQueueFull)))
+        rig.model.text = "Also retry on 502."
+        rig.model.send(in: context)
+        try await waitUntil { rig.model.text == "Also retry on 502." }
+        #expect(rig.model.notice != nil)
+        #expect(rig.model.steers(in: context).isEmpty)
+    }
+
+    @Test func theStripListsOnlyQueuedMessages() {
+        let unknown = PendingInput(
+            operationId: "op-later", runId: "run-later", mode: Open(rawValue: "later"), status: Open(.queued),
+            text: "Some new mode.", attachments: [])
+        let read = Sample.pendingInput("Read already.", mode: .followUp, status: .running, run: "run-read")
+        let context = ComposerContext(
+            session: SampleState.retryChat.changing { $0.pending = [waitingMessage, queuedMessage, unknown, read] })
+        let rig = ComposerRig()
+        #expect(rig.model.waiting(in: context) == [queuedMessage, unknown])
+    }
+
+    @Test func takingBackFromTheBubbleReturnsTheTextAndRemovesIt() async throws {
+        let rig = ComposerRig(retryingWithWaiting)
+        let context = try await rig.context()
+        let steering = rig.model.steering(in: context)
+        steering.note(context.pending, "9")
+        #expect(rig.model.steers(in: context).map(\.operationId) == [waitingMessage.operationId])
+        steering.takeBack(waitingMessage.operationId)
+        #expect(rig.model.steers(in: context).isEmpty)
+        try await waitUntil { rig.model.text == "Cap the wait at 60 seconds." }
+        #expect(rig.model.steerLog.steers.isEmpty)
+        #expect(rig.cancels.map(\.runId) == ["run-steer"])
+    }
+
+    @Test func discardingFromTheBubbleDropsIt() async throws {
+        let rig = ComposerRig(retryingWithWaiting)
+        let context = try await rig.context()
+        let steering = rig.model.steering(in: context)
+        steering.note(context.pending, "9")
+        steering.discard(waitingMessage.operationId)
+        try await waitUntil { rig.cancels.count == 1 && rig.model.cancels.isEmpty }
+        #expect(rig.model.text.isEmpty)
+        #expect(rig.model.steerLog.steers.isEmpty)
+    }
+
+    @Test func takingBackAfterTheModelReadItReturnsNothing() async throws {
+        let rig = ComposerRig(retryingWithWaiting)
+        let context = try await rig.context()
+        let steering = rig.model.steering(in: context)
+        steering.note(context.pending, "9")
+        rig.service.update { state in
+            state.store(retryingWithWaiting.changing { $0.pending = [] })
+        }
+        steering.takeBack(waitingMessage.operationId)
+        try await waitUntil { rig.cancels.count == 1 && rig.model.cancels.isEmpty }
+        #expect(rig.model.text.isEmpty)
+        #expect(rig.model.notice == nil)
+        // Still the chat's steer: its entry, when it lands, is badged "Steer".
+        #expect(rig.model.steerLog.steers.map(\.operationId) == [waitingMessage.operationId])
+    }
+
+    @Test func stopReturnsWaitingSteersToTheComposer() async throws {
+        let rig = ComposerRig(retryingWithWaiting)
+        let context = try await rig.context()
+        rig.model.steering(in: context).note(context.pending, "9")
+        rig.model.stop(in: context)
+        try await waitUntil { rig.model.text == "Cap the wait at 60 seconds." }
+        #expect(rig.model.steerLog.steers.isEmpty)
+        #expect(try await rig.model.steers(in: rig.context()).isEmpty)
     }
 }

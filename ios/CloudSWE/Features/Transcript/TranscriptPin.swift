@@ -50,9 +50,11 @@ nonisolated struct TranscriptPin: Equatable, Sendable {
         return max(0, visibleHeight - (rowsHeight - top))
     }
 
+    /// The newest message of the person's that started a turn. A steer is sent into a turn already going and lands
+    /// at the end of it, so it is never pinned.
     private static func lastSent(in rows: [TranscriptRow]) -> String? {
         rows.last {
-            if case .user = $0.content { true } else { false }
+            if case .user = $0.content { $0.steer == nil } else { false }
         }?.id
     }
 }

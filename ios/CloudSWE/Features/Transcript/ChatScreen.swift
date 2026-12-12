@@ -20,6 +20,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     let send: ChatSend
     /// Puts quoted text in the composer.
     let quote: (String) -> Void
+    /// The messages steered into the running turn, which show as bubbles at the end of the chat.
+    let steering: ChatSteering
     /// The time counters count to. The gallery fixes it.
     let clock: () -> Date
     let composer: Composer
@@ -53,7 +55,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     init(
         store: ConversationStore, service: any CloudService, editing: EntryID?,
         beginEdit: @escaping (EntryID, String) -> Void, send: @escaping ChatSend,
-        quote: @escaping (String) -> Void, clock: @escaping () -> Date = Date.init,
+        quote: @escaping (String) -> Void, steering: ChatSteering = ChatSteering(),
+        clock: @escaping () -> Date = Date.init,
         @ViewBuilder composer: () -> Composer, @ViewBuilder requests: () -> Requests,
         @ViewBuilder menu: () -> Menu
     ) {
@@ -63,6 +66,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         self.beginEdit = beginEdit
         self.send = send
         self.quote = quote
+        self.steering = steering
         self.clock = clock
         self.composer = composer()
         self.requests = requests()
@@ -91,6 +95,11 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
                 isKeyboardUp = false
             }
             .onChange(of: store.live.tools.map(\.id), initial: true) { _, ids in noteLiveTools(ids) }
+            // A steer sent from another device, or before a relaunch, is known from here on, so it stays one bubble
+            // when the model reads it.
+            .onChange(of: store.session?.pending, initial: true) { _, pending in
+                steering.note(pending ?? [], store.entries.last?.id)
+            }
             .alert("Couldn't do that", isPresented: failureShown) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -111,7 +120,9 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     }
 
     private var rows: [TranscriptRow] {
-        TranscriptLayout.rows(entries: store.entries, live: store.live, session: store.session, liveStarts: liveStarts)
+        TranscriptLayout.rows(
+            entries: store.entries, live: store.live, session: store.session, liveStarts: liveStarts,
+            steers: steering.steers)
     }
 
     private var transcript: some View {
@@ -219,8 +230,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         withAnimation { position.scrollTo(id: last, anchor: .bottom) }
     }
 
-    /// A message that starts a turn goes to the top of the screen when it lands. One sent into a running turn waits
-    /// its turn in the composer, and reaches the transcript whenever the agent takes it: that one isn't pinned.
+    /// A message that starts a turn goes to the top of the screen when it lands. One sent into a running turn shows at
+    /// the end of the chat at once, waiting to be read: that one isn't pinned (`TranscriptPin` skips steers).
     private func expectSentMessage() {
         guard let session = store.session else { return }
         let startsTurn = !TranscriptLayout.isActive(session: session, live: store.live) && session.pending.isEmpty
@@ -231,8 +242,10 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
-    /// The transcript's rhythm: 14 between items, 8 between steps of one model answer, 12 above the status line.
+    /// The transcript's rhythm: 14 between items, 8 between steps of one model answer, 12 above the status line, 4
+    /// between steers clubbed together.
     static func gap(before row: TranscriptRow, after previous: TranscriptRow) -> CGFloat {
+        if previous.joinsNextSteer { return DSSpacing.xs }
         if row.isToolLine && previous.isToolLine && row.group == previous.group { return DSSpacing.sm }
         if case .status = row.content, previous.isToolLine { return DSSpacing.md }
         return DSSpacing.lg
@@ -275,8 +288,9 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
 
     /// With the keyboard up and a waiting message's strip over the composer, the dock is too tall for the to-do strip
     /// as well: it covered the transcript. It comes back when the keyboard goes; the panel lists the to-dos meanwhile.
+    /// A steer has no strip: it waits in the transcript.
     private func hidesTodos(_ session: Session) -> Bool {
-        isKeyboardUp && session.pending.contains { $0.status.known != .running }
+        isKeyboardUp && session.pending.contains { $0.status.known != .running && $0.mode.known != .steer }
     }
 
     // MARK: Actions
@@ -298,7 +312,9 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             retry: retry,
             updateKey: { navigator.open(.apiKey) },
             newChat: { navigator.present(.newChat) },
-            image: { [images] ref in try await images.image(ref) })
+            image: { [images] ref in try await images.image(ref) },
+            takeBack: steering.takeBack,
+            discard: steering.discard)
     }
 
     /// "Try again" on a failed run sends the person's message that started it again, as a new message, or "Try

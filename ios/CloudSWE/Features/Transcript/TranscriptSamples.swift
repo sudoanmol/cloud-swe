@@ -11,12 +11,25 @@ nonisolated enum TranscriptSamples {
 
     static func retrySession(
         run: RunState = .running("run-retry"), workspace: Workspace.State = .running,
-        compaction: CompactionState? = nil
+        compaction: CompactionState? = nil, pending: [PendingInput] = []
     ) -> Session {
         Sample.session(
             id: "retry-proxy", title: "Retry Git proxy pushes", workspace: workspace, run: run, compaction: compaction,
-            repos: [retryRepo], todos: Sample.todos, updatedAt: Sample.now)
+            pending: pending, repos: [retryRepo], todos: Sample.todos, updatedAt: Sample.now)
     }
+
+    /// A message steered into the retry run, waiting for the model.
+    static let steer = PendingInput(
+        operationId: "op-steer", runId: "run-steer", mode: Open(.steer), status: Open(.queued),
+        text: "Cap the retries at three, and log each one.", attachments: [])
+
+    /// A second steer sent right after the first, so the two wait together.
+    static let secondSteer = PendingInput(
+        operationId: "op-steer-2", runId: "run-steer-2", mode: Open(.steer), status: Open(.queued),
+        text: "And say so in the PR description.", attachments: [])
+
+    /// The steer, once the model read it: the entry after the retry run's last step.
+    static let steerEntry = Sample.user(steer.text, id: "10", at: Sample.now.addingTimeInterval(-2))
 
     /// The steps, with the last command's outcome as given (running for 12 s, or unknown).
     static func retryEntries(last outcome: ToolOutcome = .running(output: nil)) -> [Entry] {

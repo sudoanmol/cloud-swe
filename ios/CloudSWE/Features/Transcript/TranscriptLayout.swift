@@ -11,14 +11,19 @@ nonisolated enum TranscriptLayout {
         case summarised(Entry)
     }
 
-    /// - Parameter liveStarts: when this phone first saw each live tool call, since the live layer has no start time.
+    /// - Parameters:
+    ///   - liveStarts: when this phone first saw each live tool call, since the live layer has no start time.
+    ///   - steers: messages sent into a running turn. One without its entry yet is a bubble after the live rows; one
+    ///     whose entry arrived badges that entry's bubble, under the same row ID.
     static func rows(
-        entries: [Entry], live: LiveState, session: Session?, liveStarts: [ToolCallID: Date] = [:]
+        entries: [Entry], live: LiveState, session: Session?, liveStarts: [ToolCallID: Date] = [:],
+        steers: [TranscriptSteer] = []
     ) -> [TranscriptRow] {
         let segments = split(entries)
         let expandsLastTurn = isActive(session: session, live: live)
         let lastTurn = segments.lastIndex { if case .turn = $0 { true } else { false } }
-        var builder = Builder(questions: session?.questions ?? [])
+        let steered = TranscriptSteer.entries(of: steers, in: entries)
+        var builder = Builder(questions: session?.questions ?? [], steered: steered)
 
         for (index, segment) in segments.enumerated() {
             switch segment {
@@ -39,6 +44,11 @@ nonisolated enum TranscriptLayout {
         if expandsLastTurn {
             builder.live(live, committed: Set(entries.compactMap(\.toolActivity?.id)), starts: liveStarts)
         }
+        let read = Set(steered.values)
+        for steer in steers where !read.contains(steer.operationId) {
+            guard let badge = steer.badge(isActive: expandsLastTurn) else { continue }
+            builder.waiting(steer, badge: badge)
+        }
         if let session {
             if expandsLastTurn || session.compaction != nil,
                 let line = statusLine(session: session, live: live, since: turnStart ?? live.message?.createdAt)
@@ -50,7 +60,19 @@ nonisolated enum TranscriptLayout {
                     entry: nil)
             }
         }
-        return builder.rows
+        return club(builder.rows)
+    }
+
+    /// Steers the model reads together sit together, as messages sent one after another do in a messenger: each
+    /// bubble but the last leaves its badge to the next, when the two are in a row and their badges would say the
+    /// same.
+    private static func club(_ rows: [TranscriptRow]) -> [TranscriptRow] {
+        var rows = rows
+        for index in rows.indices.dropLast() {
+            guard let steer = rows[index].steer, rows[index + 1].steer == steer else { continue }
+            rows[index].joinsNextSteer = true
+        }
+        return rows
     }
 
     /// What "Try again" on a failed run sends: the person's own message that started it, its text and its images, as
@@ -132,6 +154,8 @@ nonisolated struct RetryMessage: Hashable, Sendable {
 /// Appends rows in order and keeps the group count.
 nonisolated private struct Builder {
     let questions: [Question]
+    /// Entries that were steered in, with the operation ID that names their row.
+    let steered: [EntryID: OperationID]
     var rows: [TranscriptRow] = []
     var group = 0
     /// Finished commands of the current group, folded into one row when there are several.
@@ -139,12 +163,33 @@ nonisolated private struct Builder {
     /// The first entry of the turn being built: the work log row's way into that turn's steps.
     var turn: EntryID?
 
-    init(questions: [Question]) {
+    init(questions: [Question], steered: [EntryID: OperationID]) {
         self.questions = questions
+        self.steered = steered
     }
 
-    mutating func append(_ content: TranscriptRow.Content, id: String, entry: EntryID?) {
-        rows.append(TranscriptRow(id: id, content: content, entry: entry, group: group, turn: turn))
+    mutating func append(
+        _ content: TranscriptRow.Content, id: String, entry: EntryID?, steer: TranscriptRow.Steer? = nil
+    ) {
+        rows.append(TranscriptRow(id: id, content: content, entry: entry, group: group, turn: turn, steer: steer))
+    }
+
+    /// The person's message: under its steer's row ID with the "Steer" badge when it was steered in.
+    private mutating func sent(_ entry: Entry, text: String) {
+        if let operation = steered[entry.id] {
+            let id = "steer-\(operation.rawValue)"
+            append(.user(text: text, images: entry.images), id: id, entry: entry.id, steer: .read)
+        } else {
+            append(.user(text: text, images: entry.images), id: "u-\(entry.id.rawValue)", entry: entry.id)
+        }
+    }
+
+    /// A steer the model hasn't read yet, or whose entry hasn't arrived: the person's bubble with its badge.
+    mutating func waiting(_ steer: TranscriptSteer, badge: TranscriptRow.Steer) {
+        group += 1
+        // The type only matters to the server; the bubble fetches an image by its ID.
+        let images = steer.images.map { ImageRef(attachmentId: $0, mediaType: .unknown("image")) }
+        append(.user(text: steer.text, images: images), id: steer.rowID, entry: nil, steer: badge)
     }
 
     // MARK: Turns
@@ -154,7 +199,7 @@ nonisolated private struct Builder {
         self.turn = turn.first?.id
         group += 1
         if let first = turn.first, let text = first.userText, !first.isServerWritten {
-            append(.user(text: text, images: first.images), id: "u-\(first.id.rawValue)", entry: first.id)
+            sent(first, text: text)
         }
         let lastTool = turn.lastIndex { $0.toolActivity != nil }
         // The same count as the Work log's header, so "Worked for … · N steps" agrees with the log it opens.
@@ -230,9 +275,7 @@ nonisolated private struct Builder {
         if let outcome = SecretRequestOutcomes.pair(for: text) {
             return append(.answers([outcome]), id: id, entry: entry.id)
         }
-        guard QuestionAnswers.isAnswer(text) else {
-            return append(.user(text: text, images: entry.images), id: id, entry: entry.id)
-        }
+        guard QuestionAnswers.isAnswer(text) else { return sent(entry, text: text) }
         if let pairs = QuestionAnswers.pairs(for: text, in: questions) {
             append(.answers(pairs), id: id, entry: entry.id)
         } else {

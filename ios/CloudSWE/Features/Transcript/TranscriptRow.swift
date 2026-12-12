@@ -61,6 +61,16 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
     /// The first entry of the turn this row belongs to, which the work log opens at. Nil for a row built from the
     /// live layer or the session before any turn exists.
     var turn: EntryID? = nil
+    /// Set on a message sent into a running turn (`TranscriptSteer`): the badge under its bubble.
+    var steer: Steer? = nil
+    /// The next row is a steer with the same badge: this bubble sits close to it and leaves the badge to it.
+    var joinsNextSteer = false
+
+    /// A steered message's operation ID, read back from its row ID.
+    var steerOperation: OperationID? {
+        guard steer != nil, id.hasPrefix("steer-") else { return nil }
+        return OperationID(String(id.dropFirst("steer-".count)))
+    }
 
     var isToolLine: Bool {
         switch content {

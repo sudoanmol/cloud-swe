@@ -83,6 +83,15 @@ private enum TranscriptGallery {
                                 .init(operationId: "op-push", reason: "The sandbox restarted.", output: nil))))
                 )
             },
+            GalleryEntry("chat", state: "steer-waiting", title: "Steer waiting to be read") {
+                GalleryChat(S.snapshot(S.retrySession(pending: [S.steer]), S.retryEntries()))
+            },
+            GalleryEntry("chat", state: "steers-together", title: "Two steers waiting, clubbed") {
+                GalleryChat(S.snapshot(S.retrySession(pending: [S.steer, S.secondSteer]), S.retryEntries()))
+            },
+            GalleryEntry("chat", state: "steer-read", title: "Steer read") {
+                GalleryChat(S.snapshot(S.retrySession(), S.retryEntries() + [S.steerEntry]), steered: [S.steer])
+            },
             GalleryEntry("chat", state: "sandbox-starting", title: "Sandbox starting") {
                 GalleryChat(
                     S.snapshot(S.retrySession(workspace: .starting), [Sample.user(id: "1", at: S.retryStart)]))
@@ -129,11 +138,17 @@ private struct GalleryChat: View {
     private var isStreaming = false
     private var refusesLater = false
 
-    init(_ snapshot: Snapshot, editing target: EntryID? = nil, confirming: Bool = false) {
+    /// `steered` are steers this phone saw waiting before the snapshot: one whose entry is in it shows as read.
+    init(
+        _ snapshot: Snapshot, editing target: EntryID? = nil, confirming: Bool = false, steered: [PendingInput] = []
+    ) {
         let service = SampleService(.chats)
         let store = ConversationStore(snapshot: snapshot)
         let outbox = Self.outbox(service)
         let composer = Self.composer(for: snapshot.session.id, outbox, service)
+        let conversation = ConversationRef(session: snapshot.session.id, conversation: snapshot.conversationId)
+        let before = snapshot.history.entries.dropLast().last?.id
+        composer.steerLog.note(steered, in: conversation, newest: before)
         if let target, let text = snapshot.history.entries.first(where: { $0.id == target }).flatMap(Self.text) {
             composer.beginEditing(target, text: text, in: store)
             composer.isConfirmingEdit = confirming
@@ -166,7 +181,9 @@ private struct GalleryChat: View {
     }
 
     var body: some View {
-        ChatScreen(
+        var context = store.session.map(ComposerContext.init(session:)) ?? ComposerContext()
+        context.newestEntry = store.entries.last?.id
+        return ChatScreen(
             store: store, service: service, editing: composer.edit?.entry,
             beginEdit: { entry, text in composer.beginEditing(entry, text: text, in: store) },
             send: { message, conversation in
@@ -177,11 +194,9 @@ private struct GalleryChat: View {
                         attachments: message.images.isEmpty ? nil : message.images),
                     to: conversation)
             },
-            quote: { _ in }, clock: { Sample.now },
+            quote: { _ in }, steering: composer.steering(in: context), clock: { Sample.now },
             composer: {
-                ComposerView(
-                    model: composer, context: store.session.map(ComposerContext.init(session:)) ?? ComposerContext(),
-                    modelName: "Opus 5.5", modelEffort: "Medium")
+                ComposerView(model: composer, context: context, modelName: "Opus 5.5", modelEffort: "Medium")
             },
             requests: { EmptyView() }, menu: { Button("Rename") {} }
         )
