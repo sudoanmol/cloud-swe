@@ -4,7 +4,10 @@ import Foundation
 nonisolated enum ChatText {
     static func title(_ chat: SessionSummary) -> String { chat.title ?? "New chat" }
 
-    static func preview(_ chat: SessionSummary) -> String { chat.preview ?? "No messages yet" }
+    /// The start of the newest message as plain words, not the markdown the model wrote it in.
+    static func preview(_ chat: SessionSummary) -> String {
+        chat.preview.map(PreviewText.plain) ?? "No messages yet"
+    }
 
     /// The repository without its owner: `cloud-swe`.
     static func repository(_ chat: SessionSummary) -> String? {

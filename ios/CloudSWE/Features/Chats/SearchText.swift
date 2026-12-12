@@ -89,7 +89,8 @@ nonisolated struct SearchRowContent: Hashable, Sendable {
         let matched: String
         switch result.match {
         case .preview(let snippet):
-            detail = [isArchived ? state : nil, snippet].compactMap(\.self).joined(separator: " · ")
+            let plain = PreviewText.plain(snippet)
+            detail = [isArchived ? state : nil, plain].compactMap(\.self).joined(separator: " · ")
             matched = "matched in the newest message"
         case .repo:
             let repository = chat.baseRepo.map { Self.repository($0.name, showing: words) }
