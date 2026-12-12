@@ -24,7 +24,8 @@ function repository(listed: Listed): Repository | undefined {
         name: repoName(url),
         private: listed.private,
         defaultBranch: listed.default_branch,
-        pushedAt: listed.pushed_at ?? null,
+        // GitHub writes whole seconds; every time the API sends has milliseconds, as toISOString writes it.
+        pushedAt: listed.pushed_at ? new Date(listed.pushed_at).toISOString() : null,
       };
 }
 

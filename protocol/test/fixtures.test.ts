@@ -364,7 +364,7 @@ const FIXTURES = new Map<string, Sample>([
             name: 'octocat/hello-world',
             private: false,
             defaultBranch: 'main',
-            pushedAt: '2026-11-16T09:30:00Z',
+            pushedAt: at,
           },
           {
             url: 'https://github.com/octocat/notes',

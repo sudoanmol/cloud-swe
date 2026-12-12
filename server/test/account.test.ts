@@ -95,11 +95,11 @@ test('the repository list reads every installation and page, newest push first, 
       assert.deepEqual(
         repositories.map(({ name, pushedAt }) => [name, pushedAt]),
         [
-          ['octo/new', '2026-12-01T00:00:00Z'],
-          ['other/mid', '2026-06-01T00:00:00Z'],
-          ['other/tie', '2026-06-01T00:00:00Z'],
-          ['octo/mixed-case', '2026-03-01T00:00:00Z'],
-          ['octo/old', '2026-01-01T00:00:00Z'],
+          ['octo/new', '2026-12-01T00:00:00.000Z'],
+          ['other/mid', '2026-06-01T00:00:00.000Z'],
+          ['other/tie', '2026-06-01T00:00:00.000Z'],
+          ['octo/mixed-case', '2026-03-01T00:00:00.000Z'],
+          ['octo/old', '2026-01-01T00:00:00.000Z'],
           ['octo/never-a', null],
           ['octo/never-b', null],
         ],
@@ -110,7 +110,7 @@ test('the repository list reads every installation and page, newest push first, 
         name: 'octo/new',
         private: true,
         defaultBranch: 'main',
-        pushedAt: '2026-12-01T00:00:00Z',
+        pushedAt: '2026-12-01T00:00:00.000Z',
       });
 
       assert.equal(repositories[3]?.url, 'https://github.com/octo/mixed-case');
