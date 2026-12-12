@@ -41,6 +41,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     /// The transcript keeps its newest row in view, as a messaging app does. It opens following; scrolling up to read
     /// stops it, and scrolling back to the bottom or sending starts it again.
     @State private var isFollowing = true
+    /// Scrolled well up from the newest row: an arrow over the dock goes back down.
+    @State private var isFarFromNewest = false
     /// What the transcript's scroll is doing: following waits while the person scrolls.
     @State private var scrollPhase = ScrollPhase.idle
     /// The message the person just sent, held at the top while its reply is shorter than the screen.
@@ -191,6 +193,20 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         .onScrollGeometryChange(for: CGFloat.self, of: \.contentSize.height) { _, _ in
             if isFollowing, scrollPhase == .idle { followNewest() }
         }
+        .onScrollGeometryChange(for: Bool.self, of: \.isFarFromBottom) { _, far in isFarFromNewest = far }
+        .overlay(alignment: .bottom) {
+            ZStack {
+                if isFarFromNewest {
+                    DSGlassCircleButton(
+                        .custom(systemName: "arrow.down"), accessibilityLabel: "Scroll to the newest message",
+                        action: jumpToNewest
+                    )
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
+                }
+            }
+            .padding(.bottom, DSSpacing.sm)
+            .animation(reduceMotion ? nil : DSMotion.snappy, value: isFarFromNewest)
+        }
         .onScrollGeometryChange(for: Bool.self, of: \.isAtBottom) { _, atBottom in
             // Landing at the bottom without a drag, as when a finished turn folds up under the reader, follows again.
             if atBottom, scrollPhase == .idle { isFollowing = true }
@@ -218,6 +234,12 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         } else if let last = rows.last?.id {
             position.scrollTo(id: last, anchor: .bottom)
         }
+    }
+
+    /// The arrow over the dock: back down to the newest row, following again.
+    private func jumpToNewest() {
+        isFollowing = true
+        withAnimation(reduceMotion ? nil : DSMotion.standard) { followNewest() }
     }
 
     /// The person sent from this screen: follow again from wherever they had scrolled, so their message and the reply
@@ -389,6 +411,11 @@ extension ScrollGeometry {
     /// 138-point header.
     var isAtBottom: Bool {
         contentOffset.y + contentInsets.top + containerSize.height >= contentSize.height - 40
+    }
+
+    /// Scrolled up by more than a few rows: far enough that getting back down is a chore.
+    var isFarFromBottom: Bool {
+        contentOffset.y + contentInsets.top + containerSize.height < contentSize.height - 240
     }
 
     /// Scrolled to within a short distance of the start.

@@ -21,6 +21,15 @@ struct ScrollGeometryTests {
         #expect(!geometry(offset: 1_250).isAtBottom)
     }
 
+    @Test func farFromTheBottomIsMoreThanAFewRowsUp() {
+        // At the bottom, and a short way up: the arrow back down stays away.
+        #expect(!geometry(offset: 1_400).isFarFromBottom)
+        #expect(!geometry(offset: 1_250).isFarFromBottom)
+        // Most of a screen up.
+        #expect(geometry(offset: 1_100).isFarFromBottom)
+        #expect(geometry(offset: -60).isFarFromBottom)
+    }
+
     @Test func theTopIsUnderTheTopInset() {
         #expect(geometry(offset: -60).isAtTop)
         #expect(!geometry(offset: 200).isAtTop)
