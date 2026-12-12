@@ -31,6 +31,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     /// True while a Try again is on its way, so a second tap doesn't send the message twice.
     @State private var isRetrying = false
     @State private var isKeyboardUp = false
+    /// The images messages sent, fetched once each while the chat is open.
+    @State private var images: ToolImageCache
     @State private var failure: String?
 
     init(
@@ -50,6 +52,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         self.composer = composer()
         self.requests = requests()
         self.menu = menu()
+        _images = State(initialValue: ToolImageCache(service: service, session: store.conversation.session))
     }
 
     var body: some View {
@@ -176,7 +179,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             quote: quote,
             retry: retry,
             updateKey: { navigator.open(.apiKey) },
-            newChat: { navigator.present(.newChat) })
+            newChat: { navigator.present(.newChat) },
+            image: { [images] ref in try await images.image(ref) })
     }
 
     /// "Try again" on a failed run sends the person's newest message again, as a new message

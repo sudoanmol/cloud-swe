@@ -14,7 +14,7 @@ struct TranscriptLayoutTests {
     @Test func showsEveryStepOfTheRunningTurn() throws {
         let rows = rows(S.retrySession(), S.retryEntries())
         try #require(rows.count == 8)
-        #expect(rows[0] == .user(text: Sample.user().userText, images: 0))
+        #expect(rows[0] == .user(text: Sample.user().userText, images: []))
         #expect(rows[1] == .thought(seconds: 4))
         #expect(rows[2] == .reply("I'll find where the proxy forwards pushes, then wrap the upstream call in a bounded retry."))
         guard case .tool(let read) = rows[3] else { Issue.record("no read row"); return }
@@ -46,7 +46,7 @@ struct TranscriptLayoutTests {
             rows(S.darkSession(), S.darkEntries()) == [
                 .user(
                     text: "Add a dark mode to the scoreboard that follows the system setting, with a manual override.",
-                    images: 0),
+                    images: []),
                 .worked(seconds: 372, steps: 14),
                 .reply(S.darkReply),
             ])

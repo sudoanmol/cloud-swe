@@ -144,7 +144,7 @@ nonisolated private struct Builder {
     mutating func collapsed(_ turn: [Entry]) {
         group += 1
         if let first = turn.first, let text = first.userText, !QuestionAnswers.isAnswer(text) {
-            append(.user(text: text, images: first.imageCount), id: "u-\(first.id.rawValue)", entry: first.id)
+            append(.user(text: text, images: first.images), id: "u-\(first.id.rawValue)", entry: first.id)
         }
         let lastTool = turn.lastIndex { $0.toolActivity != nil }
         let steps = turn.count { $0.toolActivity != nil }
@@ -210,12 +210,12 @@ nonisolated private struct Builder {
     private mutating func user(_ entry: Entry, text: String) {
         let id = "u-\(entry.id.rawValue)"
         guard QuestionAnswers.isAnswer(text) else {
-            return append(.user(text: text, images: entry.imageCount), id: id, entry: entry.id)
+            return append(.user(text: text, images: entry.images), id: id, entry: entry.id)
         }
         if let pairs = QuestionAnswers.pairs(for: text, in: questions) {
             append(.answers(pairs), id: id, entry: entry.id)
         } else {
-            append(.user(text: text, images: entry.imageCount), id: id, entry: entry.id)
+            append(.user(text: text, images: entry.images), id: id, entry: entry.id)
         }
     }
 
@@ -275,9 +275,9 @@ nonisolated fileprivate extension Entry {
         return message.content.text
     }
 
-    var imageCount: Int {
-        guard case .message(let message) = body else { return 0 }
-        return message.content.count { if case .image = $0 { true } else { false } }
+    var images: [ImageRef] {
+        guard case .message(let message) = body else { return [] }
+        return message.content.compactMap { if case .image(let image) = $0 { image } else { nil } }
     }
 }
 
