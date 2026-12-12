@@ -10,6 +10,7 @@ struct FixtureDecodingTests {
 
     /// File name, without `.json`, to the type it decodes as. A fixture missing from here fails `everyFixtureHasAType`.
     static let types: [String: any Model.Type] = [
+        "Account": AccountResponse.self,
         "ApiError": ApiError.self,
         "Attachment": Attachment.self,
         "AuthToken": AuthToken.self,
@@ -37,6 +38,7 @@ struct FixtureDecodingTests {
         "GitRefs": GitRefs.self,
         "HistoryResponse": HistoryResponse.self,
         "ListEnvironmentsResponse": ListEnvironmentsResponse.self,
+        "ListRepositoriesResponse": ListRepositoriesResponse.self,
         "ListSessionsResponse": ListSessionsResponse.self,
         "ModelCredentialStatus.client": ModelCredentialStatus.self,
         "ModelCredentialStatus.disabled": ModelCredentialStatus.self,

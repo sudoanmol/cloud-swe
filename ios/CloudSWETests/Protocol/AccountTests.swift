@@ -70,9 +70,11 @@ struct AccountTests {
         #expect(object == expected)
     }
 
-    @Test func aNewGitHubFailureCodeIsKeptAsItsRawString() throws {
+    @Test func theGitHubFailureCodesAreKnown() throws {
         let error = try decode(ApiError.self, #"{ "error": { "code": "github_unavailable", "message": "GitHub isn't answering." } }"#)
-        #expect(error.error.code == .unknown("github_unavailable"))
+        #expect(error.error.code == .known(.githubUnavailable))
         #expect(error.error.message == "GitHub isn't answering.")
+        let missing = try decode(ApiError.self, #"{ "error": { "code": "github_identity_missing", "message": "Sign in again." } }"#)
+        #expect(missing.error.code == .known(.githubIdentityMissing))
     }
 }
