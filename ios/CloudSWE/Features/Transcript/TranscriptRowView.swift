@@ -11,6 +11,8 @@ struct TranscriptActions {
     var retry: () -> Void
     var updateKey: () -> Void
     var newChat: () -> Void
+    /// An image a message sent, from the server (`GET …/attachments/:id`), cached for the chat.
+    var image: (ImageRef) async throws -> UIImage
 }
 
 /// One `TranscriptRow`, drawn as the board draws it.
@@ -23,7 +25,7 @@ struct TranscriptRowView: View {
     var body: some View {
         switch row.content {
         case .user(let text, let images):
-            UserBubble(text: text, images: images)
+            UserBubble(text: text, images: images, load: actions.image)
                 .contextMenu { userMenu(text) }
         case .answers(let pairs):
             AnswersBubble(pairs: pairs)
@@ -80,8 +82,21 @@ struct TranscriptRowView: View {
         case .summarised:
             SummarisedDivider()
         case .status(let line):
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                StatusLineView(line: line, now: clock())
+            if case .working = line {
+                // Like "Worked for …" on a finished turn, the running turn's line opens its steps.
+                Button(action: actions.openWorkLog) {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        StatusLineView(line: line, now: clock())
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the work log")
+            } else {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    StatusLineView(line: line, now: clock())
+                }
             }
         case .failure(let failure):
             FailureBlock(failure: failure, actions: actions)
@@ -121,14 +136,17 @@ nonisolated enum TranscriptFormat {
 
 private struct UserBubble: View {
     let text: String
-    let images: Int
+    let images: [ImageRef]
+    let load: (ImageRef) async throws -> UIImage
 
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.xs) {
-            if images > 0 {
-                Label(images == 1 ? "1 image" : "\(images) images", systemImage: "photo")
-                    .font(DSType.footnoteMedium)
-                    .foregroundStyle(DSColor.textSecondary)
+            if !images.isEmpty {
+                HStack(spacing: DSSpacing.xs) {
+                    ForEach(images, id: \.attachmentId) { SentImage(ref: $0, load: load) }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(images.count == 1 ? "1 image" : "\(images.count) images")
             }
             Text(text)
                 .font(DSType.body)
@@ -143,6 +161,42 @@ private struct UserBubble: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("You: \(text)")
+    }
+}
+
+/// A thumbnail of an image a message sent, the size the composer shows it at. A grey tile while it loads, and a
+/// photo symbol if it can't.
+private struct SentImage: View {
+    static let side: CGFloat = 56
+
+    let ref: ImageRef
+    let load: (ImageRef) async throws -> UIImage
+
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
+            .fill(DSColor.surfaceSubtle)
+            .overlay {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else if failed {
+                    Image(systemName: "photo")
+                        .font(.system(size: 18, weight: .regular))
+                        .foregroundStyle(DSColor.iconMuted)
+                }
+            }
+            .frame(width: Self.side, height: Self.side)
+            .clipShape(RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
+            .task(id: ref.attachmentId) {
+                do {
+                    image = try await load(ref)
+                } catch is CancellationError {
+                } catch {
+                    failed = true
+                }
+            }
     }
 }
 

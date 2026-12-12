@@ -77,10 +77,7 @@ nonisolated struct ConversationState: Equatable, Sendable {
 
     /// Rule 6: a committed tool entry whose outcome is `uncertain` is provisional, so a reconnect takes a snapshot.
     var holdsUncertainTool: Bool {
-        entries.contains { entry in
-            if case .tool(let tool) = entry.body, case .uncertain = tool.outcome { return true }
-            return false
-        }
+        entries.contains(where: \.isUncertainTool)
     }
 
     /// Applies one event and says what to do next.
@@ -125,6 +122,10 @@ nonisolated struct ConversationState: Equatable, Sendable {
     /// the new tail stay. They can be placed only when the tail's first entry is held, so the two join without a gap,
     /// and kept only while a cursor of this conversation still pages back from them. Otherwise the held entries are
     /// dropped rather than shown out of order, and paging back from the snapshot's cursor fetches them again.
+    ///
+    /// Rule 6 reaches the older pages too: one holding an uncertain tool entry is dropped, since the snapshot doesn't
+    /// say how it resolved and keeping it would make every later reconnect take a snapshot. Paging back fetches it
+    /// as it is now.
     private mutating func replace(with snapshot: Snapshot) {
         session = snapshot.session
         live = snapshot.live
@@ -133,7 +134,9 @@ nonisolated struct ConversationState: Equatable, Sendable {
         case .none: true
         case .cursor(_, let issuer): issuer == snapshot.conversationId
         }
-        if pageable, let first = tail.first, let index = entries.firstIndex(where: { $0.id == first.id }), index > 0 {
+        if pageable, let first = tail.first, let index = entries.firstIndex(where: { $0.id == first.id }), index > 0,
+            !entries[..<index].contains(where: \.isUncertainTool)
+        {
             entries = Array(entries[..<index]) + tail
         } else {
             entries = tail
@@ -185,6 +188,13 @@ nonisolated struct ConversationState: Equatable, Sendable {
         // Without a cursor: the snapshot that follows keeps the held entries above the cut, which share their IDs with
         // the new conversation, and replaces the rest (rule 3).
         return .switchConversation(Switch(conversation: target, resume: .fresh, dropped: dropped))
+    }
+}
+
+nonisolated extension Entry {
+    /// A committed tool entry whose outcome is `uncertain`: provisional until a snapshot says otherwise (rule 6).
+    var isUncertainTool: Bool {
+        if case .tool(let tool) = body, case .uncertain = tool.outcome { true } else { false }
     }
 }
 

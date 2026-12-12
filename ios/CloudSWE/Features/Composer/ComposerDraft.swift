@@ -86,6 +86,29 @@ nonisolated struct ComposerSubmission: Hashable, Sendable {
     }
 }
 
+/// A message on its way to the server, as the line above the composer shows it.
+nonisolated struct ComposerSending: Hashable, Sendable, Identifiable {
+    enum Status: Hashable, Sendable {
+        case uploading(done: Int, of: Int)
+        case sending
+        /// No answer yet; the outbox is trying again with the same operation ID.
+        case noAnswer
+    }
+
+    let id: OperationID
+    let text: String
+    let status: Status
+
+    /// "Sending…", "Uploading images · 1 of 3", "No answer from the server. Trying again."
+    var line: String {
+        switch status {
+        case .uploading(let done, let total): "Uploading \(total == 1 ? "image" : "images") · \(done) of \(total)"
+        case .sending: "Sending…"
+        case .noAnswer: "No answer from the server. Trying again."
+        }
+    }
+}
+
 /// What the composer needs from the chat it sits in, as plain values. The new-chat screen passes `.newChat`.
 nonisolated struct ComposerContext: Equatable, Sendable {
     /// Where messages go; nil before the chat exists.
@@ -94,6 +117,10 @@ nonisolated struct ComposerContext: Equatable, Sendable {
     var activeRun: RunID?
     /// True once a stop was asked for and the run hasn't ended yet.
     var isStopping = false
+    /// The session can't take a `reject` message now: a run is going, messages wait for the model, or a message's
+    /// admission is still being settled (`uncertain`, which the server finishes on the next message request). A
+    /// message sent now steers instead of being refused with `session_busy`.
+    var isBusy = false
     /// The messages waiting for the model (`Session.pending`).
     var pending: [PendingInput] = []
 
@@ -104,6 +131,7 @@ nonisolated struct ComposerContext: Equatable, Sendable {
         self.activeRun = activeRun
         self.isStopping = isStopping
         self.pending = pending
+        isBusy = activeRun != nil || !pending.isEmpty
     }
 
     init(session: Session) {
@@ -117,6 +145,8 @@ nonisolated struct ComposerContext: Equatable, Sendable {
             isStopping = true
         default: activeRun = nil
         }
+        let settling = if case .uncertain = session.run { true } else { false }
+        isBusy = activeRun != nil || !pending.isEmpty || settling
     }
 
     /// The waiting messages the person can still take back: the ones the model hasn't picked up.

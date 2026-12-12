@@ -24,6 +24,10 @@ nonisolated struct OutboxItem: Hashable, Sendable, Identifiable {
     /// The mutation this item carries, with enough detail for screens to render it while sending.
     enum Kind: Hashable, Sendable {
         case createSession(CreateSessionRequest)
+        /// A new chat: its session, then its first message. `created` is where the message goes, once known.
+        case startChat(
+            request: CreateSessionRequest, message: SubmitMessageRequest, imageIDs: [AttachmentID],
+            created: ConversationRef?)
         case submitMessage(conversation: ConversationRef, request: SubmitMessageRequest, imageIDs: [AttachmentID])
         case cancelRun(conversation: ConversationRef, request: CancelRunRequest)
         case rewind(conversation: ConversationRef, request: RewindRequest)
@@ -52,6 +56,7 @@ nonisolated struct OutboxItem: Hashable, Sendable, Identifiable {
     var conversation: ConversationRef? {
         switch kind {
         case .createSession: nil
+        case .startChat(_, _, _, let created): created
         case .submitMessage(let conversation, _, _): conversation
         case .cancelRun(let conversation, _): conversation
         case .rewind(let conversation, _): conversation
@@ -142,11 +147,15 @@ nonisolated enum OutboxRetryPolicy {
 nonisolated struct OutboxStep: Sendable {
     enum Action: Sendable {
         case uploadImage(index: Int, session: SessionID, id: AttachmentID, filename: String, mediaType: ImageMediaType, original: Bool)
+        /// A started chat's creation, before its first message.
+        case createChat(CreateSessionRequest)
         case mutate(OutboxItem.Kind)
     }
 
     enum Progress: Sendable {
         case uploadedImage(index: Int, original: Bool)
+        /// A started chat's session exists; its first message is next.
+        case createdSession(CreateSessionResponse)
         case finished(OutboxAnswer)
     }
 
@@ -155,7 +164,12 @@ nonisolated struct OutboxStep: Sendable {
     let skippedAnyUpload: Bool
 
     static func next(for record: OutboxRecord) throws -> OutboxStep {
-        if case .submitMessage(let session, _) = record.kind {
+        let itemKind = try record.decodedItemKind()
+        // A new chat is created first: its images need the session.
+        if case .startChat(let request, _, _, nil) = itemKind {
+            return OutboxStep(operationId: record.operationId, action: .createChat(request), skippedAnyUpload: false)
+        }
+        if let session = record.imageSession {
             for (index, image) in record.images.enumerated() {
                 if !image.uploadedModel {
                     return OutboxStep(
@@ -183,7 +197,6 @@ nonisolated struct OutboxStep: Sendable {
             }
         }
 
-        let itemKind = try record.decodedItemKind()
         let skippedAnyUpload = record.images.contains {
             $0.uploadedModel || ($0.originalFilename != nil && $0.uploadedOriginal)
         }
@@ -197,8 +210,15 @@ nonisolated struct OutboxStep: Sendable {
             _ = try await service.uploadAttachment(id, in: session, data: data, mediaType: mediaType, original: original)
             return .uploadedImage(index: index, original: original)
 
+        case .createChat(let request):
+            return .createdSession(try await service.createSession(request))
+
         case .mutate(.createSession(let request)):
             return .finished(.createdSession(try await service.createSession(request)))
+
+        case .mutate(.startChat(_, let message, _, let created)):
+            guard let created else { preconditionFailure("A chat's first message is sent only after its creation") }
+            return .finished(.submittedMessage(try await service.submitMessage(message, to: created)))
 
         case .mutate(.submitMessage(let conversation, let request, _)):
             return .finished(.submittedMessage(try await service.submitMessage(request, to: conversation)))

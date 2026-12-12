@@ -3,8 +3,8 @@ import Foundation
 /// One line of the chat screen, built by `TranscriptLayout` from committed entries, the live layer and the session.
 nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
     enum Content: Hashable, Sendable {
-        /// A message the person sent. `images` counts its attached images.
-        case user(text: String, images: Int)
+        /// A message the person sent, with the images it attached.
+        case user(text: String, images: [ImageRef])
         /// A message the server wrote for answered questions (10b). Empty pairs mean the questions were declined.
         case answers([QuestionAnswers.Pair])
         /// "Thought for 4s": the reply began with reasoning. Nil seconds when there is nothing to measure from.

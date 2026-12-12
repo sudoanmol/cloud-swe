@@ -14,7 +14,8 @@ final class NewChatModel {
     var branch: String?
     /// Nil is the empty default environment.
     var environment: String?
-    /// The outbox item in flight while a chat starts: first the session's, then the first message's.
+    /// The outbox item in flight while a chat starts: the new chat's, which carries its first message, or the message's
+    /// alone when it goes to a chat made earlier.
     private(set) var inFlight: OperationID?
 
     @ObservationIgnored let environments: EnvironmentStore
@@ -25,9 +26,9 @@ final class NewChatModel {
     @ObservationIgnored var onStarted: ((SessionID) -> Void)?
     @ObservationIgnored private let drafts: ComposerDrafts
     @ObservationIgnored private let defaults: UserDefaults
-    /// A creation whose session has no first message yet: after a sign-out, or a refused message. Sending again with
-    /// the same choices reuses its operation ID, or its session, instead of making a second one.
-    @ObservationIgnored private var unused: (request: CreateSessionRequest, session: Session?)?
+    /// A chat that was created but whose first message was refused. Sending again with the same choices sends the
+    /// message to it instead of making a second chat.
+    @ObservationIgnored private var unused: (request: CreateSessionRequest, session: Session)?
 
     @ObservationIgnored private(set) lazy var composer = ComposerModel(
         key: .newChat, drafts: drafts,
@@ -54,22 +55,38 @@ final class NewChatModel {
         return false
     }
 
-    /// Creates the session and sends the first message to it. A throw leaves the draft in the composer, with the
-    /// reason.
+    /// Creates the session and sends the first message to it, as one outbox item: if the app is killed in between,
+    /// the outbox finishes both after the restart. A throw leaves the draft in the composer, with the reason.
     func start(_ submission: ComposerSubmission) async throws {
         // The composer is disabled while a chat starts; this keeps a second message from making a second session.
         guard inFlight == nil else { throw CancellationError() }
         if modelKey.needsKey { throw Self.missingKey }
-        inFlight = submission.operationId
         defer { inFlight = nil }
 
-        let session = try await newSession()
-        inFlight = submission.operationId
-        let conversation = ConversationRef(session: session.id, conversation: session.activeConversationId)
+        let request = CreateSessionRequest(
+            operationId: .random(), environment: environment,
+            repo: repo.map { InitialRepo(url: $0.url, branch: branch) }, model: ModelChoice(defaults: defaults))
+        let message = submission.request(mode: .reject)
+        var session: Session
         do {
-            try await outbox.send(submission.request(mode: .reject), images: submission.images, to: conversation)
+            if let unused, Self.sameChoices(unused.request, request) {
+                session = unused.session
+                inFlight = submission.operationId
+                let conversation = ConversationRef(session: session.id, conversation: session.activeConversationId)
+                try await outbox.send(message, images: submission.images, to: conversation)
+            } else {
+                unused = nil
+                inFlight = request.operationId
+                var created: Session?
+                try await outbox.startChat(request, firstMessage: message, images: submission.images) { response in
+                    created = response.session
+                    self.unused = (request, response.session)
+                }
+                guard let created else { preconditionFailure("A chat's message was answered before its creation") }
+                session = created
+            }
         } catch ServiceError.signedOut {
-            // The outbox keeps the message and sends it after sign-in.
+            // The outbox keeps the chat and its message, and sends both after sign-in.
             finish()
             throw ServiceError.signedOut
         } catch let error as ServiceError where error.code == .sessionNotFound {
@@ -80,31 +97,11 @@ final class NewChatModel {
         onStarted?(session.id)
     }
 
-    private func newSession() async throws -> Session {
-        var request = CreateSessionRequest(
-            operationId: .random(), environment: environment,
-            repo: repo.map { InitialRepo(url: $0.url, branch: branch) }, model: ModelChoice(defaults: defaults))
-        if let unused {
-            var same = unused.request
-            same.operationId = request.operationId
-            if same == request {
-                if let session = unused.session { return session }
-                request = unused.request
-            }
-        }
-        unused = (request, nil)
-        inFlight = request.operationId
-        do {
-            let session = try await outbox.createSession(request).session
-            unused = (request, session)
-            return session
-        } catch ServiceError.signedOut {
-            // The composer empties itself for a signed-out message the outbox holds, but this one isn't in it yet.
-            throw Self.signedOutBeforeSending
-        } catch {
-            unused = nil
-            throw error
-        }
+    /// The same repository, branch, environment and model: the operation ID aside, the same chat.
+    private static func sameChoices(_ first: CreateSessionRequest, _ second: CreateSessionRequest) -> Bool {
+        var first = first
+        first.operationId = second.operationId
+        return first == second
     }
 
     private func finish() {
@@ -115,7 +112,4 @@ final class NewChatModel {
 
     private static let missingKey = ServiceError.api(
         code: .known(.modelUnavailable), message: "Add your Anthropic API key to start a chat.", status: 503)
-
-    private static let signedOutBeforeSending = ServiceError.api(
-        code: .known(.unauthorized), message: "You're signed out. Sign in, then send again.", status: 401)
 }

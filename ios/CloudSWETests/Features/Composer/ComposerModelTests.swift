@@ -120,6 +120,11 @@ struct ComposerButtonTests {
         #expect(rig.cancels.first?.runId == "run-retry")
         try await waitUntil { rig.model.cancels.isEmpty }
         #expect(try await rig.service.session(rig.session).run == .cancelled("run-retry"))
+
+        // Stop again before the screen hears the run ended: no second cancel.
+        rig.model.stop(in: context)
+        await rig.outbox.waitUntilIdle()
+        #expect(rig.cancels.count == 1)
     }
 }
 
@@ -165,6 +170,73 @@ struct ComposerSendTests {
         try await waitUntil { rig.model.notice != nil }
         #expect(rig.model.text == "Add a test.")
         #expect(rig.model.notice?.hasPrefix("No model is ready") == true)
+    }
+
+    @Test func aBusySessionSaysSendingAgainSteers() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        rig.service.onNext(.submitMessage, .fail(.refusal(.sessionBusy)))
+        rig.model.text = "Add a test."
+        rig.model.send(in: try await rig.context())
+        try await waitUntil { rig.model.notice != nil }
+        #expect(rig.model.text == "Add a test.")
+        #expect(rig.model.notice == "The agent started working meanwhile. Send it again to steer the agent.")
+    }
+
+    @Test func aChatRewoundElsewhereMovesAndKeepsTheMessage() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        var moved = 0
+        rig.model.onConversationMoved = { moved += 1 }
+        rig.service.onNext(.submitMessage, .fail(.refusal(.conversationNotActive)))
+        rig.model.text = "Add a test."
+        rig.model.send(in: try await rig.context())
+        try await waitUntil { rig.model.notice != nil }
+        #expect(moved == 1)
+        #expect(rig.model.text == "Add a test.")
+        #expect(rig.model.notice?.hasPrefix("This chat was rewound on another device") == true)
+    }
+
+    @Test func messagesWaitingForTheModelMakeTheNextOneSteer() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat.changing { $0.pending = [waitingMessage] })
+        let context = try await rig.context()
+        #expect(context.activeRun == nil)
+        #expect(context.isBusy)
+        rig.model.text = "One more thing."
+        rig.model.send(in: context)
+        try await waitUntil { rig.sent.count == 1 }
+        #expect(rig.sent.first?.mode == .steer)
+    }
+
+    @Test func aMessageWhoseAdmissionIsSettlingMakesTheNextOneSteer() {
+        let settling = SampleState.darkModeChat.changing {
+            $0.run = .uncertain(.init(runId: "run-u", operationId: .random(), reason: "unconfirmed"))
+        }
+        let context = ComposerContext(session: settling)
+        #expect(context.activeRun == nil)
+        #expect(context.isBusy)
+    }
+
+    @Test func aMessageOnItsWayShowsAboveTheComposerUntilTheServerTakesIt() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        let context = try await rig.context()
+        let upload = rig.service.holdNext(.uploadAttachment)
+        let image = OutboxImage(id: .random(), model: OutboxImageFile(data: pngData(width: 8, height: 8), mediaType: .png))
+        rig.model.saved.draft = ComposerDraft(text: "Here is the 429 body", images: [
+            ComposerImage(id: image.id, state: .ready(image))
+        ])
+        rig.model.send(in: context)
+        await upload.arrived()
+        let uploading = rig.model.sending(in: context)
+        #expect(uploading.map(\.text) == ["Here is the 429 body"])
+        #expect(uploading.first?.status == .uploading(done: 0, of: 1))
+        #expect(uploading.first?.line == "Uploading image · 0 of 1")
+
+        let message = rig.service.holdNext(.submitMessage)
+        upload.release()
+        await message.arrived()
+        #expect(rig.model.sending(in: context).first?.status == .sending)
+        message.release()
+        await rig.outbox.waitUntilIdle()
+        #expect(rig.model.sending(in: context).isEmpty)
     }
 
     @Test func theNewChatScreenGetsTheSubmission() async throws {

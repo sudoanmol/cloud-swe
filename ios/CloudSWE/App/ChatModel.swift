@@ -47,6 +47,7 @@ final class ChatModel {
     private func hold(_ conversation: ConversationID) {
         let store = ConversationStore(feed: service, conversation: ConversationRef(session: id, conversation: conversation))
         composer.onRewound = { [weak store] receipt, entry in store?.rewound(receipt, before: entry) }
+        composer.onConversationMoved = { [weak store] in store?.reconnect() }
         self.store = store
     }
 

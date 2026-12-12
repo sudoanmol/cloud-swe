@@ -16,12 +16,18 @@ final class ConversationStore {
         case reconnecting
         /// The server refused the sign-in token. The store has stopped; the app goes back to sign-in.
         case signedOut
+        /// The server answered the stream with a refusal that trying again won't change, such as a deleted session's
+        /// 404. The store has stopped; `start()` tries again. The message is the server's, safe to show.
+        case refused(String)
     }
 
     /// About twice the server's 15-second heartbeat. This long without any event means the connection is dead (rule 4).
     static let silenceLimit: Duration = .seconds(30)
     /// The wait before each reconnect after a stream throws or ends, growing per failure in a row.
     static let backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15)]
+    /// A connection counts as healthy, and resets the backoff, once it has delivered this many events. One is not
+    /// enough: a server that sends its snapshot and then drops would otherwise be asked again every second.
+    static let healthyAfter = 2
 
     private(set) var state: ConversationState
     private(set) var connection: Connection
@@ -36,6 +42,8 @@ final class ConversationStore {
     /// Bumped on every open and stop, so a callback from an older stream, watchdog or retry does nothing.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var failures = 0
+    /// Events the current connection has delivered.
+    @ObservationIgnored private var received = 0
 
     init(feed: any ConversationFeed, conversation: ConversationRef, clock: any Clock<Duration> = ContinuousClock()) {
         self.feed = feed
@@ -66,12 +74,38 @@ final class ConversationStore {
     var live: LiveState { state.live }
     var canLoadOlder: Bool { feed != nil && state.nextCursor != nil && !isLoadingOlder }
 
-    /// Opens the stream. After `stop()`, it resumes from what is held.
+    /// Opens the stream. After `stop()`, it resumes from what is held (rule 8). After a refusal, it tries again.
     func start() {
-        guard feed != nil, connection == .idle else { return }
+        guard feed != nil else { return }
+        switch connection {
+        case .idle, .refused: break
+        case .connecting, .live, .reconnecting, .signedOut: return
+        }
         connection = .connecting
         failures = 0
         open(state.resume)
+    }
+
+    /// Drops the connection and opens a new one now, resuming from what is held (rules 6 and 8), with the backoff
+    /// reset. For when the old one can't be trusted or a wait is pointless: the network changed, the app came back
+    /// to the foreground while a retry was waiting, or a request found the chat moved to another conversation. Does
+    /// nothing while stopped, so a chat that isn't on screen stays closed.
+    func reconnect() {
+        guard feed != nil else { return }
+        switch connection {
+        case .connecting, .live, .reconnecting: break
+        case .idle, .refused, .signedOut: return
+        }
+        failures = 0
+        connection = .reconnecting
+        open(state.resume)
+    }
+
+    /// The app came back to the foreground. A stopped store stays stopped (`start()` is the screen's to call), a live
+    /// one is left alone, and one waiting out a backoff tries at once instead of finishing the wait.
+    func foregrounded() {
+        guard connection == .reconnecting, retry != nil else { return }
+        reconnect()
     }
 
     /// Closes the stream, as when the app goes to the background. What is held stays.
@@ -107,6 +141,7 @@ final class ConversationStore {
     private func open(_ resume: StreamResume) {
         guard let feed else { return }
         cancelTasks()
+        received = 0
         let current = generation
         let events = feed.events(of: conversation, resume: resume)
         stream = Task { [weak self] in
@@ -125,7 +160,8 @@ final class ConversationStore {
 
     private func receive(_ message: StreamMessage) {
         connection = .live
-        failures = 0
+        received += 1
+        if received >= Self.healthyAfter { failures = 0 }
         watch(generation)
         switch state.apply(message) {
         case .proceed: break
@@ -151,7 +187,14 @@ final class ConversationStore {
 
     private func ended(_ current: Int, error: (any Error)?) {
         guard generation == current else { return }
-        if let error = error as? ServiceError, error == .signedOut { return signOut() }
+        if let error = error as? ServiceError {
+            if error == .signedOut { return signOut() }
+            if let message = Self.finalRefusal(error) {
+                cancelTasks()
+                connection = .refused(message)
+                return
+            }
+        }
         cancelTasks()
         connection = .reconnecting
         let delay = Self.backoff[min(failures, Self.backoff.count - 1)]
@@ -162,6 +205,13 @@ final class ConversationStore {
             guard let self, self.generation == next else { return }
             self.open(self.state.resume)
         }
+    }
+
+    /// A 4xx answer to opening the stream won't change by asking again, except a timeout or a rate limit.
+    private static func finalRefusal(_ error: ServiceError) -> String? {
+        guard case .api(_, let message, let status) = error, (400..<500).contains(status), status != 408, status != 429
+        else { return nil }
+        return message
     }
 
     private func signOut() {

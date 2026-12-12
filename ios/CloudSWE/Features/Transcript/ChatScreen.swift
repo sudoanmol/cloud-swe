@@ -28,6 +28,11 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     /// When this phone first saw each live tool call: the live layer carries no start time.
     @State private var liveStarts: [ToolCallID: Date] = [:]
     @State private var isAskingToCompact = false
+    /// True while a Try again is on its way, so a second tap doesn't send the message twice.
+    @State private var isRetrying = false
+    @State private var isKeyboardUp = false
+    /// The images messages sent, fetched once each while the chat is open.
+    @State private var images: ToolImageCache
     @State private var failure: String?
 
     init(
@@ -47,6 +52,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         self.composer = composer()
         self.requests = requests()
         self.menu = menu()
+        _images = State(initialValue: ToolImageCache(service: service, session: store.conversation.session))
     }
 
     var body: some View {
@@ -59,8 +65,18 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { dock }
             .toolbar(.hidden, for: .navigationBar)
             .environment(\.openURL, OpenURLAction(handler: open))
-            .onAppear { store.start() }
-            .onDisappear { store.stop() }
+            .modifier(ChatConnectionWatch(store: store))
+            // Leaving the chat with the keyboard up (to the panel's Changes or Files) left it up over a composer that
+            // no longer rode on it when the chat came back. The keyboard goes down when the chat is left instead.
+            .onDisappear {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                isKeyboardUp = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                isKeyboardUp = false
+            }
             .onChange(of: store.live.tools.map(\.id), initial: true) { _, ids in noteLiveTools(ids) }
             .alert("Couldn't do that", isPresented: failureShown) {
                 Button("OK", role: .cancel) {}
@@ -130,7 +146,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
                 if session.compactionFailure != nil && session.compaction == nil && editing == nil {
                     CompactionFailureBanner(isRetrying: isAskingToCompact, retry: compact)
                 }
-                if editing == nil, let strip = TodoProgress(session.todos) {
+                if editing == nil, !hidesTodos(session), let strip = TodoProgress(session.todos) {
                     DSTodoStrip(
                         activeTitle: strip.title, progressText: strip.text, progressFraction: strip.fraction
                     ) {
@@ -142,6 +158,12 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         }
         .padding(.horizontal, DSSpacing.dockMargin)
         .padding(.bottom, DSSpacing.xs)
+    }
+
+    /// With the keyboard up and a waiting message's strip over the composer, the dock is too tall for the to-do strip
+    /// as well: it covered the transcript. It comes back when the keyboard goes; the panel lists the to-dos meanwhile.
+    private func hidesTodos(_ session: Session) -> Bool {
+        isKeyboardUp && session.pending.contains { $0.status.known != .running }
     }
 
     // MARK: Actions
@@ -160,9 +182,22 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             openCommand: { entry in if let session { navigator.open(.commandOutput(session, entry)) } },
             edit: isIdle ? beginEdit : nil,
             quote: quote,
-            retry: { run { try await send("Try again.", store.conversation) } },
+            retry: retry,
             updateKey: { navigator.open(.apiKey) },
-            newChat: { navigator.present(.newChat) })
+            newChat: { navigator.present(.newChat) },
+            image: { [images] ref in try await images.image(ref) })
+    }
+
+    /// "Try again" on a failed run sends the person's newest message again, as a new message
+    /// (`TranscriptLayout.retryMessage(in:)`).
+    private func retry() {
+        guard !isRetrying else { return }
+        let message = TranscriptLayout.retryMessage(in: store.entries) ?? RetryMessage(text: "Try again.", images: [])
+        isRetrying = true
+        run {
+            defer { isRetrying = false }
+            try await send(message, store.conversation)
+        }
     }
 
     private func compact() {
@@ -181,7 +216,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
 
     private func open(_ url: URL) -> OpenURLAction.Result {
         let repo = store.session.flatMap { $0.repos.first(where: \.base) ?? $0.repos.first }
-        switch ChatLink(url, repoPath: repo?.path) {
+        switch ChatLink(url, repoPath: repo?.path, repos: store.session?.repos.map(\.path) ?? []) {
         case .file(let path, let line):
             guard let session = store.session else { return .discarded }
             navigator.open(.fileView(session.id, path: path, line: line))
@@ -237,6 +272,10 @@ private struct ChatPlaceholder: View {
             DSEmptyStateView(
                 systemImage: "person.crop.circle.badge.exclamationmark", title: "You're signed out",
                 message: "Sign in again to see this chat.")
+        case .refused(let message):
+            DSEmptyStateView(
+                systemImage: "exclamationmark.bubble", title: "Couldn't open the chat", message: message,
+                actionTitle: "Try again", action: retry)
         case .idle, .connecting, .live:
             ProgressView()
                 .accessibilityLabel("Loading the chat")

@@ -2,7 +2,9 @@ import Foundation
 import Observation
 import os
 
-/// Durable outbox for the four idempotent mutations (`createSession`, `submitMessage`, `cancelRun`, `rewind`).
+/// Durable outbox for the four idempotent mutations (`createSession`, `submitMessage`, `cancelRun`, `rewind`), and
+/// for a new chat's creation together with its first message (`startChat`), which is one item so a kill between the
+/// two never leaves an empty chat and a lost message.
 ///
 /// Every item is written to disk before its first network attempt and removed only when the server returns a real
 /// answer (success or a final API refusal). Requests with no answer or a retryable 503 unconfirmed code are retried
@@ -37,6 +39,9 @@ final class Outbox {
 
     /// Recent completions and final failures, including items that finished after a restart with no caller waiting.
     private(set) var recentEvents: [OutboxEvent] = []
+
+    /// How many of a pending message's images have their model copy on the server, by the item's ID.
+    private(set) var uploadedImages: [OperationID: Int] = [:]
 
     @ObservationIgnored private let service: any CloudService
     @ObservationIgnored private let storage: OutboxStorage
@@ -76,10 +81,15 @@ final class Outbox {
         pending.filter { $0.sessionID == session }
     }
 
-    /// Pending messages targeting one conversation, in creation order.
+    /// Pending messages targeting one conversation, in creation order: a started chat's first message counts once its
+    /// session exists.
     func pendingMessages(in conversation: ConversationRef) -> [OutboxItem] {
         pending.filter {
-            if case .submitMessage(let target, _, _) = $0.kind { target == conversation } else { false }
+            switch $0.kind {
+            case .submitMessage(let target, _, _): target == conversation
+            case .startChat(_, _, _, let created): created == conversation
+            case .createSession, .cancelRun, .rewind: false
+            }
         }
     }
 
@@ -117,6 +127,36 @@ final class Outbox {
             preconditionFailure("Unexpected outbox answer for createSession")
         }
         return response
+    }
+
+    /// Creates a chat and sends its first message, as one item that survives a restart in between: the creation is
+    /// repeated with its operation ID and body as first sent until it is answered, then the message's images are
+    /// uploaded and the message is sent under its own operation ID. `created` is told the new session as soon as it
+    /// exists, before the message is answered. A final refusal of the creation fails the message too.
+    @discardableResult
+    func startChat(
+        _ request: CreateSessionRequest,
+        firstMessage message: SubmitMessageRequest,
+        images: [OutboxImage] = [],
+        created: (CreateSessionResponse) -> Void = { _ in }
+    ) async throws -> OperationReceipt {
+        let first = OutboxRecord.FirstMessage(
+            operationId: message.operationId, requestBody: try JSONEncoder.cloudSWE.encode(message))
+        let creation = try await enqueue(
+            operationId: request.operationId,
+            kind: .createSession,
+            request: request,
+            images: images,
+            firstMessage: first
+        )
+        guard case .createdSession(let response) = creation else {
+            preconditionFailure("Unexpected outbox answer for a chat's creation")
+        }
+        created(response)
+        guard case .submittedMessage(let receipt) = try await outcome(of: message.operationId) else {
+            preconditionFailure("Unexpected outbox answer for a chat's first message")
+        }
+        return receipt
     }
 
     @discardableResult
@@ -177,13 +217,16 @@ final class Outbox {
         operationId: OperationID,
         kind: OutboxRecord.Kind,
         request: Request,
-        images: [OutboxImage]
+        images: [OutboxImage],
+        firstMessage: OutboxRecord.FirstMessage? = nil
     ) async throws -> OutboxAnswer {
         let requestBody = try JSONEncoder.cloudSWE.encode(request)
 
         if let existing = records.first(where: { $0.operationId == operationId }) {
             let sameImages = existing.images.map(\.id) == images.map(\.id)
-            guard existing.kind == kind, existing.requestBody == requestBody, sameImages else {
+            let sameMessage = existing.firstMessage?.operationId == firstMessage?.operationId
+                && existing.firstMessage?.requestBody == firstMessage?.requestBody
+            guard existing.kind == kind, existing.requestBody == requestBody, sameImages, sameMessage else {
                 throw ServiceError.api(
                     code: .known(.operationConflict),
                     message: "That action ID was already used for something different. Start the action again.",
@@ -201,7 +244,8 @@ final class Outbox {
             createdAt: Date(),
             kind: kind,
             requestBody: requestBody,
-            images: OutboxStorage.storedImages(from: images)
+            images: OutboxStorage.storedImages(from: images),
+            firstMessage: firstMessage
         )
         let itemKind = try record.decodedItemKind()
 
@@ -225,6 +269,19 @@ final class Outbox {
 
         ensureWorker(for: Self.lane(for: record))
         return try await waitForOutcome(of: operationId)
+    }
+
+    /// Waits for a started chat's first message. It may have been answered already, between the creation's answer
+    /// reaching the caller and this call, so a finished one is read from `recentEvents`.
+    private func outcome(of message: OperationID) async throws -> OutboxAnswer {
+        let pendingHere = records.contains { $0.firstMessage?.operationId == message }
+        if !pendingHere, let event = recentEvents.last(where: { $0.id == message }) {
+            switch event.outcome {
+            case .succeeded(let answer): return answer
+            case .failed(let error): throw error
+            }
+        }
+        return try await waitForOutcome(of: message)
     }
 
     private func waitForOutcome(of operationId: OperationID) async throws -> OutboxAnswer {
@@ -269,6 +326,7 @@ final class Outbox {
         for record in diskRecords where !existingIDs.contains(record.operationId) {
             guard let itemKind = try? record.decodedItemKind() else { continue }
             records.append(record)
+            if !record.images.isEmpty { noteUploads(record) }
             pending.append(
                 OutboxItem(
                     id: record.operationId,
@@ -326,6 +384,9 @@ final class Outbox {
                     switch progress {
                     case .uploadedImage(let index, let original):
                         self.markImageUploaded(operationId: step.operationId, index: index, original: original)
+                        failedAttempts = 0
+                    case .createdSession(let response):
+                        self.markCreated(operationId: step.operationId, response)
                         failedAttempts = 0
                     case .finished(let answer):
                         self.finish(operationId: step.operationId, outcome: .succeeded(answer))
@@ -430,7 +491,37 @@ final class Outbox {
         } else {
             records[recordIndex].images[index].uploadedModel = true
         }
+        noteUploads(records[recordIndex])
         try? storage.update(records[recordIndex])
+    }
+
+    /// A started chat's session exists: the record now belongs to that session's lane, where its message goes next
+    /// and where any later message to the chat waits behind it. Whoever waits for the creation hears now.
+    private func markCreated(operationId: OperationID, _ response: CreateSessionResponse) {
+        guard let recordIndex = records.firstIndex(where: { $0.operationId == operationId }),
+            var first = records[recordIndex].firstMessage
+        else { return }
+        let session = response.session
+        first.session = session.id
+        first.conversation = session.activeConversationId
+        records[recordIndex].firstMessage = first
+        do {
+            try storage.update(records[recordIndex])
+        } catch {
+            Self.logger.error("Failed to save a created chat \(operationId.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+        if let index = pending.firstIndex(where: { $0.id == operationId }),
+            let kind = try? records[recordIndex].decodedItemKind()
+        {
+            pending[index] = OutboxItem(id: operationId, createdAt: pending[index].createdAt, kind: kind, status: .sending)
+        }
+
+        let outcome = OutboxOutcome.succeeded(.createdSession(response))
+        record(OutboxEvent(id: operationId, sessionID: session.id, outcome: outcome))
+        for waiter in waiters.removeValue(forKey: operationId) ?? [] {
+            waiter.continuation.resume(returning: .createdSession(response))
+        }
+        ensureWorker(for: .session(session.id))
     }
 
     private func resetImageUploadFlags(for operationId: OperationID) {
@@ -441,6 +532,7 @@ final class Outbox {
                 records[recordIndex].images[index].uploadedOriginal = false
             }
         }
+        noteUploads(records[recordIndex])
         try? storage.update(records[recordIndex])
     }
 
@@ -452,6 +544,18 @@ final class Outbox {
     private func setStatus(_ status: OutboxItem.Status, for operationId: OperationID) {
         guard let index = pending.firstIndex(where: { $0.id == operationId }) else { return }
         pending[index].status = status
+    }
+
+    private func noteUploads(_ record: OutboxRecord) {
+        let count = record.images.count(where: \.uploadedModel)
+        if uploadedImages[record.operationId] != count { uploadedImages[record.operationId] = count }
+    }
+
+    private func record(_ event: OutboxEvent) {
+        recentEvents.append(event)
+        if recentEvents.count > Self.recentEventsLimit {
+            recentEvents.removeFirst(recentEvents.count - Self.recentEventsLimit)
+        }
     }
 
     private func pauseAllForSignOut() {
@@ -475,17 +579,23 @@ final class Outbox {
     }
 
     private func finish(operationId: OperationID, outcome: OutboxOutcome) {
-        let sessionID = records.first { $0.operationId == operationId }?.conversation?.session
+        let finished = records.first { $0.operationId == operationId }
+        let sessionID = finished?.conversation?.session
         storage.remove(operationId: operationId)
         records.removeAll { $0.operationId == operationId }
         pending.removeAll { $0.id == operationId }
+        uploadedImages[operationId] = nil
 
-        recentEvents.append(OutboxEvent(id: operationId, sessionID: sessionID, outcome: outcome))
-        if recentEvents.count > Self.recentEventsLimit {
-            recentEvents.removeFirst(recentEvents.count - Self.recentEventsLimit)
+        // A started chat: once created, its answer is the first message's. A refused creation fails both.
+        var answered = [operationId]
+        if let first = finished?.firstMessage {
+            answered = first.target == nil ? [operationId, first.operationId] : [first.operationId]
+        }
+        for id in answered {
+            record(OutboxEvent(id: id, sessionID: sessionID, outcome: outcome))
         }
 
-        let itemWaiters = waiters.removeValue(forKey: operationId) ?? []
+        let itemWaiters = answered.flatMap { waiters.removeValue(forKey: $0) ?? [] }
         for waiter in itemWaiters {
             switch outcome {
             case .succeeded(let answer):

@@ -14,7 +14,7 @@ struct TranscriptLayoutTests {
     @Test func showsEveryStepOfTheRunningTurn() throws {
         let rows = rows(S.retrySession(), S.retryEntries())
         try #require(rows.count == 8)
-        #expect(rows[0] == .user(text: Sample.user().userText, images: 0))
+        #expect(rows[0] == .user(text: Sample.user().userText, images: []))
         #expect(rows[1] == .thought(seconds: 4))
         #expect(rows[2] == .reply("I'll find where the proxy forwards pushes, then wrap the upstream call in a bounded retry."))
         guard case .tool(let read) = rows[3] else { Issue.record("no read row"); return }
@@ -46,7 +46,7 @@ struct TranscriptLayoutTests {
             rows(S.darkSession(), S.darkEntries()) == [
                 .user(
                     text: "Add a dark mode to the scoreboard that follows the system setting, with a manual override.",
-                    images: 0),
+                    images: []),
                 .worked(seconds: 372, steps: 14),
                 .reply(S.darkReply),
             ])
@@ -125,6 +125,31 @@ struct TranscriptLayoutTests {
             Sample.tool("ask_user_question", arguments: [:], outcome: .succeeded(output: nil), id: "3", at: S.retryStart),
         ]
         #expect(rows(S.retrySession(), entries).allSatisfy { if case .tool = $0 { false } else { true } })
+    }
+
+    // MARK: Try again
+
+    @Test func tryAgainSendsThePersonsNewestMessageWithItsImages() {
+        let images: [AttachmentID] = ["img-1", "img-2"]
+        let entries = [
+            Sample.user("First ask.", id: "1"),
+            Sample.assistant("Done.", id: "2"),
+            Sample.user("Now add a test.", id: "3", images: images),
+            Sample.assistant("Working on it.", id: "4"),
+        ]
+        #expect(TranscriptLayout.retryMessage(in: entries) == RetryMessage(text: "Now add a test.", images: images))
+    }
+
+    @Test func tryAgainSkipsAQuestionsAnswer() {
+        #expect(
+            TranscriptLayout.retryMessage(in: S.flakyEntries)
+                == RetryMessage(
+                    text: "lifecycle.test.ts fails about one run in five under load. Make the keep-alive test deterministic.",
+                    images: []))
+    }
+
+    @Test func tryAgainHasNothingToSendWithoutAMessage() {
+        #expect(TranscriptLayout.retryMessage(in: [Sample.assistant("Hello.", id: "1")]) == nil)
     }
 }
 

@@ -28,9 +28,12 @@ struct ChatHost: View {
         return ChatScreen(
             store: store, service: app.service, editing: composer.edit?.entry,
             beginEdit: { entry, text in composer.beginEditing(entry, text: text, in: store) },
-            send: { text, conversation in
+            send: { message, conversation in
+                // After a failed run the chat is idle, so the message starts a run; a busy chat says so.
                 _ = try await app.outbox.send(
-                    SubmitMessageRequest(operationId: .random(), mode: .steer, text: text, attachments: []),
+                    SubmitMessageRequest(
+                        operationId: .random(), mode: .reject, text: message.text,
+                        attachments: message.images.isEmpty ? nil : message.images),
                     to: conversation)
             },
             quote: { composer.quote($0) },
@@ -55,6 +58,11 @@ struct ChatHost: View {
         )
         // The server's session now says what was picked, or something else changed it: stop showing the pick.
         .onChange(of: store.session?.model) { chat.pickedModel = nil }
+        // What the person watches here is read, up to the newest message, so the list doesn't call it unread after.
+        // The store only streams while the chat is on screen, so nothing is marked read behind the person's back.
+        .onChange(of: store.session?.updatedAt, initial: true) {
+            if let session = store.session { app.readState.markRead(session.id, updatedAt: session.updatedAt) }
+        }
     }
 }
 
