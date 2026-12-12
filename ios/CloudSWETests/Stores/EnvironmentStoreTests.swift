@@ -30,6 +30,36 @@ struct EnvironmentStoreTests {
         #expect(store.environments.rows.map(\.name) == ["dev", "production", "staging"])
     }
 
+    @Test func eachChangeReadsTheListAgain() async throws {
+        let (service, store) = makeStore()
+        await store.environments.refresh()
+        #expect(service.calls(to: .environments).count == 1)
+        try await store.create("preview")
+        try await store.setVariable("LOG_LEVEL", to: "debug", in: "preview")
+        try await store.setNetworkSecret("TOKEN", value: "v", hosts: ["api.stripe.com"], in: "preview")
+        try await store.deleteNetworkSecret("TOKEN", in: "preview")
+        try await store.deleteVariable("LOG_LEVEL", in: "preview")
+        try await store.delete("preview")
+        #expect(service.calls(to: .environments).count == 7)
+    }
+
+    @Test func aChangeSomeoneElseMadeShowsAfterTheNextChange() async throws {
+        let (service, store) = makeStore()
+        await store.environments.refresh()
+        service.update { $0.environments.removeAll { $0.name == "dev" } }
+        try await store.create("preview")
+        #expect(store.environments.rows.map(\.name) == ["preview", "production", "staging"])
+    }
+
+    @Test func aFailedReadAfterAChangeKeepsTheChange() async throws {
+        let (service, store) = makeStore()
+        await store.environments.refresh()
+        service.onNext(.environments, .fail(.noAnswer))
+        try await store.create("preview")
+        #expect(store.environments.rows.map(\.name).contains("preview"))
+        #expect(store.environments.isOffline)
+    }
+
     @Test func setsAndDeletesAVariable() async throws {
         let (service, store) = makeStore()
         await store.environments.refresh()
