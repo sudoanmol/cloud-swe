@@ -370,7 +370,40 @@ struct ComposerEditTests {
         #expect(rig.model.text == "My draft")
         #expect(rig.model.edit == nil)
     }
+
+    @Test func anEditShowsGoingBackUntilItsRewindIsAnswered() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        var rewound: [EntryID] = []
+        rig.model.onRewound = { _, entry in rewound.append(entry) }
+        rig.model.beginEditing(entry: "3", text: "Add a dark mode.", laterMessages: 1, in: rig.session)
+        let context = try await rig.context()
+        let rewind = rig.service.holdNext(.rewind)
+        rig.model.confirmEdit(in: context)
+        await rewind.arrived()
+        #expect(rig.model.sending(in: context).map(\.line) == ["Going back…"])
+        #expect(rig.model.sending(in: context).map(\.text) == ["Add a dark mode."])
+        #expect(rewound.isEmpty)
+
+        rewind.release()
+        try await waitUntil { rig.sent.count == 1 }
+        await rig.outbox.waitUntilIdle()
+        #expect(rewound == ["3"])
+        #expect(rig.model.sending(in: context).isEmpty)
+    }
+
+    @Test func aMessageRefusedAfterItsRewindComesBackToTheComposer() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        rig.model.beginEditing(entry: "3", text: "Add a dark mode.", laterMessages: 1, in: rig.session)
+        rig.service.onNext(
+            .submitMessage, .fail(.api(code: .known(.modelUnavailable), message: "Add a model key first.", status: 503)))
+        rig.model.confirmEdit(in: try await rig.context())
+        try await waitUntil { rig.model.text == "Add a dark mode." }
+        // The rewind went through, so the edit doesn't come back: only its text does.
+        #expect(rig.model.edit == nil)
+        #expect(rig.model.notice == "Add a model key first.")
+    }
 }
+
 
 @MainActor
 @Suite(.timeLimit(.minutes(1)))

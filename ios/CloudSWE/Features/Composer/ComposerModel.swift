@@ -234,14 +234,22 @@ final class ComposerModel {
         cancel(input.runId, restoring: false, in: context)
     }
 
-    /// Messages sent from this chat that the server hasn't taken yet: their images uploading, or no answer so far.
+    /// Messages sent from this chat that the server hasn't taken yet: their images uploading, or no answer so far. An
+    /// edit's rewind shows as going back until it is answered; then its message shows like any other, here or in
+    /// the conversation the rewind made.
     func sending(in context: ComposerContext) -> [ComposerSending] {
         guard case .chat(let outbox, _) = target, let conversation = context.conversation else { return [] }
-        return outbox.pendingMessages(in: conversation).compactMap { item in
+        return outbox.pending(for: conversation.session).compactMap { item in
             let request: SubmitMessageRequest
             switch item.kind {
-            case .submitMessage(_, let message, _), .startChat(_, let message, _, _): request = message
-            case .createSession, .cancelRun, .rewind: return nil
+            case .submitMessage(let to, let message, _) where to == conversation: request = message
+            case .startChat(_, let message, _, let created) where created == conversation: request = message
+            case .rewind(let from, _, let message, _, nil) where from == conversation:
+                let status: ComposerSending.Status = if case .retrying = item.status { .noAnswer } else { .goingBack }
+                return ComposerSending(id: item.id, text: message.text, status: status)
+            case .rewind(let from, _, let message, _, let rewound?) where from == conversation || rewound == conversation:
+                request = message
+            default: return nil
             }
             let images = request.attachments?.count ?? 0
             let uploaded = outbox.uploadedImages[item.id] ?? 0
@@ -330,36 +338,38 @@ final class ComposerModel {
         return "\(messages) removed from the chat for good. Files the agent changed stay as they are."
     }
 
-    /// "Remove and send": rewinds to just before the message, then sends the new text to the new conversation.
+    /// "Remove and send": rewinds to just before the message, then sends the new text to the new conversation. The
+    /// outbox holds both as one item, so a kill in between still sends the message after the rewind. The chat moves
+    /// to the new conversation as soon as the rewind is answered.
     func confirmEdit(in context: ComposerContext) {
         isConfirmingEdit = false
-        guard var edit = saved.edit, canSend, case .chat(let outbox, _) = target, let conversation = context.conversation
+        guard let edit = saved.edit, canSend, case .chat(let outbox, _) = target, let conversation = context.conversation
         else { return }
         let rewindID = edit.rewindOperation ?? .random()
-        edit.rewindOperation = rewindID
         let (submission, sent) = takeSubmission()
         saved.edit = nil
         draft = edit.stashed
         Task {
-            let receipt: RewindReceipt
+            var rewound = false
             do {
-                receipt = try await outbox.rewind(RewindRequest(operationId: rewindID, before: edit.entry), in: conversation)
+                try await outbox.rewind(
+                    RewindRequest(operationId: rewindID, before: edit.entry), in: conversation,
+                    thenSend: submission.request(mode: .reject), images: submission.images
+                ) { receipt in
+                    rewound = true
+                    onRewound?(receipt, edit.entry)
+                }
+            } catch is CancellationError {
+            } catch ServiceError.signedOut {
+                // The outbox keeps the rewind and its message, and sends both after sign-in.
             } catch {
-                // After a sign-out the outbox still holds the rewind; sending again reuses its operation ID.
-                if error is CancellationError { return }
+                guard !rewound else { return putBack(sent, because: error) }
+                // The rewind was refused, so nothing was cut: the edit comes back as it was.
                 noteMoved(error)
                 saved.edit = ComposerEdit(
                     entry: edit.entry, laterMessages: edit.laterMessages, stashed: draft, rewindOperation: rewindID)
                 draft = sent
                 notice = Self.message(for: error)
-                return
-            }
-            onRewound?(receipt, edit.entry)
-            let next = ConversationRef(session: conversation.session, conversation: receipt.conversationId)
-            do {
-                try await outbox.send(submission.request(mode: .reject), images: submission.images, to: next)
-            } catch {
-                putBack(sent, because: error)
             }
         }
     }
