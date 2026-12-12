@@ -44,7 +44,7 @@ struct ToolDetailTests {
     @Test func readsTheCommandsFacts() throws {
         let detail = try detail(command: .standard)
         #expect(detail.content == .command(
-            command: "pnpm --filter server test proxy", cwd: "~/cloud-swe", output: Sample.testOutput))
+            command: "pnpm --filter server test proxy", cwd: nil, output: Sample.testOutput))
         #expect(detail.sheetTitle == "Command")
         #expect(detail.status == .succeeded(code: 0))
         #expect(detail.statusLabel == "Exit 0")

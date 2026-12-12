@@ -76,8 +76,16 @@ nonisolated enum WorkLogLayout {
         /// The call is still going: the leading circle turns a spinner.
         let isWorking: Bool
 
-        /// How many steps this row stands for in the summary: a group counts each call.
-        var count: Int { max(1, entries.count) }
+        /// How many steps this row stands for in the summary: a group counts each call, and a thought is no step.
+        var count: Int { icon == .thought ? 0 : max(1, entries.count) }
+    }
+
+    /// The steps of "Worked for 6m 12s · 13 steps": the tool calls the work log shows, thoughts not counted. The
+    /// work log's header and the chat's line both say this number, so both read it from here.
+    static func stepCount(_ entries: [Entry]) -> Int {
+        entries.count { entry in
+            if case .tool(let tool) = entry.body { ToolSummary(tool) != nil } else { false }
+        }
     }
 
     static func log(

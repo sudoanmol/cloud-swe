@@ -119,6 +119,14 @@ import Testing
         #expect(SessionPanelText.homePath("/opt/repo") == "/opt/repo")
     }
 
+    @Test func aCommandShowsAFolderOnlyWhenItIsNotTheWorkspaceRoot() {
+        #expect(SessionPanelText.workingFolder("/home/user") == nil)
+        #expect(SessionPanelText.workingFolder("/home/user/") == nil)
+        #expect(SessionPanelText.workingFolder("/workspace/0b9c1c64-8f61-4a43-b3e1-5a2f1c5e9a10") == nil)
+        #expect(SessionPanelText.workingFolder("/home/user/cloud-swe") == "~/cloud-swe")
+        #expect(SessionPanelText.workingFolder("/opt/repo") == "/opt/repo")
+    }
+
     @Test func durationsReadLikeTheBoard() {
         #expect(SessionPanelText.duration(14.2) == "14.2 s")
         #expect(SessionPanelText.duration(12 * 60) == "12m")

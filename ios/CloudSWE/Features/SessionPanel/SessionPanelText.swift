@@ -186,6 +186,16 @@ nonisolated enum SessionPanelText {
         return path
     }
 
+    /// The folder to show for a command: only one the server sent that isn't the workspace root, where every command
+    /// runs without a `cwd` of its own. Nil for the root, which says nothing.
+    static func workingFolder(_ path: String) -> String? {
+        let parts = path.split(separator: "/").map(String.init)
+        let isRoot =
+            parts == ["home", "user"] || parts == ["workspace"]
+            || (parts.count == 2 && parts[0] == "workspace" && parts[1].count == 36)
+        return isRoot ? nil : homePath(path)
+    }
+
     private static func oneDecimal(_ value: Double) -> String {
         let rounded = (value * 10).rounded() / 10
         if rounded == rounded.rounded() { return String(Int(rounded)) }

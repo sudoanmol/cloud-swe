@@ -14,8 +14,9 @@ struct WorkLogLayoutTests {
 
     @Test func drawsTheBoardsWorkLog() throws {
         let log = log(WorkLogSamples.boardEntries)
-        #expect(log.summary.text == "Worked for 6m 12s · 14 steps")
-        #expect(log.summary.steps == 14)
+        #expect(log.summary.text == "Worked for 6m 12s · 13 steps")
+        #expect(log.summary.steps == 13)
+        #expect(WorkLogLayout.stepCount(WorkLogSamples.boardEntries) == 13)
         #expect(log.summary.groups == 7)
         #expect(
             log.steps.map(\.title) == [
@@ -165,7 +166,7 @@ struct WorkLogLayoutTests {
             WorkLogSamples.runningSnapshotWithLive.history.entries, live: WorkLogSamples.runningLive,
             session: WorkLogSamples.runningSession, now: Sample.now, liveStarts: WorkLogSamples.runningStarts)
         #expect(log.summary.isWorking)
-        #expect(log.summary.text == "Working for 1m 48s · 9 steps")
+        #expect(log.summary.text == "Working for 1m 48s · 8 steps")
         let live = log.steps.suffix(2)
         #expect(live.map(\.title) == ["pnpm --filter server test proxy --watch", "Ran a script"])
         #expect(live.first?.outcome?.word == "Running")
