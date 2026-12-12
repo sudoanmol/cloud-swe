@@ -2,7 +2,8 @@ import Foundation
 import WebKit
 
 /// Serves the code viewer's page from the app: `cloudswe-code://app/<path>` reads `CodeViewer.bundle/<path>`, and
-/// `cloudswe-code://app/fonts/JetBrainsMono-<style>.ttf` reads that font from the app's resources. Nothing else.
+/// `cloudswe-code://app/fonts/<file>` reads one of the app's bundled fonts (`DesignSystem.bundledFontFiles`) from its
+/// resources. Nothing else.
 final class CodeViewerSchemeHandler: NSObject, WKURLSchemeHandler {
     nonisolated static let scheme = "cloudswe-code"
     nonisolated static let page = URL(string: "\(scheme)://app/index.html")!
@@ -26,9 +27,10 @@ final class CodeViewerSchemeHandler: NSObject, WKURLSchemeHandler {
         let parts = url.path(percentEncoded: false).split(separator: "/").map(String.init)
         guard !parts.isEmpty, !parts.contains(where: { $0 == ".." || $0 == "." }) else { return nil }
         if parts.count == 2, parts[0] == "fonts" {
-            let name = parts[1]
-            guard name.hasPrefix("JetBrainsMono-"), name.hasSuffix(".ttf") else { return nil }
-            return bundle.url(forResource: String(name.dropLast(4)), withExtension: "ttf")
+            guard let font = DesignSystem.bundledFontFiles.first(where: { "\($0.name).\($0.ext)" == parts[1] }) else {
+                return nil
+            }
+            return bundle.url(forResource: font.name, withExtension: font.ext)
         }
         guard let root = bundle.url(forResource: "CodeViewer", withExtension: "bundle") else { return nil }
         return parts.reduce(root) { $0.appending(path: $1) }
@@ -41,6 +43,7 @@ final class CodeViewerSchemeHandler: NSObject, WKURLSchemeHandler {
         case "css": "text/css; charset=utf-8"
         case "json": "application/json"
         case "ttf": "font/ttf"
+        case "otf": "font/otf"
         default: "application/octet-stream"
         }
     }

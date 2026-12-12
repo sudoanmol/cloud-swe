@@ -27,8 +27,9 @@ The app calls `window.codeViewer` with JSON strings (`src/payload.ts` mirrors `C
 
 The diff is the library's own look, set up the way T3 Code sets it up (`apps/web/src/components/DiffPanel.tsx` in
 `pingdotgg/t3code`): one column, no word-level highlights, sticky file headers. The page adds only the Catppuccin
-Latte and Mocha themes, JetBrains Mono at the user's text size, and the header slots T3 Code also fills: a chevron
-that collapses a file (the library has none) and the server's line counts in place of the library's.
+Latte and Mocha themes, OpenMono for code and file names and Allo for words and counts at the user's text size, and
+the header slots T3 Code also fills: a chevron that collapses a file (the library has none) and the server's line
+counts in place of the library's.
 
 ## Size
 
