@@ -150,12 +150,6 @@ import Testing
         #expect(SettingsDefaults.summary(model: ModelID.haiku.rawValue, effort: "") == "Haiku 5.5")
     }
 
-    @Test func avatarInitialsComeFromTheName() {
-        #expect(SettingsAccount(name: "Anmol Hurkat", login: "sudoanmol").initials == "AH")
-        #expect(SettingsAccount(name: "Anmol", login: "sudoanmol").initials == "AN")
-        #expect(SettingsAccount(name: "  ", login: "sudoanmol").initials == "?")
-    }
-
     @Test func theAppearanceChoicesReadAsTheBoardDoes() {
         #expect(SettingsAppearance.allCases.map(\.title) == ["System", "Light", "Dark"])
         #expect(SettingsAppearance.defaultValue == "system")

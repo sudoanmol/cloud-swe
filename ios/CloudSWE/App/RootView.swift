@@ -89,7 +89,8 @@ private struct LiveApp: View {
 private struct SampleApp: View {
     @State private var app = AppModel(
         auth: SampleAuth(), service: SampleService(.chats),
-        outboxDirectory: FileManager.default.temporaryDirectory.appending(path: "sample-outbox-\(UUID().uuidString)"))
+        outboxDirectory: FileManager.default.temporaryDirectory.appending(path: "sample-outbox-\(UUID().uuidString)"),
+        fetchAvatar: { _ in Sample.avatarBytes() })
 
     var body: some View {
         AppShell(app: app)

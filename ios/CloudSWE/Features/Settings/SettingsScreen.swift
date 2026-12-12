@@ -5,8 +5,8 @@ import SwiftUI
 struct SettingsScreen: View {
     let environmentStore: EnvironmentStore
     let modelKeyStore: ModelKeyStore
+    let accountStore: AccountStore
     let auth: any Authenticating
-    let account: SettingsAccount?
 
     @Environment(Navigator.self) private var navigator
     @Environment(\.openURL) private var openURL
@@ -22,13 +22,13 @@ struct SettingsScreen: View {
     init(
         environmentStore: EnvironmentStore,
         modelKeyStore: ModelKeyStore,
-        auth: any Authenticating,
-        account: SettingsAccount? = nil
+        accountStore: AccountStore,
+        auth: any Authenticating
     ) {
         self.environmentStore = environmentStore
         self.modelKeyStore = modelKeyStore
+        self.accountStore = accountStore
         self.auth = auth
-        self.account = account
     }
 
     var body: some View {
@@ -39,7 +39,7 @@ struct SettingsScreen: View {
                     .padding(.horizontal, DSSpacing.contentMargin)
                     .padding(.top, 54)
 
-                SettingsAccountCard(account: account)
+                SettingsAccountCard(store: accountStore)
                     .padding(.horizontal, DSSpacing.screenMargin)
                     .padding(.top, DSSpacing.lg)
 
@@ -50,14 +50,13 @@ struct SettingsScreen: View {
                 modelSection
                 sandboxSection
                 signOutSection
-                footer
             }
             .padding(.bottom, 96)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(DSColor.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .refreshable { await load() }
+        .refreshable { await load(refreshingAccount: true) }
         .task { await load() }
         .sheet(isPresented: $isNamingEnvironment) {
             NewEnvironmentSheet(store: environmentStore)
@@ -212,17 +211,6 @@ struct SettingsScreen: View {
         .padding(.top, DSSpacing.sectionGap)
     }
 
-    private var footer: some View {
-        Text(SettingsBuild.versionLine())
-            .font(DSType.monoSmall)
-            .foregroundStyle(DSColor.textTertiary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, DSSpacing.screenMargin)
-            .padding(.top, DSSpacing.ms)
-    }
-
     private func failureNotice(_ failure: ServiceError) -> some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
             DSBannerCard(failure.settingsMessage, style: .compact(systemImage: "exclamationmark.triangle"))
@@ -288,59 +276,47 @@ struct SettingsScreen: View {
     /// The first load that failed, for the notice under the account card.
     private var loadFailure: ServiceError? {
         if let error = environmentStore.environments.error { return error }
+        if let error = accountStore.error { return error }
 
         if case .failed(let error) = modelKeyStore.status { return error }
         return modelKeyStore.failure
     }
 
-    @MainActor private func load() async {
+    /// The account is read once and kept for the session; pull to refresh reads it again.
+    @MainActor private func load(refreshingAccount: Bool = false) async {
         async let environments: Void = environmentStore.environments.refresh()
         async let key: Void = modelKeyStore.refresh()
-        _ = await (environments, key)
+        async let account: Void = refreshingAccount ? accountStore.refresh() : accountStore.load()
+        _ = await (environments, key, account)
     }
 }
 
-/// The account card at the top: a gradient avatar with initials, the name, and the GitHub login. With no account it
-/// says only that the app is signed in with GitHub, which is all the server tells us today.
+/// The account card at the top: the GitHub profile picture and the GitHub login. The picture is the gradient while
+/// it loads, or when it can't.
 private struct SettingsAccountCard: View {
-    let account: SettingsAccount?
+    let store: AccountStore
 
     var body: some View {
         HStack(spacing: DSSpacing.ml) {
             avatar
 
-            VStack(alignment: .leading, spacing: 2) {
-                if let account {
-                    Text(account.name)
-                        .font(DSType.rowTitleSemibold)
-                        .foregroundStyle(DSColor.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    HStack(spacing: DSSpacing.xs) {
-                        Image(systemName: "person.crop.circle")
-                            .font(DSType.footnote)
-                            .foregroundStyle(DSColor.textTertiary)
-                            .accessibilityHidden(true)
-
-                        Text(account.login)
-                            .font(DSType.caption)
-                            .foregroundStyle(DSColor.textTertiary)
-                            .lineLimit(1)
-                    }
-                } else {
-                    Text("Signed in with GitHub")
-                        .font(DSType.rowTitleSemibold)
-                        .foregroundStyle(DSColor.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(title)
+                .font(DSType.rowTitleSemibold)
+                .foregroundStyle(DSColor.textPrimary)
+                .lineLimit(1)
+                .redacted(reason: store.account.value == nil && store.error == nil ? .placeholder : [])
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, DSSpacing.ml)
         .padding(.horizontal, DSSpacing.lg)
         .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
+    }
+
+    /// The login. Without it the card still says whose it is.
+    private var title: String {
+        store.account.value?.login ?? (store.error == nil ? "username" : "GitHub account")
     }
 
     private var avatar: some View {
@@ -351,11 +327,10 @@ private struct SettingsAccountCard: View {
                 endPoint: .bottomTrailing
             )
 
-            if let account {
-                // A monogram is decoration, not text: a fixed size keeps it inside its badge at every text size.
-                Text(account.initials)
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundStyle(DSColor.badgeIconForeground)
+            if let image = store.avatar {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
             } else {
                 Image(systemName: "person.fill")
                     .font(.system(size: 22, weight: .medium))
@@ -368,9 +343,7 @@ private struct SettingsAccountCard: View {
     }
 
     private var accessibilityLabel: String {
-        if let account {
-            return "Signed in as \(account.name), \(account.login)"
-        }
-        return "Signed in with GitHub"
+        if let login = store.account.value?.login { return "Signed in as \(login)" }
+        return store.error == nil ? "Loading your GitHub account" : "GitHub account"
     }
 }

@@ -1,25 +1,5 @@
 import Foundation
 
-/// The signed-in person, for the account card in Settings. No route returns who is signed in yet, so the live app
-/// passes nil and the card reads "Signed in with GitHub"; the gallery passes the board's account.
-nonisolated struct SettingsAccount: Hashable, Sendable {
-    let name: String
-    let login: String
-
-    /// Up to two letters for the avatar, such as "AH" for Anmol Hurkat.
-    var initials: String {
-        let words = name.split(whereSeparator: \.isWhitespace)
-
-        if words.count == 1, let word = words.first {
-            return String(word.prefix(2)).uppercased()
-        }
-
-        let letters = words.prefix(2).compactMap(\.first)
-        let initials = String(letters).uppercased()
-        return initials.isEmpty ? "?" : initials
-    }
-}
-
 /// What the Appearance row chooses. The raw value is what the app shell reads from `@AppStorage("appearance")`.
 nonisolated enum SettingsAppearance: String, CaseIterable, Identifiable, Sendable {
     case system
@@ -56,19 +36,6 @@ nonisolated enum SettingsDefaults {
 
         let effortName = ThinkingEffort(rawValue: effort)?.displayName ?? effort
         return "\(modelName) · \(effortName)"
-    }
-}
-
-/// The small print under Sign out: the app's version and the server it talks to.
-nonisolated enum SettingsBuild {
-    static func versionLine(server: URL = AppConfig.defaultServer) -> String {
-        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
-        let parts = [short, build.map { "(\($0))" }].compactMap { $0 }
-        let host = server.host() ?? server.absoluteString
-
-        guard !parts.isEmpty else { return host }
-        return "Cloud SWE \(parts.joined(separator: " ")) · \(host)"
     }
 }
 

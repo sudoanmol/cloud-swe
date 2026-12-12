@@ -17,13 +17,13 @@ private enum SettingsGallery {
     static var entries: [GalleryEntry] {
         [
             GalleryEntry("settings", artboard: "06 Settings") {
-                settingsScreen(SampleService(.chats), account: SettingsAccount(name: "Anmol Hurkat", login: "sudoanmol"))
+                settingsScreen(SampleService(.chats))
             },
             GalleryEntry("settings", state: "loading", artboard: "06 Settings") {
-                settingsScreen(loadingService(), account: SettingsAccount(name: "Anmol Hurkat", login: "sudoanmol"))
+                settingsScreen(loadingService())
             },
             GalleryEntry("settings", state: "failed", artboard: "06 Settings") {
-                settingsScreen(failingService(), account: SettingsAccount(name: "Anmol Hurkat", login: "sudoanmol"))
+                settingsScreen(failingService())
             },
             GalleryEntry("environment", artboard: "06b Environment") {
                 environmentScreen(SampleService(.chats))
@@ -41,14 +41,12 @@ private enum SettingsGallery {
     }
 
     /// 06's three environments, the saved key and 06b's staging environment.
-    private static func settingsScreen(
-        _ service: SampleService, account: SettingsAccount? = nil
-    ) -> some View {
+    private static func settingsScreen(_ service: SampleService) -> some View {
         SettingsScreen(
             environmentStore: EnvironmentStore(service: service),
             modelKeyStore: ModelKeyStore(service: service),
-            auth: SettingsGalleryAuth(),
-            account: account
+            accountStore: AccountStore(service: service, fetchAvatar: { _ in Sample.avatarBytes() }),
+            auth: SettingsGalleryAuth()
         )
     }
 
@@ -61,6 +59,7 @@ private enum SettingsGallery {
         let service = SampleService(.chats)
         _ = service.holdNext(.environments)
         _ = service.holdNext(.modelCredential)
+        _ = service.holdNext(.account)
         return service
     }
 
@@ -68,6 +67,7 @@ private enum SettingsGallery {
         let service = SampleService(.chats)
         service.onEvery(.environments, .fail(.noAnswer))
         service.onEvery(.modelCredential, .fail(.noAnswer))
+        service.onEvery(.account, .fail(.noAnswer))
         return service
     }
 

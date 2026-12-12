@@ -27,7 +27,9 @@ struct AppShell: View {
             }
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
                 stack(.settings) {
-                    SettingsScreen(environmentStore: app.environments, modelKeyStore: app.modelKey, auth: app.auth)
+                    SettingsScreen(
+                        environmentStore: app.environments, modelKeyStore: app.modelKey, accountStore: app.account,
+                        auth: app.auth)
                 }
             }
             Tab(value: AppTab.search, role: .search) {
