@@ -15,7 +15,7 @@ import { logFault } from '../errors.ts';
 import { PollingJob } from '../polling-job.ts';
 import type { ToolHost } from '../sandbox/host.ts';
 import { readSession } from '../thread-store.ts';
-import { NOTICE_KIND } from './notice.ts';
+import { isModelOnly } from './notice.ts';
 import { requireConversation } from './pi.ts';
 import { listProjection } from './projection.ts';
 
@@ -25,11 +25,11 @@ const RETRY_MS = 30_000;
 export const storedSummary = ({ id, ...summary }: SessionSummary): StoredSessionSummary =>
   StoredSessionSummary.parse({ sessionId: id, ...summary });
 
-/** The start of an entry's text if it is a user or assistant message with any; never the model-only notice. */
+/** The start of an entry's text if it is a user or assistant message with any; never a model-only record. */
 function messageText(record: EntryRecord): string | undefined {
   const message = record.model?.length === 1 ? record.model[0] : undefined;
 
-  if (record.kind === NOTICE_KIND || (message?.role !== 'user' && message?.role !== 'assistant')) return undefined;
+  if (isModelOnly(record) || (message?.role !== 'user' && message?.role !== 'assistant')) return undefined;
 
   const text = NativeContent.parse(message.content)
     .flatMap((block) => (block.kind === 'text' ? [block.text] : []))
