@@ -82,7 +82,7 @@ struct SettingsScreen: View {
                         showsSeparator: true
                     )
                 }
-                .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+                .buttonStyle(DSPressButtonStyle(.row))
                 .redacted(reason: keyIsLoading ? .placeholder : [])
 
                 Button {
@@ -98,7 +98,7 @@ struct SettingsScreen: View {
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                     .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 1 : 0.75)
                 }
-                .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+                .buttonStyle(DSPressButtonStyle(.row))
             }
             .padding(.horizontal, DSSpacing.screenMargin)
         }
@@ -123,7 +123,7 @@ struct SettingsScreen: View {
                         showsSeparator: true
                     )
                 }
-                .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+                .buttonStyle(DSPressButtonStyle(.row))
 
                 environmentsRow
 
@@ -141,7 +141,7 @@ struct SettingsScreen: View {
             } label: {
                 environmentsLabel(value: "Try again")
             }
-            .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+            .buttonStyle(DSPressButtonStyle(.row))
         } else {
             Menu {
                 if environmentIsLoading {

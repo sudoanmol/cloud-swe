@@ -44,7 +44,7 @@ struct FileRow: View {
             .frame(minHeight: DSSize.minTapTarget)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DSPressButtonStyle(.row))
         .disabled(entry.kind.known == .other || entry.kind.known == nil)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)

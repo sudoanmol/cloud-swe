@@ -99,7 +99,7 @@ struct BackgroundCommandsScreen: View {
                 } label: {
                     commandLabel(command, asleep: asleep)
                 }
-                .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+                .buttonStyle(DSPressButtonStyle(.row))
                 .accessibilityHint("Opens its output")
 
                 if SessionPanelText.isOpen(command.state),
@@ -138,7 +138,7 @@ struct BackgroundCommandsScreen: View {
                 .contentShape(Rectangle())
                 .accessibilityElement(children: .combine)
             }
-            .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+            .buttonStyle(DSPressButtonStyle(.row))
         }
     }
 

@@ -269,7 +269,7 @@ private struct EnvironmentVariableRow: View {
             .frame(minHeight: DSSize.rowHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+        .buttonStyle(DSPressButtonStyle(.row))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(name), \(value)")
         .accessibilityHint("Edit variable")
@@ -318,7 +318,7 @@ private struct EnvironmentSecretRow: View {
             .frame(minHeight: DSSize.rowHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+        .buttonStyle(DSPressButtonStyle(.row))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(name). \(EnvironmentRules.hostsSummary(hosts)).")
         .accessibilityHint("Replace the value")

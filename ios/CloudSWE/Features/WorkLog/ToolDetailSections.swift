@@ -140,7 +140,7 @@ struct ToolDetailSections: View {
                 .contentShape(Rectangle())
                 if let path = result.path {
                     Button { actions.openFile(path, result.line) } label: { row }
-                        .buttonStyle(.plain)
+                        .buttonStyle(DSPressButtonStyle(.row))
                         .accessibilityHint("Opens the file")
                 } else {
                     row
@@ -179,7 +179,7 @@ struct ToolDetailSections: View {
                     .padding(.vertical, DSSpacing.md)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DSPressButtonStyle(.row))
                 .accessibilityElement(children: .combine)
                 .accessibilityHint("Opens in the browser")
                 divider(after: index, of: results.count)
@@ -200,7 +200,7 @@ struct ToolDetailSections: View {
                         .padding(.horizontal, DSSpacing.lg)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DSPressButtonStyle(.row))
                 .accessibilityHint("Opens in the browser")
                 divider(after: index, of: urls.count)
             }

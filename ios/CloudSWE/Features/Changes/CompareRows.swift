@@ -53,7 +53,7 @@ struct CompareRow<Label: View>: View {
             .frame(minHeight: DSSize.menuRowHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+        .buttonStyle(DSPressButtonStyle(.row))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

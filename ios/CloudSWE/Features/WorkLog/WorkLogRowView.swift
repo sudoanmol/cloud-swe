@@ -23,7 +23,7 @@ struct WorkLogRowView: View {
         VStack(alignment: .leading, spacing: 0) {
             if canAct {
                 Button(action: perform) { row }
-                    .buttonStyle(.plain)
+                    .buttonStyle(DSPressButtonStyle(.row))
                     .accessibilityHint(hint)
             } else {
                 row
@@ -272,7 +272,7 @@ private struct WorkLogCallRow: View {
             let isCommand = tool.name == "bash"
             let path = tool.workLogString("path")
             Button { actions.openDetail(entry) } label: { label(summary, isCommand: isCommand, path: path) }
-                .buttonStyle(.plain)
+                .buttonStyle(DSPressButtonStyle(.row))
                 .accessibilityHint("Opens the step's details")
         }
     }

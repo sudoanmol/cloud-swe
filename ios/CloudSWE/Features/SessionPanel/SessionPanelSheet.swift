@@ -241,7 +241,7 @@ private struct SessionPanelRow<Trailing: View>: View {
     var body: some View {
         if let action {
             Button(action: action) { content }
-                .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+                .buttonStyle(DSPressButtonStyle(.row))
                 .accessibilityHint(accessibilityHint ?? "")
         } else {
             content

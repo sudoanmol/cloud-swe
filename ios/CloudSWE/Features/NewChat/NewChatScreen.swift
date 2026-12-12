@@ -144,6 +144,6 @@ private struct MissingKeyBanner: View {
             .background(DSColor.statusNeedsYouSoft, in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
             .contentShape(Rectangle())
         }
-        .buttonStyle(DSPressButtonStyle(pressedScale: 0.98))
+        .buttonStyle(DSPressButtonStyle(.row))
     }
 }

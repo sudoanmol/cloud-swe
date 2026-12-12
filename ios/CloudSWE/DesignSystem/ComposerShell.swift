@@ -223,7 +223,7 @@ struct DSComposerShell: View {
                     .background(DSColor.accent, in: Circle())
                     .contentShape(Circle())
             }
-            .buttonStyle(DSPressButtonStyle(pressedScale: 0.94))
+            .buttonStyle(DSPressButtonStyle(.icon))
             .accessibilityLabel("Keep transcribed text")
         }
     }
@@ -256,7 +256,7 @@ struct DSComposerShell: View {
                 .background(DSColor.surfaceControl, in: Circle())
                 .contentShape(Circle())
         }
-        .buttonStyle(DSPressButtonStyle(pressedScale: 0.94))
+        .buttonStyle(DSPressButtonStyle(.icon))
         .accessibilityLabel(accessibilityLabel)
     }
 
@@ -292,7 +292,7 @@ struct DSComposerShell: View {
             }
             .contentShape(Circle())
         }
-        .buttonStyle(DSPressButtonStyle(pressedScale: 0.94))
+        .buttonStyle(DSPressButtonStyle(.icon))
         .disabled(trailingAction == .sendDisabled || trailingAction == .sending)
         .accessibilityLabel(trailingAccessibilityLabel)
     }
@@ -474,7 +474,7 @@ struct DSTodoStrip: View {
             .contentShape(Capsule())
             .dsGlassSurface(in: Capsule(), interactive: true, docked: true)
         }
-        .buttonStyle(DSPressButtonStyle(pressedScale: 0.98))
+        .buttonStyle(DSPressButtonStyle(.row))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("To-dos, \(progressText): \(activeTitle)")
         .accessibilityHint("Opens to-do list")

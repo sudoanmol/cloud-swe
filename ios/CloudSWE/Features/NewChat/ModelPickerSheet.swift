@@ -50,7 +50,7 @@ struct ModelPickerSheet: View {
                         title: id.displayName, showsChevron: false, isSelected: choice.id == id,
                         showsSeparator: id != ModelID.allCases.last)
                 }
-                .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+                .buttonStyle(DSPressButtonStyle(.row))
             }
         }
     }
@@ -67,7 +67,7 @@ struct ModelPickerSheet: View {
                             title: effort.pickerName, showsChevron: false, isSelected: choice.effort == effort,
                             showsSeparator: effort != ThinkingEffort.allCases.last)
                     }
-                    .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+                    .buttonStyle(DSPressButtonStyle(.row))
                 }
             }
         } else {

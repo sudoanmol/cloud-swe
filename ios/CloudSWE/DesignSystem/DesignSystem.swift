@@ -51,8 +51,9 @@ nonisolated enum DesignSystem {
         _ = registerOnce
     }
 
-    /// Sets Allo on the UIKit chrome SwiftUI draws for us: navigation bar titles and tab bar labels. Sizes follow the
-    /// system's (17pt semibold inline title, 34pt bold large title, 10pt medium tab label), scaled once at launch.
+    /// Sets Allo on the UIKit chrome SwiftUI draws for us: navigation bar titles and tab bar labels. Sizes are the
+    /// type scale's (`bodyStrong` for an inline title, `screenTitle` for a large one, `badge` for a tab label), scaled
+    /// once at launch.
     @MainActor static func styleSystemChrome() {
         registerFonts()
         let bar = UINavigationBar.appearance()
@@ -88,13 +89,32 @@ nonisolated enum DSMotion {
     }
 }
 
-/// Tactile press feedback (0.97 scale on press) that degrades to a gentle opacity change under Reduce Motion.
+/// Press feedback: the control shrinks a little while touched, and only dims under Reduce Motion.
 struct DSPressButtonStyle: ButtonStyle {
+    /// What is pressed. Each kind answers a touch the same way on every screen: the bigger the surface, the less it
+    /// shrinks. A bare icon or word with no surface of its own takes `.plain` instead.
+    enum Kind {
+        /// A pill, a chip or a full-width button.
+        case button
+        /// A row, or a bar as wide as the screen.
+        case row
+        /// A round icon button.
+        case icon
+
+        var pressedScale: CGFloat {
+            switch self {
+            case .button: 0.97
+            case .row: 0.99
+            case .icon: 0.94
+            }
+        }
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let pressedScale: CGFloat
 
-    init(pressedScale: CGFloat = 0.97) {
-        self.pressedScale = pressedScale
+    init(_ kind: Kind = .button) {
+        pressedScale = kind.pressedScale
     }
 
     func makeBody(configuration: Configuration) -> some View {

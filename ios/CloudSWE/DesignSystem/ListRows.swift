@@ -211,7 +211,7 @@ struct DSActionRow: View {
                     .contentShape(Rectangle())
             }
         }
-        .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+        .buttonStyle(DSPressButtonStyle(.row))
     }
 }
 
@@ -260,7 +260,7 @@ struct DSMenuRow<Trailing: View>: View {
                 Button(action: action) {
                     rowContent
                 }
-                .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+                .buttonStyle(DSPressButtonStyle(.row))
             } else {
                 rowContent
             }

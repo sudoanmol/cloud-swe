@@ -149,7 +149,7 @@ struct DSGlassCircleButton: View {
                 .contentShape(Circle())
                 .modifier(CircleBackgroundModifier(appearance: appearance))
         }
-        .buttonStyle(DSPressButtonStyle(pressedScale: 0.94))
+        .buttonStyle(DSPressButtonStyle(.icon))
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.4 : 1.0)
         .accessibilityLabel(accessibilityLabel)
@@ -246,7 +246,7 @@ struct DSTitlePill: View {
             .dsGlassSurface(in: pillShape, interactive: true)
         }
         .dynamicTypeSize(.xSmall ... .accessibility2)
-        .buttonStyle(DSPressButtonStyle(pressedScale: 0.98))
+        .buttonStyle(DSPressButtonStyle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title), \(statusText)")
         .accessibilityHint("Opens session details")

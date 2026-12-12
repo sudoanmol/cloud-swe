@@ -291,7 +291,7 @@ private struct RepoRow: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
+        .buttonStyle(DSPressButtonStyle(.row))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 

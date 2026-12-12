@@ -61,7 +61,7 @@ struct TranscriptRowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DSPressButtonStyle(.row))
             .accessibilityHint("Opens the work log")
         case .running(let summary, let startedAt):
             TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -78,7 +78,7 @@ struct TranscriptRowView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DSPressButtonStyle(.row))
             .accessibilityHint("Opens the work log")
         case .summarised:
             SummarisedDivider()
@@ -92,7 +92,7 @@ struct TranscriptRowView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DSPressButtonStyle(.row))
                 .accessibilityHint("Opens the work log")
             } else {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
