@@ -45,9 +45,7 @@ struct SessionListLoadingTests {
     @Test func anEmptyAccountLoadsEmptyLists() async {
         let (_, store) = makeStore(SampleState())
         await store.chats.refresh()
-        await store.inbox.refresh()
         #expect(store.chats.state == .loaded([]))
-        #expect(store.inbox.state == .loaded([]))
         #expect(store.openRequestCount == 0)
         #expect(store.chatSections().isEmpty)
     }
@@ -204,13 +202,11 @@ struct SessionListMutationTests {
         let (service, store) = makeStore()
         await store.chats.refresh()
         await store.archived.refresh()
-        await store.inbox.refresh()
         let id = try service.chat("Fix the flaky keep-alive test").id
         try await store.archive(id)
         #expect(!store.chats.titles.contains("Fix the flaky keep-alive test"))
         #expect(store.archived.titles == ["Fix the flaky keep-alive test"] + Board.archived)
         #expect(store.archived.rows.first?.archivedAt == Sample.now)
-        #expect(store.inbox.rows.isEmpty)
         #expect(store.openRequestCount == 0)
     }
 
@@ -372,112 +368,17 @@ struct SessionListSearchTests {
 
 @Suite(.timeLimit(.minutes(1)))
 struct SessionListInboxTests {
-    @Test func listsWhatWaitsOnTheUserNewestFirst() async throws {
-        let (service, store) = makeStore(.inbox)
-        await store.inbox.refresh()
-        #expect(store.inbox.rows.map(\.session.title) == ["Wire up Stripe checkout", "Fix the flaky keep-alive test"])
-        guard case .secret(let secret) = store.inbox.rows.first?.request,
-            case .question(let question) = store.inbox.rows.last?.request
-        else {
-            Issue.record("Expected a secret request, then a question")
-            return
-        }
-        #expect(secret.name == "STRIPE_API_KEY")
-        #expect(question.questions.count == 2)
-        #expect(store.inbox.rows.last?.session.isRunning == true)
+    @Test func countsWhatWaitsAndListsFinishedChatsAsUpdates() async {
+        let (_, store) = makeStore(.inbox)
+        await store.chats.refresh()
         #expect(store.openRequestCount == 2)
         #expect(store.updates.map(\.title) == ["Bump Pi and rerun codemode tests", "Audit the sandbox_not_ready path"])
-        // Only the chats that wait are read.
-        #expect(service.calls(to: .session).count == 2)
     }
 
     @Test func countsOpenRequestsNotChats() async {
         let (_, store) = makeStore()
-        await store.inbox.refresh()
-        #expect(store.inbox.rows.count == 2)
-        #expect(Set(store.inbox.rows.map(\.session.id)).count == 1)
+        await store.chats.refresh()
+        #expect(store.chats(matching: .needsYou).count == 1)
         #expect(store.openRequestCount == 2)
-    }
-
-    @Test func decliningASecretTakesItsCardAway() async throws {
-        let (service, store) = makeStore(.inbox)
-        await store.inbox.refresh()
-        let item = try #require(store.inbox.rows.first)
-        guard case .secret(let secret) = item.request else { return }
-        try await store.answerSecretRequest(secret.id, in: item.session.id, .decline)
-        #expect(store.inbox.rows.map(\.session.title) == ["Fix the flaky keep-alive test"])
-        #expect(store.openRequestCount == 1)
-        #expect(store.chats.rows.first { $0.id == item.session.id }?.needsYou == false)
-        #expect(service.calls.last == .answerSecretRequest(secret.id, item.session.id, hosts: nil, valueLength: 0))
-    }
-
-    @Test func savingASecretPutsItInTheEnvironment() async throws {
-        let (service, store) = makeStore(.inbox)
-        await store.inbox.refresh()
-        let item = try #require(store.inbox.rows.first)
-        guard case .secret(let secret) = item.request else { return }
-        try await store.answerSecretRequest(
-            secret.id, in: item.session.id, .provide(value: "sk_test_marker", hosts: ["api.stripe.com"]))
-        #expect(store.openRequestCount == 1)
-        #expect(try service.state.environment("staging").networkSecrets[secret.name]?.hosts == ["api.stripe.com"])
-        #expect(!String(describing: service.calls).contains("sk_test_marker"))
-    }
-
-    @Test func answeringAQuestionTakesItsCardAway() async throws {
-        let (_, store) = makeStore(.inbox)
-        await store.inbox.refresh()
-        let item = try #require(store.inbox.rows.last)
-        guard case .question(let question) = item.request else { return }
-        let answers = AnswerQuestionRequest.answers([
-            AnswerItem(questionIndex: 0, optionIndexes: [0]), AnswerItem(questionIndex: 1, optionIndexes: [0]),
-        ])
-        try await store.answerQuestion(question.id, in: item.session.id, answers)
-        // A repeat gets the first answer back and counts nothing twice.
-        try await store.answerQuestion(question.id, in: item.session.id, answers)
-        #expect(store.inbox.rows.map(\.session.title) == ["Wire up Stripe checkout"])
-        #expect(store.openRequestCount == 1)
-    }
-
-    @Test func aRefusedAnswerKeepsTheCard() async throws {
-        let (_, store) = makeStore(.inbox)
-        await store.inbox.refresh()
-        let item = try #require(store.inbox.rows.last)
-        guard case .question(let question) = item.request else { return }
-        let error = await serviceError {
-            try await store.answerQuestion(
-                question.id, in: item.session.id, .answers([AnswerItem(questionIndex: 0, optionIndexes: [0])]))
-        }
-        #expect(error?.code == .invalidRequest)
-        #expect(store.inbox.rows.count == 2)
-        #expect(store.openRequestCount == 2)
-    }
-
-    @Test(arguments: [SampleRoute.sessions, .session])
-    func offlineKeepsTheCards(route: SampleRoute) async {
-        let (service, store) = makeStore(.inbox)
-        await store.inbox.refresh()
-        service.onNext(route, .fail(.noAnswer))
-        await store.inbox.refresh()
-        #expect(store.inbox.isOffline)
-        #expect(store.inbox.rows.count == 2)
-    }
-
-    @Test(arguments: [SampleRoute.sessions, .session])
-    func aFailedFirstLoadFails(route: SampleRoute) async {
-        let (service, store) = makeStore(.inbox)
-        service.onNext(route, .fail(.noAnswer))
-        await store.inbox.refresh()
-        #expect(store.inbox.state == .failed(.noAnswer))
-    }
-
-    @Test func aCancelledLoadChangesNothing() async {
-        let (service, store) = makeStore(.inbox)
-        let gate = service.holdNext(.session)
-        let load = Task { await store.inbox.refresh() }
-        await gate.arrived()
-        load.cancel()
-        await load.value
-        #expect(store.inbox.state == .loading)
-        #expect(store.inbox.failure == nil)
     }
 }

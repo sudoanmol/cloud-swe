@@ -36,7 +36,7 @@ nonisolated struct InboxItem: Identifiable, Hashable, Sendable {
         case secret(SecretRequest)
     }
 
-    var session: SessionSummary
+    let session: SessionSummary
     let request: Request
 
     var id: String {
@@ -73,9 +73,6 @@ final class SessionListStore {
     let chats: RemoteList<SessionSummary>
     /// The archived list, most recently archived first.
     let archived: RemoteList<SessionSummary>
-    /// The questions and secret requests waiting in the chats loaded into `chats`, newest first. Its refresh refreshes
-    /// `chats` first.
-    let inbox: RemoteList<InboxItem>
     /// The results of the newest query that has answered. They stay on screen while the next query is on its way.
     private(set) var searchResults: SessionSearch?
     private var pendingSearch: SessionSearch?
@@ -95,20 +92,13 @@ final class SessionListStore {
     init(service: any CloudService, now: @escaping @MainActor () -> Date = { .now }) {
         self.service = service
         self.now = now
-        let chats = RemoteList<SessionSummary>(now: now) { cursor in
+        chats = RemoteList(now: now) { cursor in
             let page = try await service.sessions(ListSessionsQuery(cursor: cursor))
             return (page.sessions, page.nextCursor)
         }
-        self.chats = chats
         archived = RemoteList(now: now) { cursor in
             let page = try await service.sessions(ListSessionsQuery(cursor: cursor, archived: true))
             return (page.sessions, page.nextCursor)
-        }
-        inbox = RemoteList(now: now) { _ in
-            await chats.refresh()
-            try Task.checkCancellation()
-            if let error = chats.error { throw error }
-            return (try await waitingRequests(of: chats.rows.filter(\.needsYou), from: service), nil)
         }
     }
 
@@ -187,25 +177,6 @@ final class SessionListStore {
         }
     }
 
-    /// Answers or declines a question from its inbox card.
-    func answerQuestion(_ id: QuestionID, in session: SessionID, _ request: AnswerQuestionRequest) async throws {
-        _ = try await service.answerQuestion(id, in: session, request)
-        settle(id.rawValue, in: session)
-    }
-
-    /// Saves or declines a requested secret from its inbox card. The value passes through and is not kept.
-    func answerSecretRequest(_ id: SecretRequestID, in session: SessionID, _ request: AnswerSecretRequest) async throws {
-        _ = try await service.answerSecretRequest(id, in: session, request)
-        settle(id.rawValue, in: session)
-    }
-
-    private func settle(_ request: String, in session: SessionID) {
-        guard inbox.rows.contains(where: { $0.id == request }) else { return }
-        let open = heldRow(session).map { max(0, $0.openRequests - 1) }
-        inbox.apply { items, _ in items.removeAll { $0.id == request } }
-        if let open { updateRows(of: session) { $0.with(openRequests: open) } }
-    }
-
     // MARK: Search
 
     /// A query is out and has not answered yet.
@@ -268,7 +239,6 @@ final class SessionListStore {
         do {
             let session = try await service.archiveSession(id)
             let row = (heldRow(id) ?? before)?.updated(from: session)
-            inbox.apply { items, _ in items.removeAll { $0.session.id == id } }
             if let row { shelve(row) }
             archivedChanged(id, true)
         } catch {
@@ -328,25 +298,6 @@ final class SessionListStore {
                 results = results.map { $0.id == id ? .init(session: change($0.session), match: $0.match) : $0 }
             }
         }
-        inbox.apply { items, _ in
-            for index in items.indices where items[index].session.id == id {
-                items[index].session = change(items[index].session)
-            }
-        }
-    }
-}
-
-/// Each waiting chat's pending requests, read from its session.
-private func waitingRequests(of rows: [SessionSummary], from service: any CloudService) async throws -> [InboxItem] {
-    try await withThrowingTaskGroup { group in
-        for row in rows {
-            group.addTask { (row, try await service.session(row.id)) }
-        }
-        var items: [InboxItem] = []
-        for try await (row, session) in group {
-            items += session.pendingRequests.map { InboxItem(session: row, request: $0) }
-        }
-        return items.sorted { ($0.createdAt, $1.id) > ($1.createdAt, $0.id) }
     }
 }
 
@@ -410,13 +361,6 @@ nonisolated extension SessionSummary {
         SessionSummary(
             id: id, title: title, preview: preview, run: run, openRequests: openRequests,
             activeConversationId: activeConversationId, baseRepo: baseRepo, archivedAt: date,
-            createdAt: createdAt, updatedAt: updatedAt)
-    }
-
-    fileprivate func with(openRequests: Int) -> SessionSummary {
-        SessionSummary(
-            id: id, title: title, preview: preview, run: run, openRequests: openRequests,
-            activeConversationId: activeConversationId, baseRepo: baseRepo, archivedAt: archivedAt,
             createdAt: createdAt, updatedAt: updatedAt)
     }
 }
