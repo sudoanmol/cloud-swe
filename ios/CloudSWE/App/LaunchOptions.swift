@@ -32,4 +32,9 @@ struct LaunchOptions: Equatable {
     }
 
     static let current = LaunchOptions()
+
+    /// True when the app is only the host of a unit test run.
+    static var isHostingTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
 }

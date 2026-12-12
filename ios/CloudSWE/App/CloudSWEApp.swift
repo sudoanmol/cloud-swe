@@ -13,7 +13,16 @@ struct CloudSWEApp: App {
 
     var body: some Scene {
         WindowGroup {
+            #if DEBUG
+            // Unit tests run inside the app. Start blank so a signed-in Simulator makes no calls to the real server.
+            if LaunchOptions.isHostingTests {
+                Color.clear
+            } else {
+                RootView(options: options)
+            }
+            #else
             RootView(options: options)
+            #endif
         }
     }
 }
