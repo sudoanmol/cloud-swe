@@ -24,6 +24,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The code viewer in ios/web is its own pnpm project; lint and typecheck need its types.
+      - run: pnpm install --frozen-lockfile --dir ios/web
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm fmt:check
