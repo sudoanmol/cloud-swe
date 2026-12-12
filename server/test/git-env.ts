@@ -13,7 +13,7 @@ import { CreateSessionResponse, Session } from '@cloud-swe/protocol';
 import type { Request as WorkerRequest } from 'miniflare';
 
 import { FakeGitHub } from './github-fake.ts';
-import { modelAnswer } from './model-answer.ts';
+import { answerTitle, modelAnswer } from './model-answer.ts';
 import { type Call, callApi, type Json, model, runEnded, sandboxFile, waitFor } from './rig.ts';
 import { forwardOutbound, runtime } from './runtime.ts';
 
@@ -46,7 +46,11 @@ export async function gitWorker(
             const host = new URL(request.url).hostname;
 
             if (host === 'api.anthropic.com') {
-              bodies.push(await request.text());
+              const body = await request.text();
+              const titled = answerTitle(body);
+
+              if (titled) return titled;
+              bodies.push(body);
 
               return modelAnswer(model.id, calls.shift() ?? []);
             }

@@ -19,7 +19,7 @@ import { z } from 'zod';
 
 import { DockerWorkspaceInfo } from '../src/workspaces/docker.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
-import { modelAnswer, providerError } from './model-answer.ts';
+import { answerTitle, generatedTitle, modelAnswer, providerError } from './model-answer.ts';
 import { callApi, headers, model, runEnded, storedText, waitFor } from './rig.ts';
 import { runtime, type RuntimeOptions } from './runtime.ts';
 import { TOOL_NAMES } from './tool-names.ts';
@@ -53,10 +53,15 @@ test(
             });
           }
 
-          calls++;
-          firstRequest ??= await request.text();
+          // The title request too goes out with the session's own key.
           assert.equal(request.headers.get('x-api-key'), secret);
           assert.equal(new URL(request.url).pathname, '/v1/messages');
+          const body = await request.text();
+          const titled = answerTitle(body);
+
+          if (titled) return titled;
+          calls++;
+          firstRequest ??= body;
 
           if (failProvider) return providerError(401, 'authentication_error', secret);
 
@@ -172,8 +177,10 @@ test(
         TOOL_NAMES,
       );
 
-      // The first message names the session; a rename replaces it, and later messages leave it alone.
-      assert.equal(completed.title, 'Say hello');
+      // The first message names the session, and the title model's answer replaces that; a rename replaces either,
+      // and later messages leave it alone.
+      assert.ok([input.text, generatedTitle(input.text)].includes(completed.title ?? ''));
+      await waitFor(getSession, ({ title }) => title === generatedTitle(input.text));
       const rename = (title: string) => request(path, { method: 'PATCH', body: JSON.stringify({ title }) });
       const renamed = await rename('  Greeting  ');
       assert.equal(renamed.status, 200);

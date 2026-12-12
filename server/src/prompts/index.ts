@@ -1,7 +1,7 @@
 /**
  * Path: server/src/prompts/index.ts
- * Used by: server/src/tools/registry.ts.
- * Purpose: The system prompt sections and built-in tool descriptions. The prose lives in Markdown so it can be read and iterated on directly.
+ * Used by: server/src/sessions/thread.ts, server/src/tools/registry.ts.
+ * Purpose: The system prompt sections, built-in tool descriptions and the session title prompt. The prose lives in Markdown so it can be read and iterated on directly.
  */
 
 import { credentialsStub } from '../env.ts';
@@ -10,6 +10,7 @@ import type { ToolHost } from '../sandbox/host.ts';
 import { requireSession } from '../thread-store.ts';
 import environmentNotes from './environment.md';
 import system from './system.md';
+import title from './title.md';
 import bash from './tools/bash.md';
 import edit from './tools/edit.md';
 import read from './tools/read.md';
@@ -50,3 +51,6 @@ export const promptSections = (host: Pick<ToolHost, 'env' | 'storage'>) => [
   },
   { key: 'environment', render: () => environmentSection(host) },
 ];
+
+/** The system prompt of the request that titles a session from its first message (`writeTitle` in `server/src/sessions/title.ts`). */
+export const titlePrompt = title.trim();

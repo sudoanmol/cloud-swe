@@ -31,6 +31,7 @@ import type { FollowUpHost } from '../follow-ups.ts';
 import { gitCapability, refreshGitAccessIfNeeded } from '../git/access.ts';
 import { readRepos } from '../git/repos.ts';
 import { PollingJob } from '../polling-job.ts';
+import { titlePrompt } from '../prompts/index.ts';
 import { commandReconciler, interruptCommands, reconcileWithin } from '../sandbox/command-lifecycle.ts';
 import { networkAuthorization } from '../sandbox/egress.ts';
 import { environment } from '../sandbox/environment.ts';
@@ -56,6 +57,7 @@ import { conversationCommands, sessionProjection } from './projection.ts';
 import { type SandboxRead, sandboxRead } from './sandbox-reads.ts';
 import { changeModel, setUpSession } from './setup.ts';
 import { movesSummary, summaryWriter } from './summary.ts';
+import { type TitleHost, writeTitle } from './title.ts';
 import { imageStore } from './tool-images.ts';
 import { conversationState, history } from './transcript.ts';
 import { readyWorkspace } from './workspace-ready.ts';
@@ -127,6 +129,14 @@ export class SessionThread extends DurableObject<Env> {
   };
 
   private readonly secretHost: SecretAnswerHost = { ...this.followUps, env: this.env };
+
+  private readonly titleHost: TitleHost = {
+    env: this.env,
+    storage: this.ctx.storage,
+    models: this.models,
+    prompt: titlePrompt,
+    changed: () => this.publish(),
+  };
 
   /**
    * Delivers server-written follow-ups (answers, secret request outcomes) until each is admitted. Delivery is refused
@@ -200,7 +210,9 @@ export class SessionThread extends DurableObject<Env> {
 
     // A retry of an admitted message gets its receipt and never starts, pays for or replaces a sandbox; nor does a new
     // message the session would refuse for its conversation or model.
-    if (!(await hasMessage(this.ctx.storage, request.operationId))) {
+    const retry = await hasMessage(this.ctx.storage, request.operationId);
+
+    if (!retry) {
       const blocked =
         (await this.inactive(conversationId)) ?? (modelReady ? await readyWorkspace(this.host) : undefined);
 
@@ -231,6 +243,9 @@ export class SessionThread extends DurableObject<Env> {
     });
 
     this.publish();
+
+    // Each new user message tries once while the title is provisional, beside the run and never in its way.
+    if (result.ok && !system && !retry) this.ctx.waitUntil(writeTitle(this.titleHost));
 
     return result;
   }

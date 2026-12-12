@@ -46,10 +46,13 @@
 
   Run it: pnpm verify
 
-  Last confirmed against the code on 2026-12-03 (submitMessage no longer compares the model on a retry, which only
+  Last confirmed against the code on 2026-12-12 (submitMessage no longer compares the model on a retry, which only
   removes a refusal the model never had; withdraw-input.test.ts checks taking back one waiting steer or follow-up,
   including the race with the model; removing read-time storage upgrades in thread-store.ts leaves all transitions
-  and guards unchanged; tool images wired into models/registry leave admission, cancel and delivery unchanged).
+  and guards unchanged; tool images wired into models/registry leave admission, cancel and delivery unchanged; the
+  session title: acceptMessage also writes the provisional title in the same transaction as the accepted intent, and
+  admit starts the title request only after admission returns, outside the gate; it reads and writes only the
+  session's title fields, never an intent, Pi or the gate, so every transition and guard here is unchanged).
 *)
 EXTENDS Naturals, FiniteSets
 

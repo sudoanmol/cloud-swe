@@ -1,6 +1,6 @@
 /**
  * Path: server/src/thread-store.ts
- * Used by: server/src/git/access.ts, server/src/prompts/index.ts, server/src/sandbox/{background,commands,egress,host}.ts, server/src/sessions/{attachments,cancellation,conversations,deletion,keep-alive,messages,projection,sandbox-reads,setup,summary,thread,workspace-ready}.ts, server/src/tools/{environment,secret-requests}.ts.
+ * Used by: server/src/git/access.ts, server/src/prompts/index.ts, server/src/sandbox/{background,commands,egress,host}.ts, server/src/sessions/{attachments,cancellation,conversations,deletion,keep-alive,messages,projection,sandbox-reads,setup,summary,thread,title,workspace-ready}.ts, server/src/tools/{environment,secret-requests}.ts.
  * Purpose: The Thread DO's session, message-intent and cancellation storage keys and their parsing, in one place, with each conversation's current-message and current-cancellation pointers.
  */
 
@@ -42,7 +42,8 @@ export async function changeSession(
   const saved = await readSession(storage);
 
   if (!saved) return false;
-  const titled = change.title === undefined ? saved : { ...saved, title: change.title };
+  // A rename ends the provisional title, so a model's title arriving later is dropped.
+  const titled = change.title === undefined ? saved : { ...saved, title: change.title, titleFrom: null };
   await writeSession(storage, change.archived === undefined ? titled : withArchive(titled, change.archived));
 
   return true;
@@ -126,7 +127,10 @@ export async function rebindWorkspace(
   });
 }
 
-/** Confirms an admitted intent. The first user message names a session that has no title yet; a rename sticks. */
+/**
+ * Confirms an admitted intent. The first user message gives a session that has no title yet its provisional title,
+ * that message's first line, and marks the message as the one a model titles.
+ */
 export async function acceptMessage(storage: Pick<DurableObjectStorage, 'transaction'>, operation: MessageOperation) {
   await storage.transaction(async (tx) => {
     await writeMessage(tx, { ...operation, state: 'accepted' });
@@ -134,7 +138,24 @@ export async function acceptMessage(storage: Pick<DurableObjectStorage, 'transac
     if (operation.system) return;
     const session = await requireSession(tx);
 
-    if (session.title === null) await writeSession(tx, { ...session, title: sessionTitle(operation.request.text) });
+    if (session.title !== null) return;
+    const titleFrom = operation.request.operationId;
+    await writeSession(tx, { ...session, title: sessionTitle(operation.request.text), titleFrom });
+  });
+}
+
+/**
+ * Stores a model's title for the message `from` names, only while the title is still that message's provisional one:
+ * a rename, or an earlier model title, already ended it. True when it was stored.
+ */
+export async function nameSession(storage: Pick<DurableObjectStorage, 'transaction'>, from: string, title: string) {
+  return storage.transaction(async (tx) => {
+    const session = await readSession(tx);
+
+    if (session?.titleFrom !== from) return false;
+    await writeSession(tx, { ...session, title, titleFrom: null });
+
+    return true;
   });
 }
 

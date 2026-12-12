@@ -1,15 +1,20 @@
 /**
  * Path: server/test/model-answer.ts
- * Used by: server/test/{attachments.test,background-recovery.test,background.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,e2b-live.test,egress.test,environment-delivery.test,git-env,interaction.test,lifecycle-rig,lifecycle.test,long-response.test,messages.test,model-choice.test,model-errors.test,network-proxy.test,rewind.test,secret-requests.test,session-list.test,session-search.test,sse-disconnect.test,tools.test,transcript.test,withdraw-input.test}.ts.
- * Purpose: Builds the Anthropic streaming and error responses tests answer model requests with.
+ * Used by: server/test/{attachments.test,background-recovery.test,background.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,e2b-live.test,egress.test,environment-delivery.test,git-env,interaction.test,lifecycle-rig,lifecycle.test,long-response.test,messages.test,model-choice.test,model-errors.test,network-proxy.test,rewind.test,secret-requests.test,session-list.test,session-search.test,session-title.test,sse-disconnect.test,tools.test,transcript.test,withdraw-input.test}.ts.
+ * Purpose: Builds the Anthropic streaming and error responses tests answer model requests with, and the scripted title model every test's model double answers title requests with first.
  */
 
 import { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { setTimeout } from 'node:timers/promises';
 
+import { sessionTitle } from '@cloud-swe/protocol';
 import { Response as WorkerResponse } from 'miniflare';
+import { z } from 'zod';
 
 import type { Call } from './rig.ts';
+
+/** The model a session asks for titles. */
+export const TITLE_MODEL_ID = 'claude-haiku-5-5';
 
 const frame = (event: { type: string }) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 
@@ -98,3 +103,47 @@ export function streamedAnswer(model: string, chunks: readonly string[], delayMs
 /** An Anthropic error response. */
 export const providerError = (status: number, type: string, message: string) =>
   WorkerResponse.json({ type: 'error', error: { type, message } }, { status });
+
+// A title request offers no tools; its user message is text, whatever other blocks the adapter adds around it.
+const TitleRequestBody = z.object({
+  tools: z.never().optional(),
+  messages: z.array(
+    z.object({
+      role: z.string(),
+      content: z.union([
+        z.string(),
+        z
+          .array(z.object({ type: z.string(), text: z.string().optional() }))
+          .transform((blocks) => blocks.map((block) => (block.type === 'text' ? (block.text ?? '') : '')).join('')),
+      ]),
+    }),
+  ),
+});
+
+/**
+ * The message a session asks the title model about, or undefined for any other model request. A title request wraps
+ * the first user message in `<message>` tags (`titleRequest` in `server/src/sessions/title.ts`).
+ */
+export function titledMessage(body: string): string | undefined {
+  const request = TitleRequestBody.safeParse(JSON.parse(body));
+  const user = request.data?.messages.find((message) => message.role === 'user');
+
+  return user && /\n<message>\n([\s\S]*)\n<\/message>$/.exec(user.content)?.[1];
+}
+
+/** The title the scripted title model gives a message, once the session has cleaned its answer. */
+export const generatedTitle = (message: string) => `About ${sessionTitle(message)}`;
+
+/** The scripted title model's answer, with the quotes and full stop a real model may add and the session removes. */
+export const titleAnswer = (message: string) =>
+  modelAnswer(TITLE_MODEL_ID, [], { text: `"${generatedTitle(message)}."` });
+
+/**
+ * Every scripted model answers a title request first, before its own script, so the script sees only the agent's
+ * requests. Undefined for any other request.
+ */
+export function answerTitle(body: string): WorkerResponse | undefined {
+  const message = titledMessage(body);
+
+  return message === undefined ? undefined : titleAnswer(message);
+}

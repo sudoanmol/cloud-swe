@@ -17,7 +17,7 @@ import { type Request as WorkerRequest, Response as WorkerResponse, WebSocketPai
 import { GITHUB_API_HOSTS, networkAuthorization } from '../src/sandbox/egress.ts';
 import { DockerWorkspaceInfo } from '../src/workspaces/docker.ts';
 import { fakeSession, memoryStorage } from './fakes.ts';
-import { modelAnswer } from './model-answer.ts';
+import { answerTitle, modelAnswer } from './model-answer.ts';
 import { type Call, callApi, type Json, model, raw, sandboxFile, waitFor } from './rig.ts';
 import { cutResponse, forwardOutbound, rootSetup, runtime } from './runtime.ts';
 
@@ -190,7 +190,8 @@ test('the /net route swaps network secrets for approved hosts only', { timeout: 
             handler: async (request: WorkerRequest) => {
               const url = new URL(request.url);
 
-              if (url.hostname === 'api.anthropic.com') return modelAnswer(model.id, calls.shift() ?? []);
+              if (url.hostname === 'api.anthropic.com')
+                return answerTitle(await request.text()) ?? modelAnswer(model.id, calls.shift() ?? []);
 
               if (url.hostname === HOST) return provider(request);
 
