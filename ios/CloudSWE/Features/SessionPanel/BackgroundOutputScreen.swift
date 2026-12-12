@@ -53,7 +53,7 @@ struct BackgroundOutputScreen: View {
             }
             .overlay(alignment: .bottom) {
                 if model.isRunning, !isAtBottom {
-                    DSSecondaryButton("Jump to latest", style: .surface) {
+                    DSPrimaryButton("Jump to latest", systemImage: "arrow.down", style: .inverted, size: .compact) {
                         withAnimation { position.scrollTo(edge: .bottom) }
                     }
                     .fixedSize()
@@ -69,6 +69,8 @@ struct BackgroundOutputScreen: View {
         .presentationDragIndicator(.visible)
         .task {
             await model.load()
+            // A running command opens at its newest line; the anchor above only holds it there as lines arrive.
+            if model.isRunning { position.scrollTo(edge: .bottom) }
             await model.follow()
         }
     }
