@@ -40,6 +40,9 @@ final class Outbox {
     /// Recent completions and final failures, including items that finished after a restart with no caller waiting.
     private(set) var recentEvents: [OutboxEvent] = []
 
+    /// How many of a pending message's images have their model copy on the server, by the item's ID.
+    private(set) var uploadedImages: [OperationID: Int] = [:]
+
     @ObservationIgnored private let service: any CloudService
     @ObservationIgnored private let storage: OutboxStorage
     @ObservationIgnored private let sleep: Sleep
@@ -323,6 +326,7 @@ final class Outbox {
         for record in diskRecords where !existingIDs.contains(record.operationId) {
             guard let itemKind = try? record.decodedItemKind() else { continue }
             records.append(record)
+            if !record.images.isEmpty { noteUploads(record) }
             pending.append(
                 OutboxItem(
                     id: record.operationId,
@@ -487,6 +491,7 @@ final class Outbox {
         } else {
             records[recordIndex].images[index].uploadedModel = true
         }
+        noteUploads(records[recordIndex])
         try? storage.update(records[recordIndex])
     }
 
@@ -527,6 +532,7 @@ final class Outbox {
                 records[recordIndex].images[index].uploadedOriginal = false
             }
         }
+        noteUploads(records[recordIndex])
         try? storage.update(records[recordIndex])
     }
 
@@ -538,6 +544,11 @@ final class Outbox {
     private func setStatus(_ status: OutboxItem.Status, for operationId: OperationID) {
         guard let index = pending.firstIndex(where: { $0.id == operationId }) else { return }
         pending[index].status = status
+    }
+
+    private func noteUploads(_ record: OutboxRecord) {
+        let count = record.images.count(where: \.uploadedModel)
+        if uploadedImages[record.operationId] != count { uploadedImages[record.operationId] = count }
     }
 
     private func record(_ event: OutboxEvent) {
@@ -573,6 +584,7 @@ final class Outbox {
         storage.remove(operationId: operationId)
         records.removeAll { $0.operationId == operationId }
         pending.removeAll { $0.id == operationId }
+        uploadedImages[operationId] = nil
 
         // A started chat: once created, its answer is the first message's. A refused creation fails both.
         var answered = [operationId]

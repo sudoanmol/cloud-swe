@@ -215,6 +215,30 @@ struct ComposerSendTests {
         #expect(context.isBusy)
     }
 
+    @Test func aMessageOnItsWayShowsAboveTheComposerUntilTheServerTakesIt() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        let context = try await rig.context()
+        let upload = rig.service.holdNext(.uploadAttachment)
+        let image = OutboxImage(id: .random(), model: OutboxImageFile(data: pngData(width: 8, height: 8), mediaType: .png))
+        rig.model.saved.draft = ComposerDraft(text: "Here is the 429 body", images: [
+            ComposerImage(id: image.id, state: .ready(image))
+        ])
+        rig.model.send(in: context)
+        await upload.arrived()
+        let uploading = rig.model.sending(in: context)
+        #expect(uploading.map(\.text) == ["Here is the 429 body"])
+        #expect(uploading.first?.status == .uploading(done: 0, of: 1))
+        #expect(uploading.first?.line == "Uploading image · 0 of 1")
+
+        let message = rig.service.holdNext(.submitMessage)
+        upload.release()
+        await message.arrived()
+        #expect(rig.model.sending(in: context).first?.status == .sending)
+        message.release()
+        await rig.outbox.waitUntilIdle()
+        #expect(rig.model.sending(in: context).isEmpty)
+    }
+
     @Test func theNewChatScreenGetsTheSubmission() async throws {
         var submissions: [ComposerSubmission] = []
         let model = ComposerModel(

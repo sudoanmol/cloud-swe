@@ -234,6 +234,25 @@ final class ComposerModel {
         cancel(input.runId, restoring: false, in: context)
     }
 
+    /// Messages sent from this chat that the server hasn't taken yet: their images uploading, or no answer so far.
+    func sending(in context: ComposerContext) -> [ComposerSending] {
+        guard case .chat(let outbox, _) = target, let conversation = context.conversation else { return [] }
+        return outbox.pendingMessages(in: conversation).compactMap { item in
+            let request: SubmitMessageRequest
+            switch item.kind {
+            case .submitMessage(_, let message, _), .startChat(_, let message, _, _): request = message
+            case .createSession, .cancelRun, .rewind: return nil
+            }
+            let images = request.attachments?.count ?? 0
+            let uploaded = outbox.uploadedImages[item.id] ?? 0
+            let status: ComposerSending.Status =
+                if case .retrying = item.status { .noAnswer }
+                else if uploaded < images { .uploading(done: uploaded, of: images) }
+                else { .sending }
+            return ComposerSending(id: item.id, text: request.text, status: status)
+        }
+    }
+
     /// The waiting messages to show as pills: those not yet picked up and not being taken back.
     func waiting(in context: ComposerContext) -> [PendingInput] {
         context.waiting.filter { cancels[$0.runId] == nil }

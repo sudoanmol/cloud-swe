@@ -55,6 +55,10 @@ struct ComposerView: View {
     // MARK: Strips
 
     @ViewBuilder private var strips: some View {
+        ForEach(model.sending(in: context)) { sending in
+            SendingLine(sending: sending)
+                .transition(stripTransition)
+        }
         if let notice = model.notice {
             DSComposerBannerStrip(error: notice) { model.notice = nil }
             .transition(stripTransition)
@@ -92,7 +96,8 @@ struct ComposerView: View {
     }
 
     private var stripIDs: [String] {
-        [model.notice, model.edit.map { _ in "edit" }, model.kept.map { _ in "kept" }].compactMap(\.self)
+        model.sending(in: context).map(\.id.rawValue)
+            + [model.notice, model.edit.map { _ in "edit" }, model.kept.map { _ in "kept" }].compactMap(\.self)
             + model.waiting(in: context).map(\.runId.rawValue)
     }
 
@@ -171,5 +176,25 @@ struct ComposerView: View {
             text: input.text,
             images: input.attachments.map { ComposerImage(id: $0, state: .loading) }
         ).summary
+    }
+}
+
+/// A message on its way: a small spinner and where it is. Not drawn on the board; a plain system-styled line.
+private struct SendingLine: View {
+    let sending: ComposerSending
+
+    var body: some View {
+        HStack(spacing: DSSpacing.sm) {
+            ProgressView()
+                .controlSize(.mini)
+            Text(sending.line)
+                .font(DSType.footnote)
+                .foregroundStyle(sending.status == .noAnswer ? DSColor.statusNeedsYouText : DSColor.textSecondary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, DSSpacing.md)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(sending.line) \(sending.text)")
     }
 }

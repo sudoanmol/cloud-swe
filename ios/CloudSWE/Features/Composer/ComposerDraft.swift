@@ -86,6 +86,29 @@ nonisolated struct ComposerSubmission: Hashable, Sendable {
     }
 }
 
+/// A message on its way to the server, as the line above the composer shows it.
+nonisolated struct ComposerSending: Hashable, Sendable, Identifiable {
+    enum Status: Hashable, Sendable {
+        case uploading(done: Int, of: Int)
+        case sending
+        /// No answer yet; the outbox is trying again with the same operation ID.
+        case noAnswer
+    }
+
+    let id: OperationID
+    let text: String
+    let status: Status
+
+    /// "Sending…", "Uploading images · 1 of 3", "No answer from the server. Trying again."
+    var line: String {
+        switch status {
+        case .uploading(let done, let total): "Uploading \(total == 1 ? "image" : "images") · \(done) of \(total)"
+        case .sending: "Sending…"
+        case .noAnswer: "No answer from the server. Trying again."
+        }
+    }
+}
+
 /// What the composer needs from the chat it sits in, as plain values. The new-chat screen passes `.newChat`.
 nonisolated struct ComposerContext: Equatable, Sendable {
     /// Where messages go; nil before the chat exists.
