@@ -96,6 +96,7 @@ struct FilesScreen: View {
             searchState
         } else if let view = SandboxStateView(
             model.folder.phase(workspace: workspace), failureTitle: "Couldn't load this folder",
+            missingTitle: "This folder isn't in the sandbox",
             retry: { Task { await model.folder.load() } })
         {
             view
@@ -108,6 +109,7 @@ struct FilesScreen: View {
         if let search = model.search {
             if let view = SandboxStateView(
                 search.phase(workspace: workspace), failureTitle: "Search didn't work",
+                missingTitle: "Search didn't work",
                 retry: { Task { await search.load() } })
             {
                 view
@@ -185,7 +187,7 @@ private struct FailureBanner: View {
     let failure: ServiceError
 
     var body: some View {
-        DSBannerCard(failure.filesMessage, style: .compact(systemImage: "exclamationmark.triangle"))
+        DSBannerCard(failure.readMessage, style: .compact(systemImage: "exclamationmark.triangle"))
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
     }

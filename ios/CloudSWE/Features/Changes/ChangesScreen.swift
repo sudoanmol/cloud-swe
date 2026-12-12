@@ -21,9 +21,7 @@ struct ChangesScreen: View {
         VStack(spacing: 0) {
             ChangesChips(session: session, model: model) { isComparing = true }
             if let failure = model.refreshFailure {
-                DSBannerCard(
-                    SandboxReadFailedView.message(for: failure), style: .error(systemImage: "exclamationmark.triangle")
-                )
+                DSBannerCard(failure.readMessage, style: .error(systemImage: "exclamationmark.triangle"))
                 .padding(.horizontal, DSSpacing.screenMargin)
                 .padding(.top, DSSpacing.xs)
             }
@@ -49,10 +47,19 @@ struct ChangesScreen: View {
     @ViewBuilder private var content: some View {
         switch model.changes {
         case .loading:
-            SandboxReadingView(workspace: session.workspace.state)
+            SandboxReadPage {
+                SandboxStateView(
+                    kind: .loading(waking: SandboxFailure.wakes(session.workspace.state.known)), failureTitle: "",
+                    fillsSpace: false, retry: {})
+            }
         case .failed(let error):
-            SandboxReadFailedView(error: error, title: "Couldn’t load changes") {
-                Task { await model.retry() }
+            SandboxReadPage {
+                SandboxStateView(
+                    kind: .failed(SandboxFailure(error)), failureTitle: "Couldn’t load changes",
+                    missingTitle: ChangesFormatting.missingTitle(error), fillsSpace: false
+                ) {
+                    Task { await model.retry() }
+                }
             }
             .refreshable { await model.refresh() }
         case .loaded(let changes) where changes.files.isEmpty && !changes.truncated:

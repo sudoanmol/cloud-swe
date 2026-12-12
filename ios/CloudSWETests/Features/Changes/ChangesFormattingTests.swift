@@ -92,17 +92,24 @@ struct ChangesFormattingTests {
 
 struct SandboxReadStatesTests {
     @Test func onlyASleepingSandboxIsWoken() {
-        #expect(!SandboxReadingView.wakes(Open(.running)))
-        #expect(!SandboxReadingView.wakes(Open(.deleted)))
-        #expect(SandboxReadingView.wakes(Open(.stopped)))
-        #expect(SandboxReadingView.wakes(Open(.starting)))
+        #expect(!SandboxFailure.wakes(.running))
+        #expect(!SandboxFailure.wakes(.deleted))
+        #expect(!SandboxFailure.wakes(nil))
+        #expect(SandboxFailure.wakes(.stopped))
+        #expect(SandboxFailure.wakes(.starting))
+        #expect(SandboxFailure.wakes(.unreachable))
     }
 
     @Test func aRefusalKeepsTheServersWords() {
         #expect(
-            SandboxReadFailedView.message(for: .refusal(.sandboxDeleted))
+            ServiceError.refusal(.sandboxDeleted).readMessage
                 == "This session's sandbox was deleted after a long time asleep. Send a message to start a new one.")
         #expect(
-            SandboxReadFailedView.message(for: .noAnswer) == "There was no answer. Check your connection and try again.")
+            ServiceError.noAnswer.readMessage == "No connection. Check your network and try again.")
+    }
+
+    @Test func aMissingRepositoryOrBranchHasItsOwnHeadline() {
+        #expect(ChangesFormatting.missingTitle(.refusal(.repoNotFound)) == "No repository yet")
+        #expect(ChangesFormatting.missingTitle(.refusal(.refNotFound)) == "That branch isn’t there")
     }
 }

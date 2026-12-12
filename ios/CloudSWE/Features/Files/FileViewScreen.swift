@@ -117,7 +117,10 @@ struct FileViewScreen: View {
         case .loading(let waking):
             SandboxStateView(kind: .loading(waking: waking), failureTitle: "", retry: {})
         case .failed(let failure):
-            SandboxStateView(kind: .failed(failure), failureTitle: "Couldn't open this file") {
+            SandboxStateView(
+                kind: .failed(failure), failureTitle: "Couldn't open this file",
+                missingTitle: "This file isn't in the sandbox"
+            ) {
                 Task { await file.load() }
             }
         }
