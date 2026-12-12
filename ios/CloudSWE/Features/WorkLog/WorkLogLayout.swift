@@ -88,21 +88,39 @@ nonisolated enum WorkLogLayout {
         }
     }
 
+    /// - Parameter turn: the first entry of the one turn to show, as `TranscriptLayout.turns` splits them. Nil, or an
+    ///   ID no turn starts with any more (an edit rewound the chat while the sheet was open), shows the whole chat.
     static func log(
         entries: [Entry], live: LiveState, session: Session?, now: Date,
-        liveStarts: [ToolCallID: Date] = [:]
+        liveStarts: [ToolCallID: Date] = [:], turn: EntryID? = nil
     ) -> Log {
-        let starts = callStarts(entries)
-        var steps = grouped(items(entries: entries, starts: starts, now: now))
-        if let message = live.message, isThinking(message.content) {
-            steps.append(thinkingStep())
+        let turns = TranscriptLayout.turns(entries)
+        let chosen = turn.flatMap { id in turns.first { $0.first?.id == id } }
+        // The live layer and "Working for" belong to the newest turn, so an older turn's log leaves them out.
+        let showsLive = chosen == nil || chosen?.first?.id == turns.last?.first?.id
+        let working = showsLive && isWorking(session: session, live: live)
+
+        let scoped = chosen ?? entries
+        let starts = callStarts(scoped)
+        var steps = grouped(items(entries: scoped, starts: starts, now: now))
+        if showsLive {
+            if let message = live.message, isThinking(message.content) {
+                steps.append(thinkingStep())
+            }
+            let committed = Set(entries.compactMap(toolActivity))
+            for tool in live.tools where !committed.contains(tool.toolCallId) {
+                if let step = liveStep(tool, starts: liveStarts, now: now) { steps.append(step) }
+            }
         }
-        let committed = Set(entries.compactMap(toolActivity))
-        for tool in live.tools where !committed.contains(tool.toolCallId) {
-            if let step = liveStep(tool, starts: liveStarts, now: now) { steps.append(step) }
-        }
-        let working = isWorking(session: session, live: live)
-        return Log(steps: steps, summary: summary(steps: steps, entries: entries, working: working, now: now))
+        let seconds =
+            chosen.map { seconds($0, working: working, now: now) }
+            ?? turns.enumerated().reduce(0) { total, item in
+                total + seconds(item.element, working: working && item.offset == turns.count - 1, now: now)
+            }
+        return Log(
+            steps: steps,
+            summary: Summary(
+                seconds: seconds, steps: steps.reduce(0) { $0 + $1.count }, groups: steps.count, isWorking: working))
     }
 
     /// A run is going, or the live layer holds something: the header says "Working for".
@@ -463,13 +481,18 @@ nonisolated enum WorkLogLayout {
 
     // MARK: Summary
 
-    private static func summary(steps: [Step], entries: [Entry], working: Bool, now: Date) -> Summary {
-        let times = span(entries)
+    /// A turn's seconds: from its first message or tool to its last, or to `now` while it is the running turn. The
+    /// chat's "Worked for …" line reads the same span, so the two agree. The whole chat's header adds its turns' seconds,
+    /// so the idle time between turns is not counted as work.
+    static func seconds(of turn: [Entry]) -> Int {
+        seconds(turn, working: false, now: .distantPast)
+    }
+
+    private static func seconds(_ turn: [Entry], working: Bool, now: Date) -> Int {
+        let times = span(turn)
         let start = times?.lowerBound ?? now
         let end = working ? now : (times?.upperBound ?? now)
-        return Summary(
-            seconds: max(0, Int(end.timeIntervalSince(start).rounded())),
-            steps: steps.reduce(0) { $0 + $1.count }, groups: steps.count, isWorking: working)
+        return max(0, Int(end.timeIntervalSince(start).rounded()))
     }
 
     /// When a turn's work began and ended: its oldest and newest message or tool entry. "Worked for …" on the chat's

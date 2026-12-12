@@ -58,6 +58,9 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
     let entry: EntryID?
     /// Rows of one model answer share a group, so its tool rows sit closer together.
     let group: Int
+    /// The first entry of the turn this row belongs to, which the work log opens at. Nil for a row built from the
+    /// live layer or the session before any turn exists.
+    var turn: EntryID? = nil
 
     var isToolLine: Bool {
         switch content {
