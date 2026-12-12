@@ -32,15 +32,24 @@ final class BackgroundCommandsModel {
         stopping.contains(command.id)
     }
 
-    /// Adopts a newer session snapshot, without undoing what stop already confirmed.
+    /// Adopts a newer session snapshot, without undoing what stop already confirmed, or what an output read has seen
+    /// since the server last checked the command.
     func adopt(_ session: Session) {
         let held = Dictionary(uniqueKeysWithValues: commands.map { ($0.id, $0) })
         commands = session.backgroundCommands.map { fresh in
-            if acted.contains(fresh.id), let old = held[fresh.id], SessionPanelText.isOpen(fresh.state) {
-                return old
-            }
-            return fresh
+            guard let old = held[fresh.id] else { return fresh }
+            if acted.contains(fresh.id), SessionPanelText.isOpen(fresh.state) { return old }
+            return old.supersedes(fresh) ? old : fresh
         }
+    }
+
+    /// A command as an output screen has just read it: shown if it is a later look than the one held. A command the
+    /// list doesn't hold is left out; the session snapshot is what adds commands.
+    func observe(_ command: BackgroundCommand) {
+        guard let index = commands.firstIndex(where: { $0.id == command.id }), command.supersedes(commands[index]) else {
+            return
+        }
+        commands[index] = command
     }
 
     /// Stops one command. Silence means it was already stopping, or the sandbox is asleep and only reads `stopping`.

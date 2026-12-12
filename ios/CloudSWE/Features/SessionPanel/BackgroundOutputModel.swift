@@ -79,6 +79,7 @@ final class BackgroundOutputModel {
             let answer = try await service.backgroundOutput(
                 of: commandID, in: session, BackgroundOutputQuery(offset: offset))
             command = answer.command
+            BackgroundCommandReads.post(answer.command, in: session)
             isLive = answer.live
             if replacing {
                 text = answer.text

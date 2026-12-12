@@ -28,6 +28,7 @@ struct BackgroundCommandsScreen: View {
         .presentationDetents([.fraction(0.83), .large])
         .presentationDragIndicator(.visible)
         .onChange(of: session.backgroundCommands) { _, _ in model.adopt(session) }
+        .onReceive(BackgroundCommandReads.commands(in: session.id)) { model.observe($0) }
         .alert("Couldn't stop the command", isPresented: failureShown) {
             Button("OK", role: .cancel) {}
         } message: {
