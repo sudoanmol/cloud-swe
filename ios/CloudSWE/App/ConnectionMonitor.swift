@@ -2,7 +2,7 @@ import Network
 import Observation
 
 /// Whether the phone has a network path, so a list that failed for want of one loads again by itself the moment one
-/// is back (04g). It only reports; each screen's own failed fetch is what shows "No connection".
+/// is back. It only reports; each screen's own failed fetch is what shows "No connection".
 @Observable
 final class ConnectionMonitor {
     private(set) var isOnline = true

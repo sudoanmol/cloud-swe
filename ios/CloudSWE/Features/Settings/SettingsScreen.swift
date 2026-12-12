@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 06 Settings: who is signed in, the model key and default model, GitHub access, environments, appearance, and sign
+/// Settings: who is signed in, the model key and default model, GitHub access, environments, appearance, and sign
 /// out. Every row is real: it opens its screen, asks for a name or writes the stored choice.
 struct SettingsScreen: View {
     let environmentStore: EnvironmentStore

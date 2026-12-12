@@ -168,7 +168,7 @@ struct AppShell: View {
     }
 }
 
-/// 08 over New chat: the repository goes to the new chat's choices.
+/// The repository picker over New chat: the repository goes to the new chat's choices.
 private struct RepoPicker: View {
     @Bindable var model: NewChatModel
     let repositories: RepositoriesStore
@@ -178,7 +178,7 @@ private struct RepoPicker: View {
     }
 }
 
-/// 07b in a chat: the choice is the chat's model, changed on the server as it is picked.
+/// The model picker in a chat: the choice is the chat's model, changed on the server as it is picked.
 private struct ChatModelPicker: View {
     let chat: ChatModel
 

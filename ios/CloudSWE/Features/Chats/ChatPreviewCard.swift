@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The card a long press lifts out of a chat row (04c): the title, where the work stands and the newest message.
+/// The card a long press lifts out of a chat row: the title, where the work stands and the newest message.
 struct ChatPreviewCard: View {
     let chat: SessionSummary
     let now: Date

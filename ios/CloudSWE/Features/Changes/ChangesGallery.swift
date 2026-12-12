@@ -15,42 +15,42 @@ extension GalleryCatalog {
 extension GalleryCatalog {
     private static var changesScreens: [GalleryEntry] {
         [
-            GalleryEntry("changes", artboard: "18 Changes") {
+            GalleryEntry("changes", title: "Changes") {
                 ChangesEntry(ChangesWorld { _, model in
                     model.collapsed = [CodeViewerSamples.testPath, CodeViewerSamples.docsPath]
                 })
             },
-            GalleryEntry("changes", state: "waking", artboard: "18c Changes waking") {
+            GalleryEntry("changes", state: "waking", title: "Changes waking") {
                 ChangesEntry(ChangesWorld(workspace: .stopped) { service, _ in
                     _ = service.holdNext(.changes)
                     _ = service.holdNext(.gitRefs)
                 })
             },
-            GalleryEntry("changes", state: "cut-short", artboard: "18d Changes cut short") {
+            GalleryEntry("changes", state: "cut-short", title: "Changes cut short") {
                 ChangesEntry(ChangesWorld(changes: ChangesSamples.cutShort))
             },
-            GalleryEntry("changes", state: "empty", artboard: "18e No changes") {
+            GalleryEntry("changes", state: "empty", title: "No changes") {
                 ChangesEntry(ChangesWorld(changes: ChangesSamples.changes(files: [])))
             },
-            GalleryEntry("changes", state: "deleted", artboard: "18f Sandbox deleted") {
+            GalleryEntry("changes", state: "deleted", title: "Sandbox deleted") {
                 ChangesEntry(ChangesWorld(workspace: .deleted) { service, _ in service.refuseReads(.sandboxDeleted) })
             },
-            GalleryEntry("changes", state: "limit", artboard: "18g Wake blocked by limit") {
+            GalleryEntry("changes", state: "limit", title: "Wake blocked by limit") {
                 ChangesEntry(ChangesWorld(workspace: .stopped) { service, _ in
                     service.refuseReads(.sandboxLimitReached)
                 })
             },
-            GalleryEntry("changes", state: "loading", artboard: "not drawn") {
+            GalleryEntry("changes", state: "loading", title: "Changes — loading") {
                 ChangesEntry(ChangesWorld { service, _ in
                     _ = service.holdNext(.changes)
                     _ = service.holdNext(.gitRefs)
                 })
             },
-            GalleryEntry("changes", state: "failed", artboard: "not drawn") {
+            GalleryEntry("changes", state: "failed", title: "Changes — failed") {
                 ChangesEntry(ChangesWorld { service, _ in service.refuseReads(.sandboxUnreachable) })
             },
             // A pull to refresh that got no answer: the diff stays.
-            GalleryEntry("changes", state: "refresh-failed", artboard: "not drawn") {
+            GalleryEntry("changes", state: "refresh-failed", title: "Changes — refresh failed") {
                 ChangesEntry(ChangesWorld()) { world in
                     await world.model.loadMissing()
                     world.service.onNext(.changes, .fail(.noAnswer))
@@ -58,13 +58,13 @@ extension GalleryCatalog {
                 }
             },
             // More diff than the screen holds, cut short. Pulling to refresh brings one file more.
-            GalleryEntry("changes", state: "long", artboard: "not drawn") {
+            GalleryEntry("changes", state: "long", title: "Changes — long") {
                 ChangesEntry(ChangesWorld(changes: ChangesSamples.long(files: 12))) { world in
                     await world.model.loadMissing()
                     world.service.update { $0.changes = ChangesSamples.long(files: 13) }
                 }
             },
-            GalleryEntry("changes", state: "repositories", artboard: "not drawn") {
+            GalleryEntry("changes", state: "repositories", title: "Changes — repositories") {
                 ChangesEntry(ChangesWorld(repos: [Sample.repo(), ChangesSamples.secondRepo]))
             },
         ]
@@ -72,21 +72,21 @@ extension GalleryCatalog {
 
     private static var compareSheets: [GalleryEntry] {
         [
-            GalleryEntry("compare", artboard: "18b Compare") { CompareEntry(ChangesWorld()) },
-            GalleryEntry("compare", state: "commits", artboard: "not drawn") {
+            GalleryEntry("compare", title: "Compare") { CompareEntry(ChangesWorld()) },
+            GalleryEntry("compare", state: "commits", title: "Compare — commits") {
                 CompareEntry(ChangesWorld(), page: .commits)
             },
-            GalleryEntry("compare", state: "loading", artboard: "not drawn") {
+            GalleryEntry("compare", state: "loading", title: "Compare — loading") {
                 CompareEntry(ChangesWorld { service, _ in _ = service.holdNext(.gitRefs) })
             },
-            GalleryEntry("compare", state: "failed", artboard: "not drawn") {
+            GalleryEntry("compare", state: "failed", title: "Compare — failed") {
                 CompareEntry(ChangesWorld { service, _ in service.refuseReads(.sandboxUnreachable) })
             },
         ]
     }
 }
 
-/// The sample chat of the board's Changes screens, its service and the model on it.
+/// The sample chat of the Changes screens, its service and the model on it.
 private struct ChangesWorld {
     let service: SampleService
     let session: Session

@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The gallery entries this folder owns. One per screen and state on the board.
+    /// The gallery entries this folder owns. One per screen and state.
     static var requests: [GalleryEntry] {
         #if DEBUG
         RequestsGallery.entries
@@ -15,7 +15,7 @@ extension GalleryCatalog {
 private enum RequestsGallery {
     static var entries: [GalleryEntry] {
         [
-            GalleryEntry("requests", state: "question", artboard: "10 Chat question") {
+            GalleryEntry("requests", state: "question", title: "Chat question") {
                 let question = Sample.question()
                 return RequestsGalleryHost(questions: [question]) { rig in
                     rig.model.updateQuestionDraft(for: question) { draft in
@@ -23,7 +23,7 @@ private enum RequestsGallery {
                     }
                 }
             },
-            GalleryEntry("requests", state: "question-multi", artboard: "10 Chat question") {
+            GalleryEntry("requests", state: "question-multi", title: "Chat question") {
                 let question = multiSelectQuestion
                 return RequestsGalleryHost(questions: [question]) { rig in
                     rig.model.updateQuestionDraft(for: question) { draft in
@@ -32,7 +32,7 @@ private enum RequestsGallery {
                     }
                 }
             },
-            GalleryEntry("requests", state: "question-2-of-3", artboard: "10 Chat question") {
+            GalleryEntry("requests", state: "question-2-of-3", title: "Chat question") {
                 let question = threeItemQuestion
                 return RequestsGalleryHost(questions: [question]) { rig in
                     rig.model.updateQuestionDraft(for: question) { draft in
@@ -42,7 +42,7 @@ private enum RequestsGallery {
                     }
                 }
             },
-            GalleryEntry("requests", state: "secret", artboard: "11 Secret request") {
+            GalleryEntry("requests", state: "secret", title: "Secret request") {
                 let secret = Sample.secretRequest()
                 return RequestsGalleryHost(secretRequests: [secret]) { rig in
                     rig.model.updateSecretDraft(for: secret) { draft in
@@ -50,7 +50,7 @@ private enum RequestsGallery {
                     }
                 }
             },
-            GalleryEntry("requests", state: "secret-editing-hosts", artboard: "11 Secret request") {
+            GalleryEntry("requests", state: "secret-editing-hosts", title: "Secret request") {
                 let secret = SecretRequest(
                     id: SecretRequestID(Sample.uuid(201)),
                     environment: "staging",
@@ -71,7 +71,7 @@ private enum RequestsGallery {
                     }
                 }
             },
-            GalleryEntry("requests", state: "sending", artboard: "10 Chat question") {
+            GalleryEntry("requests", state: "sending", title: "Chat question") {
                 let question = singleItemQuestion
                 return RequestsGalleryHost(questions: [question]) { rig in
                     _ = rig.service.holdNext(.answerQuestion)
@@ -81,7 +81,7 @@ private enum RequestsGallery {
                     rig.model.submitQuestion(question)
                 }
             },
-            GalleryEntry("requests", state: "failed", artboard: "10 Chat question") {
+            GalleryEntry("requests", state: "failed", title: "Chat question") {
                 let question = singleItemQuestion
                 return RequestsGalleryHost(questions: [question]) { rig in
                     rig.service.onNext(.answerQuestion, .fail(.noAnswer))

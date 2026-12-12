@@ -28,7 +28,7 @@ final class Navigator {
     var paths: [AppTab: [Route]] = [:]
     /// The sheets on screen, bottom first. A sheet asked for while another is up opens over it.
     private(set) var presented: [Presented] = []
-    /// The chat whose panel (16) is down. It is a card over the chat, not a sheet.
+    /// The chat whose session panel is down. It is a card over the chat, not a sheet.
     private(set) var panel: SessionID?
     /// The request an inbox card opened its chat for: the chat's request dock shows it first.
     var focusedRequest: String?

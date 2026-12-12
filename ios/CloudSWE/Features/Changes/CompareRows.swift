@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The pieces of the Compare sheet's cards: tighter than the settings rows, as 18b draws them.
+// The pieces of the Compare sheet's cards: tighter than the settings rows.
 
 struct CompareCard<Content: View>: View {
     @ViewBuilder let content: Content

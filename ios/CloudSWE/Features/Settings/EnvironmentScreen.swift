@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 06b Environment: one environment's variables, its write-only network secrets, and deleting it. Variables and
+/// Environment: one environment's variables, its write-only network secrets, and deleting it. Variables and
 /// secrets are sorted by name because the server sends each as a JSON object with no order.
 struct EnvironmentScreen: View {
     let store: EnvironmentStore

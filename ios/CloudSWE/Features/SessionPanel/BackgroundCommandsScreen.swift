@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 16b: the background commands of a session, running first, then the ones that ended. A running command's text opens
+/// The background commands of a session, running first, then the ones that ended. A running command's text opens
 /// its output; its Stop pill asks the server to stop it. A sleeping sandbox only confirms `stopping`.
 struct BackgroundCommandsScreen: View {
     let session: Session

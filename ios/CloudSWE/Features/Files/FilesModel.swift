@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// One folder of the sandbox (19) and the search over every file name in it. The folder is read on open and on pull to
+/// One folder of the sandbox and the search over every file name in it. The folder is read on open and on pull to
 /// refresh; a search is sent after typing pauses. Nothing is read on a timer.
 @Observable
 final class FilesModel {

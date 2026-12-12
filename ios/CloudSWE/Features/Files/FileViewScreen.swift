@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// 19b File view: one file of the sandbox, read only, in the code viewer. Opened from a reply's file link it marks the
-/// linked lines and scrolls to them. A file that isn't text (19f) or is over the server's limit (19e) shows why instead.
+/// File view: one file of the sandbox, read only, in the code viewer. Opened from a reply's file link it marks the
+/// linked lines and scrolls to them. A file that isn't text or is over the server's limit shows why instead.
 ///
 /// The file is read once on open: a read wakes a sleeping sandbox, which costs money. `workspace` is the session's
 /// sandbox state as the app last heard it, for "Waking the sandbox…" while the read is on its way.
@@ -141,7 +141,7 @@ struct FileViewScreen: View {
     }
 }
 
-/// Wrap, drawn as the board's white chip, which turns accent while long lines wrap.
+/// Wrap, drawn as a white chip, which turns accent while long lines wrap.
 private struct WrapChip: View {
     let isOn: Bool
     let action: () -> Void

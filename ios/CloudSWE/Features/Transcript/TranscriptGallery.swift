@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The gallery entries this folder owns. One per screen and state on the board.
+    /// The gallery entries this folder owns. One per screen and state.
     static var transcript: [GalleryEntry] {
         #if DEBUG
         TranscriptGallery.entries
@@ -17,41 +17,41 @@ private enum TranscriptGallery {
 
     static var entries: [GalleryEntry] {
         [
-            GalleryEntry("chat", state: "running", artboard: "09 Chat running") {
+            GalleryEntry("chat", state: "running", title: "Chat running") {
                 GalleryChat(S.snapshot(S.retrySession(), S.retryEntries()))
             },
-            GalleryEntry("chat", state: "done", artboard: "13 Chat done") {
+            GalleryEntry("chat", state: "done", title: "Chat done") {
                 GalleryChat(S.snapshot(S.darkSession(), S.darkEntries()))
             },
-            GalleryEntry("chat", state: "question-answered", artboard: "10b Question answered") {
+            GalleryEntry("chat", state: "question-answered", title: "Question answered") {
                 GalleryChat(S.snapshot(S.flakySession, S.flakyEntries))
             },
-            GalleryEntry("chat", state: "todos", artboard: "09c To-dos") {
+            GalleryEntry("chat", state: "todos", title: "To-dos") {
                 GalleryTodos(store: ConversationStore(snapshot: S.snapshot(S.retrySession(), S.retryEntries())))
             },
-            GalleryEntry("chat", state: "message-menu", artboard: "13b Message menu") {
+            GalleryEntry("chat", state: "message-menu", title: "Message menu") {
                 GalleryChat(S.snapshot(S.darkSession(), S.darkEntries() + S.darkFollowUp))
             },
-            GalleryEntry("chat", state: "edit", artboard: "13c Edit message") {
+            GalleryEntry("chat", state: "edit", title: "Edit message") {
                 GalleryChat(S.snapshot(S.darkSession(), S.darkEntries() + S.darkFollowUp), editing: "1")
             },
-            GalleryEntry("chat", state: "edit-confirm", artboard: "13d Edit confirm") {
+            GalleryEntry("chat", state: "edit-confirm", title: "Edit confirm") {
                 GalleryChat(
                     S.snapshot(S.darkSession(), S.darkEntries() + S.darkFollowUp), editing: "1", confirming: true)
             },
-            GalleryEntry("chat", state: "failed-overloaded", artboard: "13e Run failed") {
+            GalleryEntry("chat", state: "failed-overloaded", title: "Run failed") {
                 GalleryChat(S.snapshot(S.darkSession(run: failure(.overloaded)), S.darkEntries(reply: false)))
             },
-            GalleryEntry("chat", state: "failed-key", artboard: "13f Run failed, needs you") {
+            GalleryEntry("chat", state: "failed-key", title: "Run failed, needs you") {
                 GalleryChat(S.snapshot(S.darkSession(run: failure(.auth)), S.darkEntries(reply: false)))
             },
-            GalleryEntry("chat", state: "refused", artboard: "13g Model refused") {
+            GalleryEntry("chat", state: "refused", title: "Model refused") {
                 GalleryChat(S.snapshot(S.darkSession(run: failure(.refused)), S.darkEntries(reply: false)))
             },
-            GalleryEntry("chat", state: "retrying", artboard: "09f Retrying") {
+            GalleryEntry("chat", state: "retrying", title: "Retrying") {
                 GalleryChat(S.snapshot(S.retrySession(run: retrying), S.retryEntries()))
             },
-            GalleryEntry("chat", state: "compacting", artboard: "13h Compacting") {
+            GalleryEntry("chat", state: "compacting", title: "Compacting") {
                 GalleryChat(
                     S.snapshot(
                         S.retrySession(
@@ -59,11 +59,11 @@ private enum TranscriptGallery {
                                 reason: Open(.threshold), blocking: true, attempt: 1, nextAttemptAt: nil)),
                         S.retryEntries()))
             },
-            GalleryEntry("chat", state: "compacted", artboard: "13i Compacted") {
+            GalleryEntry("chat", state: "compacted", title: "Compacted") {
                 GalleryChat(
                     S.snapshot(S.darkSession(), S.darkEntries() + [S.compactionMarker] + S.darkFollowUp))
             },
-            GalleryEntry("chat", state: "compaction-failed", artboard: "13j Compaction failed") {
+            GalleryEntry("chat", state: "compaction-failed", title: "Compaction failed") {
                 GalleryChat(
                     S.snapshot(
                         S.darkSession(
@@ -72,7 +72,7 @@ private enum TranscriptGallery {
                                 message: "The summary request failed.")),
                         S.darkEntries()))
             },
-            GalleryEntry("chat", state: "outcome-unknown", artboard: "09g Outcome unknown") {
+            GalleryEntry("chat", state: "outcome-unknown", title: "Outcome unknown") {
                 GalleryChat(
                     S.snapshot(
                         S.retrySession(
@@ -83,20 +83,20 @@ private enum TranscriptGallery {
                                 .init(operationId: "op-push", reason: "The sandbox restarted.", output: nil))))
                 )
             },
-            GalleryEntry("chat", state: "sandbox-starting", artboard: "09h Sandbox starting") {
+            GalleryEntry("chat", state: "sandbox-starting", title: "Sandbox starting") {
                 GalleryChat(
                     S.snapshot(S.retrySession(workspace: .starting), [Sample.user(id: "1", at: S.retryStart)]))
             },
-            GalleryEntry("chat", state: "loading", artboard: "09 Chat running") {
+            GalleryEntry("chat", state: "loading", title: "Chat running") {
                 GalleryChat(feed: .loading)
             },
-            GalleryEntry("chat", state: "failed", artboard: "09 Chat running") {
+            GalleryEntry("chat", state: "failed", title: "Chat running") {
                 GalleryChat(feed: .unreachable)
             },
-            GalleryEntry("chat", state: "streaming", artboard: "09 Chat running") {
+            GalleryEntry("chat", state: "streaming", title: "Chat running") {
                 GalleryChat(feed: .streaming)
             },
-            GalleryEntry("chat", state: "stream-refused", artboard: "09 Chat running") {
+            GalleryEntry("chat", state: "stream-refused", title: "Chat running") {
                 GalleryChat(feed: .refusedLater)
             },
         ]
@@ -230,7 +230,7 @@ private struct GalleryChat: View {
     }
 }
 
-/// 09c: the to-do sheet, open over a plain background as the app shell would present it.
+/// The to-do sheet, open over a plain background as the app shell would present it.
 private struct GalleryTodos: View {
     let store: ConversationStore
 

@@ -50,10 +50,10 @@ nonisolated enum DSColor {
     /// Secondary labels, previews, timestamps, and section headers (#5C5F77 / #A6ADC8).
     static let textSecondary = dynamic(latte: 0x5C5F77, mocha: 0xA6ADC8)
 
-    /// Subdued metadata and helper copy (#6C6F85 / #9399B2), as the board draws it.
+    /// Subdued metadata and helper copy (#6C6F85 / #9399B2).
     static let textTertiary = dynamic(latte: 0x6C6F85, mocha: 0x9399B2)
 
-    /// Input placeholder text (#7C7F93 / #9399B2), as the board draws it.
+    /// Input placeholder text (#7C7F93 / #9399B2).
     static let textPlaceholder = dynamic(latte: 0x7C7F93, mocha: 0x9399B2)
 
     /// Foreground on `accent` fills (#FFFFFF / #1E1E2E).

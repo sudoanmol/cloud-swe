@@ -3,7 +3,7 @@ import Testing
 
 @testable import CloudSWE
 
-/// The transcript's rows for the board's chats, built from the same samples the gallery draws.
+/// The transcript's rows for the sample chats, built from the same samples the gallery draws.
 struct TranscriptLayoutTests {
     typealias S = TranscriptSamples
 

@@ -1,9 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// A step's detail, made for its kind of tool, in 12 Command output's frame: the sheet, close and copy, a title line,
-/// a row of pills, then the step's own sections. A read, write or edit shows its file or diff in the code viewer; the
-/// rest scroll. Everything comes from the entry: only "Open in Files" and a result that names a file read the sandbox.
+/// A step's detail, made for its kind of tool, in the command output sheet's frame: the sheet, close and copy, a title
+/// line, a row of pills, then the step's own sections. A read, write or edit shows its file or diff in the code viewer;
+/// the rest scroll. Everything comes from the entry: only "Open in Files" and a result that names a file read the
+/// sandbox.
 struct ToolDetailScreen: View {
     @Environment(Navigator.self) private var navigator
     @Environment(\.openURL) private var openURL

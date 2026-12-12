@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Docked request cards shown above the composer inside `ChatScreen`'s `requests` slot when the agent has an open
-/// question (`10 Chat question`) or secret request (`11 Secret request`). Renders nothing once all pending requests
-/// are answered or declined (`10b Question answered`).
+/// question or secret request. Renders nothing once all pending requests
+/// are answered or declined.
 ///
 /// The parent dock (`ChatScreen`) already provides outer horizontal margins (`DSSpacing.dockMargin`), so this view
 /// adds none.

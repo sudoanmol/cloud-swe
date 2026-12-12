@@ -65,7 +65,7 @@ nonisolated struct RecentRepo: Hashable, Sendable, Identifiable {
         }
     }
 
-    /// When it was used, as the board words it: `used 1m ago`, `used 2h ago`, `used last week`, `used in October`.
+    /// When it was used: `used 1m ago`, `used 2h ago`, `used last week`, `used in October`.
     func age(now: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
         let seconds = now.timeIntervalSince(usedAt)
         let day: TimeInterval = 86_400

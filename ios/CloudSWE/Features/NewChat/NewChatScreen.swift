@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 07 New chat, and 07c without a model key: the repository, branch and environment chips over the composer, which
+/// New chat, and New chat without a model key: the repository, branch and environment chips over the composer, which
 /// holds the first message and the model chip. It is a sheet's content; sending creates the chat and opens it.
 struct NewChatScreen: View {
     @Bindable var model: NewChatModel
@@ -55,7 +55,7 @@ struct NewChatScreen: View {
         // leaves no growth to get wrong.
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        // The board draws this sheet almost solid; the system's glass turns it grey over the dimmed list.
+        // This sheet is almost solid; the system's glass turns it grey over the dimmed list.
         .presentationBackground(DSColor.surfaceElevated)
         .alert("Branch", isPresented: $isNamingBranch) {
             TextField("Branch name", text: $branchText)
@@ -116,7 +116,7 @@ struct NewChatScreen: View {
     }
 }
 
-/// 07c's banner: a chat can't start without a model key, and the whole banner is the way to add one.
+/// The missing-key banner: a chat can't start without a model key, and the whole banner is the way to add one.
 private struct MissingKeyBanner: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let action: () -> Void

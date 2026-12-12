@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// 09c: the agent's to-do list, opened from the strip above the composer. It follows the live session, so it changes
+/// The agent's to-do list, opened from the strip above the composer. It follows the live session, so it changes
 /// while it is open.
 struct TodosSheet: View {
     @Environment(Navigator.self) private var navigator
     let store: ConversationStore
-    /// The sheet opens as tall as its list, as the board draws it, and drags up to full height.
+    /// The sheet opens as tall as its list and drags up to full height.
     @State private var headerHeight: CGFloat = 44
     @State private var listHeight: CGFloat = 240
 

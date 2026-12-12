@@ -37,7 +37,7 @@ struct ComposerDraft: Equatable {
     }
 }
 
-/// An earlier message being edited (13c). Sending asks first (13d), then rewinds before it and sends the new text.
+/// An earlier message being edited. Sending asks first, then rewinds before it and sends the new text.
 struct ComposerEdit: Equatable {
     let entry: EntryID
     /// How many messages after it the rewind removes, for the confirmation.

@@ -47,7 +47,7 @@ struct ChatMenuPanel: View {
     }
 }
 
-/// The board's measurements for the menu panel (15, 15b).
+/// Measurements for the menu panel.
 nonisolated enum ChatMenuMetrics {
     /// The floating panel's width, and where it sits from the screen's top and trailing edges. The panel widens at
     /// accessibility text sizes so a label stops hyphenating mid-word.

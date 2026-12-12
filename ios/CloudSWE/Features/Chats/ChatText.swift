@@ -48,7 +48,7 @@ nonisolated enum ChatText {
         return [state, repository(chat)].compactMap(\.self).joined(separator: " · ")
     }
 
-    /// The offline banner (04g): `since` is when the rows on screen were fetched.
+    /// The offline banner: `since` is when the rows on screen were fetched.
     static func offline(since loadedAt: Date?, now: Date) -> String {
         guard let loadedAt else { return "No connection. Showing the chats loaded earlier." }
         return "No connection. Showing chats from \(ChatAge.elapsed(since: loadedAt, now: now).spoken())."

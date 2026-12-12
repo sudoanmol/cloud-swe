@@ -7,7 +7,7 @@ nonisolated struct SampleAttachmentKey: Hashable, Sendable {
 }
 
 /// Everything `SampleService` answers from, as plain protocol values. `SampleState()` is an empty account with a saved
-/// model key; `SampleBoards.swift` holds the filled ones the design board shows.
+/// model key; `SampleBoards.swift` holds the filled ones the sample screens show.
 nonisolated struct SampleState: Sendable {
     /// The list rows, main and archived mixed. A row without a session in `sessions` gets a plain one when read.
     var summaries: [SessionSummary] = []
@@ -76,7 +76,7 @@ nonisolated struct SampleState: Sendable {
 }
 
 nonisolated extension ServiceError {
-    /// The server's refusal for `code`, with its status and, for the codes `SampleService` and the board's states use,
+    /// The server's refusal for `code`, with its status and, for the codes `SampleService` and the sample states use,
     /// its message from `server/src/errors.ts`.
     static func refusal(_ code: ApiErrorCode) -> ServiceError {
         let (status, message): (Int, String) =

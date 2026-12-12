@@ -2,7 +2,7 @@ import Observation
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The screens this folder owns: the board's Settings and Environment, plus their loading and failed states.
+    /// The screens this folder owns: Settings and Environment, plus their loading and failed states.
     static var settings: [GalleryEntry] {
         #if DEBUG
         SettingsGallery.entries
@@ -16,31 +16,31 @@ extension GalleryCatalog {
 private enum SettingsGallery {
     static var entries: [GalleryEntry] {
         [
-            GalleryEntry("settings", artboard: "06 Settings") {
+            GalleryEntry("settings", title: "Settings") {
                 settingsScreen(SampleService(.chats))
             },
-            GalleryEntry("settings", state: "loading", artboard: "06 Settings") {
+            GalleryEntry("settings", state: "loading", title: "Settings") {
                 settingsScreen(loadingService())
             },
-            GalleryEntry("settings", state: "failed", artboard: "06 Settings") {
+            GalleryEntry("settings", state: "failed", title: "Settings") {
                 settingsScreen(failingService())
             },
-            GalleryEntry("environment", artboard: "06b Environment") {
+            GalleryEntry("environment", title: "Environment") {
                 environmentScreen(SampleService(.chats))
             },
-            GalleryEntry("environment", state: "empty", artboard: "06b Environment") {
+            GalleryEntry("environment", state: "empty", title: "Environment") {
                 environmentScreen(SampleService(emptyState()))
             },
-            GalleryEntry("environment", state: "loading", artboard: "06b Environment") {
+            GalleryEntry("environment", state: "loading", title: "Environment") {
                 environmentScreen(loadingService())
             },
-            GalleryEntry("environment", state: "failed", artboard: "06b Environment") {
+            GalleryEntry("environment", state: "failed", title: "Environment") {
                 environmentScreen(failingService())
             },
         ]
     }
 
-    /// 06's three environments, the saved key and 06b's staging environment.
+    /// Settings' three environments, the saved key and the staging environment.
     private static func settingsScreen(_ service: SampleService) -> some View {
         SettingsScreen(
             environmentStore: EnvironmentStore(service: service),

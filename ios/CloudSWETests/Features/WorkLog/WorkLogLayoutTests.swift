@@ -3,7 +3,7 @@ import Testing
 
 @testable import CloudSWE
 
-/// 17's rows, built from the same samples the gallery draws.
+/// The work log's rows, built from the same samples the gallery draws.
 struct WorkLogLayoutTests {
     private func log(
         _ entries: [Entry], live: LiveState = .idle, session: Session? = WorkLogSamples.boardSession,

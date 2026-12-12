@@ -56,7 +56,7 @@ struct ChatSectionRow: View {
     }
 }
 
-/// Why the rows on screen are old: no connection (04g), or a fetch the server refused.
+/// Why the rows on screen are old: no connection, or a fetch the server refused.
 struct StaleListBanner: View {
     let list: RemoteList<SessionSummary>
     let now: Date
@@ -78,7 +78,7 @@ struct StaleListBanner: View {
     }
 }
 
-/// An empty list, said in the middle of the screen under the chips (04f). The title says it; only a failure adds a
+/// An empty list, said in the middle of the screen under the chips. The title says it; only a failure adds a
 /// message.
 struct EmptyListRow: View {
     let systemImage: String

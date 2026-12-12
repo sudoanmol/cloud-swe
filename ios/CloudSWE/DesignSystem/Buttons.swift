@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - Primary Button
 
-/// Rounded pill primary CTA matching the board's three visual sizes (`large` 56pt full-width,
+/// Rounded pill primary CTA in three visual sizes (`large` 56pt full-width,
 /// `regular` 44pt pill, `compact` 36pt inline card pill with a 44pt tap region).
 struct DSPrimaryButton: View {
     enum Style {

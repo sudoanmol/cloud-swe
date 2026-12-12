@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 01 Sign in: the brand, its tagline and the one way in, GitHub. A sheet that closes without a code is not a failure
+/// Sign in: the brand, its tagline and the one way in, GitHub. A sheet that closes without a code is not a failure
 /// but is said plainly, because GitHub sometimes keeps the person on its own page instead of sending them back; any
 /// other failure shows its plain message above the button, whose label becomes "Try again".
 struct SignInScreen: View {

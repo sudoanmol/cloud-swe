@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The gallery entries this folder owns. One per screen and state on the board.
+    /// The gallery entries this folder owns. One per screen and state.
     static var newChat: [GalleryEntry] {
         #if DEBUG
         NewChatGallery.entries
@@ -15,59 +15,59 @@ extension GalleryCatalog {
 private enum NewChatGallery {
     static var entries: [GalleryEntry] {
         [
-            GalleryEntry("new-chat", artboard: "07 New chat") {
+            GalleryEntry("new-chat", title: "New chat") {
                 NewChatGalleryScreen()
             },
-            GalleryEntry("new-chat", state: "empty", artboard: "07 New chat") {
+            GalleryEntry("new-chat", state: "empty", title: "New chat") {
                 NewChatGalleryScreen(isFilled: false)
             },
-            GalleryEntry("new-chat", state: "no-key", artboard: "07c New chat without a key") {
+            GalleryEntry("new-chat", state: "no-key", title: "New chat without a key") {
                 var state = SampleState.chats
                 state.modelCredential = Sample.credential(.disabled)
                 return NewChatGalleryScreen(service: SampleService(state))
             },
-            GalleryEntry("new-chat", state: "creating", artboard: "Not drawn: the chat is being created") {
+            GalleryEntry("new-chat", state: "creating", title: "The chat is being created") {
                 let service = SampleService(.chats)
                 _ = service.holdNext(.createSession)
                 return NewChatGalleryScreen(service: service, sends: true)
             },
-            GalleryEntry("new-chat", state: "retrying", artboard: "Not drawn: no answer yet") {
+            GalleryEntry("new-chat", state: "retrying", title: "No answer yet") {
                 let service = SampleService(.chats)
                 service.onEvery(.createSession, .fail(.noAnswer))
                 return NewChatGalleryScreen(service: service, sends: true)
             },
-            GalleryEntry("new-chat", state: "failed", artboard: "Not drawn: the server refused the chat") {
+            GalleryEntry("new-chat", state: "failed", title: "The server refused the chat") {
                 let service = SampleService(.chats)
                 service.onNext(.createSession, .fail(.refusal(.sandboxLimitReached)))
                 return NewChatGalleryScreen(service: service, sends: true)
             },
-            GalleryEntry("model-picker", artboard: "07b Model picker") {
+            GalleryEntry("model-picker", title: "Model picker") {
                 ModelPickerGalleryScreen()
             },
-            GalleryEntry("repo-picker", artboard: "08 Repo picker") {
+            GalleryEntry("repo-picker", title: "Repo picker") {
                 RepoPickerGalleryScreen(service: SampleService(repositories))
             },
-            GalleryEntry("repo-picker", state: "empty", artboard: "08 Repo picker") {
+            GalleryEntry("repo-picker", state: "empty", title: "Repo picker") {
                 var state = SampleState()
                 state.repositories = []
                 return RepoPickerGalleryScreen(service: SampleService(state), selected: nil)
             },
-            GalleryEntry("repo-picker", state: "loading-repositories", artboard: "Not drawn: repositories still loading") {
+            GalleryEntry("repo-picker", state: "loading-repositories", title: "Repositories still loading") {
                 let service = SampleService(repositories)
                 _ = service.holdNext(.repositories)
                 return RepoPickerGalleryScreen(service: service)
             },
-            GalleryEntry("repo-picker", state: "failed-repositories", artboard: "Not drawn: repositories didn't load") {
+            GalleryEntry("repo-picker", state: "failed-repositories", title: "Repositories didn't load") {
                 let service = SampleService(repositories)
                 service.onEvery(.repositories, .fail(.refusal(.internalError)))
                 return RepoPickerGalleryScreen(service: service)
             },
-            GalleryEntry("repo-picker", state: "loading", artboard: "Not drawn: chats still loading") {
+            GalleryEntry("repo-picker", state: "loading", title: "Chats still loading") {
                 let service = SampleService(repositories)
                 _ = service.holdNext(.sessions)
                 return RepoPickerGalleryScreen(service: service)
             },
-            GalleryEntry("repo-picker", state: "failed", artboard: "Not drawn: chats didn't load") {
+            GalleryEntry("repo-picker", state: "failed", title: "Chats didn't load") {
                 let service = SampleService(repositories)
                 service.onEvery(.sessions, .fail(.noAnswer))
                 return RepoPickerGalleryScreen(service: service)
@@ -75,7 +75,7 @@ private enum NewChatGallery {
         ]
     }
 
-    /// 08's four recent repositories.
+    /// The repository picker's four recent repositories.
     static var repositories: SampleState {
         var state = SampleState()
         for (title, repo, usedAt) in [
@@ -112,7 +112,7 @@ private final class NewChatGalleryRig {
             outbox: Outbox(service: service, directory: directory), drafts: ComposerDrafts(), defaults: defaults)
     }
 
-    /// 07's choices and first message.
+    /// New chat's choices and first message.
     func fill() {
         model.repo = RepoChoice(pasted: "sudoanmol/cloud-swe")
         model.branch = "main"

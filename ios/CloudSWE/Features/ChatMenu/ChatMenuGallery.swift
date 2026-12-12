@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The gallery entries this folder owns. One per screen and state on the board.
+    /// The gallery entries this folder owns. One per screen and state.
     static var chatMenu: [GalleryEntry] {
         #if DEBUG
         ChatMenuGallery.entries
@@ -15,16 +15,16 @@ extension GalleryCatalog {
 private enum ChatMenuGallery {
     static var entries: [GalleryEntry] {
         [
-            GalleryEntry("chat-menu", state: "idle", artboard: "15 Chat menu") {
+            GalleryEntry("chat-menu", state: "idle", title: "Chat menu") {
                 ChatMenuGalleryHost(session: SampleState.darkModeChat, showsStop: false, mode: .idle)
             },
-            GalleryEntry("chat-menu", state: "running", artboard: "15b Chat menu while running") {
+            GalleryEntry("chat-menu", state: "running", title: "Chat menu while running") {
                 ChatMenuGalleryHost(session: SampleState.retryChat, showsStop: true, mode: .running)
             },
-            GalleryEntry("chat-menu", state: "renaming", artboard: "15 Chat menu") {
+            GalleryEntry("chat-menu", state: "renaming", title: "Chat menu") {
                 ChatMenuGalleryHost(session: SampleState.darkModeChat, showsStop: false, mode: .renaming)
             },
-            GalleryEntry("chat-menu", state: "failed", artboard: "15 Chat menu") {
+            GalleryEntry("chat-menu", state: "failed", title: "Chat menu") {
                 ChatMenuGalleryHost(session: SampleState.darkModeChat, showsStop: false, mode: .failed)
             },
         ]

@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - Composer Action State & Attachments
 
 /// Trailing button state of the composer's fixed bottom row.
-/// Per board rules: Stop while running with an empty box; Send once there is text or while idle.
+/// Stop while running with an empty box; Send once there is text or while idle.
 nonisolated enum DSComposerTrailingAction: Equatable, Sendable {
     case sendEnabled
     case sendDisabled
@@ -28,7 +28,7 @@ struct DSComposerAttachment: Identifiable, Sendable {
 /// Input mode of `DSComposerShell`.
 nonisolated enum DSComposerMode: Equatable, Sendable {
     case text
-    /// Voice dictation mode (`09e`): cancel, live waveform, mono timer, confirm.
+    /// Voice dictation mode: cancel, live waveform, mono timer, confirm.
     case listening(elapsed: String, levels: [CGFloat])
 }
 

@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// 08: a pasted GitHub URL or `owner/repo`, no repository, one from an earlier chat, or any repository the GitHub App
-/// can reach. `Recent` is the base repositories of the chats this phone has loaded; the full list is read when the
-/// sheet opens. The field filters both lists as it is typed.
+/// The repository picker: a pasted GitHub URL or `owner/repo`, no repository, one from an earlier chat, or any
+/// repository the GitHub App can reach. `Recent` is the base repositories of the chats this phone has loaded; the full
+/// list is read when the sheet opens. The field filters both lists as it is typed.
 struct RepoPickerSheet: View {
     let sessions: SessionListStore
     let repositories: RepositoriesStore

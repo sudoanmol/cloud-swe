@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Docked question card (`10 Chat question`), built on `DSDockedRequestCard`. Supports single- and multi-select
+/// Docked question card, built on `DSDockedRequestCard`. Supports single- and multi-select
 /// options, option previews, "Something else…" free text, optional notes, multi-question paging, and decline.
 struct QuestionRequestCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -465,7 +465,7 @@ private struct QuestionOptionRow: View {
         .accessibilityHidden(true)
     }
 
-    /// Highlights a leading "Recommended." label in the accent colour, matching `10 Chat question`.
+    /// Highlights a leading "Recommended." label in the accent colour.
     private func formattedDescription(_ text: String) -> AttributedString {
         let prefix = "Recommended."
         if text.hasPrefix(prefix) {

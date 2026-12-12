@@ -6,7 +6,7 @@ nonisolated enum ChatFilter: Hashable, Sendable, CaseIterable {
     case all, running, needsYou
 }
 
-/// One headed group of the chat list, in the order the board draws them.
+/// One headed group of the chat list, in the order they appear.
 nonisolated struct ChatSection: Identifiable, Hashable, Sendable {
     enum Kind: Hashable, Sendable, CaseIterable {
         /// Running, or waiting on the user.

@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The gallery entries this folder owns. One per screen and state on the board.
+    /// The gallery entries this folder owns. One per screen and state.
     static var workLog: [GalleryEntry] {
         #if DEBUG
         WorkLogGallery.entries
@@ -15,31 +15,31 @@ extension GalleryCatalog {
 private enum WorkLogGallery {
     static var entries: [GalleryEntry] {
         [
-            GalleryEntry("work-log", artboard: "17 Work log") {
+            GalleryEntry("work-log", title: "Work log") {
                 WorkLogSheet(
                     store: ConversationStore(snapshot: WorkLogSamples.boardSnapshot),
                     clock: { Sample.now })
             },
-            GalleryEntry("work-log", state: "running", artboard: "17 Work log") {
+            GalleryEntry("work-log", state: "running", title: "Work log") {
                 WorkLogSheet(
                     store: ConversationStore(snapshot: WorkLogSamples.runningSnapshotWithLive),
                     clock: { Sample.now }, liveStarts: WorkLogSamples.runningStarts)
             },
-            GalleryEntry("command-output", artboard: "12 Command output") {
+            GalleryEntry("command-output", title: "Command output") {
                 CommandSheet(.standard)
             },
-            GalleryEntry("command-output", state: "failed", artboard: "12 Command output") {
+            GalleryEntry("command-output", state: "failed", title: "Command output") {
                 CommandSheet(.failed)
             },
-            GalleryEntry("command-output", state: "running", artboard: "12 Command output") {
+            GalleryEntry("command-output", state: "running", title: "Command output") {
                 CommandSheet(.running)
             },
-            GalleryEntry("command-output", state: "images", artboard: "12 Command output") {
+            GalleryEntry("command-output", state: "images", title: "Command output") {
                 CommandSheet(.images)
             },
         ]
             + ToolDetailSamples.Kind.allCases.map { kind in
-                GalleryEntry("command-output", state: kind.state, artboard: "12 Command output") {
+                GalleryEntry("command-output", state: kind.state, title: "Command output") {
                     DetailSheet(ToolDetailSamples.sample(kind))
                 }
             }
@@ -67,7 +67,7 @@ private struct WorkLogSheet: View {
     }
 }
 
-/// A command's sheet, from 12's samples.
+/// A command's sheet, from the command output samples.
 private struct CommandSheet: View {
     let kind: WorkLogSamples.CommandKind
 

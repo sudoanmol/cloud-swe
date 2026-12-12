@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The main list under the `All`, `Running` and `Needs you` chips (04, 04f, 04g): the offline banner, the sections,
+/// The main list under the `All`, `Running` and `Needs you` chips: the offline banner, the sections,
 /// their rows and the next page.
 struct MainChatRows: View {
     let store: SessionListStore
@@ -84,7 +84,7 @@ struct MainChatRows: View {
     }
 }
 
-/// The archived list (04d, 04e): what happens to archived chats, then each with its countdown.
+/// The archived list: what happens to archived chats, then each with its countdown.
 struct ArchivedChatRows: View {
     let store: SessionListStore
     let actions: ChatActions

@@ -1,25 +1,25 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The code viewer on its own, on the board's sample data: `-screen code-diff` and `-screen code-file`.
+    /// The code viewer on its own, on sample data: `-screen code-diff` and `-screen code-file`.
     static var codeViewer: [GalleryEntry] {
         [
-            GalleryEntry("code-diff", artboard: "18 Changes") {
+            GalleryEntry("code-diff", title: "Changes") {
                 CodeDiffSample(files: CodeViewerSamples.changes, collapsed: [CodeViewerSamples.testPath, CodeViewerSamples.docsPath])
             },
-            GalleryEntry("code-diff", state: "cut-short", artboard: "18d Changes cut short") {
+            GalleryEntry("code-diff", state: "cut-short", title: "Changes cut short") {
                 CodeDiffSample(files: CodeViewerSamples.cutShort, footer: "Showing the first 1,000 changed files.")
             },
-            GalleryEntry("code-diff", state: "fixture", artboard: "18 Changes") {
+            GalleryEntry("code-diff", state: "fixture", title: "Changes") {
                 CodeDiffSample(files: CodeViewerSamples.fixture)
             },
-            GalleryEntry("code-file", artboard: "19b File view") {
+            GalleryEntry("code-file", title: "File view") {
                 CodeFileSample(text: CodeViewerSamples.proxySource, lines: 42...46)
             },
-            GalleryEntry("code-file", state: "wrap", artboard: "19b File view") {
+            GalleryEntry("code-file", state: "wrap", title: "File view") {
                 CodeFileSample(text: CodeViewerSamples.longSource, lines: 2...3, wrap: true)
             },
-            GalleryEntry("code-file", state: "long", artboard: "19b File view") {
+            GalleryEntry("code-file", state: "long", title: "File view") {
                 CodeFileSample(text: CodeViewerSamples.longSource, lines: 1_500...1_504)
             },
         ]
@@ -47,7 +47,7 @@ private struct CodeFileSample: View {
     }
 }
 
-/// Sample data shaped like the server's (`protocol/fixtures/Changes.json`), with the board's file names.
+/// Sample data shaped like the server's (`protocol/fixtures/Changes.json`).
 enum CodeViewerSamples {
     static let proxyPath = "server/src/git/proxy.ts"
     static let testPath = "server/test/proxy.test.ts"
@@ -144,7 +144,7 @@ enum CodeViewerSamples {
         ]
     }
 
-    /// `proxy.ts` with lines 36 to 57 as on `19b File view`.
+    /// `proxy.ts` with lines 36 to 57 as in the file view.
     static var proxySource: String {
         let head = (1...35).map { $0 == 1 ? "// The Git proxy: every push and fetch from a sandbox goes through here." : $0 % 7 == 0 ? "" : "// \($0)" }
         let body = """

@@ -7,16 +7,16 @@ struct GalleryEntry: Identifiable {
     let screen: String
     /// `default`, or the state's name: `archived`, `empty`, `offline`.
     let state: String
-    /// The artboard this entry matches, without its theme: `04d Chats archived`.
-    let artboard: String
+    /// The entry's name in the gallery list.
+    let title: String
     let content: @MainActor () -> AnyView
 
     init<Content: View>(
-        _ screen: String, state: String = "default", artboard: String, @ViewBuilder content: @escaping @MainActor () -> Content
+        _ screen: String, state: String = "default", title: String, @ViewBuilder content: @escaping @MainActor () -> Content
     ) {
         self.screen = screen
         self.state = state
-        self.artboard = artboard
+        self.title = title
         self.content = { AnyView(content()) }
     }
 
@@ -58,7 +58,7 @@ private struct GalleryIndex: View {
                     entry.content().navigationBarBackButtonHidden()
                 } label: {
                     VStack(alignment: .leading) {
-                        Text(entry.artboard)
+                        Text(entry.title)
                         Text("-screen \(entry.screen) -state \(entry.state)")
                             .font(DSType.monoSmall)
                             .foregroundStyle(.secondary)

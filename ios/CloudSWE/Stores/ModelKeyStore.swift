@@ -22,7 +22,7 @@ final class ModelKeyStore {
         if case .failed(let error) = status { error } else { failure }
     }
 
-    /// The server has no key to use, so a new chat can't start (07c). False until the status is known.
+    /// The server has no key to use, so a new chat can't start False until the status is known.
     var needsKey: Bool { status.value?.configured == false }
 
     func refresh() async {

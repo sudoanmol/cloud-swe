@@ -3,15 +3,15 @@ import Foundation
 import SwiftUI
 import UIKit
 
-/// The content 17 and 12 draw, taken from the two artboards: the same steps, commands, times and output.
+/// The content the work log and the command output sheet draw: the same steps, commands, times and output.
 nonisolated enum WorkLogSamples {
-    /// 9:39:40, six minutes and twelve seconds before the board's clock.
+    /// 9:39:40, six minutes and twelve seconds before the sample clock.
     static let start = Sample.ago(minutes: 6.2)
 
     static let bubblesRepo = Sample.repo(url: "https://github.com/sudoanmol/bubbles")
     static let cloudSweRepo = Sample.repo(url: "https://github.com/sudoanmol/cloud-swe")
 
-    // MARK: 17 Work log
+    // MARK: Work log
 
     static var boardSession: Session {
         Sample.session(
@@ -95,7 +95,7 @@ nonisolated enum WorkLogSamples {
         ]
     }
 
-    // MARK: 17, running
+    // MARK: Work log, running
 
     static var runningSession: Session {
         Sample.session(
@@ -138,7 +138,7 @@ nonisolated enum WorkLogSamples {
             conversationId: base.conversationId, session: base.session, history: base.history, live: runningLive)
     }
 
-    // MARK: 12 Command output
+    // MARK: Command output
 
     enum CommandKind {
         case standard, failed, running, images

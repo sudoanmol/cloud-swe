@@ -3,8 +3,8 @@ import Foundation
 /// Turns what a `ConversationStore` holds into the chat screen's rows. Pure, so the rules are tested without a view.
 ///
 /// The transcript is read as turns: a message the person sent and everything up to the next one. A turn that is still
-/// going shows every step (09). A finished turn folds its steps into "Worked for 6m 12s · 14 steps" and shows only its
-/// final reply (13). A compaction marker (`pi.compaction`) ends a turn and draws "Earlier messages summarised" (13i).
+/// going shows every step. A finished turn folds its steps into "Worked for 6m 12s · 14 steps" and shows only its
+/// final reply. A compaction marker (`pi.compaction`) ends a turn and draws "Earlier messages summarised".
 nonisolated enum TranscriptLayout {
     private enum Segment {
         case turn([Entry])
@@ -163,7 +163,7 @@ nonisolated private struct Builder {
             append(.worked(seconds: WorkLogLayout.seconds(of: turn), steps: steps), id: "w-\(first.id.rawValue)",
                 entry: first.id)
         }
-        // The person's answers to the agent's questions and secret requests stay visible in a finished turn (10b),
+        // The person's answers to the agent's questions and secret requests stay visible in a finished turn,
         // after its steps.
         for entry in turn where entry.isServerWritten {
             group += 1

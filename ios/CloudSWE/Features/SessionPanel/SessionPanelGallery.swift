@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The gallery entries this folder owns. One per screen and state on the board.
+    /// The gallery entries this folder owns. One per screen and state.
     static var sessionPanel: [GalleryEntry] {
         #if DEBUG
         SessionPanelGallery.entries
@@ -17,32 +17,32 @@ private enum SessionPanelGallery {
         panel + commands + output
     }
 
-    // MARK: 16 and 16c
+    // MARK: Session panel
 
     private static var panel: [GalleryEntry] {
         [
-            GalleryEntry("session-panel", artboard: "16 Session panel") {
+            GalleryEntry("session-panel", title: "Session panel") {
                 PanelPreview(
                     session: SampleState.darkModeChat.changing { $0.workspace = Workspace(id: $0.workspace.id, state: Open(.running)) },
                     service: SampleService(boardState(.running)))
             },
-            GalleryEntry("session-panel", state: "asleep", artboard: "16c Panel, sandbox asleep") {
+            GalleryEntry("session-panel", state: "asleep", title: "Panel, sandbox asleep") {
                 PanelPreview(session: SampleState.darkModeChat, service: SampleService(SampleState.chats))
             },
-            GalleryEntry("session-panel", state: "loading", artboard: "not drawn") {
+            GalleryEntry("session-panel", state: "loading", title: "Session panel — loading") {
                 loadingPanel()
             },
         ]
     }
 
-    // MARK: 16b
+    // MARK: Background commands
 
     private static var commands: [GalleryEntry] {
         [
-            GalleryEntry("background-commands", artboard: "16b Background commands") {
+            GalleryEntry("background-commands", title: "Background commands") {
                 CommandsPreview(session: SampleState.retryChat, service: SampleService(.chats))
             },
-            GalleryEntry("background-commands", state: "empty", artboard: "not drawn") {
+            GalleryEntry("background-commands", state: "empty", title: "Background commands — empty") {
                 CommandsPreview(
                     session: Sample.session(title: "Try E2B desktop sandboxes", workspace: .running),
                     service: SampleService(.chats))
@@ -50,20 +50,20 @@ private enum SessionPanelGallery {
         ]
     }
 
-    // MARK: 12, opened from the list
+    // MARK: Command output, opened from the list
 
     private static var output: [GalleryEntry] {
         [
-            GalleryEntry("background-commands", state: "output", artboard: "12 Command output") {
+            GalleryEntry("background-commands", state: "output", title: "Command output") {
                 OutputPreview()
             },
-            GalleryEntry("background-commands", state: "failed", artboard: "not drawn") {
+            GalleryEntry("background-commands", state: "failed", title: "Background commands — failed") {
                 OutputPreview(failing: true)
             },
         ]
     }
 
-    /// 16's changes row: 6 files, +412 −37, as the board draws the totals. The panel asks for no patches.
+    /// The panel's changes row: 6 files, +412 −37. The panel asks for no patches.
     private static func boardState(_ workspace: Workspace.State) -> SampleState {
         var state = SampleState.chats
         state.changes = boardChanges
@@ -99,8 +99,8 @@ private enum SessionPanelGallery {
     }
 }
 
-/// 16 and 16c over a dimmed plain background, at the top of the screen as the title pill pulls it down. The app shell
-/// owns the dim and the panel's place; the gallery shows both so the card's glass reads against a backdrop.
+/// The session panel over a dimmed plain background, at the top of the screen as the title pill pulls it down. The app
+/// shell owns the dim and the panel's place; the gallery shows both so the card's glass reads against a backdrop.
 private struct PanelPreview: View {
     let session: Session
     let service: SampleService
@@ -116,7 +116,7 @@ private struct PanelPreview: View {
     }
 }
 
-/// 16b over a plain background, in the sheet the app shell presents.
+/// The background commands list over a plain background, in the sheet the app shell presents.
 private struct CommandsPreview: View {
     let session: Session
     let service: SampleService
@@ -132,7 +132,7 @@ private struct CommandsPreview: View {
     }
 }
 
-/// 12: the proxy test command's output, with the board's 14.2 s run and its saved text.
+/// The proxy test command's output, with its 14.2 s run and its saved text.
 private struct OutputPreview: View {
     var failing = false
 

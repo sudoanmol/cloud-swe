@@ -1,12 +1,12 @@
 #if DEBUG
 import Foundation
 
-/// The chats the transcript artboards draw, with their exact text, times and counts.
+/// The sample chats for the transcript, with their exact text, times and counts.
 nonisolated enum TranscriptSamples {
-    // MARK: 09: Retry Git proxy pushes
+    // MARK: Retry Git proxy pushes
 
     static let retryRepo = Sample.repo(url: "https://github.com/sudoanmol/cloud-swe")
-    /// The board says "Working for 1m 48s".
+    /// Reads "Working for 1m 48s".
     static let retryStart = Sample.ago(minutes: 1.8)
 
     static func retrySession(
@@ -18,7 +18,7 @@ nonisolated enum TranscriptSamples {
             repos: [retryRepo], todos: Sample.todos, updatedAt: Sample.now)
     }
 
-    /// The board's steps, with the last command's outcome as given (running for 12 s, or unknown in 09g).
+    /// The steps, with the last command's outcome as given (running for 12 s, or unknown).
     static func retryEntries(last outcome: ToolOutcome = .running(output: nil)) -> [Entry] {
         let at = { (seconds: Double) in retryStart.addingTimeInterval(seconds) }
         let bash = { (id: EntryID, command: String) in
@@ -43,7 +43,7 @@ nonisolated enum TranscriptSamples {
         ]
     }
 
-    // MARK: 13: Dark mode for the scoreboard
+    // MARK: Dark mode for the scoreboard
 
     static let bubblesRepo = Sample.repo(url: "https://github.com/sudoanmol/bubbles")
     static let darkStart = Sample.ago(hours: 2)
@@ -98,7 +98,7 @@ nonisolated enum TranscriptSamples {
         return entries
     }
 
-    /// 13c and 13i: a second, short turn after the first.
+    /// A second, short turn after the first.
     static let darkFollowUp: [Entry] = [
         Sample.user("Add a test for the manual override.", id: "17", at: darkStart.addingTimeInterval(600)),
         Sample.assistant("Added two tests in theme.test.ts. All 14 pass.", id: "18",
@@ -109,7 +109,7 @@ nonisolated enum TranscriptSamples {
         id: "19", createdAt: darkStart.addingTimeInterval(590),
         body: .native(.init(nativeKind: "pi.compaction", payload: .object(["summary": .string("Earlier work")]))))
 
-    // MARK: 10b: Fix the flaky keep-alive test
+    // MARK: Fix the flaky keep-alive test
 
     static let flakyStart = Sample.ago(minutes: 2 + 5.0 / 60)
 

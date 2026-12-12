@@ -5,22 +5,22 @@ extension GalleryCatalog {
     static var designSystem: [GalleryEntry] {
         DesignSystem.registerFonts()
         return [
-            GalleryEntry("ds-colors", artboard: "Design System — Colours & Status") {
+            GalleryEntry("ds-colors", title: "Design System — Colours & Status") {
                 DSColorsGalleryView()
             },
-            GalleryEntry("ds-type", artboard: "Design System — Typography & Code") {
+            GalleryEntry("ds-type", title: "Design System — Typography & Code") {
                 DSTypeGalleryView()
             },
-            GalleryEntry("ds-controls", artboard: "Design System — Chrome, Chips & Buttons") {
+            GalleryEntry("ds-controls", title: "Design System — Chrome, Chips & Buttons") {
                 DSControlsGalleryView()
             },
-            GalleryEntry("ds-rows", artboard: "Design System — Rows, Menus & Banners") {
+            GalleryEntry("ds-rows", title: "Design System — Rows, Menus & Banners") {
                 DSRowsGalleryView()
             },
-            GalleryEntry("ds-composer", artboard: "Design System — Composer & Strips") {
+            GalleryEntry("ds-composer", title: "Design System — Composer & Strips") {
                 DSComposerGalleryView()
             },
-            GalleryEntry("ds-cards", artboard: "Design System — Code, Banners & Request Card") {
+            GalleryEntry("ds-cards", title: "Design System — Code, Banners & Request Card") {
                 DSCardsGalleryView()
             },
         ]

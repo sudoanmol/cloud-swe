@@ -16,7 +16,7 @@ struct TranscriptActions {
     var image: (ImageRef) async throws -> UIImage
 }
 
-/// One `TranscriptRow`, drawn as the board draws it.
+/// One `TranscriptRow`.
 struct TranscriptRowView: View {
     let row: TranscriptRow
     /// The time "Working for …" and a running command's seconds count to. Read once a second by the rows that tick.
@@ -311,7 +311,7 @@ private struct ToolLine: View {
     }
 }
 
-/// The board's progress ring: a track with a quarter arc that turns, or stands still under Reduce Motion.
+/// The progress ring: a track with a quarter arc that turns, or stands still under Reduce Motion.
 struct ArcSpinner: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var size: CGFloat = 16

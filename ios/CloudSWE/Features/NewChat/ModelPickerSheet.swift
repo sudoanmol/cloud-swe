@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// 07b: the three models and how hard the model thinks. It changes the binding as each is tapped; whoever presents it
+/// The three models and how hard the model thinks. It changes the binding as each is tapped; whoever presents it
 /// decides what the choice belongs to (the default model, or a chat's).
 struct ModelPickerSheet: View {
     @Binding var choice: ModelChoice
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    /// The sheet opens as tall as its content, as the board draws it.
+    /// The sheet opens as tall as its content.
     @State private var contentHeight: CGFloat = 360
 
     var body: some View {
@@ -93,7 +93,7 @@ struct DefaultModelPickerSheet: View {
 }
 
 private extension ThinkingEffort {
-    /// The board's short name, so five fit across the control.
+    /// The short name, so five fit across the control.
     var pickerName: String {
         self == .xhigh ? "X High" : displayName
     }

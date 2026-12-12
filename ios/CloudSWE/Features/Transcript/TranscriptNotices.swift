@@ -55,7 +55,7 @@ struct StatusLineView: View {
     }
 }
 
-/// 13e, 13f, 13g: why the last run stopped, and what to do next.
+/// Why the last run stopped, and what to do next.
 struct FailureBlock: View {
     let failure: TranscriptRow.RunFailure
     let actions: TranscriptActions
@@ -127,7 +127,7 @@ struct FailureBlock: View {
     }
 }
 
-/// Something the chat can't do, docked above the composer, with a way to ask again: 13j, the newest compaction failed,
+/// Something the chat can't do, docked above the composer, with a way to ask again: the newest compaction failed,
 /// or the stream was refused after the transcript was on screen.
 struct DockFailureBanner: View {
     let message: String

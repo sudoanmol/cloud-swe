@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The chat (09, 13 and their states): the floating header, the live transcript, and a dock above the bottom edge
+/// The chat: the floating header, the live transcript, and a dock above the bottom edge
 /// holding the request cards, the notices and the composer.
 ///
 /// The screen owns the header and the transcript. Three slots belong to other features: `composer` (which also
@@ -173,7 +173,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         withAnimation { position.scrollTo(id: last, anchor: .bottom) }
     }
 
-    /// The board's rhythm: 14 between items, 8 between steps of one model answer, 12 above the status line.
+    /// The transcript's rhythm: 14 between items, 8 between steps of one model answer, 12 above the status line.
     static func gap(before row: TranscriptRow, after previous: TranscriptRow) -> CGFloat {
         if row.isToolLine && previous.isToolLine && row.group == previous.group { return DSSpacing.sm }
         if case .status = row.content, previous.isToolLine { return DSSpacing.md }

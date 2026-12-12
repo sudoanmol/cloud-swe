@@ -1,10 +1,10 @@
 #if DEBUG
 import Foundation
 
-/// Short builders for valid protocol values, with the board's text as defaults. IDs and dates are fixed, so a
+/// Short builders for valid protocol values, with sample text as defaults. IDs and dates are fixed, so a
 /// screenshot never changes between runs: give a store `now: { Sample.now }` and date things with `Sample.ago`.
 nonisolated enum Sample {
-    /// 9:41 on Wednesday 18 November 2026, local time, so `Today`, `Mon` and `Sat` come out as the board draws them.
+    /// 9:41 on Wednesday 18 November 2026, local time, so `Today`, `Mon` and `Sat` come out the same every run.
     static let now = Calendar(identifier: .gregorian)
         .date(from: DateComponents(timeZone: .current, year: 2026, month: 11, day: 18, hour: 9, minute: 41))!
 
@@ -265,7 +265,7 @@ nonisolated enum Sample {
                 endedAt: date))
     }
 
-    /// The five commands of 16b: two running, three ended.
+    /// The five background commands: two running, three ended.
     static let backgroundCommands = [
         backgroundCommand(),
         backgroundCommand("pnpm test --watch", startedAt: ago(minutes: 3)),
@@ -356,7 +356,7 @@ nonisolated enum Sample {
         }
         """
 
-    /// `proxy.ts` as 19b shows it, from line 36.
+    /// `proxy.ts` as the file view shows it, from line 36.
     static func fileContent(
         _ path: String = "cloud-swe/server/src/git/proxy.ts",
         kind: FileContent.Kind = .text(String(repeating: "\n", count: 35) + Sample.proxySource), size: Int? = nil

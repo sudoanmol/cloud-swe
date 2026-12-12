@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 18b Compare: the branch's changes against a branch, uncommitted work, or one commit. The choice is applied with the
+/// Compare: the branch's changes against a branch, uncommitted work, or one commit. The choice is applied with the
 /// checkmark; swiping the sheet away keeps what was there. The sheet opens as tall as its page, and drags up.
 struct CompareSheet: View {
     enum Page {

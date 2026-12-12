@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// 19 Files: one folder of the session's sandbox, and a search over every file name in it. A folder pushes the next
+/// Files: one folder of the session's sandbox, and a search over every file name in it. A folder pushes the next
 /// folder and a file pushes the file view, through the `Navigator`. It is shown in the tab's `NavigationStack`.
 ///
 /// A read wakes a sleeping sandbox and keeps it awake, which costs money, so the folder is read on open, on Refresh and
 /// on pull to refresh only. `workspace` is the session's sandbox state as the app last heard it; while the first read is
-/// on its way and the sandbox isn't running, the screen says it is waking it (19c).
+/// on its way and the sandbox isn't running, the screen says it is waking it.
 struct FilesScreen: View {
     let session: SessionID
     let workspace: Workspace.State?
@@ -164,7 +164,7 @@ private struct FolderHeader: View {
     }
 }
 
-/// "Showing the first 1,000 items in this folder.", under a list the server cut short (19d).
+/// "Showing the first 1,000 items in this folder.", under a list the server cut short.
 private struct CutShortNote: View {
     let text: String
 
