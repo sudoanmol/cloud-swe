@@ -49,6 +49,7 @@ final class AppModel {
             try? FileManager.default.removeItem(at: outboxDirectory)
             readState.reset()
         }
+        navigator.follow(newChat)
         sessions.openChatSessions = { [weak self] in self?.chats.values.compactMap { $0.store?.session } ?? [] }
         // A message refused with no one waiting, such as one sent again below, goes back to its chat's composer.
         outbox.onReturned = { [weak self] returned in self?.chat(returned.session).composer.giveBack(returned) }
@@ -61,6 +62,13 @@ final class AppModel {
         if let chat = chats[id] { return chat }
         let chat = ChatModel(id: id, service: service, sessions: sessions, outbox: outbox, drafts: drafts)
         chats[id] = chat
+        return chat
+    }
+
+    /// A chat this phone just created, whose conversation the creation's answer named: no fetch before its store.
+    func chat(created session: Session) -> ChatModel {
+        let chat = chat(session.id)
+        chat.open(created: session)
         return chat
     }
 

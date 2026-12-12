@@ -13,7 +13,7 @@ nonisolated extension Route {
     var opensAsSheet: Bool {
         switch self {
         case .workLog, .commandOutput, .backgroundCommands, .backgroundOutput: true
-        case .chat, .apiKey, .environment, .changes, .files, .fileView: false
+        case .chat, .startingChat, .apiKey, .environment, .changes, .files, .fileView: false
         }
     }
 }

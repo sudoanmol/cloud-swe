@@ -73,6 +73,8 @@ struct AppShell: View {
         switch route {
         case .chat(let id):
             ChatHost(app: app, chat: app.chat(id))
+        case .startingChat(let id):
+            StartingChatHost(app: app, id: id)
         case .apiKey:
             APIKeyScreen(store: app.modelKey)
                 .toolbarVisibility(.hidden, for: .tabBar)

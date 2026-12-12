@@ -4,6 +4,9 @@ import Foundation
 /// to the path; the root view owns the one `navigationDestination(for: Route.self)`.
 nonisolated enum Route: Hashable, Sendable {
     case chat(SessionID)
+    /// A chat being started, named by the start's operation ID, until the started chat takes its place
+    /// (`Navigator.handOver(starting:to:)`).
+    case startingChat(OperationID)
     case apiKey
     case environment(name: String)
     /// A chat's steps. `turn` is the first entry of one turn to show alone; nil shows the whole chat.

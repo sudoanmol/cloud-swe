@@ -44,6 +44,13 @@ final class ChatModel {
         }
     }
 
+    /// Opens a chat this phone just created, from the creation's answer, so nothing is fetched first.
+    func open(created session: Session) {
+        guard store == nil, session.id == id else { return }
+        failure = nil
+        hold(session.activeConversationId)
+    }
+
     private func hold(_ conversation: ConversationID) {
         let store = ConversationStore(feed: service, conversation: ConversationRef(session: id, conversation: conversation))
         composer.onRewound = { [weak store] receipt, entry in store?.rewound(receipt, before: entry) }

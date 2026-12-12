@@ -1,5 +1,5 @@
-import Foundation
 import Observation
+import UIKit
 
 /// What the new-chat sheet holds and does: the chosen repository, branch and environment, the composer, and starting
 /// the chat. Its owner keeps it for as long as the choices should last, across the sheet closing and opening.
@@ -22,8 +22,16 @@ final class NewChatModel {
     @ObservationIgnored let modelKey: ModelKeyStore
     @ObservationIgnored let sessions: SessionListStore
     @ObservationIgnored let outbox: Outbox
-    /// Told the new session once its first message is accepted. The sheet sets it while it is on screen.
-    @ObservationIgnored var onStarted: ((SessionID) -> Void)?
+    /// The chat being started, from Send until the next start: the starting screen draws it, and hands over to the
+    /// chat once it is created and its first message accepted.
+    private(set) var starting: StartingChat?
+
+    /// Told a start's ID the moment Send passes the checks made on the phone, before any answer: the app shows the
+    /// starting chat. Set once by the app (`AppModel`), not by the sheet, so it outlives the sheet closing.
+    @ObservationIgnored var onStarting: ((OperationID) -> Void)?
+    /// Told when a start ends without a chat to show. `refused` is true for the server's final refusal, whose draft
+    /// and reason are back in the composer; false after a sign-out, when the outbox keeps the chat and its message.
+    @ObservationIgnored var onStartFailed: ((OperationID, _ refused: Bool) -> Void)?
     @ObservationIgnored private let drafts: ComposerDrafts
     @ObservationIgnored private let defaults: UserDefaults
     /// A chat that was created but whose first message was refused. Sending again with the same choices sends the
@@ -56,31 +64,41 @@ final class NewChatModel {
     }
 
     /// Creates the session and sends the first message to it, as one outbox item: if the app is killed in between,
-    /// the outbox finishes both after the restart. A throw leaves the draft in the composer, with the reason.
+    /// the outbox finishes both after the restart. Once the phone's own checks pass, the starting chat is shown at
+    /// once (`onStarting`), and `starting` follows the creation and the message. A throw leaves the draft in the
+    /// composer, with the reason.
     func start(_ submission: ComposerSubmission) async throws {
         // The composer is disabled while a chat starts; this keeps a second message from making a second session.
         guard inFlight == nil else { throw CancellationError() }
         if modelKey.needsKey { throw Self.missingKey }
         defer { inFlight = nil }
 
+        let model = ModelChoice(defaults: defaults)
         let request = CreateSessionRequest(
             operationId: .random(), environment: environment,
-            repo: repo.map { InitialRepo(url: $0.url, branch: branch) }, model: ModelChoice(defaults: defaults))
+            repo: repo.map { InitialRepo(url: $0.url, branch: branch) }, model: model)
         let message = submission.request(mode: .reject)
+        let reused = unused.flatMap { Self.sameChoices($0.request, request) ? $0.session : nil }
+        let id = reused == nil ? request.operationId : submission.operationId
+        inFlight = id
+        starting = StartingChat(
+            id: id, text: submission.text, images: submission.images, thumbnails: thumbnails(of: submission),
+            folder: repo?.title, model: model, session: reused)
+        onStarting?(id)
+
         var session: Session
         do {
-            if let unused, Self.sameChoices(unused.request, request) {
-                session = unused.session
-                inFlight = submission.operationId
+            if let reused {
+                session = reused
                 let conversation = ConversationRef(session: session.id, conversation: session.activeConversationId)
                 try await outbox.send(message, images: submission.images, to: conversation)
             } else {
                 unused = nil
-                inFlight = request.operationId
                 var created: Session?
                 try await outbox.startChat(request, firstMessage: message, images: submission.images) { response in
                     created = response.session
                     self.unused = (request, response.session)
+                    self.starting?.session = response.session
                 }
                 guard let created else { preconditionFailure("A chat's message was answered before its creation") }
                 session = created
@@ -88,13 +106,43 @@ final class NewChatModel {
         } catch ServiceError.signedOut {
             // The outbox keeps the chat and its message, and sends both after sign-in.
             finish()
+            fail(id, refused: false)
             throw ServiceError.signedOut
         } catch let error as ServiceError where error.code == .sessionNotFound {
             unused = nil
+            fail(id, refused: true)
+            throw error
+        } catch is CancellationError {
+            fail(id, refused: false)
+            throw CancellationError()
+        } catch {
+            fail(id, refused: true)
             throw error
         }
         finish()
-        onStarted?(session.id)
+        starting?.session = session
+        starting?.isAccepted = true
+    }
+
+    /// The starting screen is gone, replaced by the chat or left: what it drew can go too. A start still on its way
+    /// carries on in the outbox.
+    func forget(starting id: OperationID) {
+        if starting?.id == id { starting = nil }
+    }
+
+    private func fail(_ id: OperationID, refused: Bool) {
+        if starting?.id == id { starting = nil }
+        onStartFailed?(id, refused)
+    }
+
+    /// The composer's thumbnails of the message's images, so the starting screen shows them without decoding again.
+    private func thumbnails(of submission: ComposerSubmission) -> [AttachmentID: UIImage] {
+        let sent = Set(submission.images.map(\.id))
+        var thumbnails: [AttachmentID: UIImage] = [:]
+        for image in composer.images where sent.contains(image.id) {
+            thumbnails[image.id] = image.thumbnail
+        }
+        return thumbnails
     }
 
     /// The same repository, branch, environment and model: the operation ID aside, the same chat.
