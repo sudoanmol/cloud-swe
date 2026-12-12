@@ -234,6 +234,31 @@ struct SessionListCurrentTests {
         await refresh.value
     }
 
+    @Test func anOpenChatsStateNeverReplacesANewerRowFromAFetchOnItsWay() async throws {
+        let (service, store) = makeStore()
+        await store.chats.refresh()
+        let row = try #require(store.chats.rows.first { $0.title == "Dark mode for the scoreboard" })
+        // On the server the run finished two minutes after the row; the phone's chat last saw it running at one minute.
+        let finished = Sample.summary(
+            id: row.id, title: row.title, preview: row.preview, run: .completed("run-2"),
+            activeConversationId: row.activeConversationId, repo: row.baseRepo?.name, createdAt: row.createdAt,
+            updatedAt: row.updatedAt.addingTimeInterval(120))
+        service.update { state in state.summaries = state.summaries.map { $0.id == row.id ? finished : $0 } }
+        let gate = SampleGate()
+        service.onNext(.sessions, .holdAnswer(gate))
+        let fetch = Task { await store.chats.refresh() }
+        await gate.arrived()
+
+        store.fold(newer(row, run: .running(RunID(Sample.uuid(1))), by: 60))
+        #expect(store.chats.rows.first { $0.id == row.id }?.isRunning == true)
+        gate.release()
+        await fetch.value
+
+        let landed = try #require(store.chats.rows.first { $0.id == row.id })
+        #expect(!landed.isRunning, "the fold's edit must not be replayed over the newer row")
+        #expect(landed.updatedAt == finished.updatedAt)
+    }
+
     @Test func comingBackRefreshesWhatWasLoadedAndLeavesFreshListsAlone() async {
         let clock = TestClock()
         let (service, store) = makeStore(now: { clock.date })

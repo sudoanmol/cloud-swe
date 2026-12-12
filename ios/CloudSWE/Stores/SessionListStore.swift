@@ -145,12 +145,12 @@ final class SessionListStore {
     }
 
     /// Puts what an open chat knows of itself on its row, when that is newer. A chat that was archived or unarchived
-    /// since the row was fetched is left to the next fetch.
+    /// since the row was fetched is left to the next fetch. The same check guards the edit itself: a list replays it
+    /// onto a fetch that was on its way, whose row may be newer than this session.
     func fold(_ session: Session) {
-        guard let row = heldRow(session.id), session.updatedAt >= row.updatedAt,
-            (session.archivedAt == nil) == (row.archivedAt == nil), row.updated(from: session) != row
+        guard let row = heldRow(session.id), session.isNewer(than: row), row.updated(from: session) != row
         else { return }
-        updateRows(of: session.id) { $0.updated(from: session) }
+        updateRows(of: session.id) { session.isNewer(than: $0) ? $0.updated(from: session) : $0 }
         chats.apply { rows, _ in rows.sortNewestFirst() }
     }
 
@@ -355,6 +355,11 @@ nonisolated extension SearchSessionsResponse.Result: Identifiable {
 }
 
 nonisolated extension Session {
+    /// At least as new as the row, and on the same side of Archived: what an open chat knows may replace it.
+    fileprivate func isNewer(than row: SessionSummary) -> Bool {
+        updatedAt >= row.updatedAt && (archivedAt == nil) == (row.archivedAt == nil)
+    }
+
     /// The questions and secret requests still waiting on the user, which `SessionSummary.openRequests` counts.
     var pendingRequests: [InboxItem.Request] {
         questions.filter { $0.state == .pending }.map(InboxItem.Request.question)
