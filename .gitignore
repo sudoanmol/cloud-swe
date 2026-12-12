@@ -11,5 +11,4 @@ dist/
 
 # Xcode per-user state and the Simulator driver session
 xcuserdata/
-ios/scripts/wd.sid
 .agents/worklogs/
