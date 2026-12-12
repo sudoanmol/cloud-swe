@@ -45,7 +45,14 @@ import {
   SubmitMessageRequest,
   ToolOutcome,
 } from '../src/index.ts';
-import { CancelOperation, HistoryPosition, MessageOperation, WorkspaceEntry, WorkspaceRecord } from '../src/storage.ts';
+import {
+  CancelOperation,
+  HistoryPosition,
+  MessageOperation,
+  StoredSession,
+  WorkspaceEntry,
+  WorkspaceRecord,
+} from '../src/storage.ts';
 
 const id = 'fa879d6e-bd71-48df-a621-f070c8df45da';
 const now = '2026-10-29T12:00:00Z';
@@ -130,6 +137,24 @@ test('a title is the first line of the first message, trimmed and capped, and a 
   for (const title of ['   ', 'x'.repeat(SESSION_TITLE_LIMIT + 1), null]) {
     assert.equal(UpdateSessionRequest.safeParse({ title }).success, false);
   }
+});
+
+test('a session stored before model-written titles still reads, with no title pending', () => {
+  const stored = {
+    id: crypto.randomUUID(),
+    runtime: { conversationId: '1' },
+    model: { provider: 'anthropic', id: 'claude-sonnet-5-5', effort: 'medium' },
+    workspace: { id: crypto.randomUUID() },
+    environment: null,
+    title: 'Fix the flaky keep-alive test',
+    archivedAt: null,
+    createdAt: '2026-12-01T10:00:00.000Z',
+  };
+
+  const read = StoredSession.parse(stored);
+
+  assert.equal(read.titleFrom, null);
+  assert.equal(read.title, stored.title);
 });
 
 test('message admission preserves text and rejects invalid or unbounded input', () => {
