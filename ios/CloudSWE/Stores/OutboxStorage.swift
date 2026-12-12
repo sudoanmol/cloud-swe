@@ -215,8 +215,10 @@ nonisolated struct OutboxStorage: Sendable {
         }
     }
 
-    /// Loads every valid pending record in creation (`sequence`) order and removes incomplete folders left by crashes.
-    func loadAll() -> [OutboxRecord] {
+    /// Loads every valid pending record in creation (`sequence`) order. It removes what can never be sent: a folder a
+    /// crash left without its record, a record that no longer reads, or one missing an image. Items still being saved
+    /// (`saving`) are left alone, since their folder may not have its record yet.
+    func loadAll(saving: Set<OperationID> = []) -> [OutboxRecord] {
         let fm = FileManager.default
         guard fm.fileExists(atPath: directory.path(percentEncoded: false)) else { return [] }
 
@@ -234,10 +236,11 @@ nonisolated struct OutboxStorage: Sendable {
 
         let decoder = JSONDecoder.cloudSWE
         var loaded: [OutboxRecord] = []
+        let inUse = Set(saving.map { Self.safeFilename($0.rawValue) })
 
         for folder in folders {
             let isDir = (try? folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-            guard isDir else { continue }
+            guard isDir, !inUse.contains(folder.lastPathComponent) else { continue }
 
             let jsonURL = folder.appending(component: Self.recordFilename, directoryHint: .notDirectory)
             guard fm.fileExists(atPath: jsonURL.path(percentEncoded: false)) else {
@@ -252,11 +255,13 @@ nonisolated struct OutboxStorage: Sendable {
                 _ = try record.decodedItemKind()
                 guard hasAllImageFiles(for: record, in: folder, fileManager: fm) else {
                     Self.logger.error("Outbox item \(record.operationId.rawValue, privacy: .public) is missing an image file")
+                    try? fm.removeItem(at: folder)
                     continue
                 }
                 loaded.append(record)
             } catch {
                 Self.logger.error("Failed to decode outbox item at \(folder.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                try? fm.removeItem(at: folder)
             }
         }
 

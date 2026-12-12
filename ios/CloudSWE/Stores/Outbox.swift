@@ -389,7 +389,7 @@ final class Outbox {
     // MARK: - Disk Loading
 
     private func loadFromDisk() {
-        let diskRecords = storage.loadAll()
+        let diskRecords = storage.loadAll(saving: Set(saves.keys))
         if let maxSequence = diskRecords.map(\.sequence).max() {
             nextSequence = max(nextSequence, maxSequence + 1)
         }
