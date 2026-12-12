@@ -10,6 +10,7 @@ import test from 'node:test';
 
 import { z } from 'zod';
 
+import { Account, ListRepositoriesResponse } from '../src/account.ts';
 import { Attachment } from '../src/attachments.ts';
 import { BackgroundCommand, BackgroundOutput } from '../src/background.ts';
 import { Changes, GitRefs } from '../src/changes.ts';
@@ -338,6 +339,44 @@ const FIXTURES = new Map<string, Sample>([
   ['Snapshot', [Snapshot, snapshot]],
   ['Attachment', [Attachment, { id: attachmentId, mediaType: 'image/png', bytes: 482_113 }]],
   ['AuthToken', [AuthToken, { token: 'bearer-token-from-sign-in' }]],
+  [
+    'Account',
+    [
+      Account,
+      {
+        github: {
+          id: '583231',
+          login: 'octocat',
+          name: 'The Octocat',
+          avatarUrl: 'https://avatars.githubusercontent.com/u/583231?v=4',
+        },
+      },
+    ],
+  ],
+  [
+    'ListRepositoriesResponse',
+    [
+      ListRepositoriesResponse,
+      {
+        repositories: [
+          {
+            url: 'https://github.com/octocat/hello-world',
+            name: 'octocat/hello-world',
+            private: false,
+            defaultBranch: 'main',
+            pushedAt: '2026-11-16T09:30:00Z',
+          },
+          {
+            url: 'https://github.com/octocat/notes',
+            name: 'octocat/notes',
+            private: true,
+            defaultBranch: 'trunk',
+            pushedAt: null,
+          },
+        ],
+      },
+    ],
+  ],
   ['SecretRequest', [SecretRequest, secretRequest]],
   [
     'EnvironmentView',

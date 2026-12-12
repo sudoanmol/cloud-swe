@@ -1,6 +1,6 @@
 /**
  * Path: server/test/github-fake.ts
- * Used by: server/test/{egress.test,git-clone-access.test,git-env,git-proxy.test,initial-repo.test,sandbox-reads.test,two-clients.test}.ts.
+ * Used by: server/test/{account.test,egress.test,git-clone-access.test,git-env,git-proxy.test,initial-repo.test,sandbox-reads.test,two-clients.test}.ts.
  * Purpose: A fake GitHub backed by real git repositories, for the Git integration tests.
  */
 
@@ -85,6 +85,10 @@ export class FakeGitHub {
   readonly pulls = new Map<number, Pull>();
   readonly comments: { number: number; body: string }[] = [];
   readonly privateRepos = new Set<string>();
+  // Each repository as `owner/repo`, in creation order, with its push time; null when it was never pushed.
+  readonly pushedAt = new Map<string, string | null>();
+  // The most repositories one page of /installation/repositories holds, whatever `per_page` asks for.
+  repositoriesPerPage = 100;
   // Applies the matching "METHOD path" call, then answers 502 once, as if the response were lost.
   readonly lose: { pattern: RegExp; used: boolean }[] = [];
   redirectGit = false;
@@ -127,13 +131,31 @@ export class FakeGitHub {
   }
 
   /** A bare repo whose `main` has one commit. */
-  async repo(owner: string, repo: string, options: { private?: boolean } = {}) {
+  async repo(owner: string, repo: string, options: { private?: boolean; pushedAt?: string | null } = {}) {
     if (!this.owners.includes(owner)) this.owners.push(owner);
     await mkdir(join(this.root, owner), { recursive: true });
     await run('git', ['init', '--bare', '-b', 'main', this.bare(owner, repo)]);
     await this.advance(owner, repo, 'main', 'README', 'hello\n');
 
     if (options.private) this.privateRepos.add(`${owner}/${repo}`);
+    this.pushedAt.set(`${owner}/${repo}`, options.pushedAt === undefined ? new Date().toISOString() : options.pushedAt);
+  }
+
+  /** One page of the repositories an installation reaches: all of its own account's. */
+  private installationRepositories(actor: string, url: URL) {
+    const perPage = Math.min(Number(url.searchParams.get('per_page') ?? 30), this.repositoriesPerPage);
+    const page = Number(url.searchParams.get('page') ?? 1);
+    const own = [...this.pushedAt].filter(([name]) => name.startsWith(`${actor}/`));
+
+    return json({
+      total_count: own.length,
+      repositories: own.slice((page - 1) * perPage, page * perPage).map(([name, pushedAt]) => ({
+        full_name: name,
+        private: this.privateRepos.has(name),
+        default_branch: 'main',
+        pushed_at: pushedAt,
+      })),
+    });
   }
 
   /** Adds a commit on `branch` (created from main when new) and returns its SHA. */
@@ -236,11 +258,18 @@ export class FakeGitHub {
       return json({ data: { viewer: { login: 'cloud-swe[bot]' } } });
     }
 
-    // An installation's token reaches only its own account's repositories.
-    if (!url.pathname.startsWith(`/repos/${actor}/`)) return notFound();
+    let response: WorkerResponse;
 
-    const body = request.method === 'GET' ? {} : Body.parse(await request.json().catch(() => ({})));
-    const response = await this.route(request.method, url, body);
+    if (request.method === 'GET' && url.pathname === '/installation/repositories') {
+      response = this.installationRepositories(actor, url);
+    } else if (url.pathname.startsWith(`/repos/${actor}/`)) {
+      const body = request.method === 'GET' ? {} : Body.parse(await request.json().catch(() => ({})));
+      response = await this.route(request.method, url, body);
+    } else {
+      // An installation's token reaches only its own account's repositories.
+      return notFound();
+    }
+
     const lost = this.lose.find((entry) => !entry.used && entry.pattern.test(`${request.method} ${url.pathname}`));
 
     if (!lost) return response;

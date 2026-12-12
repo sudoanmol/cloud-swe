@@ -1,12 +1,13 @@
 /**
  * Path: server/src/index.ts
  * Used by: server/wrangler.jsonc (Worker entry point).
- * Purpose: Body limits and sign-in, then the credential, environment and session routes. Exports the Durable Object classes wrangler binds.
+ * Purpose: Body limits and sign-in, then the account, credential, environment and session routes. Exports the Durable Object classes wrangler binds.
  */
 
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 
+import { accountRoutes } from './account.ts';
 import { authRoutes, requireAuthSetup, requireSignIn } from './auth.ts';
 import { credentialRoutes } from './credentials.ts';
 import type { Env } from './env.ts';
@@ -45,6 +46,8 @@ app.use('*', requireAuthSetup);
 authRoutes(app);
 
 app.use('*', requireSignIn);
+
+accountRoutes(app);
 
 credentialRoutes(app);
 
