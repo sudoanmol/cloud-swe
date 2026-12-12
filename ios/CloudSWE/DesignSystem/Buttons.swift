@@ -302,6 +302,24 @@ struct DSFilterChip: View {
     }
 }
 
+/// The row of filter chips under a tab's title, the same on every tab: it starts at the screen's edge, takes no
+/// space above itself, and scrolls sideways when large text makes the chips wider than the screen. The first section
+/// under it leaves `DSSpacing.md`.
+struct DSFilterChipBar<Chips: View>: View {
+    @ViewBuilder let chips: Chips
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: DSSpacing.sm) {
+                chips
+            }
+            .padding(.horizontal, DSSpacing.screenMargin)
+        }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+    }
+}
+
 // MARK: - Dropdown / Metadata Chip
 
 /// Tappable pill chip with optional leading icon, optional secondary label, and trailing chevron

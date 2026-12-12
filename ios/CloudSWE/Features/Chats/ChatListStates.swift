@@ -16,19 +16,15 @@ struct ChatChipsRow: View {
     let runningCount: Int
 
     var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: DSSpacing.sm) {
-                ForEach(ChatChip.allCases, id: \.self) { chip in
-                    DSFilterChip(
-                        chip.title, count: chip == .running ? runningCount : nil, isSelected: chip == selection
-                    ) {
-                        selection = chip
-                    }
+        DSFilterChipBar {
+            ForEach(ChatChip.allCases, id: \.self) { chip in
+                DSFilterChip(
+                    chip.title, count: chip == .running ? runningCount : nil, isSelected: chip == selection
+                ) {
+                    selection = chip
                 }
             }
-            .padding(.horizontal, DSSpacing.screenMargin)
         }
-        .scrollIndicators(.hidden)
         // Buttons in a row would otherwise take the row's tap.
         .buttonStyle(.borderless)
         .chatListChrome()
@@ -42,7 +38,7 @@ struct ChatSectionRow: View {
 
     var body: some View {
         DSSectionHeader(title)
-            .padding(.top, isFirst ? DSSpacing.xs : DSSpacing.sectionGap)
+            .padding(.top, isFirst ? DSSpacing.md : DSSpacing.sectionGap)
             .padding(.bottom, DSSpacing.sm)
             .chatListChrome()
     }
