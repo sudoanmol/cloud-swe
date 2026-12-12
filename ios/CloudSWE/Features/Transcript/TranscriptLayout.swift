@@ -73,6 +73,12 @@ nonisolated enum TranscriptLayout {
         return RetryMessage(text: text, images: images)
     }
 
+    /// The newest user-role message: the person's own, or the server's answer to a question. The chat follows it to
+    /// the bottom when a new one lands.
+    static func newestOwnMessage(in entries: [Entry]) -> EntryID? {
+        entries.last { $0.userText != nil }?.id
+    }
+
     /// A run is going, or the live layer holds something: the last turn shows its steps.
     static func isActive(session: Session?, live: LiveState) -> Bool {
         if live.message != nil || !live.tools.isEmpty { return true }

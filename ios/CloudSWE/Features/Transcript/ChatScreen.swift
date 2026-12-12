@@ -31,6 +31,9 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     /// True while a Try again is on its way, so a second tap doesn't send the message twice.
     @State private var isRetrying = false
     @State private var isKeyboardUp = false
+    /// Where the transcript is scrolled. It opens at the newest message and follows it there whenever the person's
+    /// message lands, wherever they had scrolled to, as a messaging app does.
+    @State private var position = ScrollPosition(edge: .bottom)
     /// The images messages sent, fetched once each while the chat is open.
     @State private var images: ToolImageCache
     @State private var failure: String?
@@ -125,8 +128,14 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         }
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.top, for: .alignment)
+        .scrollPosition($position)
         .scrollDismissesKeyboard(.interactively)
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+        // A message sent while scrolled up into older work landed out of sight, so the send looked lost. The first
+        // message the chat loads is skipped: it opens at the bottom already.
+        .onChange(of: TranscriptLayout.newestOwnMessage(in: store.entries)) { old, _ in
+            if old != nil { withAnimation { position.scrollTo(edge: .bottom) } }
+        }
     }
 
     /// The board's rhythm: 14 between items, 8 between steps of one model answer, 12 above the status line.
