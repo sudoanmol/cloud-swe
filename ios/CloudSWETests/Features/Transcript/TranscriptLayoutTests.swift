@@ -83,6 +83,34 @@ struct TranscriptLayoutTests {
         #expect(rows[3] == .reply("The keep-alive test uses mock timers now."))
     }
 
+    @Test func showsASecretsOutcomeInTheTurnThatAskedNotAsThePersonsMessage() throws {
+        let session = Sample.session(
+            id: "secret", title: "Charge the test card", run: .completed("run-secret"), repos: [S.retryRepo])
+        let stored = "The user stored the network secret STRIPE_KEY for api.stripe.com, files.stripe.com. Commands you "
+            + "start from now on have STRIPE_KEY set to a placeholder; use it exactly like the real key."
+        let entries = [
+            Sample.user("Charge the test card.", id: "1", at: Sample.ago(minutes: 3)),
+            Sample.tool("request_network_secret", arguments: [:], outcome: .succeeded(output: nil), id: "2",
+                at: Sample.ago(minutes: 2.9)),
+            Sample.assistant("I've asked you for STRIPE_KEY.", id: "3", at: Sample.ago(minutes: 2.8)),
+            Sample.user(stored, id: "4", at: Sample.ago(minutes: 1)),
+            Sample.assistant("Charged the test card.", id: "5", at: Sample.now),
+        ]
+        let rows = rows(session, entries)
+        try #require(rows.count == 4)
+        #expect(rows[0] == .user(text: "Charge the test card.", images: []))
+        guard case .worked = rows[1] else { Issue.record("no work line: \(rows)"); return }
+        #expect(rows[2] == .answers([.init(question: "STRIPE_KEY", answer: "Saved for api.stripe.com, files.stripe.com")]))
+        #expect(rows[3] == .reply("Charged the test card."))
+    }
+
+    @Test func readsADeclinedSecretAndNothingElse() {
+        let declined = "The user declined to provide the network secret STRIPE_KEY. Don't ask for it again unless they "
+            + "bring it up."
+        #expect(SecretRequestOutcomes.pair(for: declined) == .init(question: "STRIPE_KEY", answer: "Declined"))
+        #expect(SecretRequestOutcomes.pair(for: "The user stored the network secret STRIPE_KEY for me.") == nil)
+    }
+
     @Test func endsAFailedRunWithItsFailure() {
         let rows = rows(S.darkSession(run: Sample.failure(.auth, message: "", run: "run-dark")), S.darkEntries(reply: false))
         #expect(rows.last == .failure(.key))

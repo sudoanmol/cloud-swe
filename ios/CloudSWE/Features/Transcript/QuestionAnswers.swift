@@ -62,4 +62,23 @@ nonisolated enum SecretRequestOutcomes {
         (text.hasPrefix(storedPrefix) && text.hasSuffix(storedSuffix))
             || (text.hasPrefix(declinedPrefix) && text.hasSuffix(declinedSuffix))
     }
+
+    /// What the transcript shows for an outcome, drawn like an answer: the secret's name over "Saved for" its hosts,
+    /// or "Declined". The text is written for the agent ("Commands you start from now on…"), so the person never
+    /// sees it as their own message. Nil for any other text.
+    static func pair(for text: String) -> QuestionAnswers.Pair? {
+        guard isOutcome(text) else { return nil }
+        if text.hasPrefix(declinedPrefix) {
+            let rest = text.dropFirst(declinedPrefix.count)
+            guard let end = rest.range(of: ". Don't ask") else { return nil }
+            return .init(question: String(rest[..<end.lowerBound]), answer: "Declined")
+        }
+        // A secret's name is an environment variable's and a host has no spaces, so " for " ends the name.
+        let rest = text.dropFirst(storedPrefix.count)
+        guard let name = rest.range(of: " for "), let end = rest.range(of: ". Commands you start"),
+            name.upperBound <= end.lowerBound
+        else { return nil }
+        return .init(
+            question: String(rest[..<name.lowerBound]), answer: "Saved for " + rest[name.upperBound..<end.lowerBound])
+    }
 }

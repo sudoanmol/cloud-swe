@@ -121,7 +121,7 @@ nonisolated enum TranscriptLayout {
                 segments.append(.summarised(entry))
                 continue
             }
-            if let text = entry.userText, !QuestionAnswers.isAnswer(text) { close() }
+            if let text = entry.userText, !Entry.isServerWritten(text) { close() }
             turn.append(entry)
         }
         close()
@@ -159,7 +159,7 @@ nonisolated private struct Builder {
     mutating func collapsed(_ turn: [Entry]) {
         self.turn = turn.first?.id
         group += 1
-        if let first = turn.first, let text = first.userText, !QuestionAnswers.isAnswer(text) {
+        if let first = turn.first, let text = first.userText, !Entry.isServerWritten(text) {
             append(.user(text: text, images: first.images), id: "u-\(first.id.rawValue)", entry: first.id)
         }
         let lastTool = turn.lastIndex { $0.toolActivity != nil }
@@ -169,8 +169,9 @@ nonisolated private struct Builder {
             append(.worked(seconds: WorkLogLayout.seconds(of: turn), steps: steps), id: "w-\(first.id.rawValue)",
                 entry: first.id)
         }
-        // The person's answers to the agent's questions stay visible in a finished turn (10b), after its steps.
-        for entry in turn where entry.userText.map(QuestionAnswers.isAnswer) == true {
+        // The person's answers to the agent's questions and secret requests stay visible in a finished turn (10b),
+        // after its steps.
+        for entry in turn where entry.userText.map(Entry.isServerWritten) == true {
             group += 1
             user(entry, text: entry.userText ?? "")
         }
@@ -232,6 +233,9 @@ nonisolated private struct Builder {
 
     private mutating func user(_ entry: Entry, text: String) {
         let id = "u-\(entry.id.rawValue)"
+        if let outcome = SecretRequestOutcomes.pair(for: text) {
+            return append(.answers([outcome]), id: id, entry: entry.id)
+        }
         guard QuestionAnswers.isAnswer(text) else {
             return append(.user(text: text, images: entry.images), id: id, entry: entry.id)
         }
@@ -290,6 +294,12 @@ nonisolated fileprivate extension Entry {
     var userText: String? {
         guard case .message(let message) = body, message.role.known == .user else { return nil }
         return message.content.text ?? ""
+    }
+
+    /// A user-role message the server wrote for the person: a question's answer or a secret request's outcome. It
+    /// belongs to the turn that asked, so it never starts a turn of its own.
+    static func isServerWritten(_ text: String) -> Bool {
+        QuestionAnswers.isAnswer(text) || SecretRequestOutcomes.isOutcome(text)
     }
 
     /// The text of an assistant message, when it has any.
