@@ -44,7 +44,7 @@ struct ComposerEdit: Equatable {
     let laterMessages: Int
     /// The draft the composer held before the edit began; it comes back when the edit ends.
     let stashed: ComposerDraft
-    /// Made on the first confirmation and reused if the rewind is tried again.
+    /// Set when a refused rewind brings the edit back, and reused if it is confirmed again.
     var rewindOperation: OperationID?
 }
 
@@ -93,18 +93,21 @@ nonisolated struct ComposerSending: Hashable, Sendable, Identifiable {
         case sending
         /// No answer yet; the outbox is trying again with the same operation ID.
         case noAnswer
+        /// An edit's rewind, before its message goes.
+        case goingBack
     }
 
     let id: OperationID
     let text: String
     let status: Status
 
-    /// "Sending…", "Uploading images · 1 of 3", "No answer from the server. Trying again."
+    /// "Sending…", "Uploading images · 1 of 3", "No answer from the server. Trying again.", "Going back…"
     var line: String {
         switch status {
         case .uploading(let done, let total): "Uploading \(total == 1 ? "image" : "images") · \(done) of \(total)"
         case .sending: "Sending…"
         case .noAnswer: "No answer from the server. Trying again."
+        case .goingBack: "Going back…"
         }
     }
 }

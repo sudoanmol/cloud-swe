@@ -87,6 +87,19 @@ extension ComposerModel {
         }
     }
 
+    /// A message the server refused with no one waiting, such as one sent again after a relaunch: it comes back with
+    /// its images like any refused message, and their thumbnails are made off the main actor.
+    func giveBack(_ returned: OutboxReturned) {
+        let images = returned.images.map { ComposerImage(id: $0.id, state: .ready($0)) }
+        putBack(ComposerDraft(text: returned.message.text, images: images), because: returned.error)
+        for image in returned.images {
+            Task {
+                let thumbnail = await ComposerImageMaker.thumbnail(of: image.model.data)
+                updateImage(image.id) { $0.thumbnail = thumbnail.map { UIImage(cgImage: $0) } }
+            }
+        }
+    }
+
     /// Changes an image wherever it is now: in the composer or in the kept draft.
     private func updateImage(_ id: AttachmentID, _ change: (inout ComposerImage) -> Void) {
         var saved = self.saved

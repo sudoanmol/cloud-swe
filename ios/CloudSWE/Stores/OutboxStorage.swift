@@ -24,14 +24,16 @@ nonisolated struct OutboxRecord: Hashable, Sendable, Codable {
         var uploadedOriginal: Bool
     }
 
-    /// A new chat's first message, kept in its session creation's record so the two are one intent: after a restart
-    /// the outbox finishes the creation and then sends the message, and never leaves an empty chat behind. Its images
-    /// are the record's `images`, uploaded once the session exists.
-    struct FirstMessage: Hashable, Sendable, Codable {
+    /// A message that goes once the record's own request is answered, kept in the same record so the two are one
+    /// intent: a new chat's first message after its creation, or an edited message after the rewind before it. After
+    /// a restart the outbox finishes the first request and then sends the message, so a kill in between never leaves
+    /// an empty chat or a cut conversation without its new message. Its images are the record's `images`, uploaded
+    /// once the message's conversation is known.
+    struct FollowUp: Hashable, Sendable, Codable {
         let operationId: OperationID
         /// The message's UTF-8 JSON, encoded once like `requestBody`.
         let requestBody: Data
-        /// Where the message goes, set once the creation is confirmed.
+        /// Where the message goes, set from the first request's answer: the new chat, or the rewind's new conversation.
         var session: SessionID?
         var conversation: ConversationID?
 
@@ -48,22 +50,22 @@ nonisolated struct OutboxRecord: Hashable, Sendable, Codable {
     /// UTF-8 JSON bytes produced once by `JSONEncoder.cloudSWE`.
     let requestBody: Data
     var images: [StoredImage]
-    /// Only on a `createSession` that starts a chat.
-    var firstMessage: FirstMessage?
+    /// On a `createSession` that starts a chat, and on every `rewind` (the edited message).
+    var followUp: FollowUp?
 
-    /// The session the images go to: the message's, or a started chat's once it exists.
+    /// The session the images go to: the message's, or a follow-up's once its conversation is known.
     var imageSession: SessionID? {
         switch kind {
         case .submitMessage(let session, _): session
-        case .createSession: firstMessage?.session
-        case .cancelRun, .rewind: nil
+        case .createSession, .rewind: followUp?.session
+        case .cancelRun: nil
         }
     }
 
     var conversation: ConversationRef? {
         switch kind {
         case .createSession:
-            firstMessage?.target
+            followUp?.target
         case .submitMessage(let session, let conversation),
              .cancelRun(let session, let conversation),
              .rewind(let session, let conversation):
@@ -77,11 +79,11 @@ nonisolated struct OutboxRecord: Hashable, Sendable, Codable {
         switch kind {
         case .createSession:
             let decoded = try decoder.decode(DecodedCreateSessionRequest.self, from: requestBody)
-            guard let firstMessage else { return .createSession(decoded.request) }
-            let message = try decoder.decode(DecodedSubmitMessageRequest.self, from: firstMessage.requestBody)
+            guard let followUp else { return .createSession(decoded.request) }
+            let message = try decoder.decode(DecodedSubmitMessageRequest.self, from: followUp.requestBody)
             return .startChat(
                 request: decoded.request, message: message.request, imageIDs: images.map(\.id),
-                created: firstMessage.target)
+                created: followUp.target)
         case .submitMessage(let session, let conversation):
             let decoded = try decoder.decode(DecodedSubmitMessageRequest.self, from: requestBody)
             return .submitMessage(
@@ -97,10 +99,14 @@ nonisolated struct OutboxRecord: Hashable, Sendable, Codable {
             )
         case .rewind(let session, let conversation):
             let decoded = try decoder.decode(DecodedRewindRequest.self, from: requestBody)
+            guard let followUp else {
+                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "A rewind without its message"))
+            }
+            let message = try decoder.decode(DecodedSubmitMessageRequest.self, from: followUp.requestBody)
             return .rewind(
                 conversation: ConversationRef(session: session, conversation: conversation),
-                request: decoded.request
-            )
+                request: decoded.request, message: message.request, imageIDs: images.map(\.id),
+                rewound: followUp.target)
         }
     }
 }
@@ -136,8 +142,10 @@ nonisolated struct OutboxStorage: Sendable {
         itemDirectory(for: operationId).appending(component: filename, directoryHint: .notDirectory)
     }
 
-    /// Writes any image files first and `item.json` last, so a crash mid-write never leaves a half-written record.
-    func save(_ record: OutboxRecord, images: [OutboxImage]) throws {
+    /// Writes any image files first and `item.json` last, so a crash mid-write never leaves a half-written record. Runs
+    /// off the main actor: a message's images can be tens of megabytes.
+    @concurrent
+    func save(_ record: OutboxRecord, images: [OutboxImage]) async throws {
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: Self.directoryAttributes)
 
@@ -180,8 +188,31 @@ nonisolated struct OutboxStorage: Sendable {
         }
     }
 
-    func readImageData(operationId: OperationID, filename: String) throws -> Data {
+    /// Reads one saved image file, off the main actor.
+    @concurrent
+    func readImageData(operationId: OperationID, filename: String) async throws -> Data {
         try Data(contentsOf: fileURL(for: operationId, filename: filename))
+    }
+
+    /// The record's saved images, as they were enqueued. Nil if a file can't be read.
+    @concurrent
+    func readImages(of record: OutboxRecord) async -> [OutboxImage]? {
+        do {
+            return try record.images.map { stored in
+                let model = try Data(contentsOf: fileURL(for: record.operationId, filename: stored.modelFilename))
+                var original: OutboxImageFile?
+                if let filename = stored.originalFilename, let type = stored.originalMediaType {
+                    original = OutboxImageFile(
+                        data: try Data(contentsOf: fileURL(for: record.operationId, filename: filename)), mediaType: type)
+                }
+                return OutboxImage(
+                    id: stored.id, model: OutboxImageFile(data: model, mediaType: stored.modelMediaType),
+                    original: original)
+            }
+        } catch {
+            Self.logger.error("Failed to read outbox images of \(record.operationId.rawValue, privacy: .public)")
+            return nil
+        }
     }
 
     /// Loads every valid pending record in creation (`sequence`) order and removes incomplete folders left by crashes.

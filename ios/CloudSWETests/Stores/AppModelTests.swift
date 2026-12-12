@@ -59,3 +59,33 @@ struct AppModelSignOutTests {
         #expect(other.chat(id) !== app.chat(id))
     }
 }
+
+@Suite(.timeLimit(.minutes(1)))
+struct AppModelOutboxTests {
+    @Test func aMessageRefusedAfterARelaunchComesBackToItsChatsComposer() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "app-model-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let session = SampleState.darkModeChat
+        let chat = ConversationRef(session: session.id, conversation: session.activeConversationId)
+        let message = SubmitMessageRequest(operationId: .random(), mode: .reject, text: "Fix the header")
+
+        // The last run of the app left the message unsent, as a refused token does.
+        var before: Outbox? = Outbox(
+            service: OutboxTestService(onSubmit: { _, _, _ in throw ServiceError.signedOut }), directory: folder,
+            sleep: { _ in })
+        await #expect(throws: ServiceError.signedOut) { try await before?.send(message, to: chat) }
+        before = nil
+
+        let refusal = ServiceError.api(
+            code: .known(.conversationNotActive), message: "This conversation was rewound.", status: 409)
+        let service = SampleService(.chats)
+        service.onNext(.submitMessage, .fail(refusal))
+        let app = AppModel(auth: FlagAuth(), service: service, outboxDirectory: folder)
+        await app.outbox.waitUntilIdle()
+
+        #expect(service.calls(to: .submitMessage).count == 1)
+        #expect(app.drafts[.session(session.id)].draft.text == "Fix the header")
+        #expect(app.chat(session.id).composer.notice == ComposerModel.message(for: refusal))
+        #expect(app.outbox.pending.isEmpty)
+    }
+}

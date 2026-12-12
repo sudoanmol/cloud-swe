@@ -20,6 +20,9 @@ final class ComposerModel {
     /// Runs a stop was accepted for. Accepted is not stopped: the session says `cancelling`, then `cancelled`, and
     /// until it does the button may still read Stop, so a second tap mustn't send a second cancel.
     private(set) var stopped: Set<RunID> = []
+    /// Waiting messages taken back or dropped. Their pills stay hidden after the cancel answers, until the session
+    /// stops listing them, which its next update does.
+    private(set) var withdrawn: Set<RunID> = []
     /// True while the edit confirmation (13d) is up.
     var isConfirmingEdit = false
     /// A plain line shown above the composer after something didn't work.
@@ -114,7 +117,9 @@ final class ComposerModel {
 
     // MARK: Send
 
-    /// Sends the draft. During a run it steers; there is no queue. While editing, it asks first.
+    /// Sends the draft. During a run it steers; there is no queue. It steers too while an earlier message of this
+    /// chat is still in the outbox: that one may start a run first, and a steer to an idle chat starts normally.
+    /// While editing, it asks first.
     func send(in context: ComposerContext) {
         guard canSend, !isSubmitting else { return }
         if edit != nil {
@@ -125,8 +130,9 @@ final class ComposerModel {
         case .newChat(let submit):
             submitKeepingDraft(through: submit)
         case .chat(let outbox, _):
+            let queued = context.conversation.map { !outbox.pendingMessages(in: $0).isEmpty } ?? false
             let (submission, sent) = takeSubmission()
-            let mode: MessageMode = context.isBusy ? .steer : .reject
+            let mode: MessageMode = context.isBusy || queued ? .steer : .reject
             Task { await deliver(submission, mode: mode, sent: sent, through: outbox, in: context) }
         }
     }
@@ -234,14 +240,22 @@ final class ComposerModel {
         cancel(input.runId, restoring: false, in: context)
     }
 
-    /// Messages sent from this chat that the server hasn't taken yet: their images uploading, or no answer so far.
+    /// Messages sent from this chat that the server hasn't taken yet: their images uploading, or no answer so far. An
+    /// edit's rewind shows as going back until it is answered; then its message shows like any other, here or in
+    /// the conversation the rewind made.
     func sending(in context: ComposerContext) -> [ComposerSending] {
         guard case .chat(let outbox, _) = target, let conversation = context.conversation else { return [] }
-        return outbox.pendingMessages(in: conversation).compactMap { item in
+        return outbox.pending(for: conversation.session).compactMap { item in
             let request: SubmitMessageRequest
             switch item.kind {
-            case .submitMessage(_, let message, _), .startChat(_, let message, _, _): request = message
-            case .createSession, .cancelRun, .rewind: return nil
+            case .submitMessage(let to, let message, _) where to == conversation: request = message
+            case .startChat(_, let message, _, let created) where created == conversation: request = message
+            case .rewind(let from, _, let message, _, nil) where from == conversation:
+                let status: ComposerSending.Status = if case .retrying = item.status { .noAnswer } else { .goingBack }
+                return ComposerSending(id: item.id, text: message.text, status: status)
+            case .rewind(let from, _, let message, _, let rewound?) where from == conversation || rewound == conversation:
+                request = message
+            default: return nil
             }
             let images = request.attachments?.count ?? 0
             let uploaded = outbox.uploadedImages[item.id] ?? 0
@@ -255,7 +269,7 @@ final class ComposerModel {
 
     /// The waiting messages to show as pills: those not yet picked up and not being taken back.
     func waiting(in context: ComposerContext) -> [PendingInput] {
-        context.waiting.filter { cancels[$0.runId] == nil }
+        context.waiting.filter { cancels[$0.runId] == nil && !withdrawn.contains($0.runId) }
     }
 
     private func cancel(_ run: RunID, restoring: Bool, in context: ComposerContext) {
@@ -269,6 +283,9 @@ final class ComposerModel {
             do {
                 let response = try await outbox.cancelRun(CancelRunRequest(operationId: operation, runId: run), in: conversation)
                 if run == context.activeRun { stopped.insert(run) }
+                // Only runs the session may still list are worth keeping hidden.
+                withdrawn.formIntersection(context.pending.map(\.runId))
+                withdrawn.insert(run)
                 if restoring { restore(response.restoredMessages, in: conversation.session) }
             } catch let error as ServiceError where error.code == .runNotActive {
                 // The model took it first, or the run already ended: nothing to bring back.
@@ -330,36 +347,38 @@ final class ComposerModel {
         return "\(messages) removed from the chat for good. Files the agent changed stay as they are."
     }
 
-    /// "Remove and send": rewinds to just before the message, then sends the new text to the new conversation.
+    /// "Remove and send": rewinds to just before the message, then sends the new text to the new conversation. The
+    /// outbox holds both as one item, so a kill in between still sends the message after the rewind. The chat moves
+    /// to the new conversation as soon as the rewind is answered.
     func confirmEdit(in context: ComposerContext) {
         isConfirmingEdit = false
-        guard var edit = saved.edit, canSend, case .chat(let outbox, _) = target, let conversation = context.conversation
+        guard let edit = saved.edit, canSend, case .chat(let outbox, _) = target, let conversation = context.conversation
         else { return }
         let rewindID = edit.rewindOperation ?? .random()
-        edit.rewindOperation = rewindID
         let (submission, sent) = takeSubmission()
         saved.edit = nil
         draft = edit.stashed
         Task {
-            let receipt: RewindReceipt
+            var rewound = false
             do {
-                receipt = try await outbox.rewind(RewindRequest(operationId: rewindID, before: edit.entry), in: conversation)
+                try await outbox.rewind(
+                    RewindRequest(operationId: rewindID, before: edit.entry), in: conversation,
+                    thenSend: submission.request(mode: .reject), images: submission.images
+                ) { receipt in
+                    rewound = true
+                    onRewound?(receipt, edit.entry)
+                }
+            } catch is CancellationError {
+            } catch ServiceError.signedOut {
+                // The outbox keeps the rewind and its message, and sends both after sign-in.
             } catch {
-                // After a sign-out the outbox still holds the rewind; sending again reuses its operation ID.
-                if error is CancellationError { return }
+                guard !rewound else { return putBack(sent, because: error) }
+                // The rewind was refused, so nothing was cut: the edit comes back as it was.
                 noteMoved(error)
                 saved.edit = ComposerEdit(
                     entry: edit.entry, laterMessages: edit.laterMessages, stashed: draft, rewindOperation: rewindID)
                 draft = sent
                 notice = Self.message(for: error)
-                return
-            }
-            onRewound?(receipt, edit.entry)
-            let next = ConversationRef(session: conversation.session, conversation: receipt.conversationId)
-            do {
-                try await outbox.send(submission.request(mode: .reject), images: submission.images, to: next)
-            } catch {
-                putBack(sent, because: error)
             }
         }
     }

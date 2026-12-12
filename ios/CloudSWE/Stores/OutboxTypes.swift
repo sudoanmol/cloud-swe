@@ -30,7 +30,11 @@ nonisolated struct OutboxItem: Hashable, Sendable, Identifiable {
             created: ConversationRef?)
         case submitMessage(conversation: ConversationRef, request: SubmitMessageRequest, imageIDs: [AttachmentID])
         case cancelRun(conversation: ConversationRef, request: CancelRunRequest)
-        case rewind(conversation: ConversationRef, request: RewindRequest)
+        /// An edit: the rewind before the edited message, then the new text. `rewound` is the new conversation the
+        /// message goes to, once the rewind is answered.
+        case rewind(
+            conversation: ConversationRef, request: RewindRequest, message: SubmitMessageRequest,
+            imageIDs: [AttachmentID], rewound: ConversationRef?)
     }
 
     enum Status: Hashable, Sendable {
@@ -52,14 +56,15 @@ nonisolated struct OutboxItem: Hashable, Sendable, Identifiable {
         conversation?.session
     }
 
-    /// The conversation this item targets, or `nil` for session creation.
+    /// The conversation this item targets now, or `nil` before its session exists. An edit targets its new
+    /// conversation once rewound.
     var conversation: ConversationRef? {
         switch kind {
         case .createSession: nil
         case .startChat(_, _, _, let created): created
         case .submitMessage(let conversation, _, _): conversation
         case .cancelRun(let conversation, _): conversation
-        case .rewind(let conversation, _): conversation
+        case .rewind(let conversation, _, _, _, let rewound): rewound ?? conversation
         }
     }
 }
@@ -83,6 +88,17 @@ nonisolated struct OutboxEvent: Hashable, Sendable, Identifiable {
     let id: OperationID
     let sessionID: SessionID?
     let outcome: OutboxOutcome
+}
+
+/// A message the server refused for good when no caller was waiting to hear it, such as one sent again after a
+/// relaunch. It goes back to its chat's composer, as a refusal heard by its caller does.
+nonisolated struct OutboxReturned: Sendable {
+    /// The chat the message was for.
+    let session: SessionID
+    let message: SubmitMessageRequest
+    /// The images it carried; empty when their files couldn't be read back.
+    let images: [OutboxImage]
+    let error: ServiceError
 }
 
 /// Retry schedule for attempts that got no answer or an unconfirmed 503: 1, 2, 4, 8, then every 15 seconds.
@@ -149,13 +165,16 @@ nonisolated struct OutboxStep: Sendable {
         case uploadImage(index: Int, session: SessionID, id: AttachmentID, filename: String, mediaType: ImageMediaType, original: Bool)
         /// A started chat's creation, before its first message.
         case createChat(CreateSessionRequest)
+        /// An edit's rewind, before its message.
+        case rewind(ConversationRef, RewindRequest)
         case mutate(OutboxItem.Kind)
     }
 
     enum Progress: Sendable {
         case uploadedImage(index: Int, original: Bool)
-        /// A started chat's session exists; its first message is next.
-        case createdSession(CreateSessionResponse)
+        /// The record's own request was answered (a chat created, a rewind done); its follow-up message is next, to
+        /// the conversation given.
+        case answered(OutboxAnswer, followUpTo: ConversationRef)
         case finished(OutboxAnswer)
     }
 
@@ -168,6 +187,11 @@ nonisolated struct OutboxStep: Sendable {
         // A new chat is created first: its images need the session.
         if case .startChat(let request, _, _, nil) = itemKind {
             return OutboxStep(operationId: record.operationId, action: .createChat(request), skippedAnyUpload: false)
+        }
+        // An edit's rewind goes first: its message goes to the conversation the rewind makes.
+        if case .rewind(let conversation, let request, _, _, nil) = itemKind {
+            return OutboxStep(
+                operationId: record.operationId, action: .rewind(conversation, request), skippedAnyUpload: false)
         }
         if let session = record.imageSession {
             for (index, image) in record.images.enumerated() {
@@ -206,12 +230,19 @@ nonisolated struct OutboxStep: Sendable {
     func run(service: any CloudService, storage: OutboxStorage) async throws -> Progress {
         switch action {
         case .uploadImage(let index, let session, let id, let filename, let mediaType, let original):
-            let data = try storage.readImageData(operationId: operationId, filename: filename)
+            let data = try await storage.readImageData(operationId: operationId, filename: filename)
             _ = try await service.uploadAttachment(id, in: session, data: data, mediaType: mediaType, original: original)
             return .uploadedImage(index: index, original: original)
 
         case .createChat(let request):
-            return .createdSession(try await service.createSession(request))
+            let response = try await service.createSession(request)
+            let created = ConversationRef(session: response.session.id, conversation: response.session.activeConversationId)
+            return .answered(.createdSession(response), followUpTo: created)
+
+        case .rewind(let conversation, let request):
+            let receipt = try await service.rewind(request, in: conversation)
+            let rewound = ConversationRef(session: conversation.session, conversation: receipt.conversationId)
+            return .answered(.rewound(receipt), followUpTo: rewound)
 
         case .mutate(.createSession(let request)):
             return .finished(.createdSession(try await service.createSession(request)))
@@ -226,8 +257,9 @@ nonisolated struct OutboxStep: Sendable {
         case .mutate(.cancelRun(let conversation, let request)):
             return .finished(.cancelledRun(try await service.cancelRun(request, in: conversation)))
 
-        case .mutate(.rewind(let conversation, let request)):
-            return .finished(.rewound(try await service.rewind(request, in: conversation)))
+        case .mutate(.rewind(_, _, let message, _, let rewound)):
+            guard let rewound else { preconditionFailure("An edited message is sent only after its rewind") }
+            return .finished(.submittedMessage(try await service.submitMessage(message, to: rewound)))
         }
     }
 }

@@ -148,7 +148,7 @@ struct OutboxTests {
 
         let response = try await outbox.createSession(request)
         #expect(response.operationId == opID)
-        #expect(outbox.pendingCreations.isEmpty)
+        #expect(outbox.pending.isEmpty)
 
         let calls = await service.calls
         #expect(calls.count == 3)
@@ -192,18 +192,26 @@ struct OutboxTests {
         #expect(cancelResponse.operationId == cancelOp)
 
         let rewindRequest = RewindRequest(operationId: rewindOp, before: EntryID("12"))
-        let rewindReceipt = try await outbox.rewind(rewindRequest, in: conversationA)
-        #expect(rewindReceipt.operationId == rewindOp)
+        let edited = SubmitMessageRequest(operationId: .random(), mode: .reject, text: "Edited")
+        var rewound: [OperationID] = []
+        let editReceipt = try await outbox.rewind(rewindRequest, in: conversationA, thenSend: edited) {
+            rewound.append($0.operationId)
+        }
+        #expect(rewound == [rewindOp])
+        #expect(editReceipt.operationId == edited.operationId)
 
         #expect(outbox.pending.isEmpty)
         let calls = await service.calls
-        #expect(calls.count == 4)
+        #expect(calls.count == 5)
         let cancelBody = try JSONEncoder.cloudSWE.encode(cancelRequest)
         let rewindBody = try JSONEncoder.cloudSWE.encode(rewindRequest)
         #expect(calls[0] == .cancelRun(operationId: cancelOp, conversation: conversationA, body: cancelBody))
         #expect(calls[1] == .cancelRun(operationId: cancelOp, conversation: conversationA, body: cancelBody))
         #expect(calls[2] == .rewind(operationId: rewindOp, conversation: conversationA, body: rewindBody))
         #expect(calls[3] == .rewind(operationId: rewindOp, conversation: conversationA, body: rewindBody))
+        let newConversation = ConversationRef(session: sessionA, conversation: ConversationID("2"))
+        #expect(calls[4] == .submitMessage(
+            operationId: edited.operationId, conversation: newConversation, body: try JSONEncoder.cloudSWE.encode(edited)))
     }
 
     // MARK: - Final refusals
@@ -357,6 +365,7 @@ struct OutboxTests {
         let rewindOp = OperationID.random()
         let createReq = CreateSessionRequest(operationId: createOp, repo: InitialRepo(url: "https://github.com/octo/app"))
         let rewindReq = RewindRequest(operationId: rewindOp, before: EntryID("7"))
+        let edited = SubmitMessageRequest(operationId: .random(), mode: .reject, text: "Edited")
 
         // Persist directly through outbox1 while paused on signedOut, then drop outbox1.
         let service1 = OutboxTestService(
@@ -368,13 +377,13 @@ struct OutboxTests {
             try await outbox1?.createSession(createReq)
         }
         await #expect(throws: ServiceError.signedOut) {
-            try await outbox1?.rewind(rewindReq, in: conversationA)
+            try await outbox1?.rewind(rewindReq, in: conversationA, thenSend: edited)
         }
         outbox1 = nil
 
         let service2 = OutboxTestService()
         let outbox2 = Outbox(service: service2, directory: dir, sleep: { _ in })
-        #expect(outbox2.pendingCreations.count == 1)
+        #expect(outbox2.pending.count(where: { $0.sessionID == nil }) == 1)
         #expect(outbox2.pending(for: sessionA).count == 1)
 
         outbox2.resume()
@@ -385,6 +394,10 @@ struct OutboxTests {
         #expect(calls == [
             .createSession(operationId: createOp, body: try JSONEncoder.cloudSWE.encode(createReq)),
             .rewind(operationId: rewindOp, conversation: conversationA, body: try JSONEncoder.cloudSWE.encode(rewindReq)),
+            .submitMessage(
+                operationId: edited.operationId,
+                conversation: ConversationRef(session: sessionA, conversation: ConversationID("2")),
+                body: try JSONEncoder.cloudSWE.encode(edited)),
         ])
     }
 

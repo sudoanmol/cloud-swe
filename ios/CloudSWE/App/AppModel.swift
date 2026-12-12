@@ -41,6 +41,8 @@ final class AppModel {
             readState.reset()
         }
         sessions.openChatSessions = { [weak self] in self?.chats.values.compactMap { $0.store?.session } ?? [] }
+        // A message refused with no one waiting, such as one sent again below, goes back to its chat's composer.
+        outbox.onReturned = { [weak self] returned in self?.chat(returned.session).composer.giveBack(returned) }
         // Requests the last run of the app left unanswered are sent again, under their saved operation IDs.
         outbox.resume()
     }
