@@ -86,7 +86,7 @@ struct InboxUpdateRow: View {
         case .finished(let chat), .failed(let chat, _):
             InboxFormat.title(of: chat)
         case .unread(let chat):
-            chat.preview ?? InboxFormat.statusWord(of: chat)
+            chat.preview.map(PreviewText.plain) ?? InboxFormat.statusWord(of: chat)
         }
     }
 
