@@ -22,7 +22,6 @@ final class AppModel {
     @ObservationIgnored private var chats: [SessionID: ChatModel] = [:]
 
     init(auth: any Authenticating, service: any CloudService, outboxDirectory: URL = AppModel.outboxDirectory) {
-        self.auth = auth
         self.service = service
         sessions = SessionListStore(service: service)
         environments = EnvironmentStore(service: service)
@@ -31,6 +30,14 @@ final class AppModel {
         outbox = Outbox(service: service, directory: outboxDirectory)
         newChat = NewChatModel(
             environments: environments, modelKey: modelKey, sessions: sessions, outbox: outbox, drafts: drafts)
+        // An explicit sign-out also forgets what this phone kept of the account; a refused token does not, so the
+        // messages it left unsent go out after the next sign-in.
+        let readState = readState
+        self.auth = ExplicitSignOut(wrapping: auth) {
+            try? FileManager.default.removeItem(at: outboxDirectory)
+            readState.reset()
+        }
+        sessions.openChatSessions = { [weak self] in self?.chats.values.compactMap { $0.store?.session } ?? [] }
         // Requests the last run of the app left unanswered are sent again, under their saved operation IDs.
         outbox.resume()
     }
@@ -43,7 +50,49 @@ final class AppModel {
         return chat
     }
 
+    /// The app is in the foreground again: lists fetched a moment ago stay as they are.
+    func becameActive() async {
+        await sessions.refreshLoaded(ifOlderThan: SessionListStore.foregroundRefreshAfter)
+    }
+
+    /// The network is back: whatever failed for want of it loads again.
+    func connectionRestored() async {
+        async let lists: Void = sessions.refreshLoaded()
+        async let environments: Void = reload(environments.environments)
+        async let key: Void = reloadKey()
+        _ = await (lists, environments, key)
+    }
+
+    private func reload<Row: Identifiable & Sendable>(_ list: RemoteList<Row>) async {
+        if list.error != nil { await list.refresh() }
+    }
+
+    private func reloadKey() async {
+        if modelKey.error != nil { await modelKey.refresh() }
+    }
+
     static var outboxDirectory: URL {
         URL.applicationSupportDirectory.appending(path: "Outbox", directoryHint: .isDirectory)
+    }
+}
+
+/// The sign-out Settings offers: it forgets the account's local leftovers first, then signs out. The sign-out a refused
+/// token causes goes to the real `Authenticating` and skips this.
+private final class ExplicitSignOut: Authenticating {
+    private let inner: any Authenticating
+    private let forget: () -> Void
+
+    init(wrapping inner: any Authenticating, forget: @escaping () -> Void) {
+        self.inner = inner
+        self.forget = forget
+    }
+
+    var isSignedIn: Bool { inner.isSignedIn }
+
+    func signIn() async throws { try await inner.signIn() }
+
+    func signOut() {
+        inner.signOut()
+        forget()
     }
 }

@@ -40,6 +40,9 @@ struct RootView: View {
 private struct LiveApp: View {
     @State private var signIn: SignIn
     @State private var app: AppModel?
+    @State private var connection = ConnectionMonitor()
+
+    @Environment(\.scenePhase) private var scenePhase
 
     init(server: URL) {
         _signIn = State(initialValue: SignIn(server: server))
@@ -57,6 +60,22 @@ private struct LiveApp: View {
         }
         .onChange(of: signIn.isSignedIn, initial: true) { _, signedIn in
             app = signedIn ? AppModel(auth: signIn, service: signIn.client) : nil
+        }
+        // Coming back to the app shows the chats as they are now (nothing polls while it is in front).
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, let app else { return }
+            Task { await app.becameActive() }
+        }
+        // Coming back from a chat shows the run state it ended on, without waiting for the tab's own refresh.
+        .onChange(of: app?.navigator.isInChat ?? false) { wasInChat, isInChat in
+            guard wasInChat, !isInChat, let app else { return }
+            Task { await app.sessions.refreshLoaded(ifOlderThan: 1) }
+        }
+        // A list that failed for want of a connection loads again by itself when one is back.
+        .task { connection.start() }
+        .onChange(of: connection.isOnline) { _, isOnline in
+            guard isOnline, let app else { return }
+            Task { await app.connectionRestored() }
         }
     }
 }
@@ -86,3 +105,10 @@ private final class SampleAuth: Authenticating {
     }
 }
 #endif
+
+private extension Navigator {
+    /// Some tab has a chat open.
+    var isInChat: Bool {
+        paths.values.contains { path in path.contains { if case .chat = $0 { true } else { false } } }
+    }
+}
