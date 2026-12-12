@@ -1,14 +1,14 @@
 import Foundation
 
 /// Every place a screen can push onto the navigation stack. A screen links with `NavigationLink(value:)` or appends
-/// to the path; the root view owns the one `navigationDestination(for: Route.self)`. Frozen after Phase 0.
+/// to the path; the root view owns the one `navigationDestination(for: Route.self)`.
 nonisolated enum Route: Hashable, Sendable {
     case chat(SessionID)
     case apiKey
     case environment(name: String)
     /// A chat's steps. `turn` is the first entry of one turn to show alone; nil shows the whole chat.
     case workLog(SessionID, turn: EntryID?)
-    /// One tool call's full output (12), named by its transcript entry.
+    /// One tool call's full output, named by its transcript entry.
     case commandOutput(SessionID, EntryID)
     case backgroundCommands(SessionID)
     case backgroundOutput(SessionID, commandID: String)

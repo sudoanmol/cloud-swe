@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The gallery entries this folder owns. One per screen and state on the board.
+    /// The gallery entries this folder owns. One per screen and state.
     static var workLog: [GalleryEntry] {
         #if DEBUG
         WorkLogGallery.entries
@@ -67,7 +67,7 @@ private struct WorkLogSheet: View {
     }
 }
 
-/// A command's sheet, from 12's samples.
+/// A command's sheet, from the command output samples.
 private struct CommandSheet: View {
     let kind: WorkLogSamples.CommandKind
 

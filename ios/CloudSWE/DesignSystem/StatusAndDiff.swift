@@ -59,7 +59,7 @@ nonisolated enum DSStatusTone: Hashable, Sendable {
     }
 }
 
-/// Circular status dot matching the board's three sizes (6pt pill, 8pt medium, 10pt active row)
+/// Circular status dot in three sizes (6pt pill, 8pt medium, 10pt active row)
 /// with an optional running halo and Differentiate Without Color fallback.
 struct DSStatusDot: View {
     enum Size {

@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// 03 Inbox and 03b Inbox empty, plus the loading and failed states the board doesn't draw.
+    /// Inbox and Inbox empty, plus the loading and failed states.
     static var inbox: [GalleryEntry] {
         #if DEBUG
         return [

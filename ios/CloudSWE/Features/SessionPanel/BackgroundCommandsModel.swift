@@ -1,8 +1,9 @@
 import Foundation
 import Observation
 
-/// 16b's list state: the commands a session snapshot holds, and the one stop this screen asked for. A stop replaces its
-/// command with the server's answer, so a sleeping sandbox's `running(stopping: true)` shows at once.
+/// The background commands list's state: the commands a session snapshot holds, and the one stop this screen asked
+/// for. A stop replaces its command with the server's answer, so a sleeping sandbox's `running(stopping: true)` shows
+/// at once.
 @Observable
 final class BackgroundCommandsModel {
     private(set) var commands: [BackgroundCommand]

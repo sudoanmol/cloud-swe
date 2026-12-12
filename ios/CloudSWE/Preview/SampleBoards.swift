@@ -1,10 +1,10 @@
 #if DEBUG
 import Foundation
 
-/// The accounts the design board draws. Chats keep their IDs across them, since an ID comes from a title.
+/// The sample accounts. Chats keep their IDs across them, since an ID comes from a title.
 nonisolated extension SampleState {
-    /// 04 Chats and 04d Chats archived, with three environments, a saved key and a sandbox to browse. The running chat
-    /// (09, 16b) and the finished one (13, 16) have transcripts.
+    /// Chats and Chats archived, with three environments, a saved key and a sandbox to browse. The running chat
+    /// and the finished one have transcripts.
     static var chats: SampleState {
         var state = SampleState()
         state.add(retryChat, preview: "Backoff is in. Running the proxy tests against it now.", entries: retryEntries)
@@ -48,7 +48,7 @@ nonisolated extension SampleState {
         return state
     }
 
-    /// 03 Inbox: a secret request, a chat with two questions in one request, and two updates.
+    /// Inbox: a secret request, a chat with two questions in one request, and two updates.
     static var inbox: SampleState {
         var state = SampleState()
         state.add(
@@ -63,7 +63,8 @@ nonisolated extension SampleState {
         return state
     }
 
-    /// 05 Search for `retry`: `chats` plus the two matches the main board doesn't show. (05b searches `chats`.)
+    /// Search for `retry`: `chats` plus the two matches the main list doesn't show. (The no-results search uses
+    /// `chats`.)
     static var search: SampleState {
         var state = chats
         state.add(
@@ -146,7 +147,7 @@ nonisolated extension SampleState {
         ]
     }
 
-    /// The workspace of 19, 19b, 18 and 18b.
+    /// The workspace of Files, File view, Changes and Compare.
     private mutating func addSandbox() {
         let source = "cloud-swe/server/src"
         for listing in [

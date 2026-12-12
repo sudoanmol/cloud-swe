@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// One entry in a folder or in search results (19): a folder in the system font with a chevron, a file in mono, with
+/// One entry in a folder or in search results: a folder in the system font with a chevron, a file in mono, with
 /// its icons lined up across both. A search result also shows the folder it is in.
 struct FileRow: View {
     let entry: FileEntry

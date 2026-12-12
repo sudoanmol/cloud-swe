@@ -4,7 +4,7 @@ import UIKit
 /// Reads one picked image's bytes, such as a `PhotosPickerItem`'s.
 typealias ComposerImageSource = @Sendable () async throws -> Data
 
-/// Dictation in progress (09e). The words show in the composer as they are heard; nothing is typed in until done.
+/// Dictation in progress. The words show in the composer as they are heard; nothing is typed in until done.
 struct ComposerListening: Equatable {
     static let bars = 32
 

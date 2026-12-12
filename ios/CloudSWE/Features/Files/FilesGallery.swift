@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The gallery entries this folder owns. One per screen and state on the board.
+    /// The gallery entries this folder owns. One per screen and state.
     static var files: [GalleryEntry] {
         #if DEBUG
         FilesGallery.folders + FilesGallery.fileViews
@@ -81,7 +81,7 @@ private enum FilesGallery {
     static let seedData = "cloud-swe/server/test/fixtures/seed-data.json"
     static let architecture = "cloud-swe/docs/architecture.png"
 
-    /// `.chats` with the two files 19e and 19f open.
+    /// `.chats` with a file over the server's limit and a binary file to open.
     static func service(_ prepare: (SampleService) -> Void) -> SampleService {
         let service = SampleService(.chats)
         service.update { state in

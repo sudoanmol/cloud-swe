@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - Sheet Header
 
-/// Reusable modal sheet header with optional drag indicator, matching both board header layouts:
+/// Reusable modal sheet header with optional drag indicator, in two layouts:
 /// 1. Centered title (`New chat`, `Model`, `Repository`, `Command`, `Background commands`) with leading/trailing 44pt buttons.
 /// 2. Leading title + subtitle (`Work log`) with trailing close button.
 struct DSSheetHeader<Leading: View, Trailing: View>: View {
@@ -269,7 +269,7 @@ struct DSBannerCard: View {
 
 // MARK: - Docked Request Card Shell
 
-/// Floating bottom-docked glass card shell shared by Chat Question (10) and Secret Request (11).
+/// Floating bottom-docked glass card shell shared by the question card and the secret request card.
 struct DSDockedRequestCard<Content: View, Footer: View>: View {
     struct Pager {
         let currentIndex: Int

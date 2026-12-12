@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The gallery entries this folder owns. One per screen and state on the board.
+    /// The gallery entries this folder owns. One per screen and state.
     static var chats: [GalleryEntry] {
         #if DEBUG
         chatList + search
@@ -18,7 +18,7 @@ extension GalleryCatalog {
             GalleryEntry("chats", artboard: "04 Chats") { ChatsSample() },
             // The system reveals swipe actions and lifts the preview only for a finger: swipe the third row left.
             GalleryEntry("chats", state: "swipe", artboard: "04b Chats swipe") { ChatsSample() },
-            // Long-press the third row. The card shows the message the board writes out on it.
+            // Long-press the third row. The card shows the message written out in full.
             GalleryEntry("chats", state: "preview", artboard: "04c Chats preview") {
                 ChatsSample(state: .chatsWithLongNewestMessage)
             },
@@ -71,7 +71,7 @@ private final class ChatsWorld {
         readState = Self.readState(for: state)
     }
 
-    /// Only the scoreboard chat is unread, as the board draws it.
+    /// Only the scoreboard chat is unread.
     private static func readState(for state: SampleState) -> ReadState {
         let name = "chats-gallery"
         let defaults = UserDefaults(suiteName: name) ?? .standard
@@ -146,7 +146,7 @@ private struct SearchSample: View {
 }
 
 extension SampleState {
-    /// 04c: the long-pressed chat's newest message is the long one the card shows.
+    /// The long-pressed chat's newest message is the long one the card shows.
     fileprivate static var chatsWithLongNewestMessage: SampleState {
         var state = chats
         state.rewrite(darkModeChat.id) {
@@ -156,7 +156,7 @@ extension SampleState {
         return state
     }
 
-    /// 05 draws the keep-alive chat with no status, so here it has finished.
+    /// The Search screen shows the keep-alive chat with no status, so here it has finished.
     fileprivate static var searchAsDrawn: SampleState {
         var state = search
         state.rewrite(SessionID(Sample.uuid(for: "Fix the flaky keep-alive test"))) {

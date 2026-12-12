@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The GitHub octocat from the board's own 16 × 16 outline, drawn as one filled shape so it takes the button's ink.
+/// The GitHub octocat from its own 16 × 16 outline, drawn as one filled shape so it takes the button's ink.
 struct GitHubMark: View {
     var body: some View {
         GeometryReader { proxy in
@@ -50,7 +50,7 @@ struct GitHubMark: View {
     }
 }
 
-/// The sign-in screen's terminal prompt from the board's 24 × 24 outline: a chevron and a caret, stroked, not filled.
+/// The sign-in screen's terminal prompt from a 24 × 24 outline: a chevron and a caret, stroked, not filled.
 struct TerminalMark: View {
     var body: some View {
         GeometryReader { proxy in

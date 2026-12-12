@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 12: one background command's output. It reads when it opens, then every couple of seconds while the command runs
+/// One background command's output. It reads when it opens, then every couple of seconds while the command runs
 /// and the screen is open, appending what the command wrote since. A pull to refresh reads at once.
 struct BackgroundOutputScreen: View {
     let sessionID: SessionID

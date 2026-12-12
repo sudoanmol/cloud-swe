@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 18 Changes and its states: what changed in one of the session's repositories. It is pushed in a `NavigationStack`,
+/// Changes and its states: what changed in one of the session's repositories. It is pushed in a `NavigationStack`,
 /// whose bar has the way back.
 struct ChangesScreen: View {
     /// The chat's session as it is now, for its sandbox's state and its repositories.

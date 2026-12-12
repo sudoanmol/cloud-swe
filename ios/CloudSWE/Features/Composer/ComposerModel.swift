@@ -23,7 +23,7 @@ final class ComposerModel {
     /// Waiting messages taken back or dropped. Their pills stay hidden after the cancel answers, until the session
     /// stops listing them, which its next update does.
     private(set) var withdrawn: Set<RunID> = []
-    /// True while the edit confirmation (13d) is up.
+    /// True while the edit confirmation is up.
     var isConfirmingEdit = false
     /// A plain line shown above the composer after something didn't work.
     var notice: String?
@@ -348,7 +348,7 @@ final class ComposerModel {
         saved.kept = nil
     }
 
-    // MARK: Edit an earlier message (13c, 13d)
+    // MARK: Edit an earlier message
 
     /// Starts editing a message: its text (and images) fill the composer, and the draft there is put aside.
     func beginEditing(entry: EntryID, text: String, images: [AttachmentID] = [], laterMessages: Int, in session: SessionID) {

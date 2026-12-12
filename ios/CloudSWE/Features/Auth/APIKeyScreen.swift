@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 02 API key: whether the server has a model key and where it comes from, a secure field that replaces it, and
+/// API key: whether the server has a model key and where it comes from, a secure field that replaces it, and
 /// removal with a confirmation. Only a key the person saved can be removed: when the server's own key is in use, the
 /// screen says so and offers none, because deleting would turn that key off for the server too. The key goes to the
 /// server and is cleared from the field as soon as the call returns; nothing on this screen keeps it.
@@ -360,7 +360,7 @@ struct APIKeyScreen: View {
     }
 }
 
-/// A plain text action at the 44-point minimum height: the space around the words is the tap target, so the board's
+/// A plain text action at the 44-point minimum height: the space around the words is the tap target, so the
 /// compact look keeps a full-size control.
 private struct AuthTextButton: View {
     let title: String

@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Docked network-secret request card (`11 Secret request`), built on `DSDockedRequestCard`.
+/// Docked network-secret request card, built on `DSDockedRequestCard`.
 /// Shows the requested hosts plainly so the person can review, remove, or add hosts before saving.
 /// The secret value is typed into a `SecureField`, sent straight to `answerSecretRequest`, never persisted,
 /// and wiped on completion or dismissal.

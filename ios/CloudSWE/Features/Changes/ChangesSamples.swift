@@ -1,5 +1,5 @@
 #if DEBUG
-/// The changes the board's artboards show, for the gallery.
+/// Sample changes for the gallery.
 enum ChangesSamples {
     static var secondRepo: Repo { Sample.repo(url: "https://github.com/sudoanmol/bubbles", base: false) }
 
@@ -12,7 +12,7 @@ enum ChangesSamples {
             totals: totals ?? sample.totals, truncated: truncated)
     }
 
-    /// 18: three files, the counts the board shows.
+    /// Three files.
     static var board: Changes {
         changes(files: [
             Sample.fileChange(patch: CodeViewerSamples.proxyPatch),
@@ -22,7 +22,7 @@ enum ChangesSamples {
         ])
     }
 
-    /// 18d: more files than the server lists, one patch left out and a binary file.
+    /// More files than the server lists, one patch left out and a binary file.
     static var cutShort: Changes {
         changes(
             files: [

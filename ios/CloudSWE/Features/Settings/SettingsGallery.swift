@@ -2,7 +2,7 @@ import Observation
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The screens this folder owns: the board's Settings and Environment, plus their loading and failed states.
+    /// The screens this folder owns: Settings and Environment, plus their loading and failed states.
     static var settings: [GalleryEntry] {
         #if DEBUG
         SettingsGallery.entries
@@ -40,7 +40,7 @@ private enum SettingsGallery {
         ]
     }
 
-    /// 06's three environments, the saved key and 06b's staging environment.
+    /// Settings' three environments, the saved key and the staging environment.
     private static func settingsScreen(_ service: SampleService) -> some View {
         SettingsScreen(
             environmentStore: EnvironmentStore(service: service),

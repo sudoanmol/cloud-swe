@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Dynamic Type-scaled typography tokens matching the board's size scale.
+/// Dynamic Type-scaled typography tokens on the app's size scale.
 /// Allo for every word of text, OpenMono only for code: commands and their output, file names and paths, branches,
 /// commit SHAs, environment-variable and secret names, and repository slugs. A number that must not jitter (a timer,
 /// a count, a diff stat) is Allo with `.monospacedDigit()`, never mono.
@@ -213,7 +213,7 @@ nonisolated enum DSType {
     }
 }
 
-/// Applies board-matched tracking, casing, and colour for named text styles.
+/// Applies the tracking, casing, and colour for named text styles.
 extension View {
     func dsScreenTitleStyle() -> some View {
         font(DSType.screenTitle)

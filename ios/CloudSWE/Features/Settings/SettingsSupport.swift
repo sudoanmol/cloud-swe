@@ -20,8 +20,8 @@ nonisolated enum SettingsAppearance: String, CaseIterable, Identifiable, Sendabl
     }
 }
 
-/// The defaults a new chat starts with. The model picker (07b) writes the same two keys, so Settings and New chat
-/// always show one choice. The design opens on Opus 5.5 at Medium effort.
+/// The defaults a new chat starts with. The model picker writes the same two keys, so Settings and New chat
+/// always show one choice. A new chat starts on Opus 5.5 at Medium effort.
 nonisolated enum SettingsDefaults {
     static let modelKey = "defaultModel"
     static let effortKey = "defaultEffort"

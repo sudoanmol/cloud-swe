@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The state a read of the sandbox shows before it has anything: loading, waking the sandbox (18c, 19c), and why it
-/// failed (18f, 18g and the rest). Files and Changes both draw it, so a sleeping, deleted or busy sandbox looks the same
+/// The state a read of the sandbox shows before it has anything: loading, waking the sandbox, and why it
+/// failed. Files and Changes both draw it, so a sleeping, deleted or busy sandbox looks the same
 /// on either.
 struct SandboxStateView: View {
     enum Kind: Equatable {
@@ -73,7 +73,7 @@ extension SandboxStateView {
     }
 }
 
-/// A state in the middle of the space under a screen's header, a little above its centre as the board draws it. It
+/// A state in the middle of the space under a screen's header, a little above its centre. It
 /// scrolls, so `.refreshable` on it pulls to refresh.
 struct SandboxReadPage<Content: View>: View {
     @ViewBuilder let content: Content

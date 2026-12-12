@@ -1,7 +1,7 @@
 import PhotosUI
 import SwiftUI
 
-/// The message composer docked at the bottom of a chat (09, 09b, 09d, 09e, 13, 13c) and on the new-chat screen:
+/// The message composer docked at the bottom of a chat and on the new-chat screen:
 /// the strips above it (a waiting message, a kept draft, an edit in progress, a notice) and `DSComposerShell`.
 /// The owner places it and gives it the side margins.
 struct ComposerView: View {
@@ -194,7 +194,7 @@ struct ComposerView: View {
     }
 }
 
-/// A message on its way: a small spinner and where it is. Not drawn on the board; a plain system-styled line.
+/// A message on its way: a small spinner and where it is. A plain system-styled line.
 private struct SendingLine: View {
     let sending: ComposerSending
 

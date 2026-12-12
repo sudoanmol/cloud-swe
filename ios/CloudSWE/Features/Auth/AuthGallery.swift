@@ -2,7 +2,7 @@ import Observation
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The gallery entries this folder owns: sign-in and the API key, in each state the board and the load paths show.
+    /// The gallery entries this folder owns: sign-in and the API key, in each of their states and load paths.
     static var auth: [GalleryEntry] {
         #if DEBUG
         AuthGallery.entries

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The chat's "…" actions (15, 15b), as a system `Menu`'s content. The transcript's header owns the button and the
+/// The chat's "…" actions as a system `Menu`'s content. The transcript's header owns the button and the
 /// presentation; this view is only what the menu holds.
 ///
 /// Stop comes first and only while the composer says a stop belongs here (`showsStop`), and goes to the composer

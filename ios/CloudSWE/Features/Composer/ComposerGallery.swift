@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The gallery entries this folder owns. One per screen and state on the board.
+    /// The gallery entries this folder owns. One per screen and state.
     static var composer: [GalleryEntry] {
         #if DEBUG
         ComposerGallery.entries
@@ -65,7 +65,7 @@ private enum ComposerGallery {
         ]
     }
 
-    /// 09b: the server is retrying the model, and "Cap the wait at 60 seconds." waits for the next step.
+    /// The server is retrying the model, and "Cap the wait at 60 seconds." waits for the next step.
     static var retrying: Session {
         SampleState.retryChat.changing {
             $0.run = .retrying(
@@ -120,7 +120,7 @@ private final class ComposerGalleryRig {
         ComposerContext(session: store.session ?? session)
     }
 
-    /// 09b's draft: "Here is the 429 body" and two images.
+    /// A draft: "Here is the 429 body" and two images.
     func typeDraftWithImages() {
         model.text = "Here is the 429 body"
         model.addImages([Self.image(DSColor.surfaceMuted, DSColor.controlTrack), Self.image(DSColor.controlTrack, DSColor.grabber)])

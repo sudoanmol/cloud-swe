@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 03 Inbox: what waits on the person, as cards, and what has just happened, as rows. The chips narrow the list;
+/// Inbox: what waits on the person, as cards, and what has just happened, as rows. The chips narrow the list;
 /// requests open their chat, with that request first in its dock, and `Decline` answers a secret request in place.
 /// Loads on open, on pull to refresh and when the app becomes active again, never on a timer.
 struct InboxScreen: View {

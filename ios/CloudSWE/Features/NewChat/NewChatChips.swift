@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The row of choices on 07: the repository (opens 08), its branch, and the environment. Without a repository there is
-/// no branch to choose.
+/// The row of choices on New chat: the repository (opens the repository picker), its branch, and the environment.
+/// Without a repository there is no branch to choose.
 struct NewChatChips: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 

@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The gallery entries this folder owns. One per screen and state on the board.
+    /// The gallery entries this folder owns. One per screen and state.
     static var newChat: [GalleryEntry] {
         #if DEBUG
         NewChatGallery.entries
@@ -75,7 +75,7 @@ private enum NewChatGallery {
         ]
     }
 
-    /// 08's four recent repositories.
+    /// The repository picker's four recent repositories.
     static var repositories: SampleState {
         var state = SampleState()
         for (title, repo, usedAt) in [
@@ -112,7 +112,7 @@ private final class NewChatGalleryRig {
             outbox: Outbox(service: service, directory: directory), drafts: ComposerDrafts(), defaults: defaults)
     }
 
-    /// 07's choices and first message.
+    /// New chat's choices and first message.
     func fill() {
         model.repo = RepoChoice(pasted: "sudoanmol/cloud-swe")
         model.branch = "main"

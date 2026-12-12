@@ -52,7 +52,7 @@ struct InboxRequestCard: View {
         .shadow(color: DSColor.shadow.opacity(0.35), radius: 1, y: 1)
     }
 
-    /// Side by side under the text on the board. At accessibility sizes there is no room for two pills and a 48pt
+    /// Side by side under the text. At accessibility sizes there is no room for two pills and a 48pt
     /// indent, so they stack full width and the indent goes away.
     private var actions: some View {
         Group {

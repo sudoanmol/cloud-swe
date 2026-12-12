@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The code viewer on its own, on the board's sample data: `-screen code-diff` and `-screen code-file`.
+    /// The code viewer on its own, on sample data: `-screen code-diff` and `-screen code-file`.
     static var codeViewer: [GalleryEntry] {
         [
             GalleryEntry("code-diff", artboard: "18 Changes") {
@@ -47,7 +47,7 @@ private struct CodeFileSample: View {
     }
 }
 
-/// Sample data shaped like the server's (`protocol/fixtures/Changes.json`), with the board's file names.
+/// Sample data shaped like the server's (`protocol/fixtures/Changes.json`).
 enum CodeViewerSamples {
     static let proxyPath = "server/src/git/proxy.ts"
     static let testPath = "server/test/proxy.test.ts"
@@ -144,7 +144,7 @@ enum CodeViewerSamples {
         ]
     }
 
-    /// `proxy.ts` with lines 36 to 57 as on `19b File view`.
+    /// `proxy.ts` with lines 36 to 57 as in the file view.
     static var proxySource: String {
         let head = (1...35).map { $0 == 1 ? "// The Git proxy: every push and fetch from a sandbox goes through here." : $0 % 7 == 0 ? "" : "// \($0)" }
         let body = """

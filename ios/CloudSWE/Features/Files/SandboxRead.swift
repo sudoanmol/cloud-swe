@@ -41,7 +41,7 @@ final class SandboxRead<Value: Sendable> {
 }
 
 nonisolated enum SandboxPhase<Value> {
-    /// Nothing to show yet. `waking` when the read is waking the sandbox (19c).
+    /// Nothing to show yet. `waking` when the read is waking the sandbox.
     case loading(waking: Bool)
     case loaded(Value)
     case failed(SandboxFailure)
@@ -73,7 +73,7 @@ nonisolated enum SandboxFailure: Equatable {
         }
     }
 
-    /// A read of a sandbox that isn't running wakes it, which takes a few seconds (18c, 19c). A deleted one refuses at
+    /// A read of a sandbox that isn't running wakes it, which takes a few seconds. A deleted one refuses at
     /// once, and one the app hasn't heard about gets only a spinner.
     static func wakes(_ state: Workspace.State?) -> Bool {
         guard let state else { return false }

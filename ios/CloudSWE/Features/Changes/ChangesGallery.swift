@@ -86,7 +86,7 @@ extension GalleryCatalog {
     }
 }
 
-/// The sample chat of the board's Changes screens, its service and the model on it.
+/// The sample chat of the Changes screens, its service and the model on it.
 private struct ChangesWorld {
     let service: SampleService
     let session: Session

@@ -260,7 +260,7 @@ nonisolated enum WorkLogLayout {
         }
     }
 
-    /// The kinds the board groups when one model answer starts several at once. Only a call that succeeded joins one.
+    /// The kinds that group when one model answer starts several at once. Only a call that succeeded joins one.
     private static func groupKind(_ tool: ToolActivity) -> GroupKind? {
         guard case .succeeded = tool.outcome else { return nil }
         switch tool.name {

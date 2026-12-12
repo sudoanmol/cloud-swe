@@ -5,7 +5,7 @@ nonisolated struct ChatHeaderStatus: Hashable, Sendable {
     let word: String
     let tone: DSStatusTone
 
-    /// - Parameter holdsUncertainTool: a committed command's outcome is still unknown (09g).
+    /// - Parameter holdsUncertainTool: a committed command's outcome is still unknown.
     init(session: Session, holdsUncertainTool: Bool) {
         let needsYou = session.questions.contains { $0.state == .pending }
             || session.secretRequests.contains { $0.state.known == .pending }

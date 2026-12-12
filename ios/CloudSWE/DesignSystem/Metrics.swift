@@ -1,7 +1,7 @@
 import CoreFoundation
 import SwiftUI
 
-/// Spacing constants repeated across the design board.
+/// Spacing constants used across the app.
 nonisolated enum DSSpacing {
     static let xxs: CGFloat = 4
     static let xs: CGFloat = 6
@@ -29,7 +29,7 @@ nonisolated enum DSSpacing {
     static let chatSectionIndent: CGFloat = 44
 }
 
-/// Corner radius constants taken directly from the board markup.
+/// Corner radius constants.
 nonisolated enum DSRadius {
     static let xs: CGFloat = 6
     /// Settings 30x30 icon badge.
@@ -56,9 +56,9 @@ nonisolated enum DSRadius {
     static let sheet: CGFloat = 38
 }
 
-/// Control sizes, row heights, and icon dimensions repeated on the board.
+/// Control sizes, row heights, and icon dimensions used across the app.
 nonisolated enum DSSize {
-    /// Minimum interactive touch target (HIG & board rule).
+    /// Minimum interactive touch target (HIG rule).
     static let minTapTarget: CGFloat = 44
 
     /// Glass circle buttons (back, close, more, compose, filter, copy) and composer icon buttons.

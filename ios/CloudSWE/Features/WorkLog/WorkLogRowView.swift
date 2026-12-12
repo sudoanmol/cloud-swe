@@ -7,7 +7,7 @@ struct WorkLogActions {
     var openLink: (URL) -> Void
 }
 
-/// One step of 17's work log: a circle icon, what happened, and either a disclosure for its calls or the place it
+/// One step of the work log: a circle icon, what happened, and either a disclosure for its calls or the place it
 /// opens. A row is one button: a tool call opens its detail, a group's calls and a long thought open below it.
 struct WorkLogRowView: View {
     @Environment(\.dynamicTypeSize) private var typeSize

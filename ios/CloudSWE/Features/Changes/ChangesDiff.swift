@@ -91,7 +91,7 @@ struct ChangesDiff: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(DSPressButtonStyle())
-            // The tap target reaches past the row, which stays as tall as the board draws it.
+            // The tap target reaches past the row, without making it taller.
             .padding(.vertical, -DSSpacing.xxs)
         }
     }

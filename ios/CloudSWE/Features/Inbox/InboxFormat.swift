@@ -2,7 +2,7 @@ import Foundation
 
 /// The words the Inbox puts around its data, as plain strings so the cards, the rows and the tests all agree.
 nonisolated enum InboxFormat {
-    /// A short age the way the board draws it: `2m`, `5h`, `Sat`, then `Nov 10` for anything a week old or older.
+    /// A short age: `2m`, `5h`, `Sat`, then `Nov 10` for anything a week old or older.
     static func relativeTime(_ date: Date, now: Date, locale: Locale = .current) -> String {
         let seconds = now.timeIntervalSince(date)
         if seconds < 60 { return "now" }
@@ -19,7 +19,7 @@ nonisolated enum InboxFormat {
         chat.title ?? "Untitled chat"
     }
 
-    /// The board's status words for a chat that is still working or is over.
+    /// The status words for a chat that is still working or is over.
     static func statusWord(of chat: SessionSummary) -> String {
         switch chat.run {
         case .running, .cancelling, .retrying: "still working"

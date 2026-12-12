@@ -1,7 +1,7 @@
 import Foundation
 
 /// The server hands the agent a question's answer as an ordinary user message, written by `answerMessage` in
-/// `protocol/src/interaction.ts`. The transcript shows that message as the questions and the chosen answers (10b), so
+/// `protocol/src/interaction.ts`. The transcript shows that message as the questions and the chosen answers, so
 /// this rebuilds the same text from `Session.questions` and matches on it.
 nonisolated enum QuestionAnswers {
     /// One question and what was chosen or typed.

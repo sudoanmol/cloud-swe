@@ -5,7 +5,7 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
     enum Content: Hashable, Sendable {
         /// A message the person sent, with the images it attached.
         case user(text: String, images: [ImageRef])
-        /// A message the server wrote for answered questions (10b). Empty pairs mean the questions were declined.
+        /// A message the server wrote for answered questions. Empty pairs mean the questions were declined.
         case answers([QuestionAnswers.Pair])
         /// "Thought for 4s": the reply began with reasoning. Nil seconds when there is nothing to measure from.
         case thought(seconds: Int?)
@@ -18,11 +18,11 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
         case commands(count: Int)
         /// A call in progress, with the time it started when known.
         case running(ToolSummary, startedAt: Date?)
-        /// 09g: a command whose outcome the server can't tell yet.
+        /// A command whose outcome the server can't tell yet.
         case uncertain(command: String)
         /// "Worked for 6m 12s · 14 steps", standing in for a finished turn's steps.
         case worked(seconds: Int, steps: Int)
-        /// 13i: where earlier messages were summarised.
+        /// Where earlier messages were summarised.
         case summarised
         case status(StatusLine)
         case failure(RunFailure)
@@ -32,23 +32,23 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
     enum StatusLine: Hashable, Sendable {
         case working(since: Date)
         case stopping
-        /// 09f: Pi is waiting out a provider failure.
+        /// Pi is waiting out a provider failure.
         case retrying(Open<RunFailureCode>, at: Date)
-        /// 13h.
+        /// Compacting earlier messages.
         case compacting
-        /// 09g: an unknown command outcome is being checked.
+        /// An unknown command outcome is being checked.
         case checking
-        /// 09h.
+        /// The sandbox is starting.
         case starting
     }
 
-    /// 13e, 13f, 13g: how the last run failed.
+    /// How the last run failed.
     enum RunFailure: Hashable, Sendable {
         /// A passing failure: offers Try again.
         case transient(message: String)
-        /// The model key was rejected (13f).
+        /// The model key was rejected.
         case key
-        /// The provider's policy check blocked the request (13g).
+        /// The provider's policy check blocked the request.
         case refused
     }
 

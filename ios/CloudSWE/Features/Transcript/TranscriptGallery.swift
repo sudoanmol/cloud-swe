@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The gallery entries this folder owns. One per screen and state on the board.
+    /// The gallery entries this folder owns. One per screen and state.
     static var transcript: [GalleryEntry] {
         #if DEBUG
         TranscriptGallery.entries
@@ -230,7 +230,7 @@ private struct GalleryChat: View {
     }
 }
 
-/// 09c: the to-do sheet, open over a plain background as the app shell would present it.
+/// The to-do sheet, open over a plain background as the app shell would present it.
 private struct GalleryTodos: View {
     let store: ConversationStore
 

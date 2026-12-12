@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// 16 and 16c: the panel the chat's title pill pulls down. It takes a session snapshot and reads one changes summary
-/// when it opens; every row goes to its screen. The card is inset 12pt from the screen's sides as the board draws it,
+/// The panel the chat's title pill pulls down. It takes a session snapshot and reads one changes summary
+/// when it opens; every row goes to its screen. The card is inset 12pt from the screen's sides,
 /// and it scrolls when the text is too large to fit.
 struct SessionPanelSheet: View {
     let session: Session

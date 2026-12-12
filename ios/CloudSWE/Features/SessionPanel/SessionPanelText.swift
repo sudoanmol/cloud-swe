@@ -1,7 +1,7 @@
 import Foundation
 
 /// The words and numbers the session panel and the background command screens show. Pure, so a test can pin every
-/// line the board draws.
+/// line it shows.
 nonisolated enum SessionPanelText {
     /// A background command's `checkedAt` is worth saying once it is this old: the sandbox may have paused since.
     static let staleAfter: TimeInterval = 60
@@ -35,7 +35,7 @@ nonisolated enum SessionPanelText {
         return ([host] + parts).joined(separator: "/")
     }
 
-    /// The panel's line about a sandbox that isn't running (16c), or nil while it is.
+    /// The panel's line about a sandbox that isn't running, or nil while it is.
     static func sandboxBanner(_ state: Open<Workspace.State>) -> String? {
         switch state.known {
         case .running: nil

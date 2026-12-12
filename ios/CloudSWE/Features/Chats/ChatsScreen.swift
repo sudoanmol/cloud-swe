@@ -24,7 +24,7 @@ nonisolated enum ChatChip: Hashable, Sendable, CaseIterable {
     }
 }
 
-/// The Chats tab (04): the chat list with its filter chips, and the archived list behind the last one. It is shown in
+/// The Chats tab: the chat list with its filter chips, and the archived list behind the last one. It is shown in
 /// the tab's `NavigationStack` and asks the `Navigator` to open a chat or the new chat sheet.
 struct ChatsScreen: View {
     let store: SessionListStore
@@ -108,7 +108,7 @@ extension View {
     }
 }
 
-/// A tab's large title in the board's colour and tracking.
+/// A tab's large title in the app's colour and tracking.
 struct ChatsLargeTitle: View {
     let title: String
 

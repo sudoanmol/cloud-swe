@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 17 Work log: the chat's steps (or one turn's), oldest first, with each step's outcome and a way into its detail.
+/// Work log: the chat's steps (or one turn's), oldest first, with each step's outcome and a way into its detail.
 /// A tool call opens its detail view (`ToolDetailScreen`); a step that made several calls opens them in place. The
 /// sheet follows the live layer, so it changes while a run goes.
 struct WorkLogScreen: View {
