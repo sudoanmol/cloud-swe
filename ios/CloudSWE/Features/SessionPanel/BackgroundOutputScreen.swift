@@ -15,6 +15,9 @@ struct BackgroundOutputScreen: View {
     @State private var position = ScrollPosition()
     /// The newest output is on screen (or close to it).
     @State private var isAtBottom = true
+    /// The view keeps to the newest line as output arrives. Only the person's own scrolling changes it: dragging away
+    /// from the bottom stops following, and coming back (or Jump to latest) starts it again.
+    @State private var follows = true
 
     init(
         sessionID: SessionID, commandID: BackgroundCommandID, service: any CloudService,
@@ -43,17 +46,26 @@ struct BackgroundOutputScreen: View {
             }
             .scrollBounceBehavior(.always)
             .scrollPosition($position)
-            // A running command's log sticks to its newest line while the person is there; a finished one opens at
-            // the top.
-            .defaultScrollAnchor(model.isRunning ? .bottom : .top, for: .sizeChanges)
             .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 40
+                Self.isAtBottom(geometry)
             } action: { _, atBottom in
                 isAtBottom = atBottom
             }
+            .onScrollPhaseChange { old, new, context in
+                // Only a scroll the person made decides whether to keep following, never one the output caused.
+                if new == .idle, old == .interacting || old == .decelerating {
+                    follows = Self.isAtBottom(context.geometry)
+                }
+            }
+            // A running command's log keeps to its newest line while the person is there; a finished one stays where
+            // it opened, at the top.
+            .onChange(of: model.text) {
+                if model.isRunning, follows { position.scrollTo(edge: .bottom) }
+            }
             .overlay(alignment: .bottom) {
-                if model.isRunning, !isAtBottom {
+                if model.isRunning, !follows, !isAtBottom {
                     DSPrimaryButton("Jump to latest", systemImage: "arrow.down", style: .inverted, size: .compact) {
+                        follows = true
                         withAnimation { position.scrollTo(edge: .bottom) }
                     }
                     .fixedSize()
@@ -69,12 +81,16 @@ struct BackgroundOutputScreen: View {
         .presentationDragIndicator(.visible)
         .task {
             await model.load()
-            // A running command opens at its newest line; the anchor above only holds it there as lines arrive.
+            // A running command opens at its newest line.
             if model.isRunning { position.scrollTo(edge: .bottom) }
         }
         // Following starts whenever the command is known to be running, so a first read that failed and a Try again
         // that worked still follow. It ends by itself when the command ends, and with the screen.
         .task(id: model.isRunning) { await model.follow() }
+    }
+
+    private static func isAtBottom(_ geometry: ScrollGeometry) -> Bool {
+        geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 40
     }
 
     private var header: some View {
