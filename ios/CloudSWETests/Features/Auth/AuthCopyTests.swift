@@ -41,8 +41,8 @@ struct AuthCopyTests {
 
     @Test func theKeySourceIsNamed() {
         #expect(AuthCopy.keySource(.client) == nil)
-        #expect(AuthCopy.keySource(.worker) == "The server's own key.")
-        #expect(AuthCopy.keySource(.disabled) == nil)
+        #expect(AuthCopy.keySource(.worker) == "Using the server's key.")
+        #expect(AuthCopy.keySource(.disabled) == "Your key was removed, so new chats won't run until you add one.")
         #expect(AuthCopy.keySource(.noKey) == nil)
         #expect(AuthCopy.keySource(nil) == nil)
     }

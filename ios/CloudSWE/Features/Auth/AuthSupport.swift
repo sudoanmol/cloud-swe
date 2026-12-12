@@ -3,6 +3,10 @@ import Foundation
 /// The plain sentences Auth shows for a failure, the line naming where the model key comes from, and the rules a typed
 /// key follows. Closing the sign-in sheet is not a failure.
 nonisolated enum AuthCopy {
+    /// Said when the sign-in sheet closes without a code: the person closed it, or GitHub left them on its own page
+    /// (after a password, a device check or a passkey) instead of returning to the app.
+    static let sheetClosed = "GitHub didn't send you back. Tap Continue with GitHub again."
+
     /// Why a sign-in failed, or nil when the person simply closed the sheet.
     static func signInFailure(_ error: any Error) -> String? {
         if error is CancellationError { return nil }
@@ -28,9 +32,13 @@ nonisolated enum AuthCopy {
         }
     }
 
-    /// The one key state the field can't show by itself: no key of the person's own, and the server's is in use.
+    /// The key states the field can't show by itself: the server's own key is in use, or none is.
     static func keySource(_ source: ModelCredentialSource?) -> String? {
-        source == .worker ? "The server's own key." : nil
+        switch source {
+        case .worker: "Using the server's key."
+        case .disabled: "Your key was removed, so new chats won't run until you add one."
+        case .client, .noKey, nil: nil
+        }
     }
 }
 
