@@ -30,6 +30,8 @@ final class Navigator {
     private(set) var presented: [Presented] = []
     /// The chat whose panel (16) is down. It is a card over the chat, not a sheet.
     private(set) var panel: SessionID?
+    /// The request an inbox card opened its chat for: the chat's request dock shows it first.
+    var focusedRequest: String?
 
     /// The stack of the tab on screen.
     var path: [Route] {
@@ -76,8 +78,17 @@ final class Navigator {
         if depth < presented.count { presented.removeSubrange(depth...) }
     }
 
+    /// Pushes a chat onto the tab on screen, so back returns to where the person came from. An inbox card passes the
+    /// request it is for. A chat already on top is not pushed twice.
+    func open(chat session: SessionID, focusing request: String? = nil) {
+        focusedRequest = request
+        if case .chat(session)? = path.last { return }
+        open(.chat(session))
+    }
+
     /// Jumps to a chat from anywhere, such as an inbox row or a notification: the Chats tab with only that chat open.
     func show(chat session: SessionID) {
+        focusedRequest = nil
         presented = []
         panel = nil
         tab = .chats
