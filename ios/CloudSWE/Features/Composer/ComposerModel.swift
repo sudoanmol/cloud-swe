@@ -17,6 +17,9 @@ enum ComposerTarget {
 final class ComposerModel {
     /// The run of a stop or take-back in flight, and its operation ID, made once.
     private(set) var cancels: [RunID: OperationID] = [:]
+    /// Runs a stop was accepted for. Accepted is not stopped: the session says `cancelling`, then `cancelled`, and
+    /// until it does the button may still read Stop, so a second tap mustn't send a second cancel.
+    private(set) var stopped: Set<RunID> = []
     /// True while the edit confirmation (13d) is up.
     var isConfirmingEdit = false
     /// A plain line shown above the composer after something didn't work.
@@ -33,6 +36,10 @@ final class ComposerModel {
     /// Told when an edit's rewind is accepted, so the conversation can move to the new conversation's stream
     /// (`ConversationStore.rewound(_:before:)`).
     @ObservationIgnored var onRewound: ((RewindReceipt, EntryID) -> Void)?
+    /// Told when the server refused a request because the chat moved to another conversation
+    /// (`conversation_not_active`: it was rewound on another device), so the chat can move there
+    /// (`ConversationStore.reconnect()`, whose next `session` event carries the new conversation).
+    @ObservationIgnored var onConversationMoved: (() -> Void)?
     @ObservationIgnored var transcriber: (any Transcribing)?
     @ObservationIgnored var listenTask: Task<Void, Never>?
 
@@ -119,7 +126,7 @@ final class ComposerModel {
             submitKeepingDraft(through: submit)
         case .chat(let outbox, _):
             let (submission, sent) = takeSubmission()
-            let mode: MessageMode = context.activeRun == nil ? .reject : .steer
+            let mode: MessageMode = context.isBusy ? .steer : .reject
             Task { await deliver(submission, mode: mode, sent: sent, through: outbox, in: context) }
         }
     }
@@ -173,6 +180,7 @@ final class ComposerModel {
     /// after sign-in, so nothing comes back then.
     func putBack(_ sent: ComposerDraft, because error: (any Error)?) {
         if error is CancellationError || (error as? ServiceError) == .signedOut { return }
+        noteMoved(error)
         if draft.isEmpty {
             draft = sent
         } else if saved.kept == nil {
@@ -183,10 +191,24 @@ final class ComposerModel {
         notice = Self.message(for: error)
     }
 
+    /// The chat moved to another conversation: tell the chat, so it follows.
+    private func noteMoved(_ error: (any Error)?) {
+        if (error as? ServiceError)?.code == .conversationNotActive { onConversationMoved?() }
+    }
+
     static func message(for error: (any Error)?) -> String {
         switch error {
         case let error as ServiceError:
-            if case .api(_, let message, _) = error { message } else { "Couldn't reach the server. Try again." }
+            switch error.code {
+            // The server's text offers a follow-up, which the app doesn't have: a message sent while the agent works
+            // steers it, so sending again does just that.
+            case .sessionBusy: "The agent started working meanwhile. Send it again to steer the agent."
+            // The server's text says to reload; the chat follows the new conversation by itself.
+            case .conversationNotActive:
+                "This chat was rewound on another device, so it moved to where that left off. Send it again there."
+            default:
+                if case .api(_, let message, _) = error { message } else { "Couldn't reach the server. Try again." }
+            }
         case let error as TranscriptionError: error.message
         case is ComposerImageError: "That image couldn't be read. Try another one."
         default: "Something went wrong. Try again."
@@ -197,7 +219,7 @@ final class ComposerModel {
 
     /// Stops the run. Its waiting messages come back to the composer; a draft there is kept in the pill.
     func stop(in context: ComposerContext) {
-        guard let run = context.activeRun, !context.isStopping else { return }
+        guard let run = context.activeRun, !context.isStopping, !stopped.contains(run) else { return }
         cancel(run, restoring: true, in: context)
     }
 
@@ -227,10 +249,13 @@ final class ComposerModel {
             defer { cancels[run] = nil }
             do {
                 let response = try await outbox.cancelRun(CancelRunRequest(operationId: operation, runId: run), in: conversation)
+                if run == context.activeRun { stopped.insert(run) }
                 if restoring { restore(response.restoredMessages, in: conversation.session) }
             } catch let error as ServiceError where error.code == .runNotActive {
                 // The model took it first, or the run already ended: nothing to bring back.
+            } catch is CancellationError {
             } catch {
+                noteMoved(error)
                 notice = Self.message(for: error)
             }
         }
@@ -303,6 +328,7 @@ final class ComposerModel {
             } catch {
                 // After a sign-out the outbox still holds the rewind; sending again reuses its operation ID.
                 if error is CancellationError { return }
+                noteMoved(error)
                 saved.edit = ComposerEdit(
                     entry: edit.entry, laterMessages: edit.laterMessages, stashed: draft, rewindOperation: rewindID)
                 draft = sent
