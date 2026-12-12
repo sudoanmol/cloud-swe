@@ -353,7 +353,8 @@ struct ComposerEditTests {
         rig.model.confirmEdit(in: context)
         #expect(rig.model.text == "My draft")
         try await waitUntil { rig.sent.count == 1 }
-        #expect(rewound == ["3"])
+        // The edit's own task hears of the rewind a moment after the outbox sends the message.
+        try await waitUntil { rewound == ["3"] }
         guard case .submitMessage(_, let conversation) = rig.service.calls(to: .submitMessage).first else {
             Issue.record("No message")
             return
@@ -387,7 +388,9 @@ struct ComposerEditTests {
         rewind.release()
         try await waitUntil { rig.sent.count == 1 }
         await rig.outbox.waitUntilIdle()
-        #expect(rewound == ["3"])
+        // The outbox sends the message as soon as the rewind is answered, and the edit's own task hears of the rewind
+        // a moment after: the message can be sent first.
+        try await waitUntil { rewound == ["3"] }
         #expect(rig.model.sending(in: context).isEmpty)
     }
 
