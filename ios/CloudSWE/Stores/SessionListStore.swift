@@ -255,7 +255,12 @@ final class SessionListStore {
         if let before, before.archivedAt != nil { unshelve(before.archived(at: nil)) }
         do {
             let session = try await service.unarchiveSession(id)
-            if let row = (heldRow(id) ?? before)?.updated(from: session) { unshelve(row) }
+            if let row = (heldRow(id) ?? before)?.updated(from: session) {
+                unshelve(row)
+            } else {
+                // No list held the chat (Archived was never opened): read Chats again so it shows there.
+                await chats.refresh()
+            }
             archivedChanged(id, false)
         } catch {
             if let before, before.archivedAt != nil { shelve(before) }
