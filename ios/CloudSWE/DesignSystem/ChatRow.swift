@@ -1,0 +1,228 @@
+import SwiftUI
+
+// MARK: - Section Header
+
+/// The one section header: uppercase, at the screen's edge, in every tab, sheet and card. A section leaves
+/// `DSSpacing.sectionGap` above it and `DSSpacing.sm` between it and its content.
+struct DSSectionHeader: View {
+    enum Alignment {
+        /// Starts at the screen's edge. For a header in a stack that has no margin of its own.
+        case grouped
+        /// Adds no margin. For a header inside a stack that already starts at the screen's edge.
+        case flush
+
+        var leadingPadding: CGFloat {
+            switch self {
+            case .grouped: DSSpacing.screenMargin
+            case .flush: 0
+            }
+        }
+    }
+
+    let title: String
+    let alignment: Alignment
+
+    init(_ title: String, alignment: Alignment = .grouped) {
+        self.title = title
+        self.alignment = alignment
+    }
+
+    var body: some View {
+        Text(title)
+            .dsSectionHeaderStyle()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, alignment.leadingPadding)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+// MARK: - Chat List Row Pieces
+
+/// Fixed 16pt status column aligning chat row titles cleanly whether a dot is present or not.
+struct DSChatStatusColumn: View {
+    let tone: DSStatusTone?
+    let showsHalo: Bool
+
+    init(tone: DSStatusTone?, showsHalo: Bool = false) {
+        self.tone = tone
+        self.showsHalo = showsHalo
+    }
+
+    var body: some View {
+        Group {
+            if let tone {
+                DSStatusDot(
+                    tone: tone,
+                    size: tone == .unread ? .medium : .large,
+                    showsHalo: showsHalo
+                )
+            } else {
+                Color.clear
+                    .frame(width: DSSize.statusDotLarge, height: DSSize.statusDotLarge)
+            }
+        }
+        .frame(width: DSSize.statusDotSlot, height: DSSize.statusDotSlot, alignment: .center)
+    }
+}
+
+/// The repository's name on the trailing edge of a chat row (`cloud-swe`, `bubbles`). A name, so it is Allo.
+struct DSRepoLabel: View {
+    let name: String
+
+    init(_ name: String) {
+        self.name = name
+    }
+
+    var body: some View {
+        Text(name)
+            .font(DSType.footnote)
+            .foregroundStyle(DSColor.textSecondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+    }
+}
+
+/// Relative timestamp label (`1m`, `4m`, `2h`, `Mon`), tinted accent when a chat is actively running.
+struct DSRelativeTimeLabel: View {
+    let text: String
+    let isActive: Bool
+
+    init(_ text: String, isActive: Bool = false) {
+        self.text = text
+        self.isActive = isActive
+    }
+
+    var body: some View {
+        Text(text)
+            .font(DSType.footnote)
+            .foregroundStyle(isActive ? DSColor.accent : DSColor.textSecondary)
+            .monospacedDigit()
+            .lineLimit(1)
+    }
+}
+
+/// Shared chat list row combining status dot column, title, relative time, preview/status line, and repository name.
+/// Switches to a stacked layout at accessibility Dynamic Type sizes to prevent clipping.
+struct DSChatListRow: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    let title: String
+    let preview: String
+    let previewTone: DSStatusTone?
+    let statusTone: DSStatusTone?
+    let isRunning: Bool
+    let isEmphasized: Bool
+    let relativeTime: String
+    let repository: String?
+    let showsSeparator: Bool
+
+    init(
+        title: String,
+        preview: String,
+        previewTone: DSStatusTone? = nil,
+        statusTone: DSStatusTone? = nil,
+        isRunning: Bool = false,
+        isEmphasized: Bool = false,
+        relativeTime: String,
+        repository: String? = nil,
+        showsSeparator: Bool = true
+    ) {
+        self.title = title
+        self.preview = preview
+        self.previewTone = previewTone
+        self.statusTone = statusTone
+        self.isRunning = isRunning
+        self.isEmphasized = isEmphasized
+        self.relativeTime = relativeTime
+        self.repository = repository
+        self.showsSeparator = showsSeparator
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: DSSpacing.md) {
+                DSChatStatusColumn(tone: statusTone, showsHalo: isRunning)
+                    .padding(.top, DSSpacing.xs)
+
+                VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        Text(title)
+                            .font(isEmphasized ? DSType.bodyStrong : DSType.body)
+                            .foregroundStyle(DSColor.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Text(preview)
+                            .font(previewFont)
+                            .foregroundStyle(previewColor)
+                            .lineLimit(2)
+
+                        HStack(spacing: DSSpacing.sm) {
+                            DSRelativeTimeLabel(relativeTime, isActive: isRunning)
+                            if let repository {
+                                DSRepoLabel(repository)
+                            }
+                        }
+                    } else {
+                        HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
+                            Text(title)
+                                .font(isEmphasized ? DSType.bodyStrong : DSType.body)
+                                .foregroundStyle(DSColor.textPrimary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            DSRelativeTimeLabel(relativeTime, isActive: isRunning)
+                        }
+
+                        HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
+                            Text(preview)
+                                .font(previewFont)
+                                .foregroundStyle(previewColor)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            if let repository {
+                                DSRepoLabel(repository)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, DSSpacing.md)
+            .padding(.leading, DSSpacing.screenMargin)
+            .padding(.trailing, DSSpacing.screenMargin)
+            .frame(minHeight: DSSize.minTapTarget)
+            .contentShape(Rectangle())
+
+            if showsSeparator {
+                Rectangle()
+                    .fill(DSColor.separator)
+                    .frame(height: DSSize.hairline)
+                    .padding(.leading, DSSpacing.chatTitleIndent)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilityLabel)
+    }
+
+    private var previewColor: Color {
+        previewTone?.textColor ?? DSColor.textSecondary
+    }
+
+    private var previewFont: Font {
+        DSType.detail
+    }
+
+    private var accessibilityLabel: String {
+        var parts: [String] = []
+        if let statusTone {
+            parts.append(statusTone.accessibilityName)
+        }
+        parts.append(title)
+        parts.append(preview)
+        if let repository {
+            parts.append("repository \(repository)")
+        }
+        parts.append(relativeTime)
+        return parts.joined(separator: ", ")
+    }
+}

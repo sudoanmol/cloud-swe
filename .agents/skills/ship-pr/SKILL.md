@@ -71,7 +71,7 @@ gh pr create --base main --title "<commit-style title>" --body-file <file>
 - Write **In short** last, then reread it as the owner would, who hasn't seen the code: what is different for them, in two to four plain sentences.
 - **Before you merge** lists only what the owner must do or decide. Write `None.` rather than padding it.
 - **How it was checked** names the exact commands and what they showed, and what only Docker covered.
-- **Before / after**: for an iOS screen, `node ios/scripts/wd.ts shot <png>` captures the Simulator. Upload images to the PR; never commit them.
+- **Before / after**: for an iOS screen, take it with the T3 device tools (`device_screenshot`, or `agent-device screenshot <png>`). Upload images to the PR; never commit them.
 
 ## 7. Watch CI
 

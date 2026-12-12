@@ -1,0 +1,134 @@
+import Observation
+
+/// What `ChangesScreen` and `CompareSheet` read from the sandbox: one repository's changes for one comparison, and the
+/// branches and commits to pick another from. A read wakes a sleeping sandbox and costs money, so it happens on open,
+/// for another choice, and when the person pulls to refresh or tries again. Nothing polls.
+@Observable
+final class ChangesModel {
+    /// The repository and comparison on screen.
+    private(set) var query: ChangesQuery
+    private(set) var changes: Loadable<Changes> = .loading
+    private(set) var refs: Loadable<GitRefs> = .loading
+    /// Why a refresh failed while an answer stayed on screen.
+    private(set) var refreshFailure: ServiceError?
+    /// The paths of the folded files.
+    var collapsed: Set<String> = []
+
+    private let sessionID: SessionID
+    private let service: any CloudService
+
+    init(session: Session, service: any CloudService) {
+        sessionID = session.id
+        self.service = service
+        // Without a repository the server reads the base one, which a session that only cloned others doesn't have.
+        query = ChangesQuery(repo: session.repos.contains(where: \.base) ? nil : session.repos.first?.path)
+    }
+
+    // MARK: Reading
+
+    /// Reads what the choice on screen doesn't have yet. The screen runs it on open and after another choice, so
+    /// coming back to a screen that has its answers reads nothing.
+    func loadMissing() async {
+        async let diff: Void = loadChangesIfMissing()
+        async let picker: Void = loadRefsIfMissing()
+        _ = await (diff, picker)
+    }
+
+    /// Pull to refresh: reads both again and keeps what is on screen until the answers replace it.
+    func refresh() async {
+        async let diff: Void = readChanges()
+        async let picker: Void = readRefs()
+        _ = await (diff, picker)
+    }
+
+    /// "Try again" under a failed read.
+    func retry() async {
+        if changes.value == nil { changes = .loading }
+        if refs.value == nil { refs = .loading }
+        await refresh()
+    }
+
+    /// "Try again" in the picker.
+    func retryRefs() async {
+        refs = .loading
+        await readRefs()
+    }
+
+    private func loadChangesIfMissing() async {
+        if case .loading = changes { await readChanges() }
+    }
+
+    private func loadRefsIfMissing() async {
+        if case .loading = refs { await readRefs() }
+    }
+
+    private func readChanges() async {
+        let asked = query
+        do {
+            let answer = try await service.changes(in: sessionID, asked)
+            guard asked == query else { return }
+            changes = .loaded(answer)
+            refreshFailure = nil
+        } catch is CancellationError {
+        } catch {
+            guard asked == query else { return }
+            if changes.value == nil {
+                changes = .failed(ServiceError(thrown: error))
+            } else {
+                refreshFailure = ServiceError(thrown: error)
+            }
+        }
+    }
+
+    private func readRefs() async {
+        let repo = query.repo
+        do {
+            let answer = try await service.gitRefs(in: sessionID, RefsQuery(repo: repo))
+            guard repo == query.repo else { return }
+            refs = .loaded(answer)
+        } catch is CancellationError {
+        } catch {
+            // Held refs stay: a failed refresh is already said for the changes.
+            guard repo == query.repo, refs.value == nil else { return }
+            refs = .failed(ServiceError(thrown: error))
+        }
+    }
+
+    // MARK: Choosing
+
+    /// Another comparison of the same repository.
+    func compare(_ scope: ChangesQuery.Scope) {
+        guard scope != query.scope else { return }
+        query.scope = scope
+        startOver()
+    }
+
+    /// Another of the session's repositories, compared with its own default branch. Nil is the base one.
+    func show(repo: String?) {
+        guard repo != query.repo else { return }
+        query = ChangesQuery(repo: repo)
+        refs = .loading
+        startOver()
+    }
+
+    private func startOver() {
+        changes = .loading
+        refreshFailure = nil
+        collapsed = []
+    }
+
+    // MARK: Folding
+
+    private var foldable: Set<String> {
+        Set((changes.value?.files ?? []).filter(ChangesFormatting.hasHunks).map(\.path))
+    }
+
+    var canFold: Bool { !foldable.isEmpty }
+
+    var isAllFolded: Bool { canFold && foldable.isSubset(of: collapsed) }
+
+    /// "Collapse all", or "Expand all" once every file is folded.
+    func toggleAll() {
+        collapsed = isAllFolded ? [] : foldable
+    }
+}

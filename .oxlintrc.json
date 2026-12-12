@@ -5,6 +5,7 @@
   },
   "plugins": ["oxc", "typescript", "unicorn", "node", "import", "promise"],
   "ignorePatterns": [
+    "ios/CloudSWE/CodeViewer/CodeViewer.bundle/**",
     "dist",
     ".wrangler",
     "coverage",

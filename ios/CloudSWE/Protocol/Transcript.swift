@@ -1,0 +1,271 @@
+import Foundation
+
+/// `HISTORY_PAGE_LIMIT` and `SNAPSHOT_TOOLS_LIMIT`.
+nonisolated enum HistoryLimits {
+    /// Entries in a history page, a snapshot's history and an `entries` event.
+    static let page = 100
+    static let snapshotTools = 100
+}
+
+/// One block of a message.
+nonisolated enum ContentBlock: Hashable, Sendable, Codable {
+    case text(String)
+    case reasoning(String)
+    case toolCall(ToolCall)
+    case image(ImageRef)
+    case unknown(UnknownVariant)
+
+    struct ToolCall: Hashable, Sendable, Codable {
+        let toolCallId: ToolCallID
+        let name: String
+        let arguments: [String: JSONValue]
+    }
+
+    private enum CodingKeys: String, CodingKey { case kind, text }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        switch kind {
+        case "text": self = .text(try container.decode(String.self, forKey: .text))
+        case "reasoning": self = .reasoning(try container.decode(String.self, forKey: .text))
+        case "tool_call": self = .toolCall(try ToolCall(from: decoder))
+        case "image": self = .image(try ImageRef(from: decoder))
+        default: self = .unknown(try UnknownVariant(from: decoder, tag: kind))
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        if case .unknown(let variant) = self { return try variant.encode(to: encoder) }
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .text(let text):
+            try container.encode("text", forKey: .kind)
+            try container.encode(text, forKey: .text)
+        case .reasoning(let text):
+            try container.encode("reasoning", forKey: .kind)
+            try container.encode(text, forKey: .text)
+        case .toolCall(let call):
+            try call.encode(to: encoder)
+            try container.encode("tool_call", forKey: .kind)
+        case .image(let image):
+            try image.encode(to: encoder)
+            try container.encode("image", forKey: .kind)
+        case .unknown:
+            break
+        }
+    }
+}
+
+/// Where a tool call stands. `uncertain` is provisional: the server can't tell yet whether the command ran.
+nonisolated enum ToolOutcome: Hashable, Sendable, Codable {
+    case unavailable(reason: String)
+    case pending
+    case running(output: String?)
+    case succeeded(output: String?)
+    case failed(Failed)
+    case interrupted(Interrupted)
+    case uncertain(Uncertain)
+    case unknown(UnknownVariant)
+
+    struct Failed: Hashable, Sendable, Codable {
+        let message: String
+        let output: String?
+    }
+
+    struct Interrupted: Hashable, Sendable, Codable {
+        let reason: String
+        let output: String?
+    }
+
+    struct Uncertain: Hashable, Sendable, Codable {
+        let operationId: OperationID
+        let reason: String
+        let output: String?
+    }
+
+    private enum CodingKeys: String, CodingKey { case kind, reason, output }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        switch kind {
+        case "unavailable": self = .unavailable(reason: try container.decode(String.self, forKey: .reason))
+        case "pending": self = .pending
+        case "running": self = .running(output: try container.decodeIfPresent(String.self, forKey: .output))
+        case "succeeded": self = .succeeded(output: try container.decodeIfPresent(String.self, forKey: .output))
+        case "failed": self = .failed(try Failed(from: decoder))
+        case "interrupted": self = .interrupted(try Interrupted(from: decoder))
+        case "uncertain": self = .uncertain(try Uncertain(from: decoder))
+        default: self = .unknown(try UnknownVariant(from: decoder, tag: kind))
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        if case .unknown(let variant) = self { return try variant.encode(to: encoder) }
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .unavailable(let reason):
+            try container.encode("unavailable", forKey: .kind)
+            try container.encode(reason, forKey: .reason)
+        case .pending:
+            try container.encode("pending", forKey: .kind)
+        case .running(let output):
+            try container.encode("running", forKey: .kind)
+            try container.encodeIfPresent(output, forKey: .output)
+        case .succeeded(let output):
+            // Nullable, not optional: always written.
+            try container.encode("succeeded", forKey: .kind)
+            try container.encode(output, forKey: .output)
+        case .failed(let payload):
+            try payload.encode(to: encoder)
+            try container.encode("failed", forKey: .kind)
+        case .interrupted(let payload):
+            try payload.encode(to: encoder)
+            try container.encode("interrupted", forKey: .kind)
+        case .uncertain(let payload):
+            try payload.encode(to: encoder)
+            try container.encode("uncertain", forKey: .kind)
+        case .unknown:
+            break
+        }
+    }
+}
+
+/// A call a code-mode script made inside one tool call.
+nonisolated struct NestedCallSummary: Hashable, Sendable, Codable, Identifiable {
+    enum Status: String, Hashable, Sendable, Codable, CaseIterable {
+        case running, succeeded, failed, interrupted
+    }
+
+    let localId: Int
+    let name: String
+    let argumentsPreview: String
+    let status: Open<Status>
+    let durationMs: Double?
+    let error: String?
+
+    var id: Int { localId }
+}
+
+/// One tool call: committed in a `tool` entry, or running in the live layer.
+nonisolated struct ToolActivity: Hashable, Sendable, Codable, Identifiable {
+    let toolCallId: ToolCallID
+    let parentToolCallId: ToolCallID?
+    let taskId: String?
+    let name: String
+    let arguments: [String: JSONValue]?
+    let outcome: ToolOutcome
+    let structuredOutput: JSONValue?
+    let details: JSONValue?
+    let nestedCalls: [NestedCallSummary]
+    /// Images the tool returned, in order.
+    let images: [ImageRef]
+
+    var id: ToolCallID { toolCallId }
+}
+
+/// A committed transcript entry. Its ID is stable but its content is not: a tool entry comes again when its outcome
+/// changes, and replaces the one held.
+nonisolated struct Entry: Hashable, Sendable, Codable, Identifiable {
+    let id: EntryID
+    let createdAt: Date
+    /// The raw Pi record (`native` on the wire). Only paginated history carries it.
+    let nativeRecord: JSONValue?
+    let body: Body
+
+    enum Body: Hashable, Sendable {
+        /// A Pi record with no app projection, such as a compaction (`pi.compaction`).
+        case native(Native)
+        case message(Message)
+        case tool(ToolActivity)
+        case unknown(UnknownVariant)
+    }
+
+    struct Native: Hashable, Sendable, Codable {
+        let nativeKind: String
+        let payload: JSONValue
+    }
+
+    struct Message: Hashable, Sendable, Codable {
+        enum Role: String, Hashable, Sendable, Codable, CaseIterable { case user, assistant }
+        enum Status: String, Hashable, Sendable, Codable, CaseIterable { case committed, interrupted }
+
+        let role: Open<Role>
+        let content: [ContentBlock]
+        let status: Open<Status>
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, createdAt, kind
+        case nativeRecord = "native"
+    }
+
+    init(id: EntryID, createdAt: Date, nativeRecord: JSONValue? = nil, body: Body) {
+        self.id = id
+        self.createdAt = createdAt
+        self.nativeRecord = nativeRecord
+        self.body = body
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(EntryID.self, forKey: .id)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        nativeRecord = try container.decodeIfPresent(JSONValue.self, forKey: .nativeRecord)
+        let kind = try container.decode(String.self, forKey: .kind)
+        switch kind {
+        case "native": body = .native(try Native(from: decoder))
+        case "message": body = .message(try Message(from: decoder))
+        case "tool": body = .tool(try ToolActivity(from: decoder))
+        default: body = .unknown(try UnknownVariant(from: decoder, tag: kind))
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        let kind: String
+        switch body {
+        case .native(let payload): try payload.encode(to: encoder); kind = "native"
+        case .message(let payload): try payload.encode(to: encoder); kind = "message"
+        case .tool(let payload): try payload.encode(to: encoder); kind = "tool"
+        case .unknown(let variant): return try variant.encode(to: encoder)
+        }
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(kind, forKey: .kind)
+        try container.encode(id, forKey: .id)
+        try container.encode(createdAt, forKey: .createdAt)
+        try container.encodeIfPresent(nativeRecord, forKey: .nativeRecord)
+    }
+}
+
+/// A page of committed entries, oldest first. `nextCursor` pages back to older ones.
+nonisolated struct HistoryResponse: Hashable, Sendable, Codable {
+    let entries: [Entry]
+    let nextCursor: Cursor?
+}
+
+/// What is happening now and not yet committed. Each value replaces the last one whole.
+nonisolated struct LiveState: Hashable, Sendable, Codable {
+    /// The assistant message Pi is streaming; null between messages.
+    struct Message: Hashable, Sendable, Codable {
+        let createdAt: Date
+        let content: [ContentBlock]
+    }
+
+    let message: Message?
+    let tools: [ToolActivity]
+    let toolsTruncated: Bool
+}
+
+/// `GET …/c/:conversationId/history` and `GET /v1/sessions`. Without a limit the server sends 50.
+nonisolated struct PageQuery: Hashable, Sendable {
+    var cursor: Cursor?
+    var limit: Int?
+
+    var queryItems: [URLQueryItem] {
+        var items: [URLQueryItem] = []
+        if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor.rawValue)) }
+        if let limit { items.append(URLQueryItem(name: "limit", value: String(limit))) }
+        return items
+    }
+}

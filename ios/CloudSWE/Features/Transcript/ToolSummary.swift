@@ -1,0 +1,120 @@
+import Foundation
+
+/// How one tool call reads in the transcript: an icon, a verb and what it acted on ("Read `git/proxy.ts`",
+/// "Edited `proxy.ts` +38 −6", "Ran `pnpm test`"). Tools the screen shows another way (the to-do list, questions)
+/// have no summary.
+nonisolated struct ToolSummary: Hashable, Sendable {
+    enum Icon: Hashable, Sendable {
+        case file, terminal, edit, search, folder, web, script, git, environment, other
+    }
+
+    let icon: Icon
+    let verb: String
+    /// The path, command, pattern, address or search query the call acted on.
+    let target: String?
+    /// The target is code (a path, command, pattern or address), drawn in the code font. A web search's query is
+    /// words, drawn in the text font.
+    let isTargetCode: Bool
+    let added: Int?
+    let removed: Int?
+    let failed: Bool
+    /// A shell command, which opens its output when tapped.
+    let isCommand: Bool
+
+    init?(_ tool: ToolActivity) {
+        let path = tool.string("path")
+        switch tool.name {
+        case "todo", "ask_user_question":
+            return nil
+        case "read":
+            self.init(.file, "Read", path)
+        case "edit":
+            let counts = tool.patchCounts
+            self.init(.edit, "Edited", path, added: counts?.added, removed: counts?.removed)
+        case "write":
+            self.init(.edit, "Wrote", path)
+        case "bash":
+            self.init(.terminal, "Ran", tool.command, isCommand: true)
+        case "bash_background":
+            self.init(.terminal, "Started", tool.command)
+        case "bash_output":
+            self.init(.terminal, "Checked a background command", nil)
+        case "bash_stop":
+            self.init(.terminal, "Stopped a background command", nil)
+        case "grep":
+            self.init(.search, "Searched for", tool.string("pattern"))
+        case "find":
+            self.init(.search, "Looked for", tool.string("pattern"))
+        case "ls":
+            self.init(.folder, "Listed", path ?? ".")
+        case "web_search":
+            self.init(.web, "Searched the web for", tool.string("query"), isTargetCode: false)
+        case "web_fetch":
+            self.init(.web, "Read", tool.firstURL)
+        case "codemode":
+            self.init(.script, "Ran a script", nil)
+        case "git":
+            self.init(.git, "Used Git", nil)
+        case "environment", "set_environment_variable", "request_network_secret":
+            self.init(.environment, "Updated the environment", nil)
+        default:
+            self.init(.other, "Used \(tool.name)", nil)
+        }
+        if case .failed = tool.outcome {
+            self = ToolSummary(
+                icon, verb, target, added: added, removed: removed, failed: true, isCommand: isCommand,
+                isTargetCode: isTargetCode)
+        }
+    }
+
+    private init(
+        _ icon: Icon, _ verb: String, _ target: String?, added: Int? = nil, removed: Int? = nil, failed: Bool = false,
+        isCommand: Bool = false, isTargetCode: Bool = true
+    ) {
+        self.icon = icon
+        self.verb = verb
+        self.target = target
+        self.added = added
+        self.removed = removed
+        self.failed = failed
+        self.isCommand = isCommand
+        self.isTargetCode = isTargetCode
+    }
+
+    /// The words for a call still running: the command itself, or the verb and target.
+    var runningText: String {
+        if isCommand, let target { return target }
+        return [verb, target].compactMap(\.self).joined(separator: " ")
+    }
+}
+
+nonisolated fileprivate extension ToolActivity {
+    func string(_ key: String) -> String? {
+        if case .string(let value) = arguments?[key], !value.isEmpty { value } else { nil }
+    }
+
+    /// The first page a `web_fetch` asks for: its `urls` argument is a list.
+    var firstURL: String? {
+        guard case .array(let urls) = arguments?["urls"], case .string(let url)? = urls.first, !url.isEmpty else {
+            return nil
+        }
+        return urls.count > 1 ? "\(url) +\(urls.count - 1) more" : url
+    }
+
+    /// A shell command's first line.
+    var command: String? {
+        string("command").map { String($0.prefix { !$0.isNewline }) }
+    }
+
+    /// Lines added and removed in an edit, from the unified patch Pi's `edit` tool puts in its details.
+    var patchCounts: (added: Int, removed: Int)? {
+        guard case .object(let fields) = details, case .string(let patch) = fields["patch"] else { return nil }
+        var added = 0
+        var removed = 0
+        for line in patch.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.hasPrefix("+++") || line.hasPrefix("---") { continue }
+            if line.hasPrefix("+") { added += 1 } else if line.hasPrefix("-") { removed += 1 }
+        }
+        return (added, removed)
+    }
+}
