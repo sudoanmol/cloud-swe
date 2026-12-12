@@ -15,6 +15,8 @@ struct FileViewScreen: View {
     @State private var wrap: Bool
     @State private var copies = 0
     @State private var showsCopied = false
+    /// The code viewer is a web view that takes a few seconds to draw a large file after the read is done.
+    @State private var isDrawn = false
 
     init(
         service: any CloudService, session: SessionID, path: String, lines: ClosedRange<Int>? = nil,
@@ -100,7 +102,15 @@ struct FileViewScreen: View {
         case .loaded(let content):
             switch content.kind {
             case .text(let text):
-                CodeFileView(path: content.path, text: text, highlightedLines: lines, wrap: wrap)
+                CodeFileView(path: content.path, text: text, highlightedLines: lines, wrap: wrap) {
+                    isDrawn = true
+                }
+                .overlay {
+                    if !isDrawn {
+                        ProgressView()
+                            .accessibilityLabel("Loading the file")
+                    }
+                }
             case .binary:
                 DSEmptyStateView(systemImage: "doc.richtext", title: "This file isn't text", message: FileViewText.size(content.size))
                     .frame(maxHeight: .infinity)
