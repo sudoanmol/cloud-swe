@@ -48,6 +48,19 @@ nonisolated enum QuestionAnswers {
     }
 }
 
+nonisolated extension Entry {
+    /// A user-role message the server wrote for the person: a question's answer or a secret request's outcome. It
+    /// belongs to the turn that asked, so it never starts a turn of its own, but it does start a new run of the agent
+    /// there: the server steers it in, which starts a run when the agent had stopped to wait.
+    var isServerWritten: Bool {
+        guard case .message(let message) = body, message.role.known == .user else { return false }
+        let text = message.content.compactMap { block -> String? in
+            if case .text(let text) = block, !text.isEmpty { text } else { nil }
+        }.joined(separator: "\n\n")
+        return QuestionAnswers.isAnswer(text) || SecretRequestOutcomes.isOutcome(text)
+    }
+}
+
 /// The server hands the agent a secret request's outcome as an ordinary user message too, written by
 /// `secretRequestMessage` in `protocol/src/environments.ts`. It names the secret and its hosts, so it is matched by
 /// its fixed start and end.

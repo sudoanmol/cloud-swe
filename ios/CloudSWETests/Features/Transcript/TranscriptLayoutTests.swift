@@ -99,9 +99,23 @@ struct TranscriptLayoutTests {
         let rows = rows(session, entries)
         try #require(rows.count == 4)
         #expect(rows[0] == .user(text: "Charge the test card.", images: []))
-        guard case .worked = rows[1] else { Issue.record("no work line: \(rows)"); return }
+        // 12 s before the agent stopped to wait, and 60 s after the secret came: the wait isn't work.
+        guard case .worked(let seconds, _) = rows[1] else { Issue.record("no work line: \(rows)"); return }
+        #expect(seconds == 72)
         #expect(rows[2] == .answers([.init(question: "STRIPE_KEY", answer: "Saved for api.stripe.com, files.stripe.com")]))
         #expect(rows[3] == .reply("Charged the test card."))
+    }
+
+    @Test func theRunningClockSkipsTheWaitForAnAnswer() {
+        let answer = Sample.user(
+            "The user declined to provide the network secret STRIPE_KEY. Don't ask for it again unless they bring it up.",
+            id: "4", at: Sample.ago(minutes: 1))
+        let turn = [
+            Sample.user("Charge the test card.", id: "1", at: Sample.ago(minutes: 3)),
+            Sample.assistant("I've asked you for STRIPE_KEY.", id: "3", at: Sample.ago(minutes: 2.8)),
+            answer,
+        ]
+        #expect(WorkLogLayout.clockStart(of: turn) == answer.createdAt.addingTimeInterval(-12))
     }
 
     @Test func readsADeclinedSecretAndNothingElse() {

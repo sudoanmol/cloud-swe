@@ -34,7 +34,7 @@ nonisolated enum TranscriptLayout {
         }
 
         let turnStart = lastTurn.flatMap { index -> Date? in
-            if case .turn(let turn) = segments[index] { turn.first?.createdAt } else { nil }
+            if case .turn(let turn) = segments[index] { WorkLogLayout.clockStart(of: turn) } else { nil }
         }
         if expandsLastTurn {
             builder.live(live, committed: Set(entries.compactMap(\.toolActivity?.id)), starts: liveStarts)
@@ -115,7 +115,7 @@ nonisolated enum TranscriptLayout {
                 segments.append(.summarised(entry))
                 continue
             }
-            if let text = entry.userText, !Entry.isServerWritten(text) { close() }
+            if entry.userText != nil, !entry.isServerWritten { close() }
             turn.append(entry)
         }
         close()
@@ -153,7 +153,7 @@ nonisolated private struct Builder {
     mutating func collapsed(_ turn: [Entry]) {
         self.turn = turn.first?.id
         group += 1
-        if let first = turn.first, let text = first.userText, !Entry.isServerWritten(text) {
+        if let first = turn.first, let text = first.userText, !first.isServerWritten {
             append(.user(text: text, images: first.images), id: "u-\(first.id.rawValue)", entry: first.id)
         }
         let lastTool = turn.lastIndex { $0.toolActivity != nil }
@@ -165,7 +165,7 @@ nonisolated private struct Builder {
         }
         // The person's answers to the agent's questions and secret requests stay visible in a finished turn (10b),
         // after its steps.
-        for entry in turn where entry.userText.map(Entry.isServerWritten) == true {
+        for entry in turn where entry.isServerWritten {
             group += 1
             user(entry, text: entry.userText ?? "")
         }
@@ -288,12 +288,6 @@ nonisolated fileprivate extension Entry {
     var userText: String? {
         guard case .message(let message) = body, message.role.known == .user else { return nil }
         return message.content.text ?? ""
-    }
-
-    /// A user-role message the server wrote for the person: a question's answer or a secret request's outcome. It
-    /// belongs to the turn that asked, so it never starts a turn of its own.
-    static func isServerWritten(_ text: String) -> Bool {
-        QuestionAnswers.isAnswer(text) || SecretRequestOutcomes.isOutcome(text)
     }
 
     /// The text of an assistant message, when it has any.

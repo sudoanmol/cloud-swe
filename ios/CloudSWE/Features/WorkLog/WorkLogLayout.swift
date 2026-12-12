@@ -481,18 +481,44 @@ nonisolated enum WorkLogLayout {
 
     // MARK: Summary
 
-    /// A turn's seconds: from its first message or tool to its last, or to `now` while it is the running turn. The
-    /// chat's "Worked for …" line reads the same span, so the two agree. The whole chat's header adds its turns'
-    /// seconds, so the idle time between turns is not counted as work.
+    /// A turn's seconds: each of its runs from its first message or tool to its last, or to `now` for the run going
+    /// now, added up. The chat's "Worked for …" line reads the same, so the two agree. The whole chat's header adds
+    /// its turns' seconds, so neither the time between turns nor the wait for an answer inside one counts as work.
     static func seconds(of turn: [Entry]) -> Int {
         seconds(turn, working: false, now: .distantPast)
     }
 
     private static func seconds(_ turn: [Entry], working: Bool, now: Date) -> Int {
-        let times = span(turn)
+        let runs = runs(of: turn)
+        return runs.indices.reduce(0) { total, index in
+            total + runSeconds(runs[index], working: working && index == runs.count - 1, now: now)
+        }
+    }
+
+    private static func runSeconds(_ run: [Entry], working: Bool, now: Date) -> Int {
+        let times = span(run)
         let start = times?.lowerBound ?? now
         let end = working ? now : (times?.upperBound ?? now)
         return max(0, Int(end.timeIntervalSince(start).rounded()))
+    }
+
+    /// A turn cut at each question's answer and secret's outcome. The agent often stops to wait for one, and the
+    /// server starts a new run when it comes, so the person's wait sits between two runs.
+    static func runs(of turn: [Entry]) -> [[Entry]] {
+        var runs: [[Entry]] = []
+        for entry in turn {
+            if runs.isEmpty || entry.isServerWritten { runs.append([entry]) } else { runs[runs.count - 1].append(entry) }
+        }
+        return runs
+    }
+
+    /// Where the running turn's "Working for …" clock counts from: its newest run's start, moved back by the seconds
+    /// its earlier runs worked, so the clock goes on from where they left off without the wait between them.
+    static func clockStart(of turn: [Entry]) -> Date? {
+        let runs = runs(of: turn)
+        guard let start = runs.last?.first?.createdAt else { return nil }
+        let earlier = runs.dropLast().reduce(0) { $0 + runSeconds($1, working: false, now: .distantPast) }
+        return start.addingTimeInterval(-TimeInterval(earlier))
     }
 
     /// When a turn's work began and ended: its oldest and newest message or tool entry. "Worked for …" on the chat's
