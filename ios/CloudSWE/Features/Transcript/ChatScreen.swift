@@ -151,6 +151,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
                     .frame(height: pin.room(rowsHeight: rowsHeight, visibleHeight: visibleHeight))
                     .accessibilityHidden(true)
             }
+            // A tap on the transcript puts the keyboard away, as a drag on it does.
+            .background { KeyboardDismissOnTap() }
         }
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.top, for: .alignment)
