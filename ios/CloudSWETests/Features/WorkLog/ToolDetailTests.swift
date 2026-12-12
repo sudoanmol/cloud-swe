@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 
 @testable import CloudSWE
 
@@ -111,6 +112,28 @@ struct ToolDetailTests {
         let second = try await cache.image(ref)
         #expect(first === second)
         #expect(service.calls(to: .attachment).count == 1)
+    }
+
+    @Test func keepsTheSmallImageNotTheFullOne() async throws {
+        let sample = WorkLogSamples.command(.images)
+        let ref = try #require(try detail(sample).images.first)
+        let large = try #require(ImageDownsamplerTests.png(width: 2576, height: 1800))
+        let service = SampleService(.chats)
+        service.update { state in
+            state.sessions[sample.session.id] = sample.session
+            state.attachments[SampleAttachmentKey(id: ref.attachmentId, original: false)] = AttachmentBytes(
+                data: large, mediaType: ref.mediaType.rawValue)
+        }
+        let cache = ToolImageCache(service: service, session: sample.session.id)
+
+        let thumbnail = try await cache.image(ref)
+        let wide = try await cache.image(ref, maxPixelSize: 1024)
+        let wideAgain = try await cache.image(ref, maxPixelSize: 1024)
+
+        #expect(max(thumbnail.size.width, thumbnail.size.height) == CGFloat(ToolImageCache.thumbnailPixels))
+        #expect(max(wide.size.width, wide.size.height) == 1024)
+        #expect(wide === wideAgain)
+        #expect(service.calls(to: .attachment).count == 2, "one read per size, then from memory")
     }
 
     // MARK: Files
