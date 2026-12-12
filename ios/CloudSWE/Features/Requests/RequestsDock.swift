@@ -8,25 +8,30 @@ import SwiftUI
 /// adds none.
 struct RequestsDock: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Where the app keeps each chat's request model and counts what is open. Absent in the gallery.
+    @Environment(InboxRequests.self) private var inbox: InboxRequests?
+    @Environment(Navigator.self) private var navigator: Navigator?
 
     let sessionID: SessionID
     let questions: [Question]
     let secretRequests: [SecretRequest]
 
-    @State private var model: RequestsModel
+    /// The model made for this dock, used when the app keeps none or the caller gave one.
+    @State private var ownModel: RequestsModel
+    private let usesGivenModel: Bool
 
     /// Standard initializer used by `ChatScreen` and live wiring.
     init(
         sessionID: SessionID,
         questions: [Question],
         secretRequests: [SecretRequest],
-        service: any CloudService,
-        onResolved: (() -> Void)? = nil
+        service: any CloudService
     ) {
         self.sessionID = sessionID
         self.questions = questions
         self.secretRequests = secretRequests
-        _model = State(initialValue: RequestsModel(sessionID: sessionID, service: service, onResolved: onResolved))
+        usesGivenModel = false
+        _ownModel = State(initialValue: RequestsModel(sessionID: sessionID, service: service))
     }
 
     /// Initializer taking a pre-configured `RequestsModel` (used by the gallery and tests to stage drafts/states).
@@ -38,11 +43,21 @@ struct RequestsDock: View {
         self.sessionID = model.sessionID
         self.questions = questions
         self.secretRequests = secretRequests
-        _model = State(initialValue: model)
+        usesGivenModel = true
+        _ownModel = State(initialValue: model)
+    }
+
+    /// The chat's model from the app, so a draft and a send on its way outlive leaving the chat.
+    private var model: RequestsModel {
+        if !usesGivenModel, let inbox { return inbox.model(for: sessionID) }
+        return ownModel
     }
 
     var body: some View {
-        let active = model.pendingItems(questions: questions, secretRequests: secretRequests).first
+        let model = model
+        let active = model.pendingItems(
+            questions: questions, secretRequests: secretRequests, focus: navigator?.focusedRequest
+        ).first
 
         Group {
             if let active {
@@ -61,7 +76,8 @@ struct RequestsDock: View {
             model.sync(sessionID: sessionID, questions: questions, secretRequests: secretRequests)
         }
         .onDisappear {
-            model.wipeAllSecrets()
+            model.leave()
+            navigator?.focusedRequest = nil
         }
     }
 

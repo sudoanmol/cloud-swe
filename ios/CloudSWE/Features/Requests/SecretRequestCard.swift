@@ -43,6 +43,10 @@ struct SecretRequestCard: View {
                     .foregroundStyle(DSColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
+                    if model.isWaitingForConnection(request.id) {
+                        DSBannerCard("No connection. Sending again…", style: .compact(systemImage: "wifi.slash"))
+                    }
+
                     if let errorMessage = submission.errorMessage {
                         DSBannerCard(errorMessage, style: .error(systemImage: "exclamationmark.triangle"))
                     }

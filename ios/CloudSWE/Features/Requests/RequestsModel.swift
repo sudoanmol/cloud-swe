@@ -19,6 +19,14 @@ nonisolated enum PendingRequestItem: Hashable, Sendable, Identifiable {
         case .secret(let secret): secret.createdAt
         }
     }
+
+    /// The request's own ID, the one an inbox card and `Navigator.focusedRequest` name it by.
+    var requestID: String {
+        switch self {
+        case .question(let question): question.id.rawValue
+        case .secret(let secret): secret.id.rawValue
+        }
+    }
 }
 
 /// Draft state for a single item within a `Question`.
@@ -209,55 +217,70 @@ nonisolated enum RequestSubmission: Hashable, Sendable {
 }
 
 /// Manages drafts, host editing, validation, and single-flight submission for a session's docked requests.
+///
+/// An answer that gets no reply (no connection, a timeout, an unconfirmed 503) is sent again with the same body until
+/// the server answers: both routes are idempotent by request, so a repeat returns the first answer. Any other error
+/// stops the send and is shown. A secret's value lives only in its draft and in the call that carries it.
 @Observable
 final class RequestsModel {
     private(set) var sessionID: SessionID
     private let service: any CloudService
-    private let onResolved: (() -> Void)?
+    /// Called with the request's own ID once the server has taken its answer or decline.
+    private let onResolved: ((String) -> Void)?
+    private let sleep: @Sendable (Duration) async throws -> Void
 
     private var questionDrafts: [QuestionID: QuestionDraft] = [:]
     private var secretDrafts: [SecretRequestID: SecretDraft] = [:]
     private var submissions: [String: RequestSubmission] = [:]
+    /// Sends that are on their way again because the last try got no answer.
+    private var waiting: Set<String> = []
     private var resolvedQuestionIDs: Set<QuestionID> = []
     private var resolvedSecretIDs: Set<SecretRequestID> = []
 
-    /// Tracks the single in-flight submission task so deallocation cancels it cleanly.
-    @ObservationIgnored nonisolated(unsafe) private var activeTask: Task<Void, Never>?
+    /// The sends in flight by request key, so deallocation cancels them cleanly.
+    @ObservationIgnored nonisolated(unsafe) private var tasks: [String: Task<Void, Never>] = [:]
 
     init(
         sessionID: SessionID,
         service: any CloudService,
-        onResolved: (() -> Void)? = nil
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        onResolved: ((String) -> Void)? = nil
     ) {
         self.sessionID = sessionID
         self.service = service
+        self.sleep = sleep
         self.onResolved = onResolved
     }
 
     deinit {
-        activeTask?.cancel()
+        for task in tasks.values { task.cancel() }
     }
 
-    /// Pending items from the session, oldest first, excluding any already answered or declined locally.
-    func pendingItems(questions: [Question], secretRequests: [SecretRequest]) -> [PendingRequestItem] {
+    /// Pending items from the session, oldest first, excluding any already answered or declined locally. The request
+    /// named by `focus` (an inbox card's) goes first when it is still pending.
+    func pendingItems(questions: [Question], secretRequests: [SecretRequest], focus: String? = nil) -> [PendingRequestItem] {
         let openQuestions = questions
             .filter { $0.state == .pending && !resolvedQuestionIDs.contains($0.id) }
             .map(PendingRequestItem.question)
         let openSecrets = secretRequests
             .filter { $0.state.known == .pending && !resolvedSecretIDs.contains($0.id) }
             .map(PendingRequestItem.secret)
-        return (openQuestions + openSecrets).sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+        var items = (openQuestions + openSecrets).sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+        if let focus, let index = items.firstIndex(where: { $0.requestID == focus }), index != 0 {
+            items.insert(items.remove(at: index), at: 0)
+        }
+        return items
     }
 
     /// Drops stale drafts (and wipes any held secret value) when requests leave the session or the session changes.
     func sync(sessionID: SessionID, questions: [Question], secretRequests: [SecretRequest]) {
         if sessionID != self.sessionID {
-            activeTask?.cancel()
-            activeTask = nil
+            cancelAll()
             wipeAllSecrets()
             questionDrafts.removeAll()
             secretDrafts.removeAll()
             submissions.removeAll()
+            waiting.removeAll()
             resolvedQuestionIDs.removeAll()
             resolvedSecretIDs.removeAll()
             self.sessionID = sessionID
@@ -284,6 +307,18 @@ final class RequestsModel {
         for id in secretDrafts.keys {
             secretDrafts[id]?.wipeValue()
         }
+    }
+
+    /// The chat's request card has left the screen: no typed secret outlives it, and no secret is still on its way.
+    /// A save the server never got stays open, and the card asks for the value again.
+    func leave() {
+        for (key, task) in tasks where key.hasPrefix("s:") { task.cancel() }
+        wipeAllSecrets()
+    }
+
+    private func cancelAll() {
+        for task in tasks.values { task.cancel() }
+        tasks.removeAll()
     }
 
     // MARK: - Question Draft Access
@@ -325,6 +360,15 @@ final class RequestsModel {
         submissions["s:\(secretID.rawValue)"] ?? .idle
     }
 
+    /// The last try got no answer and the same send is on its way again.
+    func isWaitingForConnection(_ questionID: QuestionID) -> Bool {
+        waiting.contains("q:\(questionID.rawValue)")
+    }
+
+    func isWaitingForConnection(_ secretID: SecretRequestID) -> Bool {
+        waiting.contains("s:\(secretID.rawValue)")
+    }
+
     private func clearFailure(forKey key: String) {
         if case .failed = submissions[key] {
             submissions[key] = .idle
@@ -336,96 +380,44 @@ final class RequestsModel {
     /// Submits the current draft's answers for `question`. Ignores repeat taps while already sending.
     @discardableResult
     func submitQuestion(_ question: Question) -> Task<Void, Never>? {
-        let key = "q:\(question.id.rawValue)"
-        guard !(submissions[key]?.isSending ?? false) else { return nil }
-        let draft = questionDraft(for: question)
-        guard let payload = draft.buildRequest(for: question) else { return nil }
-
-        submissions[key] = .sending(.answer)
-        let session = sessionID
-        let service = service
-        let task = Task { [weak self] in
-            do {
-                _ = try await service.answerQuestion(question.id, in: session, payload)
-                guard let self, self.sessionID == session else { return }
-                self.resolvedQuestionIDs.insert(question.id)
-                self.questionDrafts.removeValue(forKey: question.id)
-                self.submissions.removeValue(forKey: key)
-                self.onResolved?()
-            } catch is CancellationError {
-                guard let self, self.sessionID == session else { return }
-                self.submissions[key] = .idle
-            } catch {
-                guard let self, self.sessionID == session else { return }
-                self.submissions[key] = .failed(RequestErrorText.message(for: error))
-            }
+        guard let payload = questionDraft(for: question).buildRequest(for: question) else { return nil }
+        return send(key: "q:\(question.id.rawValue)", action: .answer, requestID: question.id.rawValue) {
+            [id = question.id] service, session in
+            _ = try await service.answerQuestion(id, in: session, payload)
+        } resolved: { model in
+            model.resolvedQuestionIDs.insert(question.id)
+            model.questionDrafts.removeValue(forKey: question.id)
         }
-        activeTask = task
-        return task
     }
 
     /// Declines `question`. Ignores repeat taps while already sending.
     @discardableResult
     func declineQuestion(_ question: Question) -> Task<Void, Never>? {
-        let key = "q:\(question.id.rawValue)"
-        guard !(submissions[key]?.isSending ?? false) else { return nil }
-
-        submissions[key] = .sending(.decline)
-        let session = sessionID
-        let service = service
-        let task = Task { [weak self] in
-            do {
-                _ = try await service.answerQuestion(question.id, in: session, .decline)
-                guard let self, self.sessionID == session else { return }
-                self.resolvedQuestionIDs.insert(question.id)
-                self.questionDrafts.removeValue(forKey: question.id)
-                self.submissions.removeValue(forKey: key)
-                self.onResolved?()
-            } catch is CancellationError {
-                guard let self, self.sessionID == session else { return }
-                self.submissions[key] = .idle
-            } catch {
-                guard let self, self.sessionID == session else { return }
-                self.submissions[key] = .failed(RequestErrorText.message(for: error))
-            }
+        send(key: "q:\(question.id.rawValue)", action: .decline, requestID: question.id.rawValue) {
+            [id = question.id] service, session in
+            _ = try await service.answerQuestion(id, in: session, .decline)
+        } resolved: { model in
+            model.resolvedQuestionIDs.insert(question.id)
+            model.questionDrafts.removeValue(forKey: question.id)
         }
-        activeTask = task
-        return task
     }
 
     /// Saves the secret straight to the server (never through the outbox) and wipes the local value on success.
-    /// On `.noAnswer` or another error, leaves the draft in place so the person can try again.
+    /// A send with no answer goes again with the same value; any other error leaves the draft for another try.
     @discardableResult
     func saveSecret(_ request: SecretRequest) -> Task<Void, Never>? {
-        let key = "s:\(request.id.rawValue)"
-        guard !(submissions[key]?.isSending ?? false) else { return nil }
         let draft = secretDraft(for: request)
         guard draft.canSave else { return nil }
-
-        submissions[key] = .sending(.save)
-        let session = sessionID
-        let service = service
         let value = draft.value
         let hosts = draft.hosts
-        let task = Task { [weak self] in
-            do {
-                _ = try await service.answerSecretRequest(request.id, in: session, .provide(value: value, hosts: hosts))
-                guard let self, self.sessionID == session else { return }
-                self.secretDrafts[request.id]?.wipeValue()
-                self.secretDrafts.removeValue(forKey: request.id)
-                self.resolvedSecretIDs.insert(request.id)
-                self.submissions.removeValue(forKey: key)
-                self.onResolved?()
-            } catch is CancellationError {
-                guard let self, self.sessionID == session else { return }
-                self.submissions[key] = .idle
-            } catch {
-                guard let self, self.sessionID == session else { return }
-                self.submissions[key] = .failed(RequestErrorText.message(for: error))
-            }
+        return send(key: "s:\(request.id.rawValue)", action: .save, requestID: request.id.rawValue) {
+            [id = request.id] service, session in
+            _ = try await service.answerSecretRequest(id, in: session, .provide(value: value, hosts: hosts))
+        } resolved: { model in
+            model.secretDrafts[request.id]?.wipeValue()
+            model.secretDrafts.removeValue(forKey: request.id)
+            model.resolvedSecretIDs.insert(request.id)
         }
-        activeTask = task
-        return task
     }
 
     /// Declines `request` and immediately wipes any typed secret value.
@@ -433,29 +425,72 @@ final class RequestsModel {
     func declineSecret(_ request: SecretRequest) -> Task<Void, Never>? {
         let key = "s:\(request.id.rawValue)"
         guard !(submissions[key]?.isSending ?? false) else { return nil }
-
         secretDrafts[request.id]?.wipeValue()
-        submissions[key] = .sending(.decline)
+        return send(key: key, action: .decline, requestID: request.id.rawValue) {
+            [id = request.id] service, session in
+            _ = try await service.answerSecretRequest(id, in: session, .decline)
+        } resolved: { model in
+            model.secretDrafts.removeValue(forKey: request.id)
+            model.resolvedSecretIDs.insert(request.id)
+        }
+    }
+
+    /// The one send every action goes through. `call` is built once and repeated unchanged while it gets no answer.
+    private func send(
+        key: String,
+        action: RequestSubmission.Action,
+        requestID: String,
+        call: @escaping @Sendable (any CloudService, SessionID) async throws -> Void,
+        resolved: @escaping @MainActor (RequestsModel) -> Void
+    ) -> Task<Void, Never>? {
+        guard !(submissions[key]?.isSending ?? false) else { return nil }
+        submissions[key] = .sending(action)
         let session = sessionID
         let service = service
+        let sleep = sleep
         let task = Task { [weak self] in
-            do {
-                _ = try await service.answerSecretRequest(request.id, in: session, .decline)
-                guard let self, self.sessionID == session else { return }
-                self.secretDrafts[request.id]?.wipeValue()
-                self.secretDrafts.removeValue(forKey: request.id)
-                self.resolvedSecretIDs.insert(request.id)
-                self.submissions.removeValue(forKey: key)
-                self.onResolved?()
-            } catch is CancellationError {
-                guard let self, self.sessionID == session else { return }
-                self.submissions[key] = .idle
-            } catch {
-                guard let self, self.sessionID == session else { return }
-                self.submissions[key] = .failed(RequestErrorText.message(for: error))
+            var attempt = 0
+            while true {
+                do {
+                    try await call(service, session)
+                    guard let self, self.sessionID == session else { return }
+                    self.finish(key)
+                    resolved(self)
+                    self.onResolved?(requestID)
+                    return
+                } catch {
+                    guard let self, self.sessionID == session else { return }
+                    if error is CancellationError {
+                        self.finish(key)
+                        self.submissions[key] = .idle
+                        return
+                    }
+                    let failure = ServiceError(thrown: error)
+                    guard failure.isUnanswered else {
+                        self.finish(key)
+                        self.submissions[key] = .failed(RequestErrorText.message(for: failure))
+                        return
+                    }
+                    self.waiting.insert(key)
+                    do {
+                        try await sleep(retryDelay(afterAttempt: attempt))
+                    } catch {
+                        self.finish(key)
+                        self.submissions[key] = .idle
+                        return
+                    }
+                    attempt += 1
+                }
             }
         }
-        activeTask = task
+        tasks[key] = task
         return task
+    }
+
+    /// A send is over: it no longer waits, and its task is forgotten. The caller sets what the card shows next.
+    private func finish(_ key: String) {
+        waiting.remove(key)
+        tasks.removeValue(forKey: key)
+        submissions.removeValue(forKey: key)
     }
 }
