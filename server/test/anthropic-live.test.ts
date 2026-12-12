@@ -296,7 +296,7 @@ test(
 test(
   'the real title model names a coding request in one short line, without its repository',
   { skip: !live, timeout: 120_000 },
-  async () => {
+  async (t) => {
     const text = [
       'hey so the session list in the iOS app sometimes shows the same chat twice after I pull to refresh,',
       'usually right after a run finishes. I think the cursor paging in the server skips or repeats a row when',
@@ -340,6 +340,8 @@ test(
 
     const session = await readSession(storage);
     const title = session?.title ?? '';
+    // The title itself, in the run's output: the assertions can't judge whether it reads well.
+    t.diagnostic(`title: ${title}`);
     assert.ok(changed, 'the title was stored');
     assert.equal(session?.titleFrom, null);
     assert.ok(title.length > 0 && title.length <= SESSION_TITLE_LIMIT, title);
