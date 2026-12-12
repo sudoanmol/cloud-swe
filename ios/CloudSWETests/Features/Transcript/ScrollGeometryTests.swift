@@ -5,11 +5,12 @@ import Testing
 
 struct ScrollGeometryTests {
     /// A 2,000-point transcript in an 800-point scroll view, with a 200-point dock over its bottom and 60 at its top.
+    /// The container is what shows between the two, as the Simulator reports it.
     private func geometry(offset: CGFloat) -> ScrollGeometry {
         ScrollGeometry(
             contentOffset: CGPoint(x: 0, y: offset), contentSize: CGSize(width: 400, height: 2_000),
             contentInsets: EdgeInsets(top: 60, leading: 0, bottom: 200, trailing: 0),
-            containerSize: CGSize(width: 400, height: 800))
+            containerSize: CGSize(width: 400, height: 540))
     }
 
     @Test func theBottomIsWhereTheVisibleAreaStopsAboveTheDock() {

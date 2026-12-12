@@ -8,6 +8,7 @@ import SwiftUI
 /// secret cards) and `menu` (what "…" holds).
 struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     @Environment(Navigator.self) private var navigator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let store: ConversationStore
     let service: any CloudService
@@ -40,6 +41,11 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     @State private var isFollowing = true
     /// What the transcript's scroll is doing: following waits while the person scrolls.
     @State private var scrollPhase = ScrollPhase.idle
+    /// The message the person just sent, held at the top while its reply is shorter than the screen.
+    @State private var pin = TranscriptPin()
+    /// How tall the rows are, and how much of the transcript shows between the header and the dock.
+    @State private var rowsHeight: CGFloat = 0
+    @State private var visibleHeight: CGFloat = 0
     /// The images messages sent, fetched once each while the chat is open.
     @State private var images: ToolImageCache
     @State private var failure: String?
@@ -77,9 +83,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             .modifier(ChatConnectionWatch(store: store))
             // Leaving the chat with the keyboard up (to the panel's Changes or Files) left it up over a composer that
             // no longer rode on it when the chat came back. The keyboard goes down when the chat is left instead.
-            .onDisappear {
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-            }
+            .onDisappear { Self.dismissKeyboard() }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                 isKeyboardUp = true
             }
@@ -114,23 +118,39 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         let rows = rows
         let dimmedAfter = editing.flatMap { target in rows.firstIndex { $0.entry == target } }
         let actions = actions
+        let pinned = pin.row
+        let rowsSpace = Self.rowsSpace
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if store.canLoadOlder || store.isLoadingOlder {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .padding(.bottom, DSSpacing.md)
-                        .task(id: store.entries.first?.id) { await store.loadOlder() }
+            VStack(spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if store.canLoadOlder || store.isLoadingOlder {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding(.bottom, DSSpacing.md)
+                            .task(id: store.entries.first?.id) { await store.loadOlder() }
+                    }
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                        TranscriptRowView(row: row, clock: clock, actions: actions)
+                            .padding(.top, index == 0 ? 0 : Self.gap(before: row, after: rows[index - 1]))
+                            .opacity(dimmedAfter.map { index > $0 } == true ? 0.4 : 1)
+                            .onGeometryChange(for: CGFloat?.self) { proxy in
+                                row.id == pinned ? proxy.frame(in: .named(rowsSpace)).minY : nil
+                            } action: { top in
+                                if let top { pin.top = top }
+                            }
+                    }
                 }
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                    TranscriptRowView(row: row, clock: clock, actions: actions)
-                        .padding(.top, index == 0 ? 0 : Self.gap(before: row, after: rows[index - 1]))
-                        .opacity(dimmedAfter.map { index > $0 } == true ? 0.4 : 1)
-                }
+                .padding(.horizontal, DSSpacing.screenMargin)
+                .padding(.top, DSSpacing.lg)
+                .padding(.bottom, DSSpacing.lg)
+                .coordinateSpace(.named(Self.rowsSpace))
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { rowsHeight = $0 }
+
+                // The room that lets a message just sent sit at the top with its reply still short.
+                Color.clear
+                    .frame(height: pin.room(rowsHeight: rowsHeight, visibleHeight: visibleHeight))
+                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, DSSpacing.screenMargin)
-            .padding(.top, DSSpacing.lg)
-            .padding(.bottom, DSSpacing.lg)
         }
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.top, for: .alignment)
@@ -141,7 +161,20 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         // hasn't drawn, and at large text sizes the edge was past the end, blank until scrolled. Once a row is placed
         // by ID it stays put as rows land around it, so a new last row, or rows growing above the status line during
         // a run, scroll to it again.
-        .onChange(of: rows.last, initial: true) { if isFollowing { followNewest() } }
+        .onChange(of: rows.last, initial: true) {
+            if pin.settle(rows: rows, at: clock()) { isFollowing = true }
+            if isFollowing { followNewest() }
+        }
+        // The sent message's place is known now, and with it the room under it: it slides up to the top.
+        .onChange(of: pin.top) { old, new in
+            guard old == nil, new != nil, isFollowing else { return }
+            withAnimation(reduceMotion ? nil : DSMotion.standard) { followNewest() }
+        }
+        // The container is the part of the scroll view that shows: the header, the dock and the keyboard are
+        // already out of it.
+        .onScrollGeometryChange(for: CGFloat.self, of: \.containerSize.height) { _, height in
+            visibleHeight = height
+        }
         .onScrollGeometryChange(for: CGFloat.self, of: \.contentSize.height) { _, _ in
             if isFollowing, scrollPhase == .idle { followNewest() }
         }
@@ -157,11 +190,21 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             if old == .interacting || old == .decelerating { isFollowing = context.geometry.isAtBottom }
             // A tap on the status bar scrolls to the top: reading from there, nothing pulls the person back down.
             if old == .animating, context.geometry.isAtTop, !context.geometry.isAtBottom { isFollowing = false }
+            // Rows that landed while the transcript was moving were skipped: catch up with them now.
+            if isFollowing { followNewest() }
         }
     }
 
+    private static var rowsSpace: String { "transcript-rows" }
+
+    /// Keeps the newest row in view. While a message just sent has room under it, that means holding the message
+    /// at the top: the newest row is on screen below it.
     private func followNewest() {
-        if let last = rows.last?.id { position.scrollTo(id: last, anchor: .bottom) }
+        if let pinned = pin.row, pin.room(rowsHeight: rowsHeight, visibleHeight: visibleHeight) > 0 {
+            position.scrollTo(id: pinned, anchor: .top)
+        } else if let last = rows.last?.id {
+            position.scrollTo(id: last, anchor: .bottom)
+        }
     }
 
     /// The person sent from this screen: follow again from wherever they had scrolled, so their message and the reply
@@ -169,8 +212,21 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     /// where they were.
     private func followLatest() {
         isFollowing = true
+        expectSentMessage()
         guard let last = rows.last?.id else { return }
         withAnimation { position.scrollTo(id: last, anchor: .bottom) }
+    }
+
+    /// A message that starts a turn goes to the top of the screen when it lands. One sent into a running turn waits
+    /// its turn in the composer, and reaches the transcript whenever the agent takes it: that one isn't pinned.
+    private func expectSentMessage() {
+        guard let session = store.session else { return }
+        let startsTurn = !TranscriptLayout.isActive(session: session, live: store.live) && session.pending.isEmpty
+        if startsTurn { pin.expect(after: rows, at: clock()) }
+    }
+
+    private static func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     /// The transcript's rhythm: 14 between items, 8 between steps of one model answer, 12 above the status line.
@@ -249,6 +305,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         guard !isRetrying else { return }
         let message = TranscriptLayout.retryMessage(in: store.entries) ?? RetryMessage(text: "Try again.", images: [])
         isRetrying = true
+        isFollowing = true
+        expectSentMessage()
         run {
             defer { isRetrying = false }
             try await send(message, store.conversation)
@@ -307,10 +365,12 @@ extension EnvironmentValues {
 }
 
 extension ScrollGeometry {
-    /// Scrolled to within a short distance of the end. The offset runs past the content by the insets, and a view
-    /// docked over the bottom (the composer, the keyboard) is an inset, so the end is where the visible area stops.
+    /// Scrolled to within a short distance of the end. The container is only the part that shows, between the header
+    /// and whatever is docked over the bottom (the composer, the keyboard), and the offset starts under the top
+    /// inset: measured on the Simulator, a 1,069-point chat rests at 365 with a 566-point container under a
+    /// 138-point header.
     var isAtBottom: Bool {
-        contentOffset.y + containerSize.height - contentInsets.bottom >= contentSize.height - 40
+        contentOffset.y + contentInsets.top + containerSize.height >= contentSize.height - 40
     }
 
     /// Scrolled to within a short distance of the start.
