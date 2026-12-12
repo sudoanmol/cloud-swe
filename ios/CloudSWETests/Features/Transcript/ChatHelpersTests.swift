@@ -21,6 +21,23 @@ struct ChatLinkTests {
         #expect(ChatLink(url, repoPath: "bubbles") == .file(path: path, line: line))
     }
 
+    @Test(arguments: [
+        ("/home/user/bubbles/src/theme.ts:42", "bubbles/src/theme.ts", 42),
+        ("/workspace/1f0c2d9e-5b7a-4c3d-9e8f-0a1b2c3d4e5f/bubbles/src/theme.ts", "bubbles/src/theme.ts", nil),
+        ("/workspace/bubbles/src/theme.ts", "bubbles/src/theme.ts", nil),
+        ("/home/user/notes/todo.md", "notes/todo.md", nil),
+        ("/home/user/tools/lint/rules.ts", "tools/lint/rules.ts", nil),
+    ] as [(String, String, Int?)])
+    func opensAbsoluteSandboxPathsInTheWorkspace(link: String, path: String, line: Int?) throws {
+        let url = try #require(URL(string: link))
+        #expect(ChatLink(url, repoPath: "bubbles", repos: ["bubbles", "tools/lint"]) == .file(path: path, line: line))
+    }
+
+    @Test func refusesAnAbsolutePathOutsideTheWorkspace() throws {
+        let url = try #require(URL(string: "/etc/passwd"))
+        #expect(ChatLink(url, repoPath: "bubbles") == nil)
+    }
+
     @Test(arguments: ["../secrets.txt", "javascript:alert(1)", "ftp://example.com/a"])
     func refusesLinksThatLeaveTheWorkspace(link: String) throws {
         let url = try #require(URL(string: link))

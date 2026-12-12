@@ -28,9 +28,12 @@ struct ChatHost: View {
         return ChatScreen(
             store: store, service: app.service, editing: composer.edit?.entry,
             beginEdit: { entry, text in composer.beginEditing(entry, text: text, in: store) },
-            send: { text, conversation in
+            send: { message, conversation in
+                // After a failed run the chat is idle, so the message starts a run; a busy chat says so.
                 _ = try await app.outbox.send(
-                    SubmitMessageRequest(operationId: .random(), mode: .steer, text: text, attachments: []),
+                    SubmitMessageRequest(
+                        operationId: .random(), mode: .reject, text: message.text,
+                        attachments: message.images.isEmpty ? nil : message.images),
                     to: conversation)
             },
             quote: { composer.quote($0) },

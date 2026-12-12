@@ -53,6 +53,26 @@ nonisolated enum TranscriptLayout {
         return builder.rows
     }
 
+    /// What "Try again" on a failed run sends: the newest message the person wrote, its text and its images, as a new
+    /// message under a new operation ID. There is no retry route, and the failed run's message was admitted and
+    /// ended, so sending it again is a new message, not a repeat of the old request. The images are named by their
+    /// IDs again: the server keeps an image a message named for the session's life, so nothing is uploaded. A
+    /// question's answer is the server's message, not the person's, so it is skipped. Nil when the person wrote
+    /// nothing.
+    static func retryMessage(in entries: [Entry]) -> RetryMessage? {
+        for entry in entries.reversed() {
+            guard case .message(let message) = entry.body, message.role.known == .user,
+                let text = entry.userText, !QuestionAnswers.isAnswer(text)
+            else { continue }
+            let images = message.content.compactMap { block -> AttachmentID? in
+                if case .image(let image) = block { image.attachmentId } else { nil }
+            }
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            return RetryMessage(text: text, images: images)
+        }
+        return nil
+    }
+
     /// A run is going, or the live layer holds something: the last turn shows its steps.
     static func isActive(session: Session?, live: LiveState) -> Bool {
         if live.message != nil || !live.tools.isEmpty { return true }
@@ -94,6 +114,12 @@ nonisolated enum TranscriptLayout {
         close()
         return segments
     }
+}
+
+/// A message to send again: its text and the images it named.
+nonisolated struct RetryMessage: Hashable, Sendable {
+    let text: String
+    let images: [AttachmentID]
 }
 
 /// Appends rows in order and keeps the group count.

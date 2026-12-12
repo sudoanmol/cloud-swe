@@ -80,8 +80,21 @@ struct TranscriptRowView: View {
         case .summarised:
             SummarisedDivider()
         case .status(let line):
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                StatusLineView(line: line, now: clock())
+            if case .working = line {
+                // Like "Worked for …" on a finished turn, the running turn's line opens its steps.
+                Button(action: actions.openWorkLog) {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        StatusLineView(line: line, now: clock())
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the work log")
+            } else {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    StatusLineView(line: line, now: clock())
+                }
             }
         case .failure(let failure):
             FailureBlock(failure: failure, actions: actions)

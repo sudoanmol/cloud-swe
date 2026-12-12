@@ -1,9 +1,9 @@
 import Foundation
 import Observation
 
-/// Sends a message the normal way, to the conversation given. The composer owns sending; the chat screen calls it
-/// for Try again.
-typealias ChatSend = @MainActor (String, ConversationRef) async throws -> Void
+/// Sends a message the normal way, with its text and the images it names, to the conversation given. The composer
+/// owns sending; the chat screen calls it for Try again, with images already on the server.
+typealias ChatSend = @MainActor (RetryMessage, ConversationRef) async throws -> Void
 
 /// A plain sentence for a failed call. The server's own messages are safe to show as they are.
 nonisolated enum ChatErrorText {

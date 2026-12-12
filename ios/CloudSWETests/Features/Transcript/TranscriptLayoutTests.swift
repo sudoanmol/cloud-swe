@@ -126,6 +126,31 @@ struct TranscriptLayoutTests {
         ]
         #expect(rows(S.retrySession(), entries).allSatisfy { if case .tool = $0 { false } else { true } })
     }
+
+    // MARK: Try again
+
+    @Test func tryAgainSendsThePersonsNewestMessageWithItsImages() {
+        let images: [AttachmentID] = ["img-1", "img-2"]
+        let entries = [
+            Sample.user("First ask.", id: "1"),
+            Sample.assistant("Done.", id: "2"),
+            Sample.user("Now add a test.", id: "3", images: images),
+            Sample.assistant("Working on it.", id: "4"),
+        ]
+        #expect(TranscriptLayout.retryMessage(in: entries) == RetryMessage(text: "Now add a test.", images: images))
+    }
+
+    @Test func tryAgainSkipsAQuestionsAnswer() {
+        #expect(
+            TranscriptLayout.retryMessage(in: S.flakyEntries)
+                == RetryMessage(
+                    text: "lifecycle.test.ts fails about one run in five under load. Make the keep-alive test deterministic.",
+                    images: []))
+    }
+
+    @Test func tryAgainHasNothingToSendWithoutAMessage() {
+        #expect(TranscriptLayout.retryMessage(in: [Sample.assistant("Hello.", id: "1")]) == nil)
+    }
 }
 
 private extension Entry {
