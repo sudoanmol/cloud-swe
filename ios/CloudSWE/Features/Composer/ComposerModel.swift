@@ -99,7 +99,16 @@ final class ComposerModel {
     func trailingAction(in context: ComposerContext) -> DSComposerTrailingAction {
         if isSubmitting { return .sending }
         if context.activeRun != nil, draft.isEmpty, edit == nil { return .stop }
-        return canSend ? .sendEnabled : .sendDisabled
+        return canSend && !isGoingBack(in: context) ? .sendEnabled : .sendDisabled
+    }
+
+    /// An edit's rewind is on its way. The chat is still on the conversation being cut, so a message sent now would
+    /// go there and be refused: Send waits until the rewind is answered, usually within a second.
+    private func isGoingBack(in context: ComposerContext) -> Bool {
+        guard case .chat(let outbox, _) = target, let conversation = context.conversation else { return false }
+        return outbox.pending(for: conversation.session).contains { item in
+            if case .rewind(let from, _, _, _, nil) = item.kind { from == conversation } else { false }
+        }
     }
 
     /// True when the chat's "…" menu should offer Stop first: the agent runs and the button is Send.
@@ -121,7 +130,7 @@ final class ComposerModel {
     /// chat is still in the outbox: that one may start a run first, and a steer to an idle chat starts normally.
     /// While editing, it asks first.
     func send(in context: ComposerContext) {
-        guard canSend, !isSubmitting else { return }
+        guard canSend, !isSubmitting, !isGoingBack(in: context) else { return }
         if edit != nil {
             isConfirmingEdit = true
             return

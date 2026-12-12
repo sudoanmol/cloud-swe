@@ -384,6 +384,13 @@ struct ComposerEditTests {
         #expect(rig.model.sending(in: context).map(\.line) == ["Going back…"])
         #expect(rig.model.sending(in: context).map(\.text) == ["Add a dark mode."])
         #expect(rewound.isEmpty)
+        // A message now would go to the conversation being cut, so Send waits for the rewind.
+        let draft = rig.model.text
+        rig.model.text = "Also check the tests."
+        #expect(rig.model.trailingAction(in: context) == .sendDisabled)
+        rig.model.send(in: context)
+        #expect(rig.model.text == "Also check the tests.")
+        rig.model.text = draft
 
         rewind.release()
         try await waitUntil { rig.sent.count == 1 }
