@@ -105,7 +105,9 @@ struct InboxRequestCard: View {
             guard !secret.hosts.isEmpty else { return chat }
             return "\(chat) · for \(secret.hosts.joined(separator: ", "))"
         case .question:
-            return "\(chat) · \(InboxFormat.statusWord(of: item.session))"
+            // Not the run's state: asking a question ends the run, so the server calls it completed ("finished")
+            // while the agent waits for the answer, and the card is itself the news that it waits.
+            return chat
         }
     }
 
