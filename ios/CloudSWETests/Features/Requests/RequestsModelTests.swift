@@ -523,6 +523,14 @@ struct CardRoomTests {
         #expect(try #require(room.scrollCap) > 340)
     }
 
+    @Test func theRoomStartsBelowTheStatusBarAndTheHeader() {
+        // A card whose bottom edge is at y 440 on a phone with a 62 pt status bar: the header and its air end at
+        // 62 + 60, so the card may be 378 tall, and its top edge stays clear of the title pill.
+        let above = CardRoom.room(cardBottom: 440, statusBarHeight: 62)
+        #expect(above == 440 - 62 - CardRoom.headerClearance)
+        #expect(440 - above >= 62 + DSSize.circleButton + DSSpacing.xxs + DSSpacing.sm)
+    }
+
     @Test func theMiddleNeverShrinksBelowTheLeastThatStaysUsable() {
         let room = CardRoom(frame: .init(height: 500, above: 150), scrollHeight: 300)
         #expect(room.scrollCap == CardRoom.minimumScroll)
