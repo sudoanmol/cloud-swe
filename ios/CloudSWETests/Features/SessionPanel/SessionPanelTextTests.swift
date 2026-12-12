@@ -119,6 +119,16 @@ import Testing
         #expect(SessionPanelText.homePath("/opt/repo") == "/opt/repo")
     }
 
+    @Test func theSandboxLineSaysWhyItIsNotRunning() {
+        #expect(SessionPanelText.sandboxBanner(Open(.running)) == nil)
+        #expect(SessionPanelText.sandboxBanner(Open(.stopped)) == "Sandbox stopped")
+        #expect(SessionPanelText.sandboxBanner(Open(.starting)) == "Sandbox starting")
+        #expect(SessionPanelText.sandboxBanner(Open(.deleted)) == "Sandbox deleted")
+        #expect(SessionPanelText.sandboxBanner(Open(.unreachable)) == "Sandbox unreachable")
+        #expect(SessionPanelText.sandboxRowValue(Open(.stopped)) == "Asleep")
+        #expect(SessionPanelText.sandboxRowValue(Open(.deleted)) == "Deleted")
+    }
+
     @Test func aCommandShowsAFolderOnlyWhenItIsNotTheWorkspaceRoot() {
         #expect(SessionPanelText.workingFolder("/home/user") == nil)
         #expect(SessionPanelText.workingFolder("/home/user/") == nil)

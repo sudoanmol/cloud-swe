@@ -308,6 +308,10 @@ nonisolated enum ToolDetailContent: Hashable, Sendable {
             if !names.isEmpty { fields.append(Field(label: "Hosts", value: names.joined(separator: ", "))) }
         }
         if let header = tool.workLogString("header") { fields.append(Field(label: "Header", value: header)) }
+        // `request_network_secret` says why it needs the key: words for the person, not the value.
+        if tool.name == "request_network_secret", let reason = tool.workLogString("reason") {
+            fields.append(Field(label: "Reason", value: reason))
+        }
         return fields
     }
 
