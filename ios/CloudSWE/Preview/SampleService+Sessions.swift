@@ -154,6 +154,7 @@ nonisolated extension SampleService {
             box.receipts[request.operationId] = .message(request, conversation, receipt)
             return receipt
         }
+        if request.mode == .steer { read(steer: request.operationId, in: conversation) }
         reply(to: receipt.runId, in: conversation)
         return receipt
     }

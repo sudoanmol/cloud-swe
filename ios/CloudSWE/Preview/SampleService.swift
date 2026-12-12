@@ -23,6 +23,8 @@ nonisolated struct SampleBox: Sendable {
     /// Set by `actLikeTheServer()`: new chats start with a running sandbox, and a message that starts a run gets a reply.
     var playsAgent = false
     var thinking: Duration = .zero
+    /// How long a steer waits before the sample's agent reads it.
+    var reading: Duration = .zero
     private var serial = 0
 
     init(state: SampleState) {
