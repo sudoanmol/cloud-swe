@@ -120,6 +120,10 @@ nonisolated protocol CloudService: ConversationFeed {
     ) async throws -> EnvironmentView
     func deleteNetworkSecret(_ key: String, in environment: String) async throws -> EnvironmentView
 
+    // The signed-in GitHub account and the repositories the GitHub App can reach.
+    func account() async throws -> AccountResponse
+    func repositories() async throws -> ListRepositoriesResponse
+
     // The model key. No call ever returns a stored key.
     func modelCredential(_ provider: ModelProvider) async throws -> ModelCredentialStatus
     func setModelCredential(_ provider: ModelProvider, _ request: SetModelCredentialRequest) async throws -> ModelCredentialStatus

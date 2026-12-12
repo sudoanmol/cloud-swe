@@ -14,6 +14,7 @@ nonisolated struct RouteCase: Sendable, CustomTestStringConvertible {
 
     enum Reply: Sendable {
         case fixture(String, status: Int = 200)
+        case json(String)
         case empty(status: Int)
         case bytes(Data, contentType: String)
     }
@@ -231,6 +232,14 @@ nonisolated private let routeCases: [RouteCase] = [
         reply: .fixture("EnvironmentView.json")
     ) { try await $0.deleteNetworkSecret("STRIPE", in: "dev") == fixture("EnvironmentView.json") },
 
+    // The account and its repositories
+    RouteCase(
+        name: "the account", method: "GET", target: "/v1/account", reply: .json(AccountTests.account)
+    ) { try await $0.account().github == decode(AccountResponse.self, AccountTests.account).github },
+    RouteCase(
+        name: "the repositories", method: "GET", target: "/v1/repositories", reply: .json(AccountTests.repositories)
+    ) { try await $0.repositories() == decode(ListRepositoriesResponse.self, AccountTests.repositories) },
+
     // The model key
     RouteCase(
         name: "model key status", method: "GET", target: "/v1/credentials/models/anthropic",
@@ -262,6 +271,7 @@ struct APIClientRouteTests {
     func route(_ route: RouteCase) async throws {
         let reply: StubReply = switch route.reply {
         case .fixture(let name, let status): try .fixture(name, status: status)
+        case .json(let text): .json(text)
         case .empty(let status): .empty(status: status)
         case .bytes(let data, let contentType): StubReply(headers: ["Content-Type": contentType], chunks: [data])
         }

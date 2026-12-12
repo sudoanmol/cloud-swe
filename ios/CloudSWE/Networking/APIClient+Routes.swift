@@ -182,6 +182,16 @@ nonisolated extension APIClient {
         try await send(Call(.delete, Self.environmentPath(environment, "network-secrets", key)))
     }
 
+    // MARK: The account and its repositories
+
+    func account() async throws -> AccountResponse {
+        try await send(Call(.get, ["v1", "account"]))
+    }
+
+    func repositories() async throws -> ListRepositoriesResponse {
+        try await send(Call(.get, ["v1", "repositories"]))
+    }
+
     // MARK: The model key
 
     private static func credentialPath(_ provider: ModelProvider) -> [String] {

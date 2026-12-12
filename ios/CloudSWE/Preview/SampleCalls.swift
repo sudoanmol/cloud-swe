@@ -10,6 +10,7 @@ nonisolated enum SampleRoute: Hashable, Sendable, CaseIterable {
     case files, searchFiles, fileContent, changes, gitRefs, uploadAttachment, attachment
     case environments, putEnvironment, deleteEnvironment
     case setVariable, deleteVariable, setNetworkSecret, deleteNetworkSecret
+    case account, repositories
     case modelCredential, setModelCredential, deleteModelCredential
 }
 
@@ -49,6 +50,8 @@ nonisolated enum SampleCall: Hashable, Sendable {
     case deleteVariable(String, environment: String)
     case setNetworkSecret(String, environment: String, hosts: [String], header: String, valueLength: Int)
     case deleteNetworkSecret(String, environment: String)
+    case account
+    case repositories
     case modelCredential(ModelProvider)
     case setModelCredential(ModelProvider, keyLength: Int)
     case deleteModelCredential(ModelProvider)
@@ -88,6 +91,8 @@ nonisolated enum SampleCall: Hashable, Sendable {
         case .deleteVariable: .deleteVariable
         case .setNetworkSecret: .setNetworkSecret
         case .deleteNetworkSecret: .deleteNetworkSecret
+        case .account: .account
+        case .repositories: .repositories
         case .modelCredential: .modelCredential
         case .setModelCredential: .setModelCredential
         case .deleteModelCredential: .deleteModelCredential

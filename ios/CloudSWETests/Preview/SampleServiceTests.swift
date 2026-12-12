@@ -92,6 +92,8 @@ struct SampleServiceRouteTests {
         _ = try await service.setNetworkSecret("B", in: "preview", .init(value: "v", hosts: ["api.stripe.com"]))
         _ = try await service.deleteNetworkSecret("B", in: "preview")
         try await service.deleteEnvironment("preview")
+        #expect(try await service.account().github.login == "sudoanmol")
+        #expect(try await service.repositories().repositories.count == Sample.repositories.count)
         #expect(try await service.modelCredential(.anthropic).configured)
         #expect(try await service.setModelCredential(.anthropic, .init(key: "k")).source == .known(.client))
         #expect(try await service.deleteModelCredential(.anthropic).source == .known(.disabled))
@@ -142,6 +144,8 @@ struct SampleServiceRouteTests {
             case .setNetworkSecret:
                 _ = try await service.setNetworkSecret("A", in: "dev", .init(value: "v", hosts: ["a.com"]))
             case .deleteNetworkSecret: _ = try await service.deleteNetworkSecret("A", in: "dev")
+            case .account: _ = try await service.account()
+            case .repositories: _ = try await service.repositories()
             case .modelCredential: _ = try await service.modelCredential(.anthropic)
             case .setModelCredential: _ = try await service.setModelCredential(.anthropic, .init(key: "k"))
             case .deleteModelCredential: _ = try await service.deleteModelCredential(.anthropic)

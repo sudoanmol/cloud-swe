@@ -1,7 +1,7 @@
 #if DEBUG
 import Foundation
 
-/// Environments and the model key.
+/// Environments, the account, its repositories and the model key.
 nonisolated extension SampleService {
     func environments() async throws -> ListEnvironmentsResponse {
         try await answer(.environments) { box in
@@ -71,6 +71,16 @@ nonisolated extension SampleService {
         try await answer(.deleteNetworkSecret(key, environment: environment)) { box in
             try box.state.changeEnvironment(environment) { _, secrets in secrets[key] = nil }
         }
+    }
+
+    // MARK: The account and its repositories
+
+    func account() async throws -> AccountResponse {
+        try await answer(.account) { box in AccountResponse(github: box.state.account) }
+    }
+
+    func repositories() async throws -> ListRepositoriesResponse {
+        try await answer(.repositories) { box in ListRepositoriesResponse(repositories: box.state.repositories) }
     }
 
     // MARK: The model key

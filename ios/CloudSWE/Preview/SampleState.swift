@@ -18,6 +18,9 @@ nonisolated struct SampleState: Sendable {
     var live: [ConversationRef: LiveState] = [:]
     var environments: [EnvironmentView] = []
     var modelCredential = Sample.credential()
+    var account = Sample.account()
+    /// What `GET /v1/repositories` answers, newest push first.
+    var repositories = Sample.repositories
     /// The workspace's folders by path; `""` is the root. One tree serves every session.
     var directories: [String: DirectoryListing] = [:]
     /// File contents by path.

@@ -13,6 +13,10 @@ final class AppModel {
     let sessions: SessionListStore
     let environments: EnvironmentStore
     let modelKey: ModelKeyStore
+    /// The GitHub login and picture, read when Settings first appears.
+    let account: AccountStore
+    /// The repositories the GitHub App reaches, read when the new chat's picker opens.
+    let repositories: RepositoriesStore
     /// The search tab's text, held here because the field belongs to the tab bar, not to the search screen.
     let search: SearchModel
     let outbox: Outbox
@@ -21,11 +25,16 @@ final class AppModel {
 
     @ObservationIgnored private var chats: [SessionID: ChatModel] = [:]
 
-    init(auth: any Authenticating, service: any CloudService, outboxDirectory: URL = AppModel.outboxDirectory) {
+    init(
+        auth: any Authenticating, service: any CloudService, outboxDirectory: URL = AppModel.outboxDirectory,
+        fetchAvatar: @escaping AccountStore.AvatarFetch = AccountStore.fetchOverNetwork
+    ) {
         self.service = service
         sessions = SessionListStore(service: service)
         environments = EnvironmentStore(service: service)
         modelKey = ModelKeyStore(service: service)
+        account = AccountStore(service: service, fetchAvatar: fetchAvatar)
+        repositories = RepositoriesStore(service: service)
         search = SearchModel(store: sessions)
         outbox = Outbox(service: service, directory: outboxDirectory)
         newChat = NewChatModel(
@@ -71,11 +80,16 @@ final class AppModel {
         async let lists: Void = sessions.refreshLoaded()
         async let environments: Void = reload(environments.environments)
         async let key: Void = reloadKey()
-        _ = await (lists, environments, key)
+        async let account: Void = reloadAccount()
+        _ = await (lists, environments, key, account)
     }
 
     private func reload<Row: Identifiable & Sendable>(_ list: RemoteList<Row>) async {
         if list.error != nil { await list.refresh() }
+    }
+
+    private func reloadAccount() async {
+        if account.error != nil { await account.refresh() }
     }
 
     private func reloadKey() async {

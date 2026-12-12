@@ -216,6 +216,8 @@ actor OutboxTestService: CloudService {
     func deleteVariable(_ key: String, in environment: String) async throws -> EnvironmentView { fatalError("Unused in Outbox") }
     func setNetworkSecret(_ key: String, in environment: String, _ request: SetNetworkSecretRequest) async throws -> EnvironmentView { fatalError("Unused in Outbox") }
     func deleteNetworkSecret(_ key: String, in environment: String) async throws -> EnvironmentView { fatalError("Unused in Outbox") }
+    func account() async throws -> AccountResponse { fatalError("Unused in Outbox") }
+    func repositories() async throws -> ListRepositoriesResponse { fatalError("Unused in Outbox") }
     func modelCredential(_ provider: ModelProvider) async throws -> ModelCredentialStatus { fatalError("Unused in Outbox") }
     func setModelCredential(_ provider: ModelProvider, _ request: SetModelCredentialRequest) async throws -> ModelCredentialStatus { fatalError("Unused in Outbox") }
     func deleteModelCredential(_ provider: ModelProvider) async throws -> ModelCredentialStatus { fatalError("Unused in Outbox") }
