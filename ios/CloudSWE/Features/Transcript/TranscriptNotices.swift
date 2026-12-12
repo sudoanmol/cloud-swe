@@ -127,9 +127,11 @@ struct FailureBlock: View {
     }
 }
 
-/// 13j: the newest compaction failed. Docked above the composer, with a way to ask again.
-struct CompactionFailureBanner: View {
-    let isRetrying: Bool
+/// Something the chat can't do, docked above the composer, with a way to ask again: 13j, the newest compaction failed,
+/// or the stream was refused after the transcript was on screen.
+struct DockFailureBanner: View {
+    let message: String
+    var isRetrying = false
     let retry: () -> Void
 
     var body: some View {
@@ -140,7 +142,7 @@ struct CompactionFailureBanner: View {
                 .padding(.top, 2)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: DSSpacing.xs) {
-                Text("Couldn't summarise this chat. It may stop when it runs out of room.")
+                Text(message)
                     .font(DSType.subheadline)
                     .foregroundStyle(DSColor.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)

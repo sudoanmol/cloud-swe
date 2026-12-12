@@ -96,6 +96,9 @@ private enum TranscriptGallery {
             GalleryEntry("chat", state: "streaming", artboard: "09 Chat running") {
                 GalleryChat(feed: .streaming)
             },
+            GalleryEntry("chat", state: "stream-refused", artboard: "09 Chat running") {
+                GalleryChat(feed: .refusedLater)
+            },
         ]
     }
 
@@ -113,13 +116,18 @@ private enum TranscriptGallery {
 
 /// The chat on a sample: a fixed snapshot, or a live store whose stream never opens or never answers.
 private struct GalleryChat: View {
-    enum Feed { case loading, unreachable, streaming }
+    enum Feed {
+        case loading, unreachable, streaming
+        /// Opens, then the chat is deleted elsewhere: the next connection is refused with the transcript on screen.
+        case refusedLater
+    }
 
     @State private var store: ConversationStore
     @State private var service: SampleService
     @State private var outbox: Outbox
     @State private var composer: ComposerModel
     private var isStreaming = false
+    private var refusesLater = false
 
     init(_ snapshot: Snapshot, editing target: EntryID? = nil, confirming: Bool = false) {
         let service = SampleService(.chats)
@@ -146,6 +154,8 @@ private struct GalleryChat: View {
             service.onEvery(.snapshot, .fail(.noAnswer))
         case .streaming:
             isStreaming = true
+        case .refusedLater:
+            refusesLater = true
         }
         let outbox = Self.outbox(service)
         _store = State(initialValue: ConversationStore(feed: service, conversation: SampleState.retryConversation))
@@ -175,7 +185,10 @@ private struct GalleryChat: View {
             },
             requests: { EmptyView() }, menu: { Button("Rename") {} }
         )
-        .task { if isStreaming { await stream() } }
+        .task {
+            if isStreaming { await stream() }
+            if refusesLater { await refuse() }
+        }
     }
 
     /// Grows a long reply the way the server does: the whole text so far, about every 100 ms.
@@ -187,6 +200,16 @@ private struct GalleryChat: View {
             service.emit(.live(Sample.live(String(reply[..<end]), tools: [])), to: SampleState.retryConversation)
             try? await Task.sleep(for: .milliseconds(100))
         }
+    }
+
+    /// Lets the transcript load, then refuses every later connection the way a deleted chat's does, and drops this one.
+    private func refuse() async {
+        try? await Task.sleep(for: .seconds(1))
+        service.onEvery(
+            .events,
+            .fail(.api(code: .known(.sessionNotFound), message: "That session doesn't exist. It may have been removed.",
+                status: 404)))
+        service.drop(SampleState.retryConversation)
     }
 
     private static func outbox(_ service: SampleService) -> Outbox {
