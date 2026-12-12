@@ -83,7 +83,6 @@ struct SettingsScreen: View {
                     DSSettingsRow(
                         title: "Anthropic key",
                         value: keyValue,
-                        isValueMonospaced: true,
                         badgeSystemImage: "key",
                         badgeTone: .key,
                         showsSeparator: true
@@ -179,7 +178,6 @@ struct SettingsScreen: View {
         DSSettingsRow(
             title: "Environments",
             value: value,
-            isValueMonospaced: true,
             badgeSystemImage: "cloud",
             badgeTone: .environment,
             showsSeparator: true
@@ -214,7 +212,7 @@ struct SettingsScreen: View {
 
     private var footer: some View {
         Text(SettingsBuild.versionLine())
-            .font(DSType.monoSmall)
+            .font(DSType.microRegular)
             .foregroundStyle(DSColor.textTertiary)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
@@ -354,7 +352,7 @@ private struct SettingsAccountCard: View {
             if let account {
                 // A monogram is decoration, not text: a fixed size keeps it inside its badge at every text size.
                 Text(account.initials)
-                    .font(.system(size: 19, weight: .bold))
+                    .font(DSType.monogram)
                     .foregroundStyle(DSColor.badgeIconForeground)
             } else {
                 Image(systemName: "person.fill")

@@ -209,7 +209,7 @@ struct DSComposerShell: View {
                 .accessibilityHidden(true)
 
             Text(elapsed)
-                .font(DSType.monoCode)
+                .font(DSType.footnote)
                 .monospacedDigit()
                 .foregroundStyle(DSColor.textSecondary)
 

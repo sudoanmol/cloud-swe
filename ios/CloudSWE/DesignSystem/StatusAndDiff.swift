@@ -124,7 +124,7 @@ struct DSStatusDot: View {
 
 // MARK: - Diff Count Label
 
-/// Monospace additions and removals label (`+412 −37`) with tabular digits and semantic green/red contrast.
+/// Additions and removals label (`+412 −37`) with tabular digits and semantic green/red contrast.
 struct DSDiffCountLabel: View {
     enum Scale {
         case regular
@@ -132,8 +132,8 @@ struct DSDiffCountLabel: View {
 
         var font: Font {
             switch self {
-            case .regular: DSType.monoBody
-            case .compact: DSType.monoCode
+            case .regular: DSType.caption
+            case .compact: DSType.footnote
             }
         }
     }

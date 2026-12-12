@@ -282,7 +282,8 @@ struct NewEnvironmentSheet: View {
                     title: "Name",
                     prompt: "staging",
                     text: $name,
-                    accessibilityLabel: "Environment name"
+                    accessibilityLabel: "Environment name",
+                    isCode: false
                 )
             }
 
@@ -431,6 +432,8 @@ private struct SettingsTextField: View {
     var isSecure = false
     var capitalization: TextInputAutocapitalization = .never
     var accessibilityLabel: String? = nil
+    /// A variable's or secret's name, value or host, set in the code font. An environment's own name is not.
+    var isCode = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.xs) {
@@ -446,7 +449,7 @@ private struct SettingsTextField: View {
                     TextField(prompt, text: $text)
                 }
             }
-            .font(DSType.monoBody)
+            .font(isCode ? DSType.monoBody : DSType.body)
             .foregroundStyle(DSColor.textPrimary)
             .textInputAutocapitalization(capitalization)
             .autocorrectionDisabled()

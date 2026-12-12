@@ -332,7 +332,7 @@ nonisolated enum WorkLogLayout {
         case "codemode":
             return nestedDetail(draft.tool.nestedCalls)
         default:
-            return draft.summary.target.map { .code($0) }
+            return draft.summary.target.map { draft.summary.isTargetCode ? .code($0) : .prose($0) }
         }
     }
 
@@ -456,7 +456,7 @@ nonisolated enum WorkLogLayout {
         case "codemode":
             detail = nestedDetail(tool.nestedCalls)
         default:
-            detail = summary.target.map { .code($0) }
+            detail = summary.target.map { summary.isTargetCode ? .code($0) : .prose($0) }
         }
         let running: Step.Outcome?
         switch tool.outcome {

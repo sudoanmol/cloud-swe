@@ -41,6 +41,19 @@ struct TranscriptLayoutTests {
         #expect(try fetch([]).target == nil)
     }
 
+    /// A web search's query is words, drawn in the text font; every other target is code.
+    @Test func onlyAWebSearchQueryIsNotCode() throws {
+        func summary(_ name: String, _ arguments: [String: JSONValue]) throws -> ToolSummary {
+            let entry = WorkLogSamples.tool("1", at: Sample.now, name, arguments, outcome: .succeeded(output: nil))
+            guard case .tool(let tool) = entry.body else { throw CancellationError() }
+            return try #require(ToolSummary(tool))
+        }
+        #expect(try !summary("web_search", ["query": .string("swiftui custom font weight")]).isTargetCode)
+        #expect(try summary("read", ["path": .string("git/proxy.ts")]).isTargetCode)
+        #expect(try summary("grep", ["pattern": .string("retry\\(")]).isTargetCode)
+        #expect(try summary("web_fetch", ["urls": .array([.string("https://a.example")])]).isTargetCode)
+    }
+
     @Test func collapsesAFinishedTurnToItsReply() {
         #expect(
             rows(S.darkSession(), S.darkEntries()) == [

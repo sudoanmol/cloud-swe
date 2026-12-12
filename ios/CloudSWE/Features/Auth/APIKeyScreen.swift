@@ -213,7 +213,7 @@ struct APIKeyScreen: View {
     @ViewBuilder private var keyText: some View {
         if hasSavedKey {
             Text(APIKeyInput.storedMask)
-                .font(DSType.monoRow)
+                .font(DSType.subheadlineMedium)
                 .foregroundStyle(DSColor.textPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
@@ -224,7 +224,7 @@ struct APIKeyScreen: View {
                 text: $draft,
                 prompt: Text("Your key").foregroundStyle(DSColor.textPlaceholder)
             )
-            .font(DSType.monoRow)
+            .font(DSType.subheadlineMedium)
             .foregroundStyle(DSColor.textPrimary)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
