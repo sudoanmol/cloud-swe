@@ -3,7 +3,8 @@ import UIKit
 
 /// What a row can ask the screen to do.
 struct TranscriptActions {
-    var openWorkLog: () -> Void
+    /// Opens the work log at the turn whose first entry is given; nil shows the whole chat.
+    var openWorkLog: (EntryID?) -> Void
     var openCommand: (EntryID) -> Void
     /// Offered only while the chat is idle; nil hides Edit.
     var edit: ((EntryID, String) -> Void)?
@@ -46,7 +47,7 @@ struct TranscriptRowView: View {
                 .onTapGesture { if summary.isCommand, let entry = row.entry { actions.openCommand(entry) } }
                 .accessibilityAddTraits(summary.isCommand ? .isButton : [])
         case .commands(let count):
-            Button(action: actions.openWorkLog) {
+            Button { actions.openWorkLog(row.turn) } label: {
                 HStack(spacing: DSSpacing.sm) {
                     ToolIcon(icon: .terminal)
                     Text("Ran \(count) commands in parallel")
@@ -70,7 +71,7 @@ struct TranscriptRowView: View {
         case .uncertain(let command):
             UncertainCard(command: command)
         case .worked(let seconds, let steps):
-            Button(action: actions.openWorkLog) {
+            Button { actions.openWorkLog(row.turn) } label: {
                 Text("Worked for \(TranscriptFormat.duration(seconds)) · \(steps) \(steps == 1 ? "step" : "steps") ›")
                     .font(DSType.caption)
                     .foregroundStyle(DSColor.textSecondary)
@@ -84,7 +85,7 @@ struct TranscriptRowView: View {
         case .status(let line):
             if case .working = line {
                 // Like "Worked for …" on a finished turn, the running turn's line opens its steps.
-                Button(action: actions.openWorkLog) {
+                Button { actions.openWorkLog(row.turn) } label: {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
                         StatusLineView(line: line, now: clock())
                     }

@@ -1,13 +1,15 @@
 import SwiftUI
 
-/// 17 Work log: the chat's steps, oldest first, with each step's outcome and a way into its detail. A tool call opens
-/// its detail view (`ToolDetailScreen`); a step that made several calls opens them in place. The sheet follows the
-/// live layer, so it changes while a run goes.
+/// 17 Work log: the chat's steps (or one turn's), oldest first, with each step's outcome and a way into its detail.
+/// A tool call opens its detail view (`ToolDetailScreen`); a step that made several calls opens them in place. The
+/// sheet follows the live layer, so it changes while a run goes.
 struct WorkLogScreen: View {
     @Environment(Navigator.self) private var navigator
     @Environment(\.openURL) private var openURL
 
     let store: ConversationStore
+    /// The first entry of the one turn to list; nil lists the whole chat.
+    let turn: EntryID?
     /// The time a running step counts to. The gallery fixes it.
     let clock: () -> Date
     /// Start times for live calls, when the screen is built with them; otherwise it notes when it first sees each.
@@ -16,10 +18,11 @@ struct WorkLogScreen: View {
     @State private var seenStarts: [ToolCallID: Date] = [:]
 
     init(
-        store: ConversationStore, clock: @escaping () -> Date = Date.init,
+        store: ConversationStore, turn: EntryID? = nil, clock: @escaping () -> Date = Date.init,
         liveStarts: [ToolCallID: Date]? = nil
     ) {
         self.store = store
+        self.turn = turn
         self.clock = clock
         fixedStarts = liveStarts
     }
@@ -45,7 +48,7 @@ struct WorkLogScreen: View {
     private func content(now: Date) -> some View {
         let log = WorkLogLayout.log(
             entries: store.entries, live: store.live, session: store.session, now: now,
-            liveStarts: fixedStarts ?? seenStarts)
+            liveStarts: fixedStarts ?? seenStarts, turn: turn)
         return VStack(spacing: 0) {
             DSSheetHeader(title: "Work log", subtitle: log.summary.text) { navigator.dismissSheet() }
                 .padding(.horizontal, DSSpacing.contentMargin)

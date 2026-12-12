@@ -95,6 +95,13 @@ nonisolated enum TranscriptLayout {
         return .working(since: start ?? session.updatedAt)
     }
 
+    /// The turns of a chat, oldest first, split the way the transcript splits them: a new turn starts at each message
+    /// the person sent that isn't a question's answer, and a compaction marker ends one (and is in none). The work
+    /// log reads turns from here too, so its header always says what the transcript's line for the same turn says.
+    static func turns(_ entries: [Entry]) -> [[Entry]] {
+        split(entries).compactMap { if case .turn(let turn) = $0 { turn } else { nil } }
+    }
+
     private static func split(_ entries: [Entry]) -> [Segment] {
         var segments: [Segment] = []
         var turn: [Entry] = []
@@ -129,19 +136,22 @@ nonisolated private struct Builder {
     var group = 0
     /// Finished commands of the current group, folded into one row when there are several.
     var commands: [Entry] = []
+    /// The first entry of the turn being built: the work log row's way into that turn's steps.
+    var turn: EntryID?
 
     init(questions: [Question]) {
         self.questions = questions
     }
 
     mutating func append(_ content: TranscriptRow.Content, id: String, entry: EntryID?) {
-        rows.append(TranscriptRow(id: id, content: content, entry: entry, group: group))
+        rows.append(TranscriptRow(id: id, content: content, entry: entry, group: group, turn: turn))
     }
 
     // MARK: Turns
 
     /// A finished turn: the person's message, "Worked for …" when there were steps, and the final reply.
     mutating func collapsed(_ turn: [Entry]) {
+        self.turn = turn.first?.id
         group += 1
         if let first = turn.first, let text = first.userText, !QuestionAnswers.isAnswer(text) {
             append(.user(text: text, images: first.images), id: "u-\(first.id.rawValue)", entry: first.id)
@@ -149,9 +159,9 @@ nonisolated private struct Builder {
         let lastTool = turn.lastIndex { $0.toolActivity != nil }
         // The same count as the Work log's header, so "Worked for … · N steps" agrees with the log it opens.
         let steps = WorkLogLayout.stepCount(turn)
-        if steps > 0, let first = turn.first, let times = WorkLogLayout.span(turn) {
-            let seconds = Int(times.upperBound.timeIntervalSince(times.lowerBound).rounded())
-            append(.worked(seconds: max(0, seconds), steps: steps), id: "w-\(first.id.rawValue)", entry: first.id)
+        if steps > 0, let first = turn.first {
+            append(.worked(seconds: WorkLogLayout.seconds(of: turn), steps: steps), id: "w-\(first.id.rawValue)",
+                entry: first.id)
         }
         // The person's answers to the agent's questions stay visible in a finished turn (10b), after its steps.
         for entry in turn where entry.userText.map(QuestionAnswers.isAnswer) == true {
@@ -169,6 +179,7 @@ nonisolated private struct Builder {
 
     /// A turn still going: every message, step and answer in order.
     mutating func expanded(_ turn: [Entry]) {
+        self.turn = turn.first?.id
         for (index, entry) in turn.enumerated() {
             switch entry.body {
             case .message(let message) where message.role.known == .user:

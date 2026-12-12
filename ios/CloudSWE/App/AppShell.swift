@@ -118,8 +118,8 @@ struct AppShell: View {
             }
         case .sheet(.todos(let id)):
             if let store = app.chat(id).store { TodosSheet(store: store) }
-        case .route(.workLog(let id)):
-            if let store = app.chat(id).store { WorkLogScreen(store: store) }
+        case .route(.workLog(let id, let turn)):
+            if let store = app.chat(id).store { WorkLogScreen(store: store, turn: turn) }
         case .route(.commandOutput(let id, let entry)):
             if let store = app.chat(id).store {
                 ToolDetailScreen(store: store, entryID: entry, service: app.service)

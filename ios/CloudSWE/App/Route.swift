@@ -6,7 +6,8 @@ nonisolated enum Route: Hashable, Sendable {
     case chat(SessionID)
     case apiKey
     case environment(name: String)
-    case workLog(SessionID)
+    /// A chat's steps. `turn` is the first entry of one turn to show alone; nil shows the whole chat.
+    case workLog(SessionID, turn: EntryID?)
     /// One tool call's full output (12), named by its transcript entry.
     case commandOutput(SessionID, EntryID)
     case backgroundCommands(SessionID)
