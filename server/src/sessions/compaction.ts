@@ -6,7 +6,8 @@
 
 import type { Session } from '@cloud-swe/protocol';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
-import { LiveDoc } from '@earendil-works/pi-durable';
+import { estimateMessageTokens } from '@earendil-works/pi-ai/utils/estimate';
+import { type ContextView, DEFAULT_COMPACTION_POLICY, LiveDoc } from '@earendil-works/pi-durable';
 import type { PiHarness } from 'agents/harness/pi';
 
 import { failure, type Result, success } from '../errors.ts';
@@ -50,6 +51,17 @@ export async function compactionState(
   };
 }
 
+/**
+ * The smallest conversation a manual compaction accepts. A summary keeps the newest `keepRecentTokens` of the
+ * messages as they are, so below twice that it would replace less than it keeps (and below once, nothing at all).
+ */
+const MIN_COMPACT_TOKENS = 2 * DEFAULT_COMPACTION_POLICY.keepRecentTokens;
+
+/** The model messages' size as Pi's cut counts it: an estimate per message, the head marker's summary included. */
+function messageTokens(view: ContextView): number {
+  return view.messages.reduce((tokens, message) => tokens + estimateMessageTokens(message), 0);
+}
+
 /** Starts compacting the conversation. Pi summarizes while it keeps working. */
 export async function startCompaction(
   harness: PiHarness,
@@ -57,7 +69,11 @@ export async function startCompaction(
   instructions: string | undefined,
 ): Promise<Result<null>> {
   if ((await compactionState(harness, conversationId)).compaction) return failure('compaction_running');
-  await (await requireConversation(harness, conversationId)).compact(instructions, BG);
+
+  const conversation = await requireConversation(harness, conversationId);
+
+  if (messageTokens(await conversation.context(BG)) < MIN_COMPACT_TOKENS) return failure('nothing_to_compact');
+  await conversation.compact(instructions, BG);
 
   return success(null);
 }

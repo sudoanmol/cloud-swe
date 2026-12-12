@@ -94,6 +94,7 @@ export const API_ERRORS = {
     message: "That work already finished or isn't running, so there is nothing to cancel.",
   },
   compaction_running: { status: 409, message: 'This session is already compacting. Wait for it to finish.' },
+  nothing_to_compact: { status: 409, message: 'This chat is too short to compact yet. Try again once it is longer.' },
   session_busy: {
     status: 409,
     message: 'This session is still working. Wait for it to finish, or send your message as a follow-up.',

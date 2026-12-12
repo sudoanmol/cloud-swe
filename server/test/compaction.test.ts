@@ -1,14 +1,14 @@
 /**
  * Path: server/test/compaction.test.ts
  * Used by: pnpm test.
- * Purpose: Pi compaction at the threshold, on overflow, on failure and across a restart.
+ * Purpose: Pi compaction at the threshold, on overflow, on failure, across a restart, and by hand (refused while a chat is short).
  */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
-import { ListSessionsResponse, Session, Snapshot } from '@cloud-swe/protocol';
+import { ApiError, ListSessionsResponse, Session, Snapshot } from '@cloud-swe/protocol';
 import { Response as WorkerResponse } from 'miniflare';
 
 import { failureMessage } from '../src/sessions/failures.ts';
@@ -85,6 +85,16 @@ test(
     try {
       // (a) Threshold: a blocking compaction runs before the next request, which then carries the summary.
       const threshold = await create();
+
+      // While the chat is too short for a summary to cut much, compacting by hand is refused and reaches no model.
+      await send(threshold, 'A short chat.');
+      assert.equal((await settled(threshold)).run.kind, 'completed');
+      const tooShort = await api(`${threshold}/conversations/1/compact`, {});
+      assert.equal(tooShort.status, 409);
+      assert.equal(ApiError.parse(await tooShort.json()).error.code, 'nothing_to_compact');
+      assert.equal((await state(threshold)).compaction, null);
+      assert.equal(summaries, 0, 'a refused compaction never reaches the model');
+
       await fill(threshold, true);
       reset();
       respond = async (kind) => {
