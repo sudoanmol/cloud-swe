@@ -39,7 +39,7 @@ struct InboxScreen: View {
             if phase == .active, navigator.tab == .inbox { Task { await store.chats.refresh() } }
         }
         .background(DSColor.background.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
+        .tabTitle("Inbox")
         .alert(
             "Couldn't decline the request",
             isPresented: Binding(get: { declineFailure != nil }, set: { if !$0 { declineFailure = nil } })
@@ -56,11 +56,6 @@ struct InboxScreen: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: DSSpacing.ml) {
-            Text("Inbox")
-                .dsScreenTitleStyle()
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, DSSpacing.contentMargin)
-
             ScrollView(.horizontal) {
                 HStack(spacing: DSSpacing.sm) {
                     ForEach(InboxFilter.allCases) { chip in
@@ -79,7 +74,7 @@ struct InboxScreen: View {
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         }
-        .padding(.top, 54)
+        .padding(.top, DSSpacing.sm)
     }
 
     // MARK: States

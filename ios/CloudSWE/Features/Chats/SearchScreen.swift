@@ -40,12 +40,8 @@ struct SearchScreen: View {
         .searchField(model)
         .task(id: model.query) { await model.queryChanged() }
         .refreshable { await store.searchResults?.results.refresh() }
-        .navigationTitle("Search")
-        .toolbarTitleDisplayMode(.large)
+        .tabTitle("Search")
         .toolbar {
-            ToolbarItem(placement: .largeTitle) {
-                ChatsLargeTitle("Search")
-            }
             if case .results(let search) = phase {
                 ToolbarItem(placement: .largeSubtitle) {
                     SearchCount(search: search)
