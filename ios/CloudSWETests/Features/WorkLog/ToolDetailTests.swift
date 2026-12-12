@@ -127,11 +127,11 @@ struct ToolDetailTests {
         let cache = ToolImageCache(service: service, session: sample.session.id)
 
         let thumbnail = try await cache.image(ref)
-        let wide = try await cache.image(ref, maxPixelSize: 1024)
-        let wideAgain = try await cache.image(ref, maxPixelSize: 1024)
+        let wide = try await cache.image(ref, shorterSide: 1024)
+        let wideAgain = try await cache.image(ref, shorterSide: 1024)
 
-        #expect(max(thumbnail.size.width, thumbnail.size.height) == CGFloat(ToolImageCache.thumbnailPixels))
-        #expect(max(wide.size.width, wide.size.height) == 1024)
+        #expect(abs(min(thumbnail.size.width, thumbnail.size.height) - CGFloat(ToolImageCache.thumbnailPixels)) <= 1)
+        #expect(abs(min(wide.size.width, wide.size.height) - 1024) <= 1)
         #expect(wide === wideAgain)
         #expect(service.calls(to: .attachment).count == 2, "one read per size, then from memory")
     }

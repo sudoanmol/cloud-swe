@@ -17,29 +17,29 @@ struct ImageDownsamplerTests {
         }
     }
 
-    @Test func aLargeImageComesBackAtTheRequestedSizeKeepingItsShape() throws {
+    @Test func aLargeImageComesBackWithItsShorterSideAtTheRequestedSize() throws {
         let data = try #require(Self.png(width: 2576, height: 1800))
-        let image = try #require(ImageDownsampler.downsample(data, maxPixelSize: 168))
+        let image = try #require(ImageDownsampler.downsample(data, shorterSide: 168))
         let pixels = image.size.applying(.init(scaleX: image.scale, y: image.scale))
-        #expect(pixels.width == 168)
-        #expect(abs(pixels.height - 168 * 1800 / 2576) <= 1)
+        #expect(abs(pixels.height - 168) <= 1)
+        #expect(abs(pixels.width - 168.0 * 2576 / 1800) <= 1)
     }
 
-    @Test func aTallImageIsLimitedByItsHeight() throws {
+    @Test func aTallImageIsLimitedByItsWidthSoItStaysSharpAcrossASquare() throws {
         let data = try #require(Self.png(width: 900, height: 3000))
-        let image = try #require(ImageDownsampler.downsample(data, maxPixelSize: 300))
-        #expect(image.size.height == 300)
-        #expect(abs(image.size.width - 90) <= 1)
+        let image = try #require(ImageDownsampler.downsample(data, shorterSide: 300))
+        #expect(abs(image.size.width - 300) <= 1)
+        #expect(abs(image.size.height - 1000) <= 1)
     }
 
     @Test func aSmallImageIsNeverEnlarged() throws {
         let data = try #require(Self.png(width: 100, height: 60))
-        let image = try #require(ImageDownsampler.downsample(data, maxPixelSize: 168))
+        let image = try #require(ImageDownsampler.downsample(data, shorterSide: 168))
         #expect(image.size == CGSize(width: 100, height: 60))
     }
 
     @Test func bytesThatAreNotAnImageGiveNothing() {
-        #expect(ImageDownsampler.downsample(Data("not an image".utf8), maxPixelSize: 168) == nil)
-        #expect(ImageDownsampler.downsample(Data(), maxPixelSize: 168) == nil)
+        #expect(ImageDownsampler.downsample(Data("not an image".utf8), shorterSide: 168) == nil)
+        #expect(ImageDownsampler.downsample(Data(), shorterSide: 168) == nil)
     }
 }

@@ -23,13 +23,13 @@ final class ToolImageCache {
         self.session = session
     }
 
-    /// The image, scaled to at most `maxPixelSize` on its longer side. A second read at the same size answers from
-    /// memory; the downsampling runs off the main actor.
-    func image(_ ref: ImageRef, maxPixelSize: Int = ToolImageCache.thumbnailPixels) async throws -> UIImage {
-        let key = "\(ref.attachmentId.rawValue)@\(maxPixelSize)" as NSString
+    /// The image, scaled so its shorter side is about `shorterSide` pixels. A second read at the same size answers
+    /// from memory; the downsampling runs off the main actor.
+    func image(_ ref: ImageRef, shorterSide: Int = ToolImageCache.thumbnailPixels) async throws -> UIImage {
+        let key = "\(ref.attachmentId.rawValue)@\(shorterSide)" as NSString
         if let image = images.object(forKey: key) { return image }
         let bytes = try await service.attachment(ref.attachmentId, in: session, original: false)
-        guard let image = await Self.downsample(bytes.data, maxPixelSize: maxPixelSize) else {
+        guard let image = await Self.downsample(bytes.data, shorterSide: shorterSide) else {
             throw ToolImageError.unreadable
         }
         images.setObject(image, forKey: key, cost: Int(image.size.width * image.size.height) * 4)
@@ -37,8 +37,8 @@ final class ToolImageCache {
     }
 
     @concurrent
-    private nonisolated static func downsample(_ data: Data, maxPixelSize: Int) async -> UIImage? {
-        ImageDownsampler.downsample(data, maxPixelSize: maxPixelSize)
+    private nonisolated static func downsample(_ data: Data, shorterSide: Int) async -> UIImage? {
+        ImageDownsampler.downsample(data, shorterSide: shorterSide)
     }
 }
 
@@ -99,7 +99,7 @@ struct ToolImageView: View {
         .task(id: LoadKey(id: ref.attachmentId, pixels: pixels)) {
             guard let cache, pixels > 0 else { return }
             do {
-                image = try await cache.image(ref, maxPixelSize: pixels)
+                image = try await cache.image(ref, shorterSide: pixels)
             } catch is CancellationError {
             } catch {
                 failed = true
