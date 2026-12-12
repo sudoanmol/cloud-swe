@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
-import { Session, Snapshot } from '@cloud-swe/protocol';
+import { ListSessionsResponse, Session, Snapshot } from '@cloud-swe/protocol';
 import { Response as WorkerResponse } from 'miniflare';
 
 import { failureMessage } from '../src/sessions/failures.ts';
@@ -116,6 +116,17 @@ test(
       assert.equal(turns.length, 1, 'the turn is requested once, after the summary');
       assert.match(turns[0] ?? '', new RegExp(SUMMARY));
 
+      // The summary is Pi's context marker, not a message the person wrote: it comes first, as a native entry.
+      const compacted = Snapshot.parse(await (await api(threshold + '/conversations/1/snapshot')).json());
+      const head = compacted.history.entries[0];
+      assert.equal(head?.kind === 'native' && head.nativeKind, 'pi.compaction');
+      assert.ok(
+        !compacted.history.entries.some(
+          (entry) => entry.kind === 'message' && JSON.stringify(entry.content).includes(SUMMARY),
+        ),
+        'no message carries the summary',
+      );
+
       // (e) A failing summary fails the run with a safe code and records the failure, without provider text.
       await fill(threshold, true);
       reset();
@@ -219,6 +230,15 @@ test(
       );
       assert.equal(summaries, 1, 'the manual compaction reached the model');
       assert.match(summaryBodies.at(-1) ?? '', /Keep MARK-MANUAL/);
+
+      // The manual summary is now the conversation's newest record, and its commit writes the list row at once.
+      await until(threshold, (s) => s.compaction === null);
+      // A quiet period: nothing should change. The row keeps previewing the last real message, never the summary.
+      await setTimeout(1000);
+      const rows = ListSessionsResponse.parse(await (await api('/v1/sessions')).json());
+      const row = rows.sessions.find((listed) => threshold.endsWith(listed.id));
+      assert.ok(row, 'the session is listed');
+      assert.equal((row.preview ?? '').includes(SUMMARY), false, 'the list row never previews the summary');
 
       // Nothing the provider said, or the key, is saved.
       assert.equal((await storedText(rig.storage)).includes(rawDetail), false);
