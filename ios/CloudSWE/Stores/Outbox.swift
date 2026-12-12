@@ -281,6 +281,9 @@ final class Outbox {
             case .failed(let error): throw error
             }
         }
+        // A sign-out may have paused the outbox before this wait began; its waiters were already told, so this one
+        // would never be.
+        if isPaused { throw ServiceError.signedOut }
         return try await waitForOutcome(of: message)
     }
 
