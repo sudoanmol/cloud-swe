@@ -36,7 +36,7 @@ nonisolated struct InboxItem: Identifiable, Hashable, Sendable {
         case secret(SecretRequest)
     }
 
-    var session: SessionSummary
+    let session: SessionSummary
     let request: Request
 
     var id: String {
@@ -73,9 +73,6 @@ final class SessionListStore {
     let chats: RemoteList<SessionSummary>
     /// The archived list, most recently archived first.
     let archived: RemoteList<SessionSummary>
-    /// The questions and secret requests waiting in the chats loaded into `chats`, newest first. Its refresh refreshes
-    /// `chats` first.
-    let inbox: RemoteList<InboxItem>
     /// The results of the newest query that has answered. They stay on screen while the next query is on its way.
     private(set) var searchResults: SessionSearch?
     private var pendingSearch: SessionSearch?
@@ -88,24 +85,20 @@ final class SessionListStore {
     /// The sessions the app's open chats already know, which can be newer than a row the list last fetched. Set by the
     /// app model; nothing reads it until a screen asks for `foldOpenChats()`.
     @ObservationIgnored var openChatSessions: @MainActor () -> [Session] = { [] }
+    /// Told when a chat leaves the main list for Archived (true) or is back in it (false), so the Inbox's cards, which
+    /// count only chats in the main list, follow at once. Set by `InboxRequests`.
+    @ObservationIgnored var archivedChanged: @MainActor (SessionID, _ isArchived: Bool) -> Void = { _, _ in }
 
     init(service: any CloudService, now: @escaping @MainActor () -> Date = { .now }) {
         self.service = service
         self.now = now
-        let chats = RemoteList<SessionSummary>(now: now) { cursor in
+        chats = RemoteList(now: now) { cursor in
             let page = try await service.sessions(ListSessionsQuery(cursor: cursor))
             return (page.sessions, page.nextCursor)
         }
-        self.chats = chats
         archived = RemoteList(now: now) { cursor in
             let page = try await service.sessions(ListSessionsQuery(cursor: cursor, archived: true))
             return (page.sessions, page.nextCursor)
-        }
-        inbox = RemoteList(now: now) { _ in
-            await chats.refresh()
-            try Task.checkCancellation()
-            if let error = chats.error { throw error }
-            return (try await waitingRequests(of: chats.rows.filter(\.needsYou), from: service), nil)
         }
     }
 
@@ -142,12 +135,12 @@ final class SessionListStore {
     }
 
     /// Puts what an open chat knows of itself on its row, when that is newer. A chat that was archived or unarchived
-    /// since the row was fetched is left to the next fetch.
+    /// since the row was fetched is left to the next fetch. The same check guards the edit itself: a list replays it
+    /// onto a fetch that was on its way, whose row may be newer than this session.
     func fold(_ session: Session) {
-        guard let row = heldRow(session.id), session.updatedAt >= row.updatedAt,
-            (session.archivedAt == nil) == (row.archivedAt == nil), row.updated(from: session) != row
+        guard let row = heldRow(session.id), session.isNewer(than: row), row.updated(from: session) != row
         else { return }
-        updateRows(of: session.id) { $0.updated(from: session) }
+        updateRows(of: session.id) { session.isNewer(than: $0) ? $0.updated(from: session) : $0 }
         chats.apply { rows, _ in rows.sortNewestFirst() }
     }
 
@@ -182,25 +175,6 @@ final class SessionListStore {
             default: false
             }
         }
-    }
-
-    /// Answers or declines a question from its inbox card.
-    func answerQuestion(_ id: QuestionID, in session: SessionID, _ request: AnswerQuestionRequest) async throws {
-        _ = try await service.answerQuestion(id, in: session, request)
-        settle(id.rawValue, in: session)
-    }
-
-    /// Saves or declines a requested secret from its inbox card. The value passes through and is not kept.
-    func answerSecretRequest(_ id: SecretRequestID, in session: SessionID, _ request: AnswerSecretRequest) async throws {
-        _ = try await service.answerSecretRequest(id, in: session, request)
-        settle(id.rawValue, in: session)
-    }
-
-    private func settle(_ request: String, in session: SessionID) {
-        guard inbox.rows.contains(where: { $0.id == request }) else { return }
-        let open = heldRow(session).map { max(0, $0.openRequests - 1) }
-        inbox.apply { items, _ in items.removeAll { $0.id == request } }
-        if let open { updateRows(of: session) { $0.with(openRequests: open) } }
     }
 
     // MARK: Search
@@ -257,27 +231,32 @@ final class SessionListStore {
     }
 
     /// Moves the chat to Archived at once and back when the server refuses. Archiving an archived chat changes nothing.
+    /// Its Inbox cards go at once too, and again once the server agrees, in case a refresh brought them back meanwhile.
     func archive(_ id: SessionID) async throws {
         let before = heldRow(id)
         if let before, before.archivedAt == nil { shelve(before.archived(at: now())) }
+        archivedChanged(id, true)
         do {
             let session = try await service.archiveSession(id)
             let row = (heldRow(id) ?? before)?.updated(from: session)
-            inbox.apply { items, _ in items.removeAll { $0.session.id == id } }
             if let row { shelve(row) }
+            archivedChanged(id, true)
         } catch {
             if let before, before.archivedAt == nil { unshelve(before) }
+            archivedChanged(id, false)
             throw error
         }
     }
 
-    /// Moves the chat back to Chats at once, and to Archived again when the server refuses.
+    /// Moves the chat back to Chats at once, and to Archived again when the server refuses. Its Inbox cards come back
+    /// once the server agrees: a list read before then would still leave the chat out.
     func unarchive(_ id: SessionID) async throws {
         let before = heldRow(id)
         if let before, before.archivedAt != nil { unshelve(before.archived(at: nil)) }
         do {
             let session = try await service.unarchiveSession(id)
             if let row = (heldRow(id) ?? before)?.updated(from: session) { unshelve(row) }
+            archivedChanged(id, false)
         } catch {
             if let before, before.archivedAt != nil { shelve(before) }
             throw error
@@ -319,25 +298,6 @@ final class SessionListStore {
                 results = results.map { $0.id == id ? .init(session: change($0.session), match: $0.match) : $0 }
             }
         }
-        inbox.apply { items, _ in
-            for index in items.indices where items[index].session.id == id {
-                items[index].session = change(items[index].session)
-            }
-        }
-    }
-}
-
-/// Each waiting chat's pending requests, read from its session.
-private func waitingRequests(of rows: [SessionSummary], from service: any CloudService) async throws -> [InboxItem] {
-    try await withThrowingTaskGroup { group in
-        for row in rows {
-            group.addTask { (row, try await service.session(row.id)) }
-        }
-        var items: [InboxItem] = []
-        for try await (row, session) in group {
-            items += session.pendingRequests.map { InboxItem(session: row, request: $0) }
-        }
-        return items.sorted { ($0.createdAt, $1.id) > ($1.createdAt, $0.id) }
     }
 }
 
@@ -346,6 +306,11 @@ nonisolated extension SearchSessionsResponse.Result: Identifiable {
 }
 
 nonisolated extension Session {
+    /// At least as new as the row, and on the same side of Archived: what an open chat knows may replace it.
+    fileprivate func isNewer(than row: SessionSummary) -> Bool {
+        updatedAt >= row.updatedAt && (archivedAt == nil) == (row.archivedAt == nil)
+    }
+
     /// The questions and secret requests still waiting on the user, which `SessionSummary.openRequests` counts.
     var pendingRequests: [InboxItem.Request] {
         questions.filter { $0.state == .pending }.map(InboxItem.Request.question)
@@ -396,13 +361,6 @@ nonisolated extension SessionSummary {
         SessionSummary(
             id: id, title: title, preview: preview, run: run, openRequests: openRequests,
             activeConversationId: activeConversationId, baseRepo: baseRepo, archivedAt: date,
-            createdAt: createdAt, updatedAt: updatedAt)
-    }
-
-    fileprivate func with(openRequests: Int) -> SessionSummary {
-        SessionSummary(
-            id: id, title: title, preview: preview, run: run, openRequests: openRequests,
-            activeConversationId: activeConversationId, baseRepo: baseRepo, archivedAt: archivedAt,
             createdAt: createdAt, updatedAt: updatedAt)
     }
 }

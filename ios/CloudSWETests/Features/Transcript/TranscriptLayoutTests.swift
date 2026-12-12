@@ -158,12 +158,38 @@ struct TranscriptLayoutTests {
         #expect(TranscriptLayout.retryMessage(in: entries) == RetryMessage(text: "Now add a test.", images: images))
     }
 
-    @Test func tryAgainSkipsAQuestionsAnswer() {
-        #expect(
-            TranscriptLayout.retryMessage(in: S.flakyEntries)
-                == RetryMessage(
-                    text: "lifecycle.test.ts fails about one run in five under load. Make the keep-alive test deterministic.",
-                    images: []))
+    @Test func tryAgainNeverResendsAnInstructionAQuestionsAnswerCameAfter() {
+        // The answer started the failed run, so the older instruction is finished work: the caller sends "Try again.".
+        #expect(TranscriptLayout.retryMessage(in: S.flakyEntries) == nil)
+    }
+
+    @Test func tryAgainNeverResendsAnInstructionASecretOutcomeCameAfter() {
+        let stored = "The user stored the network secret STRIPE_KEY for api.stripe.com, files.stripe.com. Commands you "
+            + "start from now on have STRIPE_KEY set to a placeholder; use it exactly like the real key."
+        let declined = "The user declined to provide the network secret STRIPE_KEY. Don't ask for it again unless they "
+            + "bring it up."
+        for outcome in [stored, declined] {
+            let entries = [
+                Sample.user("Charge the test card.", id: "1"),
+                Sample.assistant("I need a Stripe key.", id: "2"),
+                Sample.user(outcome, id: "3"),
+                Sample.assistant("Working on it.", id: "4"),
+            ]
+            #expect(TranscriptLayout.retryMessage(in: entries) == nil)
+        }
+    }
+
+    @Test func tryAgainSendsThePersonsMessageWrittenAfterAnAnswer() {
+        let entries = S.flakyEntries + [Sample.user("Use fake timers.", id: "11")]
+        #expect(TranscriptLayout.retryMessage(in: entries) == RetryMessage(text: "Use fake timers.", images: []))
+    }
+
+    @Test func secretOutcomesMatchOnlyTheServersText() {
+        #expect(SecretRequestOutcomes.isOutcome(
+            "The user stored the network secret A for x.com. Commands you start from now on have A set to a "
+                + "placeholder; use it exactly like the real key."))
+        #expect(!SecretRequestOutcomes.isOutcome("The user stored the network secret in the wrong place, fix it."))
+        #expect(!SecretRequestOutcomes.isOutcome("Add a retry."))
     }
 
     @Test func tryAgainHasNothingToSendWithoutAMessage() {

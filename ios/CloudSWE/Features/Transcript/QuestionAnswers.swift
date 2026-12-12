@@ -47,3 +47,19 @@ nonisolated enum QuestionAnswers {
         return "\(answeredPrefix) \(segments.joined(separator: " ")) You can now continue with the user's answers in mind."
     }
 }
+
+/// The server hands the agent a secret request's outcome as an ordinary user message too, written by
+/// `secretRequestMessage` in `protocol/src/environments.ts`. It names the secret and its hosts, so it is matched by
+/// its fixed start and end.
+nonisolated enum SecretRequestOutcomes {
+    static let storedPrefix = "The user stored the network secret "
+    static let storedSuffix = "use it exactly like the real key."
+    static let declinedPrefix = "The user declined to provide the network secret "
+    static let declinedSuffix = "Don't ask for it again unless they bring it up."
+
+    /// Whether a user message is one the server wrote when a secret request was answered or declined.
+    static func isOutcome(_ text: String) -> Bool {
+        (text.hasPrefix(storedPrefix) && text.hasSuffix(storedSuffix))
+            || (text.hasPrefix(declinedPrefix) && text.hasSuffix(declinedSuffix))
+    }
+}

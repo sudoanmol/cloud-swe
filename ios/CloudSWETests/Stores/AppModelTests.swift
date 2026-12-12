@@ -31,6 +31,9 @@ struct AppModelSignOutTests {
         #expect(!auth.isSignedIn)
         #expect(!app.auth.isSignedIn)
         #expect(!FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)))
+        // The live outbox stops too, so nothing it held goes out under the next sign-in's token.
+        #expect(app.outbox.isPaused)
+        #expect(app.outbox.pending.isEmpty)
     }
 
     @Test func aSignOutTheServerCausedKeepsThemForTheNextSignIn() throws {

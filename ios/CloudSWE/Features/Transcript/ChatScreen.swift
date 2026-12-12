@@ -87,12 +87,11 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
 
     // MARK: Transcript
 
+    private var showsPlaceholder: Bool { store.session == nil && store.entries.isEmpty }
+
     @ViewBuilder private var content: some View {
-        if store.session == nil && store.entries.isEmpty {
-            ChatPlaceholder(connection: store.connection) {
-                store.stop()
-                store.start()
-            }
+        if showsPlaceholder {
+            ChatPlaceholder(connection: store.connection, retry: reopen)
         } else {
             transcript
         }
@@ -142,9 +141,16 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     private var dock: some View {
         VStack(spacing: DSSpacing.sm) {
             requests
+            // The placeholder says it when nothing is on screen yet. With the transcript up it stays, but nothing new
+            // reaches it: say so here rather than freeze without a word.
+            if case .refused(let message) = store.connection, !showsPlaceholder {
+                DockFailureBanner(message: message, retry: reopen)
+            }
             if let session = store.session {
                 if session.compactionFailure != nil && session.compaction == nil && editing == nil {
-                    CompactionFailureBanner(isRetrying: isAskingToCompact, retry: compact)
+                    DockFailureBanner(
+                        message: "Couldn't summarise this chat. It may stop when it runs out of room.",
+                        isRetrying: isAskingToCompact, retry: compact)
                 }
                 if editing == nil, !hidesTodos(session), let strip = TodoProgress(session.todos) {
                     DSTodoStrip(
@@ -188,8 +194,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             image: { [images] ref in try await images.image(ref) })
     }
 
-    /// "Try again" on a failed run sends the person's newest message again, as a new message
-    /// (`TranscriptLayout.retryMessage(in:)`).
+    /// "Try again" on a failed run sends the person's message that started it again, as a new message, or "Try
+    /// again." when the server's text started it (`TranscriptLayout.retryMessage(in:)`).
     private func retry() {
         guard !isRetrying else { return }
         let message = TranscriptLayout.retryMessage(in: store.entries) ?? RetryMessage(text: "Try again.", images: [])
@@ -198,6 +204,12 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             defer { isRetrying = false }
             try await send(message, store.conversation)
         }
+    }
+
+    /// Opens the stream again after a refusal.
+    private func reopen() {
+        store.stop()
+        store.start()
     }
 
     private func compact() {

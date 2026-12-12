@@ -53,24 +53,24 @@ nonisolated enum TranscriptLayout {
         return builder.rows
     }
 
-    /// What "Try again" on a failed run sends: the newest message the person wrote, its text and its images, as a new
-    /// message under a new operation ID. There is no retry route, and the failed run's message was admitted and
+    /// What "Try again" on a failed run sends: the person's own message that started it, its text and its images, as
+    /// a new message under a new operation ID. There is no retry route, and the failed run's message was admitted and
     /// ended, so sending it again is a new message, not a repeat of the old request. The images are named by their
-    /// IDs again: the server keeps an image a message named for the session's life, so nothing is uploaded. A
-    /// question's answer is the server's message, not the person's, so it is skipped. Nil when the person wrote
-    /// nothing.
+    /// IDs again: the server keeps an image a message named for the session's life, so nothing is uploaded.
+    ///
+    /// Only the newest user-role entry counts. When the server wrote it (a question's answer, or a secret request's
+    /// outcome) that is what started the failed run, and resending an older instruction would repeat finished work:
+    /// nil then, and the caller sends "Try again." instead. Nil too when the person wrote nothing.
     static func retryMessage(in entries: [Entry]) -> RetryMessage? {
-        for entry in entries.reversed() {
-            guard case .message(let message) = entry.body, message.role.known == .user,
-                let text = entry.userText, !QuestionAnswers.isAnswer(text)
-            else { continue }
-            let images = message.content.compactMap { block -> AttachmentID? in
-                if case .image(let image) = block { image.attachmentId } else { nil }
-            }
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-            return RetryMessage(text: text, images: images)
+        guard let entry = entries.last(where: { $0.userText != nil }),
+            case .message(let message) = entry.body, let text = entry.userText,
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            !QuestionAnswers.isAnswer(text), !SecretRequestOutcomes.isOutcome(text)
+        else { return nil }
+        let images = message.content.compactMap { block -> AttachmentID? in
+            if case .image(let image) = block { image.attachmentId } else { nil }
         }
-        return nil
+        return RetryMessage(text: text, images: images)
     }
 
     /// A run is going, or the live layer holds something: the last turn shows its steps.

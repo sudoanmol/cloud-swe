@@ -40,13 +40,17 @@ final class Navigator {
     }
 
     /// Goes to a screen. One that opens as a sheet stacks on what is up; any other closes every sheet and is pushed
-    /// on the current tab.
+    /// on the current tab. A chat is held on at most one stack (`place(chat:)`).
     func open(_ route: Route) {
         if route.opensAsSheet {
             presented.append(.route(route))
+            return
+        }
+        presented = []
+        panel = nil
+        if case .chat(let session) = route {
+            place(chat: session, on: tab)
         } else {
-            presented = []
-            panel = nil
             path.append(route)
         }
     }
@@ -86,12 +90,36 @@ final class Navigator {
         open(.chat(session))
     }
 
-    /// Jumps to a chat from anywhere, such as an inbox row or a notification: the Chats tab with only that chat open.
+    /// Jumps to a chat from anywhere, such as a new chat or a notification: the Chats tab with only that chat open.
+    /// A chat already on a stack is shown where it is instead, popped back to, so it never has two screens.
     func show(chat session: SessionID) {
         focusedRequest = nil
         presented = []
         panel = nil
-        tab = .chats
-        paths[.chats] = [.chat(session)]
+        if let holder = paths.first(where: { $0.value.contains(.chat(session)) })?.key {
+            tab = holder
+            place(chat: session, on: holder)
+        } else {
+            tab = .chats
+            paths[.chats] = [.chat(session)]
+        }
+    }
+
+    /// Puts a chat on top of `target`'s stack and takes it off every other stack, with the screens pushed over it.
+    ///
+    /// One chat's screens share one `ConversationStore` and `RequestsModel`, and each screen stops them when it leaves.
+    /// With the chat on two stacks, switching tabs let the hidden copy's `onDisappear` run after the shown copy's
+    /// `onAppear` and stop the stream on screen. A chat lower on `target`'s own stack is popped back to, not pushed a
+    /// second time, for the same reason.
+    private func place(chat session: SessionID, on target: AppTab) {
+        for (other, stack) in paths where other != target {
+            if let index = stack.firstIndex(of: .chat(session)) { paths[other] = Array(stack[..<index]) }
+        }
+        let stack = paths[target, default: []]
+        if let index = stack.firstIndex(of: .chat(session)) {
+            paths[target] = Array(stack[...index])
+        } else {
+            paths[target] = stack + [.chat(session)]
+        }
     }
 }

@@ -181,6 +181,56 @@ struct InboxRequestsTests {
         #expect(list.chats.rows[0].openRequests == 1)
     }
 
+    @Test func archivingAChatTakesItsCardsAndTheBadgeAtOnce() async throws {
+        let asked = question(1)
+        let session = chat("Asks", minutesAgo: 1, questions: [asked])
+        let (service, list, inbox) = make([session, chat("Quiet", minutesAgo: 2)])
+        await list.chats.refresh()
+        await inbox.refresh()
+        #expect(inbox.count == 1)
+
+        let gate = service.holdNext(.archiveSession)
+        let archiving = Task { try await list.archive(session.id) }
+        await gate.arrived()
+        #expect(inbox.items.isEmpty, "gone before the server answers")
+        #expect(inbox.count == 0)
+
+        gate.release()
+        try await archiving.value
+        #expect(inbox.count == 0)
+        await inbox.refresh()
+        #expect(inbox.count == 0, "the main list no longer holds the chat")
+    }
+
+    @Test func aRefusedArchiveBringsTheCardsBack() async throws {
+        let session = chat("Asks", minutesAgo: 1, questions: [question(1)])
+        let (service, list, inbox) = make([session])
+        await list.chats.refresh()
+        await inbox.refresh()
+        service.onNext(.archiveSession, .fail(.noAnswer))
+
+        await #expect(throws: ServiceError.noAnswer) { try await list.archive(session.id) }
+
+        try await eventually { inbox.count == 1 }
+        #expect(inbox.items.first?.session.id == session.id)
+    }
+
+    @Test func unarchivingAChatBringsItsCardsBack() async throws {
+        let asked = question(1)
+        let session = chat("Asks", minutesAgo: 1, questions: [asked])
+        let (_, list, inbox) = make([session])
+        await list.chats.refresh()
+        await inbox.refresh()
+        try await list.archive(session.id)
+        #expect(inbox.count == 0)
+
+        try await list.unarchive(session.id)
+
+        try await eventually { inbox.count == 1 }
+        #expect(inbox.items.map(\.id) == [asked.id.rawValue])
+        #expect(list.chats.rows.first { $0.id == session.id }?.openRequests == 1)
+    }
+
     @Test func answeringFromTheChatsModelSettlesTheInbox() async throws {
         let asked = question(1)
         let session = chat("Asks", minutesAgo: 1, questions: [asked])
