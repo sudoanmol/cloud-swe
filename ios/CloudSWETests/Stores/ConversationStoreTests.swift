@@ -95,9 +95,11 @@ struct ConversationStoreTests {
             #expect(feed.opened.last?.resume == .lastEventID("6"))
         }
 
-        // An event resets the backoff.
+        // A connection that delivers two events resets the backoff.
+        feed.send(.session(try S.session()))
         feed.send(.session(try S.session()))
         try await eventually { store.connection == .live }
+        try await eventually { clock.waits == [.seconds(30)] }
         feed.fail(ServiceError.noAnswer)
         try await eventually { clock.waits == [.seconds(1)] }
         clock.advance(by: .seconds(1))
@@ -235,6 +237,99 @@ struct ConversationStoreTests {
         weak let released = store
         store = nil
         try await eventually { released == nil && feed.wasCancelled(0) && clock.sleeping == 0 }
+    }
+
+    @Test func aConnectionThatDropsAfterOneEventKeepsBackingOff() async throws {
+        let store = try await liveStore()
+        defer { withExtendedLifetime(store) {} }
+        // Each new connection sends its first event and drops: the wait keeps growing, never a loop every second.
+        for (attempt, delay) in [Duration.seconds(1), .seconds(2), .seconds(4)].enumerated() {
+            feed.fail(ServiceError.noAnswer)
+            try await eventually { clock.waits == [delay] }
+            clock.advance(by: delay)
+            try await eventually { feed.opened.count == attempt + 2 }
+            feed.send(.session(try S.session()))
+            try await eventually { store.connection == .live }
+        }
+    }
+
+    // MARK: Foreground, network changes and refusals
+
+    @Test func reconnectDropsTheStreamAndOpensANewOneFromTheLastID() async throws {
+        let store = try await liveStore()
+        store.reconnect()
+        #expect(feed.opened.count == 2)
+        #expect(feed.opened[1].resume == .lastEventID("5"))
+        #expect(store.connection == .reconnecting)
+        try await eventually { feed.wasCancelled(0) }
+        feed.send(.session(try S.session()))
+        try await eventually { store.connection == .live }
+    }
+
+    @Test func reconnectTakesASnapshotWhileAnUncertainToolIsHeld() async throws {
+        let store = try await liveStore()
+        feed.send(.entries(after: "5", [try S.tool("6", try S.uncertain())]))
+        try await eventually { store.entries.count == 4 }
+        store.reconnect()
+        #expect(feed.opened.last?.resume == .fresh)
+    }
+
+    @Test func reconnectDoesNothingWhileStopped() async throws {
+        let store = try await liveStore()
+        store.stop()
+        store.reconnect()
+        store.foregrounded()
+        #expect(feed.opened.count == 1)
+        #expect(store.connection == .idle)
+    }
+
+    @Test func comingBackToTheForegroundSkipsTheRestOfABackoff() async throws {
+        let store = try await liveStore()
+        feed.send(.entries(after: "5", [try S.message("6")]))
+        try await eventually { store.entries.count == 4 }
+        for _ in 0..<3 {
+            feed.fail(ServiceError.noAnswer)
+            try await eventually { !clock.waits.isEmpty && clock.waits != [.seconds(30)] }
+            clock.advance(by: clock.waits[0])
+            try await eventually { clock.waits == [.seconds(30)] }
+        }
+        feed.fail(ServiceError.noAnswer)
+        try await eventually { clock.waits == [.seconds(8)] }
+
+        store.foregrounded()
+        #expect(feed.opened.count == 5)
+        #expect(feed.opened[4].resume == .lastEventID("6"))
+        try await eventually { clock.waits == [.seconds(30)] }
+    }
+
+    @Test func comingBackToTheForegroundLeavesALiveStreamAlone() async throws {
+        let store = try await liveStore()
+        store.foregrounded()
+        await settle()
+        #expect(feed.opened.count == 1)
+        #expect(store.connection == .live)
+    }
+
+    @Test func aRefusalStopsTheStoreUntilStartedAgain() async throws {
+        let store = try await liveStore()
+        let message = "That conversation doesn't exist in this session."
+        feed.fail(ServiceError.api(code: .known(.conversationNotFound), message: message, status: 404))
+        try await eventually { store.connection == .refused(message) }
+        try await eventually { clock.sleeping == 0 }
+        clock.advance(by: .seconds(60))
+        await settle()
+        #expect(feed.opened.count == 1)
+
+        store.start()
+        #expect(feed.opened.count == 2)
+        #expect(feed.opened[1].resume == .lastEventID("5"))
+    }
+
+    @Test func aServerErrorIsRetriedNotRefused() async throws {
+        let store = try await liveStore()
+        feed.fail(ServiceError.api(code: .known(.internalError), message: "Something went wrong.", status: 500))
+        try await eventually { clock.waits == [.seconds(1)] }
+        #expect(store.connection == .reconnecting)
     }
 
     // MARK: The gallery

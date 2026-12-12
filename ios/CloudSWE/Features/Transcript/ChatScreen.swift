@@ -59,8 +59,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { dock }
             .toolbar(.hidden, for: .navigationBar)
             .environment(\.openURL, OpenURLAction(handler: open))
-            .onAppear { store.start() }
-            .onDisappear { store.stop() }
+            .modifier(ChatConnectionWatch(store: store))
             .onChange(of: store.live.tools.map(\.id), initial: true) { _, ids in noteLiveTools(ids) }
             .alert("Couldn't do that", isPresented: failureShown) {
                 Button("OK", role: .cancel) {}
@@ -237,6 +236,10 @@ private struct ChatPlaceholder: View {
             DSEmptyStateView(
                 systemImage: "person.crop.circle.badge.exclamationmark", title: "You're signed out",
                 message: "Sign in again to see this chat.")
+        case .refused(let message):
+            DSEmptyStateView(
+                systemImage: "exclamationmark.bubble", title: "Couldn't open the chat", message: message,
+                actionTitle: "Try again", action: retry)
         case .idle, .connecting, .live:
             ProgressView()
                 .accessibilityLabel("Loading the chat")
