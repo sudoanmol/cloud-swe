@@ -20,9 +20,15 @@ struct ChatMenuPanel: View {
             DSMenuRow("Compact context", systemImage: "rectangle.compress.vertical", layout: .trailingIcon) {
                 Task { await model.compact(session) }
             }
-            DSMenuRow("Archive", systemImage: "archivebox", layout: .trailingIcon) {
-                Task {
-                    if await model.archive(session) { navigator.back() }
+            if session.archivedAt == nil {
+                DSMenuRow("Archive", systemImage: "archivebox", layout: .trailingIcon) {
+                    Task {
+                        if await model.archive(session) { navigator.back() }
+                    }
+                }
+            } else {
+                DSMenuRow("Unarchive", systemImage: "square.and.arrow.up", layout: .trailingIcon) {
+                    Task { await model.unarchive(session) }
                 }
             }
         }

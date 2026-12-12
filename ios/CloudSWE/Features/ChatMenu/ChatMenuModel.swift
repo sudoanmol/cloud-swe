@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// The chat's "…" actions: rename, compact and archive. Each calls the store or the service once; the model keeps no
+/// The chat's "…" actions: rename, compact, archive and unarchive. Each calls the store or the service once; the model keeps no
 /// operation ID of its own. The chat's owner keeps one per chat, so an alert outlives the menu closing.
 @Observable
 final class ChatMenuModel {
@@ -78,6 +78,17 @@ final class ChatMenuModel {
             failure = Failure(
                 title: "Couldn't archive the chat", message: ChatText.failure(ServiceError(thrown: error)))
             return false
+        }
+    }
+
+    /// Puts an archived chat back in Chats. The chat stays open; the server's session update clears its "Archived".
+    func unarchive(_ session: Session) async {
+        do {
+            try await store.unarchive(session.id)
+        } catch is CancellationError {
+        } catch {
+            failure = Failure(
+                title: "Couldn't unarchive the chat", message: ChatText.failure(ServiceError(thrown: error)))
         }
     }
 }

@@ -26,10 +26,11 @@ nonisolated struct ChatHeaderStatus: Hashable, Sendable {
             (word, tone) = ("Running", .running)
         case .cancelling:
             (word, tone) = ("Stopping", .running)
+        // A settled chat opened from Archived says so, and its menu offers Unarchive.
         case .cancelled:
-            (word, tone) = ("Stopped", .idle)
+            (word, tone) = session.archivedAt == nil ? ("Stopped", .idle) : ("Archived", .idle)
         case .idle, .completed, .unknown:
-            (word, tone) = ("Done", .done)
+            (word, tone) = session.archivedAt == nil ? ("Done", .done) : ("Archived", .idle)
         }
     }
 

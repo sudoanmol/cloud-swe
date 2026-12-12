@@ -101,4 +101,14 @@ struct ChatMenuModelTests {
         #expect(model.failure?.title == "Couldn't archive the chat")
         #expect(model.failure?.message.contains("still working") == true)
     }
+
+    @Test func unarchivingPutsTheChatBackInChats() async throws {
+        let (model, store) = await make()
+        await store.archived.refresh()
+        #expect(await model.archive(session))
+        await model.unarchive(session)
+        #expect(model.failure == nil)
+        #expect(store.chats.rows.contains { $0.id == SampleState.darkModeChat.id })
+        #expect(!store.archived.rows.contains { $0.id == SampleState.darkModeChat.id })
+    }
 }

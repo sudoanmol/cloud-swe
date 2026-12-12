@@ -113,6 +113,12 @@ struct ChatHeaderStatusTests {
         #expect(word(Sample.session(run: .running("run-1"), questions: [Sample.question()])) == "Needs you")
     }
 
+    @Test func saysAnArchivedChatIsArchivedOnceItStops() {
+        #expect(word(Sample.session(archivedAt: Sample.now)) == "Archived")
+        #expect(word(Sample.session(run: .cancelled("run-1"), archivedAt: Sample.now)) == "Archived")
+        #expect(word(Sample.session(run: .running("run-1"), archivedAt: Sample.now)) == "Running")
+    }
+
     @Test func namesTheBaseRepository() {
         #expect(ChatHeaderStatus.line(.init(session: TranscriptSamples.retrySession(), holdsUncertainTool: false), session: TranscriptSamples.retrySession()) == "Running · cloud-swe")
     }

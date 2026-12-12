@@ -4,7 +4,8 @@ import SwiftUI
 /// presentation; this view is only what the menu holds.
 ///
 /// Stop comes first and only while the composer says a stop belongs here (`showsStop`), and goes to the composer
-/// (`stop`), which puts the waiting messages back in the box. Archive leaves the chat once it is archived. The
+/// (`stop`), which puts the waiting messages back in the box. Archive leaves the chat once it is archived; an archived
+/// chat offers Unarchive instead, which keeps it open and puts it back in Chats. The
 /// rename and failure alerts can't hang off a menu's content, which goes away as the menu closes: whoever shows the
 /// chat adds `chatMenuAlerts(_:)` with the same model.
 struct ChatMenu: View {
@@ -23,9 +24,15 @@ struct ChatMenu: View {
             Task { await model.compact(session) }
         }
         .disabled(model.isCompacting)
-        Button("Archive", systemImage: "archivebox") {
-            Task {
-                if await model.archive(session) { navigator.back() }
+        if session.archivedAt == nil {
+            Button("Archive", systemImage: "archivebox") {
+                Task {
+                    if await model.archive(session) { navigator.back() }
+                }
+            }
+        } else {
+            Button("Unarchive", systemImage: "square.and.arrow.up") {
+                Task { await model.unarchive(session) }
             }
         }
     }
