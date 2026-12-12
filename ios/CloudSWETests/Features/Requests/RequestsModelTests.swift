@@ -504,3 +504,27 @@ struct RequestsModelTests {
         #expect(weakModel == nil)
     }
 }
+
+@Suite("CardRoom")
+struct CardRoomTests {
+    @Test func aCardNotMeasuredYetHasNoCap() {
+        #expect(CardRoom().scrollCap == nil)
+    }
+
+    @Test func theScrollingMiddleGetsTheRoomLeftAfterTheFixedParts() {
+        // The card is 500 tall with a 300 scrolling middle, so 200 is title, buttons and padding. There are 420 points
+        // between the header and the card's bottom edge (the keyboard is up): the middle may be 220.
+        let room = CardRoom(frame: .init(height: 500, above: 420), scrollHeight: 300)
+        #expect(room.scrollCap == 220)
+    }
+
+    @Test func withRoomToSpareTheCapIsLargerThanTheCardsOwnLimit() throws {
+        let room = CardRoom(frame: .init(height: 500, above: 700), scrollHeight: 300)
+        #expect(try #require(room.scrollCap) > 340)
+    }
+
+    @Test func theMiddleNeverShrinksBelowTheLeastThatStaysUsable() {
+        let room = CardRoom(frame: .init(height: 500, above: 150), scrollHeight: 300)
+        #expect(room.scrollCap == CardRoom.minimumScroll)
+    }
+}
