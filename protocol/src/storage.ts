@@ -45,6 +45,9 @@ export const StoredSession = z.object({
   workspace: z.object({ id: WorkspaceId }),
   environment: EnvironmentName.nullable(),
   title: z.string().nullable(),
+  // Set with the provisional title, the first user message's first line: that message's operation ID, whose text a
+  // model is asked to title. Null before that message, and from when a model's title or a rename replaces it for good.
+  titleFrom: OperationId.nullable(),
   // `Session.archivedAt`: set by archiving, cleared by unarchiving or a new message.
   archivedAt: Timestamp.nullable(),
   createdAt: Timestamp,

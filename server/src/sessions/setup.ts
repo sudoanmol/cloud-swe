@@ -25,6 +25,7 @@ export async function setUpSession(host: ToolHost, creation: SessionCreation): P
     workspace: { id: creation.workspaceId },
     environment: creation.request.environment ?? null,
     title: null,
+    titleFrom: null,
     archivedAt: null,
     createdAt: creation.createdAt,
   };

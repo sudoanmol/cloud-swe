@@ -202,7 +202,7 @@ export const SESSION_TITLE_LIMIT = 80;
 
 const SessionTitle = z.string().trim().min(1).max(SESSION_TITLE_LIMIT);
 
-/** The title a session gets from its first user message: the first line, trimmed and cut to the limit. */
+/** A session's provisional title, from its first user message: the first line, trimmed and cut to the limit. */
 export const sessionTitle = (text: string) =>
   (text.trim().split('\n')[0] ?? '').trim().slice(0, SESSION_TITLE_LIMIT).trimEnd();
 
@@ -228,7 +228,8 @@ export type SessionUsage = z.infer<typeof SessionUsage>;
 // `run`, `compaction`, `compactionFailure`, `pending` and `todos` describe the active conversation.
 export const Session = z.strictObject({
   id: SessionId,
-  // Null until the first user message; then that message's first line, until a rename.
+  // Null until the first user message; then that message's first line, until a model's title for it arrives, or a
+  // rename, which always wins.
   title: SessionTitle.nullable(),
   // The conversation messages go to. It changes when the user goes back (rewind); a client then moves to the new
   // conversation's routes and stream.
