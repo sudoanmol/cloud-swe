@@ -31,7 +31,7 @@ struct FilesScreen: View {
         .environment(\.defaultMinListRowHeight, 0)
         .listSectionSpacing(DSSpacing.md)
         .contentMargins(.horizontal, DSSpacing.dockMargin, for: .scrollContent)
-        .contentMargins(.top, DSSpacing.xs, for: .scrollContent)
+        .contentMargins(.top, DSSpacing.sm, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(DSColor.background)
         .overlay { state }
@@ -178,7 +178,7 @@ private struct CutShortNote: View {
             .foregroundStyle(DSColor.textSecondary)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
-            .padding(.top, DSSpacing.xs)
+            .padding(.top, DSSpacing.sm)
     }
 }
 

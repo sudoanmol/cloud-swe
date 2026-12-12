@@ -51,8 +51,8 @@ struct ChatHeader<Menu: View>: View {
     @ViewBuilder let menu: () -> Menu
 
     var body: some View {
-        GlassEffectContainer(spacing: DSSpacing.ms) {
-            HStack(spacing: DSSpacing.ms) {
+        GlassEffectContainer(spacing: DSSpacing.sm) {
+            HStack(spacing: DSSpacing.sm) {
                 DSGlassCircleButton(.back) { navigator.back() }
 
                 if let session {
@@ -82,6 +82,6 @@ struct ChatHeader<Menu: View>: View {
             }
         }
         .padding(.horizontal, DSSpacing.screenMargin)
-        .padding(.top, DSSpacing.xxs)
+        .padding(.top, DSSpacing.xs)
     }
 }

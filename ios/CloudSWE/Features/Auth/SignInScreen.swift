@@ -34,18 +34,18 @@ struct SignInScreen: View {
                     }
 
                     bottomBar
-                        .padding(.horizontal, DSSpacing.xxl)
-                        .padding(.bottom, DSSpacing.ms)
+                        .padding(.horizontal, DSSpacing.screenMargin)
+                        .padding(.bottom, DSSpacing.md)
                 }
             } else {
                 ZStack(alignment: .bottom) {
                     brandContent
-                        .padding(.bottom, 111)
+                        .padding(.bottom, DSSpacing.emptyStateTop)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                     bottomBar
-                        .padding(.horizontal, DSSpacing.xxl)
-                        .padding(.bottom, DSSpacing.ms)
+                        .padding(.horizontal, DSSpacing.screenMargin)
+                        .padding(.bottom, DSSpacing.md)
                 }
             }
         }
@@ -61,11 +61,11 @@ struct SignInScreen: View {
     // MARK: Brand
 
     private var brandContent: some View {
-        VStack(spacing: DSSpacing.xs) {
+        VStack(spacing: DSSpacing.sm) {
             TerminalMark()
                 .frame(width: 28, height: 28)
                 .frame(width: 52, height: 52)
-                .background(DSColor.accent, in: RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
+                .background(DSColor.accent, in: RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous))
 
             Text("Cloud SWE")
                 .dsWordmarkStyle()
@@ -77,7 +77,7 @@ struct SignInScreen: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 300)
         }
-        .padding(.horizontal, 28)
+        .padding(.horizontal, DSSpacing.xxl)
         .frame(maxWidth: .infinity)
     }
 
@@ -99,7 +99,7 @@ struct SignInScreen: View {
         Button {
             Task { await signIn() }
         } label: {
-            HStack(spacing: DSSpacing.ms) {
+            HStack(spacing: DSSpacing.sm) {
                 if isSigningIn {
                     ProgressView()
                         .tint(DSColor.textOnInverted)
@@ -112,7 +112,7 @@ struct SignInScreen: View {
                     .font(DSType.bodyStrong)
             }
             .foregroundStyle(DSColor.textOnInverted)
-            .frame(maxWidth: .infinity, minHeight: DSSize.primaryButtonLarge)
+            .frame(maxWidth: .infinity, minHeight: DSSize.buttonLarge)
             .background(DSColor.invertedSurface, in: Capsule())
             .frame(minHeight: DSSize.minTapTarget)
             .contentShape(Capsule())

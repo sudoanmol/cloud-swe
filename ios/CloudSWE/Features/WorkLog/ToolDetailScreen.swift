@@ -70,7 +70,7 @@ struct ToolDetailScreen: View {
             if let viewer = ToolDetailViewer(detail.content) {
                 VStack(alignment: .leading, spacing: 0) {
                     facts(detail)
-                        .padding(.horizontal, DSSpacing.contentMargin)
+                        .padding(.horizontal, DSSpacing.screenMargin)
                     viewerSection(detail, viewer)
                 }
             } else {
@@ -81,7 +81,7 @@ struct ToolDetailScreen: View {
                             .padding(.top, DSSpacing.xxl)
                         imagesSection(detail)
                     }
-                    .padding(.horizontal, DSSpacing.contentMargin)
+                    .padding(.horizontal, DSSpacing.screenMargin)
                     .padding(.bottom, DSSpacing.xxl)
                 }
                 .scrollIndicators(.hidden)
@@ -102,7 +102,7 @@ struct ToolDetailScreen: View {
                 copy(detail.copyText)
             }
         }
-        .padding(.horizontal, DSSpacing.contentMargin)
+        .padding(.horizontal, DSSpacing.screenMargin)
     }
 
     // MARK: Title line and pills
@@ -114,7 +114,7 @@ struct ToolDetailScreen: View {
                     .padding(.top, DSSpacing.xl)
             }
             pills(detail)
-                .padding(.top, detail.content.headline == nil ? DSSpacing.xl : DSSpacing.ms)
+                .padding(.top, detail.content.headline == nil ? DSSpacing.xl : DSSpacing.md)
         }
     }
 
@@ -150,8 +150,8 @@ struct ToolDetailScreen: View {
 
     private func pills(_ detail: ToolDetail) -> some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: DSSpacing.xs) { pillViews(detail) }
-            VStack(alignment: .leading, spacing: DSSpacing.xs) { pillViews(detail) }
+            HStack(spacing: DSSpacing.sm) { pillViews(detail) }
+            VStack(alignment: .leading, spacing: DSSpacing.sm) { pillViews(detail) }
         }
     }
 
@@ -210,7 +210,7 @@ struct ToolDetailScreen: View {
                         .contentShape(Rectangle())
                 }
             }
-            .padding(.horizontal, DSSpacing.xxs)
+            .padding(.horizontal, DSSpacing.xs)
             .frame(minHeight: DSSize.minTapTarget)
             if let note = detail.note {
                 DSBannerCard(note, style: .error(systemImage: "exclamationmark.circle"))
@@ -224,14 +224,14 @@ struct ToolDetailScreen: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous)
+                RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
                     .strokeBorder(DSColor.separator, lineWidth: DSSize.hairline)
             }
         }
         .padding(.top, DSSpacing.lg)
-        .padding(.horizontal, DSSpacing.contentMargin)
+        .padding(.horizontal, DSSpacing.screenMargin)
         .padding(.bottom, DSSpacing.lg)
     }
 
@@ -242,7 +242,6 @@ struct ToolDetailScreen: View {
             VStack(alignment: .leading, spacing: DSSpacing.sm) {
                 Text("Images")
                     .dsSectionHeaderStyle()
-                    .padding(.horizontal, DSSpacing.xxs)
                 ForEach(detail.images, id: \.attachmentId) { ref in
                     ToolImageView(ref: ref, cache: cache)
                 }
@@ -260,7 +259,7 @@ struct ToolDetailScreen: View {
             } trailing: {
                 EmptyView()
             }
-            .padding(.horizontal, DSSpacing.contentMargin)
+            .padding(.horizontal, DSSpacing.screenMargin)
             DSEmptyStateView(
                 systemImage: "list.bullet.rectangle", title: "This step isn't here", actionTitle: "Close",
                 action: { navigator.dismissSheet() })

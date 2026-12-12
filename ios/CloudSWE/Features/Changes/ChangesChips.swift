@@ -28,7 +28,7 @@ struct ChangesChips: View {
             .padding(.horizontal, DSSpacing.screenMargin)
         }
         .scrollIndicators(.hidden)
-        .padding(.top, DSSpacing.xs)
+        .padding(.top, DSSpacing.sm)
     }
 }
 
@@ -45,7 +45,7 @@ private struct RepoMenuChip: View {
                 }
             }
         } label: {
-            HStack(spacing: DSSpacing.xs) {
+            HStack(spacing: DSSpacing.sm) {
                 Text(selection.wrappedValue)
                     .font(DSType.codeSmall)
                     .foregroundStyle(DSColor.textPrimary)
@@ -56,7 +56,7 @@ private struct RepoMenuChip: View {
             }
             .padding(.horizontal, DSSpacing.md)
             .padding(.vertical, DSSpacing.xs)
-            .frame(minHeight: DSSize.dropdownChipHeight)
+            .frame(minHeight: DSSize.controlCompact)
             .background(DSColor.surface, in: Capsule())
             .frame(minHeight: DSSize.minTapTarget)
             .contentShape(Rectangle())

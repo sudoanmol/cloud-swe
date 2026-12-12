@@ -110,7 +110,7 @@ private struct PanelPreview: View {
             DSColor.background
             DSColor.scrim
             SessionPanelSheet(session: session, service: service)
-                .padding(.top, 58)
+                .padding(.top, DSSpacing.xxxl + DSSpacing.xxl)
         }
         .ignoresSafeArea()
     }

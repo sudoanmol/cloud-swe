@@ -25,7 +25,7 @@ struct DSCardsGalleryView: View {
             VStack(alignment: .leading, spacing: DSSpacing.lg) {
                 Text("Code & Cards")
                     .dsScreenTitleStyle()
-                    .padding(.horizontal, DSSpacing.contentMargin)
+                    .padding(.horizontal, DSSpacing.screenMargin)
 
                 VStack(alignment: .leading, spacing: DSSpacing.sm) {
                     DSSectionHeader("Code Block (Space Wrap + Hanging Indent)", alignment: .grouped)
@@ -65,7 +65,7 @@ struct DSCardsGalleryView: View {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 20))
                                 .foregroundStyle(DSColor.accent)
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                                 Text("node:test mock timers")
                                     .font(DSType.bodyStrong)
                                     .foregroundStyle(DSColor.textPrimary)
@@ -76,9 +76,9 @@ struct DSCardsGalleryView: View {
                             Spacer(minLength: 0)
                         }
                         .padding(DSSpacing.md)
-                        .background(DSColor.accentSoft, in: RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
+                        .background(DSColor.accentSoft, in: RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
+                            RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
                                 .strokeBorder(DSColor.accent, lineWidth: 1.5)
                         )
                     } footer: {

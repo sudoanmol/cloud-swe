@@ -133,8 +133,8 @@ struct QuestionRequestCard: View {
             }
         )
 
-        return VStack(alignment: .leading, spacing: DSSpacing.xxs) {
-            HStack(alignment: .center, spacing: DSSpacing.ms) {
+        return VStack(alignment: .leading, spacing: DSSpacing.xs) {
+            HStack(alignment: .center, spacing: DSSpacing.sm) {
                 Image(systemName: "pencil.line")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(isActive ? DSColor.accent : DSColor.iconMuted)
@@ -153,15 +153,15 @@ struct QuestionRequestCard: View {
                     .focused($typing, equals: "Something else")
                     .accessibilityLabel("Something else")
             }
-            .padding(.horizontal, DSSpacing.ml)
-            .padding(.vertical, DSSpacing.ms)
-            .frame(minHeight: 46)
+            .padding(.horizontal, DSSpacing.md)
+            .padding(.vertical, DSSpacing.md)
+            .frame(minHeight: DSSize.fieldHeight)
             .background(
                 isActive ? DSColor.accentSoft : DSColor.surfaceSubtle,
-                in: RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
+                in: RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
             )
             .overlay {
-                RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
+                RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
                     .strokeBorder(isActive ? DSColor.accent : .clear, lineWidth: 1.5)
             }
 
@@ -246,10 +246,10 @@ struct QuestionRequestCard: View {
             .lineLimit(1...3)
             .disabled(isDisabled)
             .focused($typing, equals: accessibilityLabel)
-            .padding(.horizontal, DSSpacing.ml)
-            .padding(.vertical, DSSpacing.ms)
+            .padding(.horizontal, DSSpacing.md)
+            .padding(.vertical, DSSpacing.md)
             .frame(minHeight: DSSize.minTapTarget)
-            .background(DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
+            .background(DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous))
             .accessibilityLabel(accessibilityLabel)
     }
 
@@ -304,7 +304,7 @@ struct QuestionRequestCard: View {
                 }
             }
         } else {
-            HStack(spacing: DSSpacing.xs) {
+            HStack(spacing: DSSpacing.sm) {
                 declineButton(isSending: isSending, isDeclining: isDeclining)
                 noteToggleButton(isExpanded: draft.isNotesExpanded, hasAnyNote: hasAnyNote, isDisabled: isSending)
                 Spacer(minLength: DSSpacing.sm)
@@ -323,7 +323,7 @@ struct QuestionRequestCard: View {
     @ViewBuilder
     private func declineButton(isSending: Bool, isDeclining: Bool) -> some View {
         if isDeclining {
-            HStack(spacing: DSSpacing.xs) {
+            HStack(spacing: DSSpacing.sm) {
                 ProgressView()
                     .tint(DSColor.textSecondary)
                 Text("Declining…")
@@ -331,7 +331,7 @@ struct QuestionRequestCard: View {
                     .foregroundStyle(DSColor.textSecondary)
             }
             .frame(minHeight: DSSize.minTapTarget)
-            .padding(.horizontal, DSSpacing.xs)
+            .padding(.horizontal, DSSpacing.sm)
         } else {
             DSSecondaryButton("Decline", style: .plain, isDisabled: isSending) {
                 model.declineQuestion(question)
@@ -361,6 +361,9 @@ struct QuestionRequestCard: View {
 // MARK: - Option Row
 
 private struct QuestionOptionRow: View {
+    /// The radio or checkbox: the preview and its toggle start past it, under the option's label.
+    private static let indicatorSize: CGFloat = 22
+
     let option: QuestionItem.Option
     let multiSelect: Bool
     let isSelected: Bool
@@ -374,9 +377,9 @@ private struct QuestionOptionRow: View {
             Button(action: onSelect) {
                 HStack(alignment: .top, spacing: DSSpacing.md) {
                     indicator
-                        .padding(.top, 1)
+                        .padding(.top, DSSpacing.lineGap)
 
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                         Text(option.label)
                             .font(DSType.bodyStrong)
                             .foregroundStyle(DSColor.textPrimary)
@@ -410,8 +413,8 @@ private struct QuestionOptionRow: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(isDisabled)
-                .padding(.leading, 34)
-                .padding(.vertical, -DSSpacing.ms)
+                .padding(.leading, Self.indicatorSize + DSSpacing.md)
+                .padding(.vertical, -DSSpacing.sm)
             }
 
             if showsPreview, let preview = option.preview {
@@ -422,35 +425,35 @@ private struct QuestionOptionRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(DSSpacing.ms)
+                .padding(DSSpacing.md)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     DSColor.surface,
-                    in: RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
                 )
                 .overlay {
-                    RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous)
+                    RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
                         .strokeBorder(DSColor.separatorSubtle, lineWidth: DSSize.hairline)
                 }
-                .padding(.leading, 34)
+                .padding(.leading, Self.indicatorSize + DSSpacing.md)
                 .accessibilityLabel("Preview: \(preview)")
             }
         }
         .padding(.vertical, DSSpacing.md)
-        .padding(.horizontal, DSSpacing.ml)
+        .padding(.horizontal, DSSpacing.md)
         .background(
             isSelected ? DSColor.accentSoft : DSColor.surfaceSubtle,
-            in: RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
+            in: RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
         )
         .overlay {
-            RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
+            RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
                 .strokeBorder(isSelected ? DSColor.accent : .clear, lineWidth: 1.5)
         }
         .opacity(isDisabled ? 0.6 : 1)
     }
 
     private var indicator: some View {
-        let shape = RoundedRectangle(cornerRadius: multiSelect ? DSRadius.xs : 11, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: multiSelect ? DSRadius.icon : Self.indicatorSize / 2, style: .continuous)
         return ZStack {
             if isSelected {
                 shape.fill(DSColor.accent)
@@ -461,7 +464,7 @@ private struct QuestionOptionRow: View {
                 shape.strokeBorder(DSColor.controlTrack, lineWidth: 1.8)
             }
         }
-        .frame(width: 22, height: 22)
+        .frame(width: Self.indicatorSize, height: Self.indicatorSize)
         .accessibilityHidden(true)
     }
 

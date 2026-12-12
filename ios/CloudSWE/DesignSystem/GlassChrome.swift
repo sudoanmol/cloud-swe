@@ -215,13 +215,13 @@ struct DSTitlePill: View {
 
         Button(action: action) {
             HStack(spacing: DSSpacing.sm) {
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                     Text(title)
                         .font(DSType.detailStrong)
                         .foregroundStyle(DSColor.textPrimary)
                         .lineLimit(1)
 
-                    HStack(spacing: 5) {
+                    HStack(spacing: DSSpacing.xs) {
                         DSStatusDot(tone: statusTone, size: .small)
                         Text(statusText)
                             .font(DSType.footnote)
@@ -241,7 +241,7 @@ struct DSTitlePill: View {
             .padding(.leading, DSSpacing.lg)
             .padding(.trailing, DSSpacing.md)
             .padding(.vertical, DSSpacing.xs)
-            .frame(minHeight: DSSize.titlePillHeight)
+            .frame(minHeight: DSSize.minTapTarget)
             .contentShape(pillShape)
             .dsGlassSurface(in: pillShape, interactive: true)
         }

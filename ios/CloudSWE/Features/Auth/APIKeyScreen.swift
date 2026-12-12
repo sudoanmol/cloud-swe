@@ -98,7 +98,7 @@ struct APIKeyScreen: View {
                 .frame(width: DSSize.circleButton, height: DSSize.circleButton)
         }
         .padding(.horizontal, DSSpacing.screenMargin)
-        .padding(.top, DSSpacing.xxs)
+        .padding(.top, DSSpacing.xs)
         .dynamicTypeSize(.xSmall ... .accessibility2)
     }
 
@@ -108,10 +108,10 @@ struct APIKeyScreen: View {
         VStack(alignment: .leading, spacing: 0) {
             heading
             keySection
-                .padding(.top, 32)
+                .padding(.top, DSSpacing.xxxl)
         }
-        .padding(.horizontal, DSSpacing.xxl)
-        .padding(.top, 40)
+        .padding(.horizontal, DSSpacing.screenMargin)
+        .padding(.top, DSSpacing.xxxl)
     }
 
     private var heading: some View {
@@ -133,7 +133,7 @@ struct APIKeyScreen: View {
     }
 
     private var keySection: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.ms) {
+        VStack(alignment: .leading, spacing: DSSpacing.md) {
             Text("API KEY")
                 .dsSectionHeaderStyle()
 
@@ -159,7 +159,7 @@ struct APIKeyScreen: View {
         case .loading:
             ProgressView()
                 .tint(DSColor.accent)
-                .frame(maxWidth: .infinity, minHeight: 56)
+                .frame(maxWidth: .infinity, minHeight: DSSize.buttonLarge)
                 .accessibilityLabel("Checking for a key")
 
         case .failed(let error):
@@ -188,7 +188,7 @@ struct APIKeyScreen: View {
                 }
                 .padding(DSSpacing.lg)
             } else {
-                HStack(spacing: DSSpacing.ms) {
+                HStack(spacing: DSSpacing.sm) {
                     keyText
                     Spacer(minLength: 0)
                     pasteButton
@@ -197,16 +197,16 @@ struct APIKeyScreen: View {
                 .padding(.trailing, DSSpacing.sm)
             }
         }
-        .frame(minHeight: 56)
-        .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
+        .frame(minHeight: DSSize.buttonLarge)
+        .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
+            RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
                 .strokeBorder(DSColor.accent, lineWidth: 1.5)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: DSRadius.lg + 4, style: .continuous)
+            RoundedRectangle(cornerRadius: DSRadius.block + 4, style: .continuous)
                 .strokeBorder(DSColor.accentRing, lineWidth: 4)
-                .padding(-4)
+                .padding(-DSSpacing.xs)
         }
     }
 
@@ -252,7 +252,7 @@ struct APIKeyScreen: View {
 
     private var linkRow: some View {
         Link(destination: Self.keyConsole) {
-            HStack(spacing: DSSpacing.xs) {
+            HStack(spacing: DSSpacing.sm) {
                 Text("Get a key at console.anthropic.com")
                     .font(DSType.detail)
 
@@ -275,7 +275,7 @@ struct APIKeyScreen: View {
             EmptyView()
 
         case .loaded where hasSavedKey:
-            VStack(spacing: DSSpacing.xxs) {
+            VStack(spacing: DSSpacing.xs) {
                 DSPrimaryButton(
                     "Done",
                     style: .accent,
@@ -292,12 +292,12 @@ struct APIKeyScreen: View {
                 }
                 .disabled(isRemoving)
             }
-            .padding(.horizontal, DSSpacing.xxl)
+            .padding(.horizontal, DSSpacing.screenMargin)
             .padding(.top, DSSpacing.md)
             .background(DSColor.background)
 
         case .loaded:
-            VStack(spacing: DSSpacing.xxs) {
+            VStack(spacing: DSSpacing.xs) {
                 DSPrimaryButton(
                     "Save key",
                     style: .accent,
@@ -322,7 +322,7 @@ struct APIKeyScreen: View {
                 }
                 .disabled(isSaving)
             }
-            .padding(.horizontal, DSSpacing.xxl)
+            .padding(.horizontal, DSSpacing.screenMargin)
             .padding(.top, DSSpacing.md)
             .background(DSColor.background)
         }

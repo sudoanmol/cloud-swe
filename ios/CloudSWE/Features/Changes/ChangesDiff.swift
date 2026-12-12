@@ -50,8 +50,8 @@ struct ChangesDiff: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, DSSpacing.sm)
         }
-        .frame(minHeight: DSSize.dropdownChipHeight)
-        .padding(.horizontal, DSSpacing.contentMargin)
+        .frame(minHeight: DSSize.controlCompact)
+        .padding(.horizontal, DSSpacing.screenMargin)
     }
 
     /// On one line, or the line counts under the file count when large text leaves no room for both.
@@ -61,7 +61,7 @@ struct ChangesDiff: View {
                 fileCount
                 lineCounts
             }
-            VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+            VStack(alignment: .leading, spacing: DSSpacing.xs) {
                 fileCount
                 lineCounts
             }
@@ -92,7 +92,7 @@ struct ChangesDiff: View {
             }
             .buttonStyle(DSPressButtonStyle())
             // The tap target reaches past the row, which stays as tall as the board draws it.
-            .padding(.vertical, -DSSpacing.xxs)
+            .padding(.vertical, -DSSpacing.xs)
         }
     }
 }

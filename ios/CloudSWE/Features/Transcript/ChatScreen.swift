@@ -119,7 +119,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
                 if store.canLoadOlder || store.isLoadingOlder {
                     ProgressView()
                         .frame(maxWidth: .infinity)
-                        .padding(.bottom, DSSpacing.ml)
+                        .padding(.bottom, DSSpacing.md)
                         .task(id: store.entries.first?.id) { await store.loadOlder() }
                 }
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
@@ -128,8 +128,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
                         .opacity(dimmedAfter.map { index > $0 } == true ? 0.4 : 1)
                 }
             }
-            .padding(.horizontal, DSSpacing.contentMargin)
-            .padding(.top, 18)
+            .padding(.horizontal, DSSpacing.screenMargin)
+            .padding(.top, DSSpacing.lg)
             .padding(.bottom, DSSpacing.lg)
         }
         .defaultScrollAnchor(.bottom)
@@ -177,7 +177,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     static func gap(before row: TranscriptRow, after previous: TranscriptRow) -> CGFloat {
         if row.isToolLine && previous.isToolLine && row.group == previous.group { return DSSpacing.sm }
         if case .status = row.content, previous.isToolLine { return DSSpacing.md }
-        return DSSpacing.ml
+        return DSSpacing.lg
     }
 
     // MARK: Dock
@@ -212,7 +212,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         // A message sent while scrolled up into older work landed out of sight, so the send looked lost.
         .environment(\.followLatest, followLatest)
         .padding(.horizontal, DSSpacing.dockMargin)
-        .padding(.bottom, DSSpacing.xs)
+        .padding(.bottom, DSSpacing.sm)
     }
 
     /// With the keyboard up and a waiting message's strip over the composer, the dock is too tall for the to-do strip

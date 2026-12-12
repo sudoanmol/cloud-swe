@@ -25,7 +25,7 @@ struct FileRow: View {
                     .foregroundStyle(DSColor.textTertiary)
                     .frame(width: iconWidth)
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                     Text(entry.name)
                         .font(DSType.code)
                         .foregroundStyle(DSColor.textPrimary)
@@ -39,8 +39,8 @@ struct FileRow: View {
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, DSSpacing.ml)
-            .padding(.vertical, showsFolder ? DSSpacing.xs : DSSpacing.xxs)
+            .padding(.horizontal, DSSpacing.md)
+            .padding(.vertical, showsFolder ? DSSpacing.sm : DSSpacing.xs)
             .frame(minHeight: DSSize.minTapTarget)
             .contentShape(Rectangle())
         }

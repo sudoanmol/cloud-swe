@@ -59,7 +59,7 @@ struct DSSheetHeader<Leading: View, Trailing: View>: View {
 
             case .leadingWithSubtitle(let subtitle):
                 HStack(alignment: .center, spacing: DSSpacing.md) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                         Text(title)
                             .font(DSType.title)
                             .foregroundStyle(DSColor.textPrimary)
@@ -155,7 +155,7 @@ struct DSBannerCard: View {
         HStack(alignment: subtitle == nil ? .top : .center, spacing: leadingSpacing) {
             leadingAccessory
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                 Text(title)
                     .font(titleFont)
                     .foregroundStyle(titleColor)
@@ -187,7 +187,7 @@ struct DSBannerCard: View {
         switch style {
         case .neutral(let dotTone):
             DSStatusDot(tone: dotTone, size: .medium)
-                .padding(.top, 5)
+                .padding(.top, DSSpacing.xs)
         case .compact(let systemImage):
             Image(systemName: systemImage)
                 .font(.system(size: 14, weight: .semibold))
@@ -238,16 +238,16 @@ struct DSBannerCard: View {
 
     private var cornerRadius: CGFloat {
         switch style {
-        case .neutral: DSRadius.lg
-        case .compact: DSRadius.md
-        case .warning, .error: DSRadius.xl
+        case .neutral: DSRadius.block
+        case .compact: DSRadius.control
+        case .warning, .error: DSRadius.block
         }
     }
 
     private var leadingSpacing: CGFloat {
         switch style {
         case .compact: DSSpacing.sm
-        case .neutral: DSSpacing.ms
+        case .neutral: DSSpacing.md
         case .warning, .error: DSSpacing.md
         }
     }
@@ -262,7 +262,7 @@ struct DSBannerCard: View {
     private var horizontalPadding: CGFloat {
         switch style {
         case .compact: DSSpacing.md
-        case .neutral, .warning, .error: DSSpacing.ml
+        case .neutral, .warning, .error: DSSpacing.lg
         }
     }
 }
@@ -308,7 +308,7 @@ struct DSDockedRequestCard<Content: View, Footer: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.ml) {
+        VStack(alignment: .leading, spacing: DSSpacing.md) {
             if let pager, pager.totalCount > 1 {
                 // At the largest text sizes the two don't fit on one row, and "1 of 2" would be cut.
                 ViewThatFits(in: .horizontal) {
@@ -344,19 +344,19 @@ struct DSDockedRequestCard<Content: View, Footer: View>: View {
             content
 
             footer
-                .padding(.top, 2)
+                .padding(.top, DSSpacing.lineGap)
         }
-        .padding(.top, 18)
+        .padding(.top, DSSpacing.lg)
         .padding(.horizontal, DSSpacing.lg)
-        .padding(.bottom, DSSpacing.ml)
+        .padding(.bottom, DSSpacing.lg)
         .dsGlassSurface(
-            in: RoundedRectangle(cornerRadius: DSRadius.composer, style: .continuous),
+            in: RoundedRectangle(cornerRadius: DSRadius.dock, style: .continuous),
             docked: true
         )
     }
 
     private var kickerLabel: some View {
-        HStack(spacing: DSSpacing.xs) {
+        HStack(spacing: DSSpacing.sm) {
             Image(systemName: kickerSystemImage)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(DSColor.statusNeedsYouText)
@@ -369,7 +369,7 @@ struct DSDockedRequestCard<Content: View, Footer: View>: View {
     }
 
     private func pagerControls(_ pager: Pager) -> some View {
-        HStack(spacing: DSSpacing.xxs) {
+        HStack(spacing: DSSpacing.xs) {
             Button {
                 pager.onPrevious?()
             } label: {
@@ -434,7 +434,7 @@ struct DSEmptyStateView: View {
     }
 
     var body: some View {
-        VStack(spacing: DSSpacing.xs) {
+        VStack(spacing: DSSpacing.sm) {
             ZStack {
                 Circle()
                     .fill(DSColor.surfaceControl)
@@ -450,7 +450,7 @@ struct DSEmptyStateView: View {
                         .accessibilityHidden(true)
                 }
             }
-            .padding(.bottom, DSSpacing.ms)
+            .padding(.bottom, DSSpacing.md)
 
             Text(title)
                 .font(DSType.title)

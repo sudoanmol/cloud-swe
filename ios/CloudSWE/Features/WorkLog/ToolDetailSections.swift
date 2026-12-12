@@ -52,7 +52,7 @@ struct ToolDetailSections: View {
                     }
                     .padding(DSSpacing.lg)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous))
+                    .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous))
                 }
             }
             section("Result") { codeOrNothing(result, empty: detail.isRunning ? "Not finished" : "No output") }
@@ -73,7 +73,6 @@ struct ToolDetailSections: View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
             Text(label)
                 .dsSectionHeaderStyle()
-                .padding(.horizontal, DSSpacing.xxs)
             content()
         }
     }
@@ -90,7 +89,7 @@ struct ToolDetailSections: View {
         Text(text)
             .font(DSType.footnote)
             .foregroundStyle(DSColor.textSecondary)
-            .padding(.horizontal, DSSpacing.xxs)
+            .padding(.horizontal, DSSpacing.xs)
     }
 
     private func prose(_ text: String) -> some View {
@@ -101,13 +100,13 @@ struct ToolDetailSections: View {
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(DSSpacing.lg)
-            .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous))
+            .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous))
     }
 
     private func card(@ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous))
+            .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous))
     }
 
     private func divider(after index: Int, of count: Int) -> some View {
@@ -136,7 +135,7 @@ struct ToolDetailSections: View {
                     }
                 }
                 .padding(.horizontal, DSSpacing.lg)
-                .padding(.vertical, DSSpacing.ms)
+                .padding(.vertical, DSSpacing.md)
                 .frame(minHeight: DSSize.minTapTarget)
                 .contentShape(Rectangle())
                 if let path = result.path {
@@ -157,7 +156,7 @@ struct ToolDetailSections: View {
         card {
             ForEach(Array(results.enumerated()), id: \.element.id) { index, result in
                 Button { actions.openLink(result.url) } label: {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                         Text(result.title)
                             .font(DSType.detail)
                             .foregroundStyle(DSColor.textPrimary)
@@ -172,7 +171,7 @@ struct ToolDetailSections: View {
                                 .font(DSType.footnote)
                                 .foregroundStyle(DSColor.textSecondary)
                                 .lineLimit(3)
-                                .padding(.top, 2)
+                                .padding(.top, DSSpacing.lineGap)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -234,7 +233,7 @@ struct ToolDetailSections: View {
                         .textSelection(.enabled)
                 }
                 .padding(.horizontal, DSSpacing.lg)
-                .padding(.vertical, DSSpacing.ms)
+                .padding(.vertical, DSSpacing.md)
                 .frame(minHeight: DSSize.minTapTarget)
                 .accessibilityElement(children: .combine)
                 divider(after: index, of: fields.count)

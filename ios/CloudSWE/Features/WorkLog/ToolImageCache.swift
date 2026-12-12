@@ -71,7 +71,7 @@ struct ToolImageView: View {
                     .resizable()
                     .scaledToFit()
             } else if failed {
-                VStack(spacing: DSSpacing.xs) {
+                VStack(spacing: DSSpacing.sm) {
                     Image(systemName: "photo.badge.exclamationmark")
                         .font(.system(size: 22, weight: .regular))
                         .accessibilityHidden(true)
@@ -81,17 +81,17 @@ struct ToolImageView: View {
                 .foregroundStyle(DSColor.textSecondary)
                 .frame(maxWidth: .infinity)
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                .background(DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.xl))
+                .background(DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.block))
             } else {
-                RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous)
+                RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
                     .fill(DSColor.surfaceSubtle)
                     .aspectRatio(16.0 / 9.0, contentMode: .fit)
                     .overlay { ProgressView() }
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous)
+            RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
                 .strokeBorder(DSColor.separator, lineWidth: DSSize.hairline)
         }
         .accessibilityLabel("Image the tool returned")

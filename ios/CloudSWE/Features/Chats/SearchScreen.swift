@@ -20,7 +20,7 @@ struct SearchScreen: View {
                 ProgressView()
                     .accessibilityLabel("Searching")
                     .frame(maxWidth: .infinity)
-                    .padding(.top, ChatsMetrics.emptyTop)
+                    .padding(.top, DSSpacing.emptyStateTop)
                     .chatListChrome()
             case .failed(let search, let error):
                 ListFailureRow(title: "Search didn't work", error: error) { await search.results.refresh() }
@@ -60,7 +60,7 @@ struct SearchScreen: View {
                 }
             }
         } header: {
-            DSSectionHeader("Chats", alignment: .card)
+            DSSectionHeader("Chats", alignment: .flush)
                 .listRowInsets(EdgeInsets())
         }
         NextPageRow(list: search.results)
@@ -94,10 +94,10 @@ struct SearchResultRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: DSSpacing.ms) {
+            HStack(spacing: DSSpacing.md) {
                 DSChatStatusColumn(tone: content.statusTone, showsHalo: content.isRunning)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                     Text(highlighted(content.title, font: nil))
                         .font(DSType.bodyStrong)
                         .foregroundStyle(DSColor.textPrimary)

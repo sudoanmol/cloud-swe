@@ -97,7 +97,7 @@ struct BackgroundOutputScreen: View {
                 .disabled(model.command == nil)
         }
         .padding(.horizontal, DSSpacing.screenMargin)
-        .padding(.top, DSSpacing.xs)
+        .padding(.top, DSSpacing.sm)
     }
 
     @ViewBuilder private var content: some View {
@@ -105,9 +105,9 @@ struct BackgroundOutputScreen: View {
             VStack(alignment: .leading, spacing: 0) {
                 commandLine(command)
                 pills(command)
-                    .padding(.top, DSSpacing.ms)
-                DSSectionHeader("Output", alignment: .card)
-                    .padding(.top, 22)
+                    .padding(.top, DSSpacing.md)
+                DSSectionHeader("Output", alignment: .flush)
+                    .padding(.top, DSSpacing.sectionGap)
                     .padding(.bottom, DSSpacing.sm)
                 if let failure = model.failure {
                     failureNotice(failure)
@@ -123,16 +123,16 @@ struct BackgroundOutputScreen: View {
                 systemImage: "exclamationmark.triangle", title: "Couldn't load the output",
                 message: ChatText.failure(failure), actionTitle: "Try again", action: retry
             )
-            .padding(.top, 120)
+            .padding(.top, DSSpacing.emptyStateTop)
         } else {
             ProgressView()
                 .accessibilityLabel("Loading the output")
-                .padding(.top, 120)
+                .padding(.top, DSSpacing.emptyStateTop)
         }
     }
 
     private func commandLine(_ command: BackgroundCommand) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: DSSpacing.xs) {
+        HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
             Text("$")
                 .foregroundStyle(DSColor.accent)
             Text(command.command)
@@ -147,8 +147,8 @@ struct BackgroundOutputScreen: View {
     private func pills(_ command: BackgroundCommand) -> some View {
         let layout =
             dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DSSpacing.xs))
-            : AnyLayout(HStackLayout(spacing: DSSpacing.xs))
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DSSpacing.sm))
+            : AnyLayout(HStackLayout(spacing: DSSpacing.sm))
 
         return layout {
             DSMetadataPill(

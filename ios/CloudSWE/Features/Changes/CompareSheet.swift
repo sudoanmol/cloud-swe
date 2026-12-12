@@ -45,7 +45,7 @@ struct CompareSheet: View {
                     }
                 }
                 .padding(.horizontal, DSSpacing.screenMargin)
-                .padding(.bottom, DSSpacing.ms)
+                .padding(.bottom, DSSpacing.md)
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in
                     // A search shortens the list; the sheet keeps its height while one is typed.
                     if search.isEmpty { pageHeight = height }
@@ -101,7 +101,7 @@ struct CompareSheet: View {
                 search = ""
                 page = .commits
             } label: {
-                HStack(spacing: DSSpacing.ms) {
+                HStack(spacing: DSSpacing.sm) {
                     title("A commit", isSelected: chosenCommit != nil)
                     if let chosenCommit {
                         Text(ChangesFormatting.shortSHA(chosenCommit))
@@ -168,11 +168,11 @@ struct CompareSheet: View {
                 .font(DSType.footnote)
                 .foregroundStyle(DSColor.textSecondary)
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: DSSpacing.ms) {
+                HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
                     name.lineLimit(1)
                     source.lineLimit(1)
                 }
-                VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+                VStack(alignment: .leading, spacing: DSSpacing.xs) {
                     name
                     source
                 }
@@ -187,17 +187,17 @@ struct CompareSheet: View {
         } label: {
             let sha = Text(ChangesFormatting.shortSHA(commit.sha)).font(DSType.codeSmall)
             let author = Text(commit.author).font(DSType.footnote)
-            VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+            VStack(alignment: .leading, spacing: DSSpacing.xs) {
                 // Two lines keep the list short; at the largest text sizes that would cut most of a subject off.
                 title(commit.subject, isSelected: isSelected)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: DSSpacing.xs) {
+                    HStack(spacing: DSSpacing.sm) {
                         sha
                         Text("·").font(DSType.footnote)
                         author.lineLimit(1)
                     }
-                    VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+                    VStack(alignment: .leading, spacing: DSSpacing.xs) {
                         sha
                         author
                     }
@@ -238,7 +238,7 @@ struct CompareSheet: View {
     private func sectionTitle(_ text: String) -> some View {
         Text(text)
             .dsSectionHeaderStyle()
-            .padding(.horizontal, DSSpacing.lg)
+            .padding(.horizontal, DSSpacing.screenMargin)
             .padding(.bottom, DSSpacing.sm)
             .accessibilityAddTraits(.isHeader)
     }

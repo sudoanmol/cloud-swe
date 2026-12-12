@@ -8,11 +8,11 @@ struct DSRowsGalleryView: View {
             VStack(alignment: .leading, spacing: DSSpacing.xl) {
                 Text("Rows & Banners")
                     .dsScreenTitleStyle()
-                    .padding(.horizontal, DSSpacing.contentMargin)
+                    .padding(.horizontal, DSSpacing.screenMargin)
 
                 VStack(alignment: .leading, spacing: 0) {
-                    DSSectionHeader("Active", alignment: .chatList)
-                        .padding(.bottom, DSSpacing.xxs)
+                    DSSectionHeader("Active")
+                        .padding(.bottom, DSSpacing.xs)
                     DSChatListRow(
                         title: "Retry Git proxy pushes on 429",
                         preview: "Backoff is in. Running the proxy tests…",
@@ -133,7 +133,7 @@ struct DSComposerGalleryView: View {
             VStack(alignment: .leading, spacing: DSSpacing.xl) {
                 Text("Composer & Cards")
                     .dsScreenTitleStyle()
-                    .padding(.horizontal, DSSpacing.contentMargin)
+                    .padding(.horizontal, DSSpacing.screenMargin)
 
                 VStack(alignment: .leading, spacing: DSSpacing.sm) {
                     DSSectionHeader("Running + To-Do Strip", alignment: .grouped)
@@ -223,7 +223,7 @@ struct DSComposerGalleryView: View {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(.system(size: 20))
                                     .foregroundStyle(DSColor.accent)
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                                     Text("node:test mock timers")
                                         .font(DSType.bodyStrong)
                                         .foregroundStyle(DSColor.textPrimary)
@@ -234,9 +234,9 @@ struct DSComposerGalleryView: View {
                                 Spacer(minLength: 0)
                             }
                             .padding(DSSpacing.md)
-                            .background(DSColor.accentSoft, in: RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
+                            .background(DSColor.accentSoft, in: RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
+                                RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
                                     .strokeBorder(DSColor.accent, lineWidth: 1.5)
                             )
                         }

@@ -32,7 +32,7 @@ struct CompareRow<Label: View>: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: DSSpacing.ms) {
+            HStack(spacing: DSSpacing.md) {
                 label
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)

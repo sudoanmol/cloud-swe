@@ -544,7 +544,7 @@ struct CardRoomTests {
         // 62 + 60, so the card may be 378 tall, and its top edge stays clear of the title pill.
         let above = CardRoom.room(cardBottom: 440, statusBarHeight: 62)
         #expect(above == 440 - 62 - CardRoom.headerClearance)
-        #expect(440 - above >= 62 + DSSize.circleButton + DSSpacing.xxs + DSSpacing.sm)
+        #expect(440 - above >= 62 + DSSize.circleButton + DSSpacing.xs + DSSpacing.sm)
     }
 
     @Test func theMiddleNeverShrinksBelowTheLeastThatStaysUsable() {

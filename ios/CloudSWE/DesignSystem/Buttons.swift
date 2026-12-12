@@ -24,9 +24,9 @@ struct DSPrimaryButton: View {
 
         var minHeight: CGFloat {
             switch self {
-            case .large: DSSize.primaryButtonLarge
-            case .regular: DSSize.primaryButtonRegular
-            case .compact: DSSize.primaryButtonCompact
+            case .large: DSSize.buttonLarge
+            case .regular: DSSize.buttonRegular
+            case .compact: DSSize.controlCompact
             }
         }
 
@@ -159,7 +159,7 @@ struct DSSecondaryButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: DSSpacing.xs) {
+            HStack(spacing: DSSpacing.sm) {
                 if let systemImage {
                     Image(systemName: systemImage)
                         .font(.system(size: 14, weight: .semibold))
@@ -207,9 +207,9 @@ struct DSSecondaryButton: View {
 
     private var visualMinHeight: CGFloat {
         switch style {
-        case .filled, .outlined: DSSize.primaryButtonCompact
+        case .filled, .outlined: DSSize.controlCompact
         case .plain: DSSize.minTapTarget
-        case .surface: DSSize.chipHeight
+        case .surface: DSSize.controlCompact
         }
     }
 
@@ -269,7 +269,7 @@ struct DSFilterChip: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: DSSpacing.xs) {
+            HStack(spacing: DSSpacing.sm) {
                 Text(title)
                     .font(DSType.detailStrong)
                     .foregroundStyle(isSelected ? DSColor.textOnInverted : DSColor.textPrimary)
@@ -282,9 +282,9 @@ struct DSFilterChip: View {
                 }
             }
             .lineLimit(1)
-            .padding(.horizontal, DSSpacing.ml)
+            .padding(.horizontal, DSSpacing.md)
             .padding(.vertical, DSSpacing.xs)
-            .frame(minHeight: DSSize.chipHeight)
+            .frame(minHeight: DSSize.controlCompact)
             .background(isSelected ? DSColor.invertedSurface : DSColor.surfaceSubtle, in: Capsule())
             .frame(minHeight: DSSize.minTapTarget)
             .contentShape(Rectangle())
@@ -355,7 +355,7 @@ struct DSDropdownChip: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: DSSpacing.xs) {
+            HStack(spacing: DSSpacing.sm) {
                 if let systemImage {
                     Image(systemName: systemImage)
                         .font(.system(size: 13, weight: .semibold))
@@ -363,7 +363,7 @@ struct DSDropdownChip: View {
                         .accessibilityHidden(true)
                 }
 
-                HStack(spacing: DSSpacing.xxs) {
+                HStack(spacing: DSSpacing.xs) {
                     Text(title)
                         .font(isMonospaced ? DSType.codeSmall : DSType.detailStrong)
                         .foregroundStyle(DSColor.textPrimary)
@@ -385,7 +385,7 @@ struct DSDropdownChip: View {
             }
             .padding(.horizontal, DSSpacing.md)
             .padding(.vertical, DSSpacing.xs)
-            .frame(minHeight: DSSize.dropdownChipHeight)
+            .frame(minHeight: DSSize.controlCompact)
             .background(surface.fill, in: Capsule())
             .frame(minHeight: DSSize.minTapTarget)
             .contentShape(Rectangle())

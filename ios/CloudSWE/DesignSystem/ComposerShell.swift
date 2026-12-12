@@ -87,7 +87,7 @@ struct DSComposerShell: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.ms) {
+        VStack(alignment: .leading, spacing: DSSpacing.md) {
             if !attachments.isEmpty {
                 attachmentRow
                     .opacity(contentOpacity)
@@ -98,7 +98,7 @@ struct DSComposerShell: View {
                 .font(DSType.body)
                 .foregroundStyle(DSColor.textPrimary)
                 .lineLimit(1...6)
-                .padding(.horizontal, DSSpacing.xs)
+                .padding(.horizontal, DSSpacing.sm)
                 .opacity(contentOpacity)
 
             switch mode {
@@ -108,11 +108,11 @@ struct DSComposerShell: View {
                 voiceBottomRow(elapsed: elapsed, levels: levels)
             }
         }
-        .padding(.top, DSSpacing.ml)
-        .padding(.horizontal, DSSpacing.ms)
-        .padding(.bottom, DSSpacing.ms)
+        .padding(.top, DSSpacing.md)
+        .padding(.horizontal, DSSpacing.md)
+        .padding(.bottom, DSSpacing.md)
         .dsGlassSurface(
-            in: RoundedRectangle(cornerRadius: DSRadius.composer, style: .continuous),
+            in: RoundedRectangle(cornerRadius: DSRadius.dock, style: .continuous),
             docked: true
         )
     }
@@ -130,7 +130,7 @@ struct DSComposerShell: View {
 
     private var attachmentRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: DSSpacing.ms) {
+            HStack(spacing: DSSpacing.sm) {
                 ForEach(attachments) { item in
                     ZStack(alignment: .topTrailing) {
                         Group {
@@ -168,11 +168,11 @@ struct DSComposerShell: View {
                             .accessibilityLabel("Remove \(item.label)")
                         }
                     }
-                    .padding(.top, 10)
-                    .padding(.trailing, 10)
+                    .padding(.top, DSSpacing.md)
+                    .padding(.trailing, DSSpacing.md)
                 }
             }
-            .padding(.horizontal, DSSpacing.xs)
+            .padding(.horizontal, DSSpacing.sm)
         }
     }
 
@@ -199,7 +199,7 @@ struct DSComposerShell: View {
     }
 
     private func voiceBottomRow(elapsed: String, levels: [CGFloat]) -> some View {
-        HStack(spacing: DSSpacing.ms) {
+        HStack(spacing: DSSpacing.sm) {
             composerIconButton(systemName: "xmark", accessibilityLabel: "Discard voice input") {
                 onCancelVoice?()
             }
@@ -230,7 +230,7 @@ struct DSComposerShell: View {
 
     private func waveformView(levels: [CGFloat]) -> some View {
         let bars = levels.isEmpty ? [0.2, 0.4, 0.7, 0.9, 0.5, 0.3, 0.6, 0.85, 0.4, 0.25] : levels
-        return HStack(spacing: 3) {
+        return HStack(spacing: DSSpacing.xs) {
             ForEach(Array(bars.enumerated()), id: \.offset) { _, rawLevel in
                 let clamped = min(max(rawLevel, 0.12), 1.0)
                 let height = reduceMotion ? 10 : (4 + clamped * 22)
@@ -239,7 +239,7 @@ struct DSComposerShell: View {
                     .frame(width: 3, height: height)
             }
         }
-        .frame(height: 28)
+        .frame(height: DSSize.tagHeight)
         .animation(DSMotion.adaptive(DSMotion.snappy, reduceMotion: reduceMotion), value: levels)
     }
 
@@ -378,15 +378,15 @@ struct DSComposerBannerStrip: View {
         }
         .padding(.vertical, DSSpacing.xs)
         .padding(.leading, DSSpacing.lg)
-        .padding(.trailing, DSSpacing.xs)
+        .padding(.trailing, DSSpacing.sm)
         .dsGlassSurface(
-            in: RoundedRectangle(cornerRadius: DSRadius.bubble, style: .continuous),
+            in: RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous),
             docked: true
         )
     }
 
     private var labelContent: some View {
-        HStack(alignment: .firstTextBaseline, spacing: DSSpacing.ms) {
+        HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
             if let leadingSystemImage {
                 Image(systemName: leadingSystemImage)
                     .font(.system(size: 16, weight: .semibold))
@@ -394,7 +394,7 @@ struct DSComposerBannerStrip: View {
                     .accessibilityHidden(true)
             }
 
-            VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+            VStack(alignment: .leading, spacing: DSSpacing.xs) {
                 if let kicker {
                     Text(kicker)
                         .dsSectionHeaderStyle()
@@ -439,7 +439,7 @@ struct DSTodoStrip: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: DSSpacing.ms) {
+            HStack(spacing: DSSpacing.sm) {
                 ZStack {
                     Circle()
                         .stroke(DSColor.controlTrack, lineWidth: 2.4)
@@ -467,7 +467,7 @@ struct DSTodoStrip: View {
                     .foregroundStyle(DSColor.textSecondary)
                     .accessibilityHidden(true)
             }
-            .padding(.leading, DSSpacing.ml)
+            .padding(.leading, DSSpacing.md)
             .padding(.trailing, DSSpacing.md)
             .padding(.vertical, DSSpacing.sm)
             .frame(minHeight: DSSize.minTapTarget)

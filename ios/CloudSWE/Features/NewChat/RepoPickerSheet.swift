@@ -75,7 +75,7 @@ struct RepoPickerSheet: View {
     // MARK: Field
 
     private var field: some View {
-        HStack(spacing: DSSpacing.ms) {
+        HStack(spacing: DSSpacing.md) {
             if !dynamicTypeSize.isAccessibilitySize {
                 Image(systemName: "magnifyingglass")
                     .font(DSType.body)
@@ -109,7 +109,7 @@ struct RepoPickerSheet: View {
             }
         }
         .padding(.leading, DSSpacing.lg)
-        .padding(.trailing, text.isEmpty ? DSSpacing.lg : DSSpacing.xxs)
+        .padding(.trailing, text.isEmpty ? DSSpacing.lg : DSSpacing.xs)
         .frame(minHeight: DSSize.minTapTarget)
         .background(DSColor.surface, in: Capsule())
     }
@@ -156,7 +156,7 @@ struct RepoPickerSheet: View {
             if filter.isEmpty {
                 section("Recent") {
                     ProgressView()
-                        .frame(maxWidth: .infinity, minHeight: DSSize.settingsRowHeight)
+                        .frame(maxWidth: .infinity, minHeight: DSSize.rowHeight)
                         .accessibilityLabel("Loading recent repositories")
                 }
             }
@@ -190,7 +190,7 @@ struct RepoPickerSheet: View {
         case .loading:
             section("Repositories") {
                 ProgressView()
-                    .frame(maxWidth: .infinity, minHeight: DSSize.settingsRowHeight)
+                    .frame(maxWidth: .infinity, minHeight: DSSize.rowHeight)
                     .accessibilityLabel("Loading repositories")
             }
         case .failed(let error):
@@ -235,7 +235,7 @@ struct RepoPickerSheet: View {
 
     private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
-            DSSectionHeader(title)
+            DSSectionHeader(title, alignment: .flush)
             DSGroupedCard { content() }
         }
     }
@@ -261,7 +261,7 @@ private struct RepoRow: View {
             VStack(spacing: 0) {
                 HStack(spacing: DSSpacing.md) {
                     if showsIcon { icon }
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                         Text(title)
                             .font(DSType.body)
                             .foregroundStyle(DSColor.textPrimary)
@@ -280,8 +280,8 @@ private struct RepoRow: View {
                     }
                 }
                 .padding(.horizontal, DSSpacing.lg)
-                .padding(.vertical, DSSpacing.ms)
-                .frame(minHeight: DSSize.settingsRowHeight)
+                .padding(.vertical, DSSpacing.md)
+                .frame(minHeight: DSSize.rowHeight)
                 if showsSeparator {
                     Rectangle()
                         .fill(DSColor.surfaceSubtle)
@@ -304,8 +304,8 @@ private struct RepoRow: View {
         if hasBadge {
             image
                 .foregroundStyle(DSColor.textTertiary)
-                .frame(width: DSSize.rowIconCircle, height: DSSize.rowIconCircle)
-                .background(DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.badge, style: .continuous))
+                .frame(width: DSSize.rowIcon, height: DSSize.rowIcon)
+                .background(DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.icon, style: .continuous))
         } else {
             image
                 .foregroundStyle(DSColor.textPrimary)

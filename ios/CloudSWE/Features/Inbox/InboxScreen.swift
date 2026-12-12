@@ -55,7 +55,7 @@ struct InboxScreen: View {
     // MARK: Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.ml) {
+        VStack(alignment: .leading, spacing: DSSpacing.md) {
             ScrollView(.horizontal) {
                 HStack(spacing: DSSpacing.sm) {
                     ForEach(InboxFilter.allCases) { chip in
@@ -69,7 +69,7 @@ struct InboxScreen: View {
                         }
                     }
                 }
-                .padding(.horizontal, DSSpacing.contentMargin)
+                .padding(.horizontal, DSSpacing.screenMargin)
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
@@ -83,7 +83,7 @@ struct InboxScreen: View {
         ProgressView()
             .tint(DSColor.accent)
             .frame(maxWidth: .infinity)
-            .padding(.top, 120)
+            .padding(.top, DSSpacing.emptyStateTop)
             .accessibilityLabel("Loading your inbox")
     }
 
@@ -97,7 +97,7 @@ struct InboxScreen: View {
             Task { await refresh() }
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 96)
+        .padding(.top, DSSpacing.emptyStateTop)
     }
 
     @ViewBuilder
@@ -129,7 +129,7 @@ struct InboxScreen: View {
                 }
                 if !contents.updates.isEmpty || !contents.unread.isEmpty {
                     rowsSection(contents)
-                        .padding(.top, contents.requests.isEmpty ? 0 : 22)
+                        .padding(.top, contents.requests.isEmpty ? 0 : DSSpacing.sectionGap)
                 }
             }
             .padding(.top, DSSpacing.xl)
@@ -139,7 +139,7 @@ struct InboxScreen: View {
     private var empty: some View {
         DSEmptyStateView(systemImage: emptySystemImage, title: emptyTitle)
         .frame(maxWidth: .infinity)
-        .padding(.top, 96)
+        .padding(.top, DSSpacing.emptyStateTop)
     }
 
     private var emptySystemImage: String {
@@ -163,7 +163,7 @@ struct InboxScreen: View {
         VStack(alignment: .leading, spacing: 0) {
             sectionHeader("Needs you")
 
-            VStack(spacing: DSSpacing.ms) {
+            VStack(spacing: DSSpacing.md) {
                 ForEach(requests) { item in
                     InboxRequestCard(
                         item: item,
@@ -176,7 +176,7 @@ struct InboxScreen: View {
                 }
             }
             .padding(.horizontal, DSSpacing.screenMargin)
-            .padding(.top, DSSpacing.ms)
+            .padding(.top, DSSpacing.md)
             .animation(DSMotion.adaptive(DSMotion.standard, reduceMotion: reduceMotion), value: requests)
         }
     }
@@ -184,7 +184,7 @@ struct InboxScreen: View {
     private func rowsSection(_ contents: InboxContents) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             sectionHeader(filter == .done ? "Done" : "Updates")
-                .padding(.bottom, DSSpacing.xs)
+                .padding(.bottom, DSSpacing.sm)
 
             ForEach(contents.updates) { update in
                 InboxUpdateRow(update: update, now: store.now()) { open(update.chat) }
@@ -196,8 +196,7 @@ struct InboxScreen: View {
     }
 
     private func sectionHeader(_ title: String) -> some View {
-        DSSectionHeader(title, alignment: .flush)
-            .padding(.leading, DSSpacing.contentMargin)
+        DSSectionHeader(title)
     }
 
     // MARK: Actions

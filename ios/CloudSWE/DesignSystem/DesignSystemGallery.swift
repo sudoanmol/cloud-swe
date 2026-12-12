@@ -65,7 +65,7 @@ private struct DSColorsGalleryView: View {
             VStack(alignment: .leading, spacing: DSSpacing.xl) {
                 Text("Colours")
                     .dsScreenTitleStyle()
-                    .padding(.horizontal, DSSpacing.contentMargin)
+                    .padding(.horizontal, DSSpacing.screenMargin)
 
                 swatchSection("Surfaces", items: surfaces)
                 swatchSection("Accent & Status", items: semantics)
@@ -110,7 +110,7 @@ private struct DSColorsGalleryView: View {
                                 DSDiffCountLabel(additions: 412, deletions: 37, scale: .regular)
                                 DSDiffCountLabel(additions: 38, deletions: 6, scale: .compact)
                             }
-                            HStack(spacing: DSSpacing.xs) {
+                            HStack(spacing: DSSpacing.sm) {
                                 DSMetadataPill("Exit 0", systemImage: "checkmark", tone: .success)
                                 DSMetadataPill("14.2 s", tone: .neutral)
                                 DSMetadataPill("~/cloud-swe", tone: .neutral, isMonospaced: true)
@@ -133,12 +133,12 @@ private struct DSColorsGalleryView: View {
             DSSectionHeader(title, alignment: .grouped)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: DSSpacing.sm)], spacing: DSSpacing.sm) {
                 ForEach(items, id: \.0) { name, color in
-                    VStack(alignment: .leading, spacing: DSSpacing.xs) {
-                        RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous)
+                    VStack(alignment: .leading, spacing: DSSpacing.sm) {
+                        RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
                             .fill(color)
                             .frame(height: 44)
                             .overlay(
-                                RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous)
+                                RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
                                     .strokeBorder(DSColor.separatorSubtle, lineWidth: DSSize.hairline)
                             )
                         Text(name)
@@ -176,19 +176,19 @@ private struct DSTypeGalleryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DSSpacing.xl) {
-                VStack(alignment: .leading, spacing: DSSpacing.xs) {
+                VStack(alignment: .leading, spacing: DSSpacing.sm) {
                     Text("Cloud SWE")
                         .dsWordmarkStyle()
                     Text("Hand off a task. It codes in a cloud sandbox.")
                         .font(DSType.body)
                         .foregroundStyle(DSColor.textSecondary)
                 }
-                .padding(.horizontal, DSSpacing.contentMargin)
+                .padding(.horizontal, DSSpacing.screenMargin)
 
                 VStack(alignment: .leading, spacing: DSSpacing.sm) {
                     DSSectionHeader("System Scale", alignment: .grouped)
                     DSGroupedCard {
-                        VStack(alignment: .leading, spacing: DSSpacing.ms) {
+                        VStack(alignment: .leading, spacing: DSSpacing.md) {
                             Text("Chats — Screen Title 34")
                                 .dsScreenTitleStyle()
                             Text("How should the test fake time? — Card 20")
@@ -215,7 +215,7 @@ private struct DSTypeGalleryView: View {
                 VStack(alignment: .leading, spacing: DSSpacing.sm) {
                     DSSectionHeader("OpenMono & Inline Code", alignment: .grouped)
                     DSGroupedCard {
-                        VStack(alignment: .leading, spacing: DSSpacing.ms) {
+                        VStack(alignment: .leading, spacing: DSSpacing.md) {
                             Text("STRIPE_API_KEY")
                                 .font(DSType.codeTitle)
                                 .foregroundStyle(DSColor.textPrimary)
@@ -276,12 +276,12 @@ private struct DSControlsGalleryView: View {
             VStack(alignment: .leading, spacing: DSSpacing.xl) {
                 Text("Controls")
                     .dsScreenTitleStyle()
-                    .padding(.horizontal, DSSpacing.contentMargin)
+                    .padding(.horizontal, DSSpacing.screenMargin)
 
                 VStack(alignment: .leading, spacing: DSSpacing.md) {
                     DSSectionHeader("Floating Chat Header", alignment: .grouped)
-                    GlassEffectContainer(spacing: DSSpacing.ms) {
-                        HStack(spacing: DSSpacing.ms) {
+                    GlassEffectContainer(spacing: DSSpacing.sm) {
+                        HStack(spacing: DSSpacing.sm) {
                             DSGlassCircleButton(.back) {}
                             DSTitlePill(
                                 title: "Retry Git proxy pushes",
@@ -293,8 +293,8 @@ private struct DSControlsGalleryView: View {
                     }
                     .padding(.horizontal, DSSpacing.screenMargin)
 
-                    GlassEffectContainer(spacing: DSSpacing.ms) {
-                        HStack(spacing: DSSpacing.ms) {
+                    GlassEffectContainer(spacing: DSSpacing.sm) {
+                        HStack(spacing: DSSpacing.sm) {
                             DSTitlePill(
                                 title: "Fix the flaky keep-alive test",
                                 statusTone: .needsYou,
@@ -317,7 +317,7 @@ private struct DSControlsGalleryView: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, DSSpacing.contentMargin)
+                        .padding(.horizontal, DSSpacing.screenMargin)
                     }
 
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -326,7 +326,7 @@ private struct DSControlsGalleryView: View {
                             DSDropdownChip("retry-429 → origin/main", isMonospaced: true, surface: .surface) {}
                             DSDropdownChip("cloud-swe", systemImage: "folder", surface: .control) {}
                         }
-                        .padding(.horizontal, DSSpacing.contentMargin)
+                        .padding(.horizontal, DSSpacing.screenMargin)
                     }
                 }
 

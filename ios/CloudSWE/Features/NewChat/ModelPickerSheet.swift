@@ -15,8 +15,8 @@ struct ModelPickerSheet: View {
             VStack(alignment: .leading, spacing: 0) {
                 header
                 models
-                DSSectionHeader("Thinking")
-                    .padding(.top, DSSpacing.xl)
+                DSSectionHeader("Thinking", alignment: .flush)
+                    .padding(.top, DSSpacing.sectionGap)
                     .padding(.bottom, DSSpacing.sm)
                 efforts
             }

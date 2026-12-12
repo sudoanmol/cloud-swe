@@ -124,7 +124,7 @@ private struct MissingKeyBanner: View {
     var body: some View {
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: DSSpacing.sm))
-            : AnyLayout(HStackLayout(spacing: DSSpacing.ms))
+            : AnyLayout(HStackLayout(spacing: DSSpacing.sm))
         Button(action: action) {
             layout {
                 Image(systemName: "key")
@@ -139,7 +139,7 @@ private struct MissingKeyBanner: View {
             }
             .foregroundStyle(DSColor.statusNeedsYouText)
             .padding(.horizontal, DSSpacing.md)
-            .padding(.vertical, DSSpacing.ms)
+            .padding(.vertical, DSSpacing.md)
             .frame(minHeight: DSSize.minTapTarget)
             .background(DSColor.statusNeedsYouSoft, in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
             .contentShape(Rectangle())

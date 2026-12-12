@@ -16,7 +16,7 @@ struct InboxRequestCard: View {
             HStack(alignment: .top, spacing: DSSpacing.md) {
                 badge
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                     HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
                         Text(kicker)
                             .font(DSType.footnoteStrong)
@@ -73,7 +73,7 @@ struct InboxRequestCard: View {
                 }
             }
         }
-        .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : DSSize.cardBadge + DSSpacing.md)
+        .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : DSSize.rowIcon + DSSpacing.md)
     }
 
     private var secret: SecretRequest? {
@@ -119,10 +119,10 @@ struct InboxRequestCard: View {
         Image(systemName: secret == nil ? "questionmark.circle" : "exclamationmark.shield")
             .font(.system(size: 18, weight: .medium))
             .foregroundStyle(DSColor.statusNeedsYou)
-            .frame(width: DSSize.cardBadge, height: DSSize.cardBadge)
+            .frame(width: DSSize.rowIcon, height: DSSize.rowIcon)
             .background(
                 DSColor.statusNeedsYouSoft,
-                in: RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous)
+                in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
             )
             .accessibilityHidden(true)
     }

@@ -45,7 +45,7 @@ struct BackgroundCommandsScreen: View {
             DSGlassCircleButton(.close, appearance: .muted) { dismiss() }
         }
         .padding(.horizontal, DSSpacing.screenMargin)
-        .padding(.top, DSSpacing.xs)
+        .padding(.top, DSSpacing.sm)
     }
 
     // MARK: List
@@ -73,8 +73,8 @@ struct BackgroundCommandsScreen: View {
 
     private func section(_ title: String, commands: [BackgroundCommand], running: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            DSSectionHeader(title)
-                .padding(.top, running ? DSSpacing.ml : 0)
+            DSSectionHeader(title, alignment: .flush)
+                .padding(.top, running ? DSSpacing.md : 0)
                 .padding(.bottom, DSSpacing.sm)
 
             DSGroupedCard {
@@ -119,7 +119,7 @@ struct BackgroundCommandsScreen: View {
             }
             .padding(.leading, DSSpacing.lg)
             .padding(.trailing, DSSpacing.sm)
-            .padding(.vertical, DSSpacing.ms)
+            .padding(.vertical, DSSpacing.md)
         } else {
             Button {
                 openOutput(command)
@@ -133,8 +133,8 @@ struct BackgroundCommandsScreen: View {
                         .accessibilityHidden(true)
                 }
                 .padding(.leading, DSSpacing.lg)
-                .padding(.trailing, DSSpacing.ml)
-                .padding(.vertical, 13)
+                .padding(.trailing, DSSpacing.lg)
+                .padding(.vertical, DSSpacing.md)
                 .contentShape(Rectangle())
                 .accessibilityElement(children: .combine)
             }
@@ -147,7 +147,7 @@ struct BackgroundCommandsScreen: View {
             DSStatusDot(tone: SessionPanelText.commandTone(command), size: .medium)
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                 Text(command.command)
                     .font(DSType.codeStrong)
                     .foregroundStyle(DSColor.textPrimary)

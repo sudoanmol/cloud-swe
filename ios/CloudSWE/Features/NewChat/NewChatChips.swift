@@ -11,7 +11,7 @@ struct NewChatChips: View {
 
     var body: some View {
         if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: DSSpacing.xxs) { chips }
+            VStack(alignment: .leading, spacing: DSSpacing.xs) { chips }
                 .padding(.horizontal, DSSpacing.screenMargin)
         } else {
             ScrollView(.horizontal) {
@@ -75,7 +75,7 @@ private struct MenuChipLabel: View {
     let systemImage: String
 
     var body: some View {
-        HStack(spacing: DSSpacing.xs) {
+        HStack(spacing: DSSpacing.sm) {
             Image(systemName: systemImage)
                 .font(.system(size: 13, weight: .semibold))
                 .accessibilityHidden(true)
@@ -86,7 +86,7 @@ private struct MenuChipLabel: View {
         .foregroundStyle(DSColor.textPrimary)
         .padding(.horizontal, DSSpacing.md)
         .padding(.vertical, DSSpacing.xs)
-        .frame(minHeight: DSSize.dropdownChipHeight)
+        .frame(minHeight: DSSize.controlCompact)
         .background(DSColor.surfaceControl, in: Capsule())
         .frame(minHeight: DSSize.minTapTarget)
         .contentShape(Rectangle())

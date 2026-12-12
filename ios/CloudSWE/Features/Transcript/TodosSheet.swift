@@ -43,7 +43,7 @@ struct TodosSheet: View {
 
     private var header: some View {
         ZStack {
-            VStack(spacing: 1) {
+            VStack(spacing: DSSpacing.lineGap) {
                 Text("To-dos")
                     .font(DSType.bodyStrong)
                     .foregroundStyle(DSColor.textPrimary)
@@ -85,7 +85,7 @@ private struct TodoRow: View {
             icon
                 .frame(width: 20, height: 20)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                 Text(todo.subject)
                     .font(status == .inProgress ? DSType.bodyStrong : DSType.body)
                     .strikethrough(status == .completed)
@@ -99,7 +99,7 @@ private struct TodoRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, DSSpacing.lg)
-        .padding(.vertical, DSSpacing.ml)
+        .padding(.vertical, DSSpacing.md)
         .accessibilityElement(children: .combine)
         .accessibilityValue(statusName)
     }

@@ -132,7 +132,7 @@ struct DSDiffCountLabel: View {
     var font = DSType.footnote
 
     var body: some View {
-        HStack(spacing: DSSpacing.xs) {
+        HStack(spacing: DSSpacing.sm) {
             Text("+\(additions)")
                 .foregroundStyle(DSColor.statusSuccessText)
             Text("\u{2212}\(deletions)")
@@ -201,7 +201,7 @@ struct DSMetadataPill: View {
     }
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: DSSpacing.xs) {
             if let systemImage {
                 Image(systemName: systemImage)
                     .font(.system(size: 11, weight: .bold))
@@ -214,9 +214,9 @@ struct DSMetadataPill: View {
                 .foregroundStyle(tone.foreground)
                 .lineLimit(1)
         }
-        .padding(.horizontal, DSSpacing.ms)
+        .padding(.horizontal, DSSpacing.md)
         .padding(.vertical, DSSpacing.xs)
-        .frame(minHeight: 28)
+        .frame(minHeight: DSSize.tagHeight)
         .background(tone.background, in: Capsule())
     }
 }

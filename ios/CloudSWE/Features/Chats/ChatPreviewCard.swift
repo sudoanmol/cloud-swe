@@ -7,8 +7,8 @@ struct ChatPreviewCard: View {
     let now: Date
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.ms) {
-            VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: DSSpacing.md) {
+            VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                 Text(ChatText.title(chat))
                     .font(DSType.bodyStrong)
                     .foregroundStyle(DSColor.textPrimary)
@@ -30,7 +30,7 @@ struct ChatPreviewCard: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, DSSpacing.lg)
-        .padding(.horizontal, 18)
+        .padding(.horizontal, DSSpacing.lg)
         .frame(width: ChatsMetrics.previewWidth, alignment: .leading)
         .background(DSColor.surface)
         .accessibilityElement(children: .combine)

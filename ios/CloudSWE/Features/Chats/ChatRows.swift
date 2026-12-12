@@ -101,8 +101,8 @@ struct ArchivedChatRows: View {
             Text("Archived chats are deleted for good \(SessionLimits.archiveRetentionDays) days after archiving.")
                 .font(DSType.footnote)
                 .foregroundStyle(DSColor.textTertiary)
-                .padding(.vertical, DSSpacing.xxs)
-                .padding(.leading, DSSpacing.contentMargin)
+                .padding(.vertical, DSSpacing.xs)
+                .padding(.leading, DSSpacing.screenMargin)
                 .padding(.trailing, DSSpacing.md)
                 .chatListChrome()
             if chats.isEmpty && !store.archived.hasMore {
@@ -151,7 +151,7 @@ struct ChatRowButton: View {
         .listRowSeparator(.hidden, edges: .top)
         .listRowSeparator(isLast ? .hidden : .visible, edges: .bottom)
         .listRowSeparatorTint(DSColor.separator)
-        .alignmentGuide(.listRowSeparatorLeading) { _ in DSSpacing.chatSectionIndent }
+        .alignmentGuide(.listRowSeparatorLeading) { _ in DSSpacing.chatTitleIndent }
         .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
     }
 }

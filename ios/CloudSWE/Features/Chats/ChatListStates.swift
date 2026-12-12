@@ -26,7 +26,7 @@ struct ChatChipsRow: View {
                     }
                 }
             }
-            .padding(.horizontal, DSSpacing.contentMargin)
+            .padding(.horizontal, DSSpacing.screenMargin)
         }
         .scrollIndicators(.hidden)
         // Buttons in a row would otherwise take the row's tap.
@@ -41,9 +41,9 @@ struct ChatSectionRow: View {
     let isFirst: Bool
 
     var body: some View {
-        DSSectionHeader(title, alignment: .chatList)
-            .padding(.top, isFirst ? DSSpacing.xxs : ChatsMetrics.sectionTop)
-            .padding(.bottom, DSSpacing.xxs)
+        DSSectionHeader(title)
+            .padding(.top, isFirst ? DSSpacing.xs : DSSpacing.sectionGap)
+            .padding(.bottom, DSSpacing.sm)
             .chatListChrome()
     }
 
@@ -64,7 +64,7 @@ struct StaleListBanner: View {
     var body: some View {
         if let failure = list.failure {
             banner(failure)
-                .padding(.horizontal, DSSpacing.contentMargin)
+                .padding(.horizontal, DSSpacing.screenMargin)
                 .padding(.vertical, DSSpacing.xs)
                 .chatListChrome()
         }
@@ -93,7 +93,7 @@ struct EmptyListRow: View {
         )
         .buttonStyle(.borderless)
         .frame(maxWidth: .infinity)
-        .padding(.top, ChatsMetrics.emptyTop)
+        .padding(.top, DSSpacing.emptyStateTop)
         .chatListChrome()
     }
 }

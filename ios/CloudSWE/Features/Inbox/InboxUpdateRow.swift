@@ -37,7 +37,7 @@ struct InboxUpdateRow: View {
             HStack(alignment: .top, spacing: DSSpacing.md) {
                 badge
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                     titleText
                         .font(DSType.body)
                         .foregroundStyle(DSColor.textPrimary)
@@ -50,7 +50,7 @@ struct InboxUpdateRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                HStack(spacing: DSSpacing.xs) {
+                HStack(spacing: DSSpacing.sm) {
                     Text(InboxFormat.relativeTime(update.chat.updatedAt, now: now))
                         .font(DSType.footnote)
                         .foregroundStyle(DSColor.textSecondary)
@@ -59,8 +59,8 @@ struct InboxUpdateRow: View {
                         .frame(width: 8, height: 8)
                 }
             }
-            .padding(.vertical, DSSpacing.ms)
-            .padding(.horizontal, DSSpacing.contentMargin)
+            .padding(.vertical, DSSpacing.md)
+            .padding(.horizontal, DSSpacing.screenMargin)
             .frame(minHeight: DSSize.minTapTarget)
             .contentShape(Rectangle())
         }
@@ -97,24 +97,24 @@ struct InboxUpdateRow: View {
             Image(systemName: "checkmark")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(DSColor.textPrimary)
-                .frame(width: DSSize.rowIconCircle, height: DSSize.rowIconCircle)
+                .frame(width: DSSize.rowIcon, height: DSSize.rowIcon)
                 .background(DSColor.surfaceControl, in: Circle())
                 .accessibilityHidden(true)
         case .failed:
             Image(systemName: "exclamationmark")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(DSColor.statusError)
-                .frame(width: DSSize.rowIconCircle, height: DSSize.rowIconCircle)
+                .frame(width: DSSize.rowIcon, height: DSSize.rowIcon)
                 .background(DSColor.statusErrorSoft, in: Circle())
                 .accessibilityHidden(true)
         case .unread:
             ZStack {
                 Circle()
                     .fill(DSColor.surfaceControl)
-                    .frame(width: DSSize.rowIconCircle, height: DSSize.rowIconCircle)
+                    .frame(width: DSSize.rowIcon, height: DSSize.rowIcon)
                 DSStatusDot(tone: .unread, size: .medium)
             }
-            .frame(width: DSSize.rowIconCircle, height: DSSize.rowIconCircle)
+            .frame(width: DSSize.rowIcon, height: DSSize.rowIcon)
             .accessibilityHidden(true)
         }
     }

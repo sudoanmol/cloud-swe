@@ -436,7 +436,7 @@ private struct SettingsTextField: View {
     var isCode = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
             Text(title)
                 .font(DSType.footnoteStrong)
                 .foregroundStyle(DSColor.textSecondary)
@@ -469,7 +469,7 @@ private struct SettingsReadOnlyField: View {
     let value: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
             Text(title)
                 .font(DSType.footnoteStrong)
                 .foregroundStyle(DSColor.textSecondary)
@@ -480,7 +480,7 @@ private struct SettingsReadOnlyField: View {
                 .foregroundStyle(DSColor.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, DSSpacing.md)
-                .padding(.vertical, DSSpacing.ms)
+                .padding(.vertical, DSSpacing.md)
                 .background(
                     DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
                 )

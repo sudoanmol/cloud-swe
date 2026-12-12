@@ -141,9 +141,9 @@ private struct UserBubble: View {
     let load: (ImageRef) async throws -> UIImage
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
             if !images.isEmpty {
-                HStack(spacing: DSSpacing.xs) {
+                HStack(spacing: DSSpacing.sm) {
                     ForEach(images, id: \.attachmentId) { SentImage(ref: $0, load: load) }
                 }
                 .accessibilityElement(children: .ignore)
@@ -154,10 +154,10 @@ private struct UserBubble: View {
                 .foregroundStyle(DSColor.textPrimary)
                 .lineSpacing(2)
         }
-        .padding(.vertical, 11)
-        .padding(.horizontal, 15)
-        .background(DSColor.surfaceMuted, in: RoundedRectangle(cornerRadius: DSRadius.bubble, style: .continuous))
-        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: DSRadius.bubble, style: .continuous))
+        .padding(.vertical, DSSpacing.md)
+        .padding(.horizontal, DSSpacing.lg)
+        .background(DSColor.surfaceMuted, in: RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous))
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous))
         .frame(maxWidth: 300, alignment: .trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .combine)
@@ -205,18 +205,18 @@ private struct AnswersBubble: View {
     let pairs: [QuestionAnswers.Pair]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.ms) {
+        VStack(alignment: .leading, spacing: DSSpacing.md) {
             if pairs.isEmpty {
                 Text("You declined to answer.")
                     .font(DSType.body)
                     .foregroundStyle(DSColor.textSecondary)
             }
             ForEach(pairs, id: \.self) { pair in
-                HStack(spacing: DSSpacing.ms) {
+                HStack(spacing: DSSpacing.sm) {
                     RoundedRectangle(cornerRadius: 2)
                         .fill(DSColor.statusIdle)
                         .frame(width: 3)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                         Text(pair.question)
                             .font(DSType.footnote)
                             .foregroundStyle(DSColor.textSecondary)
@@ -278,7 +278,7 @@ private struct ToolLine: View {
     var body: some View {
         let wraps = typeSize.isAccessibilitySize
         let layout = wraps
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DSSpacing.lineGap))
             : AnyLayout(HStackLayout(spacing: DSSpacing.sm))
         HStack(alignment: wraps ? .firstTextBaseline : .center, spacing: DSSpacing.sm) {
             ToolIcon(icon: summary.icon)
@@ -353,7 +353,7 @@ private struct RunningPill: View {
                     .foregroundStyle(DSColor.textSecondary)
             }
         }
-        .padding(.vertical, DSSpacing.ms)
+        .padding(.vertical, DSSpacing.md)
         .padding(.horizontal, DSSpacing.md)
         .background(DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
@@ -373,7 +373,7 @@ private struct UncertainCard: View {
                     .foregroundStyle(DSColor.statusNeedsYouText)
                     .frame(width: 18)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                     Text("Outcome unknown")
                         .font(DSType.footnoteStrong)
                         .foregroundStyle(DSColor.statusNeedsYouText)
@@ -384,7 +384,7 @@ private struct UncertainCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.vertical, DSSpacing.ms)
+            .padding(.vertical, DSSpacing.md)
             .padding(.horizontal, DSSpacing.md)
             .background(DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
 
@@ -409,7 +409,7 @@ private struct SummarisedDivider: View {
                 .fixedSize()
             line
         }
-        .padding(.vertical, DSSpacing.xxs)
+        .padding(.vertical, DSSpacing.xs)
         .accessibilityElement(children: .combine)
     }
 

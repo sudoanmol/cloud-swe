@@ -43,7 +43,7 @@ struct WorkLogRowView: View {
         HStack(alignment: .center, spacing: DSSpacing.md) {
             iconCircle
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                 Text(step.title)
                     .font(step.isCodeTitle ? DSType.code : DSType.detail)
                     .foregroundStyle(DSColor.textPrimary)
@@ -56,8 +56,8 @@ struct WorkLogRowView: View {
 
             trailing
         }
-        .padding(.vertical, DSSpacing.ms)
-        .padding(.horizontal, DSSpacing.xxs)
+        .padding(.vertical, DSSpacing.md)
+        .padding(.horizontal, DSSpacing.xs)
         .frame(minHeight: 60, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -74,7 +74,7 @@ struct WorkLogRowView: View {
                     .foregroundStyle(iconColour)
             }
         }
-        .frame(width: DSSize.rowIconCircle, height: DSSize.rowIconCircle)
+        .frame(width: DSSize.rowIcon, height: DSSize.rowIcon)
         .accessibilityHidden(true)
     }
 
@@ -132,7 +132,7 @@ struct WorkLogRowView: View {
                 .foregroundStyle(DSColor.textSecondary)
                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
         case .diff(let prefix, let added, let removed):
-            HStack(spacing: DSSpacing.xxs) {
+            HStack(spacing: DSSpacing.xs) {
                 Text("\(prefix) ·")
                     .font(DSType.codeSmall)
                     .foregroundStyle(DSColor.textSecondary)
@@ -153,8 +153,8 @@ struct WorkLogRowView: View {
                 .foregroundStyle(DSColor.textSecondary)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, DSSize.rowIconCircle + DSSpacing.md)
-                .padding(.trailing, DSSpacing.xxs)
+                .padding(.leading, DSSize.rowIcon + DSSpacing.md)
+                .padding(.trailing, DSSpacing.xs)
                 .padding(.bottom, DSSpacing.md)
         } else {
             VStack(alignment: .leading, spacing: 0) {
@@ -164,8 +164,8 @@ struct WorkLogRowView: View {
                     }
                 }
             }
-            .padding(.leading, DSSize.rowIconCircle + DSSpacing.md)
-            .padding(.trailing, DSSpacing.xxs)
+            .padding(.leading, DSSize.rowIcon + DSSpacing.md)
+            .padding(.trailing, DSSpacing.xs)
             .padding(.bottom, DSSpacing.sm)
         }
     }
@@ -297,7 +297,7 @@ private struct WorkLogCallRow: View {
             .lineLimit(1)
             .truncationMode(.middle)
 
-            Spacer(minLength: DSSpacing.xs)
+            Spacer(minLength: DSSpacing.sm)
 
             if let counts = tool.workLogPatchCounts {
                 DSDiffCountLabel(additions: counts.added, deletions: counts.removed, font: DSType.detail)
@@ -317,13 +317,16 @@ private struct WorkLogCallRow: View {
 
 /// One call a code-mode script made, with its status and time.
 struct NestedCallRow: View {
+    /// The status icon's column: an error starts past it, under the call's name.
+    private static let iconWidth: CGFloat = 14
+
     let call: NestedCallSummary
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: DSSpacing.xs) {
+        VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
+            HStack(spacing: DSSpacing.sm) {
                 statusIcon
-                    .frame(width: 14)
+                    .frame(width: Self.iconWidth)
                 Text(call.name)
                     .font(DSType.codeSmall)
                     .foregroundStyle(DSColor.textPrimary)
@@ -332,7 +335,7 @@ struct NestedCallRow: View {
                     .foregroundStyle(DSColor.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Spacer(minLength: DSSpacing.xs)
+                Spacer(minLength: DSSpacing.sm)
                 if let milliseconds = call.durationMs {
                     Text(Self.duration(milliseconds))
                         .font(DSType.footnote)
@@ -345,7 +348,7 @@ struct NestedCallRow: View {
                     .font(DSType.footnote)
                     .foregroundStyle(DSColor.statusError)
                     .lineLimit(2)
-                    .padding(.leading, 14 + DSSpacing.xs)
+                    .padding(.leading, Self.iconWidth + DSSpacing.sm)
             }
         }
         .accessibilityElement(children: .combine)

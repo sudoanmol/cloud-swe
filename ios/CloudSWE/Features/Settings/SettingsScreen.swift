@@ -46,7 +46,7 @@ struct SettingsScreen: View {
                 sandboxSection
                 signOutSection
             }
-            .padding(.bottom, 96)
+            .padding(.bottom, DSSpacing.xxxl)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(DSColor.background.ignoresSafeArea())
@@ -290,7 +290,7 @@ private struct SettingsAccountCard: View {
     let store: AccountStore
 
     var body: some View {
-        HStack(spacing: DSSpacing.ml) {
+        HStack(spacing: DSSpacing.md) {
             avatar
 
             Text(title)
@@ -300,7 +300,7 @@ private struct SettingsAccountCard: View {
                 .redacted(reason: store.account.value == nil && store.error == nil ? .placeholder : [])
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, DSSpacing.ml)
+        .padding(.vertical, DSSpacing.lg)
         .padding(.horizontal, DSSpacing.lg)
         .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous))
         .accessibilityElement(children: .ignore)

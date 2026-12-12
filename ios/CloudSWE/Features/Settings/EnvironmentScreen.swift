@@ -25,7 +25,7 @@ struct EnvironmentScreen: View {
 
             ScrollView {
                 content
-                    .padding(.bottom, 40)
+                    .padding(.bottom, DSSpacing.xxxl)
             }
             .refreshable { await store.environments.refresh() }
         }
@@ -80,7 +80,7 @@ struct EnvironmentScreen: View {
                 .frame(width: DSSize.circleButton, height: DSSize.circleButton)
         }
         .padding(.horizontal, DSSpacing.screenMargin)
-        .padding(.top, 2)
+        .padding(.top, DSSpacing.lineGap)
     }
 
     // MARK: Content
@@ -95,7 +95,7 @@ struct EnvironmentScreen: View {
                     .font(DSType.detail)
                     .tint(DSColor.accent)
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 64)
+                    .padding(.top, DSSpacing.emptyStateTop)
             case .failed(let error):
                 DSEmptyStateView(
                     systemImage: "exclamationmark.triangle",
@@ -104,7 +104,7 @@ struct EnvironmentScreen: View {
                     actionTitle: "Try again",
                     action: { Task { await store.environments.refresh() } }
                 )
-                .padding(.top, 64)
+                .padding(.top, DSSpacing.emptyStateTop)
             case .loaded:
                 DSEmptyStateView(
                     systemImage: "tray",
@@ -113,7 +113,7 @@ struct EnvironmentScreen: View {
                     actionTitle: "Back",
                     action: { navigator.back() }
                 )
-                .padding(.top, 64)
+                .padding(.top, DSSpacing.emptyStateTop)
             }
         }
     }
@@ -122,9 +122,9 @@ struct EnvironmentScreen: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(environment.name)
                 .dsScreenTitleStyle()
-                .padding(.horizontal, DSSpacing.contentMargin)
-                .padding(.top, DSSpacing.ms)
-                .padding(.bottom, 18)
+                .padding(.horizontal, DSSpacing.screenMargin)
+                .padding(.top, DSSpacing.md)
+                .padding(.bottom, DSSpacing.lg)
 
             if let failure = store.environments.failure {
                 DSBannerCard(failure.settingsMessage, style: .compact(systemImage: "exclamationmark.triangle"))
@@ -253,7 +253,7 @@ private struct EnvironmentVariableRow: View {
         Button(action: action) {
             Group {
                 if dynamicTypeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+                    VStack(alignment: .leading, spacing: DSSpacing.xs) {
                         nameText
                         valueText
                     }
@@ -266,7 +266,7 @@ private struct EnvironmentVariableRow: View {
                 }
             }
             .padding(.horizontal, DSSpacing.lg)
-            .frame(minHeight: 52)
+            .frame(minHeight: DSSize.rowHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
@@ -302,7 +302,7 @@ private struct EnvironmentSecretRow: View {
         Button(action: action) {
             Group {
                 if dynamicTypeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: DSSpacing.xs) {
+                    VStack(alignment: .leading, spacing: DSSpacing.sm) {
                         details
                         replaceLabel
                     }
@@ -313,9 +313,9 @@ private struct EnvironmentSecretRow: View {
                     }
                 }
             }
-            .padding(.vertical, 11)
+            .padding(.vertical, DSSpacing.md)
             .padding(.horizontal, DSSpacing.lg)
-            .frame(minHeight: 52)
+            .frame(minHeight: DSSize.rowHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
@@ -325,7 +325,7 @@ private struct EnvironmentSecretRow: View {
     }
 
     private var details: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
             Text(name)
                 .font(DSType.code)
                 .foregroundStyle(DSColor.textPrimary)

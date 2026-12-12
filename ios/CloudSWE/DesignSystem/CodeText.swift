@@ -255,11 +255,11 @@ struct DSCodeBlock: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             if showsCardBackground {
-                RoundedRectangle(cornerRadius: DSRadius.xl, style: .continuous)
+                RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
                     .fill(DSColor.surface)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: showsCardBackground ? DSRadius.xl : 0, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: showsCardBackground ? DSRadius.block : 0, style: .continuous))
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { width in
@@ -286,8 +286,8 @@ struct DSCodeBlock: View {
                                     .font(DSType.codeSmall)
                                     .monospacedDigit()
                                     .foregroundStyle(DSColor.textTertiary)
-                                    .frame(width: gutterWidth - DSSpacing.ms, alignment: .trailing)
-                                    .padding(.trailing, DSSpacing.ms)
+                                    .frame(width: gutterWidth - DSSpacing.sm, alignment: .trailing)
+                                    .padding(.trailing, DSSpacing.sm)
                                     .accessibilityHidden(true)
                             }
 
@@ -299,7 +299,7 @@ struct DSCodeBlock: View {
                                 .frame(maxWidth: allowOverflow ? nil : .infinity, alignment: .leading)
                         }
                         .padding(.horizontal, showsCardBackground ? DSSpacing.md : 0)
-                        .padding(.vertical, 2)
+                        .padding(.vertical, DSSpacing.lineGap)
                     }
                 }
                 .frame(minWidth: minRowWidth, alignment: .leading)

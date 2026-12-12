@@ -23,7 +23,7 @@ struct ChangesScreen: View {
             if let failure = model.refreshFailure {
                 DSBannerCard(failure.readMessage, style: .error(systemImage: "exclamationmark.triangle"))
                 .padding(.horizontal, DSSpacing.screenMargin)
-                .padding(.top, DSSpacing.xs)
+                .padding(.top, DSSpacing.sm)
             }
             content
         }

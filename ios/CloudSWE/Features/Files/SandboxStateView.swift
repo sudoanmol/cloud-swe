@@ -82,7 +82,7 @@ struct SandboxReadPage<Content: View>: View {
         GeometryReader { space in
             ScrollView {
                 content
-                    .padding(.bottom, DSSpacing.xxl * 3)
+                    .padding(.bottom, DSSpacing.emptyStateTop)
                     .frame(maxWidth: .infinity, minHeight: space.size.height)
             }
         }
