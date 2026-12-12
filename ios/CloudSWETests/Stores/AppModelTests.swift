@@ -1,0 +1,58 @@
+import Foundation
+import Testing
+
+@testable import CloudSWE
+
+/// A sign-in that is only a flag, so a test sees which sign-out reached it.
+@Observable
+private final class FlagAuth: Authenticating {
+    private(set) var isSignedIn = true
+    func signIn() async throws { isSignedIn = true }
+    func signOut() { isSignedIn = false }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+struct AppModelSignOutTests {
+    private func directory() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "app-model-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("kept".utf8).write(to: folder.appending(path: "item"))
+        return folder
+    }
+
+    @Test func anExplicitSignOutForgetsTheUnsentMessagesOfTheAccount() throws {
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let auth = FlagAuth()
+        let app = AppModel(auth: auth, service: SampleService(.chats), outboxDirectory: folder)
+
+        app.auth.signOut()
+
+        #expect(!auth.isSignedIn)
+        #expect(!app.auth.isSignedIn)
+        #expect(!FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)))
+    }
+
+    @Test func aSignOutTheServerCausedKeepsThemForTheNextSignIn() throws {
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let auth = FlagAuth()
+        let app = AppModel(auth: auth, service: SampleService(.chats), outboxDirectory: folder)
+
+        // What a refused token does: it signs the real sign-in out, not the app's wrapper of it.
+        auth.signOut()
+
+        #expect(!app.auth.isSignedIn)
+        #expect(FileManager.default.fileExists(atPath: folder.appending(path: "item").path(percentEncoded: false)))
+    }
+
+    @Test func everyChatModelIsMadeOncePerSignIn() throws {
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = AppModel(auth: FlagAuth(), service: SampleService(.chats), outboxDirectory: folder)
+        let id = SessionID("s1")
+        #expect(app.chat(id) === app.chat(id))
+        let other = AppModel(auth: FlagAuth(), service: SampleService(.chats), outboxDirectory: folder)
+        #expect(other.chat(id) !== app.chat(id))
+    }
+}

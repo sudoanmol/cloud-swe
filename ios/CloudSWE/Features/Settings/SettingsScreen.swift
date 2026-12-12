@@ -10,6 +10,7 @@ struct SettingsScreen: View {
 
     @Environment(Navigator.self) private var navigator
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @AppStorage(SettingsDefaults.modelKey) private var defaultModel = SettingsDefaults.model
     @AppStorage(SettingsDefaults.effortKey) private var defaultEffort = SettingsDefaults.effort
@@ -100,6 +101,9 @@ struct SettingsScreen: View {
                         badgeSystemImage: "star",
                         badgeTone: .model
                     )
+                    // The row would break its label over two lines to give a long value room; both shrink instead.
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                    .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 1 : 0.75)
                 }
                 .buttonStyle(DSPressButtonStyle(pressedScale: 0.99))
             }

@@ -85,6 +85,9 @@ final class SessionListStore {
 
     private let service: any CloudService
     @ObservationIgnored private var searching: Task<Void, Never>?
+    /// The sessions the app's open chats already know, which can be newer than a row the list last fetched. Set by the
+    /// app model; nothing reads it until a screen asks for `foldOpenChats()`.
+    @ObservationIgnored var openChatSessions: @MainActor () -> [Session] = { [] }
 
     init(service: any CloudService, now: @escaping @MainActor () -> Date = { .now }) {
         self.service = service
@@ -104,6 +107,48 @@ final class SessionListStore {
             if let error = chats.error { throw error }
             return (try await waitingRequests(of: chats.rows.filter(\.needsYou), from: service), nil)
         }
+    }
+
+    // MARK: Staying current
+
+    /// A list that is already up is left alone for this long when the app comes back to the foreground.
+    static let foregroundRefreshAfter: TimeInterval = 5
+
+    /// Refreshes what the person has looked at, after coming back from a chat or to the app. The open chats' own newer
+    /// state shows first, so a row never goes back to an older run state while the answer is on its way. With
+    /// `age`, a list fetched more recently than that is left as it is.
+    func refreshLoaded(ifOlderThan age: TimeInterval = 0) async {
+        foldOpenChats()
+        let current = now()
+        func isStale(_ loadedAt: Date?) -> Bool { loadedAt.map { current.timeIntervalSince($0) >= age } ?? true }
+        let search = searchResults?.results
+        let refreshesChats = isStale(chats.loadedAt)
+        let refreshesArchived = archived.state.value != nil && isStale(archived.loadedAt)
+        let refreshesSearch = search.map { isStale($0.loadedAt) } ?? false
+        async let main: Void = refresh(chats, if: refreshesChats)
+        async let archive: Void = refresh(archived, if: refreshesArchived)
+        async let found: Void = refresh(search, if: refreshesSearch)
+        _ = await (main, archive, found)
+        foldOpenChats()
+    }
+
+    private func refresh<Row: Identifiable & Sendable>(_ list: RemoteList<Row>?, if condition: Bool) async {
+        if condition { await list?.refresh() }
+    }
+
+    /// Shows the state the open chats already know on their rows, when it is newer than the row's.
+    func foldOpenChats() {
+        for session in openChatSessions() { fold(session) }
+    }
+
+    /// Puts what an open chat knows of itself on its row, when that is newer. A chat that was archived or unarchived
+    /// since the row was fetched is left to the next fetch.
+    func fold(_ session: Session) {
+        guard let row = heldRow(session.id), session.updatedAt >= row.updatedAt,
+            (session.archivedAt == nil) == (row.archivedAt == nil), row.updated(from: session) != row
+        else { return }
+        updateRows(of: session.id) { $0.updated(from: session) }
+        chats.apply { rows, _ in rows.sortNewestFirst() }
     }
 
     // MARK: Chats
@@ -197,30 +242,61 @@ final class SessionListStore {
 
     // MARK: Mutations
 
-    /// The server trims the title and refuses a blank one or one over `SessionLimits.title`.
+    /// Renames at once and puts the old title back when the server refuses. The server trims the title and refuses a
+    /// blank one or one over `SessionLimits.title`.
     func rename(_ id: SessionID, to title: String) async throws {
-        let session = try await service.updateSession(id, UpdateSessionRequest(title: title))
-        updateRows(of: id) { $0.updated(from: session) }
+        let before = heldRow(id)?.title
+        updateRows(of: id) { $0.renamed(to: title) }
+        do {
+            let session = try await service.updateSession(id, UpdateSessionRequest(title: title))
+            updateRows(of: id) { $0.updated(from: session) }
+        } catch {
+            updateRows(of: id) { $0.renamed(to: before) }
+            throw error
+        }
     }
 
+    /// Moves the chat to Archived at once and back when the server refuses. Archiving an archived chat changes nothing.
     func archive(_ id: SessionID) async throws {
-        let session = try await service.archiveSession(id)
-        let row = heldRow(id)?.updated(from: session)
-        updateRows(of: id) { $0.updated(from: session) }
-        chats.apply { rows, _ in rows.removeAll { $0.id == id } }
-        inbox.apply { items, _ in items.removeAll { $0.session.id == id } }
-        guard let row else { return }
+        let before = heldRow(id)
+        if let before, before.archivedAt == nil { shelve(before.archived(at: now())) }
+        do {
+            let session = try await service.archiveSession(id)
+            let row = (heldRow(id) ?? before)?.updated(from: session)
+            inbox.apply { items, _ in items.removeAll { $0.session.id == id } }
+            if let row { shelve(row) }
+        } catch {
+            if let before, before.archivedAt == nil { unshelve(before) }
+            throw error
+        }
+    }
+
+    /// Moves the chat back to Chats at once, and to Archived again when the server refuses.
+    func unarchive(_ id: SessionID) async throws {
+        let before = heldRow(id)
+        if let before, before.archivedAt != nil { unshelve(before.archived(at: nil)) }
+        do {
+            let session = try await service.unarchiveSession(id)
+            if let row = (heldRow(id) ?? before)?.updated(from: session) { unshelve(row) }
+        } catch {
+            if let before, before.archivedAt != nil { shelve(before) }
+            throw error
+        }
+    }
+
+    /// Puts an archived chat's row in Archived and takes it out of Chats, wherever else it is held.
+    private func shelve(_ row: SessionSummary) {
+        updateRows(of: row.id) { _ in row }
+        chats.apply { rows, _ in rows.removeAll { $0.id == row.id } }
         archived.apply { rows, isComplete in
             rows.place(row, isComplete: isComplete) { ($0.archivedAt ?? .distantPast) > ($1.archivedAt ?? .distantPast) }
         }
     }
 
-    func unarchive(_ id: SessionID) async throws {
-        let session = try await service.unarchiveSession(id)
-        let row = heldRow(id)?.updated(from: session)
-        updateRows(of: id) { $0.updated(from: session) }
-        archived.apply { rows, _ in rows.removeAll { $0.id == id } }
-        guard let row else { return }
+    /// Puts a chat's row in Chats and takes it out of Archived, wherever else it is held.
+    private func unshelve(_ row: SessionSummary) {
+        updateRows(of: row.id) { _ in row }
+        archived.apply { rows, _ in rows.removeAll { $0.id == row.id } }
         chats.apply { rows, isComplete in
             rows.place(row, isComplete: isComplete) { $0.updatedAt > $1.updatedAt }
         }
@@ -309,10 +385,31 @@ nonisolated extension SessionSummary {
             updatedAt: session.updatedAt)
     }
 
+    fileprivate func renamed(to title: String?) -> SessionSummary {
+        SessionSummary(
+            id: id, title: title, preview: preview, run: run, openRequests: openRequests,
+            activeConversationId: activeConversationId, baseRepo: baseRepo, archivedAt: archivedAt,
+            createdAt: createdAt, updatedAt: updatedAt)
+    }
+
+    fileprivate func archived(at date: Date?) -> SessionSummary {
+        SessionSummary(
+            id: id, title: title, preview: preview, run: run, openRequests: openRequests,
+            activeConversationId: activeConversationId, baseRepo: baseRepo, archivedAt: date,
+            createdAt: createdAt, updatedAt: updatedAt)
+    }
+
     fileprivate func with(openRequests: Int) -> SessionSummary {
         SessionSummary(
             id: id, title: title, preview: preview, run: run, openRequests: openRequests,
             activeConversationId: activeConversationId, baseRepo: baseRepo, archivedAt: archivedAt,
             createdAt: createdAt, updatedAt: updatedAt)
+    }
+}
+
+nonisolated extension Array where Element == SessionSummary {
+    /// Newest activity first, keeping the order of rows that changed at the same time.
+    fileprivate mutating func sortNewestFirst() {
+        self = enumerated().sorted { ($0.element.updatedAt, $1.offset) > ($1.element.updatedAt, $0.offset) }.map(\.element)
     }
 }

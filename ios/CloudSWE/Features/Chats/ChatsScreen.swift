@@ -57,7 +57,10 @@ struct ChatsScreen: View {
         .background(DSColor.background)
         .animation(reduceMotion ? nil : DSMotion.standard, value: rowIDs)
         .refreshable { await shownList.refresh() }
-        .task { await store.chats.refresh() }
+        .task {
+            store.foldOpenChats()
+            await store.chats.refresh()
+        }
         .task(id: chip == .archived) {
             if chip == .archived { await store.archived.refresh() }
         }

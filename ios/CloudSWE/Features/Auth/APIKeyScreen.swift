@@ -1,11 +1,15 @@
 import SwiftUI
 import UIKit
 
-/// 02 API key, step 2 of onboarding: whether the server has a model key and where it comes from, a secure field that
-/// replaces it, and removal with a confirmation. The key goes to the server and is cleared from the field as soon as
-/// the call returns; nothing on this screen keeps it.
+/// 02 API key: whether the server has a model key and where it comes from, a secure field that replaces it, and
+/// removal with a confirmation. Only a key the person saved can be removed: when the server's own key is in use, the
+/// screen says so and offers none, because deleting would turn that key off for the server too. The key goes to the
+/// server and is cleared from the field as soon as the call returns; nothing on this screen keeps it.
 struct APIKeyScreen: View {
     let store: ModelKeyStore
+
+    /// The first-run flow, whose header counts steps. Opened from Settings, a new chat or a chat, it does not.
+    private let isOnboarding: Bool
 
     /// Saves the draft as the screen appears, for the gallery's saving and failed states.
     private let startsSaving: Bool
@@ -24,8 +28,9 @@ struct APIKeyScreen: View {
 
     private static let keyConsole = URL(string: "https://console.anthropic.com/settings/keys")!
 
-    init(store: ModelKeyStore, draft: String = "", startsSaving: Bool = false) {
+    init(store: ModelKeyStore, isOnboarding: Bool = false, draft: String = "", startsSaving: Bool = false) {
         self.store = store
+        self.isOnboarding = isOnboarding
         self.startsSaving = startsSaving
         _draft = State(initialValue: draft)
     }
@@ -81,10 +86,11 @@ struct APIKeyScreen: View {
 
             Spacer(minLength: DSSpacing.sm)
 
-            Text("Step 2 of 2")
-                .font(DSType.subheadlineMedium)
-                .foregroundStyle(DSColor.textSecondary)
+            Text(isOnboarding ? "Step 2 of 2" : "Anthropic key")
+                .font(isOnboarding ? DSType.subheadlineMedium : DSType.rowTitleSemibold)
+                .foregroundStyle(isOnboarding ? DSColor.textSecondary : DSColor.textPrimary)
                 .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
 
             Spacer(minLength: DSSpacing.sm)
 
@@ -303,7 +309,9 @@ struct APIKeyScreen: View {
                     Task { await save() }
                 }
 
-                AuthTextButton(isReplacing ? "Cancel" : "I'll add it later", color: DSColor.textSecondary) {
+                AuthTextButton(
+                    isReplacing ? "Cancel" : (isOnboarding ? "I'll add it later" : "Not now"), color: DSColor.textSecondary
+                ) {
                     if isReplacing {
                         isReplacing = false
                         draft = ""

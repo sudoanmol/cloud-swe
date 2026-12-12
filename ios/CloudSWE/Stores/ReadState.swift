@@ -41,6 +41,13 @@ final class ReadState {
         markRead(chat.id, updatedAt: chat.updatedAt)
     }
 
+    /// Forgets every chat, for a sign-out: the next sign-in starts from the same baseline as a fresh install.
+    func reset() {
+        seen = [:]
+        defaults.removeObject(forKey: Self.seenKey)
+        defaults.removeObject(forKey: Self.baselineKey)
+    }
+
     /// Forgets a chat that was deleted or archived for good.
     func forget(_ session: SessionID) {
         guard seen.removeValue(forKey: session.rawValue) != nil else { return }

@@ -92,31 +92,35 @@ final class RemoteList<Row: Identifiable & Sendable> {
         }
     }
 
-    /// Appends the next page. Does nothing while one is already on its way or when there is none.
+    /// Appends the next page. Does nothing while one is already on its way or when there is none. A cursor the server no
+    /// longer accepts (`invalid_cursor`) means the list moved on under it, so the list is loaded again from the top.
     func loadMore() async {
         guard !isLoadingMore, state.value != nil, let cursor = nextCursor else { return }
         isLoadingMore = true
         let replaced = applied
         let mark = beginFetch()
-        defer {
-            endFetch()
-            isLoadingMore = false
-        }
+        var cursorRefused = false
         do {
             let page = try await fetch(cursor)
             // A refresh replaced the list meanwhile, so this page continues rows that are gone.
-            guard replaced == applied, case .loaded(var rows) = state else { return }
-            let held = Set(rows.map(\.id))
-            rows += page.rows.filter { !held.contains($0.id) }
-            replay(since: mark, on: &rows, isComplete: page.next == nil)
-            state = .loaded(rows)
-            nextCursor = page.next
-            failure = nil
+            if replaced == applied, case .loaded(var rows) = state {
+                let held = Set(rows.map(\.id))
+                rows += page.rows.filter { !held.contains($0.id) }
+                replay(since: mark, on: &rows, isComplete: page.next == nil)
+                state = .loaded(rows)
+                nextCursor = page.next
+                failure = nil
+            }
         } catch is CancellationError {
         } catch {
-            guard replaced == applied else { return }
-            fail(ServiceError(thrown: error))
+            let error = ServiceError(thrown: error)
+            if replaced == applied {
+                if error.code == .invalidCursor { cursorRefused = true } else { fail(error) }
+            }
         }
+        endFetch()
+        isLoadingMore = false
+        if cursorRefused { await refresh() }
     }
 
     /// Changes the held rows after a mutation, and again whatever a fetch already on its way answers.

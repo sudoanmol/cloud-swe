@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// 01 Sign in: the brand, its tagline and the one way in, GitHub. Closing the system sheet is not a failure; any other
-/// failure shows its plain message above the button, whose label becomes "Try again".
+/// 01 Sign in: the brand, its tagline and the one way in, GitHub. A sheet that closes without a code is not a failure
+/// but is said plainly, because GitHub sometimes keeps the person on its own page instead of sending them back; any
+/// other failure shows its plain message above the button, whose label becomes "Try again".
 struct SignInScreen: View {
     let auth: any Authenticating
 
@@ -12,14 +13,16 @@ struct SignInScreen: View {
 
     @State private var isSigningIn = false
     @State private var failure: String?
+    @State private var notice: String?
     @State private var started = false
 
     private static let tagline =
         "Hand off a task. It codes in a cloud sandbox and comes back with a pull request."
 
-    init(auth: any Authenticating, startsSigningIn: Bool = false) {
+    init(auth: any Authenticating, notice: String? = nil, startsSigningIn: Bool = false) {
         self.auth = auth
         self.startsSigningIn = startsSigningIn
+        _notice = State(initialValue: notice)
     }
 
     var body: some View {
@@ -84,6 +87,8 @@ struct SignInScreen: View {
         VStack(spacing: DSSpacing.lg) {
             if let failure {
                 DSBannerCard(failure, style: .error(systemImage: "exclamationmark.triangle"))
+            } else if let notice {
+                DSBannerCard(notice, style: .compact(systemImage: "arrow.uturn.backward"))
             }
 
             signInButton
@@ -128,8 +133,12 @@ struct SignInScreen: View {
         guard !isSigningIn else { return }
         isSigningIn = true
         failure = nil
+        notice = nil
         do {
             try await auth.signIn()
+        } catch is CancellationError {
+            // The screen going away cancels the task too; only a sheet that closed on its own needs saying.
+            if !Task.isCancelled { notice = AuthCopy.sheetClosed }
         } catch {
             failure = AuthCopy.signInFailure(error)
         }
