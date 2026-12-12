@@ -1,7 +1,7 @@
 /**
  * Path: server/src/github.ts
- * Used by: server/src/{auth,credentials}.ts.
- * Purpose: The only GitHub REST client, with the reads and responses more than one caller shares. Also lists the App's installations, mints their tokens and reads the signed-in account. Never logs or returns a token; failures are GitHubError with a status.
+ * Used by: server/src/{account,auth,credentials}.ts.
+ * Purpose: The only GitHub REST client, with the reads and responses more than one caller shares. Also lists the App's installations, mints their tokens, lists the repositories they reach and reads the signed-in account. Never logs or returns a token; failures are GitHubError with a status.
  */
 
 import type { GitIdentity } from '@cloud-swe/protocol/credentials';
@@ -124,6 +124,41 @@ export async function mintInstallationToken(env: AppEnv, installation: number) {
   if (!jwt) throw new GitHubError(0, 'The GitHub App is not configured');
 
   return githubJson(GitHubInstallationToken, jwt, 'POST', `/app/installations/${installation}/access_tokens`);
+}
+
+const GitHubRepositories = z.object({
+  total_count: z.number().int(),
+  repositories: z.array(
+    z.object({
+      full_name: z.string(),
+      private: z.boolean(),
+      default_branch: z.string(),
+      pushed_at: z.iso.datetime().nullish(),
+    }),
+  ),
+});
+
+/** Pages of 100 read per installation, so one installation lists at most 1,000 repositories. */
+const REPOSITORY_PAGES = 10;
+
+/** The repositories an installation's token reaches, in GitHub's order, up to REPOSITORY_PAGES pages. */
+export async function installationRepositories(token: string) {
+  const repositories: z.output<typeof GitHubRepositories>['repositories'] = [];
+
+  for (let page = 1; page <= REPOSITORY_PAGES; page++) {
+    const listed = await githubJson(
+      GitHubRepositories,
+      token,
+      'GET',
+      `/installation/repositories?per_page=100&page=${page}`,
+    );
+
+    repositories.push(...listed.repositories);
+
+    if (listed.repositories.length === 0 || repositories.length >= listed.total_count) break;
+  }
+
+  return repositories;
 }
 
 const Profile = z.custom<GithubProfile>((value) => GitHubUser.safeParse(value).success);

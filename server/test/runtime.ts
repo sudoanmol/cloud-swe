@@ -1,6 +1,6 @@
 /**
  * Path: server/test/runtime.ts
- * Used by: server/test/{anthropic-live.test,auth.test,credentials.test,e2b-live.test,egress.test,environments.test,git-env,github-live.test,lifecycle-rig,messages.test,network-proxy.test,rig,secret-requests.test,session-list.test,sessions.test,sse-disconnect.test,tool-images.test}.ts.
+ * Used by: server/test/{account.test,anthropic-live.test,auth.test,credentials.test,e2b-live.test,egress.test,environments.test,git-env,github-live.test,lifecycle-rig,messages.test,network-proxy.test,rig,secret-requests.test,session-list.test,sessions.test,sse-disconnect.test,tool-images.test}.ts.
  * Purpose: Starts the built Worker in Miniflare with test bindings and a signed-in client.
  */
 
@@ -407,6 +407,11 @@ function switchedCredentials(dev: NonNullable<MiniflareOptions['workers'][number
       async authSet() {}
 
       async setGitHubIdentity() {}
+
+      // Sign-in never stored a profile here.
+      async githubIdentity() {
+        return undefined;
+      }
     }
 
     export default { fetch: () => new Response('unused') };
