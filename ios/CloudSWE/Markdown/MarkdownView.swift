@@ -9,7 +9,7 @@ struct MarkdownView: View {
     var isLive = false
 
     var body: some View {
-        StructuredText(isLive ? LiveMarkdown.settled(markdown) : markdown, parser: ChatMarkdownParser())
+        StructuredText(LineBreaks.kept(isLive ? LiveMarkdown.settled(markdown) : markdown), parser: ChatMarkdownParser())
             .font(DSType.body)
             .foregroundStyle(DSColor.textPrimary)
             .lineSpacing(4)
