@@ -46,15 +46,15 @@ nonisolated enum ToolDetailContent: Hashable, Sendable {
     }
 
     init(_ tool: ToolActivity, kind: ToolDetail.Kind, session: Session?) {
-        let output = tool.workLogOutput.flatMap { $0.isEmpty ? nil : $0 }
-        let path = tool.workLogString("path")
+        let output = tool.outputText.flatMap { $0.isEmpty ? nil : $0 }
+        let path = tool.argument("path")
         let workspace = path.flatMap(WorkspacePaths(session: session).resolve)
         switch kind {
         case .command:
-            let id = tool.workLogString("id").map { "\(tool.name) \($0)" }
+            let id = tool.argument("id").map { "\(tool.name) \($0)" }
             self = .command(
-                command: tool.workLogString("command") ?? id ?? tool.name,
-                cwd: tool.workLogString("cwd"), output: output)
+                command: tool.argument("command") ?? id ?? tool.name,
+                cwd: tool.argument("cwd"), output: output)
         case .read:
             self = .read(
                 path: path ?? "", text: output, lines: Self.readRange(tool, text: output), workspacePath: workspace)
@@ -64,22 +64,22 @@ nonisolated enum ToolDetailContent: Hashable, Sendable {
             self = .edit(
                 path: path ?? "", patch: patch, added: counts.added, removed: counts.removed, workspacePath: workspace)
         case .write:
-            self = .write(path: path ?? "", text: tool.workLogString("content"), workspacePath: workspace)
+            self = .write(path: path ?? "", text: tool.argument("content"), workspacePath: workspace)
         case .search:
             self = .search(query: Self.searchQuery(tool), results: Self.searchResults(tool, output: output))
         case .webSearch:
             self = .webSearch(
-                query: tool.workLogString("query") ?? "", results: Self.webResults(tool.structuredOutput),
+                query: tool.argument("query") ?? "", results: Self.webResults(tool.structuredOutput),
                 output: output)
         case .webFetch:
             self = .webFetch(urls: Self.urls(tool.arguments?["urls"]), output: output)
         case .script:
-            self = .script(code: tool.workLogString("code"), calls: tool.nestedCalls, result: output)
+            self = .script(code: tool.argument("code"), calls: tool.nestedCalls, result: output)
         case .git:
             self = .fields(
-                subject: tool.workLogString("url"), fields: Self.gitFields(tool), output: output)
+                subject: tool.argument("url"), fields: Self.gitFields(tool), output: output)
         case .environment:
-            self = .environment(name: tool.workLogString("name"), fields: Self.environmentFields(tool))
+            self = .environment(name: tool.argument("name"), fields: Self.environmentFields(tool))
         case .other:
             self = .other(arguments: Self.json(tool.arguments), output: output)
         }
@@ -153,8 +153,8 @@ nonisolated enum ToolDetailContent: Hashable, Sendable {
 
     /// Pi's `read` takes a 1-based `offset` and a line `limit`. The range ends where the returned text does.
     private static func readRange(_ tool: ToolActivity, text: String?) -> ClosedRange<Int>? {
-        let offset = tool.workLogNumber("offset")
-        let limit = tool.workLogNumber("limit")
+        let offset = tool.numberArgument("offset")
+        let limit = tool.numberArgument("limit")
         guard offset != nil || limit != nil else { return nil }
         let start = max(1, offset ?? 1)
         let returned = text.map { $0.split(separator: "\n", omittingEmptySubsequences: false).count }
@@ -227,15 +227,15 @@ nonisolated enum ToolDetailContent: Hashable, Sendable {
     // MARK: Search
 
     private static func searchQuery(_ tool: ToolActivity) -> String {
-        if tool.name == "ls" { return tool.workLogString("path") ?? "." }
-        return tool.workLogString("pattern") ?? tool.workLogString("query") ?? tool.name
+        if tool.name == "ls" { return tool.argument("path") ?? "." }
+        return tool.argument("pattern") ?? tool.argument("query") ?? tool.name
     }
 
     /// One result per output line. `grep` writes `path:line: text`, `find` a path, `ls` a name under its folder,
     /// with a trailing `/` for a folder.
     private static func searchResults(_ tool: ToolActivity, output: String?) -> [SearchResult] {
         guard let output else { return [] }
-        let folder = tool.workLogString("path")
+        let folder = tool.argument("path")
         let lines = output.split(separator: "\n").map(String.init).filter { !$0.isBlank }
         return lines.enumerated().map { index, line in
             switch tool.name {
@@ -285,7 +285,7 @@ nonisolated enum ToolDetailContent: Hashable, Sendable {
     private static func gitFields(_ tool: ToolActivity) -> [Field] {
         let known: [(String, String)] = [("branch", "Branch"), ("path", "Folder")]
         if tool.name == "git_clone" || tool.name == "git_set_base_repo" {
-            return known.compactMap { key, label in tool.workLogString(key).map { Field(label: label, value: $0) } }
+            return known.compactMap { key, label in tool.argument(key).map { Field(label: label, value: $0) } }
         }
         return (tool.arguments ?? [:]).sorted { $0.key < $1.key }.compactMap { key, value in
             Self.json(value).map { Field(label: key, value: $0) }
@@ -307,9 +307,9 @@ nonisolated enum ToolDetailContent: Hashable, Sendable {
             let names = hosts.compactMap { if case .string(let host) = $0 { host } else { nil } }
             if !names.isEmpty { fields.append(Field(label: "Hosts", value: names.joined(separator: ", "))) }
         }
-        if let header = tool.workLogString("header") { fields.append(Field(label: "Header", value: header)) }
+        if let header = tool.argument("header") { fields.append(Field(label: "Header", value: header)) }
         // `request_network_secret` says why it needs the key: words for the person, not the value.
-        if tool.name == "request_network_secret", let reason = tool.workLogString("reason") {
+        if tool.name == "request_network_secret", let reason = tool.argument("reason") {
             fields.append(Field(label: "Reason", value: reason))
         }
         return fields
@@ -334,7 +334,7 @@ nonisolated enum ToolDetailContent: Hashable, Sendable {
 
 nonisolated extension ToolActivity {
     /// An argument as a whole number.
-    func workLogNumber(_ key: String) -> Int? {
+    func numberArgument(_ key: String) -> Int? {
         if case .number(let value) = arguments?[key] { Int(value) } else { nil }
     }
 }

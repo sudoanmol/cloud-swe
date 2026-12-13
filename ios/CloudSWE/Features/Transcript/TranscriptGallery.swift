@@ -32,6 +32,15 @@ private enum TranscriptGallery {
             GalleryEntry("chat", state: "group-open", title: "A group of calls opened") {
                 GalleryChat(S.snapshot(S.retrySession(), S.retryEntries()), expanded: ["g-toolu_3"])
             },
+            GalleryEntry("chat", state: "fold-open", title: "A finished turn's work opened") {
+                GalleryChat(S.snapshot(S.retrySession(run: .completed("run-retry")), S.retryDone), expanded: ["fold-1"])
+            },
+            GalleryEntry("chat", state: "stopped", title: "Stopped") {
+                GalleryChat(
+                    S.snapshot(
+                        S.retrySession(run: .cancelled("run-retry")),
+                        S.retryEntries(last: .interrupted(.init(reason: "cancelled", output: nil)))))
+            },
             GalleryEntry("chat", state: "done", title: "Chat done") {
                 GalleryChat(S.snapshot(S.darkSession(), S.darkEntries()))
             },

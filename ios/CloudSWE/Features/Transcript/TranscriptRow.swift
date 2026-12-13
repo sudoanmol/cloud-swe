@@ -17,8 +17,8 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
         case group(ToolGroup)
         /// A command whose outcome the server can't tell yet.
         case uncertain(command: String)
-        /// "Worked for 6m 12s · 14 steps", standing in for a finished turn's steps.
-        case worked(seconds: Int, steps: Int)
+        /// "Worked for 2m 14s": a finished turn's work, folded into one line that opens in place.
+        case fold(Fold)
         /// Where earlier messages were summarised.
         case summarised
         case status(StatusLine)
@@ -73,6 +73,30 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
         var isLive: Bool { activity != nil }
     }
 
+    /// A finished run's work folded into one line. A message steered into the run splits it: the work after the steer
+    /// folds under its own line.
+    struct Fold: Hashable, Sendable {
+        enum Kind: Hashable, Sendable {
+            /// "Worked for 2m 14s": the whole run's time, on the line before its first steer.
+            case worked(seconds: Int)
+            /// "Continued for 1m 02s": the work after a steer.
+            case continued(seconds: Int)
+            /// "You stopped after 40s": the person stopped the run.
+            case stopped(seconds: Int)
+        }
+
+        let kind: Kind
+        var isExpanded = false
+
+        var label: String {
+            switch kind {
+            case .worked(let seconds): "Worked for \(TranscriptFormat.duration(seconds))"
+            case .continued(let seconds): "Continued for \(TranscriptFormat.duration(seconds))"
+            case .stopped(let seconds): "You stopped after \(TranscriptFormat.duration(seconds))"
+            }
+        }
+    }
+
     /// The line under a turn that is still going.
     enum StatusLine: Hashable, Sendable {
         case working(since: Date)
@@ -103,9 +127,6 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
     let entry: EntryID?
     /// Rows of one model answer share a group, so its tool rows sit closer together.
     let group: Int
-    /// The first entry of the turn this row belongs to, which the work log opens at. Nil for a row built from the
-    /// live layer or the session before any turn exists.
-    var turn: EntryID? = nil
     /// Set on a message sent into a running turn (`TranscriptSteer`): the badge under its bubble.
     var steer: Steer? = nil
     /// The next row is a steer with the same badge: this bubble sits close to it and leaves the badge to it.

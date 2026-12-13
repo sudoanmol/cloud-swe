@@ -70,7 +70,7 @@ struct StartingChatScreen: View {
     private var actions: TranscriptActions {
         let starting = starting
         return TranscriptActions(
-            openWorkLog: { _ in }, openTool: { _ in }, edit: nil, quote: { _ in }, retry: {}, updateKey: {},
+            openTool: { _ in }, edit: nil, quote: { _ in }, retry: {}, updateKey: {},
             newChat: {}, image: { try await starting.image($0) })
     }
 

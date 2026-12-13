@@ -16,6 +16,8 @@ nonisolated struct TranscriptBuilder {
         case thought(id: String, entry: EntryID?, String, isLive: Bool)
         case call(id: String, entry: EntryID?, ToolActivity, ToolSummary, isLive: Bool)
         case uncertain(id: String, entry: EntryID?, command: String)
+        /// The line a finished run's work folds under.
+        case fold(id: String, entry: EntryID?, TranscriptRow.Fold)
     }
 
     let questions: [Question]
@@ -23,8 +25,6 @@ nonisolated struct TranscriptBuilder {
     let expanded: Set<String>
     var rows: [TranscriptRow] = []
     var group = 0
-    /// The first entry of the turn being built.
-    var turn: EntryID?
 
     init(questions: [Question], expanded: Set<String>) {
         self.questions = questions
@@ -34,7 +34,7 @@ nonisolated struct TranscriptBuilder {
     mutating func append(
         _ content: TranscriptRow.Content, id: String, entry: EntryID?, steer: TranscriptRow.Steer? = nil
     ) {
-        rows.append(TranscriptRow(id: id, content: content, entry: entry, group: group, turn: turn, steer: steer))
+        rows.append(TranscriptRow(id: id, content: content, entry: entry, group: group, steer: steer))
     }
 
     /// A steer the model hasn't read yet, or whose entry hasn't arrived: the person's bubble with its badge.
@@ -47,40 +47,55 @@ nonisolated struct TranscriptBuilder {
 
     // MARK: Turns
 
-    /// A finished part of a turn: the person's message or the steer that started it, "Worked for …" when there were
-    /// steps, and its final reply.
-    mutating func collapsed(_ turn: [Entry]) {
-        self.turn = turn.first?.id
-        group += 1
-        if let first = turn.first, let text = first.personText, !first.isServerWritten {
-            sent(first, text: text)
-        }
-        let lastTool = turn.lastIndex { $0.toolActivity != nil }
-        // The same count as the Work log's header, so "Worked for … · N steps" agrees with the log it opens.
-        let steps = WorkLogLayout.stepCount(turn)
-        if steps > 0, let first = turn.first {
-            append(.worked(seconds: WorkLogLayout.seconds(of: turn), steps: steps), id: "w-\(first.id.rawValue)",
-                entry: first.id)
-        }
-        // The person's answers to the agent's questions and secret requests stay visible in a finished turn,
-        // after its steps.
-        for entry in turn where entry.isServerWritten {
-            group += 1
-            message(entry, text: entry.personText ?? "")
-        }
-        let replies = turn.indices.filter { index in
-            (lastTool.map { index > $0 } ?? true) && turn[index].agentText != nil
-        }
-        if let index = replies.last, let text = turn[index].agentText {
-            group += 1
-            append(.reply(text), id: "r-\(turn[index].id.rawValue)", entry: turn[index].id)
-        }
+    /// A finished turn: the person's messages, the answers, and each run's last words, with the rest of each run's
+    /// work folded under "Worked for 2m 14s" where it began. A message steered into a run stays out of the fold and
+    /// splits it: the work after it folds under "Continued for …". A folded line the person opened shows its work in
+    /// place, grouped as it was while it ran.
+    ///
+    /// - Parameter stopped: the person stopped this turn's last run.
+    mutating func folded(_ turn: [Entry], stopped: Bool) {
+        let runs = TranscriptTiming.runs(of: turn)
+        emit(runs.enumerated().flatMap { index, run in fold(run, stopped: stopped && index == runs.count - 1) })
     }
 
-    /// A turn still going: every message, answer, thought and call of every part in order, then the live layer's.
-    mutating func expanded(_ parts: [[Entry]], live: LiveState, committed: Set<ToolCallID>) {
-        self.turn = parts.first?.first?.id
-        emit(parts.flatMap(Self.items) + Self.items(live, committed: committed))
+    private func fold(_ run: [Entry], stopped: Bool) -> [Item] {
+        var segments: [[Entry]] = []
+        for entry in run {
+            if segments.isEmpty || entry.sent?.steered == true { segments.append([entry]) } else {
+                segments[segments.count - 1].append(entry)
+            }
+        }
+        let segmentItems = segments.map(Self.items)
+        // The run's last words stay out: the answer, or why it stopped to ask.
+        let terminal = segmentItems.joined().last { if case .text = $0 { true } else { false } }?.id
+        var items: [Item] = []
+        for (index, segment) in segments.enumerated() {
+            let work = segmentItems[index]
+            let hides = { (item: Item) in item.isWork && item.id != terminal }
+            guard let first = segment.first, let anchor = work.firstIndex(where: hides) else {
+                items += work
+                continue
+            }
+            let id = "fold-\(first.id.rawValue)"
+            let kind: TranscriptRow.Fold.Kind
+            if index > 0 {
+                let end = TranscriptTiming.span(segment)?.upperBound ?? first.createdAt
+                kind = .continued(seconds: max(0, Int(end.timeIntervalSince(first.createdAt).rounded())))
+            } else {
+                let seconds = TranscriptTiming.seconds(of: run)
+                kind = stopped ? .stopped(seconds: seconds) : .worked(seconds: seconds)
+            }
+            let isExpanded = expanded.contains(id)
+            items += work[..<anchor]
+            items.append(.fold(id: id, entry: first.id, .init(kind: kind, isExpanded: isExpanded)))
+            items += work[anchor...].filter { isExpanded || !hides($0) }
+        }
+        return items
+    }
+
+    /// A turn still going: every message, answer, thought and call in order, then the live layer's.
+    mutating func expanded(_ turn: [Entry], live: LiveState, committed: Set<ToolCallID>) {
+        emit(Self.items(turn) + Self.items(live, committed: committed))
     }
 
     // MARK: Items
@@ -151,6 +166,10 @@ nonisolated struct TranscriptBuilder {
             case .uncertain(let id, let entry, let command):
                 flush(&work)
                 append(.uncertain(command: command), id: id, entry: entry)
+            case .fold(let id, let entry, let fold):
+                flush(&work)
+                group += 1
+                append(.fold(fold), id: id, entry: entry)
             }
         }
         flush(&work)
@@ -202,7 +221,7 @@ nonisolated struct TranscriptBuilder {
         case .call(let id, let entry, let tool, let summary, let isLive):
             let call = TranscriptRow.Call(summary: summary, opens: entry ?? ToolDetail.liveID(tool.id), isLive: isLive)
             append(.tool(call), id: id, entry: entry)
-        case .message, .text, .uncertain:
+        case .message, .text, .uncertain, .fold:
             break
         }
     }
@@ -231,6 +250,25 @@ nonisolated struct TranscriptBuilder {
             append(.answers(pairs), id: id, entry: entry.id)
         } else {
             append(.user(text: text, images: entry.images), id: id, entry: entry.id)
+        }
+    }
+}
+
+nonisolated extension TranscriptBuilder.Item {
+    var id: String? {
+        switch self {
+        case .message(let entry, _): "u-\(entry.id.rawValue)"
+        case .text(let id, _, _), .thought(let id, _, _, _), .call(let id, _, _, _, _), .uncertain(let id, _, _),
+            .fold(let id, _, _):
+            id
+        }
+    }
+
+    /// Folds into a finished run's line: its thoughts, calls and words.
+    var isWork: Bool {
+        switch self {
+        case .text, .thought, .call: true
+        case .message, .uncertain, .fold: false
         }
     }
 }

@@ -7,9 +7,15 @@ import Testing
 struct TranscriptLayoutTests {
     typealias S = TranscriptSamples
 
-    private func rows(_ session: Session, _ entries: [Entry], live: LiveState = .idle) -> [TranscriptRow.Content] {
-        TranscriptLayout.rows(entries: entries, live: live, session: session).map(\.content)
+    private func rows(
+        _ session: Session, _ entries: [Entry], live: LiveState = .idle, steers: [TranscriptSteer] = [],
+        expanded: Set<String> = []
+    ) -> [TranscriptRow.Content] {
+        TranscriptLayout.rows(entries: entries, live: live, session: session, steers: steers, expanded: expanded)
+            .map(\.content)
     }
+
+    private func worked(_ seconds: Int) -> TranscriptRow.Content { .fold(.init(kind: .worked(seconds: seconds))) }
 
     @Test func showsEveryStepOfTheRunningTurn() throws {
         let rows = rows(S.retrySession(), S.retryEntries())
@@ -29,7 +35,7 @@ struct TranscriptLayoutTests {
     // MARK: Groups
 
     private func tool(_ id: EntryID, _ name: String, _ arguments: [String: JSONValue] = [:], outcome: ToolOutcome = .succeeded(output: nil)) -> Entry {
-        WorkLogSamples.tool(id, at: S.retryStart.addingTimeInterval(Double(id.rawValue) ?? 0), name, arguments, outcome: outcome)
+        ToolCallSamples.tool(id, at: S.retryStart.addingTimeInterval(Double(id.rawValue) ?? 0), name, arguments, outcome: outcome)
     }
 
     private func calls(_ names: [String]) -> [ToolActivity] {
@@ -186,7 +192,7 @@ struct TranscriptLayoutTests {
 
     @Test func namesTheFirstPageOfAWebFetch() throws {
         func fetch(_ urls: [String]) throws -> ToolSummary {
-            let entry = WorkLogSamples.tool(
+            let entry = ToolCallSamples.tool(
                 "1", at: Sample.now, "web_fetch", ["urls": .array(urls.map(JSONValue.string))],
                 outcome: .succeeded(output: nil))
             guard case .tool(let tool) = entry.body else { throw CancellationError() }
@@ -198,9 +204,21 @@ struct TranscriptLayoutTests {
     }
 
     /// A web search's query is words, drawn in the text font; every other target is code.
+    @Test func aCommandThatOpenedAPullRequestSaysSo() throws {
+        let opened = ToolCallSamples.tool(
+            "1", at: Sample.now, "bash", ["command": .string("gh pr create --base main")],
+            outcome: .succeeded(output: "Creating pull request\nhttps://github.com/sudoanmol/bubbles/pull/8\n"))
+        let summary = try #require(opened.toolActivity.flatMap(ToolSummary.init))
+        #expect(summary.verb == "Opened pull request" && summary.target == "#8" && !summary.isTargetCode)
+        let ran = ToolCallSamples.tool(
+            "2", at: Sample.now, "bash", ["command": .string("gh pr view 8")],
+            outcome: .succeeded(output: "https://github.com/sudoanmol/bubbles/pull/8"))
+        #expect(ran.toolActivity.flatMap(ToolSummary.init)?.verb == "Ran")
+    }
+
     @Test func onlyAWebSearchQueryIsNotCode() throws {
         func summary(_ name: String, _ arguments: [String: JSONValue]) throws -> ToolSummary {
-            let entry = WorkLogSamples.tool("1", at: Sample.now, name, arguments, outcome: .succeeded(output: nil))
+            let entry = ToolCallSamples.tool("1", at: Sample.now, name, arguments, outcome: .succeeded(output: nil))
             guard case .tool(let tool) = entry.body else { throw CancellationError() }
             return try #require(ToolSummary(tool))
         }
@@ -210,15 +228,50 @@ struct TranscriptLayoutTests {
         #expect(try summary("web_fetch", ["urls": .array([.string("https://a.example")])]).isTargetCode)
     }
 
-    @Test func collapsesAFinishedTurnToItsReply() {
+    // MARK: Folds
+
+    @Test func foldsAFinishedTurnsWorkAboveItsReply() {
         #expect(
             rows(S.darkSession(), S.darkEntries()) == [
                 .user(
                     text: "Add a dark mode to the scoreboard that follows the system setting, with a manual override.",
                     images: []),
-                .worked(seconds: 372, steps: 14),
+                worked(372),
                 .reply(S.darkReply),
             ])
+        #expect(TranscriptRow.Fold(kind: .worked(seconds: 134)).label == "Worked for 2m 14s")
+    }
+
+    @Test func anOpenFoldShowsItsWorkInPlaceWithTheWordsBetween() throws {
+        let done = S.retrySession(run: .completed("run-retry"))
+        let rows = rows(done, S.retryDone, expanded: ["fold-1"])
+        try #require(rows.count == 8)
+        #expect(rows[1] == .fold(.init(kind: .worked(seconds: 108), isExpanded: true)))
+        #expect(rows[2] == .thought(.init(text: S.retryThought, isLive: false)))
+        guard case .group(let reads) = rows[4], case .group(let edit) = rows[6] else { Issue.record("no groups: \(rows)"); return }
+        #expect(reads.summary == "Read 1 file and ran 3 commands" && !reads.isLive)
+        #expect(edit.summary == "Changed 1 file and ran 1 command" && !edit.isLive)
+        // What the agent wrote between calls folds with the work and is still there when it opens.
+        #expect(rows[3] == .reply("I'll find where the proxy forwards pushes, then wrap the upstream call in a bounded retry."))
+        #expect(rows[5] == .reply(S.retryBetween))
+        #expect(rows[7] == S.retryDone.last.flatMap(\.agentText).map { .reply($0) })
+
+        let closed = self.rows(done, S.retryDone)
+        #expect(closed == [rows[0], worked(108), rows[7]])
+    }
+
+    @Test func aStoppedRunSaysThePersonStoppedIt() {
+        let stopped = S.retrySession(run: .cancelled("run-retry"))
+        let rows = rows(stopped, S.retryEntries(last: .interrupted(.init(reason: "cancelled", output: nil))))
+        let fold = TranscriptRow.Fold(kind: .stopped(seconds: 96))
+        // The agent's last words before the stop stay out of the fold, as an answer would.
+        #expect(rows == [.user(text: Sample.user().userText, images: []), .fold(fold), .reply(S.retryBetween)])
+        #expect(fold.label == "You stopped after 1m 36s")
+    }
+
+    @Test func nothingFoldsWhileTheRunIsGoing() {
+        let rows = rows(S.retrySession(), S.retryEntries())
+        #expect(!rows.contains { if case .fold = $0 { true } else { false } })
     }
 
     @Test func showsAnAnswerAsQuestionAndAnswerPairs() {
@@ -242,14 +295,16 @@ struct TranscriptLayoutTests {
             Sample.assistant("The keep-alive test uses mock timers now.", id: "11", at: Sample.now),
         ]
         let rows = rows(session, Array(entries))
-        try #require(rows.count == 4)
-        guard case .user = rows[0], case .worked = rows[1] else { Issue.record("no question or line: \(rows)"); return }
+        try #require(rows.count == 5)
+        // Each run before and after the answer keeps its last words: why it stopped to ask, then the answer.
+        guard case .user = rows[0], case .fold = rows[1] else { Issue.record("no question or line: \(rows)"); return }
+        #expect(rows[2] == .reply("The test waits on a real 15 s timer. I'll fake the clock and assert on the alarm instead."))
         #expect(
-            rows[2] == .answers([
+            rows[3] == .answers([
                 .init(question: "How should the test fake time?", answer: "node:test mock timers"),
                 .init(question: "Keep the old real-timer test?", answer: "No, replace it"),
             ]))
-        #expect(rows[3] == .reply("The keep-alive test uses mock timers now."))
+        #expect(rows[4] == .reply("The keep-alive test uses mock timers now."))
     }
 
     @Test func showsASecretsOutcomeInTheTurnThatAskedNotAsThePersonsMessage() throws {
@@ -266,13 +321,15 @@ struct TranscriptLayoutTests {
             Sample.assistant("Charged the test card.", id: "5", at: Sample.now),
         ]
         let rows = rows(session, entries)
-        try #require(rows.count == 4)
-        #expect(rows[0] == .user(text: "Charge the test card.", images: []))
-        // 12 s before the agent stopped to wait, and 60 s after the secret came: the wait isn't work.
-        guard case .worked(let seconds, _) = rows[1] else { Issue.record("no work line: \(rows)"); return }
-        #expect(seconds == 72)
-        #expect(rows[2] == .answers([.init(question: "STRIPE_KEY", answer: "Saved for api.stripe.com, files.stripe.com")]))
-        #expect(rows[3] == .reply("Charged the test card."))
+        // The run before the secret folds its 12 s and keeps why it stopped; the run after it did no work.
+        #expect(
+            rows == [
+                .user(text: "Charge the test card.", images: []),
+                worked(12),
+                .reply("I've asked you for STRIPE_KEY."),
+                .answers([.init(question: "STRIPE_KEY", answer: "Saved for api.stripe.com, files.stripe.com")]),
+                .reply("Charged the test card."),
+            ])
     }
 
     @Test func theRunningClockSkipsTheWaitForAnAnswer() {
@@ -284,7 +341,7 @@ struct TranscriptLayoutTests {
             Sample.assistant("I've asked you for STRIPE_KEY.", id: "3", at: Sample.ago(minutes: 2.8)),
             answer,
         ]
-        #expect(WorkLogLayout.clockStart(of: turn) == answer.createdAt.addingTimeInterval(-12))
+        #expect(TranscriptTiming.clockStart(of: turn) == answer.createdAt.addingTimeInterval(-12))
     }
 
     @Test func readsADeclinedSecretAndNothingElse() {
@@ -297,7 +354,7 @@ struct TranscriptLayoutTests {
     @Test func endsAFailedRunWithItsFailure() {
         let rows = rows(S.darkSession(run: Sample.failure(.auth, message: "", run: "run-dark")), S.darkEntries(reply: false))
         #expect(rows.last == .failure(.key))
-        #expect(rows.contains(.worked(seconds: 372, steps: 14)))
+        #expect(rows.contains(worked(372)))
     }
 
     @Test func timesAFinishedTurnByItsMessagesAndTools() {
@@ -306,7 +363,7 @@ struct TranscriptLayoutTests {
             id: "17", createdAt: S.darkStart.addingTimeInterval(-3),
             body: .native(.init(nativeKind: "cloud-swe.notice", payload: .object([:]))))
         let rows = rows(S.darkSession(), S.darkEntries() + [notice])
-        #expect(rows.contains(.worked(seconds: 372, steps: 14)))
+        #expect(rows.contains(worked(372)))
     }
 
     @Test func marksWhereEarlierMessagesWereSummarised() {

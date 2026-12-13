@@ -95,7 +95,7 @@ struct AppShell: View {
                 ChangesScreen(session: session, service: app.service)
                     .toolbarVisibility(.hidden, for: .tabBar)
             }
-        case .workLog, .commandOutput, .backgroundCommands, .backgroundOutput:
+        case .commandOutput, .backgroundCommands, .backgroundOutput:
             // These open as sheets (`Route.opensAsSheet`), so nothing pushes them.
             EmptyView()
         }
@@ -122,8 +122,6 @@ struct AppShell: View {
             }
         case .sheet(.todos(let id)):
             if let store = app.chat(id).store { TodosSheet(store: store) }
-        case .route(.workLog(let id, let turn)):
-            if let store = app.chat(id).store { WorkLogScreen(store: store, turn: turn) }
         case .route(.commandOutput(let id, let entry)):
             if let store = app.chat(id).store {
                 ToolDetailScreen(store: store, entryID: entry, service: app.service)

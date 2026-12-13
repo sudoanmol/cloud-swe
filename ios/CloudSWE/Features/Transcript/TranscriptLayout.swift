@@ -2,16 +2,15 @@ import Foundation
 
 /// Turns what a `ConversationStore` holds into the chat screen's rows. Pure, so the rules are tested without a view.
 ///
-/// The transcript is read as turns: a message the person sent and everything up to the next one that starts a turn. A
-/// message steered into the running turn (`Entry.Message.Sent.steered`) doesn't start one: it starts a new part of
-/// the same turn. A turn that is still going shows every step of every part, so nothing above a steer folds when the
-/// model reads it. A finished turn folds each part's steps into "Worked for 6m 12s · 14 steps" and shows the part's
-/// final reply, with the steer that starts the next part between them. A compaction marker (`pi.compaction`) ends a
-/// turn and draws "Earlier messages summarised".
+/// The transcript is read as turns: a message the person sent and everything up to the next one, as T3 Code reads its
+/// feed. Only the person's messages and the agent's answers are content; everything the agent did is quiet work rows
+/// (`TranscriptBuilder`). A turn that is still going shows all of it. A finished turn folds its work into "Worked for
+/// 2m 14s", which opens in place, and shows its answer. A message the server marked steered into the running turn
+/// (`Entry.Message.Sent.steered`) stays in it. A compaction marker (`pi.compaction`) ends a turn and draws "Earlier
+/// messages summarised".
 nonisolated enum TranscriptLayout {
     private enum Segment {
-        /// A turn in parts: the first starts at the person's message, each later one at a steer.
-        case turn([[Entry]])
+        case turn([Entry])
         case summarised(Entry)
     }
 
@@ -33,18 +32,18 @@ nonisolated enum TranscriptLayout {
             switch segment {
             case .summarised(let entry):
                 builder.append(.summarised, id: "s-\(entry.id.rawValue)", entry: entry.id)
-            case .turn(let parts):
+            case .turn(let turn):
                 if expandsLastTurn && index == lastTurn {
-                    builder.expanded(parts, live: live, committed: Set(entries.compactMap(\.toolActivity?.id)))
+                    builder.expanded(turn, live: live, committed: Set(entries.compactMap(\.toolActivity?.id)))
                 } else {
-                    for part in parts { builder.collapsed(part) }
+                    let stopped = index == lastTurn && session?.run.isCancelled == true
+                    builder.folded(turn, stopped: stopped)
                 }
             }
         }
 
-        // The whole turn, steers and all, so the clock doesn't start again when the model reads one.
         let turnStart = lastTurn.flatMap { index -> Date? in
-            if case .turn(let parts) = segments[index] { WorkLogLayout.clockStart(of: parts.flatMap(\.self)) } else { nil }
+            if case .turn(let turn) = segments[index] { TranscriptTiming.clockStart(of: turn) } else { nil }
         }
         // Before the first turn there is no turn to hold the live layer: it stands alone.
         if expandsLastTurn && lastTurn == nil {
@@ -123,28 +122,14 @@ nonisolated enum TranscriptLayout {
         return .working(since: start ?? session.updatedAt)
     }
 
-    /// The parts of a chat's turns, oldest first, split the way the transcript folds them: a part starts at each
-    /// message the person sent that isn't a question's answer, steered in or not, and a compaction marker ends one
-    /// (and is in none). The work log reads them from here too, so its header always says what the transcript's
-    /// "Worked for" line for the same part says.
-    static func turns(_ entries: [Entry]) -> [[Entry]] {
-        split(entries).flatMap { segment -> [[Entry]] in
-            if case .turn(let parts) = segment { parts } else { [] }
-        }
-    }
-
+    /// The turns of a chat, oldest first: a new turn starts at each message the person sent that isn't a question's
+    /// answer or a steer into the turn going, and a compaction marker ends one (and is in none).
     private static func split(_ entries: [Entry]) -> [Segment] {
         var segments: [Segment] = []
-        var parts: [[Entry]] = []
-        var part: [Entry] = []
-        func closePart() {
-            if !part.isEmpty { parts.append(part) }
-            part = []
-        }
+        var turn: [Entry] = []
         func close() {
-            closePart()
-            if !parts.isEmpty { segments.append(.turn(parts)) }
-            parts = []
+            if !turn.isEmpty { segments.append(.turn(turn)) }
+            turn = []
         }
         for entry in entries {
             if case .native(let native) = entry.body, native.nativeKind == "pi.compaction" {
@@ -152,10 +137,8 @@ nonisolated enum TranscriptLayout {
                 segments.append(.summarised(entry))
                 continue
             }
-            if entry.personText != nil, !entry.isServerWritten {
-                if entry.sent?.steered == true { closePart() } else { close() }
-            }
-            part.append(entry)
+            if entry.personText != nil, !entry.isServerWritten, entry.sent?.steered != true { close() }
+            turn.append(entry)
         }
         close()
         return segments
@@ -171,5 +154,11 @@ nonisolated struct RetryMessage: Hashable, Sendable {
 nonisolated fileprivate extension ToolActivity {
     var isUncertain: Bool {
         if case .uncertain = outcome { true } else { false }
+    }
+}
+
+nonisolated fileprivate extension RunState {
+    var isCancelled: Bool {
+        if case .cancelled = self { true } else { false }
     }
 }

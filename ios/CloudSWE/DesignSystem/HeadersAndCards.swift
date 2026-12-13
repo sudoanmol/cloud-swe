@@ -2,30 +2,21 @@ import SwiftUI
 
 // MARK: - Sheet Header
 
-/// Reusable modal sheet header with optional drag indicator, in two layouts:
-/// 1. Centered title (`New chat`, `Model`, `Repository`, `Command`, `Background commands`) with leading/trailing 44pt buttons.
-/// 2. Leading title + subtitle (`Work log`) with trailing close button.
+/// Reusable modal sheet header with optional drag indicator: a centred title (`New chat`, `Model`, `Repository`,
+/// `Command`, `Background commands`) with leading and trailing 44 pt buttons.
 struct DSSheetHeader<Leading: View, Trailing: View>: View {
-    enum Layout {
-        case centered
-        case leadingWithSubtitle(String)
-    }
-
     let title: String
-    let layout: Layout
     let showsGrabber: Bool
     let leading: Leading
     let trailing: Trailing
 
     init(
         title: String,
-        subtitle: String? = nil,
         showsGrabber: Bool = true,
         @ViewBuilder leading: () -> Leading,
         @ViewBuilder trailing: () -> Trailing
     ) {
         self.title = title
-        self.layout = subtitle.map { .leadingWithSubtitle($0) } ?? .centered
         self.showsGrabber = showsGrabber
         self.leading = leading()
         self.trailing = trailing()
@@ -41,39 +32,19 @@ struct DSSheetHeader<Leading: View, Trailing: View>: View {
                     .accessibilityHidden(true)
             }
 
-            switch layout {
-            case .centered:
-                HStack(spacing: DSSpacing.sm) {
-                    side(.leading) { leading }
+            HStack(spacing: DSSpacing.sm) {
+                side(.leading) { leading }
 
-                    Text(title)
-                        .font(DSType.bodyStrong)
-                        .foregroundStyle(DSColor.textPrimary)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityAddTraits(.isHeader)
+                Text(title)
+                    .font(DSType.bodyStrong)
+                    .foregroundStyle(DSColor.textPrimary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityAddTraits(.isHeader)
 
-                    side(.trailing) { trailing }
-                }
-                .frame(minHeight: DSSize.circleButton)
-
-            case .leadingWithSubtitle(let subtitle):
-                HStack(alignment: .center, spacing: DSSpacing.md) {
-                    VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
-                        Text(title)
-                            .font(DSType.title)
-                            .foregroundStyle(DSColor.textPrimary)
-                            .accessibilityAddTraits(.isHeader)
-
-                        Text(subtitle)
-                            .font(DSType.footnote)
-                            .foregroundStyle(DSColor.textSecondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    trailing
-                }
+                side(.trailing) { trailing }
             }
+            .frame(minHeight: DSSize.circleButton)
         }
     }
 
@@ -94,22 +65,6 @@ struct DSSheetHeader<Leading: View, Trailing: View>: View {
     }
 }
 
-extension DSSheetHeader where Leading == EmptyView, Trailing == DSGlassCircleButton {
-    /// Convenience initializer for a sheet header with a leading title/subtitle and trailing close button (`Work log`).
-    init(
-        title: String,
-        subtitle: String,
-        showsGrabber: Bool = true,
-        onClose: @escaping () -> Void
-    ) {
-        self.init(title: title, subtitle: subtitle, showsGrabber: showsGrabber) {
-            EmptyView()
-        } trailing: {
-            DSGlassCircleButton(.close, appearance: .subtle, action: onClose)
-        }
-    }
-}
-
 extension DSSheetHeader where Leading == DSGlassCircleButton, Trailing == EmptyView {
     /// Convenience initializer for a centered sheet header with a leading close or back button (`New chat`, `Repository`).
     init(
@@ -118,7 +73,7 @@ extension DSSheetHeader where Leading == DSGlassCircleButton, Trailing == EmptyV
         showsGrabber: Bool = true,
         onLeading: @escaping () -> Void
     ) {
-        self.init(title: title, subtitle: nil, showsGrabber: showsGrabber) {
+        self.init(title: title, showsGrabber: showsGrabber) {
             DSGlassCircleButton(leadingIcon, appearance: .subtle, action: onLeading)
         } trailing: {
             EmptyView()

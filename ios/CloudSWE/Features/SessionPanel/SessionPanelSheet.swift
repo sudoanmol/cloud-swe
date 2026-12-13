@@ -31,7 +31,6 @@ struct SessionPanelSheet: View {
             header
             changesRow
             filesRow
-            workLogRow
             backgroundRow
 
             Rectangle()
@@ -104,15 +103,6 @@ struct SessionPanelSheet: View {
             action: { open(.files(session.id, path: nil)) }
         ) {
             asleepValue
-        }
-    }
-
-    private var workLogRow: some View {
-        SessionPanelRow(
-            "Work log", systemImage: "list.bullet", accessibilityHint: "Opens the work log",
-            action: { open(.workLog(session.id, turn: nil)) }
-        ) {
-            EmptyView()
         }
     }
 

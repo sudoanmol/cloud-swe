@@ -192,3 +192,29 @@ struct ToolGroupRow: View {
         return group.failed ? "\(words), the last call failed" : words
     }
 }
+
+// MARK: - Fold
+
+/// "Worked for 2m 14s": a finished run's work folded into one line. A tap opens the work in place, under it.
+struct FoldRow: View {
+    let fold: TranscriptRow.Fold
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
+                Text(fold.label)
+                    .font(DSType.detail)
+                    .foregroundStyle(DSColor.textSecondary)
+                    .monospacedDigit()
+                DisclosureChevron(isExpanded: fold.isExpanded)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(DSPressButtonStyle(.row))
+        .accessibilityLabel(fold.label)
+        .accessibilityValue(fold.isExpanded ? "Open" : "Closed")
+        .accessibilityHint(fold.isExpanded ? "Hides the work" : "Shows the work")
+    }
+}

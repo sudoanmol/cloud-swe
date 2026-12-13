@@ -326,7 +326,6 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     private var actions: TranscriptActions {
         let session = store.session?.id
         return TranscriptActions(
-            openWorkLog: { turn in if let session { navigator.open(.workLog(session, turn: turn)) } },
             openTool: { entry in if let session { navigator.open(.commandOutput(session, entry)) } },
             edit: isIdle ? beginEdit : nil,
             quote: quote,

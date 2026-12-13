@@ -1,7 +1,7 @@
 import Foundation
 
 /// Turns a path the agent or a reply wrote into the `WorkspacePath` the Files routes take: relative to the workspace
-/// root, no leading slash, no `.` or `..`. One helper for every "Open in Files" (a Work log step, a reply's file link),
+/// root, no leading slash, no `.` or `..`. One helper for every "Open in Files" (a tool's detail, a reply's file link),
 /// so each shape of path lands on the same file.
 ///
 /// The sandbox's working directory is the workspace root, and each repository is cloned into a folder under it

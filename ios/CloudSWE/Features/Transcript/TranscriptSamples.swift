@@ -70,6 +70,17 @@ nonisolated enum TranscriptSamples {
         ]
     }
 
+    /// The retry turn, finished: its last command passed and the agent answered.
+    static var retryDone: [Entry] {
+        retryEntries(last: .succeeded(output: Sample.testOutput)) + [retryAnswer(at: Sample.now)]
+    }
+
+    private static func retryAnswer(at date: Date) -> Entry {
+        Sample.assistant(
+            "Pushes now retry on a 429 up to three times, backing off 1 s, 2 s and 4 s. `proxy.test.ts` covers it.",
+            id: "12", at: date)
+    }
+
     /// What the agent wrote between its reads and its edit.
     static let retryBetween = "The proxy forwards once. I'll wrap the upstream call in `retry()` and run its tests."
 

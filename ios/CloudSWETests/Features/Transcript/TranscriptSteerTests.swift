@@ -115,7 +115,7 @@ struct TranscriptSteerTests {
         // Every row above the steer stays as it was: no "Worked for" line takes the steps' place.
         let above = { (rows: [TranscriptRow]) in Array(rows.prefix { $0.id != "steer-op-steer" }.map(\.id)) }
         #expect(above(read) == above(waiting))
-        #expect(!read.contains { if case .worked = $0.content { true } else { false } })
+        #expect(!read.contains { if case .fold = $0.content { true } else { false } })
         // The clock keeps counting from the turn's start.
         #expect(read.last?.content == .status(.working(since: S.retryStart)))
     }
@@ -126,17 +126,14 @@ struct TranscriptSteerTests {
         let kinds = rows.map { row -> String in
             switch row.content {
             case .user: row.steer == nil ? "you" : "steer"
-            case .worked(_, let steps): "worked \(steps)"
+            case .fold(let fold): fold.label
             case .reply: "reply"
             default: "other"
             }
         }
-        #expect(kinds == ["you", "worked 6", "steer", "worked 1", "reply"])
-        // Each line opens the work log at its own part, which the work log splits the same way.
-        let parts = TranscriptLayout.turns(S.steeredEntries())
-        #expect(parts.map { $0.first?.id } == ["1", "10"])
-        let lines = rows.filter { if case .worked = $0.content { true } else { false } }
-        #expect(lines.map(\.turn) == ["1", "10"])
+        // The first line keeps the whole run's time; the part after the steer counts from it.
+        #expect(kinds == ["you", "Worked for 1m 48s", "steer", "Continued for 2s", "reply"])
+        #expect(rows.first { $0.steer != nil }?.id == "steer-op-steer")
     }
 
     @Test func steersReadTogetherShareOneBadge() {

@@ -24,7 +24,7 @@ nonisolated struct ToolSummary: Hashable, Sendable {
     let isCommand: Bool
 
     init?(_ tool: ToolActivity) {
-        let path = tool.string("path")
+        let path = tool.argument("path")
         switch tool.name {
         case "todo", "ask_user_question":
             return nil
@@ -36,7 +36,11 @@ nonisolated struct ToolSummary: Hashable, Sendable {
         case "write":
             self.init(.edit, "Wrote", "Writing", path)
         case "bash":
-            self.init(.terminal, "Ran", "Running", tool.command, isCommand: true)
+            if let number = tool.openedPullRequest {
+                self.init(.git, "Opened pull request", "Opening pull request", "#\(number)", isTargetCode: false)
+            } else {
+                self.init(.terminal, "Ran", "Running", tool.command, isCommand: true)
+            }
         case "bash_background":
             self.init(.terminal, "Started", "Starting", tool.command)
         case "bash_output":
@@ -44,13 +48,13 @@ nonisolated struct ToolSummary: Hashable, Sendable {
         case "bash_stop":
             self.init(.terminal, "Stopped a background command", "Stopping a background command", nil)
         case "grep":
-            self.init(.search, "Searched for", "Searching for", tool.string("pattern"))
+            self.init(.search, "Searched for", "Searching for", tool.argument("pattern"))
         case "find":
-            self.init(.search, "Looked for", "Looking for", tool.string("pattern"))
+            self.init(.search, "Looked for", "Looking for", tool.argument("pattern"))
         case "ls":
             self.init(.folder, "Listed", "Listing", path ?? ".")
         case "web_search":
-            self.init(.web, "Searched the web for", "Searching the web for", tool.string("query"), isTargetCode: false)
+            self.init(.web, "Searched the web for", "Searching the web for", tool.argument("query"), isTargetCode: false)
         case "web_fetch":
             self.init(.web, "Read", "Reading", tool.firstURL)
         case "codemode":
@@ -97,10 +101,6 @@ nonisolated struct ToolSummary: Hashable, Sendable {
 }
 
 nonisolated fileprivate extension ToolActivity {
-    func string(_ key: String) -> String? {
-        if case .string(let value) = arguments?[key], !value.isEmpty { value } else { nil }
-    }
-
     /// The first page a `web_fetch` asks for: its `urls` argument is a list.
     var firstURL: String? {
         guard case .array(let urls) = arguments?["urls"], case .string(let url)? = urls.first, !url.isEmpty else {
@@ -111,7 +111,7 @@ nonisolated fileprivate extension ToolActivity {
 
     /// A shell command's first line.
     var command: String? {
-        string("command").map { String($0.prefix { !$0.isNewline }) }
+        argument("command").map { String($0.prefix { !$0.isNewline }) }
     }
 
     /// Lines added and removed in an edit, from the unified patch Pi's `edit` tool puts in its details.

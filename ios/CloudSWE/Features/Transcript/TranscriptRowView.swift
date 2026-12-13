@@ -3,8 +3,6 @@ import UIKit
 
 /// What a row can ask the screen to do.
 struct TranscriptActions {
-    /// Opens the work log at the turn whose first entry is given; nil shows the whole chat.
-    var openWorkLog: (EntryID?) -> Void
     /// Opens a tool call's detail, by its entry or its live ID.
     var openTool: (EntryID) -> Void
     /// Offered only while the chat is idle; nil hides Edit.
@@ -54,34 +52,13 @@ struct TranscriptRowView: View {
             ToolGroupRow(group: group) { actions.toggle(row.id) }
         case .uncertain(let command):
             UncertainCard(command: command)
-        case .worked(let seconds, let steps):
-            Button { actions.openWorkLog(row.turn) } label: {
-                Text("Worked for \(TranscriptFormat.duration(seconds)) · \(steps) \(steps == 1 ? "step" : "steps") ›")
-                    .font(DSType.detail)
-                    .foregroundStyle(DSColor.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(DSPressButtonStyle(.row))
-            .accessibilityHint("Opens the work log")
+        case .fold(let fold):
+            FoldRow(fold: fold) { actions.toggle(row.id) }
         case .summarised:
             SummarisedDivider()
         case .status(let line):
-            if case .working = line {
-                // Like "Worked for …" on a finished turn, the running turn's line opens its steps.
-                Button { actions.openWorkLog(row.turn) } label: {
-                    TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        StatusLineView(line: line, now: clock())
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(DSPressButtonStyle(.row))
-                .accessibilityHint("Opens the work log")
-            } else {
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    StatusLineView(line: line, now: clock())
-                }
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                StatusLineView(line: line, now: clock())
             }
         case .failure(let failure):
             FailureBlock(failure: failure, actions: actions)
@@ -433,13 +410,5 @@ extension ToolSummary {
     func activeStyledText(prose: Font, code: Font) -> Text {
         guard let target else { return Text(activeVerb).font(prose) }
         return Text("\(Text(activeVerb).font(prose)) \(Text(target).font(isTargetCode ? code : prose))")
-    }
-
-    /// The verb and target as one line: the verb in the text font and the target in the code font when it is code.
-    /// A shell command is the command alone, all code.
-    func styledText(prose: Font, code: Font) -> Text {
-        if isCommand, let target { return Text(target).font(code) }
-        guard let target else { return Text(verb).font(prose) }
-        return Text("\(Text(verb).font(prose)) \(Text(target).font(isTargetCode ? code : prose))")
     }
 }

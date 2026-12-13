@@ -27,7 +27,7 @@ struct GalleryEntry: Identifiable {
 /// so two features never edit the same file.
 enum GalleryCatalog {
     static var all: [GalleryEntry] {
-        designSystem + auth + inbox + chats + settings + newChat + transcript + composer + requests + workLog
+        designSystem + auth + inbox + chats + settings + newChat + transcript + composer + requests + toolDetail
             + chatMenu + sessionPanel + changes + files + codeViewer
     }
 

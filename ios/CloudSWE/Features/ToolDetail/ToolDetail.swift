@@ -61,7 +61,7 @@ nonisolated struct ToolDetail: Hashable, Sendable {
         status = Self.status(of: tool)
         images = tool.images
         openLine = Self.openLine(of: tool, content: content)
-        output = tool.workLogOutput
+        output = tool.outputText
         isRunning = Self.isRunning(tool.outcome)
         let start = Self.callStart(of: tool, in: entries) ?? found.seenAt
         if let start, let end = isRunning ? now : found.endedAt {
