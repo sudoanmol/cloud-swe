@@ -21,13 +21,21 @@ struct ScrollGeometryTests {
         #expect(!geometry(offset: 1_250).isAtBottom)
     }
 
-    @Test func farFromTheBottomIsMoreThanAFewRowsUp() {
+    @Test func farFromTheNewestRowIsMoreThanAFewRowsUp() {
         // At the bottom, and a short way up: the arrow back down stays away.
-        #expect(!geometry(offset: 1_400).isFarFromBottom)
-        #expect(!geometry(offset: 1_250).isFarFromBottom)
+        #expect(!geometry(offset: 1_400).isFar(aboveRowsEnd: 2_000))
+        #expect(!geometry(offset: 1_250).isFar(aboveRowsEnd: 2_000))
         // Most of a screen up.
-        #expect(geometry(offset: 1_100).isFarFromBottom)
-        #expect(geometry(offset: -60).isFarFromBottom)
+        #expect(geometry(offset: 1_100).isFar(aboveRowsEnd: 2_000))
+        #expect(geometry(offset: -60).isFar(aboveRowsEnd: 2_000))
+    }
+
+    @Test func theRoomUnderAPinnedMessageIsNotFarFromTheNewestRow() {
+        // The rows end at 1,500 and 500 points of empty room follow, so a sent message can sit at the top. Scrolled
+        // 300 up from the end, the last row is on screen: nothing to go down to.
+        #expect(!geometry(offset: 1_100).isFar(aboveRowsEnd: 1_500))
+        // Far enough up that the last row is well off screen.
+        #expect(geometry(offset: 500).isFar(aboveRowsEnd: 1_500))
     }
 
     @Test func theTopIsUnderTheTopInset() {

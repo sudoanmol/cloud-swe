@@ -193,7 +193,9 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         .onScrollGeometryChange(for: CGFloat.self, of: \.contentSize.height) { _, _ in
             if isFollowing, scrollPhase == .idle { followNewest() }
         }
-        .onScrollGeometryChange(for: Bool.self, of: \.isFarFromBottom) { _, far in isFarFromNewest = far }
+        .onScrollGeometryChange(for: Bool.self, of: { $0.isFar(aboveRowsEnd: rowsHeight) }) { _, far in
+            isFarFromNewest = far
+        }
         .overlay(alignment: .bottom) {
             ZStack {
                 if isFarFromNewest {
@@ -413,9 +415,11 @@ extension ScrollGeometry {
         contentOffset.y + contentInsets.top + containerSize.height >= contentSize.height - 40
     }
 
-    /// Scrolled up by more than a few rows: far enough that getting back down is a chore.
-    var isFarFromBottom: Bool {
-        contentOffset.y + contentInsets.top + containerSize.height < contentSize.height - 240
+    /// Scrolled up by more than a few rows from the last one: far enough that getting back down is a chore. Measured
+    /// to where the rows end, not the content: the room under a message held at the top is empty, so the last row
+    /// can be on screen with a screenful of content still below.
+    func isFar(aboveRowsEnd rowsEnd: CGFloat) -> Bool {
+        contentOffset.y + contentInsets.top + containerSize.height < min(rowsEnd, contentSize.height) - 240
     }
 
     /// Scrolled to within a short distance of the start.
