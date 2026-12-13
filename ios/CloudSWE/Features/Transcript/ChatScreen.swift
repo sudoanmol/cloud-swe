@@ -189,6 +189,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         // already out of it.
         .onScrollGeometryChange(for: CGFloat.self, of: \.containerSize.height) { _, height in
             visibleHeight = height
+            // The keyboard or a taller composer took room from the bottom: the newest row stays above it.
+            if isFollowing, scrollPhase == .idle { followNewest() }
         }
         .onScrollGeometryChange(for: CGFloat.self, of: \.contentSize.height) { _, _ in
             if isFollowing, scrollPhase == .idle { followNewest() }
