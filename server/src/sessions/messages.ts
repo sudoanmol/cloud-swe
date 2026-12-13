@@ -14,7 +14,7 @@ import {
 import { NativeDetail } from '@cloud-swe/protocol/native';
 import { MessageOperation } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
-import { ConversationBusy, LiveDoc } from '@earendil-works/pi-durable';
+import { ConversationBusy, type Cursor, LiveDoc, type SubmissionRecord } from '@earendil-works/pi-durable';
 import type { PiHarness } from 'agents/harness/pi';
 
 import { type ApiFailure, failure, type Result, success } from '../errors.ts';
@@ -80,6 +80,36 @@ async function liveRetry(host: MessageHost, conversationId: string) {
     // A document draft does not outlive its transaction.
     return retry && { at: retry.at, error: retry.error };
   }, BG);
+}
+
+/**
+ * The conversation's message Pi placed last: the newest run's. Admission order is not run order, since a steer joins
+ * the run going on while a follow-up admitted before it waits for the next, and a message taken back while it waited
+ * was never placed, so it has no entry. Entry IDs only grow, so the highest one is the newest placed.
+ */
+async function lastPlaced(host: MessageHost, conversationId: string) {
+  const conversation = await requireConversation(host.harness, conversationId);
+  const storage = await host.harness.storage();
+  let newest: SubmissionRecord | undefined;
+  let cursor: Cursor | undefined;
+
+  do {
+    const page = await storage.scanSubmissions({ conversationId: conversation.id }, 100, cursor, BG);
+
+    // A notice is a passive write, never a message.
+    for (const item of page.items)
+      if (item.type === 'input' && item.entry !== undefined && Number(item.entry) > Number(newest?.entry ?? -1))
+        newest = item;
+
+    cursor = page.next;
+  } while (cursor);
+
+  if (!newest) return undefined;
+  const operation = newest.requestId === undefined ? undefined : await readMessage(host.storage, newest.requestId);
+
+  if (!operation) throw new Error('Missing native message intent');
+
+  return { operation, native: newest };
 }
 
 /** The conversation's run and its messages Pi has not settled. */
@@ -150,16 +180,24 @@ export async function messageState(
     return { run: { kind: 'running', runId }, pending };
   }
 
-  const { runId } = last.receipt;
+  // The newest admitted message may never have run, or may have run before one admitted earlier.
+  const ended = await lastPlaced(host, conversationId);
 
-  if (native.status === 'done') return { run: { kind: 'completed', runId }, pending };
+  if (!ended) return { run: { kind: 'idle' }, pending };
+  const { runId } = ended.operation.receipt;
 
-  if (native.status === 'unanswered')
+  if (ended.native.status === 'done') return { run: { kind: 'completed', runId }, pending };
+
+  if (ended.native.status === 'unanswered')
     return {
       run:
-        native.reason === 'aborted'
+        ended.native.reason === 'aborted'
           ? { kind: 'cancelled', runId }
-          : { kind: 'failed', runId, ...settledFailure(native.reason, NativeDetail.parse(native.detail)) },
+          : {
+              kind: 'failed',
+              runId,
+              ...settledFailure(ended.native.reason, NativeDetail.parse(ended.native.detail)),
+            },
       pending,
     };
 

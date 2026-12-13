@@ -55,7 +55,9 @@
   session's title fields, never an intent, Pi or the gate, so every transition and guard here is unchanged; the steer
   mark: messageInput now builds every person's message as a `cloud-swe.user` entry naming its operation ID, in the same
   place and with the same refusal as before, and sent.ts only reads entries, so admission, dispatch, cancel and
-  delivery are unchanged).
+  delivery are unchanged; the ended run: when nothing is active, messageState reports the message Pi placed last
+  rather than the newest admitted one, which changes only which ended run it names, never Uncertain or Cancelling, and
+  no guard reads an ended run's kind).
 *)
 EXTENDS Naturals, FiniteSets
 

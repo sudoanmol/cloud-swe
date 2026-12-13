@@ -7,51 +7,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { ApiError, CancelRunResponse, OperationReceipt } from '@cloud-swe/protocol';
-import type { Response as WorkerResponse } from 'miniflare';
+import { ApiError, CancelRunResponse } from '@cloud-swe/protocol';
 
-import { lifecycleRig } from './lifecycle-rig.ts';
-import { modelAnswer } from './model-answer.ts';
-import { model, waitFor } from './rig.ts';
-
-type Mode = 'steer' | 'followUp';
-
-/** A rig whose model answers are held until the test finishes each one, as the model requests arrive. */
-async function heldRig() {
-  const rig = await lifecycleRig();
-  const calls: Array<{ body: string; finish: () => void }> = [];
-
-  rig.setAnswer(
-    (body, request) =>
-      new Promise<WorkerResponse>((resolve) => {
-        const finish = () => resolve(modelAnswer(model.id));
-        calls.push({ body, finish });
-        request.signal.addEventListener('abort', finish, { once: true });
-      }),
-  );
-
-  const session = await rig.create();
-  const path = `/v1/sessions/${session.id}/conversations/1`;
-
-  return {
-    rig,
-    calls,
-    call: (index: number) => waitFor(async () => calls[index]),
-    getSession: () => rig.session(session.id),
-    send: async (text: string, mode: Mode | 'reject' = 'reject') => {
-      const response = await rig.api(path + '/messages', { operationId: crypto.randomUUID(), text, mode });
-      assert.equal(response.status, 202, await response.clone().text());
-
-      return OperationReceipt.parse(await response.json());
-    },
-    cancel: (receipt: OperationReceipt) =>
-      rig.api(path + '/cancel', { operationId: crypto.randomUUID(), runId: receipt.runId }),
-    close: async () => {
-      for (const pending of calls) pending.finish();
-      await rig.close();
-    },
-  };
-}
+import { heldRig } from './held-rig.ts';
+import { waitFor } from './rig.ts';
 
 for (const mode of ['steer', 'followUp'] as const) {
   test(`a waiting ${mode} message is taken back alone while the run keeps going`, { timeout: 120_000 }, async () => {
