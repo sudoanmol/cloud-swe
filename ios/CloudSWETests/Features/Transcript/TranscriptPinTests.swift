@@ -7,11 +7,11 @@ struct TranscriptPinTests {
     private static let start = Date(timeIntervalSince1970: 1_000)
 
     private func user(_ id: String) -> TranscriptRow {
-        TranscriptRow(id: id, content: .user(text: id, images: []), entry: nil, group: 0)
+        TranscriptRow(id: id, content: .user(text: id, images: []), entry: nil)
     }
 
     private func reply(_ id: String) -> TranscriptRow {
-        TranscriptRow(id: id, content: .reply(id), entry: nil, group: 0)
+        TranscriptRow(id: id, content: .reply(id), entry: nil)
     }
 
     @Test func theMessageJustSentIsPinnedWhenItLands() {

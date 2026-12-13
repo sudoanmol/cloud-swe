@@ -136,8 +136,6 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
     let content: Content
     /// The entry this row comes from; nil for rows made from the live layer or the session.
     let entry: EntryID?
-    /// Rows of one model answer share a group, so its tool rows sit closer together.
-    let group: Int
     /// Set on a message sent into a running turn (`TranscriptSteer`): the badge under its bubble.
     var steer: Steer? = nil
     /// The next row is a steer with the same badge: this bubble sits close to it and leaves the badge to it.
@@ -149,9 +147,11 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
         return OperationID(String(id.dropFirst("steer-".count)))
     }
 
-    var isToolLine: Bool {
+    /// A quiet row of the agent's work, set tight against the next: a thought, a call, a group, the turn's fold line,
+    /// or the line under a running turn.
+    var isWork: Bool {
         switch content {
-        case .tool, .group, .uncertain, .thought: true
+        case .tool, .group, .uncertain, .thought, .fold, .status: true
         default: false
         }
     }

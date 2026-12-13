@@ -1,6 +1,6 @@
 import Foundation
 
-/// Appends a chat's rows in order for `TranscriptLayout`, turn by turn, and keeps the group count.
+/// Appends a chat's rows in order for `TranscriptLayout`, turn by turn.
 ///
 /// A turn is read as items: the person's messages, the agent's words, its thoughts and its tool calls. Thoughts and
 /// calls in a row are work; anything else (words, an answer, a call whose outcome is unknown) ends the run of work.
@@ -24,7 +24,6 @@ nonisolated struct TranscriptBuilder {
     /// The rows the person opened in place.
     let expanded: Set<String>
     var rows: [TranscriptRow] = []
-    var group = 0
 
     init(questions: [Question], expanded: Set<String>) {
         self.questions = questions
@@ -34,12 +33,11 @@ nonisolated struct TranscriptBuilder {
     mutating func append(
         _ content: TranscriptRow.Content, id: String, entry: EntryID?, steer: TranscriptRow.Steer? = nil
     ) {
-        rows.append(TranscriptRow(id: id, content: content, entry: entry, group: group, steer: steer))
+        rows.append(TranscriptRow(id: id, content: content, entry: entry, steer: steer))
     }
 
     /// A steer the model hasn't read yet, or whose entry hasn't arrived: the person's bubble with its badge.
     mutating func waiting(_ steer: TranscriptSteer, badge: TranscriptRow.Steer) {
-        group += 1
         // The type only matters to the server; the bubble fetches an image by its ID.
         let images = steer.images.map { ImageRef(attachmentId: $0, mediaType: .unknown("image")) }
         append(.user(text: steer.text, images: images), id: steer.rowID, entry: nil, steer: badge)
@@ -166,18 +164,15 @@ nonisolated struct TranscriptBuilder {
                 work.append(item)
             case .message(let entry, let text):
                 flush(&work)
-                group += 1
                 message(entry, text: text)
             case .text(let id, let entry, let text):
                 flush(&work)
-                group += 1
                 append(.reply(text), id: id, entry: entry)
             case .uncertain(let id, let entry, let command):
                 flush(&work)
                 append(.uncertain(command: command), id: id, entry: entry)
             case .fold(let id, let entry, let fold):
                 flush(&work)
-                group += 1
                 append(.fold(fold), id: id, entry: entry)
             }
         }

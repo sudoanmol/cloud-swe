@@ -291,6 +291,17 @@ struct TranscriptLayoutTests {
         #expect(rows(S.retrySession(), between, live: Sample.live("Running the tests.", tools: [])).last == .reply("Running the tests."))
     }
 
+    @Test func aPromptSitsCloseToItsAnswerAndWorkSitsTight() {
+        let gap = ChatScreen<Never, Never, Never>.gap
+        let rows = TranscriptLayout.rows(
+            entries: S.darkEntries() + S.darkFollowUp, live: .idle, session: S.darkSession(), expanded: ["fold-1"])
+        let prompt = rows[0], fold = rows[1], work = rows[2], answer = rows[rows.count - 3], next = rows[rows.count - 2]
+        #expect(gap(fold, prompt) == DSSpacing.md)
+        #expect(gap(work, fold) == DSSpacing.sm)
+        #expect(gap(next, answer) == DSSpacing.xxl)
+        #expect(gap(answer, rows[rows.count - 4]) == DSSpacing.lg)
+    }
+
     @Test func showsAnAnswerAsQuestionAndAnswerPairs() {
         let answers = rows(S.flakySession, S.flakyEntries).compactMap { row -> [QuestionAnswers.Pair]? in
             if case .answers(let pairs) = row { pairs } else { nil }

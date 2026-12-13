@@ -263,12 +263,13 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
-    /// The transcript's rhythm: 14 between items, 8 between steps of one model answer, 12 above the status line, 4
-    /// between steers clubbed together.
+    /// The transcript's rhythm: 4 between steers clubbed together, 8 between rows of work, 12 under a prompt so it
+    /// sits close to what answers it, 24 after a settled answer before the next prompt, and 16 everywhere else.
     static func gap(before row: TranscriptRow, after previous: TranscriptRow) -> CGFloat {
         if previous.joinsNextSteer { return DSSpacing.xs }
-        if row.isToolLine && previous.isToolLine && row.group == previous.group { return DSSpacing.sm }
-        if case .status = row.content, previous.isToolLine { return DSSpacing.md }
+        if row.isWork && previous.isWork { return DSSpacing.sm }
+        if case .user = previous.content { return DSSpacing.md }
+        if case .user = row.content, case .reply = previous.content, previous.entry != nil { return DSSpacing.xxl }
         return DSSpacing.lg
     }
 
