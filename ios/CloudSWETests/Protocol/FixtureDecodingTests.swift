@@ -123,6 +123,12 @@ struct FixtureDecodingTests {
             try JSONDecoder.cloudSWE.decode(type, from: Fixtures.data(name + ".json"))
         }
 
+        guard case .message(let message) = try load(Entry.self, "Entry.message").body else {
+            Issue.record("Entry.message")
+            return
+        }
+        #expect(message.sent == .init(operationId: "6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d", steered: true))
+
         guard case .failed(let failure) = try load(RunState.self, "RunState.failed") else {
             Issue.record("RunState.failed")
             return

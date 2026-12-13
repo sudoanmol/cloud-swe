@@ -126,8 +126,6 @@ nonisolated struct ComposerContext: Equatable, Sendable {
     var isBusy = false
     /// The messages waiting for the model (`Session.pending`).
     var pending: [PendingInput] = []
-    /// The chat's newest entry: a steer sent now becomes a later one.
-    var newestEntry: EntryID?
 
     static let newChat = ComposerContext()
 

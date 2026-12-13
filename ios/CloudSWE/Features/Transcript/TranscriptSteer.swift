@@ -2,11 +2,9 @@ import Foundation
 
 /// A message sent into a running turn ("steered"), as the transcript shows it. It is the person's own bubble at the
 /// end of the chat from the moment Send is pressed, badged "Steer · waiting to be read" until the model reads it.
-/// Then its user entry arrives and takes the bubble's place under the same row ID, badged "Steer".
-///
-/// The server's entries don't say how a message was sent, nor carry its operation ID, so the entry is found by its
-/// text: the first message of the person's after `after` with the same text. Only steers this phone sent, or saw
-/// waiting, since the app launched are known, so a steer read before that shows as a plain message.
+/// Then its user entry arrives, carrying the same operation ID (`Entry.Message.Sent`), and takes the bubble's place:
+/// under the same row ID badged "Steer" when the server marks it steered, or as a new turn when the run ended before
+/// reading it.
 nonisolated struct TranscriptSteer: Hashable, Sendable {
     enum State: Hashable, Sendable {
         /// In the outbox: images uploading, the request on its way, or no answer yet and trying again.
@@ -25,11 +23,12 @@ nonisolated struct TranscriptSteer: Hashable, Sendable {
     let operationId: OperationID
     let text: String
     let images: [AttachmentID]
-    /// The newest entry when it was sent or first seen. Its own entry comes later; nil scans the whole chat.
-    let after: EntryID?
     let state: State
 
-    var rowID: String { "steer-\(operationId.rawValue)" }
+    var rowID: String { Self.rowID(of: operationId) }
+
+    /// One row ID for a steer while it waits and once its entry arrives, so SwiftUI keeps one row.
+    static func rowID(of operation: OperationID) -> String { "steer-\(operation.rawValue)" }
 
     /// The badge a bubble shows while it has no entry yet; nil hides the bubble.
     func badge(isActive: Bool) -> TranscriptRow.Steer? {
@@ -41,23 +40,6 @@ nonisolated struct TranscriptSteer: Hashable, Sendable {
         case .read: .read
         case .unlisted: isActive ? .waiting : nil
         }
-    }
-
-    /// Which entry each steer became, by its operation ID. Steers are matched in the order sent, each to the first
-    /// unclaimed message of the person's after its `after` entry with the same text. When `after` isn't loaded (the
-    /// chat reconnected far past it) the whole chat is searched.
-    static func entries(of steers: [TranscriptSteer], in entries: [Entry]) -> [EntryID: OperationID] {
-        var claimed: [EntryID: OperationID] = [:]
-        for steer in steers {
-            let start = steer.after.flatMap { after in entries.firstIndex { $0.id == after }.map { $0 + 1 } } ?? 0
-            let text = steer.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            let match = entries[start...].first { entry in
-                guard claimed[entry.id] == nil, !entry.isServerWritten, let sent = entry.sentText else { return false }
-                return sent.trimmingCharacters(in: .whitespacesAndNewlines) == text
-            }
-            if let match { claimed[match.id] = steer.operationId }
-        }
-        return claimed
     }
 }
 
@@ -98,15 +80,5 @@ extension TranscriptRow {
 
         /// No answer from the server: said in the colour that asks for attention, as the composer's line did.
         var needsAttention: Bool { self == .noAnswer }
-    }
-}
-
-nonisolated fileprivate extension Entry {
-    /// The text of a message the person (or the server) sent.
-    var sentText: String? {
-        guard case .message(let message) = body, message.role.known == .user else { return nil }
-        return message.content.compactMap { block -> String? in
-            if case .text(let text) = block, !text.isEmpty { text } else { nil }
-        }.joined(separator: "\n\n")
     }
 }

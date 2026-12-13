@@ -97,11 +97,6 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
                 isKeyboardUp = false
             }
             .onChange(of: store.live.tools.map(\.id), initial: true) { _, ids in noteLiveTools(ids) }
-            // A steer sent from another device, or before a relaunch, is known from here on, so it stays one bubble
-            // when the model reads it.
-            .onChange(of: store.session?.pending, initial: true) { _, pending in
-                steering.note(pending ?? [], store.entries.last?.id)
-            }
             .alert("Couldn't do that", isPresented: failureShown) {
                 Button("OK", role: .cancel) {}
             } message: {

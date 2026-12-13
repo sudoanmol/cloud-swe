@@ -2,19 +2,24 @@ import Foundation
 
 /// Turns what a `ConversationStore` holds into the chat screen's rows. Pure, so the rules are tested without a view.
 ///
-/// The transcript is read as turns: a message the person sent and everything up to the next one. A turn that is still
-/// going shows every step. A finished turn folds its steps into "Worked for 6m 12s · 14 steps" and shows only its
-/// final reply. A compaction marker (`pi.compaction`) ends a turn and draws "Earlier messages summarised".
+/// The transcript is read as turns: a message the person sent and everything up to the next one that starts a turn. A
+/// message steered into the running turn (`Entry.Message.Sent.steered`) doesn't start one: it starts a new part of
+/// the same turn. A turn that is still going shows every step of every part, so nothing above a steer folds when the
+/// model reads it. A finished turn folds each part's steps into "Worked for 6m 12s · 14 steps" and shows the part's
+/// final reply, with the steer that starts the next part between them. A compaction marker (`pi.compaction`) ends a
+/// turn and draws "Earlier messages summarised".
 nonisolated enum TranscriptLayout {
     private enum Segment {
-        case turn([Entry])
+        /// A turn in parts: the first starts at the person's message, each later one at a steer.
+        case turn([[Entry]])
         case summarised(Entry)
     }
 
     /// - Parameters:
     ///   - liveStarts: when this phone first saw each live tool call, since the live layer has no start time.
-    ///   - steers: messages sent into a running turn. One without its entry yet is a bubble after the live rows; one
-    ///     whose entry arrived badges that entry's bubble, under the same row ID.
+    ///   - steers: messages sent into a running turn that the phone shows before their entries. One without its entry
+    ///     yet is a bubble after the live rows. Its entry, found by operation ID, takes its place: under the same row
+    ///     ID with the "Steer" badge when the server marked it steered.
     static func rows(
         entries: [Entry], live: LiveState, session: Session?, liveStarts: [ToolCallID: Date] = [:],
         steers: [TranscriptSteer] = []
@@ -22,30 +27,30 @@ nonisolated enum TranscriptLayout {
         let segments = split(entries)
         let expandsLastTurn = isActive(session: session, live: live)
         let lastTurn = segments.lastIndex { if case .turn = $0 { true } else { false } }
-        let steered = TranscriptSteer.entries(of: steers, in: entries)
-        var builder = Builder(questions: session?.questions ?? [], steered: steered)
+        var builder = Builder(questions: session?.questions ?? [])
 
         for (index, segment) in segments.enumerated() {
             switch segment {
             case .summarised(let entry):
                 builder.append(.summarised, id: "s-\(entry.id.rawValue)", entry: entry.id)
-            case .turn(let turn):
+            case .turn(let parts):
                 if expandsLastTurn && index == lastTurn {
-                    builder.expanded(turn)
+                    builder.expanded(parts)
                 } else {
-                    builder.collapsed(turn)
+                    for part in parts { builder.collapsed(part) }
                 }
             }
         }
 
+        // The whole turn, steers and all, so the clock doesn't start again when the model reads one.
         let turnStart = lastTurn.flatMap { index -> Date? in
-            if case .turn(let turn) = segments[index] { WorkLogLayout.clockStart(of: turn) } else { nil }
+            if case .turn(let parts) = segments[index] { WorkLogLayout.clockStart(of: parts.flatMap(\.self)) } else { nil }
         }
         if expandsLastTurn {
             builder.live(live, committed: Set(entries.compactMap(\.toolActivity?.id)), starts: liveStarts)
         }
-        let read = Set(steered.values)
-        for steer in steers where !read.contains(steer.operationId) {
+        let arrived = Set(entries.compactMap { $0.sent?.operationId })
+        for steer in steers where !arrived.contains(steer.operationId) {
             guard let badge = steer.badge(isActive: expandsLastTurn) else { continue }
             builder.waiting(steer, badge: badge)
         }
@@ -117,19 +122,28 @@ nonisolated enum TranscriptLayout {
         return .working(since: start ?? session.updatedAt)
     }
 
-    /// The turns of a chat, oldest first, split the way the transcript splits them: a new turn starts at each message
-    /// the person sent that isn't a question's answer, and a compaction marker ends one (and is in none). The work
-    /// log reads turns from here too, so its header always says what the transcript's line for the same turn says.
+    /// The parts of a chat's turns, oldest first, split the way the transcript folds them: a part starts at each
+    /// message the person sent that isn't a question's answer, steered in or not, and a compaction marker ends one
+    /// (and is in none). The work log reads them from here too, so its header always says what the transcript's
+    /// "Worked for" line for the same part says.
     static func turns(_ entries: [Entry]) -> [[Entry]] {
-        split(entries).compactMap { if case .turn(let turn) = $0 { turn } else { nil } }
+        split(entries).flatMap { segment -> [[Entry]] in
+            if case .turn(let parts) = segment { parts } else { [] }
+        }
     }
 
     private static func split(_ entries: [Entry]) -> [Segment] {
         var segments: [Segment] = []
-        var turn: [Entry] = []
+        var parts: [[Entry]] = []
+        var part: [Entry] = []
+        func closePart() {
+            if !part.isEmpty { parts.append(part) }
+            part = []
+        }
         func close() {
-            if !turn.isEmpty { segments.append(.turn(turn)) }
-            turn = []
+            closePart()
+            if !parts.isEmpty { segments.append(.turn(parts)) }
+            parts = []
         }
         for entry in entries {
             if case .native(let native) = entry.body, native.nativeKind == "pi.compaction" {
@@ -137,8 +151,10 @@ nonisolated enum TranscriptLayout {
                 segments.append(.summarised(entry))
                 continue
             }
-            if entry.userText != nil, !entry.isServerWritten { close() }
-            turn.append(entry)
+            if entry.userText != nil, !entry.isServerWritten {
+                if entry.sent?.steered == true { closePart() } else { close() }
+            }
+            part.append(entry)
         }
         close()
         return segments
@@ -154,8 +170,6 @@ nonisolated struct RetryMessage: Hashable, Sendable {
 /// Appends rows in order and keeps the group count.
 nonisolated private struct Builder {
     let questions: [Question]
-    /// Entries that were steered in, with the operation ID that names their row.
-    let steered: [EntryID: OperationID]
     var rows: [TranscriptRow] = []
     var group = 0
     /// Finished commands of the current group, folded into one row when there are several.
@@ -163,9 +177,8 @@ nonisolated private struct Builder {
     /// The first entry of the turn being built: the work log row's way into that turn's steps.
     var turn: EntryID?
 
-    init(questions: [Question], steered: [EntryID: OperationID]) {
+    init(questions: [Question]) {
         self.questions = questions
-        self.steered = steered
     }
 
     mutating func append(
@@ -174,10 +187,11 @@ nonisolated private struct Builder {
         rows.append(TranscriptRow(id: id, content: content, entry: entry, group: group, turn: turn, steer: steer))
     }
 
-    /// The person's message: under its steer's row ID with the "Steer" badge when it was steered in.
+    /// The person's message: under its steer's row ID with the "Steer" badge when the server marked it steered in,
+    /// the row ID its bubble had while it waited.
     private mutating func sent(_ entry: Entry, text: String) {
-        if let operation = steered[entry.id] {
-            let id = "steer-\(operation.rawValue)"
+        if let sent = entry.sent, sent.steered {
+            let id = TranscriptSteer.rowID(of: sent.operationId)
             append(.user(text: text, images: entry.images), id: id, entry: entry.id, steer: .read)
         } else {
             append(.user(text: text, images: entry.images), id: "u-\(entry.id.rawValue)", entry: entry.id)
@@ -194,7 +208,8 @@ nonisolated private struct Builder {
 
     // MARK: Turns
 
-    /// A finished turn: the person's message, "Worked for …" when there were steps, and the final reply.
+    /// A finished part of a turn: the person's message or the steer that started it, "Worked for …" when there were
+    /// steps, and its final reply.
     mutating func collapsed(_ turn: [Entry]) {
         self.turn = turn.first?.id
         group += 1
@@ -223,8 +238,14 @@ nonisolated private struct Builder {
         }
     }
 
-    /// A turn still going: every message, step and answer in order.
-    mutating func expanded(_ turn: [Entry]) {
+    /// A turn still going: every message, step and answer of every part, in order. Each row opens the work log at
+    /// its own part.
+    mutating func expanded(_ parts: [[Entry]]) {
+        for part in parts { expanded(part: part) }
+        flush()
+    }
+
+    private mutating func expanded(part turn: [Entry]) {
         self.turn = turn.first?.id
         for (index, entry) in turn.enumerated() {
             switch entry.body {
@@ -325,6 +346,11 @@ nonisolated private struct Builder {
 nonisolated fileprivate extension Entry {
     var toolActivity: ToolActivity? {
         if case .tool(let tool) = body { tool } else { nil }
+    }
+
+    /// How a message the person sent reached the agent, as the server marked it.
+    var sent: Entry.Message.Sent? {
+        if case .message(let message) = body { message.sent } else { nil }
     }
 
     /// The text of a message the person (or the server, for an answer) sent.

@@ -175,7 +175,7 @@ final class ComposerModel {
             let mode: MessageMode =
                 if wouldSteer(in: context, outbox: outbox) { queueing ? .followUp : .steer } else { .reject }
             if mode == .steer, let conversation = context.conversation {
-                steerLog.record(submission, to: conversation, after: context.newestEntry)
+                steerLog.record(submission, to: conversation)
             }
             Task { await deliver(submission, mode: mode, sent: sent, through: outbox, in: context) }
         }
@@ -308,7 +308,7 @@ final class ComposerModel {
             operationId: .random(), mode: .steer, text: input.text,
             attachments: input.attachments.isEmpty ? nil : input.attachments)
         cancels[input.runId] = operation
-        steerLog.record(steer, to: conversation, after: context.newestEntry)
+        steerLog.record(steer, to: conversation)
         Task {
             defer { cancels[input.runId] = nil }
             var withdrew = false

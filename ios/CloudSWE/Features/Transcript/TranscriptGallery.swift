@@ -89,8 +89,11 @@ private enum TranscriptGallery {
             GalleryEntry("chat", state: "steers-together", title: "Two steers waiting, clubbed") {
                 GalleryChat(S.snapshot(S.retrySession(pending: [S.steer, S.secondSteer]), S.retryEntries()))
             },
-            GalleryEntry("chat", state: "steer-read", title: "Steer read") {
-                GalleryChat(S.snapshot(S.retrySession(), S.retryEntries() + [S.steerEntry]), steered: [S.steer])
+            GalleryEntry("chat", state: "steer-read", title: "Steer read while the run works") {
+                GalleryChat(S.snapshot(S.retrySession(), S.retryEntries() + [S.steerEntry]))
+            },
+            GalleryEntry("chat", state: "steer-read-finished", title: "Steer read, run finished") {
+                GalleryChat(S.snapshot(S.retrySession(run: .completed("run-retry")), S.steeredEntries()))
             },
             GalleryEntry("chat", state: "sandbox-starting", title: "Sandbox starting") {
                 GalleryChat(
@@ -138,17 +141,11 @@ private struct GalleryChat: View {
     private var isStreaming = false
     private var refusesLater = false
 
-    /// `steered` are steers this phone saw waiting before the snapshot: one whose entry is in it shows as read.
-    init(
-        _ snapshot: Snapshot, editing target: EntryID? = nil, confirming: Bool = false, steered: [PendingInput] = []
-    ) {
+    init(_ snapshot: Snapshot, editing target: EntryID? = nil, confirming: Bool = false) {
         let service = SampleService(.chats)
         let store = ConversationStore(snapshot: snapshot)
         let outbox = Self.outbox(service)
         let composer = Self.composer(for: snapshot.session.id, outbox, service)
-        let conversation = ConversationRef(session: snapshot.session.id, conversation: snapshot.conversationId)
-        let before = snapshot.history.entries.dropLast().last?.id
-        composer.steerLog.note(steered, in: conversation, newest: before)
         if let target, let text = snapshot.history.entries.first(where: { $0.id == target }).flatMap(Self.text) {
             composer.beginEditing(target, text: text, in: store)
             composer.isConfirmingEdit = confirming
@@ -181,8 +178,7 @@ private struct GalleryChat: View {
     }
 
     var body: some View {
-        var context = store.session.map(ComposerContext.init(session:)) ?? ComposerContext()
-        context.newestEntry = store.entries.last?.id
+        let context = store.session.map(ComposerContext.init(session:)) ?? ComposerContext()
         return ChatScreen(
             store: store, service: service, editing: composer.edit?.entry,
             beginEdit: { entry, text in composer.beginEditing(entry, text: text, in: store) },

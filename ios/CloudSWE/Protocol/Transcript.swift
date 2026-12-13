@@ -191,9 +191,27 @@ nonisolated struct Entry: Hashable, Sendable, Codable, Identifiable {
         enum Role: String, Hashable, Sendable, Codable, CaseIterable { case user, assistant }
         enum Status: String, Hashable, Sendable, Codable, CaseIterable { case committed, interrupted }
 
+        /// How a message the person sent reached the agent (`SentMessage`). Nil on the agent's messages, on the
+        /// server's own, and on messages stored before the server marked them: then it isn't known.
+        struct Sent: Hashable, Sendable, Codable {
+            /// The operation ID of the request that sent it: a message shown while it waited is matched to its entry
+            /// by this.
+            let operationId: OperationID
+            /// Pi took it into a run that was already going, so it continues that turn rather than starting one.
+            let steered: Bool
+        }
+
         let role: Open<Role>
         let content: [ContentBlock]
         let status: Open<Status>
+        let sent: Sent?
+
+        init(role: Open<Role>, content: [ContentBlock], status: Open<Status>, sent: Sent? = nil) {
+            self.role = role
+            self.content = content
+            self.status = status
+            self.sent = sent
+        }
     }
 
     private enum CodingKeys: String, CodingKey {

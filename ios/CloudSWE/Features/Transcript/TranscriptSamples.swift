@@ -28,8 +28,23 @@ nonisolated enum TranscriptSamples {
         operationId: "op-steer-2", runId: "run-steer-2", mode: Open(.steer), status: Open(.queued),
         text: "And say so in the PR description.", attachments: [])
 
-    /// The steer, once the model read it: the entry after the retry run's last step.
-    static let steerEntry = Sample.user(steer.text, id: "10", at: Sample.now.addingTimeInterval(-2))
+    /// The steer, once the model read it: the entry after the retry run's last step, marked steered by the server.
+    static let steerEntry = Sample.user(
+        steer.text, id: "10", at: Sample.now.addingTimeInterval(-2),
+        sent: .init(operationId: steer.operationId, steered: true))
+
+    /// The retry run once it finished: the steer, the model's work on it, and its reply.
+    static func steeredEntries() -> [Entry] {
+        retryEntries(last: .succeeded(output: "")) + [
+            steerEntry,
+            Sample.tool(
+                "edit", arguments: ["path": .string("proxy.ts")], outcome: .succeeded(output: nil), id: "11",
+                details: .object(["patch": .string(patch(added: 4, removed: 1))]), at: Sample.now.addingTimeInterval(-1)),
+            Sample.assistant(
+                "Retries stop at three now, and each one is logged with its attempt number.", id: "12",
+                at: Sample.now),
+        ]
+    }
 
     /// The steps, with the last command's outcome as given (running for 12 s, or unknown).
     static func retryEntries(last outcome: ToolOutcome = .running(output: nil)) -> [Entry] {

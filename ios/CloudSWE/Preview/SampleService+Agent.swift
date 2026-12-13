@@ -20,7 +20,8 @@ nonisolated extension SampleService {
         }
     }
 
-    /// Reads a waiting steer, as Pi does at its next step: its entry lands, then the session stops listing it.
+    /// Reads a waiting steer, as Pi does at its next step: its entry lands, marked steered as the server marks it,
+    /// then the session stops listing it.
     func read(steer operation: OperationID, in conversation: ConversationRef) {
         guard let reading = box.withLock({ $0.playsAgent ? $0.reading : nil }) else { return }
         Task {
@@ -29,8 +30,10 @@ nonisolated extension SampleService {
                 guard let session = try? box.state.session(conversation.session),
                     let input = session.pending.first(where: { $0.operationId == operation })
                 else { return }
+                // Read into the run that is going, as Pi takes a steer after a tool round.
                 let entry = Sample.user(
-                    input.text, id: box.state.nextEntryID, images: input.attachments, at: box.state.now)
+                    input.text, id: box.state.nextEntryID, images: input.attachments, at: box.state.now,
+                    sent: .init(operationId: operation, steered: true))
                 box.commit([entry], to: conversation)
                 _ = try? box.change(conversation.session) { session in
                     session.pending.removeAll { $0.operationId == operation }

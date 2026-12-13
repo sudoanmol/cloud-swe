@@ -110,12 +110,14 @@ nonisolated enum Sample {
 
     static func user(
         _ text: String = "Pushes fail on GitHub 429s. Add a retry with backoff to the proxy push path and cover it with a test.",
-        id: EntryID = "1", images: [AttachmentID] = [], at date: Date = Sample.ago(minutes: 2)
+        id: EntryID = "1", images: [AttachmentID] = [], at date: Date = Sample.ago(minutes: 2),
+        sent: Entry.Message.Sent? = nil
     ) -> Entry {
         let blocks = images.map { ContentBlock.image(ImageRef(attachmentId: $0, mediaType: Open(.png))) }
         return Entry(
             id: id, createdAt: date,
-            body: .message(.init(role: Open(.user), content: [.text(text)] + blocks, status: Open(.committed))))
+            body: .message(
+                .init(role: Open(.user), content: [.text(text)] + blocks, status: Open(.committed), sent: sent)))
     }
 
     static func assistant(

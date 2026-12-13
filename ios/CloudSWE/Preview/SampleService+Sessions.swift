@@ -129,8 +129,10 @@ nonisolated extension SampleService {
                 if request.mode == .reject { throw ServiceError.refusal(.sessionBusy) }
                 if session.pending.count >= SessionLimits.pendingInputs { throw ServiceError.refusal(.inputQueueFull) }
             } else {
+                // An idle chat takes it at once, whatever its mode: it starts a run of its own.
                 let entry = Sample.user(
-                    text, id: box.state.nextEntryID, images: attachments, at: box.state.now)
+                    text, id: box.state.nextEntryID, images: attachments, at: box.state.now,
+                    sent: .init(operationId: request.operationId, steered: false))
                 box.commit([entry], to: conversation)
             }
             let now = box.state.now

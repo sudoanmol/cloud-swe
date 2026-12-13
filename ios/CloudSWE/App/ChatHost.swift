@@ -24,8 +24,7 @@ struct ChatHost: View {
 
     private func screen(_ store: ConversationStore) -> some View {
         let composer = chat.composer
-        var context = store.session.map(ComposerContext.init(session:)) ?? ComposerContext(conversation: store.conversation)
-        context.newestEntry = store.entries.last?.id
+        let context = store.session.map(ComposerContext.init(session:)) ?? ComposerContext(conversation: store.conversation)
         return ChatScreen(
             store: store, service: app.service, editing: composer.edit?.entry,
             beginEdit: { entry, text in composer.beginEditing(entry, text: text, in: store) },

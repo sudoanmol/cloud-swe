@@ -331,7 +331,6 @@ struct ComposerTakeBackTests {
     @Test func takingBackWithoutADraftFillsTheComposer() async throws {
         let rig = ComposerRig(retryingWithWaiting)
         let context = try await rig.context()
-        rig.model.steering(in: context).note(context.pending, "9")
         #expect(rig.model.steers(in: context).map(\.state) == [.waiting])
         rig.model.takeBack(waitingMessage, in: context)
         #expect(rig.model.steers(in: context).isEmpty)
@@ -801,15 +800,13 @@ struct ComposerVoiceTests {
 struct ComposerSteerTests {
     @Test func aSteerShowsInTheTranscriptBeforeTheServerAnswers() async throws {
         let rig = ComposerRig()
-        var context = try await rig.context()
-        context.newestEntry = "9"
+        let context = try await rig.context()
         let held = rig.service.holdNext(.submitMessage)
         rig.model.text = "Also retry on 502."
         rig.model.send(in: context)
         let sending = rig.model.steers(in: context)
         #expect(sending.map(\.text) == ["Also retry on 502."])
         #expect(sending.map(\.state) == [.sending])
-        #expect(sending.first?.after == "9")
         // Its line over the composer is gone: the bubble says it instead.
         await held.arrived()
         #expect(rig.model.sending(in: context).isEmpty)
@@ -844,6 +841,19 @@ struct ComposerSteerTests {
         #expect(rig.model.steers(in: context).isEmpty)
     }
 
+    @Test func steersTheSessionListsShowWithoutThisPhoneSendingThem() {
+        // Another device's steer, or one sent before a relaunch; never a follow-up or a message the server wrote.
+        let other = Sample.pendingInput("Cap it at three.", run: "run-other")
+        let answer = Sample.pendingInput(QuestionAnswers.declinedText, run: "run-answer")
+        let context = ComposerContext(
+            session: SampleState.retryChat.changing { $0.pending = [other, queuedMessage, answer] })
+        let rig = ComposerRig()
+        #expect(rig.model.steerLog.steers.isEmpty)
+        let steers = rig.model.steers(in: context)
+        #expect(steers.map(\.operationId) == [other.operationId])
+        #expect(steers.map(\.state) == [.waiting])
+    }
+
     @Test func theStripListsOnlyQueuedMessages() {
         let unknown = PendingInput(
             operationId: "op-later", runId: "run-later", mode: Open(rawValue: "later"), status: Open(.queued),
@@ -859,7 +869,6 @@ struct ComposerSteerTests {
         let rig = ComposerRig(retryingWithWaiting)
         let context = try await rig.context()
         let steering = rig.model.steering(in: context)
-        steering.note(context.pending, "9")
         #expect(rig.model.steers(in: context).map(\.operationId) == [waitingMessage.operationId])
         steering.takeBack(waitingMessage.operationId)
         #expect(rig.model.steers(in: context).isEmpty)
@@ -872,7 +881,6 @@ struct ComposerSteerTests {
         let rig = ComposerRig(retryingWithWaiting)
         let context = try await rig.context()
         let steering = rig.model.steering(in: context)
-        steering.note(context.pending, "9")
         steering.discard(waitingMessage.operationId)
         try await waitUntil { rig.cancels.count == 1 && rig.model.cancels.isEmpty }
         #expect(rig.model.text.isEmpty)
@@ -883,7 +891,6 @@ struct ComposerSteerTests {
         let rig = ComposerRig(retryingWithWaiting)
         let context = try await rig.context()
         let steering = rig.model.steering(in: context)
-        steering.note(context.pending, "9")
         rig.service.update { state in
             state.store(retryingWithWaiting.changing { $0.pending = [] })
         }
@@ -891,14 +898,11 @@ struct ComposerSteerTests {
         try await waitUntil { rig.cancels.count == 1 && rig.model.cancels.isEmpty }
         #expect(rig.model.text.isEmpty)
         #expect(rig.model.notice == nil)
-        // Still the chat's steer: its entry, when it lands, is badged "Steer".
-        #expect(rig.model.steerLog.steers.map(\.operationId) == [waitingMessage.operationId])
     }
 
     @Test func stopReturnsWaitingSteersToTheComposer() async throws {
         let rig = ComposerRig(retryingWithWaiting)
         let context = try await rig.context()
-        rig.model.steering(in: context).note(context.pending, "9")
         rig.model.stop(in: context)
         try await waitUntil { rig.model.text == "Cap the wait at 60 seconds." }
         #expect(rig.model.steerLog.steers.isEmpty)

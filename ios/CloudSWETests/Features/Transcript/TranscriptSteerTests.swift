@@ -9,8 +9,8 @@ struct TranscriptSteerTests {
 
     private let operation: OperationID = "op-steer"
 
-    private func steer(_ state: TranscriptSteer.State, after: EntryID? = "9") -> TranscriptSteer {
-        TranscriptSteer(operationId: operation, text: S.steer.text, images: [], after: after, state: state)
+    private func steer(_ state: TranscriptSteer.State) -> TranscriptSteer {
+        TranscriptSteer(operationId: operation, text: S.steer.text, images: [], state: state)
     }
 
     private func rows(
@@ -74,24 +74,74 @@ struct TranscriptSteerTests {
         #expect(rows(idle, steers: [steer(.sending)]).last?.steer == .sending)
     }
 
-    @Test func anEarlierMessageWithTheSameTextIsNotTheSteer() {
-        let earlier = Sample.user(S.steer.text, id: "1", at: S.retryStart)
-        let entries = [earlier] + S.retryEntries().dropFirst()
-        let rows = rows(entries: entries, steers: [steer(.waiting)])
-        #expect(rows.first?.id == "u-1")
-        #expect(rows.first { $0.id == "steer-op-steer" }?.steer == .waiting)
+    @Test func theBadgeComesFromTheEntryWithNothingSentFromThisPhone() {
+        // Sent from another device, or before a relaunch: the phone knows nothing of it but its entry.
+        let rows = rows(entries: S.retryEntries() + [S.steerEntry], steers: [])
+        let bubble = rows.first { $0.entry == "10" }
+        #expect(bubble?.id == "steer-op-steer")
+        #expect(bubble?.steer == .read)
     }
 
-    @Test func twoSteersWithTheSameTextClaimTwoEntries() {
-        let second = TranscriptSteer(operationId: "op-2", text: S.steer.text, images: [], after: "9", state: .waiting)
-        let entries = S.retryEntries() + [S.steerEntry, Sample.user(S.steer.text, id: "11", at: Sample.now)]
-        let matched = TranscriptSteer.entries(of: [steer(.waiting), second], in: entries)
-        #expect(matched == ["10": operation, "11": "op-2"])
+    @Test func aSteerFindsItsEntryByOperationIDNeverByText() {
+        // An entry with the same text but no mark, as an older message would be, is not the steer.
+        let sameText = Sample.user(S.steer.text, id: "10", at: Sample.now)
+        let unmarked = rows(entries: S.retryEntries() + [sameText], steers: [steer(.waiting)])
+        #expect(unmarked.first { $0.id == "steer-op-steer" }?.steer == .waiting)
+        #expect(unmarked.first { $0.id == "steer-op-steer" }?.entry == nil)
+
+        // Two steers with the same text each find their own entry.
+        let second = TranscriptSteer(operationId: "op-2", text: S.steer.text, images: [], state: .waiting)
+        let secondEntry = Sample.user(
+            S.steer.text, id: "11", at: Sample.now, sent: .init(operationId: "op-2", steered: true))
+        let both = rows(entries: S.retryEntries() + [S.steerEntry, secondEntry], steers: [steer(.waiting), second])
+        #expect(both.first { $0.id == "steer-op-steer" }?.entry == "10")
+        #expect(both.first { $0.id == "steer-op-2" }?.entry == "11")
+        #expect(both.count { $0.steer != nil } == 2)
+    }
+
+    @Test func aSteerTheRunEndedBeforeReadingStartsANewTurn() {
+        // Pi placed it after the final answer: the server marks it not steered, and its bubble gives way to a turn.
+        let late = Sample.user(
+            S.steer.text, id: "10", at: Sample.now, sent: .init(operationId: operation, steered: false))
+        let rows = rows(entries: S.retryEntries(last: .succeeded(output: "")) + [late], steers: [steer(.unlisted)])
+        #expect(!rows.contains { $0.id == "steer-op-steer" })
+        #expect(rows.first { $0.entry == "10" }?.id == "u-10")
+        #expect(rows.first { $0.entry == "10" }?.steer == nil)
+    }
+
+    @Test func nothingAboveASteerFoldsWhenTheModelReadsIt() {
+        let waiting = rows(steers: [steer(.waiting)])
+        let read = rows(entries: S.retryEntries() + [S.steerEntry], steers: [steer(.unlisted)])
+        // Every row above the steer stays as it was: no "Worked for" line takes the steps' place.
+        let above = { (rows: [TranscriptRow]) in Array(rows.prefix { $0.id != "steer-op-steer" }.map(\.id)) }
+        #expect(above(read) == above(waiting))
+        #expect(!read.contains { if case .worked = $0.content { true } else { false } })
+        // The clock keeps counting from the turn's start.
+        #expect(read.last?.content == .status(.working(since: S.retryStart)))
+    }
+
+    @Test func aFinishedTurnFoldsEachPartWithTheSteerBetween() {
+        let done = S.retrySession(run: .completed("run-retry"))
+        let rows = rows(done, entries: S.steeredEntries(), steers: [])
+        let kinds = rows.map { row -> String in
+            switch row.content {
+            case .user: row.steer == nil ? "you" : "steer"
+            case .worked(_, let steps): "worked \(steps)"
+            case .reply: "reply"
+            default: "other"
+            }
+        }
+        #expect(kinds == ["you", "worked 6", "steer", "worked 1", "reply"])
+        // Each line opens the work log at its own part, which the work log splits the same way.
+        let parts = TranscriptLayout.turns(S.steeredEntries())
+        #expect(parts.map { $0.first?.id } == ["1", "10"])
+        let lines = rows.filter { if case .worked = $0.content { true } else { false } }
+        #expect(lines.map(\.turn) == ["1", "10"])
     }
 
     @Test func steersReadTogetherShareOneBadge() {
         let second = TranscriptSteer(
-            operationId: "op-second", text: "And log each retry.", images: [], after: "9", state: .waiting)
+            operationId: "op-second", text: "And log each retry.", images: [], state: .waiting)
         let waiting = rows(steers: [steer(.waiting), second]).filter { $0.steer != nil }
         #expect(waiting.map(\.joinsNextSteer) == [true, false])
         #expect(ChatScreen<Never, Never, Never>.gap(before: waiting[1], after: waiting[0]) == DSSpacing.xs)
@@ -140,31 +190,5 @@ struct TranscriptSteerTests {
         #expect(steer(.read).badge(isActive: false) == .read)
         #expect(steer(.unlisted).badge(isActive: true) == .waiting)
         #expect(steer(.unlisted).badge(isActive: false) == nil)
-    }
-}
-
-/// What the chat learns about steers it didn't send.
-struct SteerLogTests {
-    private let conversation = ConversationRef(session: "s", conversation: "1")
-
-    @Test func notesWaitingSteersOnlyOnce() {
-        var log = SteerLog()
-        let steer = Sample.pendingInput("Cap it.", run: "run-a")
-        log.note([steer], in: conversation, newest: "4")
-        log.note([steer], in: conversation, newest: "6")
-        #expect(log.steers.map(\.operationId) == [steer.operationId])
-        #expect(log.steers.first?.after == "4")
-        #expect(log.steers.first?.accepted == true)
-    }
-
-    @Test func leavesQueuedReadAndServerWrittenMessagesOut() {
-        var log = SteerLog()
-        log.note(
-            [
-                Sample.pendingInput("Then run the tests.", mode: .followUp, run: "run-q"),
-                Sample.pendingInput("Already read.", status: .running, run: "run-r"),
-                Sample.pendingInput(QuestionAnswers.declinedText, run: "run-a"),
-            ], in: conversation, newest: nil)
-        #expect(log.steers.isEmpty)
     }
 }
