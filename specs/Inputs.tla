@@ -52,7 +52,10 @@
   and guards unchanged; tool images wired into models/registry leave admission, cancel and delivery unchanged; the
   session title: acceptMessage also writes the provisional title in the same transaction as the accepted intent, and
   admit starts the title request only after admission returns, outside the gate; it reads and writes only the
-  session's title fields, never an intent, Pi or the gate, so every transition and guard here is unchanged).
+  session's title fields, never an intent, Pi or the gate, so every transition and guard here is unchanged; the steer
+  mark: messageInput now builds every person's message as a `cloud-swe.user` entry naming its operation ID, in the same
+  place and with the same refusal as before, and sent.ts only reads entries, so admission, dispatch, cancel and
+  delivery are unchanged).
 *)
 EXTENDS Naturals, FiniteSets
 

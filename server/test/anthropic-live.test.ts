@@ -1,7 +1,7 @@
 /**
  * Path: server/test/anthropic-live.test.ts
  * Used by: pnpm test.
- * Purpose: Sends the real model through the Worker with the Docker sandbox: a turn that must run a tool, its event stream and usage, a rewind the model must continue from, a server it must start with bash_background, and a wrong key's sanitized failure; and asks the real title model for a session title. Runs only with pnpm test --anthropic, and is billed.
+ * Purpose: Sends the real model through the Worker with the Docker sandbox: a turn that must run a tool, its event stream and usage, a steer sent during a command that joins its run, a rewind the model must continue from, a server it must start with bash_background, and a wrong key's sanitized failure; and asks the real title model for a session title. Runs only with pnpm test --anthropic, and is billed.
  */
 
 import assert from 'node:assert/strict';
@@ -126,6 +126,58 @@ test(
         const stored = await storedText(rig.storage);
         assert.equal(stored.includes(key), false, 'no Thread stores the key');
       });
+    } finally {
+      await rig.close();
+    }
+  },
+);
+
+test(
+  'a steer sent while the real model runs a command joins that run and is marked steered',
+  { skip: !live, timeout: 300_000 },
+  async () => {
+    const rig = await lifecycleRig({ ANTHROPIC_API_KEY: key });
+    rig.setAnswer(toAnthropic);
+
+    try {
+      const session = await rig.create();
+      await waitFor(
+        () => rig.boxState(session.workspace.id),
+        (state) => state === 'running',
+      );
+      const path = `/v1/sessions/${session.id}/conversations/1/messages`;
+      const word = `steer-${crypto.randomUUID().slice(0, 8)}`;
+
+      const first = await rig.accepted(
+        await rig.send(session.id, 'Use your bash tool to run `sleep 15 && echo slept`, then reply in one sentence.'),
+      );
+
+      // The command is running, so the steer waits for the boundary after its tool round.
+      await waitFor(
+        () => rig.snapshot(session.id),
+        (snapshot) => snapshot.live.tools.some((tool) => tool.name === 'bash' && tool.outcome.kind === 'running'),
+        60_000,
+      );
+
+      const steer = await rig.accepted(
+        await rig.api(path, {
+          operationId: crypto.randomUUID(),
+          text: `Also end your reply with the word ${word}.`,
+          mode: 'steer',
+        }),
+      );
+
+      const done = await waitFor(() => rig.session(session.id), runEnded, 120_000);
+      // The session reports its newest message's run.
+      assert.deepEqual(done.run, { kind: 'completed', runId: steer.runId });
+
+      const entries = (await rig.history(session.id)).entries;
+      const sent = entries.flatMap((entry) => (entry.kind === 'message' && entry.sent ? [entry.sent] : []));
+      assert.deepEqual(sent, [
+        { operationId: first.operationId, steered: false },
+        { operationId: steer.operationId, steered: true },
+      ]);
+      assert.match(assistantText(entries), new RegExp(word), 'the model read the steer');
     } finally {
       await rig.close();
     }

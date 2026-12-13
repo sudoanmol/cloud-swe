@@ -200,7 +200,7 @@ async function dispatchPrepared(
   previousMessage: string | undefined,
   built?: MessageInput,
 ): Promise<Result<OperationReceipt>> {
-  const input = built ?? (await messageInput(host, operation.request.text, operation.request.attachments));
+  const input = built ?? (await messageInput(host, operation.request, !operation.system));
 
   if (!input) {
     // An admitted message whose upload is gone since must not stay unresolved and hold the session.
@@ -313,7 +313,7 @@ export async function submitMessage(
     if (refused) return refused;
 
     // Built before the intent is written, so a message whose upload is missing leaves no intent behind.
-    input = await messageInput(host, request.text, request.attachments);
+    input = await messageInput(host, request, !system);
 
     if (!input) return failure('attachment_not_found');
 
