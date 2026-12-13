@@ -28,8 +28,6 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     let requests: Requests
     let menu: Menu
 
-    /// When this phone first saw each live tool call: the live layer carries no start time.
-    @State private var liveStarts: [ToolCallID: Date] = [:]
     @State private var isAskingToCompact = false
     /// True while a Try again is on its way, so a second tap doesn't send the message twice.
     @State private var isRetrying = false
@@ -96,7 +94,6 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
                 isKeyboardUp = false
             }
-            .onChange(of: store.live.tools.map(\.id), initial: true) { _, ids in noteLiveTools(ids) }
             .alert("Couldn't do that", isPresented: failureShown) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -118,8 +115,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
 
     private var rows: [TranscriptRow] {
         TranscriptLayout.rows(
-            entries: store.entries, live: store.live, session: store.session, liveStarts: liveStarts,
-            steers: steering.steers)
+            entries: store.entries, live: store.live, session: store.session, steers: steering.steers)
     }
 
     private var transcript: some View {
@@ -381,13 +377,6 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         case .web, nil:
             return .systemAction
         }
-    }
-
-    private func noteLiveTools(_ ids: [ToolCallID]) {
-        let now = clock()
-        var starts = liveStarts.filter { ids.contains($0.key) }
-        for id in ids where starts[id] == nil { starts[id] = now }
-        if starts != liveStarts { liveStarts = starts }
     }
 
     private var failureShown: Binding<Bool> {

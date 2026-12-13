@@ -14,6 +14,7 @@
 //   ListRows.swift      — DSGroupedCard, DSSettingsBadgeTone, DSSettingsRow, DSActionRow, DSMenuRow.
 //   HeadersAndCards.swift — DSSheetHeader (centered & titled-subtitle), DSBannerCard (neutral/compact/warning/error), DSDockedRequestCard, DSEmptyStateView.
 //   CodeText.swift      — DSInlineCode, DSCodeBlock & DSCodeLine (space-only wrapping with hanging indent, never mid-word), DSCodeWrapper.
+//   Shimmer.swift       — .dsShimmer(): the highlight that sweeps across a live line of text, still under Reduce Motion.
 //   ComposerShell.swift — DSComposerShell (normal + voice listening modes, attachments, fixed bottom row), DSComposerBannerStrip, DSTodoStrip.
 
 import CoreText

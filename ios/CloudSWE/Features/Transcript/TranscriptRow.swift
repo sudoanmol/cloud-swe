@@ -9,15 +9,15 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
         case answers([QuestionAnswers.Pair])
         /// "Thought for 4s": the reply began with reasoning. Nil seconds when there is nothing to measure from.
         case thought(seconds: Int?)
-        /// The live reply is still in its reasoning.
+        /// The live reply is still in its reasoning: "Thinking", shimmering.
         case thinking
         /// A reply's markdown.
         case reply(String)
         case tool(ToolSummary)
         /// "Ran 3 commands in parallel": finished commands from one model answer.
         case commands(count: Int)
-        /// A call in progress, with the time it started when known.
-        case running(ToolSummary, startedAt: Date?)
+        /// A call in progress: "Running pnpm test", shimmering.
+        case running(ToolSummary)
         /// A command whose outcome the server can't tell yet.
         case uncertain(command: String)
         /// "Worked for 6m 12s · 14 steps", standing in for a finished turn's steps.

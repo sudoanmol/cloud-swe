@@ -16,13 +16,11 @@ nonisolated enum TranscriptLayout {
     }
 
     /// - Parameters:
-    ///   - liveStarts: when this phone first saw each live tool call, since the live layer has no start time.
     ///   - steers: messages sent into a running turn that the phone shows before their entries. One without its entry
     ///     yet is a bubble after the live rows. Its entry, found by operation ID, takes its place: under the same row
     ///     ID with the "Steer" badge when the server marked it steered.
     static func rows(
-        entries: [Entry], live: LiveState, session: Session?, liveStarts: [ToolCallID: Date] = [:],
-        steers: [TranscriptSteer] = []
+        entries: [Entry], live: LiveState, session: Session?, steers: [TranscriptSteer] = []
     ) -> [TranscriptRow] {
         let segments = split(entries)
         let expandsLastTurn = isActive(session: session, live: live)
@@ -47,7 +45,7 @@ nonisolated enum TranscriptLayout {
             if case .turn(let parts) = segments[index] { WorkLogLayout.clockStart(of: parts.flatMap(\.self)) } else { nil }
         }
         if expandsLastTurn {
-            builder.live(live, committed: Set(entries.compactMap(\.toolActivity?.id)), starts: liveStarts)
+            builder.live(live, committed: Set(entries.compactMap(\.toolActivity?.id)))
         }
         let arrived = Set(entries.compactMap { $0.sent?.operationId })
         for steer in steers where !arrived.contains(steer.operationId) {
@@ -268,7 +266,7 @@ nonisolated private struct Builder {
     }
 
     /// The streaming reply and the calls running now, after the committed entries.
-    mutating func live(_ live: LiveState, committed: Set<ToolCallID>, starts: [ToolCallID: Date]) {
+    mutating func live(_ live: LiveState, committed: Set<ToolCallID>) {
         if let message = live.message {
             group += 1
             let text = message.content.text
@@ -284,7 +282,7 @@ nonisolated private struct Builder {
             if tool.isUncertain {
                 append(.uncertain(command: summary.runningText), id: id, entry: nil)
             } else {
-                append(.running(summary, startedAt: starts[tool.id]), id: id, entry: nil)
+                append(.running(summary), id: id, entry: nil)
             }
         }
     }
@@ -323,7 +321,7 @@ nonisolated private struct Builder {
             append(.uncertain(command: summary.runningText), id: id, entry: entry.id)
         } else if !tool.isSettled {
             flush()
-            append(.running(summary, startedAt: entry.createdAt), id: id, entry: entry.id)
+            append(.running(summary), id: id, entry: entry.id)
         } else if summary.isCommand {
             commands.append(entry)
         } else {

@@ -40,9 +40,10 @@ struct TranscriptRowView: View {
                 .font(DSType.detail)
                 .foregroundStyle(DSColor.textSecondary)
         case .thinking:
-            Text("Thinking…")
+            Text("Thinking")
                 .font(DSType.detail)
                 .foregroundStyle(DSColor.textSecondary)
+                .dsShimmer()
         case .reply(let markdown):
             MarkdownView(markdown: markdown, isLive: row.entry == nil)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -68,11 +69,9 @@ struct TranscriptRowView: View {
             }
             .buttonStyle(DSPressButtonStyle(.row))
             .accessibilityHint("Opens the work log")
-        case .running(let summary, let startedAt):
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                RunningPill(summary: summary, seconds: startedAt.map { max(0, Int(clock().timeIntervalSince($0))) })
-            }
-            .onTapGesture { if summary.isCommand, let entry = row.entry { actions.openCommand(entry) } }
+        case .running(let summary):
+            LiveToolLine(summary: summary)
+                .onTapGesture { if summary.isCommand, let entry = row.entry { actions.openCommand(entry) } }
         case .uncertain(let command):
             UncertainCard(command: command)
         case .worked(let seconds, let steps):
@@ -376,33 +375,24 @@ struct ArcSpinner: View {
     }
 }
 
-private struct RunningPill: View {
+/// A call under way: its icon and "Running pnpm test", with a highlight sweeping across the words.
+private struct LiveToolLine: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let summary: ToolSummary
-    let seconds: Int?
 
     var body: some View {
-        HStack(spacing: DSSpacing.sm) {
-            ArcSpinner()
-                .frame(width: 18)
-            summary.styledText(prose: DSType.footnote, code: DSType.codeSmall)
-                .foregroundStyle(DSColor.textPrimary)
+        HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
+            ToolIcon(icon: summary.icon)
+            summary.activeStyledText(prose: DSType.detail, code: DSType.code)
+                .foregroundStyle(DSColor.textSecondary)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                 .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if let seconds {
-                Text(TranscriptFormat.duration(seconds))
-                    .font(DSType.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(DSColor.textSecondary)
-            }
+                .dsShimmer()
         }
-        .padding(.vertical, DSSpacing.md)
-        .padding(.horizontal, DSSpacing.md)
-        .background(DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Running \(summary.runningText)")
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(summary.activeText)
     }
 }
 
@@ -463,6 +453,12 @@ private struct SummarisedDivider: View {
 }
 
 extension ToolSummary {
+    /// "Running pnpm test" as one line: the verb in the text font and the target in the code font when it is code.
+    func activeStyledText(prose: Font, code: Font) -> Text {
+        guard let target else { return Text(activeVerb).font(prose) }
+        return Text("\(Text(activeVerb).font(prose)) \(Text(target).font(isTargetCode ? code : prose))")
+    }
+
     /// The verb and target as one line: the verb in the text font and the target in the code font when it is code.
     /// A shell command is the command alone, all code.
     func styledText(prose: Font, code: Font) -> Text {

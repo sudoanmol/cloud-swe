@@ -22,9 +22,8 @@ struct TranscriptLayoutTests {
         #expect(rows[4] == .commands(count: 3))
         guard case .tool(let edit) = rows[5] else { Issue.record("no edit row"); return }
         #expect(edit.verb == "Edited" && edit.added == 38 && edit.removed == 6)
-        guard case .running(let command, let startedAt) = rows[6] else { Issue.record("no running row"); return }
+        guard case .running(let command) = rows[6] else { Issue.record("no running row"); return }
         #expect(command.target == "pnpm --filter server test proxy")
-        #expect(startedAt == Sample.now.addingTimeInterval(-12))
         #expect(rows[7] == .status(.working(since: S.retryStart)))
     }
 
@@ -188,16 +187,14 @@ struct TranscriptLayoutTests {
         let live = Sample.live(
             "Running the proxy tests now.",
             tools: [Sample.toolActivity(outcome: .running(output: nil), callID: "toolu_live")])
-        let started = Sample.now.addingTimeInterval(-5)
         let rows = TranscriptLayout.rows(
-            entries: [Sample.user(id: "1", at: S.retryStart)], live: live, session: S.retrySession(),
-            liveStarts: ["toolu_live": started])
+            entries: [Sample.user(id: "1", at: S.retryStart)], live: live, session: S.retrySession())
         #expect(rows.map { $0.id }.suffix(3) == ["live-message", "live-toolu_live", "status"])
-        guard case .running(_, let startedAt) = rows[rows.count - 2].content else {
+        guard case .running(let summary) = rows[rows.count - 2].content else {
             Issue.record("no live tool row")
             return
         }
-        #expect(startedAt == started)
+        #expect(summary.activeText == "Running pnpm --filter server test proxy")
     }
 
     @Test func hidesTodoAndQuestionToolsFromTheSteps() {
