@@ -7,10 +7,8 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
         case user(text: String, images: [ImageRef])
         /// A message the server wrote for answered questions. Empty pairs mean the questions were declined.
         case answers([QuestionAnswers.Pair])
-        /// "Thought for 4s": the reply began with reasoning. Nil seconds when there is nothing to measure from.
-        case thought(seconds: Int?)
-        /// The live reply is still in its reasoning: "Thinking", shimmering.
-        case thinking
+        /// The model's reasoning: its first line, opening in place to the whole thought.
+        case thought(Thought)
         /// A reply's markdown.
         case reply(String)
         case tool(ToolSummary)
@@ -26,6 +24,25 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
         case summarised
         case status(StatusLine)
         case failure(RunFailure)
+    }
+
+    /// A thought, as its row shows it.
+    struct Thought: Hashable, Sendable {
+        /// The whole thought, as markdown. Empty when the provider kept it to itself (redacted thinking).
+        let text: String
+        /// The model is still writing it: "Thinking", shimmering, with its first line as it arrives.
+        let isLive: Bool
+        /// Open in place to the whole text.
+        var isExpanded = false
+
+        /// What the collapsed row reads: a leading heading or the first sentence (`ThoughtLine`).
+        var line: String { ThoughtLine.of(text) }
+
+        /// "Thinking" while the model writes it, "Thought" after.
+        var label: String { isLive ? "Thinking" : "Thought" }
+
+        /// Only a finished thought with words in it opens.
+        var canExpand: Bool { !isLive && !line.isEmpty }
     }
 
     /// The line under a turn that is still going.
@@ -74,7 +91,7 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
 
     var isToolLine: Bool {
         switch content {
-        case .tool, .commands, .running, .uncertain: true
+        case .tool, .commands, .running, .uncertain, .thought: true
         default: false
         }
     }

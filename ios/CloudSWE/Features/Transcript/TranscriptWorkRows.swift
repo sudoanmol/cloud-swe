@@ -1,0 +1,137 @@
+import SwiftUI
+
+/// The leading icon of a work row: muted, in one column so the words of every work row line up.
+struct WorkIcon: View {
+    static let width: CGFloat = 18
+
+    let systemName: String
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(DSColor.iconMuted)
+            .frame(width: Self.width)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The chevron after a row that opens in place: right while closed, down while open.
+struct DisclosureChevron: View {
+    let isExpanded: Bool
+
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(DSColor.chevron)
+            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Thought
+
+/// A thought: a quiet row with its first line, opening in place to the whole text. While the model writes it, it reads
+/// "Thinking" under a sweeping highlight, with the first line under it as it arrives.
+struct ThoughtRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let thought: TranscriptRow.Thought
+    let toggle: () -> Void
+
+    var body: some View {
+        if thought.isLive {
+            live
+        } else if thought.canExpand {
+            VStack(alignment: .leading, spacing: DSSpacing.sm) {
+                Button(action: toggle) { header }
+                    .buttonStyle(DSPressButtonStyle(.row))
+                    .accessibilityLabel("Thought: \(thought.line)")
+                    .accessibilityValue(thought.isExpanded ? "Open" : "Closed")
+                    .accessibilityHint(thought.isExpanded ? "Hides the whole thought" : "Shows the whole thought")
+                if thought.isExpanded {
+                    ThoughtBody(markdown: thought.text)
+                        .padding(.leading, WorkIcon.width + DSSpacing.sm)
+                        .transition(.opacity)
+                }
+            }
+        } else {
+            HStack(spacing: DSSpacing.sm) {
+                WorkIcon(systemName: "brain")
+                Text(thought.label)
+                    .font(DSType.detail)
+                    .foregroundStyle(DSColor.textSecondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
+            WorkIcon(systemName: "brain")
+            // Open, the whole text starts with this line: the row says what it is instead.
+            Text(thought.isExpanded ? thought.label : thought.line)
+                .font(DSType.detail)
+                .foregroundStyle(DSColor.textSecondary)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                .multilineTextAlignment(.leading)
+            DisclosureChevron(isExpanded: thought.isExpanded)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private var live: some View {
+        HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
+            WorkIcon(systemName: "brain")
+            VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
+                Text(thought.label)
+                    .font(DSType.detail)
+                    .foregroundStyle(DSColor.textSecondary)
+                    .dsShimmer()
+                if !thought.line.isEmpty {
+                    Text(thought.line)
+                        .font(DSType.detail)
+                        .foregroundStyle(DSColor.textTertiary)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                        .contentTransition(.opacity)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A thought's whole text, muted and one size down, in a box of its own height up to a cap. A longer thought scrolls
+/// inside the box, and fades out at the bottom while there is more below.
+private struct ThoughtBody: View {
+    /// About twelve lines of `detail` text: enough to read a thought without losing the chat around it.
+    static let cap: CGFloat = 240
+    static let fade: CGFloat = 32
+
+    let markdown: String
+    @State private var height: CGFloat = 0
+    @State private var isAtEnd = false
+
+    var body: some View {
+        ScrollView {
+            MarkdownView(markdown: markdown, style: .thought)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: min(height, Self.cap))
+        .onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.y + $0.containerSize.height >= $0.contentSize.height - 1 }) {
+            _, atEnd in isAtEnd = atEnd
+        }
+        .mask {
+            VStack(spacing: 0) {
+                Rectangle()
+                LinearGradient(colors: [.black, .black.opacity(fades ? 0 : 1)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: Self.fade)
+            }
+        }
+    }
+
+    private var fades: Bool { height > Self.cap && !isAtEnd }
+}

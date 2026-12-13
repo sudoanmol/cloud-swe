@@ -19,13 +19,15 @@ nonisolated enum TranscriptLayout {
     ///   - steers: messages sent into a running turn that the phone shows before their entries. One without its entry
     ///     yet is a bubble after the live rows. Its entry, found by operation ID, takes its place: under the same row
     ///     ID with the "Steer" badge when the server marked it steered.
+    ///   - expanded: the IDs of the rows the person opened in place.
     static func rows(
-        entries: [Entry], live: LiveState, session: Session?, steers: [TranscriptSteer] = []
+        entries: [Entry], live: LiveState, session: Session?, steers: [TranscriptSteer] = [],
+        expanded: Set<String> = []
     ) -> [TranscriptRow] {
         let segments = split(entries)
         let expandsLastTurn = isActive(session: session, live: live)
         let lastTurn = segments.lastIndex { if case .turn = $0 { true } else { false } }
-        var builder = Builder(questions: session?.questions ?? [])
+        var builder = Builder(questions: session?.questions ?? [], expanded: expanded)
 
         for (index, segment) in segments.enumerated() {
             switch segment {
@@ -168,6 +170,8 @@ nonisolated struct RetryMessage: Hashable, Sendable {
 /// Appends rows in order and keeps the group count.
 nonisolated private struct Builder {
     let questions: [Question]
+    /// The rows the person opened in place.
+    let expanded: Set<String>
     var rows: [TranscriptRow] = []
     var group = 0
     /// Finished commands of the current group, folded into one row when there are several.
@@ -175,8 +179,9 @@ nonisolated private struct Builder {
     /// The first entry of the turn being built: the work log row's way into that turn's steps.
     var turn: EntryID?
 
-    init(questions: [Question]) {
+    init(questions: [Question], expanded: Set<String>) {
         self.questions = questions
+        self.expanded = expanded
     }
 
     mutating func append(
@@ -245,7 +250,7 @@ nonisolated private struct Builder {
 
     private mutating func expanded(part turn: [Entry]) {
         self.turn = turn.first?.id
-        for (index, entry) in turn.enumerated() {
+        for entry in turn {
             switch entry.body {
             case .message(let message) where message.role.known == .user:
                 flush()
@@ -254,8 +259,7 @@ nonisolated private struct Builder {
             case .message(let message):
                 flush()
                 group += 1
-                let previous = index > 0 ? turn[index - 1].createdAt : nil
-                assistant(entry, message.content, after: previous)
+                assistant(entry, message.content)
             case .tool(let tool):
                 self.tool(entry, tool)
             case .native, .unknown:
@@ -269,11 +273,10 @@ nonisolated private struct Builder {
     mutating func live(_ live: LiveState, committed: Set<ToolCallID>) {
         if let message = live.message {
             group += 1
-            let text = message.content.text
-            if let text {
+            if let text = message.content.text {
                 append(.reply(text), id: "live-message", entry: nil)
-            } else if message.content.contains(where: \.isReasoning) {
-                append(.thinking, id: "live-message", entry: nil)
+            } else if let thought = message.content.latestReasoning {
+                append(.thought(.init(text: thought, isLive: true)), id: "live-message", entry: nil)
             }
         }
         for tool in live.tools where !committed.contains(tool.id) {
@@ -302,11 +305,11 @@ nonisolated private struct Builder {
         }
     }
 
-    private mutating func assistant(_ entry: Entry, _ content: [ContentBlock], after previous: Date?) {
-        if content.contains(where: \.isReasoning) {
-            let seconds = previous.map { Int(entry.createdAt.timeIntervalSince($0).rounded()) }
-            append(.thought(seconds: seconds.flatMap { $0 > 0 ? $0 : nil }), id: "t-\(entry.id.rawValue)",
-                entry: entry.id)
+    private mutating func assistant(_ entry: Entry, _ content: [ContentBlock]) {
+        if let reasoning = content.reasoning {
+            let id = "t-\(entry.id.rawValue)"
+            let thought = TranscriptRow.Thought(text: reasoning, isLive: false, isExpanded: expanded.contains(id))
+            append(.thought(thought), id: id, entry: entry.id)
         }
         if let text = content.text {
             append(.reply(text), id: "r-\(entry.id.rawValue)", entry: entry.id)
@@ -377,11 +380,17 @@ nonisolated fileprivate extension [ContentBlock] {
         }
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
-}
 
-nonisolated fileprivate extension ContentBlock {
-    var isReasoning: Bool {
-        if case .reasoning = self { true } else { false }
+    /// The reasoning blocks joined, empty when every one is (redacted thinking); nil when there are none.
+    var reasoning: String? {
+        let parts = compactMap { block -> String? in if case .reasoning(let text) = block { text } else { nil } }
+        return parts.isEmpty ? nil : parts.filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    /// The newest reasoning block with words in it, the one the model is writing now; empty when it is redacted.
+    var latestReasoning: String? {
+        let parts = compactMap { block -> String? in if case .reasoning(let text) = block { text } else { nil } }
+        return parts.isEmpty ? nil : parts.last { !$0.isEmpty } ?? ""
     }
 }
 

@@ -17,6 +17,8 @@ struct TranscriptActions {
     /// A steer the model hasn't read, by its operation ID: back into the composer, or dropped.
     var takeBack: (OperationID) -> Void = { _ in }
     var discard: (OperationID) -> Void = { _ in }
+    /// Opens or closes a row in place, by its ID.
+    var toggle: (String) -> Void = { _ in }
 }
 
 /// One `TranscriptRow`.
@@ -35,15 +37,8 @@ struct TranscriptRowView: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
         case .answers(let pairs):
             AnswersBubble(pairs: pairs)
-        case .thought(let seconds):
-            Text(seconds.map { "Thought for \($0)s" } ?? "Thought")
-                .font(DSType.detail)
-                .foregroundStyle(DSColor.textSecondary)
-        case .thinking:
-            Text("Thinking")
-                .font(DSType.detail)
-                .foregroundStyle(DSColor.textSecondary)
-                .dsShimmer()
+        case .thought(let thought):
+            ThoughtRow(thought: thought) { actions.toggle(row.id) }
         case .reply(let markdown):
             MarkdownView(markdown: markdown, isLive: row.entry == nil)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -290,11 +285,7 @@ private struct ToolIcon: View {
     let icon: ToolSummary.Icon
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(DSColor.iconMuted)
-            .frame(width: 18)
-            .accessibilityHidden(true)
+        WorkIcon(systemName: symbol)
     }
 
     private var symbol: String {

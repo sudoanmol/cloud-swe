@@ -20,6 +20,15 @@ private enum TranscriptGallery {
             GalleryEntry("chat", state: "running", title: "Chat running") {
                 GalleryChat(S.snapshot(S.retrySession(), S.retryEntries()))
             },
+            GalleryEntry("chat", state: "thinking", title: "Thinking, streaming") {
+                GalleryChat(
+                    S.snapshot(
+                        S.retrySession(), S.retryEntries(last: .succeeded(output: Sample.testOutput)),
+                        live: S.thinkingLive))
+            },
+            GalleryEntry("chat", state: "thought-open", title: "A thought opened") {
+                GalleryChat(S.snapshot(S.retrySession(), S.retryEntries()), expanded: ["t-2"])
+            },
             GalleryEntry("chat", state: "done", title: "Chat done") {
                 GalleryChat(S.snapshot(S.darkSession(), S.darkEntries()))
             },
@@ -138,10 +147,15 @@ private struct GalleryChat: View {
     @State private var service: SampleService
     @State private var outbox: Outbox
     @State private var composer: ComposerModel
+    private var expanded: Set<String> = []
     private var isStreaming = false
     private var refusesLater = false
 
-    init(_ snapshot: Snapshot, editing target: EntryID? = nil, confirming: Bool = false) {
+    /// `expanded` are the rows open in place.
+    init(
+        _ snapshot: Snapshot, editing target: EntryID? = nil, confirming: Bool = false, expanded: Set<String> = []
+    ) {
+        self.expanded = expanded
         let service = SampleService(.chats)
         let store = ConversationStore(snapshot: snapshot)
         let outbox = Self.outbox(service)
@@ -190,7 +204,7 @@ private struct GalleryChat: View {
                         attachments: message.images.isEmpty ? nil : message.images),
                     to: conversation)
             },
-            quote: { _ in }, steering: composer.steering(in: context), clock: { Sample.now },
+            quote: { _ in }, steering: composer.steering(in: context), clock: { Sample.now }, expanded: expanded,
             composer: {
                 ComposerView(model: composer, context: context, modelName: "Opus 5.5", modelEffort: "Medium")
             },

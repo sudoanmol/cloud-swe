@@ -4,18 +4,24 @@ import Textual
 /// A chat reply's markdown, in the app's type and colours. The only file that imports Textual, so the library can
 /// be swapped here. The whole text is parsed again when it changes, which is how a streaming reply updates.
 struct MarkdownView: View {
+    /// A reply is the chat's prose. A thought is set one size down and muted, so it never reads as the answer.
+    enum Style {
+        case reply, thought
+    }
+
     let markdown: String
     /// The reply is still being written, so its end may be half a table, link or bold run.
     var isLive = false
+    var style = Style.reply
 
     var body: some View {
         StructuredText(LineBreaks.kept(isLive ? LiveMarkdown.settled(markdown) : markdown), parser: ChatMarkdownParser())
-            .font(DSType.body)
-            .foregroundStyle(DSColor.textPrimary)
-            .lineSpacing(4)
+            .font(style == .reply ? DSType.body : DSType.detail)
+            .foregroundStyle(style == .reply ? DSColor.textPrimary : DSColor.textSecondary)
+            .lineSpacing(style == .reply ? 4 : 2)
             .textual.inlineStyle(
                 InlineStyle()
-                    .code(.font(DSType.code))
+                    .code(.font(style == .reply ? DSType.code : DSType.codeSmall))
                     .strong(.fontWeight(.semibold))
                     .link(.foregroundColor(DSColor.link))
             )

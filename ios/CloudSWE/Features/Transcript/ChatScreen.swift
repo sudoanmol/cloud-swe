@@ -48,6 +48,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     /// How tall the rows are, and how much of the transcript shows between the header and the dock.
     @State private var rowsHeight: CGFloat = 0
     @State private var visibleHeight: CGFloat = 0
+    /// The rows opened in place (a thought, a group of calls, a finished turn's work), kept while the chat is open.
+    @State private var expanded: Set<String>
     /// The images messages sent, fetched once each while the chat is open.
     @State private var images: ToolImageCache
     @State private var failure: String?
@@ -56,7 +58,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         store: ConversationStore, service: any CloudService, editing: EntryID?,
         beginEdit: @escaping (EntryID, String) -> Void, send: @escaping ChatSend,
         quote: @escaping (String) -> Void, steering: ChatSteering = ChatSteering(),
-        clock: @escaping () -> Date = Date.init,
+        clock: @escaping () -> Date = Date.init, expanded: Set<String> = [],
         @ViewBuilder composer: () -> Composer, @ViewBuilder requests: () -> Requests,
         @ViewBuilder menu: () -> Menu
     ) {
@@ -71,6 +73,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         self.composer = composer()
         self.requests = requests()
         self.menu = menu()
+        _expanded = State(initialValue: expanded)
         _images = State(initialValue: ToolImageCache(service: service, session: store.conversation.session))
     }
 
@@ -115,7 +118,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
 
     private var rows: [TranscriptRow] {
         TranscriptLayout.rows(
-            entries: store.entries, live: store.live, session: store.session, steers: steering.steers)
+            entries: store.entries, live: store.live, session: store.session, steers: steering.steers,
+            expanded: expanded)
     }
 
     private var transcript: some View {
@@ -331,7 +335,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             newChat: { navigator.present(.newChat) },
             image: { [images] ref in try await images.image(ref) },
             takeBack: steering.takeBack,
-            discard: steering.discard)
+            discard: steering.discard,
+            toggle: toggle)
     }
 
     /// "Try again" on a failed run sends the person's message that started it again, as a new message, or "Try
@@ -345,6 +350,13 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         run {
             defer { isRetrying = false }
             try await send(message, store.conversation)
+        }
+    }
+
+    /// Opens or closes a row in place. The rows below it move, so following waits: the person is reading here.
+    private func toggle(_ id: String) {
+        withAnimation(reduceMotion ? nil : DSMotion.standard) {
+            if expanded.remove(id) == nil { expanded.insert(id) }
         }
     }
 

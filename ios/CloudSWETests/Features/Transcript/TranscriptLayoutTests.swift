@@ -15,7 +15,7 @@ struct TranscriptLayoutTests {
         let rows = rows(S.retrySession(), S.retryEntries())
         try #require(rows.count == 8)
         #expect(rows[0] == .user(text: Sample.user().userText, images: []))
-        #expect(rows[1] == .thought(seconds: 4))
+        #expect(rows[1] == .thought(.init(text: S.retryThought, isLive: false)))
         #expect(rows[2] == .reply("I'll find where the proxy forwards pushes, then wrap the upstream call in a bounded retry."))
         guard case .tool(let read) = rows[3] else { Issue.record("no read row"); return }
         #expect(read.verb == "Read" && read.target == "git/proxy.ts")
@@ -25,6 +25,54 @@ struct TranscriptLayoutTests {
         guard case .running(let command) = rows[6] else { Issue.record("no running row"); return }
         #expect(command.target == "pnpm --filter server test proxy")
         #expect(rows[7] == .status(.working(since: S.retryStart)))
+    }
+
+    // MARK: Thoughts
+
+    @Test func aThoughtReadsItsHeadingOrFirstSentence() {
+        #expect(ThoughtLine.of(S.retryThought) == "Finding where pushes give up")
+        #expect(ThoughtLine.of("The push path forwards once. Then it gives up.") == "The push path forwards once.")
+        #expect(
+            ThoughtLine.of("Read [`proxy.ts`](git/proxy.ts) and **retry** on `429`, *not* `403`") ==
+                "Read proxy.ts and retry on 429, not 403")
+        #expect(ThoughtLine.of("- Check `src/**` first") == "Check src/** first")
+        #expect(ThoughtLine.of("") == "")
+    }
+
+    @Test func aThoughtOpensInPlaceOnlyWhenTheRowIsExpanded() throws {
+        let closed = TranscriptLayout.rows(entries: S.retryEntries(), live: .idle, session: S.retrySession())
+        let open = TranscriptLayout.rows(
+            entries: S.retryEntries(), live: .idle, session: S.retrySession(), expanded: ["t-2"])
+        guard case .thought(let shut) = try #require(closed.first { $0.id == "t-2" }).content,
+            case .thought(let opened) = try #require(open.first { $0.id == "t-2" }).content
+        else { Issue.record("no thought rows"); return }
+        #expect(!shut.isExpanded && opened.isExpanded)
+        #expect(opened.canExpand && opened.label == "Thought")
+    }
+
+    @Test func aRedactedThoughtSaysThoughtAndDoesNotOpen() throws {
+        let entries = [
+            Sample.user(id: "1", at: S.retryStart),
+            Sample.assistant(nil, reasoning: "", id: "2", at: S.retryStart.addingTimeInterval(4)),
+        ]
+        let rows = TranscriptLayout.rows(entries: entries, live: .idle, session: S.retrySession())
+        guard case .thought(let thought) = try #require(rows.first { $0.id == "t-2" }).content else {
+            Issue.record("no thought row"); return
+        }
+        #expect(thought.text.isEmpty && thought.label == "Thought" && !thought.canExpand)
+    }
+
+    @Test func theLiveThoughtStreamsItsNewestBlock() throws {
+        let live = LiveState(
+            message: .init(createdAt: Sample.now, content: [.reasoning("First idea."), .reasoning("Second idea. More.")]),
+            tools: [], toolsTruncated: false)
+        let rows = TranscriptLayout.rows(
+            entries: [Sample.user(id: "1", at: S.retryStart)], live: live, session: S.retrySession())
+        guard case .thought(let thought) = try #require(rows.first { $0.id == "live-message" }).content else {
+            Issue.record("no live thought"); return
+        }
+        #expect(thought.isLive && thought.label == "Thinking" && thought.line == "Second idea.")
+        #expect(!thought.canExpand)
     }
 
     @Test func namesTheFirstPageOfAWebFetch() throws {

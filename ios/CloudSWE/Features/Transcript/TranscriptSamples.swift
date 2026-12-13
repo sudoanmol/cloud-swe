@@ -54,8 +54,7 @@ nonisolated enum TranscriptSamples {
         }
         return [
             Sample.user(id: "1", at: retryStart),
-            Sample.assistant(
-                reasoning: "The push path forwards once and gives up on any error.", id: "2", at: at(4)),
+            Sample.assistant(reasoning: retryThought, id: "2", at: at(4)),
             Sample.tool("read", arguments: ["path": .string("git/proxy.ts")], outcome: .succeeded(output: nil), id: "3",
                 at: at(10)),
             bash("4", "rg -n \"push\" server/src/git"),
@@ -70,6 +69,30 @@ nonisolated enum TranscriptSamples {
                 at: Sample.now.addingTimeInterval(-12)),
         ]
     }
+
+    /// The retry run's first thought: a heading, then paragraphs long enough to scroll inside its box.
+    static let retryThought = """
+        **Finding where pushes give up**
+
+        The push path forwards once and gives up on any error. GitHub answers a burst of pushes with `429`, and \
+        sometimes a `503` when it is busy, so a single attempt fails a push that would pass a second later.
+
+        I'll read `git/proxy.ts` first to see how the upstream call is made, then check the tests that cover it:
+
+        - whether a retry can resend the body (a stream can be read once)
+        - how long a push may wait before the sandbox's `git` gives up
+        - which statuses mean "try again" and which mean "stop": a `403` is a wrong token, never a busy server
+
+        If the body is a stream I'll buffer it up to the 32 MiB cap and send anything larger once, as today. The \
+        wait should double with jitter, so two sandboxes pushing at once don't retry in step.
+        """
+
+    /// The retry run while the model is still thinking: the thought so far, streaming.
+    static let thinkingLive = LiveState(
+        message: .init(
+            createdAt: Sample.now.addingTimeInterval(-3),
+            content: [.reasoning("The proxy test passed. Next I should check the fetch path, which has no retry yet")]),
+        tools: [], toolsTruncated: false)
 
     // MARK: Dark mode for the scoreboard
 
