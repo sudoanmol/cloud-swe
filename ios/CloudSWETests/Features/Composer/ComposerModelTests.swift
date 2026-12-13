@@ -437,6 +437,29 @@ struct ComposerTakeBackTests {
         #expect(rig.model.overLimit == nil)
     }
 
+    /// A steered queued message the server refused after a relaunch names its images by ID, with no files held: they
+    /// are fetched back, and the draft being typed stays put.
+    @Test func aRefusedSteerHandedBackFetchesItsImagesByID() async throws {
+        let image: AttachmentID = "image-1"
+        let rig = ComposerRig(SampleState.darkModeChat)
+        rig.service.update {
+            $0.attachments[SampleAttachmentKey(id: image, original: false)] = AttachmentBytes(
+                data: pngData(width: 40, height: 30), mediaType: "image/png")
+        }
+        rig.model.text = "Half a thought"
+        rig.model.giveBack(
+            OutboxReturned(
+                session: rig.session,
+                message: SubmitMessageRequest(
+                    operationId: .random(), mode: .steer, text: "Then run the full suite.", attachments: [image]),
+                images: [], error: ServiceError.badAnswer(status: 500)))
+        #expect(rig.model.text == "Half a thought")
+        #expect(rig.model.kept?.text == "Then run the full suite.")
+        try await waitUntil { rig.model.kept?.images.first?.upload != nil }
+        #expect(rig.model.kept?.images.map(\.id) == [image])
+        #expect(rig.model.images.isEmpty)
+    }
+
     @Test func withdrawnMessagesBringEveryImageBackAndSayWhySendWaits() {
         let rig = ComposerRig(SampleState.darkModeChat)
         let first = (1...3).map { AttachmentID("first-\($0)") }

@@ -35,6 +35,11 @@ nonisolated struct OutboxItem: Hashable, Sendable, Identifiable {
         case rewind(
             conversation: ConversationRef, request: RewindRequest, message: SubmitMessageRequest,
             imageIDs: [AttachmentID], rewound: ConversationRef?)
+        /// A queued message steered now: the cancel that withdraws it (`queued`), then its text sent again as a
+        /// steer under its own operation ID. `withdrawn` once the cancel gave it back and the steer goes next.
+        case steerNow(
+            conversation: ConversationRef, cancel: CancelRunRequest, queued: OperationID, message: SubmitMessageRequest,
+            withdrawn: Bool)
     }
 
     enum Status: Hashable, Sendable {
@@ -65,6 +70,17 @@ nonisolated struct OutboxItem: Hashable, Sendable, Identifiable {
         case .submitMessage(let conversation, _, _): conversation
         case .cancelRun(let conversation, _): conversation
         case .rewind(let conversation, _, _, _, let rewound): rewound ?? conversation
+        case .steerNow(let conversation, _, _, _, _): conversation
+        }
+    }
+
+    /// The message this item sends, if it sends one: on its own, or after its first request.
+    var message: SubmitMessageRequest? {
+        switch kind {
+        case .createSession, .cancelRun: nil
+        case .startChat(_, let message, _, _), .submitMessage(_, let message, _), .rewind(_, _, let message, _, _),
+            .steerNow(_, _, _, let message, _):
+            message
         }
     }
 }
@@ -167,13 +183,15 @@ nonisolated struct OutboxStep: Sendable {
         case createChat(CreateSessionRequest)
         /// An edit's rewind, before its message.
         case rewind(ConversationRef, RewindRequest)
+        /// The cancel that withdraws a queued message, before its steer.
+        case withdraw(ConversationRef, CancelRunRequest, queued: OperationID)
         case mutate(OutboxItem.Kind)
     }
 
     enum Progress: Sendable {
         case uploadedImage(index: Int, original: Bool)
-        /// The record's own request was answered (a chat created, a rewind done); its follow-up message is next, to
-        /// the conversation given.
+        /// The record's own request was answered (a chat created, a rewind done, a queued message withdrawn); its
+        /// follow-up message is next, to the conversation given.
         case answered(OutboxAnswer, followUpTo: ConversationRef)
         case finished(OutboxAnswer)
     }
@@ -192,6 +210,12 @@ nonisolated struct OutboxStep: Sendable {
         if case .rewind(let conversation, let request, _, _, nil) = itemKind {
             return OutboxStep(
                 operationId: record.operationId, action: .rewind(conversation, request), skippedAnyUpload: false)
+        }
+        // A steer-now's cancel goes first: its steer goes only if the cancel withdrew the queued message.
+        if case .steerNow(let conversation, let cancel, let queued, _, false) = itemKind {
+            return OutboxStep(
+                operationId: record.operationId, action: .withdraw(conversation, cancel, queued: queued),
+                skippedAnyUpload: false)
         }
         if let session = record.imageSession {
             for (index, image) in record.images.enumerated() {
@@ -244,6 +268,14 @@ nonisolated struct OutboxStep: Sendable {
             let rewound = ConversationRef(session: conversation.session, conversation: receipt.conversationId)
             return .answered(.rewound(receipt), followUpTo: rewound)
 
+        case .withdraw(let conversation, let cancel, let queued):
+            let response = try await service.cancelRun(cancel, in: conversation)
+            // Its turn started first: nothing was withdrawn, so the steer is dropped and the item ends here.
+            guard response.restoredMessages.contains(where: { $0.operationId == queued }) else {
+                return .finished(.cancelledRun(response))
+            }
+            return .answered(.cancelledRun(response), followUpTo: conversation)
+
         case .mutate(.createSession(let request)):
             return .finished(.createdSession(try await service.createSession(request)))
 
@@ -260,6 +292,10 @@ nonisolated struct OutboxStep: Sendable {
         case .mutate(.rewind(_, _, let message, _, let rewound)):
             guard let rewound else { preconditionFailure("An edited message is sent only after its rewind") }
             return .finished(.submittedMessage(try await service.submitMessage(message, to: rewound)))
+
+        case .mutate(.steerNow(let conversation, _, _, let message, let withdrawn)):
+            guard withdrawn else { preconditionFailure("A steer is sent only after its queued message is withdrawn") }
+            return .finished(.submittedMessage(try await service.submitMessage(message, to: conversation)))
         }
     }
 }

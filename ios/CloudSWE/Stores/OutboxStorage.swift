@@ -25,15 +25,20 @@ nonisolated struct OutboxRecord: Hashable, Sendable, Codable {
     }
 
     /// A message that goes once the record's own request is answered, kept in the same record so the two are one
-    /// intent: a new chat's first message after its creation, or an edited message after the rewind before it. After
-    /// a restart the outbox finishes the first request and then sends the message, so a kill in between never leaves
-    /// an empty chat or a cut conversation without its new message. Its images are the record's `images`, uploaded
-    /// once the message's conversation is known.
+    /// intent: a new chat's first message after its creation, an edited message after the rewind before it, or a
+    /// queued message steered now after the cancel that withdraws it. After a restart the outbox finishes the first
+    /// request and then sends the message, so a kill in between never leaves an empty chat, a cut conversation or a
+    /// withdrawn message without its new message. Its images are the record's `images`, uploaded once the message's
+    /// conversation is known.
     struct FollowUp: Hashable, Sendable, Codable {
         let operationId: OperationID
         /// The message's UTF-8 JSON, encoded once like `requestBody`.
         let requestBody: Data
-        /// Where the message goes, set from the first request's answer: the new chat, or the rewind's new conversation.
+        /// On a cancel: the queued message it withdraws. The follow-up goes only if the cancel gave that one back;
+        /// if its turn started first, the follow-up is dropped and the message runs as it was.
+        var withdrawing: OperationID?
+        /// Where the message goes, set from the first request's answer: the new chat, the rewind's new conversation,
+        /// or the cancel's own.
         var session: SessionID?
         var conversation: ConversationID?
 
@@ -50,7 +55,8 @@ nonisolated struct OutboxRecord: Hashable, Sendable, Codable {
     /// UTF-8 JSON bytes produced once by `JSONEncoder.cloudSWE`.
     let requestBody: Data
     var images: [StoredImage]
-    /// On a `createSession` that starts a chat, and on every `rewind` (the edited message).
+    /// On a `createSession` that starts a chat, on every `rewind` (the edited message), and on a `cancelRun` that
+    /// steers a queued message now (the steer).
     var followUp: FollowUp?
 
     /// The session the images go to: the message's, or a follow-up's once its conversation is known.
@@ -93,10 +99,15 @@ nonisolated struct OutboxRecord: Hashable, Sendable, Codable {
             )
         case .cancelRun(let session, let conversation):
             let decoded = try decoder.decode(DecodedCancelRunRequest.self, from: requestBody)
-            return .cancelRun(
-                conversation: ConversationRef(session: session, conversation: conversation),
-                request: decoded.request
-            )
+            let chat = ConversationRef(session: session, conversation: conversation)
+            guard let followUp else { return .cancelRun(conversation: chat, request: decoded.request) }
+            guard let queued = followUp.withdrawing else {
+                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "A steer without its message"))
+            }
+            let message = try decoder.decode(DecodedSubmitMessageRequest.self, from: followUp.requestBody)
+            return .steerNow(
+                conversation: chat, cancel: decoded.request, queued: queued, message: message.request,
+                withdrawn: followUp.target != nil)
         case .rewind(let session, let conversation):
             let decoded = try decoder.decode(DecodedRewindRequest.self, from: requestBody)
             guard let followUp else {

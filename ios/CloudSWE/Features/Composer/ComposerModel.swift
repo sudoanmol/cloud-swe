@@ -295,10 +295,50 @@ final class ComposerModel {
     }
 
     /// The pill's arrow: a queued message goes to the agent now, as a steer. The server can't move a waiting message,
-    /// so it is withdrawn and sent again under a new operation ID, without passing through the composer. If its turn
-    /// started first, nothing comes back and it runs as it was.
+    /// so it is withdrawn and sent again under a new operation ID, without passing through the composer. The steer's
+    /// request is made now and saved with the cancel as one outbox item, so a kill in between still sends it. If its
+    /// turn started first, nothing is sent and it runs as it was; a steer the server refuses comes back to the
+    /// composer.
     func steerNow(_ input: PendingInput, in context: ComposerContext) {
-        cancel(input.runId, then: .steer, in: context)
+        guard case .chat(let outbox, _) = target, let conversation = context.conversation, cancels[input.runId] == nil
+        else { return }
+        let operation = OperationID.random()
+        // Its images are the session's already, so the steer names them by ID.
+        let steer = SubmitMessageRequest(
+            operationId: .random(), mode: .steer, text: input.text,
+            attachments: input.attachments.isEmpty ? nil : input.attachments)
+        cancels[input.runId] = operation
+        steerLog.record(steer, to: conversation, after: context.newestEntry)
+        Task {
+            defer { cancels[input.runId] = nil }
+            var withdrew = false
+            do {
+                let sent = try await outbox.steerNow(
+                    cancelling: CancelRunRequest(operationId: operation, runId: input.runId), queued: input.operationId,
+                    in: conversation, thenSend: steer
+                ) { response in
+                    withdrew = response.restoredMessages.contains { $0.operationId == input.operationId }
+                    noteCancelled(response, run: input.runId, in: context)
+                }
+                if sent == nil { steerLog.forget([steer.operationId]) } else { steerLog.accept(steer.operationId) }
+            } catch is CancellationError {
+            } catch ServiceError.signedOut {
+                // The outbox keeps the cancel and its steer, and sends both after sign-in.
+            } catch {
+                steerLog.forget([steer.operationId])
+                // The model took it first, or the run already ended: it runs as it was.
+                if !withdrew, (error as? ServiceError)?.code == .runNotActive { return }
+                noteMoved(error)
+                if withdrew {
+                    restore(
+                        [RestoredMessage(
+                            operationId: input.operationId, mode: input.mode, text: input.text,
+                            attachments: input.attachments)],
+                        in: conversation.session)
+                }
+                notice = Self.message(for: error)
+            }
+        }
     }
 
     /// Messages sent from this chat that the server hasn't taken yet: their images uploading, or no answer so far. An
@@ -332,17 +372,23 @@ final class ComposerModel {
         return uploaded < images ? .uploading(done: uploaded, of: images) : .sending
     }
 
-    /// The waiting messages to show as pills: those not yet picked up and not being taken back. A steer isn't one:
-    /// it shows in the transcript, as a bubble waiting to be read. A mode this build doesn't know stays a pill.
+    /// The waiting messages to show as pills: those not yet picked up and not being taken back or steered now. A
+    /// steer isn't one: it shows in the transcript, as a bubble waiting to be read. A mode this build doesn't know
+    /// stays a pill.
     func waiting(in context: ComposerContext) -> [PendingInput] {
-        context.waiting.filter {
+        var steering: Set<OperationID> = []
+        if case .chat(let outbox, _) = target {
+            for item in outbox.pending { if case .steerNow(_, _, let queued, _, _) = item.kind { steering.insert(queued) } }
+        }
+        return context.waiting.filter {
             $0.mode.known != .steer && cancels[$0.runId] == nil && !withdrawn.contains($0.runId)
+                && !steering.contains($0.operationId)
         }
     }
 
     /// What becomes of the messages a cancel gives back.
     private enum Withdrawn {
-        case restore, drop, steer
+        case restore, drop
     }
 
     private func cancel(_ run: RunID, then fate: Withdrawn, in context: ComposerContext) {
@@ -355,19 +401,8 @@ final class ComposerModel {
             defer { cancels[run] = nil }
             do {
                 let response = try await outbox.cancelRun(CancelRunRequest(operationId: operation, runId: run), in: conversation)
-                if run == context.activeRun { stopped.insert(run) }
-                // Only runs the session may still list are worth keeping hidden.
-                withdrawn.formIntersection(context.pending.map(\.runId))
-                withdrawn.insert(run)
-                // Steers taken back, discarded or returned by a stop leave the transcript.
-                steerLog.forget(response.restoredMessages.map(\.operationId))
-                switch fate {
-                case .restore: restore(response.restoredMessages, in: conversation.session)
-                case .drop: break
-                case .steer:
-                    await steer(
-                        response.restoredMessages, through: outbox, in: conversation, after: context.newestEntry)
-                }
+                noteCancelled(response, run: run, in: context)
+                if fate == .restore { restore(response.restoredMessages, in: conversation.session) }
             } catch let error as ServiceError where error.code == .runNotActive {
                 // The model took it first, or the run already ended: nothing to bring back.
             } catch is CancellationError {
@@ -378,28 +413,14 @@ final class ComposerModel {
         }
     }
 
-    /// Sends withdrawn messages again as steers, which show in the transcript at once like any steer. Each gets a new
-    /// operation ID, since its old one is the cancelled message's for good, and names its images by ID: they are the
-    /// session's already. One the server refuses comes back to the composer.
-    private func steer(
-        _ messages: [RestoredMessage], through outbox: Outbox, in conversation: ConversationRef, after newest: EntryID?
-    ) async {
-        for message in messages {
-            let request = SubmitMessageRequest(
-                operationId: .random(), mode: .steer, text: message.text,
-                attachments: message.attachments.isEmpty ? nil : message.attachments)
-            steerLog.record(request, to: conversation, after: newest)
-            do {
-                try await outbox.send(request, to: conversation)
-                steerLog.accept(request.operationId)
-            } catch {
-                if error is CancellationError || (error as? ServiceError) == .signedOut { continue }
-                steerLog.forget([request.operationId])
-                noteMoved(error)
-                restore([message], in: conversation.session)
-                notice = Self.message(for: error)
-            }
-        }
+    /// A cancel was answered: a stopped run's button stays put until the session says so, its withdrawn messages'
+    /// pills stay hidden until the session stops listing them, and steers it gave back leave the transcript.
+    private func noteCancelled(_ response: CancelRunResponse, run: RunID, in context: ComposerContext) {
+        if run == context.activeRun { stopped.insert(run) }
+        // Only runs the session may still list are worth keeping hidden.
+        withdrawn.formIntersection(context.pending.map(\.runId))
+        withdrawn.insert(run)
+        steerLog.forget(response.restoredMessages.map(\.operationId))
     }
 
     /// Puts withdrawn messages in the composer. A draft already there moves to the pill, unless one is kept already.

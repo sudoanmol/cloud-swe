@@ -73,9 +73,14 @@ extension ComposerModel {
     /// Brings back images a message already uploaded, under their IDs. Their model copies are fetched and sent
     /// again byte for byte, which the server treats as the same upload.
     func fetch(_ ids: [AttachmentID], in session: SessionID) {
-        guard case .chat(_, let service) = target else { return }
-        for id in ids {
-            draft.images.append(ComposerImage(id: id, state: .loading))
+        draft.images.append(contentsOf: fetching(ids, in: session))
+    }
+
+    /// Placeholders for images fetched back by ID, each filled in wherever it is by then: in the composer or in the
+    /// kept draft. None on the new-chat screen, which has no chat to fetch from.
+    private func fetching(_ ids: [AttachmentID], in session: SessionID) -> [ComposerImage] {
+        guard case .chat(_, let service) = target else { return [] }
+        return ids.map { id in
             Task {
                 do {
                     let bytes = try await service.attachment(id, in: session, original: false)
@@ -92,13 +97,20 @@ extension ComposerModel {
                     notice = "An image couldn't be brought back. Remove it, or add it again."
                 }
             }
+            return ComposerImage(id: id, state: .loading)
         }
     }
 
     /// A message the server refused with no one waiting, such as one sent again after a relaunch: it comes back with
-    /// its images like any refused message, and their thumbnails are made off the main actor.
+    /// its images like any refused message, and their thumbnails are made off the main actor. An image the outbox
+    /// held no file for, such as a steered queued message's, which named the session's images by ID, is fetched back.
     func giveBack(_ returned: OutboxReturned) {
-        let images = returned.images.map { ComposerImage(id: $0.id, state: .ready($0)) }
+        let files = Dictionary(returned.images.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let named = returned.message.attachments ?? returned.images.map(\.id)
+        let fetched = Dictionary(
+            fetching(named.filter { files[$0] == nil }, in: returned.session).map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first })
+        let images = named.compactMap { id in files[id].map { ComposerImage(id: id, state: .ready($0)) } ?? fetched[id] }
         putBack(ComposerDraft(text: returned.message.text, images: images), because: returned.error)
         for image in returned.images {
             Task {

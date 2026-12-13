@@ -83,8 +83,10 @@ extension ComposerModel {
     /// its strip was.
     func steers(in context: ComposerContext) -> [TranscriptSteer] {
         guard case .chat(let outbox, _) = target, let conversation = context.conversation else { return [] }
+        // By the message each item sends: a steer-now's item is its cancel's, and its steer is the message after it.
         let items = Dictionary(
-            outbox.pending(for: conversation.session).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            outbox.pending(for: conversation.session).compactMap { item in item.message.map { ($0.operationId, item) } },
+            uniquingKeysWith: { first, _ in first })
         return steerLog.steers.filter { $0.conversation == conversation }.compactMap { steer in
             let input = context.pending.first { $0.operationId == steer.operationId }
             if let input, cancels[input.runId] != nil || withdrawn.contains(input.runId) { return nil }
