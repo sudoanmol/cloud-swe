@@ -11,11 +11,10 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
         case thought(Thought)
         /// A reply's markdown.
         case reply(String)
-        case tool(ToolSummary)
-        /// "Ran 3 commands in parallel": finished commands from one model answer.
-        case commands(count: Int)
-        /// A call in progress: "Running pnpm test", shimmering.
-        case running(ToolSummary)
+        /// One tool call: a call on its own, or one of an open group's.
+        case tool(Call)
+        /// Tool calls in a row, as one line: "Read 3 files and ran 2 commands". Opens in place to its calls.
+        case group(ToolGroup)
         /// A command whose outcome the server can't tell yet.
         case uncertain(command: String)
         /// "Worked for 6m 12s · 14 steps", standing in for a finished turn's steps.
@@ -43,6 +42,35 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
 
         /// Only a finished thought with words in it opens.
         var canExpand: Bool { !isLive && !line.isEmpty }
+    }
+
+    /// One tool call, as its line shows it.
+    struct Call: Hashable, Sendable {
+        let summary: ToolSummary
+        /// The entry its detail opens: the call's own, or `ToolDetail.liveID(_:)` while the live layer holds it.
+        let opens: EntryID
+        /// Still running: "Running pnpm test", shimmering.
+        let isLive: Bool
+    }
+
+    /// Calls made one after another with no words between them, folded into one line.
+    struct ToolGroup: Hashable, Sendable {
+        /// "Read 3 files and ran 2 commands" (`ToolGroupSummary`).
+        let summary: String
+        /// How many calls it holds.
+        let count: Int
+        /// The committed entries it stands for, oldest first.
+        let entries: [EntryID]
+        /// What the group is doing now, while it is the running turn's newest work: "Running pnpm test", or
+        /// "Thinking". Nil once its calls have settled.
+        let activity: String?
+        /// The first line of the thought the model is writing now, under "Thinking".
+        let thought: String?
+        /// Its newest call failed.
+        let failed: Bool
+        var isExpanded = false
+
+        var isLive: Bool { activity != nil }
     }
 
     /// The line under a turn that is still going.
@@ -91,7 +119,7 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
 
     var isToolLine: Bool {
         switch content {
-        case .tool, .commands, .running, .uncertain, .thought: true
+        case .tool, .group, .uncertain, .thought: true
         default: false
         }
     }

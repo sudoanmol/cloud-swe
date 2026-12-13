@@ -13,18 +13,127 @@ struct TranscriptLayoutTests {
 
     @Test func showsEveryStepOfTheRunningTurn() throws {
         let rows = rows(S.retrySession(), S.retryEntries())
-        try #require(rows.count == 8)
+        try #require(rows.count == 7)
         #expect(rows[0] == .user(text: Sample.user().userText, images: []))
         #expect(rows[1] == .thought(.init(text: S.retryThought, isLive: false)))
         #expect(rows[2] == .reply("I'll find where the proxy forwards pushes, then wrap the upstream call in a bounded retry."))
-        guard case .tool(let read) = rows[3] else { Issue.record("no read row"); return }
-        #expect(read.verb == "Read" && read.target == "git/proxy.ts")
-        #expect(rows[4] == .commands(count: 3))
-        guard case .tool(let edit) = rows[5] else { Issue.record("no edit row"); return }
-        #expect(edit.verb == "Edited" && edit.added == 38 && edit.removed == 6)
-        guard case .running(let command) = rows[6] else { Issue.record("no running row"); return }
-        #expect(command.target == "pnpm --filter server test proxy")
-        #expect(rows[7] == .status(.working(since: S.retryStart)))
+        guard case .group(let reads) = rows[3] else { Issue.record("no group of reads: \(rows)"); return }
+        #expect(reads.summary == "Read 1 file and ran 3 commands" && reads.count == 4 && !reads.isLive)
+        #expect(rows[4] == .reply(S.retryBetween))
+        guard case .group(let edit) = rows[5] else { Issue.record("no live group: \(rows)"); return }
+        #expect(edit.summary == "Changed 1 file and ran 1 command")
+        #expect(edit.activity == "Running pnpm --filter server test proxy" && edit.isLive)
+        #expect(rows[6] == .status(.working(since: S.retryStart)))
+    }
+
+    // MARK: Groups
+
+    private func tool(_ id: EntryID, _ name: String, _ arguments: [String: JSONValue] = [:], outcome: ToolOutcome = .succeeded(output: nil)) -> Entry {
+        WorkLogSamples.tool(id, at: S.retryStart.addingTimeInterval(Double(id.rawValue) ?? 0), name, arguments, outcome: outcome)
+    }
+
+    private func calls(_ names: [String]) -> [ToolActivity] {
+        names.enumerated().compactMap { index, name in
+            let path: [String: JSONValue] = ["path": .string("file\(index).ts")]
+            return tool(EntryID("\(index + 2)"), name, name == "read" || name == "edit" ? path : [:]).toolActivity
+        }
+    }
+
+    @Test func aGroupNamesItsTwoLeadingKindsAndCountsTheRest() {
+        #expect(ToolGroupSummary.sentence(calls(["read", "read", "read", "bash", "bash"])) == "Read 3 files and ran 2 commands")
+        #expect(ToolGroupSummary.sentence(calls(["grep", "grep"])) == "Searched code 2 times")
+        // Commands and edits come before reads; what isn't named is counted, in the order the kinds first happened.
+        #expect(
+            ToolGroupSummary.sentence(calls(["read", "grep", "edit", "bash", "web_search"])) ==
+                "Changed 1 file, ran 1 command, and performed 3 other actions")
+        #expect(ToolGroupSummary.sentence(calls(["read", "web_search", "git"])) == "Read 1 file, searched the web 1 time, and performed 1 other action")
+    }
+
+    @Test func aFileReadTwiceCountsOnce() {
+        let reads = [tool("2", "read", ["path": .string("a.ts")]), tool("3", "read", ["path": .string("a.ts")])]
+        #expect(ToolGroupSummary.sentence(reads.compactMap(\.toolActivity)) == "Read 1 file")
+    }
+
+    @Test func wordsAnAnswerOrAnUnknownOutcomeEndAGroup() {
+        guard case .answered(let answered) = S.answeredQuestion.state else { Issue.record("no answer"); return }
+        let answer = Sample.user(QuestionAnswers.message(for: S.answeredQuestion.questions, answered), id: "5")
+        let entries = [
+            Sample.user(id: "1", at: S.retryStart),
+            tool("2", "read"), tool("3", "bash"),
+            Sample.assistant("Found it.", id: "4"),
+            tool("6", "read"), tool("7", "bash"),
+            answer,
+            tool("8", "read"), tool("9", "bash"),
+            tool("10", "bash", ["command": .string("pnpm test")], outcome: .uncertain(.init(operationId: "op", reason: "lost", output: nil))),
+            tool("11", "read"), tool("12", "bash"),
+        ]
+        let kinds = rows(S.flakySession, entries).map { row -> String in
+            switch row {
+            case .group: "group"
+            case .reply: "reply"
+            case .answers: "answers"
+            case .uncertain: "uncertain"
+            case .user: "user"
+            case .status: "status"
+            default: "other"
+            }
+        }
+        #expect(kinds == ["user", "group", "reply", "group", "answers", "group", "uncertain", "group", "status"])
+    }
+
+    @Test func aThoughtStaysInsideItsGroupAndALoneCallShowsItself() throws {
+        let entries = [
+            Sample.user(id: "1", at: S.retryStart),
+            Sample.assistant(nil, reasoning: "Read first.", id: "2"),
+            tool("3", "read", ["path": .string("a.ts")]),
+            Sample.assistant(nil, reasoning: "Now test.", id: "4"),
+            tool("5", "bash", ["command": .string("pnpm test")]),
+            Sample.assistant("Done.", id: "6"),
+            tool("7", "read", ["path": .string("b.ts")]),
+        ]
+        let closed = TranscriptLayout.rows(entries: entries, live: .idle, session: S.retrySession())
+        #expect(closed.map(\.id) == ["u-1", "g-toolu_3", "r-6", "x-toolu_7", "status"])
+        let open = TranscriptLayout.rows(entries: entries, live: .idle, session: S.retrySession(), expanded: ["g-toolu_3"])
+        #expect(open.map(\.id) == ["u-1", "g-toolu_3", "t-2", "x-toolu_3", "t-4", "x-toolu_5", "r-6", "x-toolu_7", "status"])
+        guard case .tool(let call) = try #require(open.first { $0.id == "x-toolu_5" }).content else {
+            Issue.record("no call row"); return
+        }
+        #expect(call.opens == "5" && !call.isLive)
+    }
+
+    @Test func theLiveTailGroupNamesWhatItIsDoingAndKeepsItsRowWhenACallCommits() throws {
+        let running = Sample.toolActivity(outcome: .running(output: nil), callID: "toolu_9")
+        let entries = [Sample.user(id: "1", at: S.retryStart), tool("2", "read", ["path": .string("a.ts")])]
+        let live = LiveState(message: nil, tools: [running], toolsTruncated: false)
+        let rows = TranscriptLayout.rows(entries: entries, live: live, session: S.retrySession(), expanded: ["g-toolu_2"])
+        guard case .group(let group) = try #require(rows.first { $0.id == "g-toolu_2" }).content else {
+            Issue.record("no live group: \(rows)"); return
+        }
+        #expect(group.activity == "Running pnpm --filter server test proxy" && group.isLive)
+        guard case .tool(let call) = try #require(rows.first { $0.id == "x-toolu_9" }).content else {
+            Issue.record("no live call row"); return
+        }
+        #expect(call.isLive && call.opens == ToolDetail.liveID("toolu_9"))
+
+        let thinking = LiveState(
+            message: .init(createdAt: Sample.now, content: [.reasoning("**Checking the output**\n\nIt passed.")]),
+            tools: [], toolsTruncated: false)
+        let next = TranscriptLayout.rows(
+            entries: entries + [tool("3", "bash", ["command": .string("pnpm test")])], live: thinking,
+            session: S.retrySession())
+        guard case .group(let after) = try #require(next.first { $0.id == "g-toolu_2" }).content else {
+            Issue.record("no group: \(next)"); return
+        }
+        #expect(after.activity == "Thinking" && after.thought == "Checking the output")
+    }
+
+    @Test func aGroupSaysWhenItsLastCallFailed() throws {
+        let failed = ToolOutcome.failed(.init(message: "exit 1", output: nil))
+        let entries = [Sample.user(id: "1", at: S.retryStart), tool("2", "read"), tool("3", "bash", outcome: failed)]
+        guard case .group(let group) = try #require(rows(S.retrySession(), entries).first { if case .group = $0 { true } else { false } }) else {
+            Issue.record("no group"); return
+        }
+        #expect(group.failed)
     }
 
     // MARK: Thoughts
@@ -237,12 +346,12 @@ struct TranscriptLayoutTests {
             tools: [Sample.toolActivity(outcome: .running(output: nil), callID: "toolu_live")])
         let rows = TranscriptLayout.rows(
             entries: [Sample.user(id: "1", at: S.retryStart)], live: live, session: S.retrySession())
-        #expect(rows.map { $0.id }.suffix(3) == ["live-message", "live-toolu_live", "status"])
-        guard case .running(let summary) = rows[rows.count - 2].content else {
+        #expect(rows.map { $0.id }.suffix(3) == ["live-message", "x-toolu_live", "status"])
+        guard case .tool(let call) = rows[rows.count - 2].content else {
             Issue.record("no live tool row")
             return
         }
-        #expect(summary.activeText == "Running pnpm --filter server test proxy")
+        #expect(call.isLive && call.summary.activeText == "Running pnpm --filter server test proxy")
     }
 
     @Test func hidesTodoAndQuestionToolsFromTheSteps() {

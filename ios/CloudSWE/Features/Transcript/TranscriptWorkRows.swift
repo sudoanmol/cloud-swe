@@ -135,3 +135,60 @@ private struct ThoughtBody: View {
 
     private var fades: Bool { height > Self.cap && !isAtEnd }
 }
+
+// MARK: - Tool group
+
+/// Calls made in a row, as one line: "Read 3 files and ran 2 commands", opening in place to its calls. While it is the
+/// running turn's newest work it names what it is doing now ("Running pnpm test") under a sweeping highlight, with
+/// the thought being written above it.
+struct ToolGroupRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let group: TranscriptRow.ToolGroup
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            VStack(alignment: .leading, spacing: DSSpacing.xs) {
+                if let thought = group.thought {
+                    HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
+                        WorkIcon(systemName: "brain")
+                        Text(thought)
+                            .font(DSType.detail)
+                            .foregroundStyle(DSColor.textTertiary)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+                HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
+                    WorkIcon(systemName: group.thought == nil ? "square.stack" : "ellipsis")
+                    Text(group.activity ?? group.summary)
+                        .font(DSType.detail)
+                        .foregroundStyle(DSColor.textSecondary)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        .truncationMode(.middle)
+                        .multilineTextAlignment(.leading)
+                        .dsShimmer(group.isLive)
+                    if group.failed {
+                        Text("failed")
+                            .font(DSType.footnote)
+                            .foregroundStyle(DSColor.statusError)
+                    }
+                    DisclosureChevron(isExpanded: group.isExpanded)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(DSPressButtonStyle(.row))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(group.isExpanded ? "Open" : "Closed")
+        .accessibilityHint(group.isExpanded ? "Hides the \(group.count) calls" : "Shows the \(group.count) calls")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private var label: String {
+        let words = [group.thought, group.activity ?? group.summary].compactMap(\.self).joined(separator: ". ")
+        return group.failed ? "\(words), the last call failed" : words
+    }
+}

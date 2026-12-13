@@ -29,6 +29,9 @@ private enum TranscriptGallery {
             GalleryEntry("chat", state: "thought-open", title: "A thought opened") {
                 GalleryChat(S.snapshot(S.retrySession(), S.retryEntries()), expanded: ["t-2"])
             },
+            GalleryEntry("chat", state: "group-open", title: "A group of calls opened") {
+                GalleryChat(S.snapshot(S.retrySession(), S.retryEntries()), expanded: ["g-toolu_3"])
+            },
             GalleryEntry("chat", state: "done", title: "Chat done") {
                 GalleryChat(S.snapshot(S.darkSession(), S.darkEntries()))
             },

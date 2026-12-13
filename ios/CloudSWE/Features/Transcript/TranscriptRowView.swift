@@ -5,7 +5,8 @@ import UIKit
 struct TranscriptActions {
     /// Opens the work log at the turn whose first entry is given; nil shows the whole chat.
     var openWorkLog: (EntryID?) -> Void
-    var openCommand: (EntryID) -> Void
+    /// Opens a tool call's detail, by its entry or its live ID.
+    var openTool: (EntryID) -> Void
     /// Offered only while the chat is idle; nil hides Edit.
     var edit: ((EntryID, String) -> Void)?
     var quote: (String) -> Void
@@ -43,30 +44,14 @@ struct TranscriptRowView: View {
             MarkdownView(markdown: markdown, isLive: row.entry == nil)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
-        case .tool(let summary):
-            ToolLine(summary: summary)
-                .onTapGesture { if summary.isCommand, let entry = row.entry { actions.openCommand(entry) } }
-                .accessibilityAddTraits(summary.isCommand ? .isButton : [])
-        case .commands(let count):
-            Button { actions.openWorkLog(row.turn) } label: {
-                HStack(spacing: DSSpacing.sm) {
-                    ToolIcon(icon: .terminal)
-                    Text("Ran \(count) commands in parallel")
-                        .font(DSType.detail)
-                        .foregroundStyle(DSColor.textSecondary)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(DSColor.chevron)
-                        .accessibilityHidden(true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+        case .tool(let call):
+            Button { actions.openTool(call.opens) } label: {
+                if call.isLive { LiveToolLine(summary: call.summary) } else { ToolLine(summary: call.summary) }
             }
             .buttonStyle(DSPressButtonStyle(.row))
-            .accessibilityHint("Opens the work log")
-        case .running(let summary):
-            LiveToolLine(summary: summary)
-                .onTapGesture { if summary.isCommand, let entry = row.entry { actions.openCommand(entry) } }
+            .accessibilityHint("Opens the call's detail")
+        case .group(let group):
+            ToolGroupRow(group: group) { actions.toggle(row.id) }
         case .uncertain(let command):
             UncertainCard(command: command)
         case .worked(let seconds, let steps):

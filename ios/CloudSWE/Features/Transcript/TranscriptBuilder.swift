@@ -1,0 +1,300 @@
+import Foundation
+
+/// Appends a chat's rows in order for `TranscriptLayout`, turn by turn, and keeps the group count.
+///
+/// A turn is read as items: the person's messages, the agent's words, its thoughts and its tool calls. Thoughts and
+/// calls in a row are work; anything else (words, an answer, a call whose outcome is unknown) ends the run of work.
+/// A run with two calls or more is one line, "Read 3 files and ran 2 commands", that opens in place to its thoughts
+/// and calls. A run with one call shows its thoughts and that call as they are.
+nonisolated struct TranscriptBuilder {
+    /// One thing a turn holds, before it becomes rows.
+    enum Item {
+        /// The person's message, or the server's on their behalf (a question's answer, a secret's outcome).
+        case message(Entry, String)
+        /// The agent's words: an answer, or what it wrote between calls.
+        case text(id: String, entry: EntryID?, String)
+        case thought(id: String, entry: EntryID?, String, isLive: Bool)
+        case call(id: String, entry: EntryID?, ToolActivity, ToolSummary, isLive: Bool)
+        case uncertain(id: String, entry: EntryID?, command: String)
+    }
+
+    let questions: [Question]
+    /// The rows the person opened in place.
+    let expanded: Set<String>
+    var rows: [TranscriptRow] = []
+    var group = 0
+    /// The first entry of the turn being built.
+    var turn: EntryID?
+
+    init(questions: [Question], expanded: Set<String>) {
+        self.questions = questions
+        self.expanded = expanded
+    }
+
+    mutating func append(
+        _ content: TranscriptRow.Content, id: String, entry: EntryID?, steer: TranscriptRow.Steer? = nil
+    ) {
+        rows.append(TranscriptRow(id: id, content: content, entry: entry, group: group, turn: turn, steer: steer))
+    }
+
+    /// A steer the model hasn't read yet, or whose entry hasn't arrived: the person's bubble with its badge.
+    mutating func waiting(_ steer: TranscriptSteer, badge: TranscriptRow.Steer) {
+        group += 1
+        // The type only matters to the server; the bubble fetches an image by its ID.
+        let images = steer.images.map { ImageRef(attachmentId: $0, mediaType: .unknown("image")) }
+        append(.user(text: steer.text, images: images), id: steer.rowID, entry: nil, steer: badge)
+    }
+
+    // MARK: Turns
+
+    /// A finished part of a turn: the person's message or the steer that started it, "Worked for …" when there were
+    /// steps, and its final reply.
+    mutating func collapsed(_ turn: [Entry]) {
+        self.turn = turn.first?.id
+        group += 1
+        if let first = turn.first, let text = first.personText, !first.isServerWritten {
+            sent(first, text: text)
+        }
+        let lastTool = turn.lastIndex { $0.toolActivity != nil }
+        // The same count as the Work log's header, so "Worked for … · N steps" agrees with the log it opens.
+        let steps = WorkLogLayout.stepCount(turn)
+        if steps > 0, let first = turn.first {
+            append(.worked(seconds: WorkLogLayout.seconds(of: turn), steps: steps), id: "w-\(first.id.rawValue)",
+                entry: first.id)
+        }
+        // The person's answers to the agent's questions and secret requests stay visible in a finished turn,
+        // after its steps.
+        for entry in turn where entry.isServerWritten {
+            group += 1
+            message(entry, text: entry.personText ?? "")
+        }
+        let replies = turn.indices.filter { index in
+            (lastTool.map { index > $0 } ?? true) && turn[index].agentText != nil
+        }
+        if let index = replies.last, let text = turn[index].agentText {
+            group += 1
+            append(.reply(text), id: "r-\(turn[index].id.rawValue)", entry: turn[index].id)
+        }
+    }
+
+    /// A turn still going: every message, answer, thought and call of every part in order, then the live layer's.
+    mutating func expanded(_ parts: [[Entry]], live: LiveState, committed: Set<ToolCallID>) {
+        self.turn = parts.first?.first?.id
+        emit(parts.flatMap(Self.items) + Self.items(live, committed: committed))
+    }
+
+    // MARK: Items
+
+    static func items(_ turn: [Entry]) -> [Item] {
+        turn.flatMap { entry -> [Item] in
+            switch entry.body {
+            case .message(let message) where message.role.known == .user:
+                return [.message(entry, entry.personText ?? "")]
+            case .message(let message):
+                var items: [Item] = []
+                if let reasoning = message.content.reasoning {
+                    items.append(.thought(id: "t-\(entry.id.rawValue)", entry: entry.id, reasoning, isLive: false))
+                }
+                if let text = message.content.text {
+                    items.append(.text(id: "r-\(entry.id.rawValue)", entry: entry.id, text))
+                }
+                return items
+            case .tool(let tool):
+                return call(tool, entry: entry.id).map { [$0] } ?? []
+            case .native, .unknown:
+                return []
+            }
+        }
+    }
+
+    /// The streaming message and the calls running now, after the committed entries.
+    static func items(_ live: LiveState, committed: Set<ToolCallID>) -> [Item] {
+        var items: [Item] = []
+        if let message = live.message {
+            if let text = message.content.text {
+                items.append(.text(id: "live-message", entry: nil, text))
+            } else if let thought = message.content.latestReasoning {
+                items.append(.thought(id: "live-message", entry: nil, thought, isLive: true))
+            }
+        }
+        for tool in live.tools where !committed.contains(tool.id) {
+            if let item = call(tool, entry: nil) { items.append(item) }
+        }
+        return items
+    }
+
+    /// A call, under its tool call ID so its row stays the same row when the live layer's call gets its entry.
+    private static func call(_ tool: ToolActivity, entry: EntryID?) -> Item? {
+        guard let summary = ToolSummary(tool) else { return nil }
+        let id = "x-\(tool.id.rawValue)"
+        if case .uncertain = tool.outcome { return .uncertain(id: id, entry: entry, command: summary.runningText) }
+        return .call(id: id, entry: entry, tool, summary, isLive: !tool.isSettled)
+    }
+
+    // MARK: Rows
+
+    /// Rows for items in order: work in a row is gathered, and anything else ends it.
+    mutating func emit(_ items: [Item]) {
+        var work: [Item] = []
+        for item in items {
+            switch item {
+            case .thought, .call:
+                work.append(item)
+            case .message(let entry, let text):
+                flush(&work)
+                group += 1
+                message(entry, text: text)
+            case .text(let id, let entry, let text):
+                flush(&work)
+                group += 1
+                append(.reply(text), id: id, entry: entry)
+            case .uncertain(let id, let entry, let command):
+                flush(&work)
+                append(.uncertain(command: command), id: id, entry: entry)
+            }
+        }
+        flush(&work)
+    }
+
+    /// One run of work: a group line when it made two calls or more, open in place when the person opened it.
+    private mutating func flush(_ work: inout [Item]) {
+        defer { work = [] }
+        let calls = work.compactMap { item -> (id: String, entry: EntryID?, tool: ToolActivity)? in
+            if case .call(let id, let entry, let tool, _, _) = item { (id, entry, tool) } else { nil }
+        }
+        guard calls.count > 1, let first = calls.first else {
+            for item in work { single(item) }
+            return
+        }
+        let id = "g-\(first.id.dropFirst("x-".count))"
+        let isExpanded = expanded.contains(id)
+        let failed = calls.last.map { if case .failed = $0.tool.outcome { true } else { false } } ?? false
+        let group = TranscriptRow.ToolGroup(
+            summary: ToolGroupSummary.sentence(calls.map(\.tool)), count: calls.count,
+            entries: calls.compactMap(\.entry), activity: Self.activity(work).map(\.words),
+            thought: Self.activity(work)?.thought, failed: failed, isExpanded: isExpanded)
+        append(.group(group), id: id, entry: first.entry)
+        if isExpanded {
+            for item in work { single(item) }
+        }
+    }
+
+    /// What a run of work is doing now: its newest live item, a call running or a thought being written.
+    private static func activity(_ work: [Item]) -> (words: String, thought: String?)? {
+        for item in work.reversed() {
+            switch item {
+            case .thought(_, _, let text, isLive: true):
+                return ("Thinking", ThoughtLine.of(text).nilIfEmpty)
+            case .call(_, _, _, let summary, isLive: true):
+                return (summary.activeText, nil)
+            default:
+                continue
+            }
+        }
+        return nil
+    }
+
+    private mutating func single(_ item: Item) {
+        switch item {
+        case .thought(let id, let entry, let text, let isLive):
+            let thought = TranscriptRow.Thought(text: text, isLive: isLive, isExpanded: expanded.contains(id))
+            append(.thought(thought), id: id, entry: entry)
+        case .call(let id, let entry, let tool, let summary, let isLive):
+            let call = TranscriptRow.Call(summary: summary, opens: entry ?? ToolDetail.liveID(tool.id), isLive: isLive)
+            append(.tool(call), id: id, entry: entry)
+        case .message, .text, .uncertain:
+            break
+        }
+    }
+
+    // MARK: Messages
+
+    /// The person's message: under its steer's row ID with the "Steer" badge when the server marked it steered in,
+    /// the row ID its bubble had while it waited.
+    private mutating func sent(_ entry: Entry, text: String) {
+        if let sent = entry.sent, sent.steered {
+            let id = TranscriptSteer.rowID(of: sent.operationId)
+            append(.user(text: text, images: entry.images), id: id, entry: entry.id, steer: .read)
+        } else {
+            append(.user(text: text, images: entry.images), id: "u-\(entry.id.rawValue)", entry: entry.id)
+        }
+    }
+
+    /// A message of the person's, or the server's answer on their behalf drawn as question and answer.
+    private mutating func message(_ entry: Entry, text: String) {
+        let id = "u-\(entry.id.rawValue)"
+        if let outcome = SecretRequestOutcomes.pair(for: text) {
+            return append(.answers([outcome]), id: id, entry: entry.id)
+        }
+        guard QuestionAnswers.isAnswer(text) else { return sent(entry, text: text) }
+        if let pairs = QuestionAnswers.pairs(for: text, in: questions) {
+            append(.answers(pairs), id: id, entry: entry.id)
+        } else {
+            append(.user(text: text, images: entry.images), id: id, entry: entry.id)
+        }
+    }
+}
+
+nonisolated extension Entry {
+    var toolActivity: ToolActivity? {
+        if case .tool(let tool) = body { tool } else { nil }
+    }
+
+    /// How a message the person sent reached the agent, as the server marked it.
+    var sent: Entry.Message.Sent? {
+        if case .message(let message) = body { message.sent } else { nil }
+    }
+
+    /// The text of a message the person (or the server, for an answer) sent.
+    var personText: String? {
+        guard case .message(let message) = body, message.role.known == .user else { return nil }
+        return message.content.text ?? ""
+    }
+
+    /// The text of an assistant message, when it has any.
+    var agentText: String? {
+        guard case .message(let message) = body, message.role.known == .assistant else { return nil }
+        return message.content.text
+    }
+
+    fileprivate var images: [ImageRef] {
+        guard case .message(let message) = body else { return [] }
+        return message.content.compactMap { if case .image(let image) = $0 { image } else { nil } }
+    }
+}
+
+nonisolated fileprivate extension [ContentBlock] {
+    /// The text blocks joined, or nil when there are none with text.
+    var text: String? {
+        let parts = compactMap { block -> String? in
+            if case .text(let text) = block, !text.isEmpty { text } else { nil }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+    }
+
+    /// The reasoning blocks joined, empty when every one is (redacted thinking); nil when there are none.
+    var reasoning: String? {
+        let parts = compactMap { block -> String? in if case .reasoning(let text) = block { text } else { nil } }
+        return parts.isEmpty ? nil : parts.filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    /// The newest reasoning block with words in it, the one the model is writing now; empty when it is redacted.
+    var latestReasoning: String? {
+        let parts = compactMap { block -> String? in if case .reasoning(let text) = block { text } else { nil } }
+        return parts.isEmpty ? nil : parts.last { !$0.isEmpty } ?? ""
+    }
+}
+
+nonisolated fileprivate extension ToolActivity {
+    /// Finished one way or another: no longer "Running".
+    var isSettled: Bool {
+        switch outcome {
+        case .succeeded, .failed, .interrupted, .unavailable: true
+        case .pending, .running, .uncertain, .unknown: false
+        }
+    }
+}
+
+nonisolated fileprivate extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
+}

@@ -60,7 +60,7 @@ nonisolated enum TranscriptSamples {
             bash("4", "rg -n \"push\" server/src/git"),
             bash("5", "git log --oneline -5 -- server/src/git/proxy.ts"),
             bash("6", "pnpm --filter server test proxy --list"),
-            Sample.assistant(nil, id: "7", at: at(60)),
+            Sample.assistant(retryBetween, id: "7", at: at(60)),
             Sample.tool(
                 "edit", arguments: ["path": .string("proxy.ts")], outcome: .succeeded(output: nil), id: "8",
                 details: .object(["patch": .string(patch(added: 38, removed: 6))]), at: at(70)),
@@ -69,6 +69,9 @@ nonisolated enum TranscriptSamples {
                 at: Sample.now.addingTimeInterval(-12)),
         ]
     }
+
+    /// What the agent wrote between its reads and its edit.
+    static let retryBetween = "The proxy forwards once. I'll wrap the upstream call in `retry()` and run its tests."
 
     /// The retry run's first thought: a heading, then paragraphs long enough to scroll inside its box.
     static let retryThought = """
