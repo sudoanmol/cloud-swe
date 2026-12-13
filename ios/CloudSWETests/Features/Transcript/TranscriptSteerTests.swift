@@ -22,7 +22,7 @@ struct TranscriptSteerTests {
     @Test func aWaitingSteerIsTheLastBubbleBeforeTheStatusLine() throws {
         let rows = rows(steers: [steer(.waiting)])
         let last = try #require(rows.last)
-        #expect(last.content == .status(.working(since: S.retryStart)))
+        #expect(last.content == .status(.thinking))
         let bubble = rows[rows.count - 2]
         #expect(bubble.id == "steer-op-steer")
         #expect(bubble.content == .user(text: S.steer.text, images: []))
@@ -115,9 +115,11 @@ struct TranscriptSteerTests {
         // Every row above the steer stays as it was: no "Worked for" line takes the steps' place.
         let above = { (rows: [TranscriptRow]) in Array(rows.prefix { $0.id != "steer-op-steer" }.map(\.id)) }
         #expect(above(read) == above(waiting))
-        #expect(!read.contains { if case .fold = $0.content { true } else { false } })
         // The clock keeps counting from the turn's start.
-        #expect(read.last?.content == .status(.working(since: S.retryStart)))
+        let folds = read.compactMap { row -> TranscriptRow.Fold.Kind? in
+            if case .fold(let fold) = row.content { fold.kind } else { nil }
+        }
+        #expect(folds == [.working(since: S.retryStart)])
     }
 
     @Test func aFinishedTurnFoldsEachPartWithTheSteerBetween() {
@@ -126,7 +128,7 @@ struct TranscriptSteerTests {
         let kinds = rows.map { row -> String in
             switch row.content {
             case .user: row.steer == nil ? "you" : "steer"
-            case .fold(let fold): fold.label
+            case .fold(let fold): fold.label(now: Sample.now)
             case .reply: "reply"
             default: "other"
             }

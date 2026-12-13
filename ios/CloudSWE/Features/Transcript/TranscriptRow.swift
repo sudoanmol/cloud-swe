@@ -17,7 +17,8 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
         case group(ToolGroup)
         /// A command whose outcome the server can't tell yet.
         case uncertain(command: String)
-        /// "Worked for 2m 14s": a finished turn's work, folded into one line that opens in place.
+        /// "Worked for 2m 14s": a finished turn's work, folded into one line that opens in place. "Working for 12s"
+        /// where the running turn's work starts, under the same row ID.
         case fold(Fold)
         /// Where earlier messages were summarised.
         case summarised
@@ -74,9 +75,11 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
     }
 
     /// A finished run's work folded into one line. A message steered into the run splits it: the work after the steer
-    /// folds under its own line.
+    /// folds under its own line. While the turn runs, the line ticks above its work and doesn't fold.
     struct Fold: Hashable, Sendable {
         enum Kind: Hashable, Sendable {
+            /// "Working for 12s": the running turn, counted from its clock start (`TranscriptTiming.clockStart`).
+            case working(since: Date)
             /// "Worked for 2m 14s": the whole run's time, on the line before its first steer.
             case worked(seconds: Int)
             /// "Continued for 1m 02s": the work after a steer.
@@ -88,8 +91,15 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
         let kind: Kind
         var isExpanded = false
 
-        var label: String {
+        /// Only a finished run's line opens; the running turn shows its work already.
+        var canExpand: Bool {
+            if case .working = kind { false } else { true }
+        }
+
+        /// - Parameter now: the time a running turn's line counts to.
+        func label(now: Date) -> String {
             switch kind {
+            case .working(let since): "Working for \(TranscriptFormat.duration(max(0, Int(now.timeIntervalSince(since)))))"
             case .worked(let seconds): "Worked for \(TranscriptFormat.duration(seconds))"
             case .continued(let seconds): "Continued for \(TranscriptFormat.duration(seconds))"
             case .stopped(let seconds): "You stopped after \(TranscriptFormat.duration(seconds))"
@@ -99,7 +109,8 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
 
     /// The line under a turn that is still going.
     enum StatusLine: Hashable, Sendable {
-        case working(since: Date)
+        /// The model is working and nothing else on screen says so: no reply streaming, no thought or call running.
+        case thinking
         case stopping
         /// Pi is waiting out a provider failure.
         case retrying(Open<RunFailureCode>, at: Date)

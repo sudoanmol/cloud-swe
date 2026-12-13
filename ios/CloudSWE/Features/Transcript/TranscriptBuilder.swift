@@ -93,9 +93,18 @@ nonisolated struct TranscriptBuilder {
         return items
     }
 
-    /// A turn still going: every message, answer, thought and call in order, then the live layer's.
-    mutating func expanded(_ turn: [Entry], live: LiveState, committed: Set<ToolCallID>) {
-        emit(Self.items(turn) + Self.items(live, committed: committed))
+    /// A turn still going: every message, answer, thought and call in order, then the live layer's, with "Working for
+    /// 12s" ticking where its work starts. The line has the ID the turn's first fold gets when it finishes, so it stays
+    /// one row.
+    ///
+    /// - Parameter since: where the clock counts from; nil leaves the line out.
+    mutating func expanded(_ turn: [Entry], live: LiveState, committed: Set<ToolCallID>, since: Date?) {
+        var items = Self.items(turn) + Self.items(live, committed: committed)
+        if let first = turn.first, let since {
+            let start = items.firstIndex { if case .message = $0 { false } else { true } } ?? items.endIndex
+            items.insert(.fold(id: "fold-\(first.id.rawValue)", entry: first.id, .init(kind: .working(since: since))), at: start)
+        }
+        emit(items)
     }
 
     // MARK: Items

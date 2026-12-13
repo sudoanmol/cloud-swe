@@ -195,26 +195,40 @@ struct ToolGroupRow: View {
 
 // MARK: - Fold
 
-/// "Worked for 2m 14s": a finished run's work folded into one line. A tap opens the work in place, under it.
+/// "Worked for 2m 14s": a finished run's work folded into one line. A tap opens the work in place, under it. While the
+/// turn runs, the same line reads "Working for 12s", ticking once a second, above work that is already open.
 struct FoldRow: View {
     let fold: TranscriptRow.Fold
+    /// The time "Working for …" counts to.
+    let clock: () -> Date
     let toggle: () -> Void
 
     var body: some View {
-        Button(action: toggle) {
-            HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
-                Text(fold.label)
-                    .font(DSType.detail)
-                    .foregroundStyle(DSColor.textSecondary)
-                    .monospacedDigit()
-                DisclosureChevron(isExpanded: fold.isExpanded)
+        if fold.canExpand {
+            Button(action: toggle) {
+                HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
+                    label(fold.label(now: clock()))
+                    DisclosureChevron(isExpanded: fold.isExpanded)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+            .buttonStyle(DSPressButtonStyle(.row))
+            .accessibilityLabel(fold.label(now: clock()))
+            .accessibilityValue(fold.isExpanded ? "Open" : "Closed")
+            .accessibilityHint(fold.isExpanded ? "Hides the work" : "Shows the work")
+        } else {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                label(fold.label(now: clock()))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
-        .buttonStyle(DSPressButtonStyle(.row))
-        .accessibilityLabel(fold.label)
-        .accessibilityValue(fold.isExpanded ? "Open" : "Closed")
-        .accessibilityHint(fold.isExpanded ? "Hides the work" : "Shows the work")
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text)
+            .font(DSType.detail)
+            .foregroundStyle(DSColor.textSecondary)
+            .monospacedDigit()
     }
 }

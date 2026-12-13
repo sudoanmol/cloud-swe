@@ -21,15 +21,17 @@ struct TranscriptLayoutTests {
         let rows = rows(S.retrySession(), S.retryEntries())
         try #require(rows.count == 7)
         #expect(rows[0] == .user(text: Sample.user().userText, images: []))
-        #expect(rows[1] == .thought(.init(text: S.retryThought, isLive: false)))
-        #expect(rows[2] == .reply("I'll find where the proxy forwards pushes, then wrap the upstream call in a bounded retry."))
-        guard case .group(let reads) = rows[3] else { Issue.record("no group of reads: \(rows)"); return }
+        // The turn's clock ticks where its work starts, under the ID its fold gets when the turn ends.
+        #expect(rows[1] == .fold(.init(kind: .working(since: S.retryStart))))
+        #expect(rows[2] == .thought(.init(text: S.retryThought, isLive: false)))
+        #expect(rows[3] == .reply("I'll find where the proxy forwards pushes, then wrap the upstream call in a bounded retry."))
+        guard case .group(let reads) = rows[4] else { Issue.record("no group of reads: \(rows)"); return }
         #expect(reads.summary == "Read 1 file and ran 3 commands" && reads.count == 4 && !reads.isLive)
-        #expect(rows[4] == .reply(S.retryBetween))
-        guard case .group(let edit) = rows[5] else { Issue.record("no live group: \(rows)"); return }
+        #expect(rows[5] == .reply(S.retryBetween))
+        // The live group shimmers with what it is doing, so no "Thinking" line follows it.
+        guard case .group(let edit) = rows[6] else { Issue.record("no live group: \(rows)"); return }
         #expect(edit.summary == "Changed 1 file and ran 1 command")
         #expect(edit.activity == "Running pnpm --filter server test proxy" && edit.isLive)
-        #expect(rows[6] == .status(.working(since: S.retryStart)))
     }
 
     // MARK: Groups
@@ -81,10 +83,11 @@ struct TranscriptLayoutTests {
             case .uncertain: "uncertain"
             case .user: "user"
             case .status: "status"
+            case .fold: "fold"
             default: "other"
             }
         }
-        #expect(kinds == ["user", "group", "reply", "group", "answers", "group", "uncertain", "group", "status"])
+        #expect(kinds == ["user", "fold", "group", "reply", "group", "answers", "group", "uncertain", "group", "status"])
     }
 
     @Test func aThoughtStaysInsideItsGroupAndALoneCallShowsItself() throws {
@@ -98,9 +101,9 @@ struct TranscriptLayoutTests {
             tool("7", "read", ["path": .string("b.ts")]),
         ]
         let closed = TranscriptLayout.rows(entries: entries, live: .idle, session: S.retrySession())
-        #expect(closed.map(\.id) == ["u-1", "g-toolu_3", "r-6", "x-toolu_7", "status"])
+        #expect(closed.map(\.id) == ["u-1", "fold-1", "g-toolu_3", "r-6", "x-toolu_7", "status"])
         let open = TranscriptLayout.rows(entries: entries, live: .idle, session: S.retrySession(), expanded: ["g-toolu_3"])
-        #expect(open.map(\.id) == ["u-1", "g-toolu_3", "t-2", "x-toolu_3", "t-4", "x-toolu_5", "r-6", "x-toolu_7", "status"])
+        #expect(open.map(\.id) == ["u-1", "fold-1", "g-toolu_3", "t-2", "x-toolu_3", "t-4", "x-toolu_5", "r-6", "x-toolu_7", "status"])
         guard case .tool(let call) = try #require(open.first { $0.id == "x-toolu_5" }).content else {
             Issue.record("no call row"); return
         }
@@ -239,7 +242,7 @@ struct TranscriptLayoutTests {
                 worked(372),
                 .reply(S.darkReply),
             ])
-        #expect(TranscriptRow.Fold(kind: .worked(seconds: 134)).label == "Worked for 2m 14s")
+        #expect(TranscriptRow.Fold(kind: .worked(seconds: 134)).label(now: Sample.now) == "Worked for 2m 14s")
     }
 
     @Test func anOpenFoldShowsItsWorkInPlaceWithTheWordsBetween() throws {
@@ -266,12 +269,26 @@ struct TranscriptLayoutTests {
         let fold = TranscriptRow.Fold(kind: .stopped(seconds: 96))
         // The agent's last words before the stop stay out of the fold, as an answer would.
         #expect(rows == [.user(text: Sample.user().userText, images: []), .fold(fold), .reply(S.retryBetween)])
-        #expect(fold.label == "You stopped after 1m 36s")
+        #expect(fold.label(now: Sample.now) == "You stopped after 1m 36s")
     }
 
-    @Test func nothingFoldsWhileTheRunIsGoing() {
-        let rows = rows(S.retrySession(), S.retryEntries())
-        #expect(!rows.contains { if case .fold = $0 { true } else { false } })
+    @Test func theRunningTurnTicksAndFoldsUnderTheSameRowWhenItEnds() throws {
+        let running = TranscriptLayout.rows(entries: S.retryEntries(), live: .idle, session: S.retrySession())
+        let line = try #require(running.first { if case .fold = $0.content { true } else { false } })
+        #expect(line.content == .fold(.init(kind: .working(since: S.retryStart))))
+        #expect(TranscriptRow.Fold(kind: .working(since: S.retryStart)).label(now: S.retryStart + 12) == "Working for 12s")
+        #expect(!TranscriptRow.Fold(kind: .working(since: S.retryStart)).canExpand)
+
+        let done = TranscriptLayout.rows(entries: S.retryDone, live: .idle, session: S.retrySession(run: .completed("run-retry")))
+        #expect(done.first { if case .fold = $0.content { true } else { false } }?.id == line.id)
+    }
+
+    @Test func saysThinkingOnlyWhenNothingElseShowsWork() {
+        let between = S.retryEntries(last: .succeeded(output: ""))
+        #expect(rows(S.retrySession(), between).last == .status(.thinking))
+        // A thought or a reply streaming says it already.
+        #expect(rows(S.retrySession(), between, live: S.thinkingLive).last != .status(.thinking))
+        #expect(rows(S.retrySession(), between, live: Sample.live("Running the tests.", tools: [])).last == .reply("Running the tests."))
     }
 
     @Test func showsAnAnswerAsQuestionAndAnswerPairs() {
@@ -403,8 +420,9 @@ struct TranscriptLayoutTests {
             tools: [Sample.toolActivity(outcome: .running(output: nil), callID: "toolu_live")])
         let rows = TranscriptLayout.rows(
             entries: [Sample.user(id: "1", at: S.retryStart)], live: live, session: S.retrySession())
-        #expect(rows.map { $0.id }.suffix(3) == ["live-message", "x-toolu_live", "status"])
-        guard case .tool(let call) = rows[rows.count - 2].content else {
+        // The running call shimmers at the bottom, so no "Thinking" line follows it.
+        #expect(rows.map { $0.id } == ["u-1", "fold-1", "live-message", "x-toolu_live"])
+        guard case .tool(let call) = rows[rows.count - 1].content else {
             Issue.record("no live tool row")
             return
         }

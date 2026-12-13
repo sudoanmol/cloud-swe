@@ -26,6 +26,9 @@ nonisolated enum TranscriptLayout {
         let segments = split(entries)
         let expandsLastTurn = isActive(session: session, live: live)
         let lastTurn = segments.lastIndex { if case .turn = $0 { true } else { false } }
+        let turnStart = lastTurn.flatMap { index -> Date? in
+            if case .turn(let turn) = segments[index] { TranscriptTiming.clockStart(of: turn) } else { nil }
+        }
         var builder = TranscriptBuilder(questions: session?.questions ?? [], expanded: expanded)
 
         for (index, segment) in segments.enumerated() {
@@ -34,7 +37,8 @@ nonisolated enum TranscriptLayout {
                 builder.append(.summarised, id: "s-\(entry.id.rawValue)", entry: entry.id)
             case .turn(let turn):
                 if expandsLastTurn && index == lastTurn {
-                    builder.expanded(turn, live: live, committed: Set(entries.compactMap(\.toolActivity?.id)))
+                    builder.expanded(
+                        turn, live: live, committed: Set(entries.compactMap(\.toolActivity?.id)), since: turnStart)
                 } else {
                     let stopped = index == lastTurn && session?.run.isCancelled == true
                     builder.folded(turn, stopped: stopped)
@@ -42,12 +46,9 @@ nonisolated enum TranscriptLayout {
             }
         }
 
-        let turnStart = lastTurn.flatMap { index -> Date? in
-            if case .turn(let turn) = segments[index] { TranscriptTiming.clockStart(of: turn) } else { nil }
-        }
         // Before the first turn there is no turn to hold the live layer: it stands alone.
         if expandsLastTurn && lastTurn == nil {
-            builder.expanded([], live: live, committed: [])
+            builder.expanded([], live: live, committed: [], since: nil)
         }
         let arrived = Set(entries.compactMap { $0.sent?.operationId })
         for steer in steers where !arrived.contains(steer.operationId) {
@@ -55,9 +56,10 @@ nonisolated enum TranscriptLayout {
             builder.waiting(steer, badge: badge)
         }
         if let session {
-            if expandsLastTurn || session.compaction != nil,
-                let line = statusLine(session: session, live: live, since: turnStart ?? live.message?.createdAt)
-            {
+            // "Thinking" only when the bottom of the chat shows nothing at work: a steer waiting under a running call
+            // still gets it.
+            let line = statusLine(session: session, live: live)
+            if expandsLastTurn || session.compaction != nil, line != .thinking || builder.rows.last?.isLive != true {
                 builder.append(.status(line), id: "status", entry: nil)
             }
             if case .failed(let failure) = session.run {
@@ -109,7 +111,7 @@ nonisolated enum TranscriptLayout {
         }
     }
 
-    static func statusLine(session: Session, live: LiveState, since start: Date?) -> TranscriptRow.StatusLine? {
+    static func statusLine(session: Session, live: LiveState) -> TranscriptRow.StatusLine {
         if session.compaction != nil { return .compacting }
         switch session.run {
         case .retrying(let retrying): return .retrying(retrying.code, at: retrying.nextAttemptAt)
@@ -119,7 +121,7 @@ nonisolated enum TranscriptLayout {
         }
         if live.tools.contains(where: \.isUncertain) { return .checking }
         if session.workspace.state.known == .starting { return .starting }
-        return .working(since: start ?? session.updatedAt)
+        return .thinking
     }
 
     /// The turns of a chat, oldest first: a new turn starts at each message the person sent that isn't a question's
@@ -154,6 +156,19 @@ nonisolated struct RetryMessage: Hashable, Sendable {
 nonisolated fileprivate extension ToolActivity {
     var isUncertain: Bool {
         if case .uncertain = outcome { true } else { false }
+    }
+}
+
+nonisolated fileprivate extension TranscriptRow {
+    /// Already says the model is at work: a reply streaming, or a thought or call running.
+    var isLive: Bool {
+        switch content {
+        case .reply: entry == nil
+        case .thought(let thought): thought.isLive
+        case .tool(let call): call.isLive
+        case .group(let group): group.isLive
+        default: false
+        }
     }
 }
 

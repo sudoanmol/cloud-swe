@@ -53,7 +53,7 @@ struct TranscriptRowView: View {
         case .uncertain(let command):
             UncertainCard(command: command)
         case .fold(let fold):
-            FoldRow(fold: fold) { actions.toggle(row.id) }
+            FoldRow(fold: fold, clock: clock) { actions.toggle(row.id) }
         case .summarised:
             SummarisedDivider()
         case .status(let line):
