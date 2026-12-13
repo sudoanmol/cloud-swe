@@ -9,7 +9,7 @@ import test from 'node:test';
 
 import { ATTACHMENT_LIMITS } from '../src/attachments.ts';
 import { CommandRecord, Entry, ToolOutcome } from '../src/index.ts';
-import { NativeContent, NativeToolResult, NativeUserMessage } from '../src/native.ts';
+import { NativeContent, NativeLive, NativeToolResult, NativeUserMessage } from '../src/native.ts';
 import { CommandOperation, FileContent, ShellInput, ShellProgress } from '../src/tools.ts';
 
 const identity = {
@@ -83,6 +83,28 @@ test('tool arguments and parent identity are native values, including calls insi
     name: 'codemode',
     arguments: { code: 'return 1' },
   });
+});
+
+test('redacted reasoning projects as a thought with no text, in committed and live content alike', () => {
+  const content = NativeContent.parse([
+    { type: 'thinking', thinking: '[Reasoning redacted]', redacted: true },
+    { type: 'thinking', thinking: 'Check the proxy first.[Reasoning redacted]' },
+    { type: 'thinking', thinking: '  Keep  this  as written.  ' },
+  ]);
+
+  assert.deepEqual(content, [
+    { kind: 'reasoning', text: '' },
+    { kind: 'reasoning', text: 'Check the proxy first.' },
+    { kind: 'reasoning', text: '  Keep  this  as written.  ' },
+  ]);
+
+  const live = NativeLive.parse({
+    generation: {
+      message: { role: 'assistant', content: [{ type: 'thinking', thinking: '[Reasoning redacted]' }], timestamp: 1 },
+    },
+  });
+
+  assert.deepEqual(live.generation?.message?.content, [{ kind: 'reasoning', text: '' }]);
 });
 
 test('history can report unavailable arguments/results without inventing empty objects or success', () => {
