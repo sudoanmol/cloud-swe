@@ -18,7 +18,7 @@ nonisolated extension SampleService {
                 // A decided question drops its option previews.
                 questions: question.questions.map(\.withoutPreviews),
                 createdAt: question.createdAt,
-                state: try Sample.decision(on: question.questions, request, at: box.state.now))
+                state: try Sample.decision(on: question.questions, request, at: box.now))
             _ = try box.change(session) { draft in
                 draft.questions = draft.questions.map { $0.id == id ? decided : $0 }
             }
@@ -51,7 +51,7 @@ nonisolated extension SampleService {
                 id: secret.id, environment: secret.environment, name: secret.name, hosts: secret.hosts,
                 header: secret.header, reason: secret.reason,
                 state: Open(confirmed == nil ? .declined : .provided), confirmedHosts: confirmed,
-                createdAt: secret.createdAt, decidedAt: box.state.now)
+                createdAt: secret.createdAt, decidedAt: box.now)
             _ = try box.change(session) { draft in
                 draft.secretRequests = draft.secretRequests.map { $0.id == id ? decided : $0 }
             }
@@ -90,11 +90,11 @@ nonisolated extension SampleService {
             let state: BackgroundCommand.State =
                 isAwake
                 ? .exited(
-                    .init(exitCode: 143, termination: Open(.stopped), stoppedBy: Open(.user), endedAt: box.state.now))
+                    .init(exitCode: 143, termination: Open(.stopped), stoppedBy: Open(.user), endedAt: box.now))
                 : .running(stopping: true)
             let stopped = BackgroundCommand(
                 id: held.id, command: held.command, cwd: held.cwd, conversationId: held.conversationId,
-                startedAt: held.startedAt, checkedAt: isAwake ? box.state.now : held.checkedAt, state: state)
+                startedAt: held.startedAt, checkedAt: isAwake ? box.now : held.checkedAt, state: state)
             _ = try box.change(session) { draft in
                 draft.backgroundCommands = draft.backgroundCommands.map { $0.id == command ? stopped : $0 }
             }
