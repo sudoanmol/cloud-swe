@@ -366,6 +366,25 @@ test('the event stream resumes by entry ID and every delta event is well formed'
   );
 });
 
+test('a user message says how it reached the agent, and one stored before that still reads', () => {
+  const message = {
+    id: '9',
+    createdAt: now,
+    kind: 'message',
+    role: 'user',
+    content: [{ kind: 'text', text: 'Use pnpm, not npm.' }],
+    status: 'committed',
+  };
+
+  const sent = { operationId: crypto.randomUUID(), steered: true };
+
+  assert.deepEqual(Entry.parse({ ...message, sent }), { ...message, sent });
+  assert.ok(Entry.safeParse(message).success, 'no mark: how it was sent is not known');
+  assert.equal(Entry.safeParse({ ...message, sent: { operationId: sent.operationId } }).success, false);
+  assert.equal(Entry.safeParse({ ...message, sent: { ...sent, mode: 'steer' } }).success, false, 'strict');
+  assert.equal(Entry.safeParse({ ...message, sent: { ...sent, operationId: '' } }).success, false);
+});
+
 test('app sign-in takes an S256 challenge, and the exchange takes a one-time code with its verifier', () => {
   const challenge = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
   const query = { redirect_uri: APP_REDIRECT_URI, code_challenge: challenge, code_challenge_method: 'S256' };
