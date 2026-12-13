@@ -84,7 +84,10 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 ChatHeader(session: store.session, holdsUncertainTool: store.state.holdsUncertainTool) { menu }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { dock }
+            // A bar, not a plain inset: it insets the safe area the same way, and stretches the scroll view's soft
+            // edge down under the dock, so text in the strip below the floating composer blurs instead of showing
+            // sharp under the home indicator.
+            .safeAreaBar(edge: .bottom, spacing: 0) { dock }
             .toolbar(.hidden, for: .navigationBar)
             .environment(\.openURL, OpenURLAction(handler: open))
             .modifier(ChatConnectionWatch(store: store))
