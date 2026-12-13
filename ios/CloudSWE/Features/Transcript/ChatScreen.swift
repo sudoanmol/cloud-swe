@@ -233,6 +233,10 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     private func followNewest() {
         if let pinned = pin.row, pin.room(rowsHeight: rowsHeight, visibleHeight: visibleHeight) > 0 {
             position.scrollTo(id: pinned, anchor: .top)
+        } else if rowsHeight > 0, rowsHeight <= visibleHeight {
+            // Every row is on screen, as in a new chat. Putting the last row at the bottom would aim above the
+            // top, and the scroll view obeys for a moment, or for good: the rows drop and leave a gap over them.
+            position.scrollTo(edge: .top)
         } else if let last = rows.last?.id {
             position.scrollTo(id: last, anchor: .bottom)
         }
