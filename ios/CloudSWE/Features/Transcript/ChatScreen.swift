@@ -169,6 +169,10 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         }
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.top, for: .alignment)
+        // The end stays at the dock as the content grows only while following. Reading further up, or opening a
+        // row, the content grows downwards from where the person is: without this the scroll view kept the end at
+        // the dock by itself, and a row the person opened shot up from under their finger.
+        .defaultScrollAnchor(isFollowing ? .bottom : .top, for: .sizeChanges)
         .scrollPosition($position)
         .scrollDismissesKeyboard(.interactively)
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
@@ -366,8 +370,11 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         }
     }
 
-    /// Opens or closes a row in place. The rows below it move, so following waits: the person is reading here.
+    /// Opens or closes a row in place. The row stays where the person tapped it and the rows below it move, so
+    /// following stops: left on, it kept the last row at the dock and pushed the tapped row up, off the screen when
+    /// a turn's work was long.
     private func toggle(_ id: String) {
+        isFollowing = false
         withAnimation(reduceMotion ? nil : DSMotion.standard) {
             if expanded.remove(id) == nil { expanded.insert(id) }
         }
