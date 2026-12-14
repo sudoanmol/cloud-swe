@@ -20,6 +20,7 @@ import { readTodos } from '../tools/todo.ts';
 import { compactionState } from './compaction.ts';
 import { messageState } from './messages.ts';
 import { effortOf, sessionUsage } from './models.ts';
+import { isModelOnly } from './notice.ts';
 import { requireConversation } from './pi.ts';
 
 /**
@@ -32,10 +33,12 @@ async function sessionCore(host: ToolHost) {
   const conversation = await requireConversation(host.harness, active);
 
   // The transcript already stamps every message, so activity needs no write of its own.
-  const recent = await conversation.entries({ order: 'descending' }, 8, undefined, BG);
+  const recent = await conversation.entries({ order: 'descending' }, 16, undefined, BG);
 
-  // A timestamp that isn't a time, such as a string Pi didn't write, moves nothing.
+  // A timestamp that isn't a time, such as a string Pi didn't write, moves nothing; nor does a record only the model
+  // reads (a notice, a compaction's summary), which is no one's message.
   const stamps = recent.items
+    .filter((entry) => !isModelOnly(entry))
     .flatMap((entry) => (entry.model ?? []).map(({ timestamp }) => timestamp))
     .filter((stamp) => Number.isFinite(stamp) && Number.isFinite(new Date(stamp).getTime()));
 
