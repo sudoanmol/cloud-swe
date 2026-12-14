@@ -1,7 +1,7 @@
 /**
  * Path: server/test/rewind.test.ts
  * Used by: pnpm test.
- * Purpose: Going back in a conversation over the public route: what the fork holds and what the model sees after it, cuts inside a tool round and past a compaction, retries and conflicts, refusals while not idle, one authority, the files-kept note, the requests a cut removes, activity time and a restart.
+ * Purpose: Going back in a conversation over the public route: what the fork holds (its messages' sent marks included) and what the model sees after it, cuts inside a tool round and past a compaction, retries and conflicts, refusals while not idle, one authority, the files-kept note, the requests a cut removes, activity time and a restart.
  */
 
 import assert from 'node:assert/strict';
@@ -110,8 +110,19 @@ test(
       assert.notEqual(fork, '1');
       assert.equal(receipt.sessionId, session.id);
       assert.equal(receipt.action, 'rewind_conversation');
-      assert.deepEqual(ids((await rig.history(session.id, fork)).entries), ids(above));
+      const forked = (await rig.history(session.id, fork)).entries;
+      assert.deepEqual(ids(forked), ids(above));
       assert.deepEqual((await rig.history(session.id)).entries, old);
+
+      // The fork's copies keep how each kept message reached the agent, under the request that sent it.
+      const marks = (entries: readonly Entry[]) =>
+        entries.map((entry) => (entry.kind === 'message' ? entry.sent : undefined));
+
+      assert.deepEqual(marks(forked), marks(above));
+      assert.ok(
+        marks(forked).some((sent) => sent?.operationId === keep.operationId && !sent.steered),
+        'the kept message is marked',
+      );
 
       const moved = await rig.session(session.id);
       assert.equal(moved.activeConversationId, fork);
