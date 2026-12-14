@@ -143,6 +143,9 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                         TranscriptRowView(row: row, clock: clock, actions: actions)
                             .padding(.top, index == 0 ? 0 : Self.gap(before: row, after: rows[index - 1]))
+                            // The room under the last row belongs to the row, not to the stack: following scrolls
+                            // the last row's bottom edge to the dock, and room outside the row was left behind it.
+                            .padding(.bottom, row.id == rows.last?.id ? Self.endGap : 0)
                             .opacity(dimmedAfter.map { index > $0 } == true ? 0.4 : 1)
                             .onGeometryChange(for: CGFloat?.self) { proxy in
                                 row.id == pinned ? proxy.frame(in: .named(rowsSpace)).minY : nil
@@ -153,7 +156,6 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
                 }
                 .padding(.horizontal, DSSpacing.screenMargin)
                 .padding(.top, DSSpacing.lg)
-                .padding(.bottom, DSSpacing.lg)
                 .coordinateSpace(.named(Self.rowsSpace))
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { rowsHeight = $0 }
 
@@ -227,6 +229,10 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     }
 
     private static var rowsSpace: String { "transcript-rows" }
+
+    /// Between the last row and the dock, at rest at the end of the chat: about 6 mm, so the last line never sits
+    /// against the composer.
+    private static var endGap: CGFloat { DSSpacing.xxl + DSSpacing.lg }
 
     /// Keeps the newest row in view. While a message just sent has room under it, that means holding the message
     /// at the top: the newest row is on screen below it.
