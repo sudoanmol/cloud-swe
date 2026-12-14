@@ -197,14 +197,15 @@ export const PENDING_INPUTS_LIMIT = 100;
 // Questions and secret requests a session lists: the open ones plus the newest decided ones.
 export const FOLLOW_UP_LIMIT = 100;
 
-// A session title is at most this many characters.
+// At most this many UTF-16 units, and no half of a surrogate pair, which a client's JSON decoder refuses.
 export const SESSION_TITLE_LIMIT = 80;
-
-const SessionTitle = z.string().trim().min(1).max(SESSION_TITLE_LIMIT);
+const LONE_SURROGATE = /\p{Surrogate}/gu;
+const wellFormed = (title: string) => title.search(LONE_SURROGATE) < 0;
+export const SessionTitle = z.string().trim().min(1).max(SESSION_TITLE_LIMIT).refine(wellFormed);
 
 /** A session's provisional title, from its first user message: the first line, trimmed and cut to the limit. */
 export const sessionTitle = (text: string) =>
-  (text.trim().split('\n')[0] ?? '').trim().slice(0, SESSION_TITLE_LIMIT).trimEnd();
+  (text.trim().split('\n')[0] ?? '').trim().slice(0, SESSION_TITLE_LIMIT).replace(LONE_SURROGATE, '').trimEnd();
 
 // Spend as Pi records it on each model response and tool result, summed over every conversation in the session. Cost
 // is US dollars at the model catalog's price: an estimate of the bill, not the bill.
@@ -228,8 +229,7 @@ export type SessionUsage = z.infer<typeof SessionUsage>;
 // `run`, `compaction`, `compactionFailure`, `pending` and `todos` describe the active conversation.
 export const Session = z.strictObject({
   id: SessionId,
-  // Null until the first user message; then that message's first line, until a model's title for it arrives, or a
-  // rename, which always wins.
+  // Null until the first user message, then its first line until a model's title or a rename (which wins) replaces it.
   title: SessionTitle.nullable(),
   // The conversation messages go to. It changes when the user goes back (rewind); a client then moves to the new
   // conversation's routes and stream.

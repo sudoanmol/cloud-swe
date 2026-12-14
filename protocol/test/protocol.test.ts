@@ -40,6 +40,7 @@ import {
   sessionSummary,
   SessionSummary,
   sessionTitle,
+  SessionTitle,
   SessionEvent,
   Snapshot,
   SubmitMessageRequest,
@@ -137,6 +138,19 @@ test('a title is the first line of the first message, trimmed and capped, and a 
   for (const title of ['   ', 'x'.repeat(SESSION_TITLE_LIMIT + 1), null]) {
     assert.equal(UpdateSessionRequest.safeParse({ title }).success, false);
   }
+});
+
+test('a title drops half of a surrogate pair, including one the cut makes, and a title holding one is refused', () => {
+  const title = sessionTitle('a'.repeat(SESSION_TITLE_LIMIT - 1) + '😀 rest');
+
+  assert.equal(title, 'a'.repeat(SESSION_TITLE_LIMIT - 1));
+  // encodeURIComponent throws on a lone surrogate, as a client's JSON decoder refuses one.
+  assert.doesNotThrow(() => encodeURIComponent(title));
+  assert.ok(SessionTitle.safeParse(title).success);
+  assert.equal(sessionTitle('Fix \uD83D login'), 'Fix  login');
+  assert.ok(SessionTitle.safeParse('Fix 😀 login').success);
+  assert.equal(SessionTitle.safeParse('Fix \uD83D').success, false);
+  assert.equal(SessionTitle.safeParse('\uDE00 login').success, false);
 });
 
 test('a session stored before model-written titles still reads, with no title pending', () => {
