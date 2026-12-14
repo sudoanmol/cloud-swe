@@ -30,7 +30,7 @@ import {
   readNotice,
   withdrawMessage,
 } from '../thread-store.ts';
-import { messageInput } from './attachments.ts';
+import { messageInput, unmarkSent } from './attachments.ts';
 import { failureFromDetail } from './failures.ts';
 import { sameRequest } from './idempotency.ts';
 import { isNotice, writeNotice } from './notice.ts';
@@ -264,6 +264,8 @@ async function dispatchPrepared(
   } catch (error) {
     if (error instanceof ConversationBusy) {
       await withdrawMessage(host.storage, operation, previousMessage);
+      // Its images were never placed, so they wait as unsent uploads again instead of staying for the session's life.
+      await unmarkSent(host.storage, input.marked);
 
       return failure('session_busy');
     }

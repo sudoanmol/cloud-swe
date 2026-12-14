@@ -244,6 +244,9 @@ export class SessionThread extends DurableObject<Env> {
 
     this.publish();
 
+    // A message Pi refused as busy may have put attachments back past the unsent bound, owing their files a delete.
+    if (!result.ok && result.code === 'session_busy') this.ctx.waitUntil(this.fileCleanup.settle());
+
     // Each new user message tries once while the title is provisional, beside the run and never in its way.
     if (result.ok && !system && !retry) this.ctx.waitUntil(writeTitle(this.titleHost));
 
