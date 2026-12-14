@@ -1,7 +1,7 @@
 /**
  * Path: server/test/session-title.test.ts
  * Used by: pnpm test.
- * Purpose: A session's title from the title model: the provisional first-line title, the model's title reaching the snapshot, the event stream and the list, a rename winning over a late answer, a failed request keeping the provisional title and the next message trying again, no request once titled, nothing secret printed, and how an answer is cleaned and a request built.
+ * Purpose: A session's title from the title model: the provisional first-line title, the model's title reaching the snapshot, the event stream and the list, a rename winning over a late answer, a failed or hung request keeping the provisional title and the next message trying again, the base repository named in the request, no request once titled, nothing secret printed, and how an answer is cleaned and a request built without splitting an emoji.
  */
 
 import assert from 'node:assert/strict';
@@ -34,6 +34,15 @@ test('an answer is cleaned to one line, without labels, quotes or end punctuatio
   assert.equal(cleanTitle('x'.repeat(200))?.length, SESSION_TITLE_LIMIT);
 });
 
+test('a cut never splits an emoji, and a cut that leaves only punctuation is no title', () => {
+  const straddling = cleanTitle('a'.repeat(SESSION_TITLE_LIMIT - 1) + '😀 and more');
+  assert.equal(straddling, 'a'.repeat(SESSION_TITLE_LIMIT - 1));
+  assert.ok(straddling?.isWellFormed());
+
+  assert.equal(cleanTitle(`${'…'.repeat(SESSION_TITLE_LIMIT + 5)} x`), undefined);
+  assert.equal(cleanTitle(`${'. '.repeat(SESSION_TITLE_LIMIT)}x`), undefined);
+});
+
 test('a request names the repository to leave out and carries the message, cut to its limit', () => {
   assert.equal(
     titleRequest('Fix the parser', 'acme/web'),
@@ -44,6 +53,10 @@ test('a request names the repository to leave out and carries the message, cut t
   const cut = titleRequest('a'.repeat(TITLE_INPUT_LIMIT + 50), undefined);
   assert.ok(cut.includes('a'.repeat(TITLE_INPUT_LIMIT) + '\n[The rest of the message is cut]'));
   assert.equal(cut.includes('a'.repeat(TITLE_INPUT_LIMIT + 1)), false);
+
+  const emoji = titleRequest('a'.repeat(TITLE_INPUT_LIMIT - 1) + '😀 tail', undefined);
+  assert.ok(emoji.isWellFormed(), 'the cut drops half of an emoji');
+  assert.ok(emoji.includes('a'.repeat(TITLE_INPUT_LIMIT - 1) + '\n[The rest of the message is cut]'));
 });
 
 test('the model double knows a title request by what pi-ai sends, and no agent request is one', async () => {
@@ -79,7 +92,7 @@ test(
   { timeout: 180_000 },
   async (t) => {
     const key = `sk-ant-title-test-${crypto.randomUUID()}`;
-    const rig = await lifecycleRig({ ANTHROPIC_API_KEY: key });
+    const rig = await lifecycleRig({ ANTHROPIC_API_KEY: key, MAX_SANDBOXES: '6' });
 
     const list = async () => ListSessionsResponse.parse(await (await rig.api('/v1/sessions')).json()).sessions;
     const listed = async (id: string) => (await list()).find((row) => row.id === id)?.title;
@@ -185,6 +198,28 @@ test(
         },
       );
 
+      await t.test('the request names the base repository for the model to leave out', async () => {
+        const session = await rig.create();
+
+        const registered = await rig.api(`/test/sessions/${session.id}/repo`, {
+          url: 'https://github.com/acme/web',
+          path: 'web',
+        });
+
+        assert.equal(registered.status, 204);
+
+        const asked = rig.titleBodies.length;
+        await rig.accepted(await rig.send(session.id, 'Fix the checkout page'));
+        const body = await waitFor(async () => rig.titleBodies[asked]);
+
+        assert.match(body, /Repository: acme\/web \(leave it out of the title\)/);
+        await waitFor(
+          () => rig.session(session.id),
+          ({ title }) => title === generatedTitle('Fix the checkout page'),
+        );
+        await rig.settled(session.id);
+      });
+
       await t.test('once titled, later messages ask for no title', async () => {
         const session = await rig.create();
         await rig.accepted(await rig.send(session.id, 'Upgrade to Zod 4'));
@@ -203,6 +238,56 @@ test(
         assert.equal((await rig.session(session.id)).title, generatedTitle('Upgrade to Zod 4'));
       });
     } finally {
+      await rig.close();
+    }
+  },
+);
+
+test(
+  'a title request that hangs is given up at its timeout, keeps the first line, and the next message retries',
+  { timeout: 120_000 },
+  async () => {
+    const rig = await lifecycleRig({ TITLE_TIMEOUT_MS: '500' });
+    const held: Array<() => void> = [];
+
+    // Never answers on its own: only the timeout ends the request.
+    rig.setTitleAnswer(
+      (body) =>
+        new Promise<WorkerResponse>((resolve) => {
+          held.push(() => resolve(titleAnswer(titledMessage(body) ?? '')));
+        }),
+    );
+
+    try {
+      const session = await rig.create();
+      const first = 'Profile the slow search page\nIt takes four seconds to load.';
+
+      const output = await printed(async () => {
+        await rig.accepted(await rig.send(session.id, first));
+        await waitFor(() => held.length > 0 || undefined);
+        assert.equal((await rig.settled(session.id)).run.kind, 'completed', 'the run never waits on the title');
+        // Well past the timeout, so the request has ended and logged why.
+        await setTimeout(1_500);
+      });
+
+      assert.match(output, /Session title not written/);
+      assert.equal((await rig.session(session.id)).title, 'Profile the slow search page');
+
+      // An answer that arrives after the timeout is dropped with its request.
+      held[0]?.();
+      // A quiet period: nothing should change, and there is no state to wait for.
+      await setTimeout(500);
+      assert.equal((await rig.session(session.id)).title, 'Profile the slow search page');
+
+      rig.setTitleAnswer(undefined);
+      await rig.accepted(await rig.send(session.id, 'Start with the database queries'));
+      await waitFor(
+        () => rig.session(session.id),
+        ({ title }) => title === generatedTitle(first),
+      );
+      await rig.settled(session.id);
+    } finally {
+      for (const release of held) release();
       await rig.close();
     }
   },
