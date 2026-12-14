@@ -29,7 +29,16 @@ test('shell transport has no default time limit; a timeout is optional and only 
 });
 
 test('remote progress and persisted intent retain identity, bounded output and confirmed termination', () => {
-  const running = { kind: 'running', identity, heartbeat: 1, output: 'partial', outputBytes: 7 };
+  const running = {
+    kind: 'running',
+    identity,
+    heartbeat: 1,
+    output: 'partial',
+    outputBytes: 7,
+    outputNewlines: 0,
+    droppedEndsWithNewline: false,
+  };
+
   const { heartbeat: _, ...finished } = running;
   assert.ok(ShellProgress.safeParse(running).success);
   assert.ok(ShellProgress.safeParse({ ...finished, kind: 'exited', exitCode: 143, termination: 'cancelled' }).success);

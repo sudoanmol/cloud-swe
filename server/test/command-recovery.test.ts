@@ -6,10 +6,11 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 
-import { CancelRunResponse } from '@cloud-swe/protocol';
+import { CancelRunResponse, type CommandIdentity } from '@cloud-swe/protocol';
+import { CommandOperation } from '@cloud-swe/protocol/tools';
 
+import { markLost, markNotStarted, readCommand, saveCommand, silentReason } from '../src/sandbox/command-records.ts';
 import { commandSession, lifecycleRig } from './lifecycle-rig.ts';
 import { toolResults } from './provider-request.ts';
 import { type Call, commandIdentity, commandProgress, sandboxFile, waitFor } from './rig.ts';
@@ -170,8 +171,17 @@ test(
   'a killed supervisor ends as lost, whether watched or cancelled, and new work proceeds',
   { timeout: 60_000 },
   async () => {
+    let identity: ReturnType<typeof CommandIdentity.parse> | undefined;
+
     // Far enough apart that a cancel which waited out the watch limit (about 5.5 s) is told from one that did not (about 1 s).
-    const session = await commandSession(undefined, { COMMAND_SILENCE_MS: '6000', COMMAND_STOP_MS: '1000' });
+    const session = await commandSession(
+      ({ path, body }) => {
+        if (path.endsWith('/commands')) identity = commandIdentity(body);
+
+        return undefined;
+      },
+      { COMMAND_SILENCE_MS: '6000', COMMAND_STOP_MS: '1000' },
+    );
 
     try {
       await session.send('printf started; kill -9 $PPID; sleep 30');
@@ -179,9 +189,11 @@ test(
       assert.equal(session.lastResult()?.isError, true);
       assert.match(session.lastResult()?.output ?? '', /stopped reporting/);
 
+      const first = identity;
       const active = await session.send('kill -9 $PPID; sleep 30');
-      // Let the command start and kill its reporter before cancelling.
-      await setTimeout(500);
+      // The command has started, and so kills its reporter, before the cancel.
+      const found = await waitFor(async () => (identity === first ? undefined : identity));
+      await waitFor(() => commandProgress(found));
       const started = Date.now();
       const cancelled = await session.post('/cancel', { operationId: crypto.randomUUID(), runId: active.runId });
       assert.equal(cancelled.status, 202, await cancelled.clone().text());
@@ -198,7 +210,7 @@ test(
 );
 
 test(
-  'a background process holding stdout does not block completion; commands default to the maximum timeout',
+  'a background process holding stdout does not block completion; a command without a timeout gets none',
   { timeout: 30_000 },
   async () => {
     let dispatched = '';
@@ -226,3 +238,54 @@ test(
     }
   },
 );
+
+test('a cancel that already marked a command lost keeps that end when its abort lands before dispatch', async () => {
+  const rows = new Map<string, CommandOperation | number>();
+
+  const kv = {
+    get: async (key: string) => structuredClone(rows.get(key)),
+    put: async (key: string, value: CommandOperation | number) => {
+      rows.set(key, structuredClone(value));
+    },
+    delete: async (key: string) => rows.delete(key),
+  };
+
+  const transaction = async <T>(change: (tx: typeof kv) => Promise<T>) => change(kv);
+  // SAFETY: the record helpers below use only get, put, delete and a transaction of the host's storage, and no test
+  // write runs alongside another.
+  const host: never = { storage: { ...kv, transaction } } as never;
+  // SAFETY: readCommand only gets single keys.
+  const storage: never = kv as never;
+  const identity = { workspaceId: crypto.randomUUID(), operationId: crypto.randomUUID() };
+
+  const prepared = (nativeTaskId: number) =>
+    CommandOperation.parse({
+      record: {
+        kind: 'prepared',
+        identity,
+        cancelRequested: false,
+        heartbeat: 0,
+        lastSeenAt: 0,
+        output: '',
+        outputBytes: 0,
+      },
+      nativeTaskId,
+      toolCallId: `tool-${nativeTaskId}`,
+      messageOperationId: crypto.randomUUID(),
+      runId: crypto.randomUUID(),
+      intent: '{"command":"true"}',
+    });
+
+  // An open record does end as not started.
+  const open = prepared(1);
+  await saveCommand(host, open);
+  await markNotStarted(host, open);
+  assert.equal((await readCommand(storage, 1))?.record.kind, 'not_started');
+
+  // A cancel's interruption ran between the save and the abort check: it marked the record lost first.
+  const raced = prepared(2);
+  await saveCommand(host, raced);
+  await markLost(host, raced, silentReason);
+  await markNotStarted(host, raced);
+  assert.equal((await readCommand(storage, 2))?.record.kind, 'lost');
+});

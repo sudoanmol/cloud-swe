@@ -112,7 +112,17 @@ test('a saved tail holds at most 8 KB of UTF-8 and starts on a character boundar
   // 3,000 emoji are 12,000 bytes but 6,000 UTF-16 code units, so a cut by code units would keep them all.
   const text = 'x' + '😀'.repeat(3000);
   const record = CommandRecord.parse({ ...open, kind: 'running' });
-  const progress = ShellProgress.parse({ kind: 'running', identity, output: text, outputBytes: 12_001, heartbeat: 4 });
+
+  const progress = ShellProgress.parse({
+    kind: 'running',
+    identity,
+    output: text,
+    outputBytes: 12_001,
+    outputNewlines: 0,
+    droppedEndsWithNewline: false,
+    heartbeat: 4,
+  });
+
   assert.ok(isOpenRecord(record));
   const next = advance(record, progress, 2);
   const saved = 'output' in next ? next.output : '';
@@ -129,14 +139,33 @@ test('judge enforces production silence and stop limits with a synthetic clock',
   const running = CommandRecord.parse({ ...open, kind: 'running', heartbeat: 3, lastSeenAt: base });
   assert.ok(isOpenRecord(running));
 
-  const stale = ShellProgress.parse({ kind: 'running', identity, output: 'hi', outputBytes: 2, heartbeat: 3 });
-  const moved = ShellProgress.parse({ kind: 'running', identity, output: 'hi', outputBytes: 2, heartbeat: 4 });
+  const stale = ShellProgress.parse({
+    kind: 'running',
+    identity,
+    output: 'hi',
+    outputBytes: 2,
+    outputNewlines: 0,
+    droppedEndsWithNewline: false,
+    heartbeat: 3,
+  });
+
+  const moved = ShellProgress.parse({
+    kind: 'running',
+    identity,
+    output: 'hi',
+    outputBytes: 2,
+    outputNewlines: 0,
+    droppedEndsWithNewline: false,
+    heartbeat: 4,
+  });
 
   const exited = ShellProgress.parse({
     kind: 'exited',
     identity,
     output: 'done',
     outputBytes: 4,
+    outputNewlines: 0,
+    droppedEndsWithNewline: false,
     exitCode: 0,
     termination: 'exit',
   });

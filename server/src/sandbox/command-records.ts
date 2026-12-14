@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sandbox/command-records.ts
- * Used by: server/src/sandbox/{background,command-lifecycle,commands}.ts, server/src/sessions/{keep-alive,projection}.ts, server/src/tools/{background,registry}.ts.
+ * Used by: server/src/git/tools.ts, server/src/sandbox/{background,command-lifecycle,commands}.ts, server/src/sessions/{keep-alive,projection}.ts, server/src/tools/{background,registry}.ts.
  * Purpose: The durable command record and its state machine: storage, cancel markers and the poll that ends every command.
  */
 
@@ -125,11 +125,12 @@ export function markLost(host: ToolHost, operation: CommandOperation, reason: st
   });
 }
 
+/** Only an open record becomes not started: a cancel that already marked it lost keeps its end. */
 export async function markNotStarted(host: ToolHost, operation: CommandOperation) {
-  await saveCommand(host, {
-    ...operation,
-    record: { kind: 'not_started', identity: operation.record.identity, reason: 'Cancelled before dispatch' },
-  });
+  await updateOpen(host, operation.nativeTaskId, (current) => ({
+    ...current,
+    record: { kind: 'not_started', identity: current.record.identity, reason: 'Cancelled before dispatch' },
+  }));
 }
 
 export function requestInterruption(host: ToolHost, operation: CommandOperation) {
@@ -146,11 +147,15 @@ async function completedProgress(host: ToolHost, operation: CommandOperation): P
     content: await host.storage.get<unknown>(outputKey(operation.nativeTaskId)),
   }).content;
 
+  const output = Buffer.from(encoded, 'base64').toString('utf8');
+
   return ShellProgress.parse({
     kind: 'exited',
     identity: operation.record.identity,
-    output: Buffer.from(encoded, 'base64').toString('utf8'),
+    output,
     outputBytes: operation.record.outputBytes,
+    // Exact whenever the stored tail is all the output; a longer output spills by its bytes anyway.
+    outputNewlines: output.split('\n').length - 1,
     exitCode: operation.record.exitCode,
     termination: operation.record.termination,
   });
@@ -208,7 +213,8 @@ export type Verdict = { kind: 'waiting' } | { kind: 'silent' } | { kind: 'advanc
 /**
  * Silence counts from the last progress seen, or from `reachedAt` (when this poll last reached the sandbox) if that is
  * later: after a pause or an outage, the supervisor needs a moment to beat again before an old heartbeat means anything.
- * Background commands pass no `reachedAt`: after a gap they watch for the next heartbeat instead.
+ * Background commands pass no `reachedAt`: after a gap they watch for the next heartbeat instead. The first progress a
+ * prepared record sees advances it whatever its heartbeat, so a supervisor that started late isn't taken for silent.
  */
 export function judge(
   record: OpenRecord,
@@ -217,7 +223,10 @@ export function judge(
   now: number,
   reachedAt = 0,
 ): Verdict {
-  if (progress?.kind === 'exited' || (progress !== null && progress.heartbeat > record.heartbeat))
+  if (
+    progress?.kind === 'exited' ||
+    (progress !== null && (record.kind === 'prepared' || progress.heartbeat > record.heartbeat))
+  )
     return { kind: 'advanced', progress };
 
   return now - Math.max(record.lastSeenAt, reachedAt) >= (progress === null ? limits.missingMs : limits.frozenMs)

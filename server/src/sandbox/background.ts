@@ -328,6 +328,7 @@ async function refreshBackground(
   // Before giving up, stop a supervisor that is merely slow or has not started yet.
   if (verdict.kind === 'silent') await writeCancelMarker(host, workspace, row.record.identity);
 
+  // Judged from the row read above; a refresh running alongside may have saved newer progress since.
   const next = await update(host, id, (current) => {
     const checked = { ...current, checkedAt: iso(now) };
 
@@ -337,7 +338,12 @@ async function refreshBackground(
       case 'silent':
         return lost(checked, current.record.kind === 'prepared' ? unconfirmedReason : silentReason, now);
       case 'advanced': {
-        const record = advance(current.record, verdict.progress, now);
+        const { progress: seen } = verdict;
+
+        // Never move the heartbeat or the output back to an older read.
+        if (seen.kind === 'running' && current.record.kind === 'running' && seen.heartbeat < current.record.heartbeat)
+          return checked;
+        const record = advance(current.record, seen, now);
 
         return { ...checked, record, endedAt: isOpenRecord(record) ? null : iso(now) };
       }
@@ -434,6 +440,9 @@ export const requestStop = (host: ToolHost, id: string, by: 'agent' | 'user') =>
  * confirm. The supervisor signals the whole process group. An unconfirmed stop stays `running`, and a later refresh
  * finishes it.
  */
+/** How long a stop waits to be confirmed: the stop limit, and a moment for the supervisor's last save. */
+export const stopWaitMs = (env: ToolHost['env']) => stoppingLimits(env).frozenMs + 3_000;
+
 export async function stopBackground(
   host: ToolHost,
   workspace: WorkspaceRecord,
@@ -451,9 +460,7 @@ export async function stopBackground(
     return marked;
   }
 
-  const limits = stoppingLimits(host.env);
-
-  return settle(host, workspace, id, limits, limits.frozenMs + 3_000);
+  return settle(host, workspace, id, stoppingLimits(host.env), stopWaitMs(host.env));
 }
 
 /** The sandbox was deleted or replaced, so every open command's process is gone. They end now, truthfully. */

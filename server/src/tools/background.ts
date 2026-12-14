@@ -4,7 +4,7 @@
  * Purpose: bash_background, bash_output and bash_stop: the agent starts a command that outlives its turn, reads its output from a byte offset, lists its commands, and stops one.
  */
 
-import { BackgroundCommandId } from '@cloud-swe/protocol/background';
+import { BACKGROUND_LIMITS, BackgroundCommandId } from '@cloud-swe/protocol/background';
 import { ShellInput } from '@cloud-swe/protocol/tools';
 import { Type } from '@earendil-works/pi-ai';
 import { defineTool } from '@earendil-works/pi-durable';
@@ -18,6 +18,7 @@ import {
   refreshOpenBackground,
   startBackground,
   stopBackground,
+  stopWaitMs,
 } from '../sandbox/background.ts';
 import { hasUnresolvedCommands } from '../sandbox/command-lifecycle.ts';
 import { unresolvedReason } from '../sandbox/command-records.ts';
@@ -26,14 +27,15 @@ import { sandboxRoot } from '../sandbox/remote.ts';
 import { commandPrefix } from '../sandbox/runner.ts';
 import { text } from '../tool-result.ts';
 
-// What one bash_output call returns at most, as Pi's bash keeps of a command's output.
-const READ_BYTES = 50_000;
+// What one bash_output call returns at most: Pi's bash keeps this much of a command's output (its DEFAULT_MAX_BYTES).
+const READ_BYTES = 51_200;
 
-const START = `Start a bash command in the background, in the current working directory, and return at once with its ID. Use it for anything that keeps running, such as a dev server or a watcher, instead of \`&\`, \`nohup\` or \`setsid\` in bash: those escape stop and are not tracked. The command keeps running after your turn ends; read it with bash_output and stop it with bash_stop. A paused sandbox freezes it and a resumed one continues it. At most 8 run at once. Optionally provide a timeout in seconds.`;
+const START = `Start a bash command in the background, in the current working directory, and return at once with its ID. Use it for anything that keeps running, such as a dev server or a watcher, instead of \`&\`, \`nohup\` or \`setsid\` in bash: those escape stop and are not tracked. The command keeps running after your turn ends; read it with bash_output and stop it with bash_stop. A paused sandbox freezes it and a resumed one continues it. At most ${BACKGROUND_LIMITS.running} run at once. Optionally provide a timeout in seconds.`;
 
 const OUTPUT = `Read a background command's state and output. Give \`offset\` (a byte position in all its output) to read only what came after an earlier read; each answer ends with the next offset. Without \`offset\` it returns the newest output. Without \`id\` it lists the session's background commands, newest first.`;
 
-const STOP = `Stop a background command and its child processes, waiting up to 8 seconds to confirm. Stopping one that already ended changes nothing.`;
+const stop = (ms: number) =>
+  `Stop a background command and its child processes, waiting up to ${Math.round(ms / 1000)} seconds to confirm. Stopping one that already ended changes nothing.`;
 
 const describe = (command: ReturnType<typeof backgroundCommandView>) => {
   switch (command.state) {
@@ -87,7 +89,7 @@ export function backgroundTools(host: ToolHost) {
       switch (started.kind) {
         case 'limit':
           return text(
-            '8 background commands are already running in this session. Stop one with bash_stop first.',
+            `${BACKGROUND_LIMITS.running} background commands are already running in this session. Stop one with bash_stop first.`,
             true,
           );
         case 'blocked':
@@ -148,9 +150,9 @@ export function backgroundTools(host: ToolHost) {
     },
   });
 
-  const stop = defineTool({
+  const stopTool = defineTool({
     name: 'bash_stop',
-    description: STOP,
+    description: stop(stopWaitMs(host.env)),
     parameters: Type.Object({ id: idParameter }),
     replay: 'safe',
     async execute(args) {
@@ -163,5 +165,5 @@ export function backgroundTools(host: ToolHost) {
     },
   });
 
-  return [start, output, stop];
+  return [start, output, stopTool];
 }

@@ -1,7 +1,7 @@
 ---- MODULE Commands ----
 (*
   A model of one remote command: a bash tool call, or a background command, which follows the
-  same steps.
+  same steps for the promises below.
 
   Promises ("no blind re-execution"):
     RunsOnce       the command's process starts at most once
@@ -17,7 +17,11 @@
     server/src/sandbox/command-records.ts    the record, readProgress, judge, reconcileCommand
     server/src/sandbox/command-lifecycle.ts  interruptCommand, from a cancel or the reconciler
     server/src/sandbox/runner.ts             the supervisor that runs inside the sandbox
-    server/src/sandbox/background.ts         startBackground and refreshBackground: the same steps
+    server/src/sandbox/background.ts         startBackground and refreshBackground (see below)
+
+  The background path is covered for the marker before `lost` and the single dispatch only. Its
+  refresh judges from an earlier read, and its update keeps the newer heartbeat when another refresh
+  saved one first; that is left out here.
 
   What one step is. The Thread is a Durable Object, so its code between two sandbox calls is one
   step. Every sandbox call is two: the sandbox acts, then the Thread hears. The supervisor is a
@@ -33,7 +37,8 @@
 
   Each switch has a .cfg that sets it alone and must fail. Run it: pnpm verify
 
-  Last confirmed against the code on 2026-12-01.
+  Last confirmed against the code on 2026-12-14: markNotStarted() now goes through updateOpen(),
+  so the abort is a step of its own after the save, and a cancel that ended the record first wins.
 *)
 EXTENDS Naturals
 
@@ -41,13 +46,14 @@ CONSTANTS
   Deliveries,            \* how many times the transport may deliver the one dispatch request
   NoLock,                \* bug: the supervisor takes no exclusive lock
   SupervisorChecksFirst, \* bug: the supervisor looks for the cancel marker before its first save
-  LostBeforeMarker       \* bug: a silent command is marked lost before the cancel marker is written
+  LostBeforeMarker,      \* bug: a silent command is marked lost before the cancel marker is written
+  NotStartedOverwrites   \* bug: markNotStarted() writes directly instead of through updateOpen()
 
 VARIABLES
   rec,        \* the durable record: none, prepared, running, uncertain, exited, lost, notStarted
   cancelReq,  \* record.cancelRequested
   live,       \* Pi still counts the tool call as running, so the command is not an orphan
-  tool,       \* the tool call's own run: none, preparing, polling, marking, marked, returned
+  tool,       \* the tool call's own run: none, preparing, aborting, polling, marking, marked, returned
   tseen,      \* what the tool's poll last read: none, missing, running, exited
   intr,       \* an interruption: idle, marking, polling, remarking, marked
   iseen,      \* what its poll last read
@@ -107,10 +113,18 @@ SaveThenCrash ==
   /\ tool' = "none"
   /\ UNCHANGED <<cancelReq, live, tseen, intr, iseen, flying, sup, lock, file, marker, child, spawns, gone>>
 
-\* markNotStarted(), in the same step as the save: the call was aborted before dispatch.
-SaveNotStarted ==
+\* The call was aborted before dispatch: saveCommand() first, then the abort check in a later step,
+\* so a cancel's interruption can reach the prepared record in between.
+SaveAborted ==
   /\ tool = "preparing"
-  /\ rec' = "notStarted"
+  /\ rec' = "prepared"
+  /\ tool' = "aborting"
+  /\ UNCHANGED <<cancelReq, live, tseen, intr, iseen, flying, sup, lock, file, marker, child, spawns, gone>>
+
+\* markNotStarted(), through updateOpen(): a record the interruption already ended keeps its end.
+MarkNotStarted ==
+  /\ tool = "aborting"
+  /\ rec' = IF NotStartedOverwrites THEN "notStarted" ELSE Update("notStarted")
   /\ tool' = "returned"
   /\ live' = FALSE
   /\ UNCHANGED <<cancelReq, tseen, intr, iseen, flying, sup, lock, file, marker, child, spawns, gone>>
@@ -186,7 +200,7 @@ ToolFails ==
 
 \* The Thread restarts. What was in memory is gone; Pi will run the tool call again.
 Crash ==
-  /\ tool \in {"preparing", "polling", "marking", "marked"} \/ intr # "idle"
+  /\ tool \in {"preparing", "aborting", "polling", "marking", "marked"} \/ intr # "idle"
   /\ tool' = IF tool = "returned" THEN tool ELSE "none"
   /\ tseen' = "none"
   /\ intr' = "idle"
@@ -367,7 +381,7 @@ Delete ==
 ----
 
 Next ==
-  \/ Begin \/ SaveAndDispatch \/ SaveThenCrash \/ SaveNotStarted
+  \/ Begin \/ SaveAndDispatch \/ SaveThenCrash \/ SaveAborted \/ MarkNotStarted
   \/ ToolRead \/ ToolSeesExit \/ ToolSeesBeat \/ ToolSeesDeleted \/ ToolSilent
   \/ ToolMarkerLands \/ ToolMarksLost \/ ToolReturns \/ ToolFails \/ Crash
   \/ Interrupt \/ IntrMarkerLands \/ IntrRead \/ IntrSeesExit \/ IntrSeesBeat \/ IntrSeesDeleted
@@ -382,7 +396,7 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
   /\ rec \in {"none"} \cup Open \cup Ended
   /\ cancelReq \in BOOLEAN /\ live \in BOOLEAN
-  /\ tool \in {"none", "preparing", "polling", "marking", "marked", "returned"}
+  /\ tool \in {"none", "preparing", "aborting", "polling", "marking", "marked", "returned"}
   /\ tseen \in {"none", "missing", "running", "exited"}
   /\ intr \in {"idle", "marking", "polling", "remarking", "marked"}
   /\ iseen \in {"none", "missing", "running", "exited"}
