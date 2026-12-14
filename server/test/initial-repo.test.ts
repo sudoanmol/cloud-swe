@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { ListSessionsResponse } from '@cloud-swe/protocol';
+import { ApiError, ListSessionsResponse } from '@cloud-swe/protocol';
 
 import { createSession, gitWorker } from './git-env.ts';
 import { FakeGitHub } from './github-fake.ts';
@@ -35,6 +35,7 @@ test(
       });
 
       assert.equal(refused.status, 400);
+      assert.equal(ApiError.parse(await refused.json()).error.code, 'invalid_request');
       const listed = ListSessionsResponse.parse(await (await api('/v1/sessions')).json());
       assert.equal(listed.sessions.length, 1, 'no half-created session is left behind');
     } finally {

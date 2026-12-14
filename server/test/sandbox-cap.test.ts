@@ -11,7 +11,7 @@ import { setTimeout } from 'node:timers/promises';
 import { ApiError, CreateSessionResponse } from '@cloud-swe/protocol';
 
 import { lifecycleRig, type SandboxRequest } from './lifecycle-rig.ts';
-import { waitFor } from './rig.ts';
+import { commandIdentity, commandProgress, sandboxLedger, waitFor } from './rig.ts';
 
 test(
   'MAX_SANDBOXES counts running sandboxes only; creation fails fast and a resume waits for a slot',
@@ -77,16 +77,26 @@ test('creations that arrive together never go over MAX_SANDBOXES', { timeout: 60
   const rig = await lifecycleRig({ MAX_SANDBOXES: '2' });
 
   try {
-    // Each create is held at the provider, so all three are admitted before any sandbox is recorded as running.
+    let anyRefused = false;
+
+    // Every provider create is held until a creation is refused, so the cap check that refuses it runs while the
+    // others are in flight. Were all three admitted, none is refused and the holds end after 20 s.
     rig.setIntercept(async ({ method, path }, forward) => {
       if (method !== 'PUT' || !/^\/workspaces\/[^/]+$/.test(path)) return undefined;
-      // A slow provider create: it keeps every creation in flight together at the cap check.
-      await setTimeout(500);
+      await waitFor(async () => anyRefused, Boolean, 20_000).catch(() => undefined);
 
       return forward();
     });
 
-    const responses = await Promise.all([rig.createResponse(), rig.createResponse(), rig.createResponse()]);
+    const create = async () => {
+      const response = await rig.createResponse();
+
+      if (response.status === 409) anyRefused = true;
+
+      return response;
+    };
+
+    const responses = await Promise.all([create(), create(), create()]);
 
     assert.deepEqual(responses.map(({ status }) => status).toSorted(), [201, 201, 409]);
     const refused = responses.find(({ status }) => status === 409);
@@ -165,15 +175,21 @@ test(
         return deleting !== undefined;
       });
 
-      await waitFor(
-        async () => firstDelete.held(),
-        (held) => held,
-      );
+      let survivor = a;
+      let listsBefore = 0;
 
-      const survivor = deleting === a.workspace.id ? b : a;
-      const listsBefore = rig.requests('GET', /^\/workspaces$/).length;
-      await rig.accepted(await rig.send(survivor.id, 'me too'));
-      firstDelete.release();
+      try {
+        await waitFor(
+          async () => firstDelete.held(),
+          (held) => held,
+        );
+
+        survivor = deleting === a.workspace.id ? b : a;
+        listsBefore = rig.requests('GET', /^\/workspaces$/).length;
+        await rig.accepted(await rig.send(survivor.id, 'me too'));
+      } finally {
+        firstDelete.release();
+      }
 
       await waitFor(
         () => rig.boxState(deleting ?? ''),
@@ -226,12 +242,17 @@ test(
   async () => {
     // Four seconds.
     const rig = await lifecycleRig({ SANDBOX_DELETE_AFTER_DAYS: '0.0000463' });
+    // Made straight in the double, so the rig's close never deletes them.
+    const unrecorded = sandboxLedger();
 
     try {
       const recorded = await rig.create();
       const orphan = await rig.unrecordedBox(rig.catalogId());
       const foreign = await rig.unrecordedBox(crypto.randomUUID());
       const unstamped = await rig.unrecordedBox();
+
+      for (const id of [orphan, foreign, unstamped]) unrecorded.add(id);
+
       let failOnce = true;
 
       rig.setIntercept(({ method, path }) => {
@@ -266,6 +287,7 @@ test(
       assert.deepEqual(deletePaths(rig, [foreign, unstamped]), []);
     } finally {
       await rig.close();
+      await unrecorded.deleteAll();
     }
   },
 );
@@ -276,6 +298,8 @@ test(
   async () => {
     // Two seconds.
     const rig = await lifecycleRig({ SANDBOX_DELETE_AFTER_DAYS: '0.0000231' });
+    // Made straight in the double, so the rig's close never deletes it.
+    const unrecorded = sandboxLedger();
 
     try {
       let failList = true;
@@ -286,6 +310,7 @@ test(
 
       const session = await rig.create();
       const orphan = await rig.unrecordedBox(rig.catalogId());
+      unrecorded.add(orphan);
 
       await waitFor(
         () => rig.boxState(session.workspace.id),
@@ -313,6 +338,7 @@ test(
       );
     } finally {
       await rig.close();
+      await unrecorded.deleteAll();
     }
   },
 );
@@ -463,30 +489,35 @@ test(
       const first = await rig.create();
       const id = first.workspace.id;
       await rig.accepted(await rig.send(first.id, 'go', undefined, rig.bash('printf started; sleep 20')));
+      const dispatched = await waitFor(async () => rig.requests('POST', /\/commands$/)[0]);
+      // The command runs before the sandbox stops under it.
       await waitFor(
-        async () => rig.requests('POST', /\/commands$/).length,
-        (count) => count >= 1,
+        () => commandProgress(commandIdentity(dispatched.body)),
+        (progress) => progress?.output.includes('started') === true,
       );
-      // Let the command start before the sandbox stops under it.
-      await setTimeout(600);
 
-      // The provider pauses the sandbox, and the next tick's resume is slow to reach it.
+      // Hold the keep-alive's active resume before stopping the sandbox, so its in-flight resume is already registered
+      // when the state read inspects the pause (otherwise a command poll could inspect the pause before keep-alive runs).
       const resume = hold(rig, 'request', resumeOf(id));
-      await rig.sandbox(id, '/stop', '{}');
-      await waitFor(resume.held, Boolean);
 
-      // A state read sees the pause. It must not give the slot away under the resume.
-      await waitFor(
-        () => rig.session(first.id),
-        (s) => s.workspace.state === 'stopped',
-        40_000,
-      );
+      try {
+        await waitFor(resume.held, Boolean);
+        await rig.sandbox(id, '/stop', '{}');
 
-      const second = await rig.createResponse();
-      assert.equal(second.status, 409);
-      assert.equal(await limitCode(second), 'sandbox_limit_reached');
+        // A state read sees the pause. It must not give the slot away under the resume.
+        await waitFor(
+          () => rig.session(first.id),
+          (s) => s.workspace.state === 'stopped',
+          40_000,
+        );
 
-      resume.release();
+        const second = await rig.createResponse();
+        assert.equal(second.status, 409);
+        assert.equal(await limitCode(second), 'sandbox_limit_reached');
+      } finally {
+        resume.release();
+      }
+
       await waitFor(
         () => rig.boxState(id),
         (state) => state === 'running',
@@ -635,16 +666,20 @@ test('a resume the delete sweep overtakes never resumes the claimed sandbox', { 
       return undefined;
     });
 
-    const waking = rig.send(first.id, 'wake up');
-    await waitFor(() => deleting, Boolean);
-    releaseInspect();
+    try {
+      const waking = rig.send(first.id, 'wake up');
+      await waitFor(() => deleting, Boolean);
+      releaseInspect();
 
-    // The message gets a new sandbox, and the claimed one is never resumed.
-    await rig.accepted(await waking);
-    assert.equal(rig.requests('POST', /\/resume$/).length, 0);
-    assert.equal(rig.requests('PUT', /^\/workspaces\/[^/]+$/).length, 2);
-    assert.notEqual((await rig.session(first.id)).workspace.id, id);
-    releaseDelete();
+      // The message gets a new sandbox, and the claimed one is never resumed.
+      await rig.accepted(await waking);
+      assert.equal(rig.requests('POST', /\/resume$/).length, 0);
+      assert.equal(rig.requests('PUT', /^\/workspaces\/[^/]+$/).length, 2);
+      assert.notEqual((await rig.session(first.id)).workspace.id, id);
+    } finally {
+      releaseInspect();
+      releaseDelete();
+    }
   } finally {
     await rig.close();
   }

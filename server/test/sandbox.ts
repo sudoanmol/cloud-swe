@@ -65,8 +65,9 @@ createServer(async (request, response) => {
 
     try {
       await sandboxTools(request, response, operationId.data, operation[2] ?? '', url.searchParams);
-    } catch {
-      response.writeHead(404).end();
+    } catch (error) {
+      const code = error instanceof Error && 'code' in error ? error.code : undefined;
+      response.writeHead(code === 'ENOENT' || code === 'ENOTDIR' ? 404 : 400).end();
     }
 
     return;

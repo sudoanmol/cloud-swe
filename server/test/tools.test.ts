@@ -10,7 +10,7 @@ import test from 'node:test';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
-import { type Call, model } from './rig.ts';
+import { type Call, model, waitFor } from './rig.ts';
 
 test('native Pi read/write/edit and parallel bash calls use the session sandbox', { timeout: 40_000 }, async () => {
   const rig = await lifecycleRig();
@@ -32,10 +32,26 @@ test('native Pi read/write/edit and parallel bash calls use the session sandbox'
     [{ id: 'bash3', name: 'bash', arguments: { command: 'printf failing; exit 7' } }],
   ];
 
-  const dispatches: number[] = [];
+  let dispatches = 0;
+  // Whether the second bash call was dispatched while the first one's dispatch was still held open.
+  let overlapped: boolean | undefined;
   rig.setAnswer(() => modelAnswer(model.id, calls.shift() ?? []));
-  rig.setIntercept((request) => {
-    if (request.path.endsWith('/commands')) dispatches.push(Date.now());
+
+  rig.setIntercept(async (request) => {
+    if (!request.path.endsWith('/commands')) return undefined;
+    dispatches++;
+
+    // Hold the first dispatch until the second arrives: calls run one after another would never send it.
+    if (dispatches === 1) {
+      overlapped = await waitFor(
+        async () => dispatches,
+        (count) => count >= 2,
+        10_000,
+      ).then(
+        () => true,
+        () => false,
+      );
+    }
 
     return undefined;
   });
@@ -55,8 +71,8 @@ test('native Pi read/write/edit and parallel bash calls use the session sandbox'
     assert.equal(failed?.isError, true);
     assert.match(failed?.output ?? '', /failing/);
     assert.match(failed?.output ?? '', /exited with code 7/);
-    assert.equal(dispatches.length, 3);
-    assert.ok((dispatches[1] ?? 0) - (dispatches[0] ?? 0) < 1500, 'independent calls launch in parallel');
+    assert.equal(dispatches, 3);
+    assert.equal(overlapped, true, 'independent calls launch in parallel');
 
     const history = JSON.stringify(await rig.history(session.id));
     assert.ok(history.includes('write1'));

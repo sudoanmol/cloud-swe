@@ -110,35 +110,54 @@ export async function sessionEvents(
   /** The client's state after the next event. */
   const next = async () => (await read()).state;
 
+  /** The next event, failing once `deadline` (a `Date.now()` time) passes, so a wait never outlasts its test's bound. */
+  const readBefore = async (deadline: number, waitingFor = 'the next event'): Promise<Received> => {
+    const remaining = deadline - Date.now();
+
+    if (remaining <= 0) throw new Error(`SSE stream did not send ${waitingFor} in time`);
+    const timer = new AbortController();
+
+    try {
+      return await Promise.race([
+        read(),
+        sleep(remaining, undefined, { signal: timer.signal }).then((): never => {
+          throw new Error(`SSE stream did not send ${waitingFor} in time`);
+        }),
+      ]);
+    } finally {
+      timer.abort();
+    }
+  };
+
   /** Reads events until the client's state matches, failing after `limitMs` so a missing push never hides behind a heartbeat. */
   const until = async (matches: (snapshot: Snapshot) => boolean, limitMs = 10_000) => {
     const deadline = Date.now() + limitMs;
 
     for (;;) {
-      const remaining = deadline - Date.now();
+      const { state } = await readBefore(deadline, `a match within ${limitMs} ms`);
 
-      if (remaining <= 0) throw new Error(`SSE stream did not match within ${limitMs} ms`);
-      const timer = new AbortController();
+      if (matches(state)) return state;
+    }
+  };
 
-      try {
-        const snapshot = await Promise.race([
-          next(),
-          sleep(remaining, undefined, { signal: timer.signal }).then((): never => {
-            throw new Error(`SSE stream did not match within ${limitMs} ms`);
-          }),
-        ]);
+  /** Reads events until the client's state equals the server's own snapshot, failing after `limitMs`. */
+  const converge = async (server: () => Promise<Snapshot>, limitMs = 10_000) => {
+    const deadline = Date.now() + limitMs;
 
-        if (matches(snapshot)) return snapshot;
-      } finally {
-        timer.abort();
-      }
+    for (;;) {
+      const expected = await server();
+
+      if (sameState(state, expected)) return expected;
+      await readBefore(deadline, `the server's snapshot within ${limitMs} ms`);
     }
   };
 
   return {
     read,
     next,
+    readBefore,
     until,
+    converge,
     received,
     held: (): Held => ({ snapshot: state, lastId }),
     close: () => reader.cancel(),
