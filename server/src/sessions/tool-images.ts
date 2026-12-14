@@ -4,6 +4,8 @@
  * Purpose: The images in a tool's result: the session's store that makes each an attachment, the list of them on the tool's activity, and the replacer that keeps their data out of every payload that leaves the Thread.
  */
 
+import { Buffer } from 'node:buffer';
+
 import { AttachmentId, type ToolActivity } from '@cloud-swe/protocol';
 import { ImageMediaType } from '@cloud-swe/protocol/attachments';
 import { NativeImage, NativeNestedResult, type NativeToolOutput } from '@cloud-swe/protocol/native';
