@@ -7,8 +7,8 @@ import SwiftUI
 /// It stands still under Reduce Motion and while the app isn't in front, and it never changes the text's layout: the
 /// highlight is drawn over the text, masked to its glyphs.
 struct DSShimmer: ViewModifier {
-    static let sweep: TimeInterval = 1.35
-    static let rest: TimeInterval = 1.45
+    nonisolated static let sweep: TimeInterval = 1.35
+    nonisolated static let rest: TimeInterval = 1.45
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
