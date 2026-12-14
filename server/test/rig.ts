@@ -1,6 +1,6 @@
 /**
  * Path: server/test/rig.ts
- * Used by: server/test/{account.test,anthropic-live.test,archive.test,attachments.test,auth.test,background-recovery.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,e2b-live.test,egress.test,ended-run.test,environment-delivery.test,environments.test,git-clone-access.test,git-env,git-proxy.test,github-live.test,held-rig,initial-repo.test,interaction.test,lifecycle-rig,lifecycle.test,long-response.test,messages.test,model-answer,model-choice.test,model-errors.test,native-content.test,network-proxy.test,rewind.test,sandbox-cap.test,sandbox-reads.test,secret-requests.test,sent-marks.test,session-delete.test,session-list.test,session-search.test,session-title.test,sessions.test,sse-disconnect.test,tool-events.test,tool-images.test,tools.test,transcript.test,two-clients.test,withdraw-input.test}.ts.
+ * Used by: server/test/{account.test,anthropic-live.test,archive.test,attachments.test,auth.test,background-recovery.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,e2b-live.test,egress.test,ended-run.test,environment-delivery.test,environments.test,git-clone-access.test,git-env,git-proxy.test,github-live.test,held-rig,initial-repo.test,interaction.test,lifecycle-rig,lifecycle.test,long-response.test,messages.test,model-answer,model-choice.test,model-errors.test,native-content.test,network-proxy.test,rewind.test,sandbox-cap.test,sandbox-reads.test,secret-requests.test,sent-marks.test,session-delete.test,session-list.test,session-search.test,session-title.test,sessions.test,sse-disconnect.test,tool-events.test,tool-images.test,tools.test,transcript.test,two-clients.test,withdraw-input.test,workspace.test}.ts.
  * Purpose: What every Worker test shares: the test account and model, a deadline-based wait that fails loudly, and readers of the sandbox double and stored Threads.
  */
 
@@ -10,6 +10,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { mock } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
+import { inspect } from 'node:util';
+import { deserialize } from 'node:v8';
 
 import { CommandIdentity, type Session } from '@cloud-swe/protocol';
 import { FileContent, ShellProgress } from '@cloud-swe/protocol/tools';
@@ -93,6 +95,34 @@ export async function sandboxFile(workspaceId: string, path: string): Promise<st
   return response.ok ? FileContent.parse(await response.json()).content : undefined;
 }
 
+/**
+ * The sandboxes a test made in a Docker double, so it can delete them when it ends: all tests share one container,
+ * and deleting a sandbox kills what still runs there. `note` takes each outbound request the Worker sends;
+ * `add` takes a sandbox made straight in the shared double.
+ */
+export function sandboxLedger() {
+  const made = new Map<string, string>();
+
+  return {
+    note(method: string, url: string, authorization: string | null) {
+      const { origin, pathname } = new URL(url);
+
+      if (method === 'PUT' && /^\/workspaces\/[^/]+$/.test(pathname)) made.set(origin + pathname, authorization ?? '');
+    },
+    add(workspaceId: string) {
+      made.set(sandboxUrl(workspaceId, '').href.replace(/\/$/, ''), `Bearer ${process.env.DOCKER_SANDBOX_TOKEN ?? ''}`);
+    },
+    async deleteAll() {
+      await Promise.all(
+        [...made].map(([url, authorization]) =>
+          fetch(url, { method: 'DELETE', headers: { Authorization: authorization } }).catch(() => undefined),
+        ),
+      );
+      made.clear();
+    },
+  };
+}
+
 /** The workspace and operation a supervisor command sent to the Docker double's /commands route runs for. */
 export function commandIdentity(body: string) {
   const { command } = DockerCommand.parse(JSON.parse(body));
@@ -141,7 +171,11 @@ export async function threadDatabases(storage: string): Promise<string[]> {
     .map((name) => join(storage, name));
 }
 
-/** Everything every Session Thread stores, as text: each table of each database, KV included, with blobs as raw bytes. */
+/**
+ * Everything every Session Thread stores, as text: each table of each database, KV included. A blob is read as
+ * Latin-1 and as UTF-16 at both byte alignments, and decoded too when it is a V8-serialized KV value: V8 stores a
+ * string with any character past U+00FF as two-byte UTF-16, which a Latin-1 read alone never matches.
+ */
 export async function storedText(storage: string): Promise<string> {
   const parts: string[] = [];
   const databases = await threadDatabases(storage);
@@ -159,9 +193,8 @@ export async function storedText(storage: string): Promise<string> {
         rows.setReadBigInts(true);
 
         for (const row of rows.all()) {
-          for (const value of Object.values(row)) {
-            parts.push(value instanceof Uint8Array ? Buffer.from(value).toString('latin1') : String(value));
-          }
+          for (const value of Object.values(row))
+            parts.push(...(value instanceof Uint8Array ? blobText(value) : [String(value)]));
         }
       }
     } finally {
@@ -170,6 +203,21 @@ export async function storedText(storage: string): Promise<string> {
   }
 
   return parts.join('\n');
+}
+
+/** Every way a stored blob can hold a string. */
+function blobText(value: Uint8Array): string[] {
+  const bytes = Buffer.from(value);
+  const texts = [bytes.toString('latin1'), bytes.toString('utf16le'), bytes.subarray(1).toString('utf16le')];
+
+  try {
+    const options = { depth: Infinity, maxArrayLength: Infinity, maxStringLength: Infinity, breakLength: Infinity };
+    texts.push(inspect(deserialize(bytes), options));
+  } catch {
+    // Not a V8-serialized value: the raw reads above cover it.
+  }
+
+  return texts;
 }
 
 /** A raw HTTP call, so hop-by-hop headers and the body's last bytes are under the test's control. */

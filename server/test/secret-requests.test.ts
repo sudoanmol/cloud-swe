@@ -126,7 +126,10 @@ test('a requested network secret reaches the environment, never the Thread', { t
     ];
 
     for (const view of views) assert.equal(view.includes(SECRET), false);
-    assert.equal((await storedText(rig.storage)).includes(SECRET), false);
+    const stored = await storedText(rig.storage);
+    // The scan finds what the Thread does store, so its miss below means something.
+    assert.ok(stored.includes('Use Stripe') && stored.includes('STRIPE_KEY'), 'the scan finds the stored request');
+    assert.equal(stored.includes(SECRET), false);
     // A decline is delivered too.
     script.push([ask('OTHER_KEY')], []);
     await rig.accepted(await rig.send(session.id, 'Another one'));
