@@ -11,7 +11,7 @@ import test from 'node:test';
 import { branchSuffix } from '../src/git/repos.ts';
 import { createSession, gitToken, gitWorker, send, settled } from './git-env.ts';
 import { FakeGitHub } from './github-fake.ts';
-import { lifecycleRig } from './lifecycle-rig.ts';
+import { lifecycleRig, type SandboxRequest } from './lifecycle-rig.ts';
 import { toolResults } from './provider-request.ts';
 import { type Call, sandboxFile, sandboxRun, threadDatabases, waitFor } from './rig.ts';
 
@@ -145,20 +145,39 @@ test('git_clone reports Git access as unavailable only when Git access itself fa
     return toolResults(rig.bodies.at(-1) ?? '').at(-1);
   };
 
-  try {
-    const session = await rig.create();
+  /** Reads of this sandbox's root, which admission and Pi's tool environment make too. */
+  const rootRead = (r: SandboxRequest, workspace: string) => r.method === 'GET' && r.path.endsWith(`${workspace}/info`);
 
-    // The clone's own read of the sandbox root is the third this round: admission and Pi's tool environment read first.
+  const touchesConfig = (r: SandboxRequest, workspace: string) =>
+    r.path.includes(workspace) && [r.path, r.search, r.body].some((part) => part.includes('git.config'));
+
+  try {
+    // A round that fails at the Git config also shows where the clone's own root read falls: it is the last one before.
+    const learning = await rig.create();
     let reads = 0;
-    rig.setIntercept((r) => (r.method === 'GET' && r.path.endsWith('/info') && ++reads === 3 ? down() : undefined));
+    let cloneRead = 0;
+
+    rig.setIntercept((r) => {
+      if (rootRead(r, learning.workspace.id)) reads++;
+
+      if (!touchesConfig(r, learning.workspace.id)) return undefined;
+      cloneRead ||= reads;
+
+      return down();
+    });
+
+    const access = await clone(learning.id, 'other');
+    assert.equal(access?.isError, true);
+    assert.match(access?.output ?? '', /Git access is unavailable/);
+    assert.ok(cloneRead > 0, 'the clone read the sandbox root before its Git config');
+
+    // A fresh session reads in the same order, so failing that read fails the clone's own and nothing before it.
+    const session = await rig.create();
+    reads = 0;
+    rig.setIntercept((r) => (rootRead(r, session.workspace.id) && ++reads === cloneRead ? down() : undefined));
     const root = await clone(session.id, 'hello');
     assert.equal(root?.isError, true);
     assert.doesNotMatch(root?.output ?? '', /Git access is unavailable/);
-
-    rig.setIntercept((r) => (r.method === 'POST' && r.body.includes('git.config') ? down() : undefined));
-    const access = await clone(session.id, 'other');
-    assert.equal(access?.isError, true);
-    assert.match(access?.output ?? '', /Git access is unavailable/);
   } finally {
     await rig.close();
   }

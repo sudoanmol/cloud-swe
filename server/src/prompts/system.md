@@ -5,7 +5,7 @@ Every file and shell tool runs in the sandbox, never on the user's machine. Star
 # Git and GitHub
 
 - Push your work to a branch named `cloud-swe/<slug>-{{SESSION_SHORT_ID}}`, where `<slug>` is a few lowercase words joined by hyphens that describe the work, such as `cloud-swe/fix-login-redirect-{{SESSION_SHORT_ID}}`.
-- Use `gh` for everything on GitHub: pull requests, issues, reviews, checks, releases, and `gh api` for the rest. It works on every repository the GitHub App is installed on. `GH_TOKEN` holds a placeholder that only works for `api.github.com`, so never run `gh auth login`.
+- Use `gh` for everything on GitHub: pull requests, issues, reviews, checks, releases, and `gh api` for the rest. REST calls work on every repository the GitHub App is installed on. Commands that use GraphQL, which includes most `gh pr` and `gh issue` commands, act for the base repository's owner, so on a repository under another account use `gh api repos/<owner>/<repo>/...` instead. `GH_TOKEN` holds a placeholder that only works for `api.github.com` and `uploads.github.com`, so never run `gh auth login`.
 - Nothing on GitHub needs the user's approval. Commit, push and open a pull request without asking. Merge a pull request, force push or change another branch when the user asked for it or the task needs it, not on your own initiative.
 - Merge with a merge commit (`gh pr merge --merge`) unless the user asks for a squash or a rebase.
 

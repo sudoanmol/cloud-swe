@@ -102,7 +102,8 @@ function changesScript(query: ChangesQuery): string[] {
       `  [ "$(tr -cd '\\000' < "$tmp/untracked" | wc -c)" -le ${UNTRACKED_LIMIT} ] || more=1`,
       `  head -z -n ${UNTRACKED_LIMIT} "$tmp/untracked" | xargs -0 -r git -c core.fsmonitor=false add -N -- 2>/dev/null`,
       'fi',
-      `g diff -M --no-ext-diff --no-textconv --raw --numstat -z ${query.patches ? '--patch ' : ''}"$from" $to > "$tmp/out"`,
+      // Explicit prefixes, since `diff.mnemonicPrefix` and `diff.srcPrefix` outrank `diff.noprefix=false`.
+      `g diff -M --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ --raw --numstat -z ${query.patches ? '--patch ' : ''}"$from" $to > "$tmp/out"`,
       'printf \'ok\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\' "$ref" "$from" "$head" "$empty" "$(wc -c < "$tmp/out")" "$more"',
     ].join('\n'),
     `head -c ${OUTPUT_LIMIT} "$tmp/out"`,
@@ -186,20 +187,68 @@ function parseRecords(output: string): Records {
   return { files, complete: true, patchAt: read.at() + Number(read.startsWith('\0')) };
 }
 
-/** Each file's `diff --git` blocks, matched by the header Git writes for its paths. A type change has two blocks. */
+const encoder = new TextEncoder();
+
+const ESCAPES = new Map([
+  ['a', 7],
+  ['b', 8],
+  ['t', 9],
+  ['n', 10],
+  ['v', 11],
+  ['f', 12],
+  ['r', 13],
+  ['"', 34],
+  ['\\', 92],
+]);
+
+const BACKSLASH = 92;
+
+/**
+ * The inside of a path Git wrote C-quoted, as it still does for a quote, a backslash or a control character. Read as
+ * UTF-8 bytes: an escape is ASCII, never part of a longer character, and an octal escape is one byte of one.
+ */
+function unquoted(inside: string): string {
+  const raw = encoder.encode(inside);
+  const bytes: number[] = [];
+
+  for (let at = 0; at < raw.length; at++) {
+    const byte = raw[at] ?? 0;
+
+    if (byte !== BACKSLASH) {
+      bytes.push(byte);
+      continue;
+    }
+
+    const octal = /^[0-3][0-7]{2}/.exec(new TextDecoder().decode(raw.subarray(at + 1, at + 4)))?.[0];
+
+    if (octal) {
+      bytes.push(Number.parseInt(octal, 8));
+      at += 3;
+    } else {
+      at += 1;
+      bytes.push(ESCAPES.get(String.fromCodePoint(raw[at] ?? BACKSLASH)) ?? BACKSLASH);
+    }
+  }
+
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
+/**
+ * Each file's `diff --git` blocks, keyed by the header Git writes for its paths with any quoted path unquoted, so the key
+ * matches the raw record's paths. A type change has two blocks.
+ */
 function patchesByHeader(patch: string): Map<string, string[]> {
   const starts = [...patch.matchAll(/^diff --git .*$/gm)];
   const blocks = new Map<string, string[]>();
 
   starts.forEach((start, index) => {
     const block = patch.slice(start.index, starts[index + 1]?.index ?? patch.length);
-    blocks.set(start[0], [...(blocks.get(start[0]) ?? []), block]);
+    const key = start[0].replaceAll(/"((?:[^"\\]|\\.)*)"/g, (_, inside: string) => unquoted(inside));
+    blocks.set(key, [...(blocks.get(key) ?? []), block]);
   });
 
   return blocks;
 }
-
-const encoder = new TextEncoder();
 
 /** Changes in the checkout at `repo` (relative to the workspace) for `query`'s scope. */
 export async function readChanges(

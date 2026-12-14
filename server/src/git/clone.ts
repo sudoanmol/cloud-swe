@@ -47,7 +47,8 @@ export function cloneScript(input: CloneTarget & { configPath: string; identity?
 
   return [
     'set -e',
-    `git config --global --replace-all include.path ${quote(input.configPath)}`,
+    // Replaces only this include, never the other includes the sandbox's global config holds.
+    `git config --global --fixed-value --replace-all include.path ${quote(input.configPath)} ${quote(input.configPath)}`,
     `if [ ! -d ${path}/.git ]; then`,
     // Cloned beside the checkout and moved into place whole, so a clone still running never looks done.
     `  mkdir -p -- "$(dirname -- ${path})"`,
@@ -100,7 +101,10 @@ function directory(repo: Repo): string {
   return path;
 }
 
-/** Registration is durable and decides authorization, so it joins the transaction that writes the session. */
+/**
+ * Registration is the session's inventory and the agent's context, not the proxy's authorization; it joins the
+ * transaction that writes the session so the session never exists without its repository.
+ */
 export async function registerInitialRepo(storage: KvReader & KvWriter, repo: Repo): Promise<void> {
   await registerRepo(storage, repo.url, directory(repo));
 }
