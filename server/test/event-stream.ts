@@ -14,13 +14,13 @@ import { type Entry, SessionEvent, type Snapshot } from '@cloud-swe/protocol';
 export type Held = { snapshot: Snapshot | undefined; lastId: string | null };
 
 /** One event as it arrived: its `id:` line, if it had one, and the state it left the client with. */
-export type Received = { event: SessionEvent; id: string | undefined; state: Snapshot };
+type Received = { event: SessionEvent; id: string | undefined; state: Snapshot };
 
 /**
  * The client's rules, which the Swift app follows too. Entries replace the entry with the same ID or are appended; `after`
  * must equal the last `id:` seen, or the client has missed entries.
  */
-export function apply(state: Snapshot | undefined, event: SessionEvent, lastId: string | null): Snapshot {
+function apply(state: Snapshot | undefined, event: SessionEvent, lastId: string | null): Snapshot {
   if (event.kind === 'snapshot') return structuredClone(event.snapshot);
   assert.ok(state, `a ${event.kind} event arrived before any snapshot`);
 

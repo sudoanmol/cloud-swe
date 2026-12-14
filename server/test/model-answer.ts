@@ -14,7 +14,7 @@ import { z } from 'zod';
 import type { Call } from './rig.ts';
 
 /** The model a session asks for titles. */
-export const TITLE_MODEL_ID = 'claude-haiku-5-5';
+const TITLE_MODEL_ID = 'claude-haiku-5-5';
 
 const frame = (event: { type: string }) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 

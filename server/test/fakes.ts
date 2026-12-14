@@ -41,13 +41,12 @@ export function memoryStorage(rows = new Map<string, unknown>()) {
     },
     async list<T>({
       prefix = '',
-      startAfter = '',
       end,
       reverse = false,
       limit = Infinity,
-    }: { prefix?: string; startAfter?: string; end?: string; reverse?: boolean; limit?: number } = {}) {
+    }: { prefix?: string; end?: string; reverse?: boolean; limit?: number } = {}) {
       const keys = [...rows.keys()]
-        .filter((key) => key.startsWith(prefix) && key > startAfter && (end === undefined || key < end))
+        .filter((key) => key.startsWith(prefix) && (end === undefined || key < end))
         .toSorted();
 
       const listed = reverse ? keys.toReversed() : keys;
