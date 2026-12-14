@@ -1,18 +1,15 @@
 /**
  * Path: server/src/sandbox/egress.ts
- * Used by: server/src/auth.ts, server/src/git/access.ts, server/src/sandbox/{background,commands,network-proxy}.ts, server/src/sessions/{keep-alive,sandbox-reads,thread}.ts.
+ * Used by: server/src/git/access.ts, server/src/sandbox/{background,commands,network-proxy}.ts, server/src/sessions/{keep-alive,sandbox-reads,thread}.ts.
  * Purpose: Brings the sandbox in line with the session's environment before each fresh agent command (the env file the supervisor reads, and the egress daemon's config), rotates the network capability token as the Git token is rotated, and decides whether a token may use the proxy. Makes no sandbox call when nothing changed.
  */
-
-import { Buffer } from 'node:buffer';
-import { timingSafeEqual } from 'node:crypto';
 
 import type { WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import type { ToolExecutionApi } from '@earendil-works/pi-durable';
 import { z } from 'zod';
 
 import { catalogStub, credentialsStub, type Env, publicUrl } from '../env.ts';
-import { randomToken, sha256 } from '../ids.ts';
+import { randomToken, sameSecret, sha256 } from '../ids.ts';
 import { quote } from '../shell.ts';
 import { type KvReader, type KvWriter, readParsed } from '../storage.ts';
 import { requireSession } from '../thread-store.ts';
@@ -245,13 +242,6 @@ export async function refreshNetworkAccessIfNeeded(host: ToolHost): Promise<void
   } catch {
     // A stopped sandbox has no binding; the next tick or command tries again.
   }
-}
-
-/** Compares two secrets in constant time. */
-export function sameSecret(given: string, expected: string): boolean {
-  const [a, b] = [Buffer.from(given), Buffer.from(expected)];
-
-  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 type NetworkAuthorization =

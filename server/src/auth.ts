@@ -21,7 +21,7 @@ import { z } from 'zod';
 import { credentialsStub, type Env, publicUrl } from './env.ts';
 import { apiError } from './errors.ts';
 import { githubProfile, gitIdentity } from './github.ts';
-import { sameSecret } from './sandbox/egress.ts';
+import { sameSecret } from './ids.ts';
 import { timingSettings } from './workspaces/settings.ts';
 
 const BASE_PATH = '/v1/auth';
