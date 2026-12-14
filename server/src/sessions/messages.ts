@@ -71,14 +71,16 @@ function settledFailure(reason: string | undefined, detail: string | undefined) 
   return { code: 'internal', message: 'The run ended because of an internal fault' } as const;
 }
 
-async function liveRetry(host: MessageHost, conversationId: string) {
+/** Whether Pi has a run going on the conversation, and the retry it waits on, read in one commit. */
+async function liveRunState(host: MessageHost, conversationId: string) {
   const conversation = await requireConversation(host.harness, conversationId);
 
   return conversation.commit(async (tx) => {
-    const retry = (await tx.doc(LiveDoc, conversation.id)).generation?.retry;
+    const live = await tx.doc(LiveDoc, conversation.id);
+    const retry = live.generation?.retry;
 
     // A document draft does not outlive its transaction.
-    return retry && { at: retry.at, error: retry.error };
+    return { running: live.run !== undefined, retry: retry && { at: retry.at, error: retry.error } };
   }, BG);
 }
 
@@ -117,13 +119,12 @@ export async function messageState(
   host: MessageHost,
   conversationId: string,
 ): Promise<Pick<Session, 'run' | 'pending'>> {
+  // A retry withdrawn as busy can clear the pointer; the run that ended before it still stands.
   const current = await currentMessageId(host.storage, conversationId);
+  const last = current === undefined ? undefined : await readMessage(host.storage, current);
 
-  if (current === undefined) return { run: { kind: 'idle' }, pending: [] };
-  const last = await readMessage(host.storage, current);
-
-  if (!last) throw new Error('Missing current message intent');
-  const native = await nativeMessage(host, last);
+  if (current !== undefined && !last) throw new Error('Missing current message intent');
+  const native = last && (await nativeMessage(host, last));
   const messages = await pendingMessages(host, conversationId);
 
   const pending = messages.map(({ operation, status }) => ({
@@ -135,7 +136,7 @@ export async function messageState(
     attachments: operation.request.attachments ?? [],
   }));
 
-  if (!native)
+  if (last && !native)
     return {
       run: {
         kind: 'uncertain',
@@ -146,8 +147,10 @@ export async function messageState(
       pending,
     };
 
-  // Pi owns ordering. A queued steer may join the current generation; follow-ups wait for its end.
-  const active = messages.find((message) => message.status !== 'queued') ?? messages[0];
+  // Pi owns ordering. A queued steer may join the current generation; follow-ups wait for its end. A run that failed
+  // leaves the inputs queued behind it waiting for the next one, so with no run they show the run that ended.
+  const live = await liveRunState(host, conversationId);
+  const active = messages.find((message) => message.status !== 'queued') ?? (live.running ? messages[0] : undefined);
 
   if (active) {
     const runId = active.operation.receipt.runId;
@@ -164,7 +167,7 @@ export async function messageState(
     )
       return { run: { kind: 'cancelling', runId }, pending };
 
-    const retry = await liveRetry(host, conversationId);
+    const { retry } = live;
 
     if (retry)
       return {
