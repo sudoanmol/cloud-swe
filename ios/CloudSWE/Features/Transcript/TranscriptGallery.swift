@@ -216,7 +216,8 @@ private struct GalleryChat: View {
                         attachments: message.images.isEmpty ? nil : message.images),
                     to: conversation)
             },
-            quote: { _ in }, steering: composer.steering(in: context), clock: { Sample.now }, expanded: expanded,
+            quote: { _ in }, steering: composer.steering(in: context), clock: { Sample.now },
+            place: TranscriptPlace(expanded: expanded),
             composer: {
                 ComposerView(model: composer, context: context, modelName: "Opus 5.5", modelEffort: "Medium")
             },

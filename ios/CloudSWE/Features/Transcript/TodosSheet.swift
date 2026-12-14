@@ -129,3 +129,20 @@ private struct TodoRow: View {
         }
     }
 }
+
+/// The to-do strip's words: the task in progress (or next), its place in the list, and how much is done.
+nonisolated struct TodoProgress: Hashable, Sendable {
+    let title: String
+    let text: String
+    let fraction: Double
+
+    /// Nil when there is nothing left to do.
+    init?(_ todos: [Todo]) {
+        let current = todos.firstIndex { $0.status.known == .inProgress }
+            ?? todos.firstIndex { $0.status.known != .completed }
+        guard let current else { return nil }
+        title = todos[current].subject
+        text = "\(current + 1) of \(todos.count)"
+        fraction = Double(todos.count { $0.status.known == .completed }) / Double(todos.count)
+    }
+}
