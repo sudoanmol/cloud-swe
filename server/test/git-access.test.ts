@@ -22,47 +22,73 @@ const session = crypto.randomUUID();
 
 test('capability tokens are hashed, expire after an hour and survive many rotations, up to a bound', async () => {
   const storage = memoryStorage();
+  const workspace = crypto.randomUUID();
   const first = newToken();
-  await storeToken(storage, first);
+  await storeToken(storage, workspace, first);
 
-  assert.equal(await tokenValid(storage, first), true);
-  assert.equal(await tokenValid(storage, newToken()), false);
+  assert.equal(await tokenValid(storage, workspace, first), true);
+  assert.equal(await tokenValid(storage, workspace, newToken()), false);
   assert.equal(JSON.stringify(await storage.get('gitAccess')).includes(first), false);
 
   const second = newToken();
-  await storeToken(storage, second);
-  assert.equal(await tokenValid(storage, first), true, 'a running Git command keeps working');
-  assert.equal(await tokenValid(storage, second), true);
-  assert.equal(await tokenExpiring(storage), false);
+  await storeToken(storage, workspace, second);
+  assert.equal(await tokenValid(storage, workspace, first), true, 'a running Git command keeps working');
+  assert.equal(await tokenValid(storage, workspace, second), true);
+  assert.equal(await tokenExpiring(storage, workspace), false);
 
   const third = newToken();
-  await storeToken(storage, third);
-  assert.equal(await tokenValid(storage, first), true, 'a clone can outlive several rotations');
+  await storeToken(storage, workspace, third);
+  assert.equal(await tokenValid(storage, workspace, first), true, 'a clone can outlive several rotations');
 
   const later = [];
 
   for (let rotation = 0; rotation < 20; rotation++) {
     later.push(newToken());
-    await storeToken(storage, later[rotation] ?? '');
+    await storeToken(storage, workspace, later[rotation] ?? '');
   }
 
-  assert.equal(await tokenValid(storage, first), false, 'only the newest 16 are kept');
-  assert.equal(await tokenValid(storage, later[3] ?? ''), false);
-  assert.equal(await tokenValid(storage, later[4] ?? ''), true);
-  assert.equal(await tokenValid(storage, later[19] ?? ''), true);
+  assert.equal(await tokenValid(storage, workspace, first), false, 'only the newest 16 are kept');
+  assert.equal(await tokenValid(storage, workspace, later[3] ?? ''), false);
+  assert.equal(await tokenValid(storage, workspace, later[4] ?? ''), true);
+  assert.equal(await tokenValid(storage, workspace, later[19] ?? ''), true);
 
   const now = Date.now();
   mock.method(Date, 'now', () => now + 45 * 60 * 1000);
-  assert.equal(await tokenExpiring(storage), true);
+  assert.equal(await tokenExpiring(storage, workspace), true);
   mock.restoreAll();
   mock.method(Date, 'now', () => now + 59 * 60 * 1000);
-  assert.equal(await tokenValid(storage, later[4] ?? ''), true, 'still-retained token works before expiry');
-  assert.equal(await tokenValid(storage, later[19] ?? ''), true);
+  assert.equal(await tokenValid(storage, workspace, later[4] ?? ''), true, 'still-retained token works before expiry');
+  assert.equal(await tokenValid(storage, workspace, later[19] ?? ''), true);
   mock.restoreAll();
   mock.method(Date, 'now', () => now + 61 * 60 * 1000);
-  assert.equal(await tokenValid(storage, later[4] ?? ''), false, 'still-retained token is refused once expired');
-  assert.equal(await tokenValid(storage, later[19] ?? ''), false);
+  assert.equal(
+    await tokenValid(storage, workspace, later[4] ?? ''),
+    false,
+    'still-retained token is refused once expired',
+  );
+  assert.equal(await tokenValid(storage, workspace, later[19] ?? ''), false);
   mock.restoreAll();
+});
+
+test('a Git token works only for the sandbox it was written into', async () => {
+  const storage = memoryStorage();
+  const [replaced, current] = [crypto.randomUUID(), crypto.randomUUID()];
+  const copied = newToken();
+  await storeToken(storage, replaced, copied);
+
+  assert.equal(await tokenValid(storage, replaced, copied), true);
+  assert.equal(
+    await tokenValid(storage, current, copied),
+    false,
+    'a token copied out of a replaced sandbox is refused',
+  );
+  assert.equal(await tokenExpiring(storage, current), true, 'the new sandbox needs a token of its own');
+
+  const own = newToken();
+  await storeToken(storage, current, own);
+  assert.equal(await tokenValid(storage, current, own), true);
+  assert.equal(await tokenValid(storage, current, copied), false, "the replaced sandbox's tokens are dropped");
+  assert.equal(await tokenExpiring(storage, current), false);
 });
 
 test('the repo inventory keeps one base and refuses clashes', async () => {
@@ -123,6 +149,30 @@ test('clone scripts quote every value and parse as valid shell', () => {
   assert.match(github, /git clone -c remote\.origin\.vcs=cloud-swe -- 'https:\/\/github.com\/octo\/hello' "\$staging"/);
   assert.match(github, /git -C 'hello' config remote\.origin\.vcs cloud-swe/);
   execFileSync('bash', ['-n'], { input: github });
+});
+
+test("a clone script's include replaces only its own entry, never the sandbox's other includes", async () => {
+  const home = await mkdtemp(join(tmpdir(), 'clone-include-'));
+  const env = { ...process.env, HOME: home, GIT_CONFIG_GLOBAL: join(home, '.gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  const run = (command: string) => execFileSync('bash', ['-c', command], { cwd: home, env, encoding: 'utf8' });
+  const configPath = join(home, 'cloud-swe', 'git.config');
+
+  const include = cloneScript({ url: 'https://github.com/octo/hello', path: 'hello', configPath })
+    .split('\n')
+    .find((line) => line.includes('include.path'));
+
+  try {
+    assert.ok(include);
+    run(`git config --global --add include.path ${join(home, 'team.config')}`);
+    run(`${include}\n${include}`);
+
+    assert.deepEqual(run('git config --global --get-all include.path').trim().split('\n'), [
+      join(home, 'team.config'),
+      configPath,
+    ]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 test('commits are authored by the bot and credit the signed-in account on every kind of commit', async () => {

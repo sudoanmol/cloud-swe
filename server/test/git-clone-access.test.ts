@@ -88,9 +88,7 @@ test(
     try {
       const session = await createSession(api, 'https://github.com/octo/hello');
       const workspace = session.workspace.id;
-      const config = () => sandboxFile(workspace, '.cloud-swe/git.config');
       await waitFor(() => sandboxFile(workspace, 'hello/README'));
-      const original = await config();
       const token = await gitToken(workspace);
       assert.ok(token);
 
@@ -118,7 +116,10 @@ test(
       const expired = await fetch(refs, { headers: { Authorization: 'Bearer ' + token } });
       assert.equal(expired.status, 401, 'the original token no longer works');
 
-      await waitFor(config, (current) => current !== original);
+      await waitFor(
+        () => gitToken(workspace),
+        (next) => Boolean(next) && next !== token,
+      );
 
       await sandboxRun(workspace, 'touch go');
       const done = await settled(api, session.id);

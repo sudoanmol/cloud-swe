@@ -224,7 +224,8 @@ const GitToken = z.object({ hash: z.string().regex(/^[0-9a-f]{64}$/), expiresAt:
 // Every unexpired token stays valid, newest last, so a Git command that started under any of them can finish. Bounded.
 export const GIT_TOKEN_LIMIT = 16;
 
-export const GitAccess = z.object({ tokens: z.array(GitToken).min(1).max(GIT_TOKEN_LIMIT) });
+// Bound to the sandbox it was written into: a token copied out of a replaced sandbox is refused.
+export const GitAccess = z.object({ workspaceId: WorkspaceId, tokens: z.array(GitToken).min(1).max(GIT_TOKEN_LIMIT) });
 
 export type GitAccess = z.infer<typeof GitAccess>;
 

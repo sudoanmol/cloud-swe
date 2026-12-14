@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sandbox/egress.ts
- * Used by: server/src/auth.ts, server/src/git/access.ts, server/src/sandbox/{background,commands,network-proxy}.ts, server/src/sessions/{keep-alive,thread}.ts.
+ * Used by: server/src/auth.ts, server/src/git/access.ts, server/src/sandbox/{background,commands,network-proxy}.ts, server/src/sessions/{keep-alive,sandbox-reads,thread}.ts.
  * Purpose: Brings the sandbox in line with the session's environment before each fresh agent command (the env file the supervisor reads, and the egress daemon's config), rotates the network capability token as the Git token is rotated, and decides whether a token may use the proxy. Makes no sandbox call when nothing changed.
  */
 
@@ -228,10 +228,11 @@ export function syncSandbox(
 }
 
 /**
- * From each keep-alive tick, as the Git token is refreshed: a token near expiry is rotated into the daemon config even
- * when no command starts, so a long-running command, or a process that was paused across a rotation and resumed with
- * the sandbox, keeps a live one. A resume only follows a message, whose admission arms the first tick at once. A
- * failure is retried next tick, and every fresh command syncs first anyway.
+ * From each keep-alive tick and after a client read wakes the sandbox, as the Git token is refreshed: a token near
+ * expiry is rotated into the daemon config even when no command starts, so a long-running command, or a process that was
+ * paused across a rotation and resumed with the sandbox, keeps a live one. A resume follows a message, whose admission
+ * arms the first tick at once, or a client read, which renews here. A failure is retried next time, and every fresh
+ * command syncs first anyway.
  */
 export async function refreshNetworkAccessIfNeeded(host: ToolHost): Promise<void> {
   const access = await readAccess(host.storage);
