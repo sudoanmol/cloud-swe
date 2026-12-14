@@ -31,8 +31,13 @@ const HOP = new Set([
 // Routing and identity headers the Worker's own edge adds, plus ours; none reaches the upstream.
 const DROPPED = new Set(['x-real-ip', 'true-client-ip', 'cdn-loop', TOKEN_HEADER, NONCE_HEADER]);
 
-const text = (status: number, body: string) =>
-  new Response(body + '\n', { status, headers: { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' } });
+const PLAIN = { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' };
+
+/** A refusal written before the request's nonce is known, or on the WebSocket path: the daemon sends it as it is. */
+const text = (status: number, body: string) => new Response(body + '\n', { status, headers: PLAIN });
+
+// The statuses a Response can't carry a body on, so they get no trailer; the daemon expects none for them.
+const BODILESS = new Set([101, 204, 205, 304]);
 
 type Swap = { header: string; placeholder: string; value: string };
 
@@ -114,6 +119,12 @@ function withTrailer(body: ReadableStream<Uint8Array>, nonce: string): ReadableS
   return readable;
 }
 
+/** The Worker's own reply once the nonce is known, trailed so the daemon passes the message on instead of a reset. */
+const refusal = (nonce: string) => (status: number, body: string) =>
+  new Response(withTrailer(new Blob([body + '\n']).stream(), nonce), { status, headers: PLAIN });
+
+type Refuse = ReturnType<typeof refusal>;
+
 const UNCHECKED = 'Network access could not be checked; try again';
 
 /**
@@ -122,7 +133,7 @@ const UNCHECKED = 'Network access could not be checked; try again';
  * ponytail: a call that names no account, as GraphQL does, uses the base repository owner's installation, so `gh` on a
  * repository under another installed account is refused by GitHub. Reading the owner from the body is the upgrade.
  */
-async function githubSwaps(env: Env, request: Request, path: string, baseRepo: string | null) {
+async function githubSwaps(env: Env, request: Request, path: string, baseRepo: string | null, refuse: Refuse) {
   const sent = request.headers.get('authorization') ?? '';
   const swap = { header: 'authorization', placeholder: GITHUB_PLACEHOLDER, value: '' };
 
@@ -132,7 +143,7 @@ async function githubSwaps(env: Env, request: Request, path: string, baseRepo: s
   const base = /^https:\/\/github\.com\/([^/]+)\//.exec(baseRepo ?? '')?.[1];
   const value = await credentialsStub(env).githubApiToken([named, base].filter((owner) => owner !== undefined));
 
-  return value ? [{ ...swap, value }] : text(403, 'The GitHub App is not installed on any account');
+  return value ? [{ ...swap, value }] : refuse(403, 'The GitHub App is not installed on any account');
 }
 
 /** The swaps this session allows for the request, or the response refusing it. Fails closed. */
@@ -143,25 +154,26 @@ async function authorize(
   token: string,
   request: Request,
   path: string,
+  refuse: Refuse,
 ): Promise<Swap[] | Response> {
   try {
     const authorization = await threadStub(env, sessionId).authorizeNetwork(token);
 
     if (!authorization.ok) {
       return authorization.reason === 'unavailable'
-        ? text(503, UNCHECKED)
-        : text(401, 'Network token is invalid or expired, or its sandbox is not running');
+        ? refuse(503, UNCHECKED)
+        : refuse(401, 'Network token is invalid or expired, or its sandbox is not running');
     }
 
-    if (GITHUB_API_HOSTS.includes(host)) return await githubSwaps(env, request, path, authorization.baseRepo);
+    if (GITHUB_API_HOSTS.includes(host)) return await githubSwaps(env, request, path, authorization.baseRepo, refuse);
 
     const swaps = authorization.environment
       ? await credentialsStub(env).networkSwaps(authorization.environment, host)
       : null;
 
-    return swaps ?? text(403, 'No network secret allows this host');
+    return swaps ?? refuse(403, 'No network secret allows this host');
   } catch {
-    return text(503, UNCHECKED);
+    return refuse(503, UNCHECKED);
   }
 }
 
@@ -195,21 +207,23 @@ async function forwardHttp(
       redirect: 'manual',
     });
   } catch {
-    return text(502, 'Upstream unreachable');
+    return refusal(nonce)(502, 'Upstream unreachable');
   }
 
-  // Following a redirect could carry the key to another host.
-  if (upstream.status >= 300 && upstream.status < 400) {
-    await upstream.body?.cancel();
-
-    return text(502, 'upstream redirected');
-  }
-
+  // A redirect is relayed, never followed: the client follows `Location` holding only the placeholder, and
+  // `replyHeaders` has taken the value out of it.
   const replied = replyHeaders(upstream, swaps);
 
-  if (!upstream.body) return new Response(null, { status: upstream.status, headers: replied });
+  if (request.method === 'HEAD' || BODILESS.has(upstream.status)) {
+    await upstream.body?.cancel();
 
-  return new Response(withTrailer(upstream.body, nonce), { status: upstream.status, headers: replied });
+    return new Response(null, { status: upstream.status, headers: replied });
+  }
+
+  // An empty body still ends with the trailer, or the daemon would reset the connection.
+  const body = upstream.body ?? new Blob([]).stream();
+
+  return new Response(withTrailer(body, nonce), { status: upstream.status, headers: replied });
 }
 
 export function networkProxyRoutes(app: Hono<{ Bindings: Env }>) {
@@ -225,10 +239,12 @@ export function networkProxyRoutes(app: Hono<{ Bindings: Env }>) {
     const nonce = request.headers.get(NONCE_HEADER) ?? '';
 
     if (!websocket && !NONCE.test(nonce)) return text(400, 'Missing or invalid nonce');
+    // From here on, a refusal on the HTTP path is trailed so the sandbox's client reads its reason.
+    const refuse = websocket ? text : refusal(nonce);
     const token = request.headers.get(TOKEN_HEADER);
 
-    if (!token) return text(401, 'Missing network token');
-    const swaps = await authorize(c.env, sessionId, host, token, request, path ?? '/');
+    if (!token) return refuse(401, 'Missing network token');
+    const swaps = await authorize(c.env, sessionId, host, token, request, path ?? '/', refuse);
 
     if (swaps instanceof Response) return swaps;
     const target = `https://${host}${path ?? '/'}${url.search}`;
