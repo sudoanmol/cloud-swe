@@ -308,6 +308,13 @@ export async function resolveUnresolvedMessage(
   await dispatchPrepared(host, conversationId, operation, previous);
 }
 
+/** The conflict for a message whose operation ID a cancellation or rewind already took: a storage read only. */
+export async function operationTaken(storage: DurableObjectStorage, id: string): Promise<ApiFailure | undefined> {
+  const taken = (await hasCancellation(storage, id)) || (await hasRewind(storage, id));
+
+  return taken ? failure('operation_conflict') : undefined;
+}
+
 /**
  * Called under the Thread's admission gate; the client connection does not own Pi's run. A new message goes only to the
  * session's active conversation. A retry is the same request only for the conversation it was admitted to.
@@ -320,12 +327,9 @@ export async function submitMessage(
   modelReady: boolean,
   system?: true,
 ): Promise<Result<OperationReceipt>> {
-  if (
-    (await hasCancellation(host.storage, request.operationId)) ||
-    (await hasRewind(host.storage, request.operationId))
-  )
-    return failure('operation_conflict');
+  const taken = await operationTaken(host.storage, request.operationId);
 
+  if (taken) return taken;
   const previousMessage = await currentMessageId(host.storage, conversationId);
   let operation = await readMessage(host.storage, request.operationId);
 
