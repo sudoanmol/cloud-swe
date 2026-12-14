@@ -63,7 +63,9 @@ struct AppShell: View {
             app.navigator.paths[tab] = path
         }
         return NavigationStack(path: path) {
-            root().navigationDestination(for: Route.self) { destination($0) }
+            root()
+                .background { SwipeBack() }
+                .navigationDestination(for: Route.self) { destination($0) }
         }
     }
 
