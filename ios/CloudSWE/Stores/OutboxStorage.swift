@@ -84,39 +84,39 @@ nonisolated struct OutboxRecord: Hashable, Sendable, Codable {
         let decoder = JSONDecoder.cloudSWE
         switch kind {
         case .createSession:
-            let decoded = try decoder.decode(DecodedCreateSessionRequest.self, from: requestBody)
-            guard let followUp else { return .createSession(decoded.request) }
-            let message = try decoder.decode(DecodedSubmitMessageRequest.self, from: followUp.requestBody)
+            let decoded = try decoder.decode(CreateSessionRequest.self, from: requestBody)
+            guard let followUp else { return .createSession(decoded) }
+            let message = try decoder.decode(SubmitMessageRequest.self, from: followUp.requestBody)
             return .startChat(
-                request: decoded.request, message: message.request, imageIDs: images.map(\.id),
+                request: decoded, message: message, imageIDs: images.map(\.id),
                 created: followUp.target)
         case .submitMessage(let session, let conversation):
-            let decoded = try decoder.decode(DecodedSubmitMessageRequest.self, from: requestBody)
+            let decoded = try decoder.decode(SubmitMessageRequest.self, from: requestBody)
             return .submitMessage(
                 conversation: ConversationRef(session: session, conversation: conversation),
-                request: decoded.request,
+                request: decoded,
                 imageIDs: images.map(\.id)
             )
         case .cancelRun(let session, let conversation):
-            let decoded = try decoder.decode(DecodedCancelRunRequest.self, from: requestBody)
+            let decoded = try decoder.decode(CancelRunRequest.self, from: requestBody)
             let chat = ConversationRef(session: session, conversation: conversation)
-            guard let followUp else { return .cancelRun(conversation: chat, request: decoded.request) }
+            guard let followUp else { return .cancelRun(conversation: chat, request: decoded) }
             guard let queued = followUp.withdrawing else {
                 throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "A steer without its message"))
             }
-            let message = try decoder.decode(DecodedSubmitMessageRequest.self, from: followUp.requestBody)
+            let message = try decoder.decode(SubmitMessageRequest.self, from: followUp.requestBody)
             return .steerNow(
-                conversation: chat, cancel: decoded.request, queued: queued, message: message.request,
+                conversation: chat, cancel: decoded, queued: queued, message: message,
                 withdrawn: followUp.target != nil)
         case .rewind(let session, let conversation):
-            let decoded = try decoder.decode(DecodedRewindRequest.self, from: requestBody)
+            let decoded = try decoder.decode(RewindRequest.self, from: requestBody)
             guard let followUp else {
                 throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "A rewind without its message"))
             }
-            let message = try decoder.decode(DecodedSubmitMessageRequest.self, from: followUp.requestBody)
+            let message = try decoder.decode(SubmitMessageRequest.self, from: followUp.requestBody)
             return .rewind(
                 conversation: ConversationRef(session: session, conversation: conversation),
-                request: decoded.request, message: message.request, imageIDs: images.map(\.id),
+                request: decoded, message: message, imageIDs: images.map(\.id),
                 rewound: followUp.target)
         }
     }
@@ -334,69 +334,5 @@ nonisolated struct OutboxStorage: Sendable {
             }
         }
         return result
-    }
-}
-
-// MARK: - Lossless decoding of the four Encodable request bodies
-
-private nonisolated struct DecodedInitialRepo: Decodable {
-    let url: String
-    let branch: String?
-
-    var value: InitialRepo { InitialRepo(url: url, branch: branch) }
-}
-
-private nonisolated struct DecodedModelChoice: Decodable {
-    let provider: ModelProvider
-    let id: ModelID
-    let effort: ThinkingEffort?
-
-    var value: ModelChoice { ModelChoice(provider: provider, id: id, effort: effort) }
-}
-
-private nonisolated struct DecodedCreateSessionRequest: Decodable {
-    let operationId: OperationID
-    let template: String?
-    let environment: String?
-    let repo: DecodedInitialRepo?
-    let model: DecodedModelChoice?
-
-    var request: CreateSessionRequest {
-        CreateSessionRequest(
-            operationId: operationId,
-            template: template,
-            environment: environment,
-            repo: repo?.value,
-            model: model?.value
-        )
-    }
-}
-
-private nonisolated struct DecodedSubmitMessageRequest: Decodable {
-    let operationId: OperationID
-    let mode: MessageMode
-    let text: String
-    let attachments: [AttachmentID]?
-
-    var request: SubmitMessageRequest {
-        SubmitMessageRequest(operationId: operationId, mode: mode, text: text, attachments: attachments)
-    }
-}
-
-private nonisolated struct DecodedCancelRunRequest: Decodable {
-    let operationId: OperationID
-    let runId: RunID
-
-    var request: CancelRunRequest {
-        CancelRunRequest(operationId: operationId, runId: runId)
-    }
-}
-
-private nonisolated struct DecodedRewindRequest: Decodable {
-    let operationId: OperationID
-    let before: EntryID
-
-    var request: RewindRequest {
-        RewindRequest(operationId: operationId, before: before)
     }
 }

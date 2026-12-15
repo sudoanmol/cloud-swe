@@ -164,14 +164,14 @@ nonisolated struct CreateSessionResponse: Hashable, Sendable, Codable {
 }
 
 /// A repository to clone into a new session.
-nonisolated struct InitialRepo: Hashable, Sendable, Encodable {
+nonisolated struct InitialRepo: Hashable, Sendable, Codable {
     /// A plain https URL, such as `https://github.com/owner/repo`.
     var url: String
     var branch: String?
 }
 
 /// `POST /v1/sessions`. A retry must repeat the body exactly as first sent, defaults left out included.
-nonisolated struct CreateSessionRequest: Hashable, Sendable, Encodable {
+nonisolated struct CreateSessionRequest: Hashable, Sendable, Codable {
     var operationId: OperationID
     /// A template from the server's allowlist; without one, the first.
     var template: String?
