@@ -12,7 +12,7 @@ import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer, streamedAnswer } from './model-answer.ts';
 import { waitFor, model } from './rig.ts';
 
-const STREAM_SECONDS = 8;
+const STREAM_SECONDS = 4;
 
 test(
   'a slow generation holds the sandbox past its deadline and arrives whole',
@@ -62,14 +62,14 @@ test('a restart during a generation retries it, so the run still completes', { t
 
   try {
     const session = await rig.create();
-    const chunks = Array.from({ length: 40 }, (_, index) => `part-${index};`);
+    const chunks = Array.from({ length: 30 }, (_, index) => `part-${index};`);
     let answers = 0;
 
     rig.setAnswer(() => {
       answers++;
 
       return answers === 1
-        ? streamedAnswer(model.id, chunks, 500)
+        ? streamedAnswer(model.id, chunks, 150)
         : modelAnswer(model.id, [], { text: 'after-restart' });
     });
 
@@ -78,15 +78,15 @@ test('a restart during a generation retries it, so the run still completes', { t
       async () => answers,
       (count) => count >= 1,
     );
-    // Let the answer stream for a while before the restart cuts it.
-    await setTimeout(1500);
+    // Let the answer stream briefly before the restart cuts it.
+    await setTimeout(400);
     await rig.restart();
 
     assert.equal((await rig.settled(session.id)).run.kind, 'completed');
     assert.equal(answers, 2, 'the interrupted generation ran again, once');
     const history = JSON.stringify(await rig.history(session.id));
     assert.ok(history.includes('after-restart'));
-    assert.equal(history.includes('part-39;'), false, 'the abandoned stream did not finish');
+    assert.equal(history.includes('part-29;'), false, 'the abandoned stream did not finish');
   } finally {
     await rig.close();
   }

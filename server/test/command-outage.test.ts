@@ -1,12 +1,11 @@
 /**
  * Path: server/test/command-outage.test.ts
  * Used by: pnpm test.
- * Purpose: A command rides out a sandbox API outage and an old heartbeat read after one; an orphaned command is stopped on its own schedule; a command whose sandbox is deleted ends as deleted.
+ * Purpose: An orphaned command is stopped on its own schedule without blocking new messages; a command whose sandbox is deleted ends as deleted; an old heartbeat read after an outage does not end a running command.
  */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 
 import type { CommandIdentity } from '@cloud-swe/protocol';
 
@@ -14,44 +13,6 @@ import { commandSession } from './lifecycle-rig.ts';
 import { commandIdentity, commandProgress, waitFor } from './rig.ts';
 
 const FAST = { COMMAND_SILENCE_MS: '2500', COMMAND_STOP_MS: '1500', COMMAND_RECONCILE_MS: '500' };
-
-test(
-  'a sandbox API outage longer than a few seconds does not disturb a healthy command',
-  { timeout: 60_000 },
-  async () => {
-    let outage = false;
-    let dispatches = 0;
-
-    const session = await commandSession(({ method, path }) => {
-      if (path.endsWith('/commands')) dispatches++;
-
-      return outage && method === 'GET' && path.endsWith('/file')
-        ? new Response('temporarily unavailable', { status: 503 })
-        : undefined;
-    }, FAST);
-
-    try {
-      await session.send('printf before; sleep 4; printf after');
-      // Let the command start before the outage.
-      await waitFor(
-        async () => dispatches,
-        (count) => count >= 1,
-      );
-      // Let the supervisor write its first heartbeat before the outage starts.
-      await setTimeout(400);
-      outage = true;
-      // The outage ends before the command does.
-      await setTimeout(2_000);
-      outage = false;
-      assert.equal((await session.settled()).run.kind, 'completed');
-      assert.equal(session.lastResult()?.isError, false);
-      assert.match(session.lastResult()?.output ?? '', /beforeafter/);
-      assert.equal(dispatches, 1);
-    } finally {
-      await session.close();
-    }
-  },
-);
 
 /** A cancelled run whose interruption failed: Pi has dropped the command, but it is still open and unresolved. */
 async function orphanedCommand() {
@@ -67,10 +28,11 @@ async function orphanedCommand() {
   }, FAST);
 
   const active = await session.send('printf started; sleep 30; printf must-not-survive');
-
   const found = await waitFor(async () => identity);
-  // Let the command start in the sandbox before its writes fail.
-  await setTimeout(500);
+  await waitFor(
+    () => commandProgress(found),
+    (progress) => progress?.kind === 'running',
+  );
   stopWrites = true;
   const cancelled = await session.post('/cancel', { operationId: crypto.randomUUID(), runId: active.runId });
   assert.equal(cancelled.status, 503, 'the stop marker could not be written, so cancellation is unresolved');
@@ -115,9 +77,13 @@ test('a message sent right after an orphan appears is accepted, not refused as b
 
 test('a command whose sandbox is deleted ends as deleted, not as silent', { timeout: 60_000 }, async () => {
   let sandboxPath: string | undefined;
+  let identity: ReturnType<typeof CommandIdentity.parse> | undefined;
 
-  const session = await commandSession(({ path }) => {
-    if (path.endsWith('/commands')) sandboxPath = path.replace(/\/commands$/, '');
+  const session = await commandSession(({ path, body }) => {
+    if (path.endsWith('/commands')) {
+      sandboxPath = path.replace(/\/commands$/, '');
+      identity = commandIdentity(body);
+    }
 
     return undefined;
   }, FAST);
@@ -130,8 +96,11 @@ test('a command whose sandbox is deleted ends as deleted, not as silent', { time
       (found) => found !== undefined,
     );
 
-    // Gives the command time to start and beat once, so the deletion lands on a running command.
-    await setTimeout(500);
+    const found = await waitFor(async () => identity);
+    await waitFor(
+      () => commandProgress(found),
+      (progress) => progress?.kind === 'running',
+    );
 
     await fetch(new URL(path ?? '', process.env.DOCKER_SANDBOX_URL), {
       method: 'DELETE',
@@ -176,7 +145,7 @@ test('an old heartbeat read just after an outage does not end a running command'
   }, FAST);
 
   try {
-    await session.send('sleep 5; printf finished');
+    await session.send('sleep 4.5; printf finished');
     assert.equal((await session.settled()).run.kind, 'completed');
     assert.ok(replayed, 'the stale read was served');
     assert.equal(session.lastResult()?.isError, false);

@@ -1,7 +1,7 @@
 /**
  * Path: server/test/supervisor.test.ts
  * Used by: pnpm test.
- * Purpose: Runs the real command supervisor script locally: exit, and timeout.
+ * Purpose: Runs the real command supervisor script locally: exit, timeout, and background stdout-holder drain.
  */
 
 import assert from 'node:assert/strict';
@@ -14,8 +14,6 @@ import { ShellProgress } from '@cloud-swe/protocol/tools';
 
 import { commandPrefix, supervisorCommand } from '../src/sandbox/runner.ts';
 
-// Runs the real supervisor script locally. A 600 s test would prove the same thing slowly: the old limit was a
-// default timer, so a command with no timeout must end by exit alone and one with a timeout must still be stopped.
 function supervise(command: string, timeoutSeconds?: number) {
   const identity = CommandIdentity.parse({ workspaceId: crypto.randomUUID(), operationId: crypto.randomUUID() });
 
@@ -28,14 +26,22 @@ function supervise(command: string, timeoutSeconds?: number) {
   return ShellProgress.parse(JSON.parse(readFileSync(commandPrefix(identity) + '.json', 'utf8')));
 }
 
-test('a command without a timeout runs to its own exit; one with a timeout is stopped', () => {
-  const free = supervise('sleep 2; printf finished');
+test('supervisor handles exit, timeout, and a background child holding stdout', () => {
+  const free = supervise('sleep 0.3; printf finished');
   assert.equal(free.kind, 'exited');
 
   if (free.kind === 'exited') assert.deepEqual([free.termination, free.exitCode, free.output], ['exit', 0, 'finished']);
 
-  const bounded = supervise('sleep 10', 1);
+  const bounded = supervise('sleep 10', 0.2);
   assert.equal(bounded.kind, 'exited');
 
   if (bounded.kind === 'exited') assert.equal(bounded.termination, 'timeout');
+
+  const started = Date.now();
+  const holder = supervise('sleep 15 & printf started');
+  assert.ok(Date.now() - started < 5_000, 'completion follows the shell, not its background child');
+  assert.equal(holder.kind, 'exited');
+
+  if (holder.kind === 'exited')
+    assert.deepEqual([holder.termination, holder.exitCode, holder.output], ['exit', 0, 'started']);
 });

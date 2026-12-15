@@ -1,18 +1,17 @@
 /**
  * Path: server/test/two-clients.test.ts
  * Used by: pnpm test.
- * Purpose: Two clients on one session see each other's messages, queued input, tool activity and renames, sooner than the heartbeat, and both rebuild the server's snapshot.
+ * Purpose: Two clients on one session see each other's messages, queued input, tool activity and renames sooner than the heartbeat, and both rebuild the server's snapshot.
  */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { Snapshot } from '@cloud-swe/protocol';
+import type { Snapshot } from '@cloud-swe/protocol';
 
 import { sameState, sessionEvents } from './event-stream.ts';
-import { createSession, gitWorker, settled } from './git-env.ts';
-import { FakeGitHub } from './github-fake.ts';
-import { headers, sandboxFile, waitFor } from './rig.ts';
+import { lifecycleRig } from './lifecycle-rig.ts';
+import { headers } from './rig.ts';
 
 // The heartbeat re-sends state every 15 seconds, so seeing a change sooner proves it was pushed.
 const BEFORE_HEARTBEAT_MS = 5_000;
@@ -61,60 +60,53 @@ async function client(url: URL) {
   return { sees, close };
 }
 
-test('two clients stay in sync on messages, queued input, tools and renames', { timeout: 180_000 }, async () => {
-  const fake = await FakeGitHub.create();
-  await fake.repo('octo', 'hello');
-  const calls: NonNullable<Parameters<typeof gitWorker>[2]> = [];
-  const worker = await gitWorker(fake, 8805, calls);
-  const { api } = worker;
+test('two clients stay in sync on messages, queued input, tools and renames', { timeout: 60_000 }, async () => {
+  const rig = await lifecycleRig();
 
   try {
-    const session = await createSession(api, 'https://github.com/octo/hello');
+    const session = await rig.create();
     const path = `/v1/sessions/${session.id}`;
-    await waitFor(() => sandboxFile(session.workspace.id, 'hello/README'));
-    const url = new URL(path + '/conversations/1/events', worker.base);
+    const url = new URL(path + '/conversations/1/events', rig.base());
     const clients = [await client(url), await client(url)];
 
     const both = (what: string, matches: (snapshot: Snapshot) => boolean, limit?: number) =>
       Promise.all(clients.map((each) => each.sees(what, matches, limit)));
 
-    const post = async (text: string, mode: 'reject' | 'followUp') => {
-      const response = await api(`${path}/conversations/1/messages`, 'POST', {
-        operationId: crypto.randomUUID(),
-        text,
-        mode,
-      });
-
-      assert.equal(response.status, 202, await response.clone().text());
-    };
-
     const inTranscript = (text: string) => (snapshot: Snapshot) =>
       JSON.stringify(snapshot.history.entries).includes(text);
 
-    // A long tool call keeps the run busy while a second message waits.
-    calls.push([{ id: 'slow', name: 'bash', arguments: { command: 'sleep 8' } }]);
-    await post('first prompt', 'reject');
+    const slow = { id: 'slow', name: 'bash', arguments: { command: 'until [ -f release ]; do sleep 0.05; done' } };
+    await rig.accepted(await rig.send(session.id, 'first prompt', undefined, slow));
     await both('the prompt', inTranscript('first prompt'));
     await both('the tool call', (snapshot) => snapshot.live.tools.some((tool) => tool.toolCallId === 'slow'));
 
-    await post('queued prompt', 'followUp');
+    await rig.accepted(
+      await rig.api(`${path}/conversations/1/messages`, {
+        operationId: crypto.randomUUID(),
+        text: 'queued prompt',
+        mode: 'followUp',
+      }),
+    );
+
     await both('the queued text', (snapshot) =>
       snapshot.session.pending.some((input) => input.mode === 'followUp' && input.text === 'queued prompt'),
     );
 
-    await both('the queued message running', inTranscript('queued prompt'), 30_000);
-    await settled(api, session.id);
+    // Release the bash tool now that both clients saw it running and queued.
+    await rig.sandbox(session.workspace.id, '/file', JSON.stringify({ path: 'release', content: 'go' }));
+
+    await both('the queued message running', inTranscript('queued prompt'), 15_000);
+    await rig.settled(session.id);
 
     // A rename changes state outside Pi, so only the Thread can announce it.
-    assert.equal((await api(path, 'PATCH', { title: 'Renamed' })).status, 200);
+    assert.equal((await rig.api(path, { title: 'Renamed' }, 'PATCH')).status, 200);
     await both('the rename', (snapshot) => snapshot.session.title === 'Renamed');
 
-    // What each client built from the events is exactly the server's snapshot.
-    const expected = Snapshot.parse(await (await api(`${path}/conversations/1/snapshot`)).json());
+    const expected = await rig.snapshot(session.id);
     await both('the server snapshot', (snapshot) => sameState(snapshot, expected));
 
     await Promise.all(clients.map((each) => each.close()));
   } finally {
-    await worker.close();
+    await rig.close();
   }
 });

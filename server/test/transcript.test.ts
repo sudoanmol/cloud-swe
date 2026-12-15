@@ -1,7 +1,7 @@
 /**
  * Path: server/test/transcript.test.ts
  * Used by: pnpm test.
- * Purpose: History pagination, stable IDs and snapshot SSE survive reconnect and restart.
+ * Purpose: History pagination (including tool arguments on older pages), stable IDs, cross-session cursor isolation and snapshot SSE survive reconnect and restart.
  */
 
 import assert from 'node:assert/strict';
@@ -15,16 +15,23 @@ import { modelAnswer } from './model-answer.ts';
 import { model } from './rig.ts';
 
 test(
-  'native history pagination, stable IDs and snapshot SSE reset survive reconnect and restart',
+  'native history pagination, tool arguments, stable IDs and snapshot SSE survive reconnect and restart',
   { timeout: 30_000 },
   async () => {
     const rig = await lifecycleRig();
     const answer = Promise.withResolvers<void>();
     const started = Promise.withResolvers<void>();
+    let turn = 0;
 
     rig.setAnswer(async () => {
-      started.resolve();
-      await answer.promise;
+      turn++;
+
+      if (turn === 1) {
+        started.resolve();
+        await answer.promise;
+
+        return modelAnswer(model.id, [{ id: 'call-A', name: 'bash', arguments: { command: 'printf hi' } }]);
+      }
 
       return modelAnswer(model.id);
     });
@@ -63,12 +70,13 @@ test(
       assert.ok(frame.history.entries.some((entry) => entry.kind === 'message' && entry.role === 'assistant'));
       await reconnect.close();
       const full = await rig.history(session.id);
-      assert.ok(full.entries.length >= 2);
+      assert.ok(full.entries.length >= 3);
       assert.ok(
         full.entries.every((entry) => /^[1-9][0-9]*$/.test(entry.id)),
         'Pi IDs are plain session-scoped strings',
       );
       const ids: string[] = [];
+      const tools: unknown[] = [];
       let cursor: string | null = null;
 
       do {
@@ -76,10 +84,13 @@ test(
         assert.equal(response.status, 200);
         const page = HistoryResponse.parse(await response.json());
         ids.push(...page.entries.map(({ id }) => id));
+
+        for (const entry of page.entries) if (entry.kind === 'tool') tools.push(entry.arguments);
         cursor = page.nextCursor;
       } while (cursor);
 
       assert.deepEqual(ids, full.entries.map(({ id }) => id).reverse());
+      assert.deepEqual(tools, [{ command: 'printf hi' }], 'tool arguments survive when the call is on an older page');
       assert.equal((await get('/history?cursor=e30=')).status, 400);
       assert.equal((await get('/history?limit=0')).status, 400);
       const other = await rig.create();

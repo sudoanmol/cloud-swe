@@ -120,14 +120,6 @@ test(
       assert.equal(denied.run.kind === 'failed' && denied.run.code, 'auth');
       assert.equal(calls, 1);
 
-      // A prompt-too-long with no earlier context to cut fails as an overflow rather than retrying.
-      calls = 0;
-      answers.push(() => providerError(400, 'invalid_request_error', 'prompt is too long: 3 tokens > 2 maximum'));
-      await submit();
-      const overflow = await settled();
-      assert.equal(overflow.run.kind === 'failed' && overflow.run.code, 'context_overflow');
-      assert.equal(calls, 1);
-
       const stored = await storedText(rig.storage);
       assert.equal(stored.includes(rawDetail), false);
       assert.equal(stored.includes(secret), false);

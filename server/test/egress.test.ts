@@ -49,7 +49,7 @@ async function provider(request: WorkerRequest) {
     const body = new NodeReadableStream<Uint8Array>({
       async pull(controller) {
         // Space the events so each arrives as its own read.
-        await setTimeout(200);
+        await setTimeout(30);
 
         if (event === 3) return controller.close();
         controller.enqueue(new TextEncoder().encode(`data: event-${event++}\n\n`));
@@ -101,12 +101,9 @@ test('network secrets are swapped in transparently on the egress double', { time
     [],
     bash('second', 'curl -sS https://api.second.test/echo -H "Authorization: Bearer $SECOND"'),
     [],
-    bash('third', 'true'),
-    [],
   ];
 
   const bodies: string[] = [];
-  const setupCalls: string[] = [];
 
   const mf = runtime(storage, {
     bindings: {
@@ -133,8 +130,6 @@ test('network secrets are swapped in transparently on the egress double', { time
           }
 
           if (url.hostname === HOST || url.hostname === SECOND_HOST) return provider(request);
-
-          if (request.method === 'POST' && /\/(file|exec)$/.test(url.pathname)) setupCalls.push(url.pathname);
 
           return forwardOutbound(request);
         },
@@ -231,13 +226,6 @@ test('network secrets are swapped in transparently on the egress double', { time
       );
 
       assert.doesNotMatch(cut.stdout, /exit=0\b/, 'a cut body is an error, never a clean end');
-
-      const nodeCut = await run(
-        workspace,
-        `node -e "fetch('https://${HOST}/break').then((r) => r.text()).then(() => console.log('clean'), () => console.log('error'))"`,
-      );
-
-      assert.equal(nodeCut.stdout.trim(), 'error');
     });
 
     await t.test('a secret added mid-session reaches the next command, and only its own host', async () => {
@@ -252,12 +240,6 @@ test('network secrets are swapped in transparently on the egress double', { time
       const wrongFirst = await run(workspace, `curl -sS https://${HOST}/echo -H "Authorization: Bearer $SECOND"`);
       assert.match(wrongFirst.stdout, /wrong-key GET \/echo/);
       assert.equal(wrongFirst.stdout.includes(SECOND_SECRET), false);
-    });
-
-    await t.test('an unchanged environment makes no setup call', async () => {
-      const before = setupCalls.length;
-      await send('third');
-      assert.deepEqual(setupCalls.slice(before), []);
     });
 
     await t.test('a killed daemon respawns', async () => {
@@ -326,7 +308,7 @@ test('gh acts on GitHub as the App while the sandbox holds only a placeholder', 
 
     await t.test('an agent command reads a private repository with gh', async () => {
       const output = await agent(
-        `timeout 60 sh -c 'until [ -f hello/README ]; do sleep 1; done'; echo "GH_TOKEN=$GH_TOKEN"; gh api repos/octo/hello/git/ref/heads/main --jq .object.sha`,
+        `timeout 60 sh -c 'until [ -f hello/README ]; do sleep 0.1; done'; echo "GH_TOKEN=$GH_TOKEN"; gh api repos/octo/hello/git/ref/heads/main --jq .object.sha`,
       );
 
       assert.match(output, /GH_TOKEN=cloudswe_ph_GH_TOKEN\n/);

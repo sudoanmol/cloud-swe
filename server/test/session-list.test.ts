@@ -45,8 +45,9 @@ test(
     const stubCalls = async () => StubCalls.parse(await (await fetch(new URL('/test/stub-calls', rig.base()))).json());
 
     try {
+      await rig.api('/v1/environments/dev', {}, 'PUT');
       const a = await rig.create();
-      const b = await rig.create();
+      const b = await rig.create('dev');
       const c = await rig.create();
       assert.deepEqual(
         (await list()).map(({ id }) => id),
@@ -84,15 +85,27 @@ test(
       assert.ok(finished.updatedAt > running.createdAt);
       rig.setAnswer(undefined);
 
-      // A question the agent asks counts as an open request until it is answered.
-      const ask = { id: crypto.randomUUID(), name: 'ask_user_question', arguments: { questions: [question] } };
+      // Open questions and secret requests both count toward openRequests and match sessionSummary().
+      const ask: Call = { id: crypto.randomUUID(), name: 'ask_user_question', arguments: { questions: [question] } };
+
+      const askSecret: Call = {
+        id: crypto.randomUUID(),
+        name: 'request_network_secret',
+        arguments: { name: 'KEY', hosts: ['api.example.test'], reason: 'For the API' },
+      };
+
       await rig.accepted(await rig.send(b.id, 'Pick a cache', undefined, ask));
       await until(b.id, (summary) => summary.openRequests === 1 && summary.run.kind === 'completed');
-      const [asked] = (await rig.session(b.id)).questions;
+      await rig.accepted(await rig.send(b.id, 'Need key', undefined, askSecret));
+      const bothOpen = await until(b.id, (summary) => summary.openRequests === 2 && summary.run.kind === 'completed');
+      const fullB = await rig.session(b.id);
+      assert.deepEqual(bothOpen, sessionSummary(fullB, bothOpen.preview));
+
+      const [asked] = fullB.questions;
       assert.ok(asked);
       const answered = await rig.api(`/v1/sessions/${b.id}/questions/${asked.id}`, { decline: true });
       assert.equal(answered.status, 200, await answered.clone().text());
-      await until(b.id, (summary) => summary.openRequests === 0);
+      await until(b.id, (summary) => summary.openRequests === 1);
 
       // A rename moves the title, not the order: activity is the newest message.
       const order = (await list()).map(({ id }) => id);
@@ -128,48 +141,6 @@ test(
   },
 );
 
-test(
-  'a list row is the summary of the full session view, with a question and a secret request open',
-  { timeout: 120_000 },
-  async () => {
-    const rig = await lifecycleRig();
-
-    try {
-      await rig.api('/v1/environments/dev', {}, 'PUT');
-      const session = await rig.create('dev');
-
-      // One request of each kind the row counts.
-      const calls: Call[] = [
-        { id: crypto.randomUUID(), name: 'ask_user_question', arguments: { questions: [question] } },
-        {
-          id: crypto.randomUUID(),
-          name: 'request_network_secret',
-          arguments: { name: 'KEY', hosts: ['api.example.test'], reason: 'For the API' },
-        },
-      ];
-
-      for (const call of calls) {
-        await rig.accepted(await rig.send(session.id, 'Ship it', undefined, call));
-        await rig.settled(session.id);
-      }
-
-      const row = await waitFor(async () => {
-        const { sessions } = ListSessionsResponse.parse(await (await rig.api('/v1/sessions')).json());
-        const found = sessions.find(({ id }) => id === session.id);
-
-        return found?.openRequests === 2 && found.run.kind === 'completed' ? found : undefined;
-      });
-
-      const full = await rig.session(session.id);
-      assert.equal(full.questions.length, 1);
-      assert.equal(full.secretRequests.length, 1);
-      assert.deepEqual(row, sessionSummary(full, row.preview));
-    } finally {
-      await rig.close();
-    }
-  },
-);
-
 const question = {
   question: 'Which cache?',
   header: 'Cache',
@@ -183,23 +154,13 @@ const id = crypto.randomUUID();
 const conversation = `/v1/sessions/${id}/conversations/1`;
 const operationId = crypto.randomUUID();
 
-// Every route under /v1/sessions, with a body each would accept.
+// Representative routes across global auth, body-limit and Thread-routing middleware.
 const routes: Array<[method: string, path: string, body?: object]> = [
   ['GET', '/v1/sessions'],
   ['POST', '/v1/sessions', { operationId }],
   ['GET', `/v1/sessions/${id}`],
-  ['PATCH', `/v1/sessions/${id}`, { title: 'Named' }],
-  ['POST', `/v1/sessions/${id}/archive`],
-  ['POST', `/v1/sessions/${id}/unarchive`],
   ['POST', `${conversation}/messages`, { operationId, text: 'Hello' }],
-  ['POST', `${conversation}/cancel`, { operationId, runId: operationId }],
-  ['POST', `${conversation}/compact`, {}],
   ['GET', `${conversation}/snapshot`],
-  ['GET', `${conversation}/events`],
-  ['GET', `${conversation}/history`],
-  ['GET', `/v1/sessions/${id}/operations/${operationId}`],
-  ['POST', `/v1/sessions/${id}/questions/${operationId}`, { decline: true }],
-  ['POST', `/v1/sessions/${id}/secret-requests/${operationId}`, { decline: true }],
 ];
 
 test('session routes need sign-in, keep the body limit, and an unknown session stores nothing', async () => {

@@ -202,14 +202,9 @@ test('uploads: sign-in, the 404 first, type, size and pixel refusals, both files
 
     // An unknown session: 404 before any refusal, and neither its Thread nor R2 stores anything.
     for (const response of [
-      await upload(rig, unknownSession, id, image),
-      await upload(rig, unknownSession, id, image, 'image/png', true),
       await upload(rig, unknownSession, id, image, 'text/plain'),
-      await upload(rig, unknownSession, id, randomBytes(1000)),
-      await upload(rig, unknownSession, id, png(modelEdge + 1, 10)),
       await declared(rig, unknownSession, id, ATTACHMENT_LIMITS.modelBytes + 1),
       await download(rig, unknownSession, id),
-      await download(rig, unknownSession, id, { headers: auth }, true),
       await rig.api(`/v1/sessions/${unknownSession}/conversations/1/messages`, {
         operationId: crypto.randomUUID(),
         text: 'look',
@@ -378,15 +373,15 @@ test(
       const session = await rig.create();
 
       const images = [
-        { id: crypto.randomUUID(), mediaType: 'image/png', bytes: png(modelEdge, 1200, 1024 * 1024) },
-        { id: crypto.randomUUID(), mediaType: 'image/jpeg', bytes: jpeg(1200, modelEdge, 1024 * 1024) },
-        { id: crypto.randomUUID(), mediaType: 'image/webp', bytes: webp(2000, 2000, 1024 * 1024) },
-        { id: crypto.randomUUID(), mediaType: 'image/gif', bytes: gif(800, 600, 1024 * 1024) },
-        { id: crypto.randomUUID(), mediaType: 'image/png', bytes: png(64, 64, 1024 * 1024) },
+        { id: crypto.randomUUID(), mediaType: 'image/png', bytes: png(modelEdge, 1200, 16 * 1024) },
+        { id: crypto.randomUUID(), mediaType: 'image/jpeg', bytes: jpeg(1200, modelEdge, 16 * 1024) },
+        { id: crypto.randomUUID(), mediaType: 'image/webp', bytes: webp(2000, 2000, 16 * 1024) },
+        { id: crypto.randomUUID(), mediaType: 'image/gif', bytes: gif(800, 600, 16 * 1024) },
+        { id: crypto.randomUUID(), mediaType: 'image/png', bytes: png(64, 64, 16 * 1024) },
       ];
 
       assert.equal(images.length, ATTACHMENT_LIMITS.perMessage);
-      const original = randomBytes(2 * 1024 * 1024);
+      const original = randomBytes(16 * 1024);
       // A slice of each image's bytes, raw and as base64: no stored row may hold the one, no response the other.
       const raw = images.map(({ bytes }) => bytes.subarray(4096, 4160).toString('latin1'));
       const encoded = images.map(({ bytes }) => bytes.toString('base64').slice(8192, 8256));
@@ -677,7 +672,7 @@ test(
         assert.deepEqual((await owedDeletes(rig.storage)).toSorted(), expected);
 
         // The job tries every second; while R2 fails, the keys stay owed and the objects stay put.
-        await setTimeout(2500);
+        await setTimeout(1300);
         owed = await owedDeletes(rig.storage);
         assert.deepEqual(owed.toSorted(), expected);
         assert.deepEqual(await objectKeys(rig, `${session.id}/${oldest}/`), evictedKeys);

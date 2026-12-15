@@ -6,7 +6,6 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { toolResults } from './provider-request.ts';
@@ -38,8 +37,8 @@ test(
 store('file', 'script.txt');
 const textFile = await tools.read({path: 'script.txt'});
 const results = await Promise.all([
-  tools.bash({command: 'printf parallel-one; sleep 1'}),
-  tools.bash({command: 'printf parallel-two; sleep 1'})
+  tools.bash({command: 'printf parallel-one; sleep 0.3'}),
+  tools.bash({command: 'printf parallel-two; sleep 0.3'})
 ]);
 return {textFile, outputs: results.map(r => r.output)};`);
       assert.equal((await settled()).run.kind, 'completed');
@@ -48,7 +47,7 @@ return {textFile, outputs: results.map(r => r.output)};`);
       assert.match(rig.bodies.at(-1) ?? '', /parallel-two/);
       assert.equal(dispatches().length, 2);
 
-      await send(`await tools.bash({command: 'printf once >> codemode-once.txt; printf before; sleep 4; cat codemode-once.txt'});
+      await send(`await tools.bash({command: 'printf once >> codemode-once.txt; printf before; sleep 1.5; cat codemode-once.txt'});
 return {saved: load('file'), result: await tools.read({path: 'script.txt'})};`);
 
       await waitFor(
@@ -56,8 +55,10 @@ return {saved: load('file'), result: await tools.read({path: 'script.txt'})};`);
         (count) => count >= 3,
       );
       assert.equal(dispatches().length, 3);
-      // Let the nested bash command start in the sandbox before the restart.
-      await setTimeout(300);
+      await waitFor(
+        () => commandProgress(dispatches()[2]!),
+        (progress) => progress?.kind === 'running',
+      );
       await rig.restart();
       assert.equal((await settled()).run.kind, 'completed');
       assert.equal(
@@ -69,12 +70,18 @@ return {saved: load('file'), result: await tools.read({path: 'script.txt'})};`);
       assert.match(lastResult(), /from-script/);
 
       await send(
-        `return {globals: [typeof process, typeof fetch, typeof require, typeof setTimeout, typeof models], recursion: ALL_TOOLS.some(t => t.name === 'codemode')};`,
+        `await tools.todo({action: 'create', subject: 'From a script'});
+return {globals: [typeof process, typeof fetch, typeof require, typeof setTimeout, typeof models], recursion: ALL_TOOLS.some(t => t.name === 'codemode'), canAsk: ALL_TOOLS.some(t => t.name === 'ask_user_question')};`,
       );
       assert.equal((await settled()).run.kind, 'completed');
       const isolated = toolResults(rig.bodies.at(-1) ?? '').at(-1)?.output ?? '';
       assert.equal(isolated.match(/undefined/g)?.length, 5);
       assert.match(isolated, /"recursion":false/);
+      assert.match(isolated, /"canAsk":false/);
+      assert.deepEqual(
+        (await rig.session(session.id)).todos.map(({ subject }) => subject),
+        ['From a script'],
+      );
 
       await send(
         `await tools.write({path: 'kept.txt', content: 'kept-effect'}); store('discard', 'not-committed'); throw new Error('expected-script-error');`,
@@ -106,7 +113,7 @@ text('x'.repeat(30000)); return 'spill-tail';`);
       // A script that returns stops the nested command it did not await before it settles.
       const first = dispatches().length;
       await send(
-        `const ignored = tools.bash({command: 'printf orphan-start; sleep 10; printf must-not-continue'}); await tools.bash({command: 'sleep 0.5'}); return 'parent-finished';`,
+        `const ignored = tools.bash({command: 'printf orphan-start; sleep 10; printf must-not-continue'}); await tools.bash({command: 'sleep 0.2'}); return 'parent-finished';`,
       );
       assert.equal((await settled()).run.kind, 'completed');
       assert.match(lastResult(), /parent-finished/);

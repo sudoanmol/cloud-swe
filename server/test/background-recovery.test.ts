@@ -85,7 +85,7 @@ test(
       assert.equal(await sandboxFile(session.workspace.id, 'counter.txt'), undefined, 'it never ran');
       assert.equal(dropped, 1, 'and was never sent again');
 
-      await run(rig, session, [background('sleep 2; echo finished')]);
+      await run(rig, session, [background('sleep 1; echo finished')]);
       const [later] = await commands(rig, session.id);
       assert.ok(later);
       await rig.restart();
@@ -142,7 +142,7 @@ test(
 
       // Its last heartbeats before dying come after the server's last look, so the next look sees progress it never
       // saw: that alone must not count as alive.
-      await setTimeout(600);
+      await setTimeout(300);
 
       // The image has no pkill. The supervisor's command line holds its script, newlines included; the bracket keeps
       // this script's own command line from matching.

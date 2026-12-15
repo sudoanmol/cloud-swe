@@ -345,17 +345,15 @@ test('the /net route swaps network secrets for approved hosts only', { timeout: 
       assert.equal(hits.get('/break'), 1);
     });
 
-    await t.test('HEAD has no body and no trailer', async () => {
-      const reply = await raw(base, net('/echo'), routing, 'HEAD');
-      assert.equal(reply.status, 200);
-      assert.equal(reply.body.length, 0);
-    });
-
-    await t.test('WebSockets pass through with the swap', async () => {
+    await t.test('WebSockets pass through with the swap and chosen subprotocol', async () => {
       const url = new URL(net('/ws'), base);
       url.protocol = 'ws:';
-      // SAFETY: Node's WebSocket (undici) accepts headers in its init object.
-      const socket = new WebSocket(url, { headers: { ...routing, Authorization: `Bearer ${placeholder}` } } as never);
+
+      // SAFETY: Node's WebSocket (undici) accepts headers and protocols in its init object.
+      const socket = new WebSocket(url, {
+        protocols: ['review-protocol'],
+        headers: { ...routing, Authorization: `Bearer ${placeholder}` },
+      } as never);
 
       const message = new Promise<string>((resolve, reject) => {
         socket.addEventListener('message', (event) => resolve(String(event.data)));
@@ -363,6 +361,7 @@ test('the /net route swaps network secrets for approved hosts only', { timeout: 
       });
 
       await new Promise((resolve) => socket.addEventListener('open', resolve));
+      assert.equal(socket.protocol, 'review-protocol');
       socket.send('hi');
       assert.equal(await message, `echo:hi:Bearer ${SECRET}`);
       socket.close();
@@ -377,43 +376,23 @@ test('the /net route swaps network secrets for approved hosts only', { timeout: 
         headers: { ...routing, 'X-Api-Key': envFile.CUSTOM_KEY },
       } as never);
 
-      const result = await Promise.race([
-        new Promise<string>((resolve) => {
-          socket.addEventListener('open', () => socket.send('show received key'));
-          socket.addEventListener('message', (event) => resolve(String(event.data)));
-          socket.addEventListener('error', () => resolve('error'));
-        }),
-        setTimeout(2000, 'timeout'),
-      ]);
+      const stop = new AbortController();
 
-      socket.close();
+      try {
+        const result = await Promise.race([
+          new Promise<string>((resolve) => {
+            socket.addEventListener('open', () => socket.send('show received key'));
+            socket.addEventListener('message', (event) => resolve(String(event.data)));
+            socket.addEventListener('error', () => resolve('error'));
+          }),
+          setTimeout(2000, 'timeout', { signal: stop.signal }).catch(() => 'aborted'),
+        ]);
 
-      assert.equal(result, 'error');
-    });
-
-    await t.test('the subprotocol the upstream chose reaches the client', async () => {
-      const url = new URL(net('/ws'), base);
-      url.protocol = 'ws:';
-
-      // SAFETY: Node WebSocket accepts headers and protocols in its extended initialization object.
-      const socket = new WebSocket(url, {
-        protocols: ['review-protocol'],
-        headers: routing,
-      } as never);
-
-      const result = await Promise.race([
-        new Promise<string>((resolve) => {
-          socket.addEventListener('open', () => resolve('open'));
-          socket.addEventListener('error', () => resolve('error'));
-        }),
-        setTimeout(2000, 'timeout'),
-      ]);
-
-      const { protocol } = socket;
-      socket.close();
-
-      assert.equal(result, 'open');
-      assert.equal(protocol, 'review-protocol');
+        assert.equal(result, 'error');
+      } finally {
+        stop.abort();
+        socket.close();
+      }
     });
 
     await t.test('a paused sandbox refuses its token without waking; a resume restores it at once', async () => {

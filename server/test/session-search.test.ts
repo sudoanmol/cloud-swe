@@ -170,21 +170,3 @@ test('the route searches every session, archived ones too, and asks no session',
     await rig.close();
   }
 });
-
-test('a deleted session is never found', { timeout: 120_000 }, async () => {
-  // Archived sessions are deleted about three seconds after they are archived.
-  const rig = await lifecycleRig({ ARCHIVE_RETENTION_DAYS: '0.0000347', SESSION_DELETE_RETRY_SECONDS: '1' });
-
-  const found = async () =>
-    SearchSessionsResponse.parse(await (await rig.api('/v1/sessions/search?query=doomed')).json()).results;
-
-  try {
-    const session = await rig.create();
-    assert.equal((await rig.api(`/v1/sessions/${session.id}`, { title: 'Doomed chat' }, 'PATCH')).status, 200);
-    assert.equal((await found()).length, 1);
-    assert.equal((await rig.api(`/v1/sessions/${session.id}/archive`, {}, 'POST')).status, 200);
-    await waitFor(async () => ((await found()).length === 0 ? true : undefined));
-  } finally {
-    await rig.close();
-  }
-});

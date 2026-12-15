@@ -1,13 +1,13 @@
 /**
  * Path: server/test/rewind.test.ts
  * Used by: pnpm test.
- * Purpose: Going back in a conversation over the public route: what the fork holds and what the model sees after it, cuts inside a tool round and past a compaction, retries and conflicts, refusals while not idle, one authority, the files-kept note, the requests a cut removes, activity time and a restart.
+ * Purpose: Going back in a conversation over the public route: conversation addressing, unknown IDs, inactive-conversation isolation and cursor checks, what the fork holds and what the model sees, cuts inside a tool round, retries and conflicts, refusals while not idle, the files-kept note, cut requests, and restarts.
  */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { ApiError, type Entry, ListSessionsResponse, type Session } from '@cloud-swe/protocol';
+import { ApiError, type Entry, HistoryResponse, ListSessionsResponse, OperationReceipt } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { lifecycleRig } from './lifecycle-rig.ts';
@@ -18,8 +18,6 @@ import { model, waitFor } from './rig.ts';
 type Rig = Awaited<ReturnType<typeof lifecycleRig>>;
 
 const NOTE = 'Files and Git in the sandbox were not reverted';
-
-const SUMMARY = 'SUMMARY-OF-EARLIER-WORK';
 
 const code = async (response: Response) => ApiError.parse(await response.json()).error.code;
 
@@ -49,18 +47,12 @@ function userEntry(entries: readonly Entry[], text: string): string {
 /** The answer's text, so a request can be checked for what the model said in a turn. */
 const reply = (turn: number) => `REPLY-${turn}-END`;
 
-/** A model whose answers wait on `hold` and are numbered; summaries wait on `summary`. */
+/** A model whose answers wait on `hold` and are numbered. */
 function scripted(rig: Rig) {
   let turns = 0;
-  const gates = { hold: Promise.resolve(), summary: Promise.resolve() };
+  const gates = { hold: Promise.resolve() };
 
-  rig.setAnswer(async (body) => {
-    if (body.includes('context summarization assistant')) {
-      await gates.summary;
-
-      return modelAnswer(model.id, [], { text: SUMMARY });
-    }
-
+  rig.setAnswer(async () => {
     await gates.hold;
 
     return modelAnswer(model.id, [], { text: reply(++turns) });
@@ -153,29 +145,44 @@ test(
       assert.equal(notActive.status, 409);
       assert.equal(await code(notActive), 'conversation_not_active');
 
-      for (const [before, conversationId, expected] of [
-        ['999999', fork, 'entry_not_found'],
-        ['abc', fork, 'entry_not_found'],
-        [cutAt, fork, 'entry_not_found'],
-        [cutAt, '999', 'conversation_not_found'],
-      ] as const) {
-        const response = await rig.rewindResponse(session.id, before, undefined, conversationId);
+      // Unknown conversation IDs (including non-canonical spellings) and unknown/cut entries are 404.
+      for (const unknown of ['999', '01', 'abc']) {
+        const path = rig.conversation(session.id, unknown);
+
+        for (const response of [
+          await rig.api(path + '/snapshot'),
+          await rig.api(path + '/messages', { operationId: crypto.randomUUID(), text: 'hello' }),
+          await rig.rewindResponse(session.id, cutAt, undefined, unknown),
+        ]) {
+          assert.equal(response.status, 404);
+          assert.equal(await code(response), 'conversation_not_found');
+        }
+      }
+
+      for (const before of ['999999', 'abc', cutAt]) {
+        const response = await rig.rewindResponse(session.id, before, undefined, fork);
         assert.equal(response.status, 404);
-        assert.equal(await code(response), expected);
+        assert.equal(await code(response), 'entry_not_found');
       }
 
-      const malformed: Record<string, string>[] = [
-        { operationId: crypto.randomUUID() },
-        { operationId: crypto.randomUUID(), before: '' },
-        { operationId: 'not-an-id', before: cutAt },
-        { operationId: crypto.randomUUID(), before: cutAt, extra: 'no' },
-      ];
+      // A retry of an admitted message on the inactive conversation returns its receipt, but conflicts on the active one.
+      assert.deepEqual(await rig.accepted(await rig.send(session.id, 'KEEP-ONE', keep.operationId)), keep);
+      const foreignReplay = await rig.send(session.id, 'KEEP-ONE', keep.operationId, undefined, fork);
+      assert.equal(foreignReplay.status, 409);
+      assert.equal(await code(foreignReplay), 'operation_conflict');
 
-      for (const body of malformed) {
-        const response = await rig.api(rig.conversation(session.id, fork) + '/rewind', body);
-        assert.equal(response.status, 400);
-        assert.equal(await code(response), 'invalid_request');
-      }
+      const receiptCheck = await rig.api(`/v1/sessions/${session.id}/operations/${keep.operationId}`);
+      assert.equal(OperationReceipt.parse(await receiptCheck.json()).conversationId, '1');
+
+      // A cursor is scoped to its conversation.
+      const activePath = rig.conversation(session.id, fork);
+      const page = HistoryResponse.parse(await (await rig.api(activePath + '/history?limit=1')).json());
+      assert.ok(page.nextCursor);
+      const cursor = '/history?limit=1&cursor=' + encodeURIComponent(page.nextCursor);
+      assert.equal((await rig.api(activePath + cursor)).status, 200);
+      const foreignCursor = await rig.api(rig.conversation(session.id) + cursor);
+      assert.equal(foreignCursor.status, 400);
+      assert.equal(await code(foreignCursor), 'invalid_cursor');
 
       // One authority: the old conversation refuses work, stays readable, and a run in the fork never shows in it.
       const oldPath = rig.conversation(session.id);
@@ -261,98 +268,7 @@ test(
 );
 
 test(
-  'a cut inside a tool round leaves a well-formed request and the files-kept note once',
-  { timeout: 120_000 },
-  async () => {
-    const rig = await lifecycleRig();
-
-    try {
-      const session = await rig.create();
-      await rig.accepted(await rig.send(session.id, 'Run it', undefined, rig.bash('printf tool-round')));
-      assert.equal((await rig.settled(session.id)).run.kind, 'completed');
-
-      const old = (await rig.history(session.id)).entries;
-      const result = old.find((entry) => entry.kind === 'tool');
-      assert.ok(result, 'the bash result');
-      const { conversationId } = await rig.rewind(session.id, result.id);
-
-      await rig.accepted(await rig.send(session.id, 'After the cut', undefined, undefined, conversationId));
-      assert.equal((await rig.settled(session.id)).run.kind, 'completed');
-      const body = rig.bodies.at(-1) ?? '';
-
-      // Every tool call has a result: Pi fills in the one the cut removed.
-      const calls = toolCalls(body);
-      assert.equal(calls.length, 1);
-      assert.deepEqual(
-        toolResults(body).map(({ callId }) => callId),
-        calls,
-      );
-
-      // The cut part ran bash: the model is told once that files were not reverted; no client sees the text.
-      assert.equal(body.split(NOTE).length - 1, 1);
-      assert.equal(JSON.stringify(await rig.snapshot(session.id, conversationId)).includes(NOTE), false);
-    } finally {
-      await rig.close();
-    }
-  },
-);
-
-test('a rewind is refused while a compaction runs, and can cut past a finished one', { timeout: 240_000 }, async () => {
-  const rig = await lifecycleRig();
-  const gates = scripted(rig);
-  let release = () => {};
-
-  try {
-    const session = await rig.create();
-    // Enough text that Pi finds an old prefix to summarize.
-    const bulk = (label: string) => `${label} ` + 'lorem '.repeat(10_000);
-
-    for (const label of ['BULK-ONE', 'BULK-TWO', 'BULK-THREE']) {
-      await rig.accepted(await rig.send(session.id, bulk(label)));
-      assert.equal((await rig.settled(session.id)).run.kind, 'completed');
-    }
-
-    gates.summary = new Promise((resolve) => {
-      release = resolve;
-    });
-
-    assert.equal((await rig.api(rig.conversation(session.id) + '/compact', {})).status, 202);
-    await waitFor(
-      () => rig.session(session.id),
-      (current: Session) => current.compaction !== null,
-    );
-    const before = ids((await rig.history(session.id)).entries);
-    const cutAt = userEntry((await rig.history(session.id)).entries, 'BULK-TWO');
-    const refused = await rig.rewindResponse(session.id, cutAt);
-    assert.equal(refused.status, 409);
-    assert.equal(await code(refused), 'session_not_idle');
-    assert.equal((await rig.session(session.id)).activeConversationId, '1');
-
-    release();
-    await waitFor(
-      () => rig.session(session.id),
-      (current: Session) => current.compaction === null,
-    );
-    const compacted = (await rig.history(session.id)).entries;
-    assert.ok(compacted.length > before.length, 'the summary is an entry');
-    assert.ok(ids(compacted).includes(cutAt));
-
-    // Cutting before an entry older than the summary: the next message runs on the context as it was there.
-    const { conversationId } = await rig.rewind(session.id, cutAt);
-    await rig.accepted(await rig.send(session.id, 'After the cut', undefined, undefined, conversationId));
-    assert.equal((await rig.settled(session.id)).run.kind, 'completed');
-    const body = rig.bodies.at(-1) ?? '';
-    assert.ok(body.includes('BULK-ONE'));
-    assert.equal(body.includes('BULK-TWO'), false);
-    assert.equal(body.includes(SUMMARY), false);
-  } finally {
-    release();
-    await rig.close();
-  }
-});
-
-test(
-  'a rewind removes the requests asked in the part it cuts and keeps the earlier ones',
+  'a cut inside a tool round keeps a well-formed request and files-kept note, and removes cut questions',
   { timeout: 120_000 },
   async () => {
     const rig = await lifecycleRig();
@@ -365,6 +281,30 @@ test(
     });
 
     try {
+      // Tool round cut: Pi fills in the missing tool result and tells the model once that files were not reverted.
+      const toolSession = await rig.create();
+      await rig.accepted(await rig.send(toolSession.id, 'Run it', undefined, rig.bash('printf tool-round')));
+      assert.equal((await rig.settled(toolSession.id)).run.kind, 'completed');
+
+      const old = (await rig.history(toolSession.id)).entries;
+      const result = old.find((entry) => entry.kind === 'tool');
+      assert.ok(result, 'the bash result');
+      const { conversationId: toolFork } = await rig.rewind(toolSession.id, result.id);
+
+      await rig.accepted(await rig.send(toolSession.id, 'After the cut', undefined, undefined, toolFork));
+      assert.equal((await rig.settled(toolSession.id)).run.kind, 'completed');
+      const toolBody = rig.bodies.at(-1) ?? '';
+
+      const calls = toolCalls(toolBody);
+      assert.equal(calls.length, 1);
+      assert.deepEqual(
+        toolResults(toolBody).map(({ callId }) => callId),
+        calls,
+      );
+      assert.equal(toolBody.split(NOTE).length - 1, 1);
+      assert.equal(JSON.stringify(await rig.snapshot(toolSession.id, toolFork)).includes(NOTE), false);
+
+      // Cut removes questions asked in the cut part and keeps earlier ones.
       const session = await rig.create();
       const questionPath = (id: string) => `/v1/sessions/${session.id}/questions/${id}`;
 
@@ -385,7 +325,6 @@ test(
       assert.ok(kept?.state === 'pending' && cut?.state === 'pending');
       await waitFor(row, (current) => current?.openRequests === 2);
 
-      // The cut starts at the message whose run asked the second question: that question goes, the first stays.
       const cutAt = userEntry((await rig.history(session.id)).entries, 'CUT-ASK');
       const { conversationId } = await rig.rewind(session.id, cutAt);
       assert.deepEqual(
@@ -398,7 +337,6 @@ test(
       assert.equal(gone.status, 404);
       assert.equal(await code(gone), 'question_not_found');
 
-      // The kept question's outcome reaches the new conversation and starts a run there, with nothing of the cut one.
       const length = (await rig.history(session.id, conversationId)).entries.length;
       assert.equal((await rig.api(questionPath(kept.id), { decline: true })).status, 200);
       await waitFor(

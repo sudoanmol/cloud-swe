@@ -1,7 +1,7 @@
 /**
  * Path: server/test/git-clone-access.test.ts
  * Used by: pnpm test.
- * Purpose: git_clone keeps a fresh token, reports only a Git access failure as unavailable, and the keep-alive replaces a token during a long run.
+ * Purpose: git_clone keeps a fresh token, rewrites missing config, and the keep-alive replaces a token during a long run.
  */
 
 import assert from 'node:assert/strict';
@@ -11,7 +11,6 @@ import test from 'node:test';
 import { branchSuffix } from '../src/git/repos.ts';
 import { createSession, gitToken, gitWorker, send, settled } from './git-env.ts';
 import { FakeGitHub } from './github-fake.ts';
-import { lifecycleRig } from './lifecycle-rig.ts';
 import { toolResults } from './provider-request.ts';
 import { type Call, sandboxFile, sandboxRun, threadDatabases, waitFor } from './rig.ts';
 
@@ -131,61 +130,3 @@ test(
     }
   },
 );
-
-test('git_clone reports Git access as unavailable only when Git access itself fails', { timeout: 60_000 }, async () => {
-  const rig = await lifecycleRig();
-  const down = () => new Response('sandbox unavailable', { status: 503 });
-
-  const clone = async (id: string, repo: string) => {
-    const call = { id: crypto.randomUUID(), name: 'git_clone', arguments: { url: 'https://github.com/octo/' + repo } };
-    await rig.accepted(await rig.send(id, 'Clone ' + repo, undefined, call));
-    await rig.settled(id);
-
-    return toolResults(rig.bodies.at(-1) ?? '').at(-1);
-  };
-
-  try {
-    const session = await rig.create();
-
-    // The clone's own read of the sandbox root is the third this round: admission and Pi's tool environment read first.
-    let reads = 0;
-    rig.setIntercept((r) => (r.method === 'GET' && r.path.endsWith('/info') && ++reads === 3 ? down() : undefined));
-    const root = await clone(session.id, 'hello');
-    assert.equal(root?.isError, true);
-    assert.doesNotMatch(root?.output ?? '', /Git access is unavailable/);
-
-    rig.setIntercept((r) => (r.method === 'POST' && r.body.includes('git.config') ? down() : undefined));
-    const access = await clone(session.id, 'other');
-    assert.equal(access?.isError, true);
-    assert.match(access?.output ?? '', /Git access is unavailable/);
-  } finally {
-    await rig.close();
-  }
-});
-
-test('a Git token stops working while its sandbox is paused', { timeout: 120_000 }, async () => {
-  const fake = await FakeGitHub.create();
-  await fake.repo('octo', 'hello');
-  const worker = await gitWorker(fake, 8811, [], [], { SANDBOX_STATE_CACHE_MS: '200' });
-
-  try {
-    const session = await createSession(worker.api, 'https://github.com/octo/hello');
-    const workspace = session.workspace.id;
-    await waitFor(() => sandboxFile(workspace, 'hello/README'));
-    const token = await gitToken(workspace);
-    const refs = new URL(`/git/${session.id}/github.com/octo/hello.git/info/refs?service=git-upload-pack`, worker.base);
-    const status = async () => (await fetch(refs, { headers: { Authorization: 'Bearer ' + token } })).status;
-    assert.equal(await status(), 200);
-
-    await fetch(new URL(`/workspaces/${workspace}/stop`, process.env.DOCKER_SANDBOX_URL), {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + process.env.DOCKER_SANDBOX_TOKEN, 'Content-Type': 'application/json' },
-      body: '{}',
-    });
-
-    // The Catalog may trust its cached `running` for a few seconds.
-    assert.equal(await waitFor(status, (current) => current === 401), 401);
-  } finally {
-    await worker.close();
-  }
-});

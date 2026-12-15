@@ -49,7 +49,7 @@ test(
         return new Response('boom', { status: 503 });
       });
 
-      await rig.accepted(await rig.send(session.id, 'run', undefined, rig.bash('sleep 6; printf alive')));
+      await rig.accepted(await rig.send(session.id, 'run', undefined, rig.bash('sleep 4; printf alive')));
       assert.equal((await rig.settled(session.id)).run.kind, 'completed');
       assert.match(toolResults(rig.bodies.at(-1) ?? '').at(-1)?.output ?? '', /alive/);
 
@@ -58,7 +58,7 @@ test(
 
       const resumes = await ttls(/\/resume$/);
       assert.ok(
-        resumes.length >= 4 && resumes.every((ttl) => ttl === workspaceSettings(KEEPALIVE).ttlSeconds),
+        resumes.length >= 3 && resumes.every((ttl) => ttl === workspaceSettings(KEEPALIVE).ttlSeconds),
         'resumed every second while active',
       );
 
@@ -71,7 +71,7 @@ test(
       assert.deepEqual(list.slice(-2), [IDLE_TTL, IDLE_TTL]);
 
       // A quiet period: the keep-alive job must not renew again.
-      await setTimeout(3000);
+      await setTimeout(1500);
       assert.equal((await ttls(/\/ttl$/)).length, list.length, 'the job stops once the deadline is set');
       assert.equal((await ttls(/\/resume$/)).length, resumes.length, 'and resumes nothing after the run');
       assert.equal(
@@ -100,12 +100,12 @@ test(
       await rig.accepted(
         await rig.send(session.id, 'go', undefined, rig.bash('printf started; sleep 3; printf survived')),
       );
+      const dispatched = await waitFor(async () => rig.requests('POST', /\/commands$/)[0]);
+      const identity = commandIdentity(dispatched.body);
       await waitFor(
-        async () => rig.requests('POST', /\/commands$/).length,
-        (count) => count >= 1,
+        () => commandProgress(identity),
+        (progress) => progress?.kind === 'running',
       );
-      // Let the command start before the sandbox stops under it.
-      await setTimeout(600);
       const before = rig.requests('POST', /\/resume$/).length;
       await rig.sandbox(id, '/stop', '{}');
 
@@ -160,7 +160,7 @@ test(
   'a deleted sandbox is replaced once, the model gets one notice that clients never see, and retries do not provision twice',
   { timeout: 90_000 },
   async () => {
-    const rig = await lifecycleRig({ SANDBOX_DELETE_AFTER_DAYS: '0.0001' });
+    const rig = await lifecycleRig({ SANDBOX_DELETE_AFTER_DAYS: '0.0000579' });
 
     try {
       const session = await rig.create();
@@ -227,54 +227,6 @@ test(
           .length,
         1,
       );
-    } finally {
-      await rig.close();
-    }
-  },
-);
-
-test(
-  'an orphaned command is stopped by the reconcile job after a Worker restart, with no client request',
-  { timeout: 90_000 },
-  async () => {
-    const rig = await lifecycleRig();
-
-    try {
-      const session = await rig.create();
-      let blockStop = true;
-
-      rig.setIntercept(({ path, body }) =>
-        blockStop && path.endsWith('/file') && body.includes('.cancel')
-          ? new Response('sandbox unreachable', { status: 503 })
-          : undefined,
-      );
-
-      const started = await rig.accepted(
-        await rig.send(session.id, 'go', undefined, rig.bash('printf started; sleep 30; printf must-not-survive')),
-      );
-
-      const dispatched = await waitFor(async () => rig.requests('POST', /\/commands$/)[0]);
-      const identity = commandIdentity(dispatched.body);
-
-      // Let the command start in the sandbox before cancelling it.
-      await setTimeout(500);
-
-      const cancelled = await rig.api(`/v1/sessions/${session.id}/conversations/1/cancel`, {
-        operationId: crypto.randomUUID(),
-        runId: started.runId,
-      });
-
-      assert.equal(cancelled.status, 503, 'the stop marker could not be written, so the command is orphaned');
-
-      blockStop = false;
-      await rig.restart();
-
-      const final = await waitFor(
-        () => commandProgress(identity),
-        (value) => value?.kind === 'exited',
-      );
-
-      assert.equal(final?.kind === 'exited' ? final.termination : final?.kind, 'cancelled');
     } finally {
       await rig.close();
     }

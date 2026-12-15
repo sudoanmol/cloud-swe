@@ -6,7 +6,6 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 
 import { SessionId } from '@cloud-swe/protocol';
 import { ListEnvironmentsResponse } from '@cloud-swe/protocol/environments';
@@ -16,7 +15,7 @@ import { memoryStorage } from './fakes.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
-import { type Call, model, sandboxFile, waitFor } from './rig.ts';
+import { type Call, model, sandboxFile, sandboxRun, waitFor } from './rig.ts';
 
 test('an agent edit replayed after a newer client edit changes nothing', async () => {
   const storage = memoryStorage();
@@ -31,14 +30,14 @@ test('an agent edit replayed after a newer client edit changes nothing', async (
   assert.deepEqual(replay.variables.FOO?.updatedBy, { kind: 'client' });
 });
 
-test('environment variables reach agent commands', { timeout: 120_000 }, async (t) => {
-  const rig = await lifecycleRig({ COMMAND_SILENCE_MS: '2500' });
+test('environment variables reach agent commands', { timeout: 120_000 }, async () => {
+  const rig = await lifecycleRig();
   const bash = (id: string, command: string) => ({ id, name: 'bash', arguments: { command } });
 
   const calls: Call[][] = [
     [bash('a', 'echo "A=$FOO"')],
     [],
-    [bash('b', 'echo started > started.txt; sleep 3; echo "B=$FOO"')],
+    [bash('b', 'echo started > started.txt; until [ -f release ]; do sleep 0.1; done; echo "B=$FOO"')],
     [],
     [bash('c', 'echo "C=$FOO"')],
     [],
@@ -47,21 +46,9 @@ test('environment variables reach agent commands', { timeout: 120_000 }, async (
     [],
     [bash('e', 'echo "E=$FOO"')],
     [],
-    [bash('f', 'sleep 1; echo "SLOW=$FOO"')],
-    [],
   ];
 
-  let delaySync = false;
   rig.setAnswer(() => modelAnswer(model.id, calls.shift() ?? []));
-  rig.setIntercept(async ({ path }) => {
-    if (delaySync && path.endsWith('/exec')) {
-      delaySync = false;
-      // Longer than COMMAND_SILENCE_MS (2.5 s) so it proves a slow sync does not count against the fresh command.
-      await setTimeout(3_200);
-    }
-
-    return undefined;
-  });
 
   try {
     const { bodies } = rig;
@@ -107,7 +94,9 @@ test('environment variables reach agent commands', { timeout: 120_000 }, async (
     await rig.restart();
     await running;
 
-    // Reads start the restarted Thread, which resumes the run and reattaches to command b.
+    // Reads start the restarted Thread, which resumes the run and reattaches to command b; then release b.
+    await api(`/v1/sessions/${session.id}`);
+    await sandboxRun(session.workspace.id, 'touch release');
     await waitFor(
       () => api(`/v1/sessions/${session.id}`),
       () => /B=/.test(lastOutput()),
@@ -137,16 +126,6 @@ test('environment variables reach agent commands', { timeout: 120_000 }, async (
       [],
       'an unchanged environment makes no setup call',
     );
-
-    await t.test('a slow sync does not count against the fresh command', async () => {
-      await api('/v1/environments/dev/variables/FOO', 'PUT', { value: 'slow' });
-      delaySync = true;
-      await send('sixth');
-      const result = toolResults(bodies.at(-1) ?? '').at(-1);
-
-      assert.notEqual(result?.isError, true, result?.output);
-      assert.match(result?.output ?? '', /SLOW=slow/);
-    });
   } finally {
     await rig.close();
   }

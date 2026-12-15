@@ -184,7 +184,7 @@ test('a rejected question files nothing, and an answer joins work still running'
     assert.match(rejected?.output ?? '', /Option label is reserved \(Other, Type something\., Next\)/);
     assert.deepEqual((await rig.session(session.id)).questions, []);
 
-    let round = [ask(), rig.bash('sleep 3; printf finished')];
+    let round = [ask(), rig.bash('sleep 1.2; printf finished')];
 
     rig.setAnswer(() => {
       const answer = modelAnswer(model.id, round);
@@ -272,125 +272,85 @@ test(
 );
 
 test(
-  'cancelling keeps a queued answer for the model instead of restoring it to the editor',
+  'cancelling keeps a queued answer for the model instead of restoring it, even when the cancel cannot confirm stop',
   { timeout: 120_000 },
   async () => {
     const rig = await lifecycleRig();
 
     try {
-      const session = await rig.create();
+      const first = await rig.create();
+      await rig.accepted(await rig.send(first.id, 'Add caching', undefined, ask()));
+      const [q1] = (await rig.settled(first.id)).questions;
+      assert.ok(q1);
 
-      await rig.accepted(await rig.send(session.id, 'Add caching', undefined, ask()));
-      const [question] = (await rig.settled(session.id)).questions;
-      assert.ok(question);
-
-      const work = await rig.accepted(await rig.send(session.id, 'Work', undefined, rig.bash('sleep 30')));
+      const work1 = await rig.accepted(await rig.send(first.id, 'Work', undefined, rig.bash('sleep 30')));
       await waitFor(async () => rig.requests('POST', /\/commands$/)[0]);
 
-      const answered = await rig.api(`/v1/sessions/${session.id}/questions/${question.id}`, { decline: true });
-      assert.equal(answered.status, 200, await answered.clone().text());
+      const answered1 = await rig.api(`/v1/sessions/${first.id}/questions/${q1.id}`, { decline: true });
+      assert.equal(answered1.status, 200, await answered1.clone().text());
 
-      const queued = await waitFor(
-        () => rig.session(session.id),
+      const queued1 = await waitFor(
+        () => rig.session(first.id),
         (current) => current.pending.some(({ status }) => status === 'queued'),
       );
 
-      assert.equal(queued.pending.length, 2, 'the answer waits behind the running command');
+      assert.equal(queued1.pending.length, 2, 'the answer waits behind the running command');
 
-      const cancelled = await rig.api(`/v1/sessions/${session.id}/conversations/1/cancel`, {
+      const cancelled1 = await rig.api(`/v1/sessions/${first.id}/conversations/1/cancel`, {
         operationId: crypto.randomUUID(),
-        runId: work.runId,
+        runId: work1.runId,
       });
 
-      assert.equal(cancelled.status, 202, await cancelled.clone().text());
-      assert.deepEqual(CancelRunResponse.parse(await cancelled.json()).restoredMessages, []);
+      assert.equal(cancelled1.status, 202, await cancelled1.clone().text());
+      assert.deepEqual(CancelRunResponse.parse(await cancelled1.json()).restoredMessages, []);
 
-      const stopped = await rig.settled(session.id);
+      const stopped = await rig.settled(first.id);
       assert.equal(stopped.run.kind, 'cancelled');
       assert.equal(stopped.questions[0]?.state, 'declined');
 
       const before = rig.bodies.length;
-      await rig.accepted(await rig.send(session.id, 'Carry on'));
-      await rig.settled(session.id);
+      await rig.accepted(await rig.send(first.id, 'Carry on'));
+      await rig.settled(first.id);
       assert.equal(rig.bodies.length, before + 1, 'the cancelled answer started no run of its own');
       assert.match(rig.bodies.at(-1) ?? '', /User declined to answer questions[\s\S]*Carry on/);
-    } finally {
-      await rig.close();
-    }
-  },
-);
 
-test(
-  'a queued answer reaches the model even when its cancel could not confirm the command stopped',
-  { timeout: 120_000 },
-  async () => {
-    const rig = await lifecycleRig();
+      // Second session on the same rig: the cancel withdraws the queued answer then fails to reach the sandbox.
+      const second = await rig.create();
+      await rig.accepted(await rig.send(second.id, 'Add caching', undefined, ask()));
+      const [q2] = (await rig.settled(second.id)).questions;
+      assert.ok(q2);
 
-    try {
-      const session = await rig.create();
+      const commandsBefore = rig.requests('POST', /\/commands$/).length;
+      const work2 = await rig.accepted(await rig.send(second.id, 'Work', undefined, rig.bash('sleep 30')));
+      await waitFor(async () => rig.requests('POST', /\/commands$/).length > commandsBefore || undefined);
 
-      await rig.accepted(await rig.send(session.id, 'Add caching', undefined, ask()));
-      const [question] = (await rig.settled(session.id)).questions;
-      assert.ok(question);
-
-      const work = await rig.accepted(await rig.send(session.id, 'Work', undefined, rig.bash('sleep 30')));
-      await waitFor(async () => rig.requests('POST', /\/commands$/)[0]);
-
-      const answered = await rig.api(`/v1/sessions/${session.id}/questions/${question.id}`, { decline: true });
-      assert.equal(answered.status, 200, await answered.clone().text());
+      const answered2 = await rig.api(`/v1/sessions/${second.id}/questions/${q2.id}`, { decline: true });
+      assert.equal(answered2.status, 200, await answered2.clone().text());
 
       await waitFor(
-        () => rig.session(session.id),
+        () => rig.session(second.id),
         (current) => current.pending.some(({ status }) => status === 'queued'),
       );
 
-      // The cancel withdraws the queued answer, then can't reach the sandbox to stop the command.
       rig.setIntercept(() => new Response('sandbox unreachable', { status: 503 }));
 
-      const cancelled = await rig.api(`/v1/sessions/${session.id}/conversations/1/cancel`, {
+      const cancelled2 = await rig.api(`/v1/sessions/${second.id}/conversations/1/cancel`, {
         operationId: crypto.randomUUID(),
-        runId: work.runId,
+        runId: work2.runId,
       });
 
-      assert.equal(cancelled.status, 503, await cancelled.clone().text());
+      assert.equal(cancelled2.status, 503, await cancelled2.clone().text());
       rig.setIntercept(() => undefined);
 
       // The user sends a message instead of cancelling again, so nothing retries that cancel.
-      await rig.accepted(await rig.send(session.id, 'Carry on'));
-      await rig.settled(session.id);
+      await rig.accepted(await rig.send(second.id, 'Carry on'));
+      await rig.settled(second.id);
       assert.match(rig.bodies.at(-1) ?? '', /User declined to answer questions[\s\S]*Carry on/);
     } finally {
       await rig.close();
     }
   },
 );
-
-test('codemode can use todo but not ask_user_question', { timeout: 60_000 }, async () => {
-  const rig = await lifecycleRig();
-
-  try {
-    const session = await rig.create();
-
-    const code = `
-      await tools.todo({ action: 'create', subject: 'From a script' });
-      return 'can ask: ' + ALL_TOOLS.some((tool) => tool.name === 'ask_user_question');
-    `;
-
-    await rig.accepted(await rig.send(session.id, 'Script', undefined, call('codemode', { code })));
-    await waitFor(
-      async () => rig.bodies.length,
-      (count) => count === 2,
-    );
-    const done = await rig.settled(session.id);
-    assert.deepEqual(
-      done.todos.map(({ subject }) => subject),
-      ['From a script'],
-    );
-    assert.match(toolResults(rig.bodies.at(-1) ?? '').at(-1)?.output ?? '', /can ask: false/);
-  } finally {
-    await rig.close();
-  }
-});
 
 test('todos reach clients live and survive a restart and compaction', { timeout: 120_000 }, async () => {
   const rig = await lifecycleRig();

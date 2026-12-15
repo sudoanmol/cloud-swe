@@ -59,9 +59,14 @@ test(
       await send('printf once >> launches.txt; sleep 0.3; cat launches.txt');
       assert.equal((await settled()).run.kind, 'completed');
       assert.equal(dispatches().length, 1, 'a missing dispatch receipt never redispatches the shell');
+      assert.doesNotMatch(
+        DockerCommand.parse(JSON.parse(rig.requests('POST', /\/commands$/)[0]?.body ?? '{}')).command,
+        /"timeoutSeconds"/,
+        'no default timeout',
+      );
       assert.match(lastOutput(), /once/);
 
-      await send('printf restart-once >> restart.txt; printf before-restart; sleep 2; cat restart.txt');
+      await send('printf restart-once >> restart.txt; printf before-restart; sleep 1; cat restart.txt');
       assert.equal((await progress(1)).kind, 'running');
       await rig.restart();
       assert.equal((await settled()).run.kind, 'completed');
@@ -170,8 +175,8 @@ test(
   'a killed supervisor ends as lost, whether watched or cancelled, and new work proceeds',
   { timeout: 60_000 },
   async () => {
-    // Far enough apart that a cancel which waited out the watch limit (about 5.5 s) is told from one that did not (about 1 s).
-    const session = await commandSession(undefined, { COMMAND_SILENCE_MS: '6000', COMMAND_STOP_MS: '1000' });
+    // Far enough apart that a cancel which waited out the watch limit (about 4 s) is told from one that did not (about 1 s).
+    const session = await commandSession(undefined, { COMMAND_SILENCE_MS: '4500', COMMAND_STOP_MS: '1000' });
 
     try {
       await session.send('printf started; kill -9 $PPID; sleep 30');
@@ -181,46 +186,16 @@ test(
 
       const active = await session.send('kill -9 $PPID; sleep 30');
       // Let the command start and kill its reporter before cancelling.
-      await setTimeout(500);
+      await setTimeout(400);
       const started = Date.now();
       const cancelled = await session.post('/cancel', { operationId: crypto.randomUUID(), runId: active.runId });
       assert.equal(cancelled.status, 202, await cancelled.clone().text());
-      assert.ok(Date.now() - started < 4_000, 'cancellation does not wait out the watch limit');
+      assert.ok(Date.now() - started < 3_000, 'cancellation does not wait out the watch limit');
       assert.equal((await session.settled()).run.kind, 'cancelled');
 
       await session.send('printf successor');
       assert.equal((await session.settled()).run.kind, 'completed');
       assert.match(session.lastResult()?.output ?? '', /successor/);
-    } finally {
-      await session.close();
-    }
-  },
-);
-
-test(
-  'a background process holding stdout does not block completion; commands default to the maximum timeout',
-  { timeout: 30_000 },
-  async () => {
-    let dispatched = '';
-
-    const session = await commandSession(({ path, body }) => {
-      if (path.endsWith('/commands')) dispatched = body;
-
-      return undefined;
-    });
-
-    try {
-      const started = Date.now();
-      await session.send('sleep 25 & printf started');
-      assert.equal((await session.settled()).run.kind, 'completed');
-      assert.ok(Date.now() - started < 10_000, 'completion follows the shell, not its background child');
-      assert.equal(session.lastResult()?.isError, false);
-      assert.match(session.lastResult()?.output ?? '', /started/);
-      assert.doesNotMatch(
-        DockerCommand.parse(JSON.parse(dispatched)).command,
-        /"timeoutSeconds"/,
-        'no default timeout',
-      );
     } finally {
       await session.close();
     }

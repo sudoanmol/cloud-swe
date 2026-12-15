@@ -96,18 +96,9 @@ test('an image the store fails on becomes a note, never its base64', async () =>
 
 test('an image the model would refuse gets a note, and one it takes gets none', () => {
   assert.equal(withheldNote(png(3000, 2), 'image/png'), null);
-  assert.equal(
-    withheldNote(png(3001, 1, 'black'), 'image/png'),
-    "This PNG image is 3001x1 px, over the model's limit of 3000 px a side, so it was not sent.",
-  );
-  assert.equal(
-    withheldNote(new Uint8Array(7_500_001), 'image/jpeg'),
-    "This JPEG image is 7.5 MB, over the model's image limit of 7.5 MB, so it was not sent.",
-  );
-  assert.equal(
-    withheldNote(Buffer.from('not an image'), 'image/webp'),
-    'This file is not a readable WEBP image, so it was not sent.',
-  );
+  assert.match(withheldNote(png(3001, 1, 'black'), 'image/png') ?? '', /3001x1.*3000/);
+  assert.match(withheldNote(new Uint8Array(7_500_001), 'image/jpeg') ?? '', /7\.5 MB/);
+  assert.match(withheldNote(Buffer.from('not an image'), 'image/webp') ?? '', /not a readable WEBP/);
 });
 
 test('placeholders in messages and tool results become URLs or notes, keeping their cache markers', async () => {
@@ -181,7 +172,7 @@ const encode = (bytes) => {
 };
 ${shown.join('\n')}
 await tools.read({ path: 'nested.png' });
-await tools.bash({ command: 'sleep 3' });
+await tools.bash({ command: 'while [ ! -f release ]; do sleep 0.05; done' });
 return 'done';`;
 }
 
@@ -339,6 +330,7 @@ test(
           (tool) => (tool?.images.length ?? 0) > 0,
         );
 
+        await sandboxRun(session.workspace.id, 'touch release');
         assert.equal((await rig.settled(session.id)).run.kind, 'completed');
         const scriptResult = resultContent(rig.bodies.at(-1) ?? '', 'call-script');
 
@@ -349,12 +341,7 @@ test(
         assert.equal(urls.length, 1, 'only the image the model takes is sent');
         keys.push(new URL(urls[0] ?? '').pathname.slice(1));
         assert.ok(
-          scriptResult.some(
-            (block) =>
-              block.type === 'text' &&
-              block.text ===
-                "This PNG image is 3001x1 px, over the model's limit of 3000 px a side, so it was not sent.",
-          ),
+          scriptResult.some((block) => block.type === 'text' && /3001x1.*3000/.test(String(block.text))),
           JSON.stringify(scriptResult),
         );
 

@@ -1,12 +1,11 @@
 /**
  * Path: server/test/compaction.test.ts
  * Used by: pnpm test.
- * Purpose: Pi compaction at the threshold, on overflow, on failure, across a restart, and by hand (refused while a chat is short).
+ * Purpose: Pi compaction at the threshold, on overflow, on failure, across a restart, by hand, and interaction with rewind.
  */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 
 import { ApiError, ListSessionsResponse, Session, Snapshot } from '@cloud-swe/protocol';
 import { Response as WorkerResponse } from 'miniflare';
@@ -50,28 +49,34 @@ test(
     });
 
     const api = (path: string, body?: Record<string, string>) => rig.api(path, body);
-    const create = async () => '/v1/sessions/' + (await rig.create()).id;
+    const create = async () => (await rig.create()).id;
+    const pathOf = (id: string) => `/v1/sessions/${id}`;
 
-    const state = async (path: string) => Session.parse(await (await api(path)).json());
+    const state = async (id: string) => Session.parse(await (await api(pathOf(id))).json());
 
-    const until = (path: string, done: (session: Session) => boolean) => waitFor(() => state(path), done);
+    const until = (id: string, done: (session: Session) => boolean) => waitFor(() => state(id), done);
 
-    const settled = (path: string) =>
-      until(path, (s) => s.pending.length === 0 && ['completed', 'failed'].includes(s.run.kind));
+    const settled = (id: string) =>
+      until(id, (s) => s.pending.length === 0 && ['completed', 'failed'].includes(s.run.kind));
 
-    const send = async (path: string, text: string, mode: 'reject' | 'followUp' = 'reject') => {
-      const response = await api(path + '/conversations/1/messages', { operationId: crypto.randomUUID(), text, mode });
+    const send = async (id: string, text: string, mode: 'reject' | 'followUp' = 'reject') => {
+      const response = await api(`${pathOf(id)}/conversations/1/messages`, {
+        operationId: crypto.randomUUID(),
+        text,
+        mode,
+      });
+
       assert.equal(response.status, 202, await response.clone().text());
     };
 
     // Three large turns; the last answer reports a nearly full context when `full` is set.
-    const fill = async (path: string, full: boolean) => {
+    const fill = async (id: string, full: boolean) => {
       respond = normal;
 
-      for (const label of ['one', 'two', 'three']) {
-        inputTokens = full && label === 'three' ? NEAR_FULL : 3;
-        await send(path, bulk(label));
-        assert.equal((await settled(path)).run.kind, 'completed');
+      for (const label of ['BULK-ONE', 'BULK-TWO', 'BULK-THREE']) {
+        inputTokens = full && label === 'BULK-THREE' ? NEAR_FULL : 3;
+        await send(id, bulk(label));
+        assert.equal((await settled(id)).run.kind, 'completed');
       }
 
       inputTokens = 3;
@@ -82,14 +87,16 @@ test(
       summaries = 0;
     };
 
+    let releaseSummary = () => {};
+
     try {
-      // (a) Threshold: a blocking compaction runs before the next request, which then carries the summary.
+      // (a) Threshold: a blocking compaction runs before the next request, refuses rewind while active, and carries the summary.
       const threshold = await create();
 
       // While the chat is too short for a summary to cut much, compacting by hand is refused and reaches no model.
       await send(threshold, 'A short chat.');
       assert.equal((await settled(threshold)).run.kind, 'completed');
-      const tooShort = await api(`${threshold}/conversations/1/compact`, {});
+      const tooShort = await api(`${pathOf(threshold)}/conversations/1/compact`, {});
       assert.equal(tooShort.status, 409);
       assert.equal(ApiError.parse(await tooShort.json()).error.code, 'nothing_to_compact');
       assert.equal((await state(threshold)).compaction, null);
@@ -97,10 +104,14 @@ test(
 
       await fill(threshold, true);
       reset();
+
+      const summaryGate = new Promise<void>((resolve) => {
+        releaseSummary = resolve;
+      });
+
       respond = async (kind) => {
         if (kind === 'turn') return turn();
-        // A slow summary, so the test can watch the compaction while it runs.
-        await setTimeout(1500);
+        await summaryGate;
 
         return modelAnswer(model.id, [], { text: SUMMARY });
       };
@@ -116,8 +127,24 @@ test(
         { reason: 'threshold', blocking: true, attempt: 1 },
       );
 
-      const snapshot = Snapshot.parse(await (await api(threshold + '/conversations/1/snapshot')).json());
+      const snapshot = Snapshot.parse(await (await api(`${pathOf(threshold)}/conversations/1/snapshot`)).json());
       assert.equal(snapshot.session.compaction?.reason, 'threshold');
+
+      // Rewind is refused while a compaction runs.
+      const bulkTwo = (await rig.history(threshold)).entries.find(
+        (entry) =>
+          entry.kind === 'message' &&
+          entry.role === 'user' &&
+          entry.content.some((block) => 'text' in block && block.text.startsWith('BULK-TWO')),
+      );
+
+      assert.ok(bulkTwo);
+      const refusedCut = await rig.rewindResponse(threshold, bulkTwo.id);
+      assert.equal(refusedCut.status, 409);
+      assert.equal(ApiError.parse(await refusedCut.json()).error.code, 'session_not_idle');
+      assert.equal((await state(threshold)).activeConversationId, '1');
+
+      releaseSummary();
       const done = await settled(threshold);
       assert.equal(done.run.kind, 'completed');
       assert.equal(done.compaction, null);
@@ -127,7 +154,7 @@ test(
       assert.match(turns[0] ?? '', new RegExp(SUMMARY));
 
       // The summary is Pi's context marker, not a message the person wrote: it comes first, as a native entry.
-      const compacted = Snapshot.parse(await (await api(threshold + '/conversations/1/snapshot')).json());
+      const compacted = Snapshot.parse(await (await api(`${pathOf(threshold)}/conversations/1/snapshot`)).json());
       const head = compacted.history.entries[0];
       assert.equal(head?.kind === 'native' && head.nativeKind, 'pi.compaction');
       assert.ok(
@@ -228,9 +255,9 @@ test(
         return normal(kind);
       };
 
-      assert.equal((await api(`${threshold}/conversations/1/compact`, { instructions: '' })).status, 400);
+      assert.equal((await api(`${pathOf(threshold)}/conversations/1/compact`, { instructions: '' })).status, 400);
       assert.equal(
-        (await api(`${threshold}/conversations/1/compact`, { instructions: 'Keep MARK-MANUAL' })).status,
+        (await api(`${pathOf(threshold)}/conversations/1/compact`, { instructions: 'Keep MARK-MANUAL' })).status,
         202,
       );
 
@@ -241,18 +268,28 @@ test(
       assert.equal(summaries, 1, 'the manual compaction reached the model');
       assert.match(summaryBodies.at(-1) ?? '', /Keep MARK-MANUAL/);
 
-      // The manual summary is now the conversation's newest record, and its commit writes the list row at once.
+      // The manual summary is now the conversation's newest record; the list row never previews the summary.
       await until(threshold, (s) => s.compaction === null);
-      // A quiet period: nothing should change. The row keeps previewing the last real message, never the summary.
-      await setTimeout(1000);
       const rows = ListSessionsResponse.parse(await (await api('/v1/sessions')).json());
-      const row = rows.sessions.find((listed) => threshold.endsWith(listed.id));
+      const row = rows.sessions.find((listed) => listed.id === threshold);
       assert.ok(row, 'the session is listed');
       assert.equal((row.preview ?? '').includes(SUMMARY), false, 'the list row never previews the summary');
+
+      // Cutting before an entry older than the summary restores the earlier context without the summary.
+      const { conversationId: rewound } = await rig.rewind(threshold, bulkTwo.id);
+      reset();
+      respond = normal;
+      await rig.accepted(await rig.send(threshold, 'After the cut', undefined, undefined, rewound));
+      assert.equal((await settled(threshold)).run.kind, 'completed');
+      const afterCut = turns.at(-1) ?? '';
+      assert.ok(afterCut.includes('BULK-ONE'));
+      assert.equal(afterCut.includes('BULK-TWO'), false);
+      assert.equal(afterCut.includes(SUMMARY), false);
 
       // Nothing the provider said, or the key, is saved.
       assert.equal((await storedText(rig.storage)).includes(rawDetail), false);
     } finally {
+      releaseSummary();
       await rig.close();
     }
   },

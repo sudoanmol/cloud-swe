@@ -17,12 +17,12 @@ test(
   'a client dropping its event stream, idle or mid-run, makes the Worker print nothing',
   { timeout: 90_000 },
   async () => {
-    const rig = await lifecycleRig({ SSE_HEARTBEAT_MS: '1500' });
+    const rig = await lifecycleRig({ SSE_HEARTBEAT_MS: '800' });
 
     try {
       const session = await rig.create();
-      const chunks = Array.from({ length: 40 }, (_, index) => `part-${index};`);
-      rig.setAnswer(() => streamedAnswer(model.id, chunks, 100));
+      const chunks = Array.from({ length: 12 }, (_, index) => `part-${index};`);
+      rig.setAnswer(() => streamedAnswer(model.id, chunks, 80));
 
       const output = await printed(async () => {
         const control = await fetch(new URL(`/test/sessions/${session.id}/print`, rig.base()));
@@ -40,8 +40,8 @@ test(
         assert.equal(runEnded(await rig.session(session.id)), false, 'the client left while the run was streaming');
         await rig.settled(session.id);
 
-        // Past one heartbeat (1.5 s): a stream still running after its client left would have written by then.
-        await setTimeout(2_000);
+        // Past one heartbeat (800 ms): a stream still running after its client left would have written by then.
+        await setTimeout(1_000);
       });
 
       assert.ok(output.includes(PRINT_CONTROL), "the Thread's own output is captured");

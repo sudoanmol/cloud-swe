@@ -6,7 +6,6 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 
 import { branchSuffix } from '../src/git/repos.ts';
 import { createSession, getSession, gitToken, gitWorker } from './git-env.ts';
@@ -20,7 +19,7 @@ test(
     const fake = await FakeGitHub.create();
     await fake.repo('octo', 'hello', { private: true });
     await fake.repo('octo', 'other');
-    const worker = await gitWorker(fake, 8792);
+    const worker = await gitWorker(fake, 8792, [], [], { SANDBOX_STATE_CACHE_MS: '200' });
     const { api, base } = worker;
 
     try {
@@ -95,6 +94,15 @@ test(
       assert.equal(deleted.code, 0, deleted.output);
       assert.equal(await fake.sha('octo', 'hello', branch), undefined);
 
+      // Over 1 MiB, git sends a bare flush-pkt first to find out whether the server wants credentials.
+      const big = await sandboxRun(
+        workspace,
+        `cd hello && head -c 2500000 /dev/urandom > big.bin && git add big.bin && git commit -qm big && git push origin HEAD:${branch} && git rev-parse HEAD`,
+      );
+
+      assert.equal(big.code, 0, big.output);
+      assert.equal(await fake.sha('octo', 'hello', branch), big.output.trim().split('\n').at(-1));
+
       // A repository the session never registered is reachable too.
       const foreign = await sandboxRun(
         workspace,
@@ -139,6 +147,18 @@ test(
 
       // The installation token is in no Thread or Pi record.
       assert.equal((await storedText(worker.storage)).includes(fake.installationToken('octo')), false);
+
+      // A Git token stops working while its sandbox is paused.
+      await fetch(new URL(`/workspaces/${workspace}/stop`, process.env.DOCKER_SANDBOX_URL), {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + process.env.DOCKER_SANDBOX_TOKEN, 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+
+      await waitFor(
+        async () => (await proxy(created.id, 'octo/hello', refs, { headers: bearer(token) })).status,
+        (status) => status === 401,
+      );
     } finally {
       await worker.close();
     }
@@ -191,16 +211,18 @@ test('a failed GitHub token lookup is remembered, so the next request fails fast
       (requests) => requests > 0,
     );
     const token = await waitFor(() => gitToken(session.workspace.id), Boolean);
-    // Long enough for the Worker to have read that failure.
-    await setTimeout(1000);
+
+    const refsUrl = new URL(
+      `/git/${session.id}/github.com/octo/hello.git/info/refs?service=git-upload-pack`,
+      worker.base,
+    );
+
+    const first = await fetch(refsUrl, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(first.status, 502);
     const before = fake.appRequests;
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      const refs = await fetch(
-        new URL(`/git/${session.id}/github.com/octo/hello.git/info/refs?service=git-upload-pack`, worker.base),
-        { headers: { Authorization: `Bearer ${token}` } },
-      );
-
+      const refs = await fetch(refsUrl, { headers: { Authorization: `Bearer ${token}` } });
       assert.equal(refs.status, 502);
     }
 
@@ -245,30 +267,6 @@ test("GitHub's 429s are retried, and a push body is sent again", { timeout: 180_
     assert.notEqual(refused.code, 0);
     assert.match(refused.output, /429/);
     assert.equal(fake.refuseGit, 0);
-  } finally {
-    await worker.close();
-  }
-});
-
-test('a push large enough for git to probe first is forwarded whole', { timeout: 180_000 }, async () => {
-  const fake = await FakeGitHub.create();
-  await fake.repo('octo', 'hello');
-  const worker = await gitWorker(fake, 8795);
-
-  try {
-    const created = await createSession(worker.api, 'https://github.com/octo/hello');
-    const workspace = created.workspace.id;
-    await waitFor(() => sandboxFile(workspace, 'hello/README'));
-    const branch = `cloud-swe/work-${branchSuffix(created.id)}`;
-
-    // Over 1 MiB, git sends a bare flush-pkt first to find out whether the server wants credentials.
-    const big = await sandboxRun(
-      workspace,
-      `cd hello && head -c 2500000 /dev/urandom > big.bin && git add big.bin && git commit -qm big && git push origin HEAD:${branch} && git rev-parse HEAD`,
-    );
-
-    assert.equal(big.code, 0, big.output);
-    assert.equal(await fake.sha('octo', 'hello', branch), big.output.trim().split('\n').at(-1));
   } finally {
     await worker.close();
   }

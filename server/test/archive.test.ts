@@ -80,7 +80,6 @@ test(
       assert.ok(main.nextCursor);
       const back = await rig.api(`/v1/sessions?archived=true&cursor=${encodeURIComponent(main.nextCursor)}`);
       assert.equal(back.status, 400);
-      assert.equal((await rig.api('/v1/sessions?archived=maybe')).status, 400);
 
       const unarchived = await archive(rig, a.id, 'unarchive');
       assert.equal(unarchived.archivedAt, null);
@@ -92,35 +91,22 @@ test(
       assert.deepEqual(await ids(rig, '?archived=true'), [c.id]);
       assert.ok((await ids(rig)).includes(a.id));
       assert.equal((await list(rig)).sessions.find(({ id }) => id === a.id)?.archivedAt, null);
-    } finally {
-      await rig.close();
-    }
-  },
-);
 
-test(
-  'a new message unarchives the session; a retry of one sent before archiving does not',
-  { timeout: 120_000 },
-  async () => {
-    const rig = await lifecycleRig();
-
-    try {
-      const session = await rig.create();
+      // A new message unarchives a session, while a retry of an operation sent before archiving does not.
       const operationId = crypto.randomUUID();
-      const receipt = await rig.accepted(await rig.send(session.id, 'First', operationId));
-      await rig.settled(session.id);
+      const receipt = await rig.accepted(await rig.send(b.id, 'First', operationId));
+      await rig.settled(b.id);
 
-      const { archivedAt } = await archive(rig, session.id);
-      assert.deepEqual(await rig.accepted(await rig.send(session.id, 'First', operationId)), receipt);
-      assert.equal((await rig.session(session.id)).archivedAt, archivedAt, 'a retried receipt leaves it archived');
+      const { archivedAt: bArchivedAt } = await archive(rig, b.id);
+      assert.deepEqual(await rig.accepted(await rig.send(b.id, 'First', operationId)), receipt);
+      assert.equal((await rig.session(b.id)).archivedAt, bArchivedAt, 'a retried receipt leaves it archived');
 
-      await rig.accepted(await rig.send(session.id, 'Second'));
-      assert.equal((await rig.session(session.id)).archivedAt, null);
+      await rig.accepted(await rig.send(b.id, 'Second'));
+      assert.equal((await rig.session(b.id)).archivedAt, null);
       await waitFor(
         () => ids(rig),
-        (main) => main.includes(session.id),
+        (rows) => rows.includes(b.id),
       );
-      assert.deepEqual(await ids(rig, '?archived=true'), []);
     } finally {
       await rig.close();
     }

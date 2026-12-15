@@ -42,17 +42,26 @@ async function relay(github: (sent: Sent) => Response | Promise<Response>) {
   return { sent, post, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
-test('the relay forwards a keyed exchange to GitHub and returns its answer unchanged', async () => {
+test('the relay forwards a keyed exchange, passes refusals through, answers 502 on network error, and logs no secret', async () => {
   const lines: string[] = [];
   const log = console.log;
   console.log = (line: string) => lines.push(line);
+  let mode: 'ok' | 'refuse' | 'down' = 'ok';
 
-  const { sent, post, close } = await relay(
-    () =>
-      new Response('{"access_token":"the-user-token","token_type":"bearer"}', {
-        headers: { 'Content-Type': 'application/json; charset=utf-8' },
-      }),
-  );
+  const { sent, post, close } = await relay(() => {
+    if (mode === 'down') throw new TypeError('fetch failed');
+
+    if (mode === 'refuse') {
+      return new Response('Access to this site has been restricted.', {
+        status: 429,
+        headers: { 'Content-Type': 'text/html' },
+      });
+    }
+
+    return new Response('{"access_token":"the-user-token","token_type":"bearer"}', {
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    });
+  });
 
   try {
     const answer = await post(FORM, { Authorization: `Bearer ${KEY}`, 'X-Extra': 'not forwarded' });
@@ -67,45 +76,26 @@ test('the relay forwards a keyed exchange to GitHub and returns its answer uncha
     assert.equal(forwarded?.headers.get('Accept'), 'application/json');
     assert.equal(forwarded?.headers.get('Authorization'), null, "the relay's key never reaches GitHub");
     assert.equal(forwarded?.headers.get('X-Extra'), null);
+
+    mode = 'refuse';
+    const refused = await post(FORM);
+    assert.equal(refused.status, 429);
+    assert.equal(refused.headers.get('Content-Type'), 'text/html');
+    assert.equal(await refused.text(), 'Access to this site has been restricted.');
+
+    mode = 'down';
+    assert.equal((await post(FORM)).status, 502);
   } finally {
     console.log = log;
     await close();
   }
 
   // The positive control: the relay does log each exchange, just nothing secret in it.
-  assert.equal(lines.length, 1);
+  assert.equal(lines.length, 3);
   assert.match(lines[0] ?? '', /"status":200/);
 
   for (const secret of [KEY, 'the-code', 'the-client-secret', 'the-user-token']) {
     assert.equal(lines.join('\n').includes(secret), false, secret);
-  }
-});
-
-test("the relay passes GitHub's refusal on as it is, and answers 502 when GitHub can't be reached", async () => {
-  let reachable = true;
-  const log = console.log;
-  console.log = () => undefined;
-
-  const { post, close } = await relay(() => {
-    if (!reachable) throw new TypeError('fetch failed');
-
-    return new Response('Access to this site has been restricted.', {
-      status: 429,
-      headers: { 'Content-Type': 'text/html' },
-    });
-  });
-
-  try {
-    const refused = await post(FORM);
-    assert.equal(refused.status, 429);
-    assert.equal(refused.headers.get('Content-Type'), 'text/html');
-    assert.equal(await refused.text(), 'Access to this site has been restricted.');
-
-    reachable = false;
-    assert.equal((await post(FORM)).status, 502);
-  } finally {
-    console.log = log;
-    await close();
   }
 });
 

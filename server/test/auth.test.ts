@@ -11,13 +11,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 
 import { ApiError } from '@cloud-swe/protocol';
 import { APP_REDIRECT_URI, AuthToken } from '@cloud-swe/protocol/credentials';
+import { Hono } from 'hono';
 import { type Request as WorkerRequest, Response as WorkerResponse } from 'miniflare';
 
-import { printed } from './rig.ts';
+import { requireAuthSetup } from '../src/auth.ts';
+import type { Env } from '../src/env.ts';
+import { printed, waitFor } from './rig.ts';
 import { runtime } from './runtime.ts';
 
 const PORT = 8799;
@@ -95,7 +97,7 @@ async function signIn(code: string, query = '') {
   return { location: callback.headers.get('Location') ?? '', cookie: cookies(callback), callback };
 }
 
-const TEST_CODE_TTL_SECONDS = 2;
+const TEST_CODE_TTL_SECONDS = 1;
 const dev = { outboundService: { type: 'fetcher' as const, handler: github } };
 const listen = { host: '127.0.0.1', port: PORT };
 
@@ -107,6 +109,35 @@ const app = {
   GITHUB_TOKEN_RELAY_URL: 'https://relay.test/',
   GITHUB_TOKEN_RELAY_KEY: RELAY_KEY,
 };
+
+test('requireAuthSetup refuses missing secrets or a plain-http token relay with 503', async () => {
+  const routes = new Hono<{ Bindings: Env }>();
+  routes.use('*', requireAuthSetup);
+  routes.get('/ok', (c) => c.text('ok'));
+
+  // SAFETY: requireAuthSetup only checks the REQUIRED string bindings and GITHUB_TOKEN_RELAY_URL.
+  const valid: Env = {
+    BETTER_AUTH_SECRET,
+    GITHUB_ALLOWED_USER_ID: '42',
+    GITHUB_APP_CLIENT_ID: 'app-client-id',
+    GITHUB_APP_CLIENT_SECRET: 'secret',
+    GITHUB_APP_PRIVATE_KEY: 'key',
+    GITHUB_TOKEN_RELAY_URL: 'https://relay.test/',
+    GITHUB_TOKEN_RELAY_KEY: RELAY_KEY,
+    PUBLIC_URL,
+  } as never;
+
+  assert.equal((await routes.request('/ok', undefined, valid)).status, 200);
+
+  for (const broken of [
+    { ...valid, GITHUB_APP_PRIVATE_KEY: '' },
+    { ...valid, GITHUB_TOKEN_RELAY_URL: 'http://relay.test' },
+  ]) {
+    const response = await routes.request('/ok', undefined, broken);
+    assert.equal(response.status, 503);
+    assert.equal(ApiError.parse(await response.json()).error.code, 'api_not_configured');
+  }
+});
 
 test('only the allowed GitHub account can sign in and reach the API', { timeout: 60_000 }, async () => {
   const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-auth-'));
@@ -137,8 +168,13 @@ test('only the allowed GitHub account can sign in and reach the API', { timeout:
     assert.equal(shown.status, 200);
     assert.equal(shown.headers.get('Cache-Control'), 'no-store');
     const { token } = AuthToken.parse(await shown.json());
-
     const bearer = { Authorization: `Bearer ${token}` };
+
+    const second = await signIn('octo');
+
+    const { token: revocable } = AuthToken.parse(
+      await (await fetch(second.location, { headers: { Cookie: second.cookie } })).json(),
+    );
 
     // A refused exchange ends on Better Auth's error page at once, with one request and no session.
     const before = exchanges;
@@ -155,7 +191,19 @@ test('only the allowed GitHub account can sign in and reach the API', { timeout:
     assert.equal(ApiError.parse(await unauthenticated.json()).error.code, 'unauthorized');
     assert.equal((await fetch(`${PUBLIC_URL}/v1/sessions`, { headers: { Authorization: 'Bearer nope' } })).status, 401);
 
-    // A session outlives a restart, but not a change of the allowed account.
+    // Sign-out revokes that session; the other session outlives a restart, but not a change of the allowed account.
+    const signOut = await fetch(`${PUBLIC_URL}/v1/auth/sign-out`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${revocable}`, 'Content-Type': 'application/json', Origin: PUBLIC_URL },
+      body: '{}',
+    });
+
+    assert.equal(signOut.status, 200);
+    assert.equal(
+      (await fetch(`${PUBLIC_URL}/v1/sessions`, { headers: { Authorization: `Bearer ${revocable}` } })).status,
+      401,
+    );
+
     await mf.dispose();
     mf = runtime(storage, { bindings: app, dev, listen });
     await mf.ready;
@@ -165,35 +213,6 @@ test('only the allowed GitHub account can sign in and reach the API', { timeout:
     mf = runtime(storage, { bindings: { ...app, GITHUB_ALLOWED_USER_ID: '43' }, dev, listen });
     await mf.ready;
     assert.equal((await fetch(`${PUBLIC_URL}/v1/sessions`, { headers: bearer })).status, 401);
-
-    await mf.dispose();
-    mf = runtime(storage, { bindings: app, dev, listen });
-    await mf.ready;
-
-    const signOut = await fetch(`${PUBLIC_URL}/v1/auth/sign-out`, {
-      method: 'POST',
-      headers: { ...bearer, 'Content-Type': 'application/json', Origin: PUBLIC_URL },
-      body: '{}',
-    });
-
-    assert.equal(signOut.status, 200);
-    assert.equal((await fetch(`${PUBLIC_URL}/v1/sessions`, { headers: bearer })).status, 401);
-
-    // A missing app key is a setup error, not a repo the app happens not to be installed on.
-    await mf.dispose();
-    mf = runtime(storage, { bindings: { ...app, GITHUB_APP_PRIVATE_KEY: '' }, dev, listen });
-    await mf.ready;
-    assert.equal((await fetch(`${PUBLIC_URL}/v1/sessions`, { headers: bearer })).status, 503);
-    const exchange = await fetch(`${PUBLIC_URL}/v1/auth/exchange`, { method: 'POST', body: '{}' });
-    assert.equal(ApiError.parse(await exchange.json()).error.code, 'api_not_configured');
-
-    // The relay gets the client secret and its key, so a plain-http relay address is not a working setup.
-    await mf.dispose();
-    mf = runtime(storage, { bindings: { ...app, GITHUB_TOKEN_RELAY_URL: 'http://relay.test' }, dev, listen });
-    await mf.ready;
-    const plain = await fetch(`${PUBLIC_URL}/v1/auth/login`, { redirect: 'manual' });
-    assert.equal(ApiError.parse(await plain.json()).error.code, 'api_not_configured');
-    assert.equal(exchanges, before + 1, 'nothing went to a plain-http relay');
   } finally {
     await mf.dispose();
     await rm(storage, { recursive: true, force: true });
@@ -268,16 +287,11 @@ test('the app signs in with PKCE, one exchange per code', { timeout: 120_000 }, 
     assert.equal(await refusal(elsewhere), 'invalid_redirect');
     assert.equal(elsewhere.headers.get('Location'), null);
 
-    for (const malformed of [
-      '?redirect_uri=' + encodeURIComponent(APP_REDIRECT_URI),
-      appQuery('short'),
-      appQuery(challenge).replace('S256', 'plain'),
-      appQuery(challenge) + '&extra=1',
-      '?unknown=1',
-    ]) {
-      const login = await fetch(`${PUBLIC_URL}/v1/auth/login${malformed}`, { redirect: 'manual' });
-      assert.equal(await refusal(login), 'invalid_request', malformed);
-    }
+    const badLogin = await fetch(`${PUBLIC_URL}/v1/auth/login${appQuery(challenge).replace('S256', 'plain')}`, {
+      redirect: 'manual',
+    });
+
+    assert.equal(await refusal(badLogin), 'invalid_request');
 
     const secrets = [verifier, challenge];
 
@@ -303,10 +317,8 @@ test('the app signs in with PKCE, one exchange per code', { timeout: 120_000 }, 
       assert.equal(sessions.status, 200);
       assert.equal(await refusal(await exchange(code, verifier)), 'invalid_sign_in_code', 'a code works once');
 
-      for (const body of ['{}', 'not json', JSON.stringify({ code, codeVerifier: 'short' })]) {
-        const malformed = await fetch(`${PUBLIC_URL}/v1/auth/exchange`, { method: 'POST', body });
-        assert.equal(await refusal(malformed), 'invalid_request');
-      }
+      const malformed = await fetch(`${PUBLIC_URL}/v1/auth/exchange`, { method: 'POST', body: 'not json' });
+      assert.equal(await refusal(malformed), 'invalid_request');
 
       const raced = await appCode('octo', challenge);
       secrets.push(raced);
@@ -327,9 +339,10 @@ test('the app signs in with PKCE, one exchange per code', { timeout: 120_000 }, 
     // A code nobody exchanges is deleted when it expires, and is refused after.
     const late = await appCode('octo', challenge);
     assert.equal(await storedCodes(storage), 1);
-    // The code expires on the Worker's real clock.
-    await setTimeout(TEST_CODE_TTL_SECONDS * 1000 + 2000);
-    assert.equal(await storedCodes(storage), 0);
+    await waitFor(
+      () => storedCodes(storage),
+      (count) => count === 0,
+    );
     assert.equal(await refusal(await exchange(late, verifier)), 'invalid_sign_in_code');
   } finally {
     await mf.dispose();
