@@ -219,10 +219,11 @@ struct DSCodeBlock: View {
     }
 
     var body: some View {
-        let gutterWidth = showsLineNumbers ? computedGutterWidth : 0
+        let advance = characterAdvance
+        let gutterWidth = showsLineNumbers ? gutterWidth(advance: advance) : 0
         let contentInset = showsCardBackground ? DSSpacing.lg * 2 : 0
         let availableCodeWidth = max(120, measuredWidth - contentInset - gutterWidth)
-        let columns = max(14, Int(floor(availableCodeWidth / characterAdvance)))
+        let columns = max(14, Int(floor(availableCodeWidth / advance)))
 
         let rendered: [(line: DSCodeLine, visual: [DSCodeWrapper.VisualLine])] = lines.map { line in
             if wrapsLines {
@@ -232,14 +233,11 @@ struct DSCodeBlock: View {
             }
         }
 
-        let needsHorizontalScroll = !wrapsLines || rendered.contains { pair in
-            pair.visual.contains { $0.columnCount > columns }
-        }
-
-        let maxCols = rendered.flatMap(\.visual).map(\.columnCount).max() ?? 0
+        let maxCols = rendered.lazy.flatMap(\.visual).map(\.columnCount).max() ?? 0
+        let needsHorizontalScroll = !wrapsLines || maxCols > columns
         let minRowWidth = max(
             measuredWidth,
-            CGFloat(maxCols) * characterAdvance + gutterWidth + (showsCardBackground ? DSSpacing.md * 2 : 0)
+            CGFloat(maxCols) * advance + gutterWidth + (showsCardBackground ? DSSpacing.md * 2 : 0)
         )
 
         Group {
@@ -275,7 +273,8 @@ struct DSCodeBlock: View {
         minRowWidth: CGFloat,
         allowOverflow: Bool
     ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        // Lazy, so a 2,000-line output lays out only the rows on screen when its scroll view scrolls up and down.
+        LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(rendered, id: \.line.id) { pair in
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(pair.visual.enumerated()), id: \.offset) { offset, visualLine in
@@ -316,18 +315,22 @@ struct DSCodeBlock: View {
         .textSelection(.enabled)
     }
 
+    /// The advance of `DSType.codeSmall` (OpenMono 13pt) at the current Dynamic Type size, measured once per size.
     private var characterAdvance: CGFloat {
-        // Measure the advance of `DSType.codeSmall` (OpenMono 13pt) scaled for the current Dynamic Type size.
+        if let advance = Self.advances[dynamicTypeSize] { return advance }
         let traits = UITraitCollection(preferredContentSizeCategory: uiContentSizeCategory)
         let uiFont = DSType.scaledMonoUIFont(baseSize: 13, textStyle: .footnote, traitCollection: traits)
-        let width = ("M" as NSString).size(withAttributes: [.font: uiFont]).width
-        return max(6, width)
+        let advance = max(6, ("M" as NSString).size(withAttributes: [.font: uiFont]).width)
+        Self.advances[dynamicTypeSize] = advance
+        return advance
     }
 
-    private var computedGutterWidth: CGFloat {
+    private static var advances: [DynamicTypeSize: CGFloat] = [:]
+
+    private func gutterWidth(advance: CGFloat) -> CGFloat {
         let maxNumber = lines.compactMap(\.lineNumber).max() ?? 99
         let digits = max(2, String(maxNumber).count)
-        return CGFloat(digits) * characterAdvance + DSSpacing.lg
+        return CGFloat(digits) * advance + DSSpacing.lg
     }
 
     private var uiContentSizeCategory: UIContentSizeCategory {
