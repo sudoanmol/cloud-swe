@@ -34,15 +34,15 @@ private func redraws(_ read: @escaping () -> Void, during change: () async -> Vo
 struct KeptAnswersTests {
     @Test func whatIsKeptReadsBackTheSame() {
         let folder = KeptFolder()
-        let environments = SampleState.chats.environments
-        #expect(!environments.isEmpty)
-        folder.kept.write(environments, as: .environments)
+        let names = SampleState.chats.environments.map(\.name)
+        #expect(!names.isEmpty)
+        folder.kept.write(names, as: .environments)
         folder.kept.write(Sample.credential(.worker), as: .modelKey)
-        #expect(folder.kept.read(.environments, as: [EnvironmentView].self) == environments)
+        #expect(folder.kept.read(.environments, as: [String].self) == names)
         #expect(folder.kept.read(.modelKey, as: ModelCredentialStatus.self) == Sample.credential(.worker))
         // Nothing was kept under this name, and a file that reads as another type is no answer.
         #expect(folder.kept.read(.account, as: GitHubAccount.self) == nil)
-        #expect(folder.kept.read(.modelKey, as: [EnvironmentView].self) == nil)
+        #expect(folder.kept.read(.modelKey, as: [String].self) == nil)
     }
 
     @Test func forgettingRemovesEveryAnswer() {
@@ -98,33 +98,50 @@ struct KeptSettingsTests {
         #expect(try !String(contentsOf: file, encoding: .utf8).contains("sk-ant-marker"))
     }
 
-    @Test func theEnvironmentsShowAtOnceAndChangeOnlyWhenTheServerSaysOtherwise() async throws {
+    @Test func theEnvironmentsNamesShowAtOnceAndTheRestWaitsForTheServer() async throws {
         let folder = KeptFolder()
         let service = SampleService(.chats)
         let first = EnvironmentStore(service: service, kept: folder.kept, now: { Sample.now })
-        #expect(first.environments.state == .loading)
+        #expect(first.names == nil)
         await first.environments.refresh()
+        #expect(first.environment(named: "staging")?.variables["NODE_ENV"]?.value == "staging")
 
         let second = EnvironmentStore(service: service, kept: folder.kept, now: { Sample.now })
-        #expect(second.environments.rows.map(\.name) == ["dev", "production", "staging"])
+        #expect(second.names == ["dev", "production", "staging"])
+        // An environment's own screen has nothing to show until the server answers.
+        #expect(second.environments.state == .loading)
+        #expect(second.environment(named: "staging") == nil)
+        await second.environments.refresh()
         #expect(second.environment(named: "staging")?.variables["NODE_ENV"]?.value == "staging")
-        let same = await redraws({ _ = second.environments.state }, during: { await second.environments.refresh() })
-        #expect(!same)
         // A change made here is kept without waiting for a launch.
         try await second.create("preview")
         let third = EnvironmentStore(service: service, kept: folder.kept, now: { Sample.now })
-        #expect(third.environments.rows.map(\.name) == ["dev", "preview", "production", "staging"])
+        #expect(third.names == ["dev", "preview", "production", "staging"])
     }
 
-    @Test func aKeptListStaysUpWhenTheServerCannotBeReached() async {
+    @Test func noVariableValueIsKeptOnThePhone() async throws {
+        let folder = KeptFolder()
+        let store = EnvironmentStore(service: SampleService(.chats), kept: folder.kept, now: { Sample.now })
+        await store.environments.refresh()
+        try await store.setVariable("PLANTED", to: "kept-value-marker", in: "staging")
+        #expect(store.environment(named: "staging")?.variables["PLANTED"]?.value == "kept-value-marker")
+
+        let file = try #require(folder.kept.directory).appending(path: "environments.json")
+        let written = try String(contentsOf: file, encoding: .utf8)
+        #expect(written.contains("staging"))
+        #expect(!written.contains("kept-value-marker"))
+        #expect(!written.contains("PLANTED"))
+    }
+
+    @Test func aFailedFirstReadOffersARetryAndNoKeptNames() async {
         let folder = KeptFolder()
         let service = SampleService(.chats)
         await EnvironmentStore(service: service, kept: folder.kept, now: { Sample.now }).environments.refresh()
         let next = EnvironmentStore(service: service, kept: folder.kept, now: { Sample.now })
         service.onNext(.environments, .fail(.noAnswer))
         await next.environments.refresh()
-        #expect(next.environments.rows.count == 3)
-        #expect(next.environments.isOffline)
+        #expect(next.names == nil)
+        #expect(next.environments.error == .noAnswer)
     }
 
     @Test func theAccountAndItsPictureShowAtOnceAndAreReadAgainOncePerLaunch() async {

@@ -143,14 +143,12 @@ struct SettingsScreen: View {
                 if environmentIsLoading {
                     Button("Loading environments…") {}
                         .disabled(true)
-                } else if environmentRows.isEmpty {
+                } else if environmentNames.isEmpty {
                     Button("No environments yet") {}
                         .disabled(true)
                 } else {
-                    ForEach(environmentRows) { environment in
-                        Button(environment.name) {
-                            navigator.open(.environment(name: environment.name))
-                        }
+                    ForEach(environmentNames, id: \.self) { name in
+                        Button(name) { navigator.open(.environment(name: name)) }
                     }
                 }
 
@@ -218,21 +216,17 @@ struct SettingsScreen: View {
         SettingsAppearance(rawValue: appearance) ?? .system
     }
 
-    private var environmentRows: [EnvironmentView] {
-        environmentStore.environments.rows
+    /// The server's names, or the last launch's until it answers.
+    private var environmentNames: [String] {
+        environmentStore.names ?? []
     }
 
     private var environmentIsLoading: Bool {
-        if case .loading = environmentStore.environments.state { return true }
-        return false
+        environmentStore.names == nil
     }
 
     private var environmentCountValue: String {
-        switch environmentStore.environments.state {
-        case .loading: ""
-        case .failed: "Try again"
-        case .loaded(let rows): String(rows.count)
-        }
+        environmentStore.names.map { String($0.count) } ?? ""
     }
 
     private var keyIsLoading: Bool {

@@ -1,17 +1,19 @@
 import Foundation
 
 /// The server's last answers to what Settings reads, kept on the phone so the screen opens with them instead of
-/// placeholders: the account and its picture, whether a model key is saved, and the environments. A store shows its
-/// kept answer at once, asks the server as before, and changes what it shows and keeps only when the answer differs.
+/// placeholders: the account and its picture, whether a model key is saved, and the environments' names. A store
+/// shows its kept answer at once, asks the server as before, and changes what it shows and keeps only when the answer
+/// differs.
 ///
-/// The environments' file holds their variables' values, which the app shows anyway and never a network secret's.
-/// The files can be read only while the phone is unlocked, sit in the caches folder, which no backup takes, and are
-/// removed when the person signs out or the server refuses the sign-in.
+/// No secret is kept: not the model key, and not a variable's value, so an environment's own screen waits for the
+/// server. The files can be read only while the phone is unlocked, sit in the caches folder, which no backup takes,
+/// and are removed when the person signs out or the server refuses the sign-in.
 nonisolated struct KeptAnswers: Sendable {
     enum Name: String {
         case account
         case picture
         case modelKey = "model-key"
+        /// The names only, as `[String]`.
         case environments
     }
 

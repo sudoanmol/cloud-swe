@@ -43,7 +43,7 @@ final class RemoteList<Row: Identifiable & Sendable & Equatable> {
 
     private let fetch: @MainActor (Cursor?) async throws -> Page
     private let now: @MainActor () -> Date
-    /// Called with the rows each time they change, for a list kept on the phone.
+    /// Called with the rows each time they change, for a store that keeps something of them on the phone.
     private let keep: (@MainActor ([Row]) -> Void)?
     /// Refreshes are numbered as they start, so an older answer never replaces a newer one.
     @ObservationIgnored private var started = 0
@@ -52,15 +52,13 @@ final class RemoteList<Row: Identifiable & Sendable & Equatable> {
     @ObservationIgnored private var edits: [Edit] = []
     @ObservationIgnored private var fetching = 0
 
-    /// `kept` is the list as the last launch left it, which shows until the first fetch answers.
     init(
-        now: @escaping @MainActor () -> Date, kept: [Row]? = nil, keep: (@MainActor ([Row]) -> Void)? = nil,
+        now: @escaping @MainActor () -> Date, keep: (@MainActor ([Row]) -> Void)? = nil,
         fetch: @escaping @MainActor (Cursor?) async throws -> Page
     ) {
         self.now = now
         self.keep = keep
         self.fetch = fetch
-        if let kept { state = .loaded(kept) }
     }
 
     /// The rows on screen; empty while loading and after a failed first load.
