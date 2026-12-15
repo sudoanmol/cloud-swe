@@ -33,10 +33,17 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
         /// The model is still writing it: "Thinking", shimmering, with its first line as it arrives.
         let isLive: Bool
         /// Open in place to the whole text.
-        var isExpanded = false
+        var isExpanded: Bool
+        /// What the collapsed row reads: a leading heading or the first sentence (`ThoughtLine`). Worked out once,
+        /// when the row is built, since the row's view reads it on every pass.
+        let line: String
 
-        /// What the collapsed row reads: a leading heading or the first sentence (`ThoughtLine`).
-        var line: String { ThoughtLine.of(text) }
+        init(text: String, isLive: Bool, isExpanded: Bool = false) {
+            self.text = text
+            self.isLive = isLive
+            self.isExpanded = isExpanded
+            line = ThoughtLine.of(text)
+        }
 
         /// "Thinking" while the model writes it, "Thought" after.
         var label: String { isLive ? "Thinking" : "Thought" }

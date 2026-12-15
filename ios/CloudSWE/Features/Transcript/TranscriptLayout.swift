@@ -9,11 +9,16 @@ import Foundation
 /// (`Entry.Message.Sent.steered`) stays in it. A compaction marker (`pi.compaction`) ends a turn and draws "Earlier
 /// messages summarised".
 nonisolated enum TranscriptLayout {
-    private enum Segment {
-        case turn([Entry])
-        case summarised(Entry)
+    /// A stretch of a chat's entries, by where it sits in them.
+    enum Segment: Equatable {
+        case turn(Range<Int>)
+        /// A compaction marker, by its index.
+        case summarised(Int)
     }
 
+    /// The rows for these values, built from nothing. The chat screen keeps a `TranscriptRows` instead, which
+    /// builds the same rows and reuses what it built before.
+    ///
     /// - Parameters:
     ///   - steers: messages sent into a running turn that the phone shows before their entries. One without its entry
     ///     yet is a bubble after the live rows. Its entry, found by operation ID, takes its place: under the same row
@@ -23,63 +28,17 @@ nonisolated enum TranscriptLayout {
         entries: [Entry], live: LiveState, session: Session?, steers: [TranscriptSteer] = [],
         expanded: Set<String> = []
     ) -> [TranscriptRow] {
-        let segments = split(entries)
-        let expandsLastTurn = isActive(session: session, live: live)
-        let lastTurn = segments.lastIndex { if case .turn = $0 { true } else { false } }
-        let turnStart = lastTurn.flatMap { index -> Date? in
-            if case .turn(let turn) = segments[index] { TranscriptTiming.clockStart(of: turn) } else { nil }
-        }
-        var builder = TranscriptBuilder(questions: session?.questions ?? [], expanded: expanded)
-
-        for (index, segment) in segments.enumerated() {
-            switch segment {
-            case .summarised(let entry):
-                builder.append(.summarised, id: "s-\(entry.id.rawValue)", entry: entry.id)
-            case .turn(let turn):
-                if expandsLastTurn && index == lastTurn {
-                    builder.expanded(
-                        turn, live: live, committed: Set(entries.compactMap(\.toolActivity?.id)), since: turnStart)
-                } else {
-                    let stopped = index == lastTurn && session?.run.isCancelled == true
-                    builder.folded(turn, stopped: stopped)
-                }
-            }
-        }
-
-        // Before the first turn there is no turn to hold the live layer: it stands alone.
-        if expandsLastTurn && lastTurn == nil {
-            builder.expanded([], live: live, committed: [], since: nil)
-        }
-        let arrived = Set(entries.compactMap { $0.sent?.operationId })
-        for steer in steers where !arrived.contains(steer.operationId) {
-            guard let badge = steer.badge(isActive: expandsLastTurn) else { continue }
-            builder.waiting(steer, badge: badge)
-        }
-        if let session {
-            // "Thinking" only when the bottom of the chat shows nothing at work: a steer waiting under a running call
-            // still gets it.
-            let line = statusLine(session: session, live: live)
-            if expandsLastTurn || session.compaction != nil, line != .thinking || builder.rows.last?.isLive != true {
-                builder.append(.status(line), id: "status", entry: nil)
-            }
-            if case .failed(let failure) = session.run {
-                builder.append(.failure(TranscriptRow.RunFailure(failure)), id: "failure-\(failure.runId.rawValue)",
-                    entry: nil)
-            }
-        }
-        return club(builder.rows)
+        TranscriptRows().rows(entries: entries, live: live, session: session, steers: steers, expanded: expanded)
     }
 
     /// Steers the model reads together sit together, as messages sent one after another do in a messenger: each
     /// bubble but the last leaves its badge to the next, when the two are in a row and their badges would say the
     /// same.
-    private static func club(_ rows: [TranscriptRow]) -> [TranscriptRow] {
-        var rows = rows
+    static func club(_ rows: inout [TranscriptRow]) {
         for index in rows.indices.dropLast() {
             guard let steer = rows[index].steer, rows[index + 1].steer == steer else { continue }
             rows[index].joinsNextSteer = true
         }
-        return rows
     }
 
     /// What "Try again" on a failed run sends: the person's own message that started it, its text and its images, as
@@ -126,23 +85,23 @@ nonisolated enum TranscriptLayout {
 
     /// The turns of a chat, oldest first: a new turn starts at each message the person sent that isn't a question's
     /// answer or a steer into the turn going, and a compaction marker ends one (and is in none).
-    private static func split(_ entries: [Entry]) -> [Segment] {
+    static func split(_ entries: [Entry]) -> [Segment] {
         var segments: [Segment] = []
-        var turn: [Entry] = []
-        func close() {
-            if !turn.isEmpty { segments.append(.turn(turn)) }
-            turn = []
+        var start = 0
+        func close(at end: Int) {
+            if start < end { segments.append(.turn(start..<end)) }
+            start = end
         }
-        for entry in entries {
+        for (index, entry) in entries.enumerated() {
             if case .native(let native) = entry.body, native.nativeKind == "pi.compaction" {
-                close()
-                segments.append(.summarised(entry))
-                continue
+                close(at: index)
+                segments.append(.summarised(index))
+                start = index + 1
+            } else if entry.startsTurn {
+                close(at: index)
             }
-            if entry.personText != nil, !entry.isServerWritten, entry.sent?.steered != true { close() }
-            turn.append(entry)
         }
-        close()
+        close(at: entries.count)
         return segments
     }
 }
@@ -159,7 +118,7 @@ nonisolated fileprivate extension ToolActivity {
     }
 }
 
-nonisolated fileprivate extension TranscriptRow {
+nonisolated extension TranscriptRow {
     /// Already says the model is at work: a reply streaming, or a thought or call running.
     var isLive: Bool {
         switch content {
@@ -172,8 +131,16 @@ nonisolated fileprivate extension TranscriptRow {
     }
 }
 
-nonisolated fileprivate extension RunState {
+nonisolated extension RunState {
     var isCancelled: Bool {
         if case .cancelled = self { true } else { false }
+    }
+}
+
+nonisolated fileprivate extension Entry {
+    /// A message the person sent that isn't a question's answer or a steer into the turn going.
+    var startsTurn: Bool {
+        guard case .message(let message) = body, message.role.known == .user else { return false }
+        return message.sent?.steered != true && !isServerWritten
     }
 }
