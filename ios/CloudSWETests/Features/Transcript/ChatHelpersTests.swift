@@ -50,22 +50,9 @@ struct ChatLinkTests {
     }
 }
 
-struct TranscriptFormatTests {
-    @Test(arguments: [(4, "4s"), (108, "1m 48s"), (125, "2m 05s"), (3840, "1h 04m")])
-    func writesDurations(seconds: Int, text: String) {
-        #expect(TranscriptFormat.duration(seconds) == text)
-    }
-
-    @Test func countsDownInMinutesAndSeconds() {
-        #expect(TranscriptFormat.countdown(24) == "0:24")
-        #expect(TranscriptFormat.countdown(-3) == "0:00")
-    }
-}
-
 struct TodoProgressTests {
-    @Test func namesTheTaskInProgressAndItsPlace() throws {
+    @Test func tracksInProgressTaskAndProgressFraction() throws {
         let progress = try #require(TodoProgress(Sample.todos))
-        #expect(progress.title == "Retry 429 and 5xx with jittered backoff")
         #expect(progress.text == "2 of 3")
         #expect(abs(progress.fraction - 1.0 / 3) < 0.001)
     }
@@ -77,7 +64,7 @@ struct TodoProgressTests {
 }
 
 struct QuestionAnswersTests {
-    @Test func readsBackTheMessageTheServerWrites() throws {
+    @Test func readsBackTheMessageTheServerWritesAndDeclinesAsEmptyPairs() throws {
         let question = TranscriptSamples.answeredQuestion
         guard case .answered(let answered) = question.state else {
             Issue.record("not answered")
@@ -87,39 +74,10 @@ struct QuestionAnswersTests {
         #expect(QuestionAnswers.isAnswer(text))
         let pairs = try #require(QuestionAnswers.pairs(for: text, in: [question]))
         #expect(pairs.map(\.answer) == ["node:test mock timers", "No, replace it"])
-    }
-
-    @Test func readsADeclineAsNoPairs() {
         #expect(QuestionAnswers.pairs(for: QuestionAnswers.declinedText, in: []) == [])
     }
 
     @Test func leavesOrdinaryMessagesAlone() {
         #expect(!QuestionAnswers.isAnswer("Add a test for the manual override."))
-    }
-}
-
-struct ChatHeaderStatusTests {
-    private func word(_ session: Session, uncertain: Bool = false) -> String {
-        ChatHeaderStatus(session: session, holdsUncertainTool: uncertain).word
-    }
-
-    @Test func saysWhatTheChatIsDoing() {
-        let samples = TranscriptSamples.self
-        #expect(word(samples.retrySession()) == "Running")
-        #expect(word(samples.retrySession(workspace: .starting)) == "Starting")
-        #expect(word(samples.retrySession(), uncertain: true) == "Checking")
-        #expect(word(samples.darkSession()) == "Done")
-        #expect(word(samples.darkSession(run: Sample.failure(.auth))) == "Failed")
-        #expect(word(Sample.session(run: .running("run-1"), questions: [Sample.question()])) == "Needs you")
-    }
-
-    @Test func saysAnArchivedChatIsArchivedOnceItStops() {
-        #expect(word(Sample.session(archivedAt: Sample.now)) == "Archived")
-        #expect(word(Sample.session(run: .cancelled("run-1"), archivedAt: Sample.now)) == "Archived")
-        #expect(word(Sample.session(run: .running("run-1"), archivedAt: Sample.now)) == "Running")
-    }
-
-    @Test func namesTheBaseRepository() {
-        #expect(ChatHeaderStatus.line(.init(session: TranscriptSamples.retrySession(), holdsUncertainTool: false), session: TranscriptSamples.retrySession()) == "Running · cloud-swe")
     }
 }

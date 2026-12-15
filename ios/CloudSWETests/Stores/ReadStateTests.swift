@@ -35,4 +35,23 @@ import Testing
         // The first run's baseline is kept, so a chat that changed after it is still unread.
         #expect(later.isUnread(Sample.summary(id: "other", updatedAt: start.addingTimeInterval(30))))
     }
+
+    @Test func markReadIsMonotonicAndForgetOrResetClearsPersistedState() {
+        let store = defaults()
+        let state = ReadState(defaults: store, now: start)
+        let chat = Sample.summary(id: "c1", updatedAt: start.addingTimeInterval(120))
+        state.markRead(chat)
+        // An older timestamp must not roll back the read marker.
+        state.markRead(chat.id, updatedAt: start.addingTimeInterval(60))
+        #expect(!state.isUnread(chat))
+
+        state.forget(chat.id)
+        #expect(state.isUnread(chat))
+
+        state.markRead(chat)
+        state.reset()
+        // After reset, a new launch gets a fresh baseline at its own `now`.
+        let next = ReadState(defaults: store, now: start.addingTimeInterval(300))
+        #expect(!next.isUnread(chat))
+    }
 }

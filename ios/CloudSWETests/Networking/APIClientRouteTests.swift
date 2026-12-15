@@ -234,11 +234,11 @@ nonisolated private let routeCases: [RouteCase] = [
 
     // The account and its repositories
     RouteCase(
-        name: "the account", method: "GET", target: "/v1/account", reply: .json(AccountTests.account)
-    ) { try await $0.account().github == decode(AccountResponse.self, AccountTests.account).github },
+        name: "the account", method: "GET", target: "/v1/account", reply: .fixture("Account.json")
+    ) { try await $0.account() == fixture("Account.json") },
     RouteCase(
-        name: "the repositories", method: "GET", target: "/v1/repositories", reply: .json(AccountTests.repositories)
-    ) { try await $0.repositories() == decode(ListRepositoriesResponse.self, AccountTests.repositories) },
+        name: "the repositories", method: "GET", target: "/v1/repositories", reply: .fixture("ListRepositoriesResponse.json")
+    ) { try await $0.repositories() == fixture("ListRepositoriesResponse.json") },
 
     // The model key
     RouteCase(

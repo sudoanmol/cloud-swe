@@ -87,11 +87,14 @@ struct ChangesModelTests {
         #expect(model.refreshFailure == nil)
     }
 
-    @Test func anotherComparisonReadsTheChangesOnly() async {
+    @Test func anotherComparisonReadsChangesOnlyAndSameScopeIsNoOp() async {
         let service = makeService()
         let model = makeModel(service)
         await model.loadMissing()
         model.collapsed = [CodeViewerSamples.proxyPath]
+
+        model.compare(.branch())
+        #expect(model.changes.value != nil)
 
         model.compare(.uncommitted)
         #expect(model.changes == .loading)
@@ -101,16 +104,6 @@ struct ChangesModelTests {
         #expect(changeQueries(service).map(\.scope) == [.branch(), .uncommitted])
         #expect(refQueries(service).count == 1)
         #expect(model.changes.value?.scope.known == .uncommitted)
-    }
-
-    @Test func theSameComparisonKeepsWhatIsShown() async {
-        let service = makeService()
-        let model = makeModel(service)
-        await model.loadMissing()
-
-        model.compare(.branch())
-
-        #expect(model.changes.value != nil)
     }
 
     @Test func anAnswerForAnEarlierChoiceIsDropped() async {
@@ -158,6 +151,21 @@ struct ChangesModelTests {
         #expect(refQueries(service).last == RefsQuery(repo: "bubbles"))
     }
 
+    @Test func aStaleRefsAnswerForAnEarlierRepoIsDropped() async {
+        let service = makeService()
+        let repos = [Sample.repo(), ChangesSamples.secondRepo]
+        let model = makeModel(service, session: Sample.session(repos: repos))
+        let gate = service.holdNext(.gitRefs)
+
+        let first = Task { await model.loadMissing() }
+        await gate.arrived()
+        model.show(repo: "bubbles")
+        gate.release()
+        await first.value
+
+        #expect(model.refs == .loading)
+    }
+
     @Test func aSessionWithoutABaseRepositoryReadsItsFirst() {
         let session = Sample.session(repos: [Sample.repo(url: ChangesSamples.secondRepo.url, base: false)])
 
@@ -191,15 +199,11 @@ struct ChangesModelTests {
 
         model.toggleAll()
         #expect(model.collapsed.isEmpty)
-    }
 
-    @Test func thereIsNothingToFoldWithoutLines() async {
         let binary = Sample.fileChange("logo.png", status: .added, added: nil, removed: nil, patch: nil)
-        let model = makeModel(makeService(changes: ChangesSamples.changes(files: [binary])))
-
-        await model.loadMissing()
-
-        #expect(!model.canFold)
-        #expect(!model.isAllFolded)
+        let binaryOnly = makeModel(makeService(changes: ChangesSamples.changes(files: [binary])))
+        await binaryOnly.loadMissing()
+        #expect(!binaryOnly.canFold)
+        #expect(!binaryOnly.isAllFolded)
     }
 }

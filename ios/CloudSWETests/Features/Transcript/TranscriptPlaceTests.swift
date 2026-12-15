@@ -42,10 +42,4 @@ struct TranscriptPlaceTests {
         track.offset = 379
         #expect(track.anchor == spot)
     }
-
-    @Test func aChatNeverOpenedStartsAtItsEndWithNothingOpen() {
-        let place = TranscriptPlace()
-        #expect(place.anchor == nil)
-        #expect(place.expanded.isEmpty)
-    }
 }

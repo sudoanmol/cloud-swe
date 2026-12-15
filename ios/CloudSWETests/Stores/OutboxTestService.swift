@@ -55,10 +55,6 @@ actor OutboxTestService: CloudService {
     }
 
     func setSubmitHandler(_ handler: @escaping SubmitHandler) { onSubmit = handler }
-    func setCreateHandler(_ handler: @escaping CreateHandler) { onCreate = handler }
-    func setCancelHandler(_ handler: @escaping CancelHandler) { onCancel = handler }
-    func setRewindHandler(_ handler: @escaping RewindHandler) { onRewind = handler }
-    func setUploadHandler(_ handler: @escaping UploadHandler) { onUpload = handler }
 
     // MARK: - Outbox mutations
 

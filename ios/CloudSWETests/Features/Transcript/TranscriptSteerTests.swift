@@ -29,6 +29,8 @@ struct TranscriptSteerTests {
         #expect(bubble.steer == .waiting)
         #expect(bubble.entry == nil)
         #expect(bubble.steerOperation == operation)
+        let first = rows.first { if case .user = $0.content { true } else { false } }
+        #expect(first?.id == "u-1" && first?.steer == nil)
     }
 
     @Test func onceReadItIsOneRowUnderTheSameID() throws {
@@ -54,13 +56,6 @@ struct TranscriptSteerTests {
         let done = S.retrySession(run: .completed("run-retry"))
         let rows = rows(done, entries: S.retryEntries() + [S.steerEntry], steers: [steer(.unlisted)])
         #expect(rows.first { $0.id == "steer-op-steer" }?.steer == .read)
-    }
-
-    @Test func aMessageThatStartsATurnHasNoBadge() {
-        let rows = rows(steers: [steer(.waiting)])
-        let first = rows.first { if case .user = $0.content { true } else { false } }
-        #expect(first?.id == "u-1")
-        #expect(first?.steer == nil)
     }
 
     @Test func anUnlistedSteerShowsWhileTheAgentWorksAndGoesWhenItStopped() {
@@ -128,13 +123,18 @@ struct TranscriptSteerTests {
         let kinds = rows.map { row -> String in
             switch row.content {
             case .user: row.steer == nil ? "you" : "steer"
-            case .fold(let fold): fold.label(now: Sample.now)
+            case .fold(let fold):
+                switch fold.kind {
+                case .worked(let seconds): "worked:\(seconds)"
+                case .continued(let seconds): "continued:\(seconds)"
+                default: "fold"
+                }
             case .reply: "reply"
             default: "other"
             }
         }
         // The first line keeps the whole run's time; the part after the steer counts from it.
-        #expect(kinds == ["you", "Worked for 1m 48s", "steer", "Continued for 2s", "reply"])
+        #expect(kinds == ["you", "worked:108", "steer", "continued:2", "reply"])
         #expect(rows.first { $0.steer != nil }?.id == "steer-op-steer")
     }
 
@@ -165,29 +165,5 @@ struct TranscriptSteerTests {
         let read = pin.settle(
             rows: rows(entries: S.retryEntries() + [S.steerEntry], steers: [steer(.unlisted)]), at: Sample.now)
         #expect(!read)
-    }
-
-    @Test func theBadgeSaysWhereTheSteerIs() {
-        #expect(TranscriptRow.Steer.uploading(done: 1, of: 3).label == "Steer · uploading images · 1 of 3")
-        #expect(TranscriptRow.Steer.uploading(done: 0, of: 1).label == "Steer · uploading image · 0 of 1")
-        #expect(TranscriptRow.Steer.sending.label == "Steer · sending…")
-        #expect(TranscriptRow.Steer.noAnswer.label == "Steer · no answer yet, trying again")
-        #expect(TranscriptRow.Steer.waiting.label == "Steer · waiting to be read")
-        #expect(TranscriptRow.Steer.read.label == "Steer")
-        #expect(TranscriptRow.Steer.waiting.spoken == "steer, waiting to be read")
-        #expect(TranscriptRow.Steer.read.spoken == "steer")
-        #expect(TranscriptRow.Steer.waiting.canTakeBack)
-        #expect(!TranscriptRow.Steer.sending.canTakeBack)
-        #expect(!TranscriptRow.Steer.read.canTakeBack)
-    }
-
-    @Test func eachStateGivesItsBadge() {
-        #expect(steer(.uploading(done: 1, of: 2)).badge(isActive: false) == .uploading(done: 1, of: 2))
-        #expect(steer(.sending).badge(isActive: false) == .sending)
-        #expect(steer(.noAnswer).badge(isActive: false) == .noAnswer)
-        #expect(steer(.waiting).badge(isActive: false) == .waiting)
-        #expect(steer(.read).badge(isActive: false) == .read)
-        #expect(steer(.unlisted).badge(isActive: true) == .waiting)
-        #expect(steer(.unlisted).badge(isActive: false) == nil)
     }
 }

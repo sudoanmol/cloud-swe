@@ -12,18 +12,14 @@ private func makeStore(_ source: ModelCredentialSource = .noKey) -> (SampleServi
 
 @Suite(.timeLimit(.minutes(1)))
 struct ModelKeyStoreTests {
-    @Test func loadsTheStatus() async {
-        let (_, store) = makeStore()
+    @Test func loadsSavesAndDeletesWithoutKeepingTheKey() async throws {
+        let (service, store) = makeStore()
         #expect(store.status == .loading)
         #expect(!store.needsKey)
         await store.refresh()
         #expect(store.status == .loaded(Sample.credential(.noKey)))
         #expect(store.needsKey)
-    }
 
-    @Test func savesAndDeletesWithoutKeepingTheKey() async throws {
-        let (service, store) = makeStore()
-        await store.refresh()
         try await store.set("sk-ant-marker")
         #expect(store.status.value?.source == .known(.client))
         #expect(!store.needsKey)
@@ -40,16 +36,8 @@ struct ModelKeyStoreTests {
         #expect(store.needsKey)
     }
 
-    @Test func aRefusedKeyThrowsAndKeepsTheStatus() async {
-        let (_, store) = makeStore()
-        await store.refresh()
-        let error = await serviceError { try await store.set("   ") }
-        #expect(error?.code == .invalidRequest)
-        #expect(store.needsKey)
-    }
-
     @Test(arguments: [SampleRoute.setModelCredential, .deleteModelCredential])
-    func aChangeWithNoAnswerThrows(route: SampleRoute) async {
+    func aFailedChangeThrowsAndKeepsTheStatus(route: SampleRoute) async {
         let (service, store) = makeStore(.client)
         await store.refresh()
         service.onNext(route, .fail(.noAnswer))

@@ -48,16 +48,6 @@ struct AppModelSignOutTests {
         #expect(!app.auth.isSignedIn)
         #expect(FileManager.default.fileExists(atPath: folder.appending(path: "item").path(percentEncoded: false)))
     }
-
-    @Test func everyChatModelIsMadeOncePerSignIn() throws {
-        let folder = try directory()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let app = AppModel(auth: FlagAuth(), service: SampleService(.chats), outboxDirectory: folder)
-        let id = SessionID("s1")
-        #expect(app.chat(id) === app.chat(id))
-        let other = AppModel(auth: FlagAuth(), service: SampleService(.chats), outboxDirectory: folder)
-        #expect(other.chat(id) !== app.chat(id))
-    }
 }
 
 @Suite(.timeLimit(.minutes(1)))

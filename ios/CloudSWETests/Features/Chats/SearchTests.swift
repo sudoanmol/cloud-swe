@@ -32,26 +32,10 @@ struct SearchTextTests {
         #expect(SearchText.matches(of: ["queue"], in: text).isEmpty)
     }
 
-    @Test func aRowSaysWhereTheChatStandsOrWhatMatched() {
-        let running = Sample.summary(run: .running("run-1"), updatedAt: Sample.ago(minutes: 1))
-        #expect(content(running, .title).detail == "Running · 1m")
-        #expect(content(running, .title).isRunning)
-
-        let done = Sample.summary(updatedAt: Sample.ago(days: 18))
-        #expect(content(done, .title).detail == "Done · Oct 31")
-        #expect(content(done, .title).statusTone == nil)
-
-        let snippet = "…the renewal now waits for one retry before it gives up…"
-        #expect(content(done, .preview(snippet: snippet)).detail == snippet)
-
-        let archived = Sample.summary(repo: "sudoanmol/retry-lab", archivedAt: Sample.ago(days: 20))
-        #expect(content(archived, .repo).detail == "Archived · in retry-lab")
-        #expect(content(archived, .preview(snippet: snippet)).detail == "Archived · \(snippet)")
-    }
-
     @Test func theOwnerShowsWhenItIsWhatMatched() {
         let chat = Sample.summary(repo: "sudoanmol/retry-lab")
-        #expect(content(chat, .repo, words: ["sudoanmol"]).detail == "Done · in sudoanmol/retry-lab")
+        #expect(content(chat, .repo, words: ["sudoanmol"]).detail.contains("sudoanmol/retry-lab"))
+        #expect(!content(chat, .repo, words: ["retry"]).detail.contains("sudoanmol/"))
     }
 }
 

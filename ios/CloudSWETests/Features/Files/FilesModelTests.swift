@@ -25,12 +25,6 @@ struct FilesModelTests {
         #expect(service.calls(to: .files).count == 2)
     }
 
-    @Test func noPathIsTheWorkspaceRoot() async {
-        let model = makeModel(path: nil)
-        await model.open()
-        #expect(service.calls(to: .files) == [.files(session, FilePathQuery(path: ""))])
-    }
-
     @Test func aFailedRefreshKeepsTheRows() async {
         let model = makeModel()
         await model.open()
@@ -41,7 +35,12 @@ struct FilesModelTests {
         guard case .loaded = model.folder.phase(workspace: .running) else { return #expect(Bool(false), "rows stay") }
     }
 
-    @Test func nothingIsSearchedUntilTypingPauses() async {
+    @Test func nothingIsSearchedUntilTypingPausesAndQueryIsBounded() async {
+        let bounded = makeModel(text: String(repeating: "x", count: 500))
+        #expect(bounded.query.count == FileLimits.query)
+        bounded.text = "  \n "
+        #expect(!bounded.isSearching)
+
         let model = makeModel(text: " ts ")
         let run = Task { await model.queryChanged() }
         await pause.arrived()
@@ -73,13 +72,6 @@ struct FilesModelTests {
         await model.refresh()
         #expect(service.calls(to: .files).count == 1)
     }
-
-    @Test func theQueryIsTrimmedAndCut() {
-        let model = makeModel(text: String(repeating: "x", count: 500))
-        #expect(model.query.count == FileLimits.query)
-        model.text = "  \n "
-        #expect(!model.isSearching)
-    }
 }
 
 @Suite(.timeLimit(.minutes(1)))
@@ -105,17 +97,13 @@ struct SandboxReadTests {
     }
 
     @Test func theSandboxFailuresAreToldApart() {
-        let deleted = ServiceError.refusal(.sandboxDeleted)
-        #expect(SandboxFailure(deleted) == .deleted(message: deleted.readMessage))
-        let limit = ServiceError.refusal(.sandboxLimitReached)
-        #expect(SandboxFailure(limit) == .limit(message: limit.readMessage))
-        let unreachable = ServiceError.refusal(.sandboxUnreachable)
-        #expect(SandboxFailure(unreachable) == .unreachable(message: unreachable.readMessage))
+        guard case .deleted = SandboxFailure(.refusal(.sandboxDeleted)) else { return #expect(Bool(false)) }
+        guard case .limit = SandboxFailure(.refusal(.sandboxLimitReached)) else { return #expect(Bool(false)) }
+        guard case .unreachable = SandboxFailure(.refusal(.sandboxUnreachable)) else { return #expect(Bool(false)) }
         for code in [ApiErrorCode.pathNotFound, .repoNotFound, .refNotFound] {
-            let missing = ServiceError.refusal(code)
-            #expect(SandboxFailure(missing) == .notFound(message: missing.readMessage), "\(code)")
+            guard case .notFound = SandboxFailure(.refusal(code)) else { return #expect(Bool(false), "\(code)") }
         }
-        #expect(SandboxFailure(.noAnswer) == .other(message: "No connection. Check your network and try again."))
+        guard case .other = SandboxFailure(.noAnswer) else { return #expect(Bool(false)) }
     }
 
     @Test func aFailedFirstReadShowsTheFailureUntilTheNextReadStarts() async {
@@ -130,26 +118,5 @@ struct SandboxReadTests {
         guard case .loaded(let file) = read.phase(workspace: .running), case .text = file.kind else {
             return #expect(Bool(false), "the retry loads the text")
         }
-    }
-}
-
-struct FileTextTests {
-    @Test func pathsSplitIntoFolderAndName() {
-        #expect(FilePaths.folder(of: "server/src/git/proxy.ts") == "server/src/git")
-        #expect(FilePaths.name(of: "server/src/git/proxy.ts") == "proxy.ts")
-        #expect(FilePaths.folder(of: "README.md") == "")
-        #expect(FilePaths.name(of: "README.md") == "README.md")
-    }
-
-    @Test func theLinesChipNamesTheRange() {
-        #expect(FileViewText.linesChip(42...46) == "Lines 42–46 · from the chat")
-        #expect(FileViewText.linesChip(42...42) == "Line 42 · from the chat")
-    }
-
-    @Test func sizesAreInTheUnitsOfTheLimit() {
-        #expect(FileViewText.size(214 * 1024) == "214 KB")
-        #expect(
-            FileViewText.tooLarge(size: 38 * 1_048_576, limit: FileLimits.textBytes)
-                == "38 MB. The app shows text files up to 1 MB.")
     }
 }

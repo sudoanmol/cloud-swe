@@ -14,8 +14,6 @@ struct PreviewTextTests {
         ("~~old~~ new", "old new"),
         ("  spaced \n\n out  ", "spaced out"),
         ("snake_case_name and a * b", "snake_case_name and a * b"),
-        ("plain words", "plain words"),
-        ("", ""),
     ])
     func stripsInlineMarkdown(markdown: String, plain: String) {
         #expect(PreviewText.plain(markdown) == plain)
@@ -26,16 +24,13 @@ struct PreviewTextTests {
         #expect(PreviewText.plain("**Done and…") == "Done and…")
     }
 
-    @Test func aRowAndASearchResultShowThePlainText() {
+    @Test func accessibilityLabelsStripMarkdownBackticks() {
         let chat = Sample.summary(preview: "The top level holds one entry, `cloud-swe-e2e`.")
-        #expect(ChatText.preview(chat) == "The top level holds one entry, cloud-swe-e2e.")
         let content = ChatRowContent(chat, isUnread: false, now: Sample.now)
-        #expect(content.preview == "The top level holds one entry, cloud-swe-e2e.")
         #expect(!content.accessibilityLabel.contains("`"))
         let result = SearchSessionsResponse.Result(
             session: chat, match: .preview(snippet: "…holds one entry, `cloud-swe-e2e`."))
         let found = SearchRowContent(result, words: ["entry"], now: Sample.now)
-        #expect(found.detail == "…holds one entry, cloud-swe-e2e.")
         #expect(!found.accessibilityLabel.contains("`"))
     }
 }

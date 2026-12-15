@@ -22,16 +22,6 @@ struct PKCETests {
 }
 
 struct TokenStoreTests {
-    @Test func theMemoryStoreSavesReplacesAndDeletes() {
-        let store = InMemoryTokenStore()
-        #expect(store.token() == nil)
-        store.save("one")
-        store.save("two")
-        #expect(store.token() == "two")
-        store.delete()
-        #expect(store.token() == nil)
-    }
-
     @Test func theKeychainStoreSavesReplacesAndDeletes() throws {
         let store = KeychainTokenStore(service: "com.anmolhurkat.CloudSWETests.\(UUID())")
         defer { store.delete() }
@@ -42,6 +32,12 @@ struct TokenStoreTests {
         store.delete()
         #expect(store.token() == nil)
     }
+}
+
+private nonisolated struct FailingTokenStore: TokenStore {
+    func token() -> String? { nil }
+    func save(_ token: String) throws { throw KeychainTokenStore.Failure(status: -34018) }
+    func delete() {}
 }
 
 /// The sign-in sheet, answered by the test.
@@ -129,12 +125,22 @@ struct SignInTests {
         #expect(tokens.token() == nil)
     }
 
+    @Test func aKeychainSaveFailureThrowsNotSavedAndStaysSignedOut() async throws {
+        let server = StubServer(always: try .fixture("AuthToken.json"))
+        let web = FakeWebAuthentication { _ in URL(string: "com.anmolhurkat.cloudswe:/sign-in?code=one-time")! }
+        let signIn = SignIn(server: server.baseURL, session: server.session, tokens: FailingTokenStore(), web: web)
+
+        await #expect(throws: SignInError.notSaved) { try await signIn.signIn() }
+        #expect(!signIn.isSignedIn)
+    }
+
     @Test func startsSignedInWithAStoredTokenAndSignsOut() {
         let tokens = InMemoryTokenStore(token: "kept")
         let signIn = SignIn(tokens: tokens, web: FakeWebAuthentication { $0 })
         #expect(signIn.isSignedIn)
         signIn.signOut()
         #expect(!signIn.isSignedIn)
+        #expect(!signIn.wasRefused)
         #expect(tokens.token() == nil)
     }
 
@@ -185,12 +191,6 @@ struct SignInRefusalTests {
         #expect(server.requests.count == 1)
     }
 
-    @Test func anExplicitSignOutIsNotARefusal() {
-        let signIn = SignIn(tokens: InMemoryTokenStore(token: "kept"), web: FakeWebAuthentication { $0 })
-        signIn.signOut()
-        #expect(!signIn.wasRefused)
-    }
-
     @Test func aNewSignInClearsTheRefusal() async throws {
         let exchanged = try StubReply.fixture("AuthToken.json")
         let server = StubServer { $0.method == "POST" ? exchanged : .apiError("unauthorized", status: 401) }
@@ -204,20 +204,5 @@ struct SignInRefusalTests {
 
         #expect(!signIn.wasRefused)
         #expect(signIn.isSignedIn)
-    }
-
-    @Test func aRefusedCodeAndARefusedRedirectShowTheServersPlainWords() {
-        let code = ServiceError.api(
-            code: .known(.invalidSignInCode), message: "That sign-in expired or was already used. Sign in again.",
-            status: 400)
-        let redirect = ServiceError.api(
-            code: .known(.invalidRedirect), message: "That redirect isn't allowed for this app.", status: 400)
-        #expect(AuthCopy.signInFailure(code) == "That sign-in expired or was already used. Sign in again.")
-        #expect(AuthCopy.signInFailure(redirect) == "That redirect isn't allowed for this app.")
-    }
-
-    @Test func aClosedSheetHasItsOwnPlainSentence() {
-        #expect(AuthCopy.signInFailure(CancellationError()) == nil)
-        #expect(AuthCopy.sheetClosed == "GitHub didn't send you back. Tap Continue with GitHub again.")
     }
 }

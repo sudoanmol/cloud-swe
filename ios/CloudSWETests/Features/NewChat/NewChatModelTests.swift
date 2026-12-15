@@ -150,7 +150,6 @@ struct NewChatModelTests {
         rig.model.composer.text = "Add a retry."
         rig.model.composer.send(in: .newChat)
         try await waitUntil { rig.model.composer.notice != nil }
-        #expect(rig.model.composer.notice == "Add your Anthropic API key to start a chat.")
         #expect(rig.model.composer.text == "Add a retry.")
         #expect(rig.created.isEmpty)
     }

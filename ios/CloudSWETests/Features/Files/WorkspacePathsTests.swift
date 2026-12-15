@@ -42,9 +42,6 @@ struct WorkspacePathsTests {
         #expect(paths.resolve("src/x.ts") == "cloud-swe-e2e/src/x.ts")
         #expect(paths.resolve("README.md") == "cloud-swe-e2e/README.md")
         #expect(paths.resolve("cloud-swe-e2e-old/x.ts") == "cloud-swe-e2e/cloud-swe-e2e-old/x.ts")
-    }
-
-    @Test func aRelativePathWithoutARepositoryStaysAsItIs() {
         #expect(WorkspacePaths(repos: []).resolve("src/x.ts") == "src/x.ts")
         #expect(WorkspacePaths(session: nil).resolve("./a/b.txt") == "a/b.txt")
     }
@@ -64,12 +61,16 @@ struct WorkspacePathsTests {
         #expect(paths.resolve("~") == nil)
     }
 
-    @Test func climbingOutOrNamingNothingHasNoFile() {
+    @Test func climbingOutControlCharsOrNamingNothingHasNoFile() {
         #expect(paths.resolve("../secret") == nil)
         #expect(paths.resolve("src/../../x") == nil)
         #expect(paths.resolve("") == nil)
         #expect(paths.resolve("  ") == nil)
         #expect(paths.resolve(".") == nil)
+        #expect(paths.resolve("~/") == nil)
+        #expect(paths.resolve("src/x\0.ts") == nil)
+        #expect(paths.resolve("cloud-swe-e2e/READ\nME.md") == nil)
+        #expect(paths.resolve("/home/user/a\0b") == nil)
     }
 
     @Test func theBaseIsTheFirstRepositoryWhenNoneIsMarked() {

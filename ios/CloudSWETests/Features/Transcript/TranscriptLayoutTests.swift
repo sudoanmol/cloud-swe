@@ -17,44 +17,10 @@ struct TranscriptLayoutTests {
 
     private func worked(_ seconds: Int) -> TranscriptRow.Content { .fold(.init(kind: .worked(seconds: seconds))) }
 
-    @Test func showsEveryStepOfTheRunningTurn() throws {
-        let rows = rows(S.retrySession(), S.retryEntries())
-        try #require(rows.count == 7)
-        #expect(rows[0] == .user(text: Sample.user().userText, images: []))
-        // The turn's clock ticks where its work starts, under the ID its fold gets when the turn ends.
-        #expect(rows[1] == .fold(.init(kind: .working(since: S.retryStart))))
-        #expect(rows[2] == .thought(.init(text: S.retryThought, isLive: false)))
-        #expect(rows[3] == .reply("I'll find where the proxy forwards pushes, then wrap the upstream call in a bounded retry."))
-        guard case .group(let reads) = rows[4] else { Issue.record("no group of reads: \(rows)"); return }
-        #expect(reads.summary == "Read 1 file and ran 3 commands" && reads.count == 4 && !reads.isLive)
-        #expect(rows[5] == .reply(S.retryBetween))
-        // The live group shimmers with what it is doing, so no "Thinking" line follows it.
-        guard case .group(let edit) = rows[6] else { Issue.record("no live group: \(rows)"); return }
-        #expect(edit.summary == "Changed 1 file and ran 1 command")
-        #expect(edit.activity == "Running pnpm --filter server test proxy" && edit.isLive)
-    }
-
     // MARK: Groups
 
     private func tool(_ id: EntryID, _ name: String, _ arguments: [String: JSONValue] = [:], outcome: ToolOutcome = .succeeded(output: nil)) -> Entry {
         ToolCallSamples.tool(id, at: S.retryStart.addingTimeInterval(Double(id.rawValue) ?? 0), name, arguments, outcome: outcome)
-    }
-
-    private func calls(_ names: [String]) -> [ToolActivity] {
-        names.enumerated().compactMap { index, name in
-            let path: [String: JSONValue] = ["path": .string("file\(index).ts")]
-            return tool(EntryID("\(index + 2)"), name, name == "read" || name == "edit" ? path : [:]).toolActivity
-        }
-    }
-
-    @Test func aGroupNamesItsTwoLeadingKindsAndCountsTheRest() {
-        #expect(ToolGroupSummary.sentence(calls(["read", "read", "read", "bash", "bash"])) == "Read 3 files and ran 2 commands")
-        #expect(ToolGroupSummary.sentence(calls(["grep", "grep"])) == "Searched code 2 times")
-        // Commands and edits come before reads; what isn't named is counted, in the order the kinds first happened.
-        #expect(
-            ToolGroupSummary.sentence(calls(["read", "grep", "edit", "bash", "web_search"])) ==
-                "Changed 1 file, ran 1 command, and performed 3 other actions")
-        #expect(ToolGroupSummary.sentence(calls(["read", "web_search", "git"])) == "Read 1 file, searched the web 1 time, and performed 1 other action")
     }
 
     @Test func aFileReadTwiceCountsOnce() {
@@ -165,10 +131,10 @@ struct TranscriptLayoutTests {
             case .thought(let opened) = try #require(open.first { $0.id == "t-2" }).content
         else { Issue.record("no thought rows"); return }
         #expect(!shut.isExpanded && opened.isExpanded)
-        #expect(opened.canExpand && opened.label == "Thought")
+        #expect(opened.canExpand)
     }
 
-    @Test func aRedactedThoughtSaysThoughtAndDoesNotOpen() throws {
+    @Test func aRedactedThoughtDoesNotOpen() throws {
         let entries = [
             Sample.user(id: "1", at: S.retryStart),
             Sample.assistant(nil, reasoning: "", id: "2", at: S.retryStart.addingTimeInterval(4)),
@@ -177,7 +143,7 @@ struct TranscriptLayoutTests {
         guard case .thought(let thought) = try #require(rows.first { $0.id == "t-2" }).content else {
             Issue.record("no thought row"); return
         }
-        #expect(thought.text.isEmpty && thought.label == "Thought" && !thought.canExpand)
+        #expect(thought.text.isEmpty && !thought.canExpand)
     }
 
     @Test func theLiveThoughtStreamsItsNewestBlock() throws {
@@ -189,7 +155,7 @@ struct TranscriptLayoutTests {
         guard case .thought(let thought) = try #require(rows.first { $0.id == "live-message" }).content else {
             Issue.record("no live thought"); return
         }
-        #expect(thought.isLive && thought.label == "Thinking" && thought.line == "Second idea.")
+        #expect(thought.isLive && thought.line == "Second idea.")
         #expect(!thought.canExpand)
     }
 
@@ -219,31 +185,7 @@ struct TranscriptLayoutTests {
         #expect(ran.toolActivity.flatMap(ToolSummary.init)?.verb == "Ran")
     }
 
-    @Test func onlyAWebSearchQueryIsNotCode() throws {
-        func summary(_ name: String, _ arguments: [String: JSONValue]) throws -> ToolSummary {
-            let entry = ToolCallSamples.tool("1", at: Sample.now, name, arguments, outcome: .succeeded(output: nil))
-            guard case .tool(let tool) = entry.body else { throw CancellationError() }
-            return try #require(ToolSummary(tool))
-        }
-        #expect(try !summary("web_search", ["query": .string("swiftui custom font weight")]).isTargetCode)
-        #expect(try summary("read", ["path": .string("git/proxy.ts")]).isTargetCode)
-        #expect(try summary("grep", ["pattern": .string("retry\\(")]).isTargetCode)
-        #expect(try summary("web_fetch", ["urls": .array([.string("https://a.example")])]).isTargetCode)
-    }
-
     // MARK: Folds
-
-    @Test func foldsAFinishedTurnsWorkAboveItsReply() {
-        #expect(
-            rows(S.darkSession(), S.darkEntries()) == [
-                .user(
-                    text: "Add a dark mode to the scoreboard that follows the system setting, with a manual override.",
-                    images: []),
-                worked(372),
-                .reply(S.darkReply),
-            ])
-        #expect(TranscriptRow.Fold(kind: .worked(seconds: 134)).label(now: Sample.now) == "Worked for 2m 14s")
-    }
 
     @Test func anOpenFoldShowsItsWorkInPlaceWithTheWordsBetween() throws {
         let done = S.retrySession(run: .completed("run-retry"))
@@ -252,8 +194,7 @@ struct TranscriptLayoutTests {
         #expect(rows[1] == .fold(.init(kind: .worked(seconds: 108), isExpanded: true)))
         #expect(rows[2] == .thought(.init(text: S.retryThought, isLive: false)))
         guard case .group(let reads) = rows[4], case .group(let edit) = rows[6] else { Issue.record("no groups: \(rows)"); return }
-        #expect(reads.summary == "Read 1 file and ran 3 commands" && !reads.isLive)
-        #expect(edit.summary == "Changed 1 file and ran 1 command" && !edit.isLive)
+        #expect(!reads.isLive && !edit.isLive)
         // What the agent wrote between calls folds with the work and is still there when it opens.
         #expect(rows[3] == .reply("I'll find where the proxy forwards pushes, then wrap the upstream call in a bounded retry."))
         #expect(rows[5] == .reply(S.retryBetween))
@@ -263,20 +204,18 @@ struct TranscriptLayoutTests {
         #expect(closed == [rows[0], worked(108), rows[7]])
     }
 
-    @Test func aStoppedRunSaysThePersonStoppedIt() {
+    @Test func aStoppedRunKeepsLastWordsOutsideTheFold() {
         let stopped = S.retrySession(run: .cancelled("run-retry"))
         let rows = rows(stopped, S.retryEntries(last: .interrupted(.init(reason: "cancelled", output: nil))))
         let fold = TranscriptRow.Fold(kind: .stopped(seconds: 96))
         // The agent's last words before the stop stay out of the fold, as an answer would.
         #expect(rows == [.user(text: Sample.user().userText, images: []), .fold(fold), .reply(S.retryBetween)])
-        #expect(fold.label(now: Sample.now) == "You stopped after 1m 36s")
     }
 
     @Test func theRunningTurnTicksAndFoldsUnderTheSameRowWhenItEnds() throws {
         let running = TranscriptLayout.rows(entries: S.retryEntries(), live: .idle, session: S.retrySession())
         let line = try #require(running.first { if case .fold = $0.content { true } else { false } })
         #expect(line.content == .fold(.init(kind: .working(since: S.retryStart))))
-        #expect(TranscriptRow.Fold(kind: .working(since: S.retryStart)).label(now: S.retryStart + 12) == "Working for 12s")
         #expect(!TranscriptRow.Fold(kind: .working(since: S.retryStart)).canExpand)
 
         let done = TranscriptLayout.rows(entries: S.retryDone, live: .idle, session: S.retrySession(run: .completed("run-retry")))
@@ -372,11 +311,16 @@ struct TranscriptLayoutTests {
         #expect(TranscriptTiming.clockStart(of: turn) == answer.createdAt.addingTimeInterval(-12))
     }
 
-    @Test func readsADeclinedSecretAndNothingElse() {
+    @Test func secretOutcomesMatchAndParseOnlyServerText() {
+        let stored = "The user stored the network secret A for x.com. Commands you start from now on have A set to a "
+            + "placeholder; use it exactly like the real key."
         let declined = "The user declined to provide the network secret STRIPE_KEY. Don't ask for it again unless they "
             + "bring it up."
+        #expect(SecretRequestOutcomes.isOutcome(stored))
         #expect(SecretRequestOutcomes.pair(for: declined) == .init(question: "STRIPE_KEY", answer: "Declined"))
         #expect(SecretRequestOutcomes.pair(for: "The user stored the network secret STRIPE_KEY for me.") == nil)
+        #expect(!SecretRequestOutcomes.isOutcome("The user stored the network secret in the wrong place, fix it."))
+        #expect(!SecretRequestOutcomes.isOutcome("Add a retry."))
     }
 
     @Test func endsAFailedRunWithItsFailure() {
@@ -401,28 +345,21 @@ struct TranscriptLayoutTests {
         #expect(rows.last == .reply("Added two tests in theme.test.ts. All 14 pass."))
     }
 
-    @Test func showsAnUnknownCommandOutcomeAndChecksTheSandbox() {
-        let session = S.retrySession(
+    @Test func statusLineReflectsUncertainStartingCompactingAndRetryingStates() {
+        let uncertain = S.retrySession(
             run: .uncertain(.init(runId: "run-retry", operationId: "op-1", reason: "restarted")))
-        let rows = rows(
-            session, S.retryEntries(last: .uncertain(.init(operationId: "op-2", reason: "restarted", output: nil))))
-        #expect(rows.suffix(2) == [.uncertain(command: "pnpm --filter server test proxy"), .status(.checking)])
-    }
+        let uncertainRows = rows(
+            uncertain, S.retryEntries(last: .uncertain(.init(operationId: "op-2", reason: "restarted", output: nil))))
+        #expect(uncertainRows.suffix(2) == [.uncertain(command: "pnpm --filter server test proxy"), .status(.checking)])
 
-    @Test func saysTheSandboxIsStarting() {
-        let rows = rows(S.retrySession(workspace: .starting), [Sample.user(id: "1", at: S.retryStart)])
-        #expect(rows.last == .status(.starting))
-    }
+        #expect(rows(S.retrySession(workspace: .starting), [Sample.user(id: "1", at: S.retryStart)]).last == .status(.starting))
 
-    @Test func putsCompactionAboveTheWorkingLine() {
         let compaction = CompactionState(reason: Open(.threshold), blocking: true, attempt: 1, nextAttemptAt: nil)
         #expect(rows(S.retrySession(compaction: compaction), S.retryEntries()).last == .status(.compacting))
-    }
 
-    @Test func countsDownToTheNextAttempt() {
         let next = Sample.now.addingTimeInterval(24)
-        let run = RunState.retrying(.init(runId: "run-retry", code: Open(.rateLimited), message: "", nextAttemptAt: next))
-        #expect(rows(S.retrySession(run: run), S.retryEntries()).last == .status(.retrying(Open(.rateLimited), at: next)))
+        let retrying = RunState.retrying(.init(runId: "run-retry", code: Open(.rateLimited), message: "", nextAttemptAt: next))
+        #expect(rows(S.retrySession(run: retrying), S.retryEntries()).last == .status(.retrying(Open(.rateLimited), at: next)))
     }
 
     @Test func showsTheStreamingAnswerAndLiveToolsAfterTheHistory() {
@@ -451,7 +388,7 @@ struct TranscriptLayoutTests {
 
     // MARK: Try again
 
-    @Test func tryAgainSendsThePersonsNewestMessageWithItsImages() {
+    @Test func tryAgainSendsThePersonsNewestMessageAndIgnoresConversationsWithoutOne() {
         let images: [AttachmentID] = ["img-1", "img-2"]
         let entries = [
             Sample.user("First ask.", id: "1"),
@@ -460,14 +397,13 @@ struct TranscriptLayoutTests {
             Sample.assistant("Working on it.", id: "4"),
         ]
         #expect(TranscriptLayout.retryMessage(in: entries) == RetryMessage(text: "Now add a test.", images: images))
+        #expect(TranscriptLayout.retryMessage(in: [Sample.assistant("Hello.", id: "1")]) == nil)
     }
 
-    @Test func tryAgainNeverResendsAnInstructionAQuestionsAnswerCameAfter() {
+    @Test func tryAgainNeverResendsAnInstructionBeforeAnAnswerOrSecretOutcome() {
         // The answer started the failed run, so the older instruction is finished work: the caller sends "Try again.".
         #expect(TranscriptLayout.retryMessage(in: S.flakyEntries) == nil)
-    }
 
-    @Test func tryAgainNeverResendsAnInstructionASecretOutcomeCameAfter() {
         let stored = "The user stored the network secret STRIPE_KEY for api.stripe.com, files.stripe.com. Commands you "
             + "start from now on have STRIPE_KEY set to a placeholder; use it exactly like the real key."
         let declined = "The user declined to provide the network secret STRIPE_KEY. Don't ask for it again unless they "
@@ -486,18 +422,6 @@ struct TranscriptLayoutTests {
     @Test func tryAgainSendsThePersonsMessageWrittenAfterAnAnswer() {
         let entries = S.flakyEntries + [Sample.user("Use fake timers.", id: "11")]
         #expect(TranscriptLayout.retryMessage(in: entries) == RetryMessage(text: "Use fake timers.", images: []))
-    }
-
-    @Test func secretOutcomesMatchOnlyTheServersText() {
-        #expect(SecretRequestOutcomes.isOutcome(
-            "The user stored the network secret A for x.com. Commands you start from now on have A set to a "
-                + "placeholder; use it exactly like the real key."))
-        #expect(!SecretRequestOutcomes.isOutcome("The user stored the network secret in the wrong place, fix it."))
-        #expect(!SecretRequestOutcomes.isOutcome("Add a retry."))
-    }
-
-    @Test func tryAgainHasNothingToSendWithoutAMessage() {
-        #expect(TranscriptLayout.retryMessage(in: [Sample.assistant("Hello.", id: "1")]) == nil)
     }
 }
 

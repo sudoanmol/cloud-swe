@@ -31,38 +31,24 @@ struct AccountStoreTests {
         return (service, pictures, AccountStore(service: service, fetchAvatar: pictures.fetch))
     }
 
-    @Test func loadsTheAccountAndItsPicture() async {
+    @Test func loadsTheAccountAndItsPictureAtCardSize() async throws {
         let (service, pictures, store) = makeStore()
         #expect(store.account == .loading)
         await store.load()
         #expect(store.account.value?.login == "sudoanmol")
         await store.avatarSettled()
-        #expect(store.avatar != nil)
+        let image = try #require(store.avatar)
+        #expect(min(image.size.width, image.size.height) <= CGFloat(AccountStore.avatarPixels))
         #expect(pictures.urls == [URL(string: "https://avatars.githubusercontent.com/u/583231?v=4")])
         #expect(service.calls(to: .account).count == 1)
     }
 
-    @Test func thePictureIsDrawnAtTheCardsSize() async throws {
-        let (_, _, store) = makeStore()
-        await store.load()
-        await store.avatarSettled()
-        let image = try #require(store.avatar)
-        #expect(min(image.size.width, image.size.height) <= CGFloat(AccountStore.avatarPixels))
-    }
-
-    @Test func keepsTheAccountForTheSessionAndReadsItOnce() async {
+    @Test func loadReadsOnceAndRefreshReusesTheSamePicture() async {
         let (service, pictures, store) = makeStore()
         await store.load()
         await store.load()
         await store.avatarSettled()
         #expect(service.calls(to: .account).count == 1)
-        #expect(pictures.urls.count == 1)
-    }
-
-    @Test func aRefreshReadsTheAccountAgainButNotTheSamePicture() async {
-        let (service, pictures, store) = makeStore()
-        await store.load()
-        await store.avatarSettled()
         await store.refresh()
         await store.avatarSettled()
         #expect(service.calls(to: .account).count == 2)
@@ -115,7 +101,7 @@ struct AccountStoreTests {
         #expect(store.avatar == nil)
     }
 
-    @Test func aFailedFirstReadIsFailedAndLoadsAgain() async {
+    @Test func failedFirstLoadAndFailedRefreshRecoverCleanly() async {
         let (service, _, store) = makeStore()
         service.onNext(.account, .fail(.noAnswer))
         await store.load()
@@ -124,11 +110,7 @@ struct AccountStoreTests {
         await store.load()
         #expect(store.account.value?.login == "sudoanmol")
         #expect(store.error == nil)
-    }
 
-    @Test func aFailedRefreshKeepsTheAccount() async {
-        let (service, _, store) = makeStore()
-        await store.load()
         service.onNext(.account, .fail(.noAnswer))
         await store.refresh()
         #expect(store.account.value?.login == "sudoanmol")

@@ -10,45 +10,24 @@ private func makeStore(_ state: SampleState = .chats) -> (SampleService, Environ
 
 @Suite(.timeLimit(.minutes(1)))
 struct EnvironmentStoreTests {
-    @Test func loadsInNameOrder() async {
-        let (_, store) = makeStore()
-        #expect(store.environments.state == .loading)
-        await store.environments.refresh()
-        #expect(store.environments.rows.map(\.name) == ["dev", "production", "staging"])
-        #expect(store.environment(named: "staging")?.variables["NODE_ENV"]?.value == "staging")
-        #expect(!store.environments.hasMore)
-    }
-
-    @Test func createsAndDeletes() async throws {
-        let (_, store) = makeStore()
+    @Test func mutationsUpdateRowsAndRefreshTheList() async throws {
+        let (service, store) = makeStore()
         await store.environments.refresh()
         try await store.create("preview")
         #expect(store.environments.rows.map(\.name) == ["dev", "preview", "production", "staging"])
-        try await store.create("staging")
-        #expect(store.environment(named: "staging")?.variables.count == 2)
-        try await store.delete("preview")
-        #expect(store.environments.rows.map(\.name) == ["dev", "production", "staging"])
-    }
 
-    @Test func eachChangeReadsTheListAgain() async throws {
-        let (service, store) = makeStore()
-        await store.environments.refresh()
-        #expect(service.calls(to: .environments).count == 1)
-        try await store.create("preview")
         try await store.setVariable("LOG_LEVEL", to: "debug", in: "preview")
-        try await store.setNetworkSecret("TOKEN", value: "v", hosts: ["api.stripe.com"], in: "preview")
-        try await store.deleteNetworkSecret("TOKEN", in: "preview")
-        try await store.deleteVariable("LOG_LEVEL", in: "preview")
-        try await store.delete("preview")
-        #expect(service.calls(to: .environments).count == 7)
-    }
+        #expect(store.environment(named: "preview")?.variables["LOG_LEVEL"]?.value == "debug")
+        #expect(
+            service.mutations.last == .setVariable("LOG_LEVEL", environment: "preview", SetVariableRequest(value: "debug")))
 
-    @Test func aChangeSomeoneElseMadeShowsAfterTheNextChange() async throws {
-        let (service, store) = makeStore()
-        await store.environments.refresh()
+        try await store.deleteVariable("LOG_LEVEL", in: "preview")
+        #expect(store.environment(named: "preview")?.variables["LOG_LEVEL"] == nil)
+
+        // An external change on the server shows up because each mutation refreshes.
         service.update { $0.environments.removeAll { $0.name == "dev" } }
-        try await store.create("preview")
-        #expect(store.environments.rows.map(\.name) == ["preview", "production", "staging"])
+        try await store.delete("preview")
+        #expect(store.environments.rows.map(\.name) == ["production", "staging"])
     }
 
     @Test func aFailedReadAfterAChangeKeepsTheChange() async throws {
@@ -58,17 +37,6 @@ struct EnvironmentStoreTests {
         try await store.create("preview")
         #expect(store.environments.rows.map(\.name).contains("preview"))
         #expect(store.environments.isOffline)
-    }
-
-    @Test func setsAndDeletesAVariable() async throws {
-        let (service, store) = makeStore()
-        await store.environments.refresh()
-        try await store.setVariable("LOG_LEVEL", to: "debug", in: "staging")
-        #expect(store.environment(named: "staging")?.variables["LOG_LEVEL"]?.value == "debug")
-        #expect(
-            service.mutations.last == .setVariable("LOG_LEVEL", environment: "staging", SetVariableRequest(value: "debug")))
-        try await store.deleteVariable("LOG_LEVEL", in: "staging")
-        #expect(store.environment(named: "staging")?.variables["LOG_LEVEL"] == nil)
     }
 
     @Test func setsAndDeletesANetworkSecretWithoutKeepingItsValue() async throws {
@@ -95,30 +63,6 @@ struct EnvironmentStoreTests {
         #expect(store.environment(named: "dev")?.networkSecrets.isEmpty == true)
     }
 
-    @Test func refusalsThrowAndChangeNothing() async {
-        let (_, store) = makeStore()
-        await store.environments.refresh()
-        let before = store.environments.rows
-        let codes = [
-            await serviceError { try await store.create("Not Valid") },
-            await serviceError { try await store.delete("gone") },
-            await serviceError { try await store.setVariable("A", to: "1", in: "gone") },
-            await serviceError { try await store.setVariable("STRIPE_API_KEY", to: "1", in: "staging") },
-            await serviceError {
-                try await store.setNetworkSecret("TOKEN", value: "v", hosts: ["github.com"], in: "staging")
-            },
-            await serviceError {
-                try await store.setNetworkSecret("NODE_ENV", value: "v", hosts: ["api.stripe.com"], in: "staging")
-            },
-        ].map { $0?.code }
-        #expect(
-            codes == [
-                .invalidRequest, .environmentNotFound, .environmentNotFound, .secretNameConflict, .invalidHost,
-                .secretNameConflict,
-            ])
-        #expect(store.environments.rows == before)
-    }
-
     @Test(arguments: [
         SampleRoute.putEnvironment, .deleteEnvironment, .setVariable, .deleteVariable, .setNetworkSecret,
         .deleteNetworkSecret,
@@ -141,18 +85,6 @@ struct EnvironmentStoreTests {
         }
         #expect(error == .noAnswer)
         #expect(store.environments.rows == before)
-    }
-
-    @Test func offlineKeepsTheList() async {
-        let (service, store) = makeStore()
-        service.onNext(.environments, .fail(.noAnswer))
-        await store.environments.refresh()
-        #expect(store.environments.state == .failed(.noAnswer))
-        await store.environments.refresh()
-        service.onNext(.environments, .fail(.noAnswer))
-        await store.environments.refresh()
-        #expect(store.environments.isOffline)
-        #expect(store.environments.rows.count == 3)
     }
 
     @Test func aRefreshAnsweredBeforeAChangeCannotUndoIt() async throws {

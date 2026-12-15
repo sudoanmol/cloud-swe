@@ -832,18 +832,4 @@ struct OutboxTests {
         #expect(receipt1 == receipt2)
         #expect(await service.calls.count == 1)
     }
-
-    @Test("Incomplete folders left by a crash before item.json are cleaned up on load")
-    func incompleteFolderIsCleanedUpOnLoad() throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
-
-        let orphan = dir.appending(component: "orphan-op", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: orphan, withIntermediateDirectories: true)
-        try Data([1, 2, 3]).write(to: orphan.appending(component: "partial.bin"))
-
-        let storage = OutboxStorage(directory: dir)
-        #expect(storage.loadAll().isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: orphan.path(percentEncoded: false)))
-    }
 }

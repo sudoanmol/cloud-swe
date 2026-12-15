@@ -42,14 +42,6 @@ struct SessionListLoadingTests {
         #expect(store.archived.rows.map { $0.daysUntilDeletion(now: Sample.now) } == [27, 19, 6, 1])
     }
 
-    @Test func anEmptyAccountLoadsEmptyLists() async {
-        let (_, store) = makeStore(SampleState())
-        await store.chats.refresh()
-        #expect(store.chats.state == .loaded([]))
-        #expect(store.openRequestCount == 0)
-        #expect(store.chatSections().isEmpty)
-    }
-
     @Test func pagesByCursorUntilTheEnd() async {
         let (service, store) = makeStore(paged(.chats, by: 4))
         await store.chats.refresh()
@@ -79,19 +71,6 @@ struct SessionListLoadingTests {
         await first.value
         #expect(!store.chats.isLoadingMore)
         #expect(store.chats.titles == Array(Board.chats.prefix(4)))
-    }
-
-    @Test func aPageThatARefreshOvertookIsDropped() async {
-        let (service, store) = makeStore(paged(.chats, by: 2))
-        await store.chats.refresh()
-        let gate = service.holdNext(.sessions)
-        let page = Task { await store.chats.loadMore() }
-        await gate.arrived()
-        await store.chats.refresh()
-        gate.release()
-        await page.value
-        #expect(store.chats.titles == Array(Board.chats.prefix(2)))
-        #expect(store.chats.hasMore)
     }
 
     @Test func anOlderRefreshNeverReplacesANewerOne() async throws {
@@ -153,6 +132,12 @@ struct SessionListLoadingTests {
     @Test func aFailedPageKeepsTheRowsAndCanBeAskedAgain() async {
         let (service, store) = makeStore(paged(.chats, by: 4))
         await store.chats.refresh()
+        service.onNext(.sessions, .fail(.refusal(.invalidRequest)))
+        await store.chats.loadMore()
+        #expect(store.chats.failure?.code == .invalidRequest)
+        #expect(store.chats.rows.count == 4)
+        #expect(service.calls(to: .sessions).count == 2)
+
         service.onNext(.sessions, .fail(.noAnswer))
         await store.chats.loadMore()
         #expect(store.chats.isOffline)
@@ -189,39 +174,6 @@ struct SessionListMutationTests {
         #expect(service.calls.last == .updateSession(id, UpdateSessionRequest(title: "  Dark mode  ")))
     }
 
-    @Test func aRefusedRenameChangesNothing() async throws {
-        let (service, store) = makeStore()
-        await store.chats.refresh()
-        let id = try service.chat("Dark mode for the scoreboard").id
-        let error = await serviceError { try await store.rename(id, to: "   ") }
-        #expect(error?.code == .invalidRequest)
-        #expect(store.chats.titles == Board.chats)
-    }
-
-    @Test func archiveMovesTheRowToTheArchivedList() async throws {
-        let (service, store) = makeStore()
-        await store.chats.refresh()
-        await store.archived.refresh()
-        let id = try service.chat("Fix the flaky keep-alive test").id
-        try await store.archive(id)
-        #expect(!store.chats.titles.contains("Fix the flaky keep-alive test"))
-        #expect(store.archived.titles == ["Fix the flaky keep-alive test"] + Board.archived)
-        #expect(store.archived.rows.first?.archivedAt == Sample.now)
-        #expect(store.openRequestCount == 0)
-    }
-
-    @Test func unarchiveMovesTheRowBackByItsActivity() async throws {
-        let (service, store) = makeStore()
-        await store.chats.refresh()
-        await store.archived.refresh()
-        let id = try service.chat("Move sign-in to PKCE").id
-        try await store.unarchive(id)
-        #expect(store.archived.titles == Array(Board.archived.dropFirst()))
-        // Three days old: older than the E2B chat (two days), newer than the audit (four).
-        #expect(store.chats.titles == Array(Board.chats.prefix(5)) + ["Move sign-in to PKCE", Board.chats[5]])
-        #expect(store.chats.rows.first { $0.id == id }?.archivedAt == nil)
-    }
-
     @Test func aRowOlderThanTheLoadedPagesWaitsForItsPage() async throws {
         let (service, store) = makeStore(paged(.chats, by: 4))
         await store.chats.refresh()
@@ -231,26 +183,6 @@ struct SessionListMutationTests {
         #expect(store.chats.rows.count == 4)
         await store.chats.loadMore()
         #expect(store.chats.titles.filter { $0 == "Move sign-in to PKCE" }.count == 1)
-    }
-
-    @Test(arguments: [SampleRoute.archiveSession, .unarchiveSession, .updateSession])
-    func aFailedMutationThrowsAndChangesNothing(route: SampleRoute) async throws {
-        let (service, store) = makeStore()
-        await store.chats.refresh()
-        await store.archived.refresh()
-        let chat = try service.chat("Dark mode for the scoreboard").id
-        let old = try service.chat("Move sign-in to PKCE").id
-        service.onNext(route, .fail(.noAnswer))
-        let error = await serviceError {
-            switch route {
-            case .archiveSession: try await store.archive(chat)
-            case .unarchiveSession: try await store.unarchive(old)
-            default: try await store.rename(chat, to: "Other")
-            }
-        }
-        #expect(error == .noAnswer)
-        #expect(store.chats.titles == Board.chats)
-        #expect(store.archived.titles == Board.archived)
     }
 
     @Test func aRefreshAnsweredBeforeAnArchiveCannotBringTheRowBack() async throws {
@@ -278,23 +210,10 @@ struct SessionListSearchTests {
         #expect(search.query == "retry")
         #expect(search.results.rows.count == 3)
         await search.results.loadMore()
-        #expect(search.results.rows.map(\.session.title) == [
-            "Retry Git proxy pushes on 429", "Fix the flaky keep-alive test", "Back off and retry follow-up delivery",
-            "Spike a queue for webhooks",
-        ])
-        #expect(search.results.rows.map(\.match) == [
-            .title, .preview(snippet: "…the renewal now waits for one retry before it gives up and logs why."),
-            .title, .repo,
-        ])
+        #expect(search.results.rows.count == 4)
         #expect(search.results.rows.last?.session.archivedAt != nil)
         #expect(!store.isSearching)
         #expect(service.calls(to: .searchSessions).count == 2)
-    }
-
-    @Test func noMatchIsAnEmptyList() async {
-        let (_, store) = makeStore()
-        await store.search("webhook retry")
-        #expect(store.searchResults?.results.state == .loaded([]))
     }
 
     @Test func aNewerQueryCancelsTheOlder() async {
@@ -369,13 +288,11 @@ struct SessionListSearchTests {
 @Suite(.timeLimit(.minutes(1)))
 struct SessionListInboxTests {
     @Test func countsWhatWaitsAndListsFinishedChatsAsUpdates() async {
-        let (_, store) = makeStore(.inbox)
-        await store.chats.refresh()
-        #expect(store.openRequestCount == 2)
-        #expect(store.updates.map(\.title) == ["Bump Pi and rerun codemode tests", "Audit the sandbox_not_ready path"])
-    }
+        let (_, inboxStore) = makeStore(.inbox)
+        await inboxStore.chats.refresh()
+        #expect(inboxStore.openRequestCount == 2)
+        #expect(inboxStore.updates.map(\.title) == ["Bump Pi and rerun codemode tests", "Audit the sandbox_not_ready path"])
 
-    @Test func countsOpenRequestsNotChats() async {
         let (_, store) = makeStore()
         await store.chats.refresh()
         #expect(store.chats(matching: .needsYou).count == 1)

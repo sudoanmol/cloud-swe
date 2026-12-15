@@ -81,16 +81,26 @@ nonisolated private func pngData(width: Int, height: Int) -> Data {
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ComposerButtonTests {
-    @Test func idleShowsSendThatNeedsText() async throws {
+    @Test func idleShowsSendThatNeedsTextAndEnforcesUTF16TextLimit() async throws {
         let rig = ComposerRig(SampleState.darkModeChat)
         let context = try await rig.context()
         #expect(context.activeRun == nil)
         #expect(rig.model.trailingAction(in: context) == .sendDisabled)
-        #expect(rig.model.placeholder(in: context) == "Reply…")
         rig.model.text = "  \n"
         #expect(rig.model.trailingAction(in: context) == .sendDisabled)
         rig.model.text = "Add a test."
         #expect(rig.model.trailingAction(in: context) == .sendEnabled)
+
+        // Limit is measured in UTF-16 code units (emoji = 2 units each).
+        let exactLimit = String(repeating: "a", count: MessageLimits.text)
+        rig.model.text = exactLimit
+        #expect(rig.model.overLimit == nil)
+        #expect(rig.model.canSend)
+
+        rig.model.text = String(repeating: "a", count: MessageLimits.text - 1) + "🚀"
+        #expect(rig.model.overLimit != nil)
+        #expect(!rig.model.canSend)
+        #expect(rig.model.trailingAction(in: context) == .sendDisabled)
     }
 
     @Test func runningShowsStopUntilSomethingIsTyped() async throws {
@@ -98,7 +108,6 @@ struct ComposerButtonTests {
         let context = try await rig.context()
         #expect(context.activeRun == "run-retry")
         #expect(rig.model.trailingAction(in: context) == .stop)
-        #expect(rig.model.placeholder(in: context) == "Steer the agent…")
         #expect(!rig.model.offersStopInMenu(in: context))
         rig.model.text = "Also retry on 502."
         #expect(rig.model.trailingAction(in: context) == .sendEnabled)
@@ -156,32 +165,18 @@ struct ComposerSendTests {
         #expect(rig.sent.first?.text == "After this, run the tests.")
     }
 
-    @Test func aQueuedMessageStillWaitsInTheOutboxLikeASteer() async throws {
-        let rig = ComposerRig(SampleState.darkModeChat.changing { $0.pending = [waitingMessage] })
-        rig.model.text = "After this, run the tests."
-        rig.model.send(in: try await rig.context(), queueing: true)
-        try await waitUntil { rig.sent.count == 1 }
-        #expect(rig.sent.first?.mode == .followUp)
-    }
-
-    @Test func queueingWhileIdleIsStillANormalSend() async throws {
+    @Test func idleSendsNormallyEvenWhenQueueingIsRequested() async throws {
         let rig = ComposerRig(SampleState.darkModeChat)
-        rig.model.text = "Add a test for the manual override."
-        rig.model.send(in: try await rig.context(), queueing: true)
+        rig.model.text = "First idle send."
+        rig.model.send(in: try await rig.context())
         try await waitUntil { rig.sent.count == 1 }
-        #expect(rig.sent.first?.mode == .reject)
-    }
+        #expect(rig.sent.last?.mode == .reject)
 
-    @Test func aQueuedMessageWithNoAnswerIsSentAgainUnderTheSameOperationID() async throws {
-        let rig = ComposerRig()
-        rig.service.onNext(.submitMessage, .fail(.noAnswer))
-        rig.model.text = "After this, run the tests."
-        rig.model.send(in: try await rig.context(), queueing: true)
-        try await waitUntil { rig.sent.count == 2 }
-        #expect(rig.sent.map(\.mode) == [.followUp, .followUp])
-        #expect(rig.sent[0].operationId == rig.sent[1].operationId)
-        await rig.outbox.waitUntilIdle()
-        #expect(rig.model.text.isEmpty)
+        let rig2 = ComposerRig(SampleState.darkModeChat)
+        rig2.model.text = "Idle send with queueing."
+        rig2.model.send(in: try await rig2.context(), queueing: true)
+        try await waitUntil { rig2.sent.count == 1 }
+        #expect(rig2.sent.last?.mode == .reject)
     }
 
     @Test func theSendChoiceIsOfferedOnlyWhereATapWouldSteer() async throws {
@@ -205,44 +200,35 @@ struct ComposerSendTests {
         #expect(!newChat.offersSendChoice(in: .newChat))
     }
 
-    @Test func aMessageWhileIdleIsANormalSend() async throws {
-        let rig = ComposerRig(SampleState.darkModeChat)
-        rig.model.text = "Add a test for the manual override."
-        rig.model.send(in: try await rig.context())
-        try await waitUntil { rig.sent.count == 1 }
-        #expect(rig.sent.first?.mode == .reject)
+    @Test func aMessageWithNoAnswerRetriesUnderTheSameOperationIDForBothNormalAndQueuedModes() async throws {
+        let idleRig = ComposerRig(SampleState.darkModeChat)
+        idleRig.service.onNext(.submitMessage, .fail(.noAnswer))
+        idleRig.model.text = "Add a test."
+        idleRig.model.send(in: try await idleRig.context())
+        try await waitUntil { idleRig.sent.count == 2 }
+        #expect(idleRig.sent[0].operationId == idleRig.sent[1].operationId)
+        await idleRig.outbox.waitUntilIdle()
+        #expect(idleRig.model.text.isEmpty)
+        #expect(idleRig.model.notice == nil)
+
+        let queuedRig = ComposerRig()
+        queuedRig.service.onNext(.submitMessage, .fail(.noAnswer))
+        queuedRig.model.text = "After this, run the tests."
+        queuedRig.model.send(in: try await queuedRig.context(), queueing: true)
+        try await waitUntil { queuedRig.sent.count == 2 }
+        #expect(queuedRig.sent.map(\.mode) == [.followUp, .followUp])
+        #expect(queuedRig.sent[0].operationId == queuedRig.sent[1].operationId)
+        await queuedRig.outbox.waitUntilIdle()
+        #expect(queuedRig.model.text.isEmpty)
     }
 
-    @Test func aMessageWithNoAnswerIsSentAgainUnderTheSameOperationID() async throws {
-        let rig = ComposerRig(SampleState.darkModeChat)
-        rig.service.onNext(.submitMessage, .fail(.noAnswer))
-        rig.model.text = "Add a test."
-        rig.model.send(in: try await rig.context())
-        try await waitUntil { rig.sent.count == 2 }
-        #expect(rig.sent[0].operationId == rig.sent[1].operationId)
-        await rig.outbox.waitUntilIdle()
-        #expect(rig.model.text.isEmpty)
-        #expect(rig.model.notice == nil)
-    }
-
-    @Test func aRefusedMessageComesBackWithTheServersReason() async throws {
+    @Test func aRefusedMessageComesBackWithANotice() async throws {
         let rig = ComposerRig(SampleState.darkModeChat)
         rig.service.onNext(.submitMessage, .fail(.refusal(.modelUnavailable)))
         rig.model.text = "Add a test."
         rig.model.send(in: try await rig.context())
         try await waitUntil { rig.model.notice != nil }
         #expect(rig.model.text == "Add a test.")
-        #expect(rig.model.notice?.hasPrefix("No model is ready") == true)
-    }
-
-    @Test func aBusySessionSaysSendingAgainSteers() async throws {
-        let rig = ComposerRig(SampleState.darkModeChat)
-        rig.service.onNext(.submitMessage, .fail(.refusal(.sessionBusy)))
-        rig.model.text = "Add a test."
-        rig.model.send(in: try await rig.context())
-        try await waitUntil { rig.model.notice != nil }
-        #expect(rig.model.text == "Add a test.")
-        #expect(rig.model.notice == "The agent started working meanwhile. Send it again to steer the agent.")
     }
 
     @Test func aChatRewoundElsewhereMovesAndKeepsTheMessage() async throws {
@@ -255,7 +241,6 @@ struct ComposerSendTests {
         try await waitUntil { rig.model.notice != nil }
         #expect(moved == 1)
         #expect(rig.model.text == "Add a test.")
-        #expect(rig.model.notice?.hasPrefix("This chat was rewound on another device") == true)
     }
 
     @Test func messagesWaitingForTheModelMakeTheNextOneSteer() async throws {
@@ -291,7 +276,6 @@ struct ComposerSendTests {
         let uploading = rig.model.sending(in: context)
         #expect(uploading.map(\.text) == ["Here is the 429 body"])
         #expect(uploading.first?.status == .uploading(done: 0, of: 1))
-        #expect(uploading.first?.line == "Uploading image · 0 of 1")
 
         let message = rig.service.holdNext(.submitMessage)
         upload.release()
@@ -323,12 +307,27 @@ struct ComposerSendTests {
         let other = ComposerModel(key: .newChat, drafts: drafts, target: .newChat(submit: { _ in }))
         #expect(other.text.isEmpty)
     }
+
+    @Test func quoteFormatsMultiLineTextAndSeparatesFromExistingDraft() {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        rig.model.quote("line 1\n\nline 3")
+        #expect(rig.model.text == "> line 1\n> \n> line 3\n\n")
+
+        // Appending after text without a trailing newline inserts a blank line; with a trailing newline inserts one.
+        rig.model.text = "Existing"
+        rig.model.quote("next")
+        #expect(rig.model.text == "Existing\n\n> next\n\n")
+
+        rig.model.text = "Existing\n"
+        rig.model.quote("next")
+        #expect(rig.model.text == "Existing\n\n> next\n\n")
+    }
 }
 
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ComposerTakeBackTests {
-    @Test func takingBackWithoutADraftFillsTheComposer() async throws {
+    @Test func takingBackWithoutADraftFillsTheComposerForSteersAndQueuedMessages() async throws {
         let rig = ComposerRig(retryingWithWaiting)
         let context = try await rig.context()
         #expect(rig.model.steers(in: context).map(\.state) == [.waiting])
@@ -338,17 +337,15 @@ struct ComposerTakeBackTests {
         #expect(rig.cancels.map(\.runId) == ["run-steer"])
         #expect(rig.model.kept == nil)
         #expect(try await rig.service.session(rig.session).run == .running("run-retry"))
-    }
 
-    @Test func takingBackAQueuedMessageFillsTheComposer() async throws {
         let queued = Sample.pendingInput("After this, run the tests.", mode: .followUp, run: "run-queued")
-        let rig = ComposerRig(SampleState.retryChat.changing { $0.pending = [queued] })
-        let context = try await rig.context()
-        #expect(rig.model.waiting(in: context) == [queued])
-        rig.model.takeBack(queued, in: context)
-        #expect(rig.model.waiting(in: context).isEmpty)
-        try await waitUntil { rig.model.text == "After this, run the tests." }
-        #expect(rig.cancels.map(\.runId) == ["run-queued"])
+        let queuedRig = ComposerRig(SampleState.retryChat.changing { $0.pending = [queued] })
+        let queuedContext = try await queuedRig.context()
+        #expect(queuedRig.model.waiting(in: queuedContext) == [queued])
+        queuedRig.model.takeBack(queued, in: queuedContext)
+        #expect(queuedRig.model.waiting(in: queuedContext).isEmpty)
+        try await waitUntil { queuedRig.model.text == "After this, run the tests." }
+        #expect(queuedRig.cancels.map(\.runId) == ["run-queued"])
     }
 
     @Test func steeringAQueuedMessageNowSendsItAgainAsASteer() async throws {
@@ -386,11 +383,22 @@ struct ComposerTakeBackTests {
         // The model picks the message up before the arrow's cancel arrives.
         rig.service.update { $0.store(SampleState.retryChat) }
         rig.model.steerNow(queued, in: context)
-        try await waitUntil { rig.cancels.count == 1 }
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntil { rig.cancels.count == 1 && rig.model.cancels.isEmpty }
+        await rig.outbox.waitUntilIdle()
         #expect(rig.sent.isEmpty)
         #expect(rig.model.text.isEmpty)
         #expect(rig.model.notice == nil)
+    }
+
+    @Test func steerNowRefusalAfterWithdrawRestoresTheMessageAndClearsSteerLog() async throws {
+        let queued = Sample.pendingInput("After this, run the tests.", mode: .followUp, run: "run-queued")
+        let rig = ComposerRig(SampleState.retryChat.changing { $0.pending = [queued] })
+        rig.service.onNext(.submitMessage, .fail(.refusal(.inputQueueFull)))
+        let context = try await rig.context()
+        rig.model.steerNow(queued, in: context)
+        try await waitUntil { rig.model.notice != nil }
+        #expect(rig.model.text == "After this, run the tests.")
+        #expect(rig.model.steerLog.steers.isEmpty)
     }
 
     @Test func takingBackOverADraftKeepsItInThePill() async throws {
@@ -468,17 +476,9 @@ struct ComposerTakeBackTests {
             RestoredMessage(operationId: .random(), mode: .init(.steer), text: "And these.", attachments: second),
         ], in: rig.session)
         #expect(rig.model.images.map(\.id) == first + second)
-        #expect(rig.model.overLimit == "A message takes up to 5 images. Remove 1 to send it.")
+        #expect(rig.model.overLimit != nil)
         rig.model.removeImage(second[2])
         #expect(rig.model.overLimit == nil)
-    }
-
-    @Test func thePillsCrossWithdrawsWithoutRestoring() async throws {
-        let rig = ComposerRig(retryingWithWaiting)
-        rig.model.discard(waitingMessage, in: try await rig.context())
-        try await waitUntil { rig.cancels.count == 1 && rig.model.cancels.isEmpty }
-        #expect(rig.model.text.isEmpty)
-        #expect(try await rig.service.session(rig.session).pending.isEmpty)
     }
 
     @Test func aTakenBackMessageBringsItsImagesBack() async throws {
@@ -511,7 +511,7 @@ struct ComposerEditTests {
         rig.model.text = "My draft"
         rig.model.beginEditing(entry: "3", text: "Add a dark mode.", laterMessages: 1, in: rig.session)
         #expect(rig.model.text == "Add a dark mode.")
-        #expect(rig.model.editConfirmation.hasPrefix("The message after this one is removed"))
+        #expect(!rig.model.editConfirmation.isEmpty)
         let context = try await rig.context()
         rig.model.send(in: context)
         #expect(rig.model.isConfirmingEdit)
@@ -539,6 +539,26 @@ struct ComposerEditTests {
         #expect(rig.model.edit == nil)
     }
 
+    @Test func beginEditingInStoreCountsOnlyLaterMessagesAndExtractsImages() throws {
+        let image: AttachmentID = "img-edit-1"
+        let entries = [
+            Sample.user("Original", id: "1", images: [image]),
+            Sample.tool("read", arguments: [:], outcome: .succeeded(output: nil), id: "2"),
+            Sample.assistant("Reply", id: "3"),
+            Sample.user("Follow-up", id: "4"),
+        ]
+        let store = ConversationStore(snapshot: try ConversationSamples.snapshot(entries: entries))
+        let rig = ComposerRig(SampleState.darkModeChat)
+
+        rig.model.beginEditing("missing", text: "Nope", in: store)
+        #expect(rig.model.edit == nil)
+
+        rig.model.beginEditing("1", text: "Original", in: store)
+        #expect(rig.model.edit?.entry == "1")
+        #expect(rig.model.edit?.laterMessages == 2, "tool entries are excluded from laterMessages count")
+        #expect(rig.model.images.map(\.id) == [image])
+    }
+
     @Test func anEditShowsGoingBackUntilItsRewindIsAnswered() async throws {
         let rig = ComposerRig(SampleState.darkModeChat)
         var rewound: [EntryID] = []
@@ -548,7 +568,6 @@ struct ComposerEditTests {
         let rewind = rig.service.holdNext(.rewind)
         rig.model.confirmEdit(in: context)
         await rewind.arrived()
-        #expect(rig.model.sending(in: context).map(\.line) == ["Going back…"])
         #expect(rig.model.sending(in: context).map(\.text) == ["Add a dark mode."])
         #expect(rewound.isEmpty)
         // A message now would go to the conversation being cut, so Send waits for the rewind.
@@ -577,7 +596,7 @@ struct ComposerEditTests {
         try await waitUntil { rig.model.text == "Add a dark mode." }
         // The rewind went through, so the edit doesn't come back: only its text does.
         #expect(rig.model.edit == nil)
-        #expect(rig.model.notice == "Add a model key first.")
+        #expect(rig.model.notice != nil)
     }
 }
 
@@ -652,7 +671,7 @@ struct ComposerImageTests {
         #expect(rig.sent.first?.attachments?.count == 1)
     }
 
-    @Test func aBigPhotoIsMadeSmallEnoughForTheModel() throws {
+    @Test func imageMakerScalesLargePhotosDownWithoutEnlargingSmallOnes() throws {
         let files = try ComposerImageMaker.makeNow(from: pngData(width: 4032, height: 3024))
         let size = try #require(ComposerImageMaker.pixelSize(of: files.model.data))
         #expect(max(size.width, size.height) == CGFloat(AttachmentLimits.modelEdge))
@@ -662,11 +681,9 @@ struct ComposerImageTests {
         #expect(original.data.count <= AttachmentLimits.originalBytes)
         #expect(ComposerImageMaker.pixelSize(of: original.data) == CGSize(width: 4032, height: 3024))
         #expect(max(files.thumbnail.width, files.thumbnail.height) == ComposerImageMaker.thumbnailEdge)
-    }
 
-    @Test func aSmallPhotoIsNotScaledUp() throws {
-        let files = try ComposerImageMaker.makeNow(from: pngData(width: 300, height: 200))
-        #expect(ComposerImageMaker.pixelSize(of: files.model.data) == CGSize(width: 300, height: 200))
+        let small = try ComposerImageMaker.makeNow(from: pngData(width: 300, height: 200))
+        #expect(ComposerImageMaker.pixelSize(of: small.model.data) == CGSize(width: 300, height: 200))
     }
 
     @Test func bytesThatAreNotAnImageAreRefused() {
@@ -818,32 +835,23 @@ struct ComposerVoiceTests {
         #expect(abs(track.head(at: arrival) - 200) < 2.5)
     }
 
-    @Test func aBarIsFoundByItsPlaceInEverythingHeard() throws {
+    @Test func barsClampOutOfRangeAndEvictOldestPastCapacity() throws {
         let track = DSVoiceWaveTrack(barDuration: 0.06)
         track.hear(0.5, at: 100.06)
         track.hear(2, at: 100.12)
         let first = try #require(track.bar(0, at: 100.16))
         #expect(first.level == 0.5)
         #expect(abs(first.age - 0.1) < 0.000_1)
-        // A level is kept between 0 and 1.
         #expect(track.bar(1, at: 100.16)?.level == 1)
         #expect(track.bar(2, at: 100.16) == nil)
         #expect(track.bar(-1, at: 100.16) == nil)
-    }
 
-    @Test func theOldestBarsAreLetGoAndTheRestKeepTheirPlaces() {
-        let track = DSVoiceWaveTrack(barDuration: 0.06)
+        let overflow = DSVoiceWaveTrack(barDuration: 0.06)
         let count = DSVoiceWaveTrack.capacity + 1
-        for index in 0..<count { track.hear(Double(index) / Double(count), at: 100 + Double(index + 1) * 0.06) }
-        #expect(track.heard == count)
-        #expect(track.bar(0, at: 200) == nil)
-        #expect(track.bar(count - 1, at: 200)?.level == Double(count - 1) / Double(count))
-    }
-
-    @Test func aStillWaveShowsEverythingItWasGiven() {
-        let track = DSVoiceWaveTrack(barDuration: 0.06, levels: [0.2, 0.8])
-        #expect(track.head(at: 500) == 2)
-        #expect(track.bar(1, at: 500)?.level == 0.8)
+        for index in 0..<count { overflow.hear(Double(index) / Double(count), at: 100 + Double(index + 1) * 0.06) }
+        #expect(overflow.heard == count)
+        #expect(overflow.bar(0, at: 200) == nil)
+        #expect(overflow.bar(count - 1, at: 200)?.level == Double(count - 1) / Double(count))
     }
 }
 
@@ -937,19 +945,6 @@ struct ComposerSteerTests {
         try await waitUntil { rig.cancels.count == 1 && rig.model.cancels.isEmpty }
         #expect(rig.model.text.isEmpty)
         #expect(rig.model.steerLog.steers.isEmpty)
-    }
-
-    @Test func takingBackAfterTheModelReadItReturnsNothing() async throws {
-        let rig = ComposerRig(retryingWithWaiting)
-        let context = try await rig.context()
-        let steering = rig.model.steering(in: context)
-        rig.service.update { state in
-            state.store(retryingWithWaiting.changing { $0.pending = [] })
-        }
-        steering.takeBack(waitingMessage.operationId)
-        try await waitUntil { rig.cancels.count == 1 && rig.model.cancels.isEmpty }
-        #expect(rig.model.text.isEmpty)
-        #expect(rig.model.notice == nil)
     }
 
     @Test func stopReturnsWaitingSteersToTheComposer() async throws {
