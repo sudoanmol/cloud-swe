@@ -40,7 +40,9 @@ final class ChatModel {
             return
         }
         do {
-            hold(try await service.session(id).activeConversationId)
+            let conversation = try await service.session(id).activeConversationId
+            // The chat's creation may have answered meanwhile and opened it (`open(created:)`): keep that store.
+            if store == nil { hold(conversation) }
         } catch is CancellationError {
         } catch {
             failure = ChatErrorText.message(for: error)
