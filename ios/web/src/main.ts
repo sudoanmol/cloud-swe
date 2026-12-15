@@ -4,12 +4,14 @@
  * Purpose: One CodeView in one scroll area showing a list of diffs or one file, driven by the app through `window.codeViewer`.
  */
 
-import { CodeView, type CodeViewItem, registerCustomTheme } from '@pierre/diffs';
+import { CodeView, type CodeViewItem, preloadHighlighter, registerCustomTheme } from '@pierre/diffs';
 
-import { post } from './bridge.ts';
+import { mark, post } from './bridge.ts';
 import { DiffList, hideLibraryCounts } from './diff-list.ts';
 import { fileItem, FILE_ID } from './file-view.ts';
 import type { Appearance, DiffPayload, FilePayload } from './payload.ts';
+
+mark('script');
 
 registerCustomTheme('catppuccin-latte', () => import('@shikijs/themes/catppuccin-latte'));
 
@@ -22,6 +24,10 @@ if (root === null) throw new Error('index.html has no #root');
 let list: DiffList | undefined;
 let footer: HTMLElement | undefined;
 let waitingForRender = false;
+
+// The number of the content shown last. `rendered` carries it, so the app can tell this content's first draw from
+// the last one's when the page moves to another screen.
+let seq = 0;
 
 // T3 Code's options where they fit a phone (apps/web/src/components/DiffPanel.tsx): one column, no word-level
 // highlights, sticky file headers, files flush against each other. Everything else is the library's own look.
@@ -42,13 +48,30 @@ const viewer = new CodeView<undefined, undefined>({
     if (!waitingForRender) return;
     waitingForRender = false;
     // Two frames: the rows are in the DOM, then painted.
-    requestAnimationFrame(() => requestAnimationFrame(() => post({ type: 'rendered' })));
+    const shown = seq;
+    requestAnimationFrame(() => requestAnimationFrame(() => post({ type: 'rendered', seq: shown })));
   },
 });
 
 viewer.setup(root);
 
-function show(items: CodeViewItem<undefined>[], footerText: string | null): void {
+mark('setup');
+
+const themes = ['catppuccin-latte', 'catppuccin-mocha'];
+
+// Loads the highlighter, both themes and Shiki's JavaScript engine, with a grammar when one is named, so they are
+// ready by the time the app's read lands instead of loading one after another once the text arrives. A failure is an
+// unhandled rejection, which the app's error script reports.
+function preload(langs: string[]): void {
+  void preloadHighlighter({ themes, langs, preferredHighlighter: 'shiki-js' }).then(() =>
+    mark(langs.length === 0 ? 'highlighter' : `grammar ${langs.join(' ')}`),
+  );
+}
+
+preload([]);
+
+function show(items: CodeViewItem<undefined>[], footerText: string | null, shown: number): void {
+  seq = shown;
   footer ??= document.createElement('div');
   footer.className = 'list-footer';
   footer.textContent = footerText ?? '';
@@ -56,32 +79,33 @@ function show(items: CodeViewItem<undefined>[], footerText: string | null): void
   waitingForRender = items.length > 0;
   viewer.setItems(items);
 
-  if (items.length === 0) post({ type: 'rendered' });
-}
-
-function collapsedSet(json: string): Set<string> {
-  const paths: string[] = JSON.parse(json);
-
-  return new Set(paths);
+  if (items.length === 0) post({ type: 'rendered', seq: shown });
 }
 
 const api = {
-  showDiff(payloadJSON: string, collapsedJSON: string): void {
+  // The language of a file the app is still reading, so its grammar loads during the read.
+  prepare(language: string): void {
+    preload([language]);
+  },
+
+  showDiff(payloadJSON: string, collapsed: string[], shown: number): void {
+    mark('showDiff');
     const payload: DiffPayload = JSON.parse(payloadJSON);
     document.documentElement.dataset.mode = 'diff';
     list = new DiffList(payload);
-    show(list.items(collapsedSet(collapsedJSON)), payload.footer);
+    show(list.items(new Set(collapsed)), payload.footer, shown);
   },
 
-  setCollapsed(collapsedJSON: string): void {
-    for (const item of list?.changed(collapsedSet(collapsedJSON)) ?? []) viewer.updateItem(item);
+  setCollapsed(collapsed: string[]): void {
+    for (const item of list?.changed(new Set(collapsed)) ?? []) viewer.updateItem(item);
   },
 
-  showFile(payloadJSON: string): void {
+  showFile(payloadJSON: string, shown: number): void {
+    mark('showFile');
     const payload: FilePayload = JSON.parse(payloadJSON);
     document.documentElement.dataset.mode = 'file';
     list = undefined;
-    show([fileItem(payload)], null);
+    show([fileItem(payload)], null, shown);
 
     if (payload.highlight === null) {
       viewer.clearSelectedLines();
@@ -93,8 +117,16 @@ const api = {
     viewer.scrollTo({ type: 'range', id: FILE_ID, range: payload.highlight, align: 'center', behavior: 'instant' });
   },
 
-  setAppearance(appearanceJSON: string): void {
-    const appearance: Appearance = JSON.parse(appearanceJSON);
+  // Empties the page when its screen goes, so the next screen that takes it starts blank, at the top.
+  clear(): void {
+    list = undefined;
+    waitingForRender = false;
+    viewer.clearSelectedLines();
+    viewer.setItems([]);
+    root.scrollTop = 0;
+  },
+
+  setAppearance(appearance: Appearance): void {
     const style = document.documentElement.style;
     document.documentElement.dataset.theme = appearance.scheme;
     style.setProperty('--cv-scale', String(appearance.fontScale));

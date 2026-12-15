@@ -105,6 +105,12 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             // Leaving the chat with the keyboard up (to the panel's Changes or Files) left it up over a composer that
             // no longer rode on it when the chat came back. The keyboard goes down when the chat is left instead.
             .onDisappear { Self.dismissKeyboard() }
+            // Code is one tap from a chat (a file link, a step's sheet). Its page starts loading once the chat has
+            // settled, so the first file opens without the wait for a web view to start.
+            .task {
+                try? await Task.sleep(for: .seconds(2))
+                if !Task.isCancelled { CodeViewerPool.shared.prepare() }
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                 isKeyboardUp = true
             }

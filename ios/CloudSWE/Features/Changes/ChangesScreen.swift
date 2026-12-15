@@ -38,6 +38,7 @@ struct ChangesScreen: View {
                     .accessibilityAddTraits(.isHeader)
             }
         }
+        .onAppear { CodeViewerPool.shared.prepare() }
         .task(id: model.query) { await model.loadMissing() }
         .sheet(isPresented: $isComparing) {
             CompareSheet(model: model, repo: ChangesFormatting.repo(model.query.repo, in: session.repos))

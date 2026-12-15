@@ -13,12 +13,7 @@ struct ChangesDiff: View {
             ScrollView {
                 VStack(spacing: 0) {
                     summary
-                    CodeDiffView(
-                        files: changes.files.map(CodeDiffFile.init),
-                        collapsed: $model.collapsed,
-                        footer: ChangesFormatting.truncationNote(changes),
-                        strings: ChangesFormatting.diffStrings
-                    ) {
+                    CodeDiffView(payload: model.viewer?.payload, collapsed: $model.collapsed) {
                         isDrawn = true
                     }
                     .overlay {

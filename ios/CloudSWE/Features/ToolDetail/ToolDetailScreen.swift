@@ -43,6 +43,7 @@ struct ToolDetailScreen: View {
         .presentationCornerRadius(DSRadius.sheet)
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
+            CodeViewerPool.shared.prepare()
             if cache == nil, let session = store.session {
                 cache = ToolImageCache(service: service, session: session.id)
             }
@@ -81,6 +82,8 @@ private struct ToolDetailSheetContent: View, Equatable {
     @State private var copied = false
     @State private var copyTask: Task<Void, Never>?
     @State private var collapsed: Set<String> = []
+    /// The code viewer's payload, encoded off the main actor for the viewer it was made for.
+    @State private var encoded: (viewer: ToolDetailViewer, payload: String?)?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.detail == rhs.detail && lhs.session == rhs.session && lhs.cache === rhs.cache
@@ -247,13 +250,15 @@ private struct ToolDetailSheetContent: View, Equatable {
                 DSBannerCard(note, style: .error(systemImage: "exclamationmark.circle"))
             }
             Group {
+                let payload = encoded?.viewer == viewer ? encoded?.payload : nil
                 switch viewer {
-                case .file(let path, let text, _):
-                    CodeFileView(path: path, text: text)
-                case .diff(let file):
-                    CodeDiffView(files: [file], collapsed: $collapsed)
+                case .file(let path, _, _):
+                    CodeFileView(payload: payload, language: CodeLanguage.forPath(path)?.id)
+                case .diff:
+                    CodeDiffView(payload: payload, collapsed: $collapsed)
                 }
             }
+            .task(id: viewer) { encoded = (viewer, await viewer.payload()) }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous))
             .overlay {
@@ -345,6 +350,16 @@ nonisolated enum ToolDetailViewer: Hashable, Sendable {
                     patch: patch, patchTruncated: false))
         default:
             return nil
+        }
+    }
+
+    /// What the code viewer reads, encoded off the main actor. Nil when it did not encode.
+    func payload() async -> String? {
+        switch self {
+        case .file(let path, let text, _):
+            try? await CodeViewerPayload.file(path: path, text: text, highlight: nil)
+        case .diff(let file):
+            try? await CodeViewerPayload.diff([file], footer: nil, strings: .standard)
         }
     }
 

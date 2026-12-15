@@ -11,7 +11,7 @@ struct FileViewScreen: View {
     let lines: ClosedRange<Int>?
     let workspace: Workspace.State?
 
-    @State private var file: SandboxRead<FileContent>
+    @State private var file: SandboxRead<ShownFile>
     @State private var wrap: Bool
     @State private var copies = 0
     @State private var showsCopied = false
@@ -26,7 +26,11 @@ struct FileViewScreen: View {
         self.lines = lines
         self.workspace = workspace
         _wrap = State(initialValue: wrap)
-        _file = State(initialValue: SandboxRead { try await service.fileContent(in: session, FilePathQuery(path: path)) })
+        _file = State(initialValue: SandboxRead {
+            let content = try await service.fileContent(in: session, FilePathQuery(path: path))
+            CodeViewerLog.mark("file read")
+            return await ShownFile(content, highlight: lines)
+        })
     }
 
     var body: some View {
@@ -45,6 +49,7 @@ struct FileViewScreen: View {
                 FileTitle(path: path)
             }
         }
+        .onAppear { CodeViewerPool.shared.prepare(language: CodeLanguage.forPath(path)?.id) }
         .task { if file.value == nil { await file.load() } }
         .sensoryFeedback(.success, trigger: copies)
         .task(id: copies) {
@@ -99,10 +104,11 @@ struct FileViewScreen: View {
 
     @ViewBuilder private var content: some View {
         switch file.phase(workspace: workspace) {
-        case .loaded(let content):
+        case .loaded(let shown):
+            let content = shown.content
             switch content.kind {
-            case .text(let text):
-                CodeFileView(path: content.path, text: text, highlightedLines: lines, wrap: wrap) {
+            case .text:
+                CodeFileView(payload: shown.payload, wrap: wrap) {
                     isDrawn = true
                 }
                 .overlay {
@@ -137,7 +143,24 @@ struct FileViewScreen: View {
     }
 
     private var isText: Bool {
-        if case .text = file.value?.kind { true } else { false }
+        if case .text = file.value?.content.kind { true } else { false }
+    }
+}
+
+/// A file as the screen shows it: the server's answer, and for text the code viewer's payload, encoded once per read
+/// and off the main actor, so "Wrap" and "Copy path" redraw the screen without encoding the file again.
+nonisolated struct ShownFile: Sendable {
+    let content: FileContent
+    /// Nil for a file that isn't text, or one that did not encode, which leaves the viewer empty.
+    let payload: String?
+
+    init(_ content: FileContent, highlight: ClosedRange<Int>?) async {
+        self.content = content
+        if case .text(let text) = content.kind {
+            payload = try? await CodeViewerPayload.file(path: content.path, text: text, highlight: highlight)
+        } else {
+            payload = nil
+        }
     }
 }
 
