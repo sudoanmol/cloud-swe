@@ -75,4 +75,26 @@ struct ServerSentEventParserTests {
         var parser = ServerSentEventParser()
         #expect(bytes.flatMap { parser.feed([$0]) } == whole)
     }
+
+    @Test func aMegabyteFrameSplitInsideACharacterAndACRLFReadsWhole() throws {
+        // Two data lines of about half a megabyte each, made of 1-, 2- and 3-byte characters, ended with CRLF.
+        let half = String(repeating: "aé✓", count: 87_382)
+        let text = "event: live\r\nid: 1\r\ndata: \(half)\r\ndata: \(half)\r\n\r\n"
+        let bytes = Array(text.utf8)
+        #expect(bytes.count > 1_000_000)
+        let crlf = try #require(bytes.indices.first { bytes[$0] == 13 && bytes[$0 + 1] == 10 && $0 > 100 })
+        let insideCheck = try #require(bytes.indices.first { bytes[$0] == 0xE2 }) + 1
+        let insideAcute = try #require((bytes.count / 2..<bytes.count).first { bytes[$0] == 0xC3 }) + 1
+        // Cut between a CR and its LF, inside a 3-byte and a 2-byte character, and in odd-sized pieces after.
+        var cuts = [insideCheck, crlf + 1, insideAcute].sorted()
+        cuts += stride(from: insideAcute + 4_093, to: bytes.count, by: 65_521)
+        var parser = ServerSentEventParser()
+        var frames: [ServerSentEvent] = []
+        var start = 0
+        for cut in cuts + [bytes.count] {
+            frames += parser.feed(bytes[start..<cut])
+            start = cut
+        }
+        #expect(frames == [ServerSentEvent(event: "live", data: half + "\n" + half, id: "1")])
+    }
 }
