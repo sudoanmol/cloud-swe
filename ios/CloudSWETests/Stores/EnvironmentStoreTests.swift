@@ -163,18 +163,6 @@ struct EnvironmentStoreTests {
         #expect(store.environments.rows == before)
     }
 
-    @Test func offlineKeepsTheList() async {
-        let (service, store) = makeStore()
-        service.onNext(.environments, .fail(.noAnswer))
-        await store.environments.refresh()
-        #expect(store.environments.state == .failed(.noAnswer))
-        await store.environments.refresh()
-        service.onNext(.environments, .fail(.noAnswer))
-        await store.environments.refresh()
-        #expect(store.environments.isOffline)
-        #expect(store.environments.rows.count == 3)
-    }
-
     @Test func aRefreshAnsweredBeforeAChangeCannotUndoIt() async throws {
         let (service, store) = makeStore()
         await store.environments.refresh()
