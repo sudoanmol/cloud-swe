@@ -6,32 +6,14 @@ typealias ComposerImageSource = @Sendable () async throws -> Data
 
 /// Dictation in progress. The words show in the composer as they are heard; nothing is typed in until done.
 struct ComposerListening: Equatable {
-    static let bars = 32
-
-    let startedAt: Date
     /// The composer's text when listening began; the words heard go after it.
     let before: String
     var settled = ""
     var volatile = ""
-    /// The newest loudness levels, oldest first, for the wave.
-    private(set) var levels: [Double] = []
-    /// How many levels have been heard in all. It names each bar, so the wave slides by one as a level arrives.
-    private(set) var heard = 0
-
-    mutating func hear(level: Double) {
-        heard += 1
-        levels.append(level)
-        if levels.count > Self.bars { levels.removeFirst(levels.count - Self.bars) }
-    }
 
     /// The text before, then the settled words; the volatile ones follow in grey.
     var settledText: String { Self.join(before, settled) }
     var fullText: String { Self.join(before, settled + volatile) }
-
-    func elapsed(at date: Date) -> String {
-        let seconds = max(0, Int(date.timeIntervalSince(startedAt)))
-        return String(format: "%d:%02d", seconds / 60, seconds % 60)
-    }
 
     private static func join(_ before: String, _ heard: String) -> String {
         let heard = heard.trimmingCharacters(in: .whitespaces)
@@ -136,7 +118,8 @@ extension ComposerModel {
         let transcriber = makeTranscriber()
         self.transcriber = transcriber
         notice = nil
-        setListening(ComposerListening(startedAt: now(), before: text))
+        wave = DSVoiceWaveTrack(barDuration: VoiceMeter.slot)
+        setListening(ComposerListening(before: text))
         listenTask = Task {
             do {
                 for try await event in try await transcriber.start() {
@@ -181,9 +164,10 @@ extension ComposerModel {
         case .words(let settled, let volatile):
             listening.settled = settled
             listening.volatile = volatile
+            setListening(listening)
         case .level(let level):
-            listening.hear(level: level)
+            // The wave reads its track once a frame, so a level changes nothing the composer observes.
+            wave.hear(level)
         }
-        setListening(listening)
     }
 }

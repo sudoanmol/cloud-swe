@@ -16,6 +16,7 @@
 //   CodeText.swift      — DSInlineCode, DSCodeBlock & DSCodeLine (space-only wrapping with hanging indent, never mid-word), DSCodeWrapper.
 //   Shimmer.swift       — .dsShimmer(): the highlight that sweeps across a live line of text, still under Reduce Motion.
 //   ComposerShell.swift — DSComposerShell (normal + voice listening modes, attachments, fixed bottom row), DSComposerBannerStrip, DSTodoStrip.
+//   VoiceWave.swift     — DSVoiceWave and its DSVoiceWaveTrack: the bars that run across the composer while it listens.
 
 import CoreText
 import Foundation
@@ -83,9 +84,6 @@ nonisolated enum DSMotion {
 
     /// Momentum spring for sheets and docked surfaces.
     static let sheet: Animation = .spring(response: 0.34, dampingFraction: 0.86)
-
-    /// The voice wave's slide to its next bar: even, and as long as one bar's worth of sound.
-    static let wave: Animation = .linear(duration: 0.09)
 
     /// Returns a subtle opacity-friendly linear transition when Reduce Motion is enabled.
     static func adaptive(_ animation: Animation = standard, reduceMotion: Bool) -> Animation {

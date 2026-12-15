@@ -119,8 +119,8 @@ actor OnDeviceTranscriber: Transcribing {
         nonisolated(unsafe) let converter = converter
         let meter = OSAllocatedUnfairLock(initialState: VoiceMeter())
         return { buffer, time in
-            let (power, frames) = power(of: buffer)
-            if let level = meter.withLock({ $0.hear(power: power, frames: frames, sampleRate: sampleRate) }) {
+            let heard = samples(of: buffer)
+            for level in meter.withLock({ $0.hear(heard, sampleRate: sampleRate) }) {
                 events.yield(.level(level))
             }
             guard let converted = try? converter.convert(AVAudioPCMBuffer(copying: buffer), at: time) else { return }
@@ -128,12 +128,10 @@ actor OnDeviceTranscriber: Transcribing {
         }
     }
 
-    /// The sum of the buffer's samples squared, and how many there were: what `VoiceMeter` measures loudness from.
-    private nonisolated static func power(of buffer: AVReadOnlyAudioPCMBuffer) -> (Float, Int) {
-        guard case .float(let samples) = buffer.channelData(0) else { return (0, 0) }
+    /// The buffer's first channel, which `VoiceMeter` measures loudness from.
+    private nonisolated static func samples(of buffer: AVReadOnlyAudioPCMBuffer) -> [Float] {
+        guard case .float(let samples) = buffer.channelData(0) else { return [] }
         let count = min(Int(buffer.frameLength), samples.count)
-        var sum: Float = 0
-        for index in 0..<count { sum += samples[index] * samples[index] }
-        return (sum, count)
+        return (0..<count).map { samples[$0] }
     }
 }

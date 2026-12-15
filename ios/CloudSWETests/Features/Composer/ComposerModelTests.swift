@@ -693,8 +693,7 @@ struct ComposerVoiceTests {
         try await waitUntil { rig.model.listening?.volatile == " and 503" }
         #expect(rig.model.listening?.settledText == "Note: Also retry on 502")
         #expect(rig.model.listening?.fullText == "Note: Also retry on 502 and 503")
-        #expect(rig.model.listening?.levels == [0.5])
-        #expect(rig.model.listening?.elapsed(at: Sample.now.addingTimeInterval(67)) == "1:07")
+        #expect(rig.model.wave.heard == 1)
         #expect(rig.model.trailingAction(in: try await rig.context()) == .sendDisabled)
 
         await rig.model.finishListening()
@@ -745,18 +744,21 @@ struct ComposerVoiceTests {
     @Test func aSoftVoiceStillLiftsTheBars() {
         var meter = VoiceMeter()
         _ = settle(&meter, at: -62, slots: 20)
-        // 20 dB over the room: on the old fixed scale (-50 to 0 dB) this was 0.16, a bar barely off the floor.
+        // 20 dB over the room: on a fixed scale (-50 to 0 dB) this was 0.16, a bar barely off the floor.
         let soft = meter.level(decibels: -42, seconds: VoiceMeter.slot)
         #expect(soft > 0.6)
     }
 
-    @Test func aLoudVoiceFillsTheBarAndItsSofterSyllablesShowUnderIt() {
+    @Test func aBarIsItsShareOfTheLoudestTheVoiceHasBeen() {
         var meter = VoiceMeter()
         _ = settle(&meter, at: -62, slots: 20)
         let loud = meter.level(decibels: -20, seconds: VoiceMeter.slot)
         #expect(loud == 1)
-        let softer = meter.level(decibels: -35, seconds: VoiceMeter.slot)
-        #expect(softer > 0.4 && softer < 0.8)
+        // 6 dB down is half as loud, and half the bar: syllables differ in height instead of all standing full.
+        let softer = meter.level(decibels: -26, seconds: VoiceMeter.slot)
+        #expect(softer > 0.45 && softer < 0.55)
+        let softest = meter.level(decibels: -35, seconds: VoiceMeter.slot)
+        #expect(softest > 0.15 && softest < 0.25)
         // A pause between words drops back to nothing.
         let pause = meter.level(decibels: -62, seconds: VoiceMeter.slot)
         #expect(pause == 0)
@@ -766,32 +768,82 @@ struct ComposerVoiceTests {
         var meter = VoiceMeter()
         _ = settle(&meter, at: -62, slots: 20)
         _ = meter.level(decibels: -5, seconds: VoiceMeter.slot)
-        let justAfter = meter.level(decibels: -40, seconds: VoiceMeter.slot)
-        _ = settle(&meter, at: -62, slots: 200)
-        let later = meter.level(decibels: -40, seconds: VoiceMeter.slot)
-        #expect(later > justAfter)
+        let justAfter = meter.level(decibels: -30, seconds: VoiceMeter.slot)
+        #expect(justAfter < 0.1)
+        // Five seconds on, the same voice lifts its bars again.
+        _ = settle(&meter, at: -62, slots: Int(5 / VoiceMeter.slot))
+        let later = meter.level(decibels: -30, seconds: VoiceMeter.slot)
+        #expect(later > 0.5)
     }
 
-    @Test func aLevelComesOncePerSlotOfAudioHoweverLongTheBuffersAre() {
+    @Test func aLevelComesOncePerSlotOfAudioHoweverTheSamplesAreCut() {
+        // 60 ms at 48 kHz is 2,880 samples. Buffers of 1,024 complete a slot on the third, and again on the sixth.
         var short = VoiceMeter()
-        // 1,024 samples at 48 kHz is 21 ms: five of them make one 90 ms slot.
-        let levels = (0..<10).compactMap { _ in short.hear(power: 1, frames: 1024, sampleRate: 48_000) }
-        #expect(levels.count == 2)
+        let counts = (0..<6).map { _ in short.hear(Array(repeating: 0.1, count: 1024), sampleRate: 48_000).count }
+        #expect(counts == [0, 0, 1, 0, 0, 1])
+        // One buffer of a tenth of a second holds a whole slot, and two of them hold three.
         var long = VoiceMeter()
-        let whole = long.hear(power: 1, frames: 4800, sampleRate: 48_000)
-        #expect(whole != nil)
-        let empty = long.hear(power: 0, frames: 0, sampleRate: 48_000)
-        #expect(empty == nil)
+        let first = long.hear(Array(repeating: 0.1, count: 4800), sampleRate: 48_000)
+        let second = long.hear(Array(repeating: 0.1, count: 4800), sampleRate: 48_000)
+        #expect(first.count == 1)
+        #expect(second.count == 2)
+        #expect(long.hear([], sampleRate: 48_000).isEmpty)
     }
 }
 
-@Suite struct ComposerListeningWaveTests {
-    @Test func theWaveKeepsTheNewestBarsAndCountsEveryLevelHeard() {
-        var listening = ComposerListening(startedAt: Sample.now, before: "")
-        for index in 0..<(ComposerListening.bars + 5) { listening.hear(level: Double(index)) }
-        #expect(listening.levels.count == ComposerListening.bars)
-        #expect(listening.levels.first == 5)
-        #expect(listening.heard == ComposerListening.bars + 5)
+/// The wave's track on a made-up clock, with bars of 60 ms.
+@MainActor
+@Suite struct VoiceWaveTrackTests {
+    @Test func theWaveRunsByTheClockHoweverLateALevelArrives() {
+        let track = DSVoiceWaveTrack(barDuration: 0.06)
+        // The first bar's sound ran from 100.00 to 100.06 and its level arrived at once.
+        track.hear(0.5, at: 100.06)
+        #expect(abs(track.head(at: 100.06) - 1) < 0.000_1)
+        // The next two arrive together and late, as one long buffer hands them over: the wave keeps its pace, moved
+        // by less than a fifth of a bar.
+        track.hear(0.6, at: 100.25)
+        track.hear(0.7, at: 100.25)
+        #expect(abs(track.head(at: 100.25) - 0.25 / 0.06) < 0.2)
+        #expect(track.heard == 3)
+    }
+
+    @Test func aSoundThatRunsSlowIsFollowed() {
+        // Every level comes 6 ms later than the clock says it should: the newest bar still lands where it is drawn.
+        let track = DSVoiceWaveTrack(barDuration: 0.06)
+        var arrival = 100.0
+        for _ in 0..<200 {
+            arrival += 0.066
+            track.hear(0.5, at: arrival)
+        }
+        #expect(abs(track.head(at: arrival) - 200) < 2.5)
+    }
+
+    @Test func aBarIsFoundByItsPlaceInEverythingHeard() throws {
+        let track = DSVoiceWaveTrack(barDuration: 0.06)
+        track.hear(0.5, at: 100.06)
+        track.hear(2, at: 100.12)
+        let first = try #require(track.bar(0, at: 100.16))
+        #expect(first.level == 0.5)
+        #expect(abs(first.age - 0.1) < 0.000_1)
+        // A level is kept between 0 and 1.
+        #expect(track.bar(1, at: 100.16)?.level == 1)
+        #expect(track.bar(2, at: 100.16) == nil)
+        #expect(track.bar(-1, at: 100.16) == nil)
+    }
+
+    @Test func theOldestBarsAreLetGoAndTheRestKeepTheirPlaces() {
+        let track = DSVoiceWaveTrack(barDuration: 0.06)
+        let count = DSVoiceWaveTrack.capacity + 1
+        for index in 0..<count { track.hear(Double(index) / Double(count), at: 100 + Double(index + 1) * 0.06) }
+        #expect(track.heard == count)
+        #expect(track.bar(0, at: 200) == nil)
+        #expect(track.bar(count - 1, at: 200)?.level == Double(count - 1) / Double(count))
+    }
+
+    @Test func aStillWaveShowsEverythingItWasGiven() {
+        let track = DSVoiceWaveTrack(barDuration: 0.06, levels: [0.2, 0.8])
+        #expect(track.head(at: 500) == 2)
+        #expect(track.bar(1, at: 500)?.level == 0.8)
     }
 }
 

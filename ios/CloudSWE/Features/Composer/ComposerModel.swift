@@ -28,6 +28,8 @@ final class ComposerModel {
     /// A plain line shown above the composer after something didn't work.
     var notice: String?
     private(set) var listening: ComposerListening?
+    /// The voice wave's levels for the dictation under way: a new track each time listening starts.
+    @ObservationIgnored var wave = DSVoiceWaveTrack(barDuration: VoiceMeter.slot)
     /// True while the new-chat screen's `submit` runs. The draft is in the box and can't be changed.
     private(set) var isSubmitting = false
     /// The messages this chat steered into a running turn, which the transcript shows as bubbles.

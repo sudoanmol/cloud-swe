@@ -35,12 +35,12 @@ struct DSComposerSendChoice: Identifiable {
 }
 
 /// Input mode of `DSComposerShell`.
-nonisolated enum DSComposerMode: Equatable, Sendable {
+enum DSComposerMode {
     case text
-    /// Voice dictation mode: cancel, live waveform, mono timer, confirm.
-    /// `first` is the place of the first bar in everything heard so far: it grows by one as each level arrives, which
-    /// is what lets the wave slide instead of redrawing.
-    case listening(elapsed: String, levels: [CGFloat], first: Int = 0)
+    /// Voice dictation: cancel, the live wave, confirm.
+    case listening(DSVoiceWaveTrack)
+
+    var isListening: Bool { if case .listening = self { true } else { false } }
 }
 
 // MARK: - Composer Shell
@@ -118,10 +118,15 @@ struct DSComposerShell: View {
             switch mode {
             case .text:
                 standardBottomRow
-            case .listening(let elapsed, let levels, let first):
-                voiceBottomRow(elapsed: elapsed, levels: levels, first: first)
+                    .transition(rowChange)
+            case .listening(let wave):
+                voiceBottomRow(wave: wave)
+                    .transition(rowChange)
             }
         }
+        .animation(DSMotion.adaptive(DSMotion.snappy, reduceMotion: reduceMotion), value: mode.isListening)
+        // A tick as dictation starts and as it ends.
+        .sensoryFeedback(.impact(weight: .light), trigger: mode.isListening)
         .padding(.top, DSSpacing.md)
         .padding(.horizontal, DSSpacing.md)
         .padding(.bottom, DSSpacing.md)
@@ -129,6 +134,11 @@ struct DSComposerShell: View {
             in: RoundedRectangle(cornerRadius: DSRadius.dock, style: .continuous),
             docked: true
         )
+    }
+
+    /// How the bottom row gives way to the voice bar and back.
+    private var rowChange: AnyTransition {
+        reduceMotion ? .opacity : AnyTransition(.blurReplace)
     }
 
     private var contentOpacity: Double {
@@ -212,19 +222,14 @@ struct DSComposerShell: View {
         }
     }
 
-    private func voiceBottomRow(elapsed: String, levels: [CGFloat], first: Int) -> some View {
+    private func voiceBottomRow(wave: DSVoiceWaveTrack) -> some View {
         HStack(spacing: DSSpacing.sm) {
             composerIconButton(systemName: "xmark", accessibilityLabel: "Discard voice input") {
                 onCancelVoice?()
             }
 
-            waveformView(levels: levels, first: first)
+            DSVoiceWave(track: wave)
                 .accessibilityHidden(true)
-
-            Text(elapsed)
-                .font(DSType.footnote)
-                .monospacedDigit()
-                .foregroundStyle(DSColor.textSecondary)
 
             Button {
                 onConfirmVoice?()
@@ -239,27 +244,6 @@ struct DSComposerShell: View {
             .buttonStyle(DSPressButtonStyle(.icon))
             .accessibilityLabel("Keep transcribed text")
         }
-    }
-
-    /// The voice wave: one bar per level, the newest at the right edge. A bar keeps its height for as long as it
-    /// shows and is named by its place in everything heard, so each new level slides the whole wave one bar to the
-    /// left, the way a recorder's wave runs, instead of every bar changing height at once.
-    private func waveformView(levels: [CGFloat], first: Int) -> some View {
-        let bars = levels.isEmpty ? [0.2, 0.4, 0.7, 0.9, 0.5, 0.3, 0.6, 0.85, 0.4, 0.25] : levels
-        return HStack(spacing: DSSpacing.xs) {
-            ForEach(Array(zip(first..., bars)), id: \.0) { _, rawLevel in
-                let clamped = min(max(rawLevel, 0), 1)
-                Capsule()
-                    .fill(clamped > 0.08 ? DSColor.accent : DSColor.grabber)
-                    .frame(width: 3, height: reduceMotion ? 10 : (4 + clamped * 22))
-                    .transition(.opacity)
-            }
-        }
-        // A narrow composer shows the newest bars: the oldest run off its left edge.
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .frame(height: DSSize.tagHeight)
-        .clipped()
-        .animation(reduceMotion ? nil : DSMotion.wave, value: first)
     }
 
     private func composerIconButton(

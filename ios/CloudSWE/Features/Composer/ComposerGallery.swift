@@ -87,16 +87,20 @@ private enum ComposerGallery {
         }
     }
 
-    /// A voice as the microphone hears it: three phrases with pauses between, measured by the real meter from a quiet
-    /// room at -62 dB, one level every slot.
+    /// A voice as the microphone hears it: a sentence spoken by the Mac's own voice, about 28 dB under full scale in
+    /// a room at -60 dB, as its loudness in dB for each slot. The real meter turns it into levels.
     static var speakingScript: ScriptedTranscriber {
-        let room: Float = -62
-        let phrases: [[Float]] = [
-            [-38, -30, -27, -33, -29, -41, -31, -26, -35, -44], [-36, -28, -31, -25, -39, -30, -34],
-            [-42, -33, -29, -37, -27, -31, -45, -30, -28, -36, -40],
+        let heard: [Float] = [
+            -60, -60, -60, -60, -60, -60, -60, -60, -30, -26, -26, -31, -36, -26, -28, -27, -25, -29, -40, -27, -27,
+            -27, -27, -27, -26, -36, -41, -26, -27, -28, -32, -27, -27, -38, -37, -26, -25, -26, -26, -28, -47, -29,
+            -27, -27, -33, -28, -27, -30, -46, -29, -27, -27, -29, -33, -46, -60, -60, -60, -32, -26, -29, -43, -27,
+            -27, -33, -58, -28, -29, -27, -27, -27, -29, -31, -36, -33, -27, -42, -33, -44, -26, -26, -33, -31, -26,
+            -31, -42, -28, -30, -32, -40, -44, -60, -60, -60, -51, -36, -29, -26, -26, -27, -29, -33, -37, -26, -27,
+            -30, -49, -29, -27, -29, -42, -35, -25, -24, -25, -27, -32, -27, -29, -30, -26, -27, -26, -28, -44, -30,
+            -29, -32, -26, -27, -28, -27, -27, -28, -30, -30, -37, -59, -60, -60, -60, -29, -27, -26, -27, -27, -29,
+            -29, -43, -31, -27, -29, -37, -50, -30, -27, -27, -28, -34, -57, -60, -60, -60, -60, -60, -60, -60, -60,
         ]
         var meter = VoiceMeter()
-        let heard = phrases.flatMap { $0 + Array(repeating: room, count: 6) }
         return ScriptedTranscriber(
             heard.map { .level(meter.level(decibels: $0, seconds: VoiceMeter.slot)) },
             final: "Also retry on 502 and 503.", pace: .seconds(VoiceMeter.slot))
