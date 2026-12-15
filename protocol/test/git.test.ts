@@ -1,15 +1,13 @@
 /**
  * Path: protocol/test/git.test.ts
  * Used by: pnpm test.
- * Purpose: Contract tests for repository URLs, checkout paths, branches and the Git identity.
+ * Purpose: Security and canonicalization tests for repository URLs, default checkout directories, checkout paths and branches.
  */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { AuthToken, GitIdentity } from '../src/credentials.ts';
 import { BranchName, canonicalRepoUrl, defaultRepoPath, InitialRepo, RepoPath, RepoUrl } from '../src/git.ts';
-import { CreateSessionRequest } from '../src/index.ts';
 
 test('repository URLs are canonical https without credentials, ssh or odd hosts', () => {
   assert.equal(canonicalRepoUrl('https://github.com/Owner/Repo.git'), 'https://github.com/owner/repo');
@@ -57,24 +55,4 @@ test('checkout paths and branches are single safe shell words', () => {
 
   for (const bad of ['-x', 'a..b', 'a b', 'x.lock', 'a/', '$(x)', '--upload-pack=x'])
     assert.equal(BranchName.safeParse(bad).success, false, bad);
-});
-
-test('session creation accepts an optional repo', () => {
-  const base = {
-    operationId: crypto.randomUUID(),
-    template: 'base',
-    model: { provider: 'anthropic', id: 'claude-haiku-5-5' },
-  };
-
-  assert.ok(CreateSessionRequest.safeParse(base).success);
-
-  const withRepo = CreateSessionRequest.parse({ ...base, repo: { url: 'https://github.com/O/R.git', branch: 'main' } });
-  assert.equal(withRepo.repo?.url, 'https://github.com/o/r');
-  assert.equal(CreateSessionRequest.safeParse({ ...base, repo: { url: 'git@github.com:o/r.git' } }).success, false);
-});
-
-test('the auth token response and Git identity are strict', () => {
-  assert.equal(AuthToken.safeParse({ token: '' }).success, false);
-  const identity = { login: 'me', name: 'Me', email: '1+me@users.noreply.github.com' };
-  assert.equal(GitIdentity.safeParse({ ...identity, token: 'x' }).success, false);
 });

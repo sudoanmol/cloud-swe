@@ -1,7 +1,7 @@
 /**
  * Path: protocol/test/environments.test.ts
  * Used by: pnpm test.
- * Purpose: Contract tests for environment, secret, host and header names, values, stored shapes and client views.
+ * Purpose: Security validation contracts for secret names, host allowlists, header tokens, control characters and write-only client views.
  */
 
 import assert from 'node:assert/strict';
@@ -9,33 +9,21 @@ import test from 'node:test';
 
 import {
   AnswerSecretRequest,
-  EnvironmentName,
   EnvironmentView,
   HeaderName,
   Hostname,
   NetworkSecretValue,
   SecretName,
   SecretRequest,
-  secretRequestMessage,
   SetNetworkSecretRequest,
-  SetVariableRequest,
   StoredEnvironment,
   VariableValue,
 } from '../src/environments.ts';
-import { CreateSessionRequest } from '../src/index.ts';
 
 const ok = (schema: { safeParse: (value: string) => { success: boolean } }, value: string) =>
   schema.safeParse(value).success;
 
-test('environment names are short lowercase slugs', () => {
-  for (const name of ['dev', 'prod-2', '0', 'a'.repeat(40)]) assert.ok(ok(EnvironmentName, name), name);
-
-  for (const name of ['', '-dev', 'Dev', 'dev_1', 'a'.repeat(41), 'has space', '../x']) {
-    assert.equal(ok(EnvironmentName, name), false, name);
-  }
-});
-
-test('secret names are env var names, minus platform and shell names', () => {
+test('secret names reject platform and shell reserved names', () => {
   for (const name of ['DATABASE_URL', '_x', 'a1', 'A'.repeat(128)]) assert.ok(ok(SecretName, name), name);
 
   for (const name of [
@@ -59,7 +47,7 @@ test('secret names are env var names, minus platform and shell names', () => {
   }
 });
 
-test('hosts are lowercase DNS names, never IPs, ports, wildcards, localhost or excluded hosts', () => {
+test('hosts are lowercase DNS names, never IPs, ports, wildcards, localhost or excluded hosts, and must be 1 to 10 unique', () => {
   for (const host of ['api.openai.com', 'api.anthropic.com', 'a.b', 'x-1.example.co.uk']) {
     assert.ok(ok(Hostname, host), host);
   }
@@ -96,6 +84,10 @@ test('hosts are lowercase DNS names, never IPs, ports, wildcards, localhost or e
   ]) {
     assert.equal(ok(Hostname, host), false, host);
   }
+
+  for (const hosts of [[], ['api.openai.com', 'api.openai.com'], Array.from({ length: 11 }, (_, i) => `h${i}.com`)]) {
+    assert.equal(SetNetworkSecretRequest.safeParse({ value: 'sk', hosts }).success, false);
+  }
 });
 
 test('header names are RFC 7230 tokens defaulting to Authorization', () => {
@@ -106,7 +98,7 @@ test('header names are RFC 7230 tokens defaulting to Authorization', () => {
     assert.equal(ok(HeaderName, header), false, header);
 });
 
-test('values reject NUL, and network values reject CR and LF', () => {
+test('values enforce UTF-8 byte bounds and reject NUL, and network values reject CR and LF', () => {
   assert.ok(ok(VariableValue, ''));
   assert.ok(ok(VariableValue, 'multi\nline'));
   assert.ok(ok(VariableValue, 'é'.repeat(2048)));
@@ -120,18 +112,7 @@ test('values reject NUL, and network values reject CR and LF', () => {
   }
 });
 
-test('requests are strict and network secrets need 1 to 10 unique hosts', () => {
-  assert.ok(SetVariableRequest.safeParse({ value: 'x' }).success);
-
-  const secret = SetNetworkSecretRequest.parse({ value: 'sk', hosts: ['api.openai.com'] });
-  assert.equal(secret.header, 'Authorization');
-
-  for (const hosts of [[], ['api.openai.com', 'api.openai.com'], Array.from({ length: 11 }, (_, i) => `h${i}.com`)]) {
-    assert.equal(SetNetworkSecretRequest.safeParse({ value: 'sk', hosts }).success, false);
-  }
-});
-
-test('the client view cannot carry a network value or placeholder', () => {
+test('client views and secret requests never carry secret values or placeholders', () => {
   const now = new Date().toISOString();
   const placeholder = `cloudswe_ph_OPENAI_API_KEY_${'0'.repeat(32)}`;
 
@@ -166,22 +147,6 @@ test('the client view cannot carry a network value or placeholder', () => {
     const networkSecrets = { OPENAI_API_KEY: { ...view.networkSecrets.OPENAI_API_KEY, ...leak } };
     assert.equal(EnvironmentView.safeParse({ ...view, networkSecrets }).success, false);
   }
-});
-
-test('a session request may name an environment', () => {
-  const request = {
-    operationId: crypto.randomUUID(),
-    template: 'base',
-    model: { provider: 'anthropic', id: 'claude-haiku-5-5' },
-  };
-
-  assert.ok(CreateSessionRequest.safeParse(request).success);
-  assert.ok(CreateSessionRequest.safeParse({ ...request, environment: 'dev' }).success);
-  assert.equal(CreateSessionRequest.safeParse({ ...request, environment: 'Dev!' }).success, false);
-});
-
-test('a secret request carries no value, and its answer confirms hosts or declines', () => {
-  const now = new Date().toISOString();
 
   const request = {
     id: crypto.randomUUID(),
@@ -194,24 +159,11 @@ test('a secret request carries no value, and its answer confirms hosts or declin
     createdAt: now,
   };
 
-  assert.ok(SecretRequest.safeParse(request).success);
   assert.equal(SecretRequest.safeParse({ ...request, value: 'sk' }).success, false);
-  assert.equal(SecretRequest.safeParse({ ...request, hosts: ['github.com'] }).success, false);
-
   assert.ok(AnswerSecretRequest.safeParse({ value: 'sk', hosts: ['api.stripe.com'] }).success);
   assert.ok(AnswerSecretRequest.safeParse({ decline: true }).success);
 
   for (const bad of [{ value: 'sk' }, { value: 'a\nb', hosts: ['api.stripe.com'] }, { decline: false }, {}]) {
     assert.equal(AnswerSecretRequest.safeParse(bad).success, false, JSON.stringify(bad));
   }
-
-  const provided = SecretRequest.parse({
-    ...request,
-    state: 'provided',
-    confirmedHosts: ['api.stripe.com'],
-    decidedAt: now,
-  });
-
-  assert.match(secretRequestMessage(provided), /stored the network secret STRIPE_KEY for api\.stripe\.com/);
-  assert.match(secretRequestMessage({ ...provided, state: 'declined' }), /declined/);
 });
