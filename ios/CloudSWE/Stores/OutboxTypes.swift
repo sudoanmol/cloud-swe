@@ -117,23 +117,6 @@ nonisolated struct OutboxReturned: Sendable {
     let error: ServiceError
 }
 
-/// Retry schedule for attempts that got no answer or an unconfirmed 503: 1, 2, 4, 8, then every 15 seconds.
-nonisolated enum OutboxBackoff {
-    static let delays: [Duration] = [
-        .seconds(1),
-        .seconds(2),
-        .seconds(4),
-        .seconds(8),
-        .seconds(15),
-    ]
-
-    /// Delay after the 1-based failed attempt (`1` -> 1 s, `2` -> 2 s, `3` -> 4 s, `4` -> 8 s, `5+` -> 15 s).
-    static func delay(afterAttempt attempt: Int) -> Duration {
-        let index = max(0, min(attempt - 1, delays.count - 1))
-        return delays[index]
-    }
-}
-
 /// How an outbox attempt failure is handled.
 nonisolated enum OutboxFailureDisposition: Equatable, Sendable {
     /// Outcome is unknown; keep the item and retry with the same operation ID and body.
@@ -145,33 +128,14 @@ nonisolated enum OutboxFailureDisposition: Equatable, Sendable {
 }
 
 nonisolated enum OutboxRetryPolicy {
-    /// Server 503 codes where the server could not confirm whether the mutation took effect.
-    static let retryableCodes: Set<ApiErrorCode> = [
-        .messageUnconfirmed,
-        .cancelUnconfirmed,
-        .sandboxCreationUnconfirmed,
-    ]
-
     static func classify(_ error: ServiceError) -> OutboxFailureDisposition {
-        switch error {
-        case .noAnswer:
-            .retry
-        case .signedOut:
-            .signedOut
-        case .api(let code, _, _):
-            if let known = code.known, retryableCodes.contains(known) {
-                .retry
-            } else {
-                .final(error)
-            }
-        case .badAnswer(let status):
-            // A gateway 502/503/504 without an ApiError body leaves the origin outcome unknown.
-            if status == 502 || status == 503 || status == 504 {
-                .retry
-            } else {
-                .final(error)
-            }
-        }
+        if error == .signedOut { return .signedOut }
+        if error.isUnanswered { return .retry }
+        // A 2xx the app couldn't read: the server took the request, but its receipt is lost. It is sent again under
+        // the same ID, which returns the same receipt, and never ends as a refusal: a refused message goes back to the
+        // composer, and sending it from there would run it twice.
+        if case .badAnswer(let status) = error, (200..<300).contains(status) { return .retry }
+        return .final(error)
     }
 }
 

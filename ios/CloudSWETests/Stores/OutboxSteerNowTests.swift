@@ -58,6 +58,7 @@ struct OutboxSteerNowTests {
                 operationId: message.operationId, conversation: chat, body: try JSONEncoder.cloudSWE.encode(message)),
         ])
         #expect(outbox.pending.isEmpty)
+        await outbox.waitUntilIdle()
         #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
     }
 
@@ -107,6 +108,7 @@ struct OutboxSteerNowTests {
             .submitMessage(
                 operationId: message.operationId, conversation: chat, body: try JSONEncoder.cloudSWE.encode(message))
         ])
+        await outbox2.waitUntilIdle()
         #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
     }
 
@@ -142,6 +144,7 @@ struct OutboxSteerNowTests {
             .submitMessage(
                 operationId: message.operationId, conversation: chat, body: try JSONEncoder.cloudSWE.encode(message)),
         ])
+        await outbox2.waitUntilIdle()
         #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
     }
 
@@ -162,6 +165,7 @@ struct OutboxSteerNowTests {
         #expect(await service.calls.count == 1)
         #expect(outbox.pending.isEmpty)
         #expect(returned.isEmpty)
+        await outbox.waitUntilIdle()
         #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
     }
 
@@ -186,6 +190,7 @@ struct OutboxSteerNowTests {
         await outbox2.waitUntilIdle()
         #expect(await service2.calls.count == 1)
         #expect(returned.isEmpty)
+        await outbox2.waitUntilIdle()
         #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
     }
 
@@ -202,6 +207,7 @@ struct OutboxSteerNowTests {
         #expect(receipt == nil)
         #expect(await service.calls.count == 1)
         #expect(outbox.pending.isEmpty)
+        await outbox.waitUntilIdle()
         #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
     }
 
@@ -233,6 +239,7 @@ struct OutboxSteerNowTests {
         #expect(returned.first?.message.attachments == queued.attachments)
         #expect(returned.first?.images.isEmpty == true)
         #expect(returned.first?.error == refusal)
+        await outbox2.waitUntilIdle()
         #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
     }
 }

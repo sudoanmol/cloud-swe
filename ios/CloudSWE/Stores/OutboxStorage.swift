@@ -181,10 +181,15 @@ nonisolated struct OutboxStorage: Sendable {
         }
     }
 
-    /// Atomically updates an already-saved `item.json` (for example, marking an attachment upload confirmed).
-    func update(_ record: OutboxRecord) throws {
-        let data = try JSONEncoder.cloudSWE.encode(record)
-        try data.write(to: recordURL(for: record.operationId), options: Self.writeOptions)
+    /// Atomically updates an already-saved `item.json` (for example, marking an attachment upload confirmed). A record
+    /// whose folder is gone stays gone: the atomic write needs the folder.
+    func update(_ record: OutboxRecord) {
+        do {
+            let data = try JSONEncoder.cloudSWE.encode(record)
+            try data.write(to: recordURL(for: record.operationId), options: Self.writeOptions)
+        } catch {
+            Self.logger.error("Failed to update outbox item \(record.operationId.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// Removes the operation's folder, including `item.json` and any saved image files.

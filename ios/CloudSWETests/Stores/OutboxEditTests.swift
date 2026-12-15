@@ -48,6 +48,7 @@ struct OutboxEditTests {
                 operationId: message.operationId, conversation: rewound, body: try JSONEncoder.cloudSWE.encode(message)),
         ])
         #expect(outbox.pending.isEmpty)
+        await outbox.waitUntilIdle()
         #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
     }
 
@@ -85,6 +86,7 @@ struct OutboxEditTests {
                 operationId: message.operationId, conversation: rewound, body: try JSONEncoder.cloudSWE.encode(message)),
         ])
         #expect(outbox2.pending.isEmpty)
+        await outbox2.waitUntilIdle()
         #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
     }
 
@@ -124,6 +126,7 @@ struct OutboxEditTests {
             .submitMessage(
                 operationId: message.operationId, conversation: rewound, body: try JSONEncoder.cloudSWE.encode(message))
         ])
+        await outbox2.waitUntilIdle()
         #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
     }
 
@@ -147,6 +150,7 @@ struct OutboxEditTests {
         #expect(outbox.pending.isEmpty)
         // Its caller heard, so nothing is handed back on top.
         #expect(returned.isEmpty)
+        await outbox.waitUntilIdle()
         #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
     }
 }
@@ -200,6 +204,7 @@ struct OutboxReturnTests {
         #expect(returned.first?.images == [image])
         #expect(returned.first?.error == refusal)
         #expect(outbox.pending.isEmpty)
+        await outbox.waitUntilIdle()
         #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
     }
 

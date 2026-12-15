@@ -85,11 +85,13 @@ final class AppModel {
 
     /// The app is in the foreground again: lists fetched a moment ago stay as they are.
     func becameActive() async {
+        outbox.retryNow()
         await sessions.refreshLoaded(ifOlderThan: SessionListStore.foregroundRefreshAfter)
     }
 
     /// The network is back: whatever failed for want of it loads again.
     func connectionRestored() async {
+        outbox.retryNow()
         async let lists: Void = sessions.refreshLoaded()
         async let environments: Void = reload(environments.environments)
         async let key: Void = reloadKey()
