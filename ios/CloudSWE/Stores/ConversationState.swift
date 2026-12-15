@@ -146,13 +146,14 @@ nonisolated struct ConversationState: Equatable, Sendable {
 
     /// Rule 5: each entry replaces the held one with its ID, or is appended. An old ID can come again: a tool entry
     /// whose outcome changed.
+    ///
+    /// The held entry is looked for from the newest back: one that comes again is nearly always among the last few,
+    /// and a new one costs a pass over the IDs, with no table of every ID built per event.
     private mutating func merge(_ incoming: [Entry]) {
-        var positions = Dictionary(entries.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         for entry in incoming {
-            if let position = positions[entry.id] {
+            if let position = entries.lastIndex(where: { $0.id == entry.id }) {
                 entries[position] = entry
             } else {
-                positions[entry.id] = entries.count
                 entries.append(entry)
             }
         }
