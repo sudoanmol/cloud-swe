@@ -54,6 +54,7 @@ struct ChatHost: View {
                 if let session = store.session { ChatMenuSlot(chat: chat, session: session, context: context) }
             }
         )
+        .environment(\.listedChat, chat.listed)
         // The server's session now says what was picked, or something else changed it: stop showing the pick.
         .onChange(of: store.session?.model) { chat.pickedModel = nil }
         // What the person watches here is read, up to the newest message, so the list doesn't call it unread after.

@@ -18,6 +18,8 @@ final class ChatModel {
     /// Where the person was in the transcript when they left, and the rows they had opened. The screen reads it
     /// once, when it opens, so nothing watches it.
     @ObservationIgnored var place = TranscriptPlace()
+    /// The chat's row in the list when it was opened from one: what its header says until its session arrives.
+    @ObservationIgnored private(set) var listed: SessionSummary?
 
     @ObservationIgnored private let service: any CloudService
     @ObservationIgnored private let sessions: SessionListStore
@@ -36,6 +38,7 @@ final class ChatModel {
         failure = nil
         let listed = (sessions.chats.rows + sessions.archived.rows).first { $0.id == id }
         if let listed {
+            self.listed = listed
             hold(listed.activeConversationId)
             return
         }
