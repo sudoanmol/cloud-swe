@@ -1,4 +1,3 @@
-import Combine
 import Foundation
 import Testing
 
@@ -205,12 +204,70 @@ struct BackgroundOutputModelTests {
         let (state, session, command) = running()
         let model = BackgroundOutputModel(session: session.id, commandID: command.id, service: SampleService(state))
         var seen: [BackgroundCommand] = []
-        let subscription = BackgroundCommandReads.commands(in: session.id).sink { seen.append($0) }
-        defer { subscription.cancel() }
+        let token = BackgroundCommandReads.listen(in: session.id) { seen.append($0) }
+        await model.load()
+        BackgroundCommandReads.stop(token, in: session.id)
+        await model.refresh()
+
+        // Only while the list listened.
+        #expect(seen.map(\.id) == [command.id])
+    }
+
+    // MARK: Held output
+
+    @Test func aReadChangesOnlyTheLastChunkAndAddsNewOnes() async throws {
+        let (state, session, command) = running()
+        let lines = (0..<120).map { "line \($0)" }
+        var long = state
+        long.outputs[command.id] = Sample.backgroundOutput(lines.joined(separator: "\n") + "\n", command: command)
+        let service = SampleService(long)
+        let model = BackgroundOutputModel(session: session.id, commandID: command.id, service: service)
+        await model.load()
+        let before = model.chunks
+        #expect(before.map(\.lines.count) == [50, 50, 21])
+
+        let more = (lines + ["line 120", "line 121"]).joined(separator: "\n") + "\n"
+        service.update { $0.outputs[command.id] = Sample.backgroundOutput(more, command: command) }
+        await model.refresh()
+
+        #expect(Array(model.chunks.prefix(2)) == Array(before.prefix(2)))
+        #expect(model.chunks.map(\.id) == before.map(\.id))
+        #expect(model.chunks.last?.lines.suffix(3) == ["line 120", "line 121", ""])
+        #expect(model.text == more)
+    }
+
+    @Test func aLongLogKeepsItsNewestOutputAndSaysTheRestIsntShown() async throws {
+        let (state, session, command) = running()
+        let line = String(repeating: "x", count: 99)
+        let first = (0..<3_000).map { "\($0) \(line)" }.joined(separator: "\n") + "\n"
+        var long = state
+        long.outputs[command.id] = Sample.backgroundOutput(first, command: command)
+        let service = SampleService(long)
+        let model = BackgroundOutputModel(session: session.id, commandID: command.id, service: service)
 
         await model.load()
+        #expect(first.utf8.count > BackgroundOutputModel.keptBytes)
+        #expect(model.isTrimmed)
+        #expect(model.text.utf8.count <= BackgroundOutputModel.keptBytes)
+        #expect(model.text.hasSuffix("2999 \(line)\n"))
 
-        #expect(seen.map(\.id) == [command.id])
+        service.update { $0.outputs[command.id] = Sample.backgroundOutput(first + "the newest\n", command: command) }
+        await model.refresh()
+        #expect(model.text.utf8.count <= BackgroundOutputModel.keptBytes)
+        #expect(model.text.hasSuffix("2999 \(line)\nthe newest\n"))
+    }
+
+    @Test func aLineLongerThanTheLogKeepsItsEnd() async throws {
+        let (state, session, command) = running()
+        let huge = String(repeating: "a", count: BackgroundOutputModel.keptBytes) + "the end"
+        var long = state
+        long.outputs[command.id] = Sample.backgroundOutput(huge, command: command)
+        let model = BackgroundOutputModel(session: session.id, commandID: command.id, service: SampleService(long))
+
+        await model.load()
+        #expect(model.isTrimmed)
+        #expect(model.text.utf8.count == BackgroundOutputModel.keptBytes)
+        #expect(model.text.hasSuffix("the end"))
     }
 
     @Test func followingStopsWhenTheServerNoLongerKnowsTheCommand() async {

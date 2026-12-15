@@ -8,7 +8,7 @@ struct SessionPanelModelTests {
     @Test func aRunningSandboxIsReadOnceWithoutPatches() async throws {
         let (state, session) = running()
         let service = SampleService(state)
-        let model = SessionPanelModel(session: session, service: service)
+        let model = SessionPanelModel(session: session, service: service, kept: KeptChangeTotals())
 
         #expect(model.changes == .loading)
         await model.load()
@@ -30,7 +30,7 @@ struct SessionPanelModelTests {
 
     @Test func aSleepingSandboxIsNotReadAtAll() async {
         let service = SampleService(.chats)
-        let model = SessionPanelModel(session: SampleState.darkModeChat, service: service)
+        let model = SessionPanelModel(session: SampleState.darkModeChat, service: service, kept: KeptChangeTotals())
 
         #expect(model.changes == .asleep)
         await model.load()
@@ -41,7 +41,7 @@ struct SessionPanelModelTests {
     @Test func aChatWithoutARepositoryReadsNothing() async {
         let service = SampleService(.chats)
         let session = Sample.session(title: "Try E2B desktop sandboxes", workspace: .running, repos: [])
-        let model = SessionPanelModel(session: session, service: service)
+        let model = SessionPanelModel(session: session, service: service, kept: KeptChangeTotals())
 
         #expect(model.changes == .noRepository)
         await model.load()
@@ -52,11 +52,36 @@ struct SessionPanelModelTests {
         let (state, session) = running()
         let service = SampleService(state)
         service.onEvery(.changes, .fail(.refusal(.sandboxDeleted)))
-        let model = SessionPanelModel(session: session, service: service)
+        let model = SessionPanelModel(session: session, service: service, kept: KeptChangeTotals())
 
         await model.load()
         #expect(model.changes == .unavailable)
         #expect(service.calls(to: .changes).count == 1)
+    }
+
+    @Test func theNextOpenShowsTheLastTotalsAtOnceAndReadsAgainBehindThem() async throws {
+        let (state, session) = running()
+        let service = SampleService(state)
+        let kept = KeptChangeTotals()
+        let first = SessionPanelModel(session: session, service: service, kept: kept)
+        await first.load()
+        let before = try #require(state.changes).totals
+
+        let fewer = Sample.changes(files: [Sample.fileChange()])
+        let after = fewer.totals
+        #expect(after != before)
+        service.update { $0.changes = fewer }
+        let next = SessionPanelModel(session: session, service: service, kept: kept)
+        #expect(next.changes == .loaded(before))
+        await next.load()
+        #expect(next.changes == .loaded(after))
+        #expect(service.calls(to: .changes).count == 2)
+
+        // A failed read keeps what was shown.
+        service.onEvery(.changes, .fail(.noAnswer))
+        let offline = SessionPanelModel(session: session, service: service, kept: kept)
+        await offline.load()
+        #expect(offline.changes == .loaded(after))
     }
 
     private func running() -> (SampleState, Session) {
