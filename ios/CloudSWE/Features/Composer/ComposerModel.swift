@@ -76,8 +76,8 @@ final class ComposerModel {
     }
 
     var draft: ComposerDraft {
-        get { saved.draft }
-        set { saved.draft = newValue }
+        get { drafts.slot(key).draft }
+        set { drafts.slot(key).draft = newValue }
     }
 
     var text: String {
@@ -86,8 +86,8 @@ final class ComposerModel {
     }
 
     var images: [ComposerImage] { draft.images }
-    var kept: ComposerDraft? { saved.kept }
-    var edit: ComposerEdit? { saved.edit }
+    var kept: ComposerDraft? { drafts.slot(key).kept }
+    var edit: ComposerEdit? { drafts.slot(key).edit }
 
     // MARK: The send-or-stop button
 
