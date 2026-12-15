@@ -290,7 +290,7 @@ nonisolated extension SampleBox {
     func snapshot(of conversation: ConversationRef) throws -> Snapshot {
         Snapshot(
             conversationId: conversation.conversation, session: try knownSession(conversation),
-            history: try state.history(of: conversation, before: nil, limit: HistoryLimits.page),
+            history: try state.history(of: conversation, before: nil, limit: state.snapshotEntries),
             live: state.live[conversation] ?? Sample.live(tools: []))
     }
 }
@@ -320,7 +320,7 @@ nonisolated extension SampleState {
             else { throw ServiceError.refusal(.invalidCursor) }
             end = index
         }
-        let start = max(0, end - min(limit, pageSize ?? HistoryLimits.page))
+        let start = max(0, end - min(limit, pageSize ?? limit))
         return HistoryResponse(
             entries: Array(held[start..<end]),
             nextCursor: start > 0 ? Cursor(prefix + held[start].id.rawValue) : nil)

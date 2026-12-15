@@ -16,8 +16,8 @@ struct RootView: View {
         if options.screen != nil {
             GalleryHost(options: options)
                 .environment(Navigator())
-        } else if options.usesSampleData {
-            SampleApp(state: options.usesWorstCaseData ? .worstCase : .chats)
+        } else if let sample = options.sample {
+            SampleApp(state: sample.state)
         } else {
             LiveApp(server: options.server)
         }
@@ -106,6 +106,16 @@ private struct SampleApp: View {
 
     var body: some View {
         AppShell(app: app)
+    }
+}
+
+private extension LaunchOptions.SampleAccount {
+    var state: SampleState {
+        switch self {
+        case .chats: .chats
+        case .worstCase: .worstCase
+        case .stress: .stress
+        }
     }
 }
 
