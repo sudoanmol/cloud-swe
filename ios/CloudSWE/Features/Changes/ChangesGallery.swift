@@ -1,17 +1,13 @@
+#if DEBUG
 import SwiftUI
 
 extension GalleryCatalog {
     /// The gallery entries this folder owns: Changes, the Compare sheet and their states.
     static var changes: [GalleryEntry] {
-        #if DEBUG
         changesScreens + compareSheets
-        #else
-        []
-        #endif
     }
 }
 
-#if DEBUG
 extension GalleryCatalog {
     private static var changesScreens: [GalleryEntry] {
         [

@@ -1,10 +1,10 @@
+#if DEBUG
 import SwiftUI
 
 extension GalleryCatalog {
     /// Inbox and Inbox empty, plus the loading and failed states.
     static var inbox: [GalleryEntry] {
-        #if DEBUG
-        return [
+        [
             GalleryEntry("inbox", title: "Inbox") {
                 let sample = InboxSample(
                     .inbox, name: "default",
@@ -24,13 +24,9 @@ extension GalleryCatalog {
                 InboxScreen(store: sample.store, requests: sample.requests, readState: sample.read)
             },
         ]
-        #else
-        return []
-        #endif
     }
 }
 
-#if DEBUG
 /// The sample service, store and read state one gallery entry runs on.
 @MainActor
 private struct InboxSample {

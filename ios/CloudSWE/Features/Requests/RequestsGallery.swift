@@ -1,17 +1,13 @@
+#if DEBUG
 import SwiftUI
 
 extension GalleryCatalog {
     /// The gallery entries this folder owns. One per screen and state.
     static var requests: [GalleryEntry] {
-        #if DEBUG
         RequestsGallery.entries
-        #else
-        []
-        #endif
     }
 }
 
-#if DEBUG
 private enum RequestsGallery {
     static var entries: [GalleryEntry] {
         [

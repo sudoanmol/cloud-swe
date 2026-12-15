@@ -1,18 +1,14 @@
+#if DEBUG
 import Observation
 import SwiftUI
 
 extension GalleryCatalog {
     /// The screens this folder owns: Settings and Environment, plus their loading and failed states.
     static var settings: [GalleryEntry] {
-        #if DEBUG
         SettingsGallery.entries
-        #else
-        []
-        #endif
     }
 }
 
-#if DEBUG
 private enum SettingsGallery {
     static var entries: [GalleryEntry] {
         [

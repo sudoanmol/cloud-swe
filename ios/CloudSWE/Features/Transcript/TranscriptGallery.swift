@@ -1,17 +1,13 @@
+#if DEBUG
 import SwiftUI
 
 extension GalleryCatalog {
     /// The gallery entries this folder owns. One per screen and state.
     static var transcript: [GalleryEntry] {
-        #if DEBUG
         TranscriptGallery.entries
-        #else
-        []
-        #endif
     }
 }
 
-#if DEBUG
 private enum TranscriptGallery {
     typealias S = TranscriptSamples
 

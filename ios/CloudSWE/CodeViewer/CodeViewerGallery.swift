@@ -1,17 +1,13 @@
+#if DEBUG
 import SwiftUI
 
 extension GalleryCatalog {
     /// The code viewer on its own, on sample data: `-screen code-diff` and `-screen code-file`.
     static var codeViewer: [GalleryEntry] {
-        #if DEBUG
         codeViewerEntries
-        #else
-        []
-        #endif
     }
 }
 
-#if DEBUG
 extension GalleryCatalog {
     private static var codeViewerEntries: [GalleryEntry] {
         [
