@@ -48,6 +48,15 @@ struct AppShell: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await requests.refresh(ifOlderThan: InboxRequests.refreshAfter) } }
         }
+        .alert(
+            app.navigator.refusal?.title ?? "",
+            isPresented: Binding { app.navigator.refusal != nil } set: { if !$0 { app.navigator.refusal = nil } },
+            presenting: app.navigator.refusal
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { refusal in
+            Text(refusal.message)
+        }
         .onOpenURL { url in
             if let session = ChatDeepLink.session(in: url) { app.navigator.show(chat: session) }
         }

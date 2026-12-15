@@ -67,17 +67,16 @@ final class ChatMenuModel {
 
     // MARK: Archive
 
-    /// Archives the chat. True when it is archived, so the caller can leave the chat.
-    func archive(_ session: Session) async -> Bool {
+    /// Archives the chat. The person has already left it, so a refusal is returned for the screen they are on now
+    /// rather than kept here; the chat is back in Chats by then.
+    func archive(_ session: Session) async -> Refusal? {
         do {
             try await store.archive(session.id)
-            return true
+            return nil
         } catch is CancellationError {
-            return false
+            return nil
         } catch {
-            failure = Failure(
-                title: "Couldn't archive the chat", message: ChatText.failure(ServiceError(thrown: error)))
-            return false
+            return Refusal(title: "Couldn't archive the chat", message: ChatText.failure(ServiceError(thrown: error)))
         }
     }
 
