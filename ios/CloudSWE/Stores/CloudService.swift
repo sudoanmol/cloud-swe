@@ -40,22 +40,15 @@ nonisolated struct StreamMessage: Hashable, Sendable {
     let event: SessionEvent
 }
 
-/// What `GET …/operations/:operationId` answers: the receipt of the operation that ID named.
-nonisolated enum OperationLookup: Hashable, Sendable {
-    case message(OperationReceipt)
-    case cancel(CancelRunResponse)
-}
-
 /// An image's bytes with the media type the server sent.
 nonisolated struct AttachmentBytes: Hashable, Sendable {
     let data: Data
     let mediaType: String
 }
 
-/// The three reads a conversation's transcript is built from. `ConversationStore` needs nothing else, so its tests
-/// script only these.
+/// The two reads a conversation's transcript is built from: the stream, whose first event is a snapshot, and older
+/// pages. `ConversationStore` needs nothing else, so its tests script only these.
 nonisolated protocol ConversationFeed: Sendable {
-    func snapshot(of conversation: ConversationRef) async throws -> Snapshot
     func history(of conversation: ConversationRef, _ query: PageQuery) async throws -> HistoryResponse
     /// The conversation's events until the connection ends. The stream finishes by throwing when the connection
     /// drops or the server closes it; it never reconnects by itself. `ConversationStore` decides when and how.
@@ -76,7 +69,6 @@ nonisolated protocol CloudService: ConversationFeed {
     func updateSession(_ id: SessionID, _ request: UpdateSessionRequest) async throws -> Session
     func archiveSession(_ id: SessionID) async throws -> Session
     func unarchiveSession(_ id: SessionID) async throws -> Session
-    func operation(_ id: OperationID, in session: SessionID) async throws -> OperationLookup
 
     // One conversation
     func submitMessage(_ request: SubmitMessageRequest, to conversation: ConversationRef) async throws -> OperationReceipt

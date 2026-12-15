@@ -90,16 +90,6 @@ nonisolated extension SampleService {
         }
     }
 
-    func operation(_ id: OperationID, in session: SessionID) async throws -> OperationLookup {
-        try await answer(.operation(id, session)) { box in
-            switch box.receipts[id] {
-            case .message(_, let conversation, let receipt) where conversation.session == session: .message(receipt)
-            case .cancel(_, let conversation, let response) where conversation.session == session: .cancel(response)
-            default: throw ServiceError.refusal(.operationNotFound)
-            }
-        }
-    }
-
     // MARK: One conversation
 
     /// Idle, the message becomes an entry and starts a run. Busy, it waits in `pending`, or is refused in `reject` mode.
@@ -244,10 +234,6 @@ nonisolated extension SampleService {
             box.receipts[request.operationId] = .rewind(request, conversation, receipt)
             return receipt
         }
-    }
-
-    func snapshot(of conversation: ConversationRef) async throws -> Snapshot {
-        try await answer(.snapshot(conversation)) { box in try box.snapshot(of: conversation) }
     }
 
     func history(of conversation: ConversationRef, _ query: PageQuery) async throws -> HistoryResponse {

@@ -44,16 +44,6 @@ nonisolated extension APIClient {
         try await send(Call(.post, Self.sessionPath(id, "unarchive")))
     }
 
-    /// The receipt is a message's or a cancellation's; its `action` says which.
-    func operation(_ id: OperationID, in session: SessionID) async throws -> OperationLookup {
-        let answer = try await answer(Call(.get, Self.sessionPath(session, "operations", id.rawValue)))
-        switch try Self.decode(ReceiptKind.self, answer.data, status: answer.status).action {
-        case .known(.submitMessage): return .message(try Self.decode(OperationReceipt.self, answer.data, status: answer.status))
-        case .known(.cancelRun): return .cancel(try Self.decode(CancelRunResponse.self, answer.data, status: answer.status))
-        default: throw ServiceError.badAnswer(status: answer.status)
-        }
-    }
-
     // MARK: One conversation
 
     func submitMessage(_ request: SubmitMessageRequest, to conversation: ConversationRef) async throws -> OperationReceipt {
@@ -70,10 +60,6 @@ nonisolated extension APIClient {
 
     func rewind(_ request: RewindRequest, in conversation: ConversationRef) async throws -> RewindReceipt {
         try await send(Call(.post, Self.conversationPath(conversation, "rewind"), json: request))
-    }
-
-    func snapshot(of conversation: ConversationRef) async throws -> Snapshot {
-        try await send(Call(.get, Self.conversationPath(conversation, "snapshot")))
     }
 
     func history(of conversation: ConversationRef, _ query: PageQuery) async throws -> HistoryResponse {
@@ -218,9 +204,4 @@ nonisolated extension APIClient {
         call.authorized = false
         return try await send(call)
     }
-}
-
-/// Just the `action` of a receipt, to know which receipt type to read.
-private nonisolated struct ReceiptKind: Decodable {
-    let action: Open<ReceiptAction>
 }

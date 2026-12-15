@@ -64,13 +64,6 @@ struct APIClientErrorTests {
         await #expect(throws: ServiceError.badAnswer(status: 200)) { try await server.client().session(sid) }
     }
 
-    @Test func anOperationReceiptOfAnotherActionIsABadAnswer() async throws {
-        let server = StubServer(always: try .fixture("RewindReceipt.json"))
-        await #expect(throws: ServiceError.badAnswer(status: 200)) {
-            try await server.client().operation(OperationID("o1"), in: sid)
-        }
-    }
-
     @Test func anImageWithoutAContentTypeIsABadAnswer() async throws {
         let server = StubServer(always: StubReply(headers: [:], chunks: [Data([1, 2, 3])]))
         await #expect(throws: ServiceError.badAnswer(status: 200)) {

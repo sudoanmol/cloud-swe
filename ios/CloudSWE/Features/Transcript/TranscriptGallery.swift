@@ -185,7 +185,6 @@ private struct GalleryChat: View {
             _ = service.holdNext(.events)
         case .unreachable:
             service.onEvery(.events, .fail(.noAnswer))
-            service.onEvery(.snapshot, .fail(.noAnswer))
         case .streaming:
             isStreaming = true
         case .refusedLater:

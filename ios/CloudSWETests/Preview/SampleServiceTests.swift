@@ -1,10 +1,16 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import CloudSWE
 
 private func ref(_ service: SampleService, _ title: String = "Retry Git proxy pushes on 429") throws -> ConversationRef {
     try service.conversation(title)
+}
+
+/// What the sample holds for a conversation, as the stream's first event would carry it.
+private func held(_ service: SampleService, _ conversation: ConversationRef) throws -> Snapshot {
+    try service.box.withLock { try $0.snapshot(of: conversation) }
 }
 
 private func session(of message: StreamMessage?) -> Session? {
@@ -32,7 +38,6 @@ struct SampleServiceRouteTests {
 
         let send = SubmitMessageRequest(operationId: "op-send", mode: .steer, text: "Cap the wait at 60 seconds.")
         let receipt = try await service.submitMessage(send, to: running)
-        #expect(try await service.operation("op-send", in: running.session) == .message(receipt))
         let cancel = CancelRunRequest(operationId: "op-cancel", runId: receipt.runId)
         let cancelled = try await service.cancelRun(cancel, in: running)
         #expect(cancelled.restoredMessages.map(\.text) == ["Cap the wait at 60 seconds."])
@@ -40,7 +45,6 @@ struct SampleServiceRouteTests {
         #expect(try await service.session(running.session).compaction != nil)
         let rewound = try await service.rewind(RewindRequest(operationId: "op-rewind", before: "3"), in: idle)
         #expect(rewound.conversationId == "2")
-        #expect(try await service.snapshot(of: running).history.entries.count == 4)
         #expect(try await service.history(of: running, PageQuery()).entries.count == 4)
         var events = service.events(of: running, resume: .fresh).makeAsyncIterator()
         #expect(try await events.next() != nil)
@@ -116,12 +120,10 @@ struct SampleServiceRouteTests {
             case .updateSession: _ = try await service.updateSession(id, .init(title: "t"))
             case .archiveSession: _ = try await service.archiveSession(id)
             case .unarchiveSession: _ = try await service.unarchiveSession(id)
-            case .operation: _ = try await service.operation("o", in: id)
             case .submitMessage: _ = try await service.submitMessage(.init(operationId: "o", mode: .steer, text: "t"), to: at)
             case .cancelRun: _ = try await service.cancelRun(.init(operationId: "o", runId: "r"), in: at)
             case .compact: try await service.compact(.init(), in: at)
             case .rewind: _ = try await service.rewind(.init(operationId: "o", before: "1"), in: at)
-            case .snapshot: _ = try await service.snapshot(of: at)
             case .history: _ = try await service.history(of: at, .init())
             case .events: break
             case .answerQuestion: _ = try await service.answerQuestion("q", in: id, .decline)
@@ -202,7 +204,7 @@ struct SampleServiceRouteTests {
         let request = SubmitMessageRequest(operationId: "op", mode: .reject, text: "Again")
         let first = try await service.submitMessage(request, to: at)
         #expect(try await service.submitMessage(request, to: at) == first)
-        #expect(try await service.snapshot(of: at).history.entries.count == 4)
+        #expect(try held(service, at).history.entries.count == 4)
         var other = request
         other.text = "Something else"
         #expect(await serviceError { _ = try await service.submitMessage(other, to: at) }?.code == .operationConflict)
@@ -231,8 +233,8 @@ struct SampleServiceRouteTests {
         let receipt = try await service.rewind(.init(operationId: "o", before: "2"), in: old)
         let moved = ConversationRef(session: old.session, conversation: receipt.conversationId)
         #expect(session(of: try await events.next())?.activeConversationId == moved.conversation)
-        #expect(try await service.snapshot(of: moved).history.entries.map(\.id) == ["1"])
-        #expect(try await service.snapshot(of: old).history.entries.count == 3)
+        #expect(try held(service, moved).history.entries.map(\.id) == ["1"])
+        #expect(try held(service, old).history.entries.count == 3)
         let error = await serviceError {
             _ = try await service.submitMessage(.init(operationId: "p", mode: .steer, text: "t"), to: old)
         }
@@ -244,7 +246,7 @@ struct SampleServiceRouteTests {
         state.pageSize = 3
         let service = SampleService(state)
         let at = try ref(service)
-        let snapshot = try await service.snapshot(of: at)
+        let snapshot = try held(service, at)
         #expect(snapshot.history.entries.map(\.id) == ["2", "3", "4"])
         let older = try await service.history(of: at, PageQuery(cursor: snapshot.history.nextCursor))
         #expect(older.entries.map(\.id) == ["1"])
@@ -297,7 +299,7 @@ struct SampleServiceStreamTests {
         service.emit(.session(done), to: at)
         #expect(session(of: try await events.next())?.run == .completed("run-retry"))
         // A later read agrees with what was emitted.
-        let read = try await service.snapshot(of: at)
+        let read = try held(service, at)
         #expect(read.session == done)
         #expect(read.history.entries.last == reply)
         #expect(read.live == live)
