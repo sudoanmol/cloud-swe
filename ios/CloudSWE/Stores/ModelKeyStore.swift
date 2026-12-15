@@ -2,7 +2,8 @@ import Foundation
 import Observation
 
 /// Whether the server has a model key, for the API key screen, Settings and the new chat. A key passes through to the
-/// server and is never kept; no call returns one.
+/// server and is never kept; no call returns one. The last status is kept on the phone and shows until the server
+/// answers a different one.
 @Observable
 final class ModelKeyStore {
     private(set) var status: Loadable<ModelCredentialStatus> = .loading
@@ -10,11 +11,14 @@ final class ModelKeyStore {
     private(set) var failure: ServiceError?
 
     private let service: any CloudService
+    private let kept: KeptAnswers
     /// Counts saves and deletes, so a refresh that started before one doesn't put the older status back.
     @ObservationIgnored private var changes = 0
 
-    init(service: any CloudService) {
+    init(service: any CloudService, kept: KeptAnswers = .none) {
         self.service = service
+        self.kept = kept
+        if let status: ModelCredentialStatus = kept.read(.modelKey) { self.status = .loaded(status) }
     }
 
     /// Why the newest refresh failed, whether or not a status is showing.
@@ -56,8 +60,12 @@ final class ModelKeyStore {
         hold(answer)
     }
 
+    /// Shows and keeps the answer when it differs from the one showing.
     private func hold(_ answer: ModelCredentialStatus) {
-        status = .loaded(answer)
-        failure = nil
+        if status != .loaded(answer) {
+            status = .loaded(answer)
+            kept.write(answer, as: .modelKey)
+        }
+        if failure != nil { failure = nil }
     }
 }

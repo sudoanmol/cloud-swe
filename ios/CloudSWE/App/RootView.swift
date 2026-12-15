@@ -59,7 +59,9 @@ private struct LiveApp: View {
             }
         }
         .onChange(of: signIn.isSignedIn, initial: true) { _, signedIn in
-            app = signedIn ? AppModel(auth: signIn, service: signIn.client) : nil
+            app = signedIn ? AppModel(auth: signIn, service: signIn.client, kept: .onPhone) : nil
+            // Signed out, by the person or by a refused token: the next sign-in may be another account.
+            if !signedIn { KeptAnswers.onPhone.forget() }
         }
         // Coming back to the app shows the chats as they are now (nothing polls while it is in front).
         .onChange(of: scenePhase) { _, phase in

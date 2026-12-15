@@ -2,9 +2,10 @@ import Foundation
 import Observation
 import UIKit
 
-/// Who is signed in, for the account card in Settings: the GitHub login and profile picture. Loaded when Settings
-/// first appears and kept for the session, so coming back to the tab shows it at once; pull to refresh reads it
-/// again. The picture is fetched once per address and held decoded, and its failure only leaves the placeholder.
+/// Who is signed in, for the account card in Settings: the GitHub login and profile picture. Both are kept on the
+/// phone, so the card shows at once on every launch. They are read again when Settings first appears in a launch and
+/// on pull to refresh, and the card changes only if the server or GitHub answers something different. The picture
+/// is fetched once per address in a launch and held decoded, and its failure leaves what was showing.
 @Observable
 final class AccountStore {
     /// How the picture's bytes are fetched. The real one is `fetchOverNetwork`.
@@ -18,15 +19,37 @@ final class AccountStore {
     private(set) var failure: ServiceError?
     private(set) var avatar: UIImage?
 
+    /// The picture as it was fetched, with its address: what is kept on the phone and compared with the next fetch.
+    nonisolated struct Picture: Codable, Equatable, Sendable {
+        let url: URL
+        let bytes: Data
+    }
+
     private let service: any CloudService
+    private let kept: KeptAnswers
     private let fetchAvatar: AvatarFetch
-    /// The address `avatar` was fetched from, or is being fetched from; nil after a failed fetch.
+    /// The address the picture was fetched from in this launch, or is being fetched from; nil after a failed fetch.
     @ObservationIgnored private var avatarURL: URL?
     @ObservationIgnored private var avatarTask: Task<Void, Never>?
+    /// The picture `avatar` was drawn from.
+    @ObservationIgnored private var picture: Picture?
+    /// True once the server has answered in this launch: until then a kept account is only the last one known.
+    @ObservationIgnored private var isFresh = false
 
-    init(service: any CloudService, fetchAvatar: @escaping AvatarFetch = AccountStore.fetchOverNetwork) {
+    init(
+        service: any CloudService, kept: KeptAnswers = .none,
+        fetchAvatar: @escaping AvatarFetch = AccountStore.fetchOverNetwork
+    ) {
         self.service = service
+        self.kept = kept
         self.fetchAvatar = fetchAvatar
+        guard let github: GitHubAccount = kept.read(.account) else { return }
+        account = .loaded(github)
+        // The kept picture is small and already on the phone, so it is drawn here instead of after a first frame.
+        if let picture: Picture = kept.read(.picture), picture.url == Self.pictureURL(of: github) {
+            self.picture = picture
+            avatar = ImageDownsampler.downsample(picture.bytes, shorterSide: Self.avatarPixels)
+        }
     }
 
     /// Why the newest refresh failed, whether or not an account is showing.
@@ -34,17 +57,21 @@ final class AccountStore {
         if case .failed(let error) = account { error } else { failure }
     }
 
-    /// Reads the account when none is held: what Settings does each time it appears.
+    /// Reads the account unless the server already answered in this launch: what Settings does each time it appears.
     func load() async {
-        if account.value == nil { await refresh() }
+        if !isFresh { await refresh() }
     }
 
     func refresh() async {
         if case .failed = account { account = .loading }
         do {
             let github = try await service.account().github
-            account = .loaded(github)
-            failure = nil
+            isFresh = true
+            if account != .loaded(github) {
+                account = .loaded(github)
+                kept.write(github, as: .account)
+            }
+            if failure != nil { failure = nil }
             loadAvatar(of: github)
         } catch is CancellationError {
         } catch {
@@ -58,30 +85,48 @@ final class AccountStore {
         await avatarTask?.value
     }
 
-    /// Starts the picture's fetch unless its address is the one already held or on its way. An address that isn't an
-    /// https one leaves the placeholder.
+    /// Starts the picture's fetch unless its address is the one already fetched in this launch or on its way. An
+    /// address that isn't an https one leaves the placeholder.
     private func loadAvatar(of github: GitHubAccount) {
-        let url = URL(string: github.avatarUrl).flatMap { $0.scheme == "https" ? $0 : nil }
+        let url = Self.pictureURL(of: github)
         guard url != avatarURL else { return }
         avatarTask?.cancel()
         avatarURL = url
-        avatar = nil
+        // A picture from this address stays up while it is fetched again; one from another address is not this
+        // account's any more.
+        if picture?.url != url {
+            picture = nil
+            avatar = nil
+        }
         guard let url else { return }
 
         let fetch = fetchAvatar
         avatarTask = Task { [weak self] in
-            let image = await Self.image(from: url, fetch: fetch)
+            let bytes = try? await fetch(url)
             guard !Task.isCancelled, let self, self.avatarURL == url else { return }
+            let fetched = bytes.map { Picture(url: url, bytes: $0) }
+            // The same bytes as the picture showing: nothing to draw again.
+            if let fetched, fetched == self.picture { return }
+            let image = await Self.image(from: fetched?.bytes)
+            guard !Task.isCancelled, self.avatarURL == url else { return }
+            guard let fetched, let image else {
+                // A failed fetch is tried again by the next refresh.
+                self.avatarURL = nil
+                return
+            }
+            self.picture = fetched
             self.avatar = image
-            // A failed fetch is tried again by the next refresh.
-            if image == nil { self.avatarURL = nil }
+            self.kept.write(fetched, as: .picture)
         }
     }
 
+    private nonisolated static func pictureURL(of github: GitHubAccount) -> URL? {
+        URL(string: github.avatarUrl).flatMap { $0.scheme == "https" ? $0 : nil }
+    }
+
     @concurrent
-    private nonisolated static func image(from url: URL, fetch: AvatarFetch) async -> UIImage? {
-        guard let data = try? await fetch(url) else { return nil }
-        return ImageDownsampler.downsample(data, shorterSide: avatarPixels)
+    private nonisolated static func image(from bytes: Data?) async -> UIImage? {
+        bytes.flatMap { ImageDownsampler.downsample($0, shorterSide: avatarPixels) }
     }
 
     /// GitHub's picture host answers a plain GET. The system's shared cache keeps it between launches.

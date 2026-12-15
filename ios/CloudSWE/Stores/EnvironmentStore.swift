@@ -4,7 +4,8 @@ import Observation
 /// The account's environments, for Settings, one environment's screen and the new chat's picker. Each mutation replaces
 /// the held `EnvironmentView` with the server's answer, reads the list again (no stream tells the app of a change made
 /// elsewhere), and throws `ServiceError` when it is refused. A read that fails after a change the server accepted is
-/// not that change failing: it shows on the list as a stale-list failure.
+/// not that change failing: it shows on the list as a stale-list failure. The list is kept on the phone and shows
+/// from the last launch until the server answers a different one.
 @Observable
 final class EnvironmentStore {
     /// In name order. The route has no pages.
@@ -12,9 +13,13 @@ final class EnvironmentStore {
 
     private let service: any CloudService
 
-    init(service: any CloudService, now: @escaping @MainActor () -> Date = { .now }) {
+    init(
+        service: any CloudService, kept: KeptAnswers = .none, now: @escaping @MainActor () -> Date = { .now }
+    ) {
         self.service = service
-        environments = RemoteList(now: now) { _ in
+        environments = RemoteList(
+            now: now, kept: kept.read(.environments), keep: { kept.write($0, as: .environments) }
+        ) { _ in
             (try await service.environments().environments, nil)
         }
     }

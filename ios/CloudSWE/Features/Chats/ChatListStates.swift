@@ -128,7 +128,7 @@ struct PlaceholderChatRows: View {
 
 /// The end of a list that has more: it loads the next page as it comes into view, and offers to try again when that
 /// failed.
-struct NextPageRow<Row: Identifiable & Sendable>: View {
+struct NextPageRow<Row: Identifiable & Sendable & Equatable>: View {
     let list: RemoteList<Row>
 
     var body: some View {
