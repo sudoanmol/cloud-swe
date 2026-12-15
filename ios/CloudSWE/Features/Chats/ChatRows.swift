@@ -55,7 +55,7 @@ struct MainChatRows: View {
     private func row(_ chat: SessionSummary, isLast: Bool) -> some View {
         let isUnread = readState.isUnread(chat)
         let content = ChatRowContent(chat, isUnread: isUnread, now: store.now())
-        return ChatRowButton(content: content, isLast: isLast) { open(chat) }
+        return ChatRowButton(content: content, isLast: isLast, now: store.now) { open(chat) }
             .swipeActions(edge: .trailing) {
                 Button("Archive", systemImage: "archivebox") {
                     Task { await actions.archive(chat.id) }
@@ -117,7 +117,9 @@ struct ArchivedChatRows: View {
     }
 
     private func row(_ chat: SessionSummary, isLast: Bool) -> some View {
-        ChatRowButton(content: ChatRowContent(archived: chat, now: store.now()), isLast: isLast) { open(chat) }
+        ChatRowButton(content: ChatRowContent(archived: chat, now: store.now()), isLast: isLast, now: store.now) {
+            open(chat)
+        }
             .swipeActions(edge: .trailing) {
                 Button("Unarchive", systemImage: "square.and.arrow.up") {
                     Task { await actions.unarchive(chat.id) }
@@ -139,11 +141,12 @@ struct ArchivedChatRows: View {
 struct ChatRowButton: View {
     let content: ChatRowContent
     let isLast: Bool
+    let now: () -> Date
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            ChatRowLabel(content: content)
+            ChatRowLabel(content: content, now: now)
         }
         .accessibilityLabel(content.accessibilityLabel)
         .listRowInsets(EdgeInsets())
@@ -159,11 +162,16 @@ struct ChatRowButton: View {
 /// The design system's chat row, filled from `ChatRowContent`.
 struct ChatRowLabel: View {
     let content: ChatRowContent
+    /// The list's clock, read again each minute so the age moves on while the row is on screen and nothing else
+    /// changes.
+    let now: () -> Date
 
     var body: some View {
-        DSChatListRow(
-            title: content.title, preview: content.preview, previewTone: content.previewTone,
-            statusTone: content.statusTone, isRunning: content.isRunning, isEmphasized: content.isEmphasized,
-            relativeTime: content.time, repository: content.repository, showsSeparator: false)
+        TimelineView(.everyMinute) { _ in
+            DSChatListRow(
+                title: content.title, preview: content.preview, previewTone: content.previewTone,
+                statusTone: content.statusTone, isRunning: content.isRunning, isEmphasized: content.isEmphasized,
+                relativeTime: content.time(at: now()), repository: content.repository, showsSeparator: false)
+        }
     }
 }

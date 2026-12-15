@@ -7,13 +7,8 @@ struct AppShell: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    /// Every open question and secret request, for the Inbox and its badge. Kept while this shell is.
-    @State private var requests: InboxRequests
 
-    init(app: AppModel) {
-        self.app = app
-        _requests = State(initialValue: InboxRequests(service: app.service, sessions: app.sessions))
-    }
+    private var requests: InboxRequests { app.requests }
 
     var body: some View {
         @Bindable var navigator = app.navigator
@@ -41,15 +36,17 @@ struct AppShell: View {
         .tabViewSearchActivation(.searchTabSelection)
         .tint(DSColor.accent)
         .modifier(SheetStack(navigator: app.navigator) { sheet($0) })
-        .overlay { panel }
-        .animation(reduceMotion ? nil : DSMotion.sheet, value: app.navigator.panel)
+        .overlay { ChatPanel(app: app) }
         .environment(app.navigator)
         .environment(requests)
-        .background { OpenChatRequestsWatcher(app: app, inbox: requests) }
+        .background {
+            OpenChatRequestsWatcher(app: app, inbox: requests)
+            ClosedChatsWatcher(app: app)
+        }
         // The badge is right from the first frame and after the app has been away.
-        .task { await requests.refresh() }
+        .task { await requests.refresh(ifOlderThan: InboxRequests.refreshAfter) }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await requests.refresh() } }
+            if phase == .active { Task { await requests.refresh(ifOlderThan: InboxRequests.refreshAfter) } }
         }
         .onOpenURL { url in
             if let session = ChatDeepLink.session(in: url) { app.navigator.show(chat: session) }
@@ -65,47 +62,8 @@ struct AppShell: View {
         return NavigationStack(path: path) {
             root()
                 .background { SwipeBack() }
-                .navigationDestination(for: Route.self) { destination($0) }
+                .navigationDestination(for: Route.self) { RouteScreen(app: app, route: $0) }
         }
-    }
-
-    // MARK: Pushed screens
-
-    @ViewBuilder private func destination(_ route: Route) -> some View {
-        switch route {
-        case .chat(let id):
-            ChatHost(app: app, chat: app.chat(id))
-        case .startingChat(let id):
-            StartingChatHost(app: app, id: id)
-        case .apiKey:
-            APIKeyScreen(store: app.modelKey)
-                .toolbarVisibility(.hidden, for: .tabBar)
-        case .environment(let name):
-            EnvironmentScreen(store: app.environments, name: name)
-                .toolbarVisibility(.hidden, for: .tabBar)
-        case .files(let id, let path):
-            FilesScreen(service: app.service, session: id, path: path, workspace: workspace(of: id))
-                .toolbarVisibility(.hidden, for: .tabBar)
-        case .fileView(let id, let path, let line):
-            FileViewScreen(
-                service: app.service, session: id, path: path, lines: line.map { $0...$0 },
-                workspace: workspace(of: id)
-            )
-            .toolbarVisibility(.hidden, for: .tabBar)
-        case .changes(let id):
-            if let session = app.chat(id).store?.session {
-                ChangesScreen(session: session, service: app.service)
-                    .toolbarVisibility(.hidden, for: .tabBar)
-            }
-        case .commandOutput, .backgroundCommands, .backgroundOutput:
-            // These open as sheets (`Route.opensAsSheet`), so nothing pushes them.
-            EmptyView()
-        }
-    }
-
-    /// The sandbox's state as the chat last heard it, so a file screen knows whether its read has to wake it.
-    private func workspace(of id: SessionID) -> Workspace.State? {
-        app.chat(id).store?.session?.workspace.state.known
     }
 
     // MARK: Sheets
@@ -148,12 +106,61 @@ struct AppShell: View {
         }
         return app.chat(id)
     }
+}
 
-    // MARK: The chat's panel
+/// A pushed screen. Its own view, so what it reads of a chat's session redraws only it, not the whole shell.
+private struct RouteScreen: View {
+    let app: AppModel
+    let route: Route
 
-    /// The scrim and the card are what comes and goes, inside a stack that is always there: a transition on a view
-    /// inside a container that is itself inserted never runs, and the whole container fades instead.
-    private var panel: some View {
+    var body: some View {
+        switch route {
+        case .chat(let id):
+            ChatHost(app: app, chat: app.chat(id))
+        case .startingChat(let id):
+            StartingChatHost(app: app, id: id)
+        case .apiKey:
+            APIKeyScreen(store: app.modelKey)
+                .toolbarVisibility(.hidden, for: .tabBar)
+        case .environment(let name):
+            EnvironmentScreen(store: app.environments, name: name)
+                .toolbarVisibility(.hidden, for: .tabBar)
+        case .files(let id, let path):
+            FilesScreen(service: app.service, session: id, path: path, workspace: workspace(of: id))
+                .toolbarVisibility(.hidden, for: .tabBar)
+        case .fileView(let id, let path, let line):
+            FileViewScreen(
+                service: app.service, session: id, path: path, lines: line.map { $0...$0 },
+                workspace: workspace(of: id)
+            )
+            .toolbarVisibility(.hidden, for: .tabBar)
+        case .changes(let id):
+            if let session = app.chat(id).store?.session {
+                ChangesScreen(session: session, service: app.service)
+                    .toolbarVisibility(.hidden, for: .tabBar)
+            }
+        case .commandOutput, .backgroundCommands, .backgroundOutput:
+            // These open as sheets (`Route.opensAsSheet`), so nothing pushes them.
+            EmptyView()
+        }
+    }
+
+    /// The sandbox's state as the chat last heard it, so a file screen knows whether its read has to wake it.
+    private func workspace(of id: SessionID) -> Workspace.State? {
+        app.chat(id).store?.session?.workspace.state.known
+    }
+}
+
+/// The chat's session panel over the app. Its own view, so a session update while it is down redraws only it.
+///
+/// The scrim and the card are what comes and goes, inside a stack that is always there: a transition on a view
+/// inside a container that is itself inserted never runs, and the whole container fades instead.
+private struct ChatPanel: View {
+    let app: AppModel
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
         ZStack(alignment: .top) {
             if let id = app.navigator.panel, let session = app.chat(id).store?.session {
                 DSColor.scrim
@@ -170,6 +177,31 @@ struct AppShell: View {
                     .transition(reduceMotion ? .opacity : .panelGrowth)
             }
         }
+        .animation(reduceMotion ? nil : DSMotion.sheet, value: app.navigator.panel)
+    }
+}
+
+/// Leaving a chat marks it read as far as it got, and shows the run state it ended on without waiting for the tab's
+/// own refresh. It lives in its own view so a push or a pop redraws only it.
+private struct ClosedChatsWatcher: View {
+    let app: AppModel
+
+    /// The chats open in any tab.
+    private var openChats: [SessionID] {
+        app.navigator.paths.values.flatMap { $0 }.compactMap { if case .chat(let id) = $0 { id } else { nil } }
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: openChats) { before, after in
+                let left = before.filter { !after.contains($0) }
+                guard !left.isEmpty else { return }
+                left.forEach(app.chatClosed)
+                Task { await app.sessions.refreshLoaded(ifOlderThan: 1) }
+            }
     }
 }
 

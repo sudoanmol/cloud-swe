@@ -1,15 +1,18 @@
 import Foundation
 
-/// The server's last answers to what Settings reads, kept on the phone so the screen opens with them instead of
-/// placeholders: the account and its picture, whether a model key is saved, and the environments' names. A store
-/// shows its kept answer at once, asks the server as before, and changes what it shows and keeps only when the answer
-/// differs.
+/// The server's last answers to what the first screens read, kept on the phone so they open with them instead of
+/// placeholders: the Chats list's first page, the account and its picture, whether a model key is saved, and the
+/// environments' names. A store shows its kept answer at once, asks the server as before, and changes what it shows
+/// and keeps only when the answer differs.
 ///
 /// No secret is kept: not the model key, and not a variable's value, so an environment's own screen waits for the
-/// server. The files can be read only while the phone is unlocked, sit in the caches folder, which no backup takes,
-/// and are removed when the person signs out or the server refuses the sign-in.
+/// server. A chat's row holds what the list shows of it: its title, the start of its newest message, its repository,
+/// its run state and its times. The files can be read only while the phone is unlocked, sit in the caches folder,
+/// which no backup takes, and are removed when the person signs out or the server refuses the sign-in.
 nonisolated struct KeptAnswers: Sendable {
     enum Name: String {
+        /// The Chats list's first page, as `[SessionSummary]`.
+        case chats
         case account
         case picture
         case modelKey = "model-key"

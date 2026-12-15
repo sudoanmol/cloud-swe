@@ -61,6 +61,27 @@ struct AppModelSignOutTests {
 }
 
 @Suite(.timeLimit(.minutes(1)))
+struct AppModelInboxTests {
+    /// Every push and pop used to make the shell again, and with it an Inbox that took the chat list's archive hook
+    /// from the one on screen.
+    @Test func archivingStillReachesTheInboxAfterTheShellIsMadeAgain() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "app-model-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = AppModel(auth: FlagAuth(), service: SampleService(.chats), outboxDirectory: folder)
+        await app.sessions.chats.refresh()
+        await app.requests.refresh()
+        #expect(app.requests.count == 2)
+
+        _ = AppShell(app: app)
+        _ = AppShell(app: app)
+        let waiting = try #require(app.sessions.chats.rows.first { $0.needsYou })
+        try await app.sessions.archive(waiting.id)
+
+        #expect(app.requests.count == 0)
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
 struct AppModelOutboxTests {
     @Test func aMessageRefusedAfterARelaunchComesBackToItsChatsComposer() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "app-model-\(UUID().uuidString)")

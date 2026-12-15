@@ -94,6 +94,95 @@ struct SessionListLoadingTests {
         #expect(store.chats.hasMore)
     }
 
+    @Test func aRefreshKeepsThePagesLoadedAfterTheFirst() async {
+        let (service, store) = makeStore(paged(.chats, by: 2))
+        await store.chats.refresh()
+        await store.chats.loadMore()
+        #expect(store.chats.titles == Array(Board.chats.prefix(4)))
+        await store.chats.refresh()
+        #expect(store.chats.titles == Array(Board.chats.prefix(4)))
+        #expect(store.chats.hasMore)
+        await store.chats.loadMore()
+        #expect(store.chats.titles == Board.chats)
+        #expect(service.calls(to: .sessions).count == 4)
+    }
+
+    @Test func aRowThatMovedIntoTheFirstPageShowsOnce() async {
+        let (service, store) = makeStore(paged(.chats, by: 2))
+        await store.chats.refresh()
+        await store.chats.loadMore()
+        service.update { state in
+            guard let index = state.summaries.firstIndex(where: { $0.title == Board.chats[3] }) else { return }
+            state.summaries[index] = state.summaries[index].touched(at: Sample.now.addingTimeInterval(60))
+        }
+        await store.chats.refresh()
+        #expect(store.chats.titles == [Board.chats[3], Board.chats[0], Board.chats[1], Board.chats[2]])
+        await store.chats.loadMore()
+        #expect(store.chats.titles == [Board.chats[3]] + Board.chats.prefix(3) + Board.chats.suffix(2))
+    }
+
+    @Test func aChatGoneFromTheFirstPageLeavesTheList() async {
+        let (service, store) = makeStore(paged(.chats, by: 2))
+        await store.chats.refresh()
+        await store.chats.loadMore()
+        service.update { $0.summaries.removeAll { $0.title == Board.chats[1] } }
+        await store.chats.refresh()
+        #expect(store.chats.titles == [Board.chats[0], Board.chats[2], Board.chats[3]])
+        #expect(store.chats.hasMore)
+    }
+
+    @Test func aRefreshAskedForWhileOneIsOnItsWayOrJustAnsweredFetchesNothing() async {
+        let clock = TestClock()
+        let service = SampleService(.chats)
+        let store = SessionListStore(service: service, now: { clock.date })
+        let gate = service.holdNext(.sessions)
+        let first = Task { await store.chats.refresh(ifOlderThan: SessionListStore.foregroundRefreshAfter) }
+        await gate.arrived()
+        await store.refreshLoaded(ifOlderThan: 1)
+        gate.release()
+        await first.value
+        await store.chats.refresh(ifOlderThan: SessionListStore.foregroundRefreshAfter)
+        #expect(service.calls(to: .sessions).count == 1)
+
+        clock.date = Sample.now.addingTimeInterval(SessionListStore.foregroundRefreshAfter)
+        await store.chats.refresh(ifOlderThan: SessionListStore.foregroundRefreshAfter)
+        #expect(service.calls(to: .sessions).count == 2)
+    }
+
+    @Test func theSectionsAreWorkedOutOncePerChangeOfTheRows() async throws {
+        let (_, store) = makeStore()
+        await store.chats.refresh()
+        _ = store.chatSections()
+        _ = store.chatSections()
+        #expect(store.sectionsMade == 1)
+        let first = try #require(store.chats.rows.first)
+        try await store.rename(first.id, to: "Renamed")
+        #expect(store.chatSections().flatMap(\.chats).first?.title == "Renamed")
+        #expect(store.sectionsMade == 2)
+    }
+
+    @Test func aLaunchShowsTheChatsTheLastOneKeptAndReplacesThemWithTheFirstPage() async {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "kept-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let kept = KeptAnswers(directory: directory)
+        let service = SampleService(paged(.chats, by: 4))
+        let first = SessionListStore(service: service, kept: kept, now: { Sample.now })
+        await first.chats.refresh()
+        await first.chats.loadMore()
+
+        let next = SessionListStore(service: service, kept: kept, now: { Sample.now })
+        #expect(next.chats.titles == Board.chats, "on screen before anything is fetched")
+        #expect(next.chats.loadedAt == nil)
+        #expect(!next.chats.hasMore)
+        service.update { $0.summaries.removeAll { $0.title == Board.chats[5] } }
+        await next.chats.refresh()
+        #expect(next.chats.titles == Array(Board.chats.prefix(4)), "kept rows are not a page to keep under it")
+        #expect(next.chats.hasMore)
+        await next.chats.loadMore()
+        #expect(next.chats.titles == Array(Board.chats.prefix(5)))
+        #expect(kept.read(.chats, as: [SessionSummary].self)?.compactMap(\.title) == Array(Board.chats.prefix(5)))
+    }
+
     @Test func anOlderRefreshNeverReplacesANewerOne() async throws {
         let (service, store) = makeStore()
         let gate = SampleGate()
@@ -380,5 +469,14 @@ struct SessionListInboxTests {
         await store.chats.refresh()
         #expect(store.chats(matching: .needsYou).count == 1)
         #expect(store.openRequestCount == 2)
+    }
+}
+
+extension SessionSummary {
+    fileprivate func touched(at date: Date) -> SessionSummary {
+        SessionSummary(
+            id: id, title: title, preview: preview, run: run, openRequests: openRequests,
+            activeConversationId: activeConversationId, baseRepo: baseRepo, archivedAt: archivedAt,
+            createdAt: createdAt, updatedAt: date)
     }
 }

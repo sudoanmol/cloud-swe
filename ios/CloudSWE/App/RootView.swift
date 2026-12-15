@@ -68,15 +68,6 @@ private struct LiveApp: View {
             guard phase == .active, let app else { return }
             Task { await app.becameActive() }
         }
-        // Leaving a chat marks it read as far as it got, and shows the run state it ended on without waiting for the
-        // tab's own refresh.
-        .onChange(of: app?.navigator.openChats ?? []) { before, after in
-            guard let app else { return }
-            let left = before.filter { !after.contains($0) }
-            guard !left.isEmpty else { return }
-            left.forEach(app.chatClosed)
-            Task { await app.sessions.refreshLoaded(ifOlderThan: 1) }
-        }
         // A list that failed for want of a connection loads again by itself when one is back.
         .task { connection.start() }
         .onChange(of: connection.isOnline) { _, isOnline in
@@ -132,10 +123,3 @@ private final class SampleAuth: Authenticating {
     }
 }
 #endif
-
-private extension Navigator {
-    /// The chats open in any tab.
-    var openChats: [SessionID] {
-        paths.values.flatMap { $0 }.compactMap { if case .chat(let id) = $0 { id } else { nil } }
-    }
-}

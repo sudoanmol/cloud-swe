@@ -167,6 +167,28 @@ struct InboxRequestsTests {
         #expect(inbox.items.map(\.id) == [fresh.id.rawValue], "the older answer must not take the card away")
     }
 
+    @Test func theCardsAreReadAgainOnlyOnceTheyAreOld() async {
+        var state = SampleState()
+        state.add(chat("Asks", minutesAgo: 1, questions: [question(1)]))
+        let service = SampleService(state)
+        let clock = TestClock()
+        let list = SessionListStore(service: service, now: { clock.date })
+        let inbox = InboxRequests(service: service, sessions: list, sleep: { _ in })
+        let gate = service.holdNext(.sessions)
+        let first = Task { await inbox.refresh(ifOlderThan: InboxRequests.refreshAfter) }
+        await gate.arrived()
+        await inbox.refresh(ifOlderThan: InboxRequests.refreshAfter)
+        gate.release()
+        await first.value
+        await inbox.refresh(ifOlderThan: InboxRequests.refreshAfter)
+        #expect(service.calls(to: .sessions).count == 1, "one on its way, then one just read")
+        #expect(inbox.count == 1)
+
+        clock.date = Sample.now.addingTimeInterval(InboxRequests.refreshAfter)
+        await inbox.refresh(ifOlderThan: InboxRequests.refreshAfter)
+        #expect(service.calls(to: .sessions).count == 2)
+    }
+
     @Test func settlingTakesTheCardAwayAndRefreshes() async {
         let asked = question(1)
         let other = question(2)

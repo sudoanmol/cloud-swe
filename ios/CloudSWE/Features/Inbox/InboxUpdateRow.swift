@@ -29,7 +29,8 @@ nonisolated enum InboxUpdate: Identifiable, Hashable, Sendable {
 /// A row with a 32pt tinted icon, a title line, the chat's name and the time. Tapping it opens the chat.
 struct InboxUpdateRow: View {
     let update: InboxUpdate
-    let now: Date
+    /// The list's clock, read again each minute so the time moves on while the row is on screen.
+    let now: () -> Date
     let action: () -> Void
 
     var body: some View {
@@ -51,10 +52,12 @@ struct InboxUpdateRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 HStack(spacing: DSSpacing.sm) {
-                    Text(InboxFormat.relativeTime(update.chat.updatedAt, now: now))
-                        .font(DSType.footnote)
-                        .foregroundStyle(DSColor.textSecondary)
-                        .monospacedDigit()
+                    TimelineView(.everyMinute) { _ in
+                        Text(InboxFormat.relativeTime(update.chat.updatedAt, now: now()))
+                    }
+                    .font(DSType.footnote)
+                    .foregroundStyle(DSColor.textSecondary)
+                    .monospacedDigit()
                     Color.clear
                         .frame(width: 8, height: 8)
                 }
@@ -120,7 +123,7 @@ struct InboxUpdateRow: View {
     }
 
     private var accessibilityLabel: String {
-        let time = InboxFormat.relativeTime(update.chat.updatedAt, now: now)
+        let time = InboxFormat.relativeTime(update.chat.updatedAt, now: now())
         return switch update {
         case .finished(let chat): "Finished, \(InboxFormat.title(of: chat)), \(time)"
         case .failed(let chat, let message): "Run failed: \(message), \(InboxFormat.title(of: chat)), \(time)"
