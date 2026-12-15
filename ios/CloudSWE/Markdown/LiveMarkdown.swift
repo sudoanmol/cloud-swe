@@ -6,8 +6,12 @@ import Foundation
 nonisolated enum LiveMarkdown {
     static func settled(_ markdown: String) -> String {
         var lines = markdown.components(separatedBy: "\n")
-        let fences = lines.count { $0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }
-        guard fences.isMultiple(of: 2) else { return markdown }
+        // Both kinds of fence, as `LineBreaks` reads them: inside an open `~~~` block a closing mark was added to
+        // the last line of code.
+        for fence in ["```", "~~~"] {
+            let marks = lines.count { $0.trimmingCharacters(in: .whitespaces).hasPrefix(fence) }
+            guard marks.isMultiple(of: 2) else { return markdown }
+        }
 
         // The last block: the lines after the last blank one.
         let start = (lines.lastIndex { $0.trimmingCharacters(in: .whitespaces).isEmpty }).map { $0 + 1 } ?? 0
