@@ -15,12 +15,13 @@ private final class ComposerRig {
 
     init(
         _ session: Session = SampleState.retryChat, drafts: ComposerDrafts = ComposerDrafts(),
-        transcriber: ScriptedTranscriber = ScriptedTranscriber([], final: "")
+        transcriber: ScriptedTranscriber = ScriptedTranscriber([], final: ""),
+        sleep: @escaping Outbox.Sleep = { _ in }
     ) {
         service = SampleService(.chats)
         service.update { $0.store(session) }
         let directory = FileManager.default.temporaryDirectory.appending(path: "composer-tests-\(UUID().uuidString)")
-        outbox = Outbox(service: service, directory: directory, sleep: { _ in })
+        outbox = Outbox(service: service, directory: directory, sleep: sleep)
         self.drafts = drafts
         self.session = session.id
         model = ComposerModel(
@@ -61,6 +62,9 @@ private let waitingMessage = Sample.pendingInput("Cap the wait at 60 seconds.", 
 private var retryingWithWaiting: Session {
     SampleState.retryChat.changing { $0.pending = [waitingMessage] }
 }
+
+/// A message queued to run after the turn (`followUp`): the only kind the strip over the composer lists.
+private let queuedMessage = Sample.pendingInput("Then run the full suite.", mode: .followUp, run: "run-queued")
 
 nonisolated private func pngData(width: Int, height: Int) -> Data {
     let format = UIGraphicsImageRendererFormat()
@@ -140,6 +144,65 @@ struct ComposerSendTests {
         #expect(rig.sent.first?.mode == .steer)
         #expect(rig.sent.first?.text == "Also retry on 502.")
         #expect(rig.sent.first?.attachments == nil)
+    }
+
+    @Test func aQueuedMessageDuringARunIsAFollowUp() async throws {
+        let rig = ComposerRig()
+        rig.model.text = "After this, run the tests."
+        rig.model.send(in: try await rig.context(), queueing: true)
+        #expect(rig.model.text.isEmpty)
+        try await waitUntil { rig.sent.count == 1 }
+        #expect(rig.sent.first?.mode == .followUp)
+        #expect(rig.sent.first?.text == "After this, run the tests.")
+    }
+
+    @Test func aQueuedMessageStillWaitsInTheOutboxLikeASteer() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat.changing { $0.pending = [waitingMessage] })
+        rig.model.text = "After this, run the tests."
+        rig.model.send(in: try await rig.context(), queueing: true)
+        try await waitUntil { rig.sent.count == 1 }
+        #expect(rig.sent.first?.mode == .followUp)
+    }
+
+    @Test func queueingWhileIdleIsStillANormalSend() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        rig.model.text = "Add a test for the manual override."
+        rig.model.send(in: try await rig.context(), queueing: true)
+        try await waitUntil { rig.sent.count == 1 }
+        #expect(rig.sent.first?.mode == .reject)
+    }
+
+    @Test func aQueuedMessageWithNoAnswerIsSentAgainUnderTheSameOperationID() async throws {
+        let rig = ComposerRig()
+        rig.service.onNext(.submitMessage, .fail(.noAnswer))
+        rig.model.text = "After this, run the tests."
+        rig.model.send(in: try await rig.context(), queueing: true)
+        try await waitUntil { rig.sent.count == 2 }
+        #expect(rig.sent.map(\.mode) == [.followUp, .followUp])
+        #expect(rig.sent[0].operationId == rig.sent[1].operationId)
+        await rig.outbox.waitUntilIdle()
+        #expect(rig.model.text.isEmpty)
+    }
+
+    @Test func theSendChoiceIsOfferedOnlyWhereATapWouldSteer() async throws {
+        let running = ComposerRig()
+        let runningContext = try await running.context()
+        #expect(!running.model.offersSendChoice(in: runningContext))  // nothing to send
+        running.model.text = "Also retry on 502."
+        #expect(running.model.offersSendChoice(in: runningContext))
+
+        let idle = ComposerRig(SampleState.darkModeChat)
+        idle.model.text = "Add a test."
+        #expect(!idle.model.offersSendChoice(in: try await idle.context()))
+
+        let waiting = ComposerRig(SampleState.darkModeChat.changing { $0.pending = [waitingMessage] })
+        waiting.model.text = "One more thing."
+        #expect(waiting.model.offersSendChoice(in: try await waiting.context()))
+
+        let newChat = ComposerModel(
+            key: .newChat, drafts: ComposerDrafts(), target: .newChat(submit: { _ in }))
+        newChat.text = "Start here."
+        #expect(!newChat.offersSendChoice(in: .newChat))
     }
 
     @Test func aMessageWhileIdleIsANormalSend() async throws {
@@ -268,13 +331,66 @@ struct ComposerTakeBackTests {
     @Test func takingBackWithoutADraftFillsTheComposer() async throws {
         let rig = ComposerRig(retryingWithWaiting)
         let context = try await rig.context()
-        #expect(rig.model.waiting(in: context) == [waitingMessage])
+        #expect(rig.model.steers(in: context).map(\.state) == [.waiting])
         rig.model.takeBack(waitingMessage, in: context)
-        #expect(rig.model.waiting(in: context).isEmpty)
+        #expect(rig.model.steers(in: context).isEmpty)
         try await waitUntil { rig.model.text == "Cap the wait at 60 seconds." }
         #expect(rig.cancels.map(\.runId) == ["run-steer"])
         #expect(rig.model.kept == nil)
         #expect(try await rig.service.session(rig.session).run == .running("run-retry"))
+    }
+
+    @Test func takingBackAQueuedMessageFillsTheComposer() async throws {
+        let queued = Sample.pendingInput("After this, run the tests.", mode: .followUp, run: "run-queued")
+        let rig = ComposerRig(SampleState.retryChat.changing { $0.pending = [queued] })
+        let context = try await rig.context()
+        #expect(rig.model.waiting(in: context) == [queued])
+        rig.model.takeBack(queued, in: context)
+        #expect(rig.model.waiting(in: context).isEmpty)
+        try await waitUntil { rig.model.text == "After this, run the tests." }
+        #expect(rig.cancels.map(\.runId) == ["run-queued"])
+    }
+
+    @Test func steeringAQueuedMessageNowSendsItAgainAsASteer() async throws {
+        let image: AttachmentID = "image-1"
+        let queued = Sample.pendingInput(
+            "After this, run the tests.", mode: .followUp, run: "run-queued", attachments: [image])
+        let rig = ComposerRig(SampleState.retryChat.changing { $0.pending = [queued] })
+        rig.service.update {
+            $0.attachments[SampleAttachmentKey(id: image, original: false)] = AttachmentBytes(
+                data: pngData(width: 40, height: 30), mediaType: "image/png")
+        }
+        rig.model.text = "Half a thought"
+        let context = try await rig.context()
+        rig.model.steerNow(queued, in: context)
+        #expect(rig.model.waiting(in: context).isEmpty)
+        try await waitUntil { rig.sent.count == 1 }
+        #expect(rig.cancels.map(\.runId) == ["run-queued"])
+        #expect(rig.sent.first?.mode == .steer)
+        #expect(rig.sent.first?.text == "After this, run the tests.")
+        #expect(rig.sent.first?.attachments == [image])
+        #expect(rig.sent.first?.operationId != queued.operationId)
+        // It shows in the chat as a steer, like one sent with Send.
+        #expect(rig.model.steerLog.steers.map(\.text) == ["After this, run the tests."])
+        // The draft being typed is left alone.
+        #expect(rig.model.text == "Half a thought")
+        #expect(rig.model.kept == nil)
+        let pending = try await rig.service.session(rig.session).pending
+        #expect(pending.map(\.mode) == [Open(.steer)])
+    }
+
+    @Test func steeringAQueuedMessageItsTurnAlreadyTookSendsNothing() async throws {
+        let queued = Sample.pendingInput("After this, run the tests.", mode: .followUp, run: "run-queued")
+        let rig = ComposerRig(SampleState.retryChat.changing { $0.pending = [queued] })
+        let context = try await rig.context()
+        // The model picks the message up before the arrow's cancel arrives.
+        rig.service.update { $0.store(SampleState.retryChat) }
+        rig.model.steerNow(queued, in: context)
+        try await waitUntil { rig.cancels.count == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(rig.sent.isEmpty)
+        #expect(rig.model.text.isEmpty)
+        #expect(rig.model.notice == nil)
     }
 
     @Test func takingBackOverADraftKeepsItInThePill() async throws {
@@ -318,6 +434,29 @@ struct ComposerTakeBackTests {
         #expect(rig.model.images.map(\.id) == [image.id])
         #expect(rig.model.kept?.text == "Kept for later")
         #expect(rig.model.overLimit == nil)
+    }
+
+    /// A steered queued message the server refused after a relaunch names its images by ID, with no files held: they
+    /// are fetched back, and the draft being typed stays put.
+    @Test func aRefusedSteerHandedBackFetchesItsImagesByID() async throws {
+        let image: AttachmentID = "image-1"
+        let rig = ComposerRig(SampleState.darkModeChat)
+        rig.service.update {
+            $0.attachments[SampleAttachmentKey(id: image, original: false)] = AttachmentBytes(
+                data: pngData(width: 40, height: 30), mediaType: "image/png")
+        }
+        rig.model.text = "Half a thought"
+        rig.model.giveBack(
+            OutboxReturned(
+                session: rig.session,
+                message: SubmitMessageRequest(
+                    operationId: .random(), mode: .steer, text: "Then run the full suite.", attachments: [image]),
+                images: [], error: ServiceError.badAnswer(status: 500)))
+        #expect(rig.model.text == "Half a thought")
+        #expect(rig.model.kept?.text == "Then run the full suite.")
+        try await waitUntil { rig.model.kept?.images.first?.upload != nil }
+        #expect(rig.model.kept?.images.map(\.id) == [image])
+        #expect(rig.model.images.isEmpty)
     }
 
     @Test func withdrawnMessagesBringEveryImageBackAndSayWhySendWaits() {
@@ -466,12 +605,13 @@ struct ComposerOutboxTests {
     }
 
     @Test func aTakenBackPillStaysHiddenUntilTheSessionDropsIt() async throws {
-        let rig = ComposerRig(retryingWithWaiting)
+        let rig = ComposerRig(SampleState.retryChat.changing { $0.pending = [queuedMessage] })
         let context = try await rig.context()
-        rig.model.takeBack(waitingMessage, in: context)
+        #expect(rig.model.waiting(in: context) == [queuedMessage])
+        rig.model.takeBack(queuedMessage, in: context)
         try await waitUntil { rig.cancels.count == 1 && rig.model.cancels.isEmpty }
         // The session this screen holds still lists the message until its next update.
-        #expect(context.waiting == [waitingMessage])
+        #expect(context.waiting == [queuedMessage])
         #expect(rig.model.waiting(in: context).isEmpty)
         #expect(try await rig.model.waiting(in: rig.context()).isEmpty)
     }
@@ -553,8 +693,7 @@ struct ComposerVoiceTests {
         try await waitUntil { rig.model.listening?.volatile == " and 503" }
         #expect(rig.model.listening?.settledText == "Note: Also retry on 502")
         #expect(rig.model.listening?.fullText == "Note: Also retry on 502 and 503")
-        #expect(rig.model.listening?.levels == [0.5])
-        #expect(rig.model.listening?.elapsed(at: Sample.now.addingTimeInterval(67)) == "1:07")
+        #expect(rig.model.wave.heard == 1)
         #expect(rig.model.trailingAction(in: try await rig.context()) == .sendDisabled)
 
         await rig.model.finishListening()
@@ -581,5 +720,244 @@ struct ComposerVoiceTests {
         rig.model.startListening()
         try await waitUntil { rig.model.listening == nil }
         #expect(rig.model.notice == TranscriptionError.microphoneDenied.message)
+    }
+}
+
+/// The wave's level meter, on made-up loudness: a quiet room at -62 dB and voices at different distances.
+@Suite struct VoiceMeterTests {
+    /// Feeds one level a slot, as the microphone does, and returns the last level.
+    private func settle(_ meter: inout VoiceMeter, at decibels: Float, slots: Int) -> Double {
+        var last = 0.0
+        for _ in 0..<slots { last = meter.level(decibels: decibels, seconds: VoiceMeter.slot) }
+        return last
+    }
+
+    @Test func aQuietRoomLeavesTheWaveFlat() {
+        var meter = VoiceMeter()
+        let settled = settle(&meter, at: -62, slots: 20)
+        #expect(settled == 0)
+        // The room's own flutter stays under the margin.
+        let flutter = meter.level(decibels: -58, seconds: VoiceMeter.slot)
+        #expect(flutter == 0)
+    }
+
+    @Test func aSoftVoiceStillLiftsTheBars() {
+        var meter = VoiceMeter()
+        _ = settle(&meter, at: -62, slots: 20)
+        // 20 dB over the room: on a fixed scale (-50 to 0 dB) this was 0.16, a bar barely off the floor.
+        let soft = meter.level(decibels: -42, seconds: VoiceMeter.slot)
+        #expect(soft > 0.6)
+    }
+
+    @Test func aBarIsItsShareOfTheLoudestTheVoiceHasBeen() {
+        var meter = VoiceMeter()
+        _ = settle(&meter, at: -62, slots: 20)
+        let loud = meter.level(decibels: -20, seconds: VoiceMeter.slot)
+        #expect(loud == 1)
+        // 6 dB down is half as loud, and half the bar: syllables differ in height instead of all standing full.
+        let softer = meter.level(decibels: -26, seconds: VoiceMeter.slot)
+        #expect(softer > 0.45 && softer < 0.55)
+        let softest = meter.level(decibels: -35, seconds: VoiceMeter.slot)
+        #expect(softest > 0.15 && softest < 0.25)
+        // A pause between words drops back to nothing.
+        let pause = meter.level(decibels: -62, seconds: VoiceMeter.slot)
+        #expect(pause == 0)
+    }
+
+    @Test func oneLoudNoiseDoesNotFlattenWhatFollows() {
+        var meter = VoiceMeter()
+        _ = settle(&meter, at: -62, slots: 20)
+        _ = meter.level(decibels: -5, seconds: VoiceMeter.slot)
+        let justAfter = meter.level(decibels: -30, seconds: VoiceMeter.slot)
+        #expect(justAfter < 0.1)
+        // Five seconds on, the same voice lifts its bars again.
+        _ = settle(&meter, at: -62, slots: Int(5 / VoiceMeter.slot))
+        let later = meter.level(decibels: -30, seconds: VoiceMeter.slot)
+        #expect(later > 0.5)
+    }
+
+    @Test func aLevelComesOncePerSlotOfAudioHoweverTheSamplesAreCut() {
+        // 60 ms at 48 kHz is 2,880 samples. Buffers of 1,024 complete a slot on the third, and again on the sixth.
+        var short = VoiceMeter()
+        let counts = (0..<6).map { _ in short.hear(Array(repeating: 0.1, count: 1024), sampleRate: 48_000).count }
+        #expect(counts == [0, 0, 1, 0, 0, 1])
+        // One buffer of a tenth of a second holds a whole slot, and two of them hold three.
+        var long = VoiceMeter()
+        let first = long.hear(Array(repeating: 0.1, count: 4800), sampleRate: 48_000)
+        let second = long.hear(Array(repeating: 0.1, count: 4800), sampleRate: 48_000)
+        #expect(first.count == 1)
+        #expect(second.count == 2)
+        #expect(long.hear([], sampleRate: 48_000).isEmpty)
+    }
+}
+
+/// The wave's track on a made-up clock, with bars of 60 ms.
+@MainActor
+@Suite struct VoiceWaveTrackTests {
+    @Test func theWaveRunsByTheClockHoweverLateALevelArrives() {
+        let track = DSVoiceWaveTrack(barDuration: 0.06)
+        // The first bar's sound ran from 100.00 to 100.06 and its level arrived at once.
+        track.hear(0.5, at: 100.06)
+        #expect(abs(track.head(at: 100.06) - 1) < 0.000_1)
+        // The next two arrive together and late, as one long buffer hands them over: the wave keeps its pace, moved
+        // by less than a fifth of a bar.
+        track.hear(0.6, at: 100.25)
+        track.hear(0.7, at: 100.25)
+        #expect(abs(track.head(at: 100.25) - 0.25 / 0.06) < 0.2)
+        #expect(track.heard == 3)
+    }
+
+    @Test func aSoundThatRunsSlowIsFollowed() {
+        // Every level comes 6 ms later than the clock says it should: the newest bar still lands where it is drawn.
+        let track = DSVoiceWaveTrack(barDuration: 0.06)
+        var arrival = 100.0
+        for _ in 0..<200 {
+            arrival += 0.066
+            track.hear(0.5, at: arrival)
+        }
+        #expect(abs(track.head(at: arrival) - 200) < 2.5)
+    }
+
+    @Test func aBarIsFoundByItsPlaceInEverythingHeard() throws {
+        let track = DSVoiceWaveTrack(barDuration: 0.06)
+        track.hear(0.5, at: 100.06)
+        track.hear(2, at: 100.12)
+        let first = try #require(track.bar(0, at: 100.16))
+        #expect(first.level == 0.5)
+        #expect(abs(first.age - 0.1) < 0.000_1)
+        // A level is kept between 0 and 1.
+        #expect(track.bar(1, at: 100.16)?.level == 1)
+        #expect(track.bar(2, at: 100.16) == nil)
+        #expect(track.bar(-1, at: 100.16) == nil)
+    }
+
+    @Test func theOldestBarsAreLetGoAndTheRestKeepTheirPlaces() {
+        let track = DSVoiceWaveTrack(barDuration: 0.06)
+        let count = DSVoiceWaveTrack.capacity + 1
+        for index in 0..<count { track.hear(Double(index) / Double(count), at: 100 + Double(index + 1) * 0.06) }
+        #expect(track.heard == count)
+        #expect(track.bar(0, at: 200) == nil)
+        #expect(track.bar(count - 1, at: 200)?.level == Double(count - 1) / Double(count))
+    }
+
+    @Test func aStillWaveShowsEverythingItWasGiven() {
+        let track = DSVoiceWaveTrack(barDuration: 0.06, levels: [0.2, 0.8])
+        #expect(track.head(at: 500) == 2)
+        #expect(track.bar(1, at: 500)?.level == 0.8)
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct ComposerSteerTests {
+    @Test func aSteerShowsInTheTranscriptBeforeTheServerAnswers() async throws {
+        let rig = ComposerRig()
+        let context = try await rig.context()
+        let held = rig.service.holdNext(.submitMessage)
+        rig.model.text = "Also retry on 502."
+        rig.model.send(in: context)
+        let sending = rig.model.steers(in: context)
+        #expect(sending.map(\.text) == ["Also retry on 502."])
+        #expect(sending.map(\.state) == [.sending])
+        // Its line over the composer is gone: the bubble says it instead.
+        await held.arrived()
+        #expect(rig.model.sending(in: context).isEmpty)
+
+        held.release()
+        await rig.outbox.waitUntilIdle()
+        // Accepted, and not listed by the session this screen holds yet: still a bubble while the agent works.
+        #expect(rig.model.steers(in: context).map(\.state) == [.unlisted])
+        let listed = try await rig.context()
+        #expect(rig.model.steers(in: listed).map(\.state) == [.waiting])
+        #expect(rig.model.waiting(in: listed).isEmpty)
+    }
+
+    @Test func aSteerWithNoAnswerSaysSo() async throws {
+        let rig = ComposerRig(sleep: { _ in try await Task.sleep(for: .seconds(30)) })
+        let context = try await rig.context()
+        rig.service.onNext(.submitMessage, .fail(.noAnswer))
+        rig.model.text = "Also retry on 502."
+        rig.model.send(in: context)
+        try await waitUntil { rig.model.steers(in: context).first?.state == .noAnswer }
+        #expect(rig.model.sending(in: context).isEmpty)
+    }
+
+    @Test func aRefusedSteerLeavesTheChatAndComesBack() async throws {
+        let rig = ComposerRig()
+        let context = try await rig.context()
+        rig.service.onNext(.submitMessage, .fail(.refusal(.inputQueueFull)))
+        rig.model.text = "Also retry on 502."
+        rig.model.send(in: context)
+        try await waitUntil { rig.model.text == "Also retry on 502." }
+        #expect(rig.model.notice != nil)
+        #expect(rig.model.steers(in: context).isEmpty)
+    }
+
+    @Test func steersTheSessionListsShowWithoutThisPhoneSendingThem() {
+        // Another device's steer, or one sent before a relaunch; never a follow-up or a message the server wrote.
+        let other = Sample.pendingInput("Cap it at three.", run: "run-other")
+        let answer = Sample.pendingInput(QuestionAnswers.declinedText, run: "run-answer")
+        let context = ComposerContext(
+            session: SampleState.retryChat.changing { $0.pending = [other, queuedMessage, answer] })
+        let rig = ComposerRig()
+        #expect(rig.model.steerLog.steers.isEmpty)
+        let steers = rig.model.steers(in: context)
+        #expect(steers.map(\.operationId) == [other.operationId])
+        #expect(steers.map(\.state) == [.waiting])
+    }
+
+    @Test func theStripListsOnlyQueuedMessages() {
+        let unknown = PendingInput(
+            operationId: "op-later", runId: "run-later", mode: Open(rawValue: "later"), status: Open(.queued),
+            text: "Some new mode.", attachments: [])
+        let read = Sample.pendingInput("Read already.", mode: .followUp, status: .running, run: "run-read")
+        let context = ComposerContext(
+            session: SampleState.retryChat.changing { $0.pending = [waitingMessage, queuedMessage, unknown, read] })
+        let rig = ComposerRig()
+        #expect(rig.model.waiting(in: context) == [queuedMessage, unknown])
+    }
+
+    @Test func takingBackFromTheBubbleReturnsTheTextAndRemovesIt() async throws {
+        let rig = ComposerRig(retryingWithWaiting)
+        let context = try await rig.context()
+        let steering = rig.model.steering(in: context)
+        #expect(rig.model.steers(in: context).map(\.operationId) == [waitingMessage.operationId])
+        steering.takeBack(waitingMessage.operationId)
+        #expect(rig.model.steers(in: context).isEmpty)
+        try await waitUntil { rig.model.text == "Cap the wait at 60 seconds." }
+        #expect(rig.model.steerLog.steers.isEmpty)
+        #expect(rig.cancels.map(\.runId) == ["run-steer"])
+    }
+
+    @Test func discardingFromTheBubbleDropsIt() async throws {
+        let rig = ComposerRig(retryingWithWaiting)
+        let context = try await rig.context()
+        let steering = rig.model.steering(in: context)
+        steering.discard(waitingMessage.operationId)
+        try await waitUntil { rig.cancels.count == 1 && rig.model.cancels.isEmpty }
+        #expect(rig.model.text.isEmpty)
+        #expect(rig.model.steerLog.steers.isEmpty)
+    }
+
+    @Test func takingBackAfterTheModelReadItReturnsNothing() async throws {
+        let rig = ComposerRig(retryingWithWaiting)
+        let context = try await rig.context()
+        let steering = rig.model.steering(in: context)
+        rig.service.update { state in
+            state.store(retryingWithWaiting.changing { $0.pending = [] })
+        }
+        steering.takeBack(waitingMessage.operationId)
+        try await waitUntil { rig.cancels.count == 1 && rig.model.cancels.isEmpty }
+        #expect(rig.model.text.isEmpty)
+        #expect(rig.model.notice == nil)
+    }
+
+    @Test func stopReturnsWaitingSteersToTheComposer() async throws {
+        let rig = ComposerRig(retryingWithWaiting)
+        let context = try await rig.context()
+        rig.model.stop(in: context)
+        try await waitUntil { rig.model.text == "Cap the wait at 60 seconds." }
+        #expect(rig.model.steerLog.steers.isEmpty)
+        #expect(try await rig.model.steers(in: rig.context()).isEmpty)
     }
 }

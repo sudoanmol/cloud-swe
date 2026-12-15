@@ -68,6 +68,15 @@ export const ToolActivity = z.strictObject({
 
 export type ToolActivity = z.infer<typeof ToolActivity>;
 
+// How a message the person sent reached the agent, on its user message entry. `operationId` is the request's that sent
+// it. `steered` is true when Pi took it into a run that was already going, after a tool round; false when it started a
+// run of its own: sent to an idle chat (whatever its mode), queued behind a run (`followUp`), or a steer the run ended
+// before reading. Absent on the agent's messages, on messages the server writes (a question's answer, a secret
+// request's outcome), and on messages stored before 2026-12-12, whose way in is not known.
+export const SentMessage = z.strictObject({ operationId: OperationId, steered: z.boolean() });
+
+export type SentMessage = z.infer<typeof SentMessage>;
+
 const entryFields = { id: EntryId, createdAt: Timestamp, native: z.json().optional() };
 
 // A committed transcript entry. Its ID is stable, but its projection is not: a tool entry's outcome can change (an
@@ -80,6 +89,7 @@ export const Entry = z.discriminatedUnion('kind', [
     role: z.enum(['user', 'assistant']),
     content: z.array(ContentBlock).min(1),
     status: z.enum(['committed', 'interrupted']),
+    sent: SentMessage.optional(),
   }),
   z.strictObject({
     ...entryFields,

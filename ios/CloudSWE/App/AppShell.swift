@@ -63,7 +63,9 @@ struct AppShell: View {
             app.navigator.paths[tab] = path
         }
         return NavigationStack(path: path) {
-            root().navigationDestination(for: Route.self) { destination($0) }
+            root()
+                .background { SwipeBack() }
+                .navigationDestination(for: Route.self) { destination($0) }
         }
     }
 
@@ -73,6 +75,8 @@ struct AppShell: View {
         switch route {
         case .chat(let id):
             ChatHost(app: app, chat: app.chat(id))
+        case .startingChat(let id):
+            StartingChatHost(app: app, id: id)
         case .apiKey:
             APIKeyScreen(store: app.modelKey)
                 .toolbarVisibility(.hidden, for: .tabBar)
@@ -93,7 +97,7 @@ struct AppShell: View {
                 ChangesScreen(session: session, service: app.service)
                     .toolbarVisibility(.hidden, for: .tabBar)
             }
-        case .workLog, .commandOutput, .backgroundCommands, .backgroundOutput:
+        case .commandOutput, .backgroundCommands, .backgroundOutput:
             // These open as sheets (`Route.opensAsSheet`), so nothing pushes them.
             EmptyView()
         }
@@ -120,8 +124,6 @@ struct AppShell: View {
             }
         case .sheet(.todos(let id)):
             if let store = app.chat(id).store { TodosSheet(store: store) }
-        case .route(.workLog(let id, let turn)):
-            if let store = app.chat(id).store { WorkLogScreen(store: store, turn: turn) }
         case .route(.commandOutput(let id, let entry)):
             if let store = app.chat(id).store {
                 ToolDetailScreen(store: store, entryID: entry, service: app.service)
@@ -149,9 +151,11 @@ struct AppShell: View {
 
     // MARK: The chat's panel
 
-    @ViewBuilder private var panel: some View {
-        if let id = app.navigator.panel, let session = app.chat(id).store?.session {
-            ZStack(alignment: .top) {
+    /// The scrim and the card are what comes and goes, inside a stack that is always there: a transition on a view
+    /// inside a container that is itself inserted never runs, and the whole container fades instead.
+    private var panel: some View {
+        ZStack(alignment: .top) {
+            if let id = app.navigator.panel, let session = app.chat(id).store?.session {
                 DSColor.scrim
                     .ignoresSafeArea()
                     .onTapGesture { app.navigator.dismissSheet() }
@@ -160,10 +164,11 @@ struct AppShell: View {
                     .transition(.opacity)
                 SessionPanelSheet(session: session, service: app.service)
                     .padding(.top, DSSpacing.xs)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .environment(\.panelSource, app.navigator.panelSource)
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityAction(.escape) { app.navigator.dismissSheet() }
+                    .transition(reduceMotion ? .opacity : .panelGrowth)
             }
-            .accessibilityAddTraits(.isModal)
-            .accessibilityAction(.escape) { app.navigator.dismissSheet() }
         }
     }
 }

@@ -96,13 +96,32 @@ struct ChatsScreen: View {
 
 extension View {
     /// The title of one of the four tabs: large, on the same row as the tab's toolbar buttons, so it sits in the same
-    /// place on every tab. The tab's own buttons stay trailing: this mode moves leading and centred items to overflow.
+    /// place on every tab. It is the bar's leading item, not a large title: a large title rides down with the list
+    /// when it is pulled to refresh, away from the buttons beside it, and the bar grew and shrank around them.
     func tabTitle(_ title: String) -> some View {
+        navigationTitle(title)
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    ChatsLargeTitle(title)
+                }
+                .sharedBackgroundVisibility(.hidden)
+                // The bar's own small title in the middle would say it twice.
+                ToolbarItem(placement: .principal) {
+                    Color.clear.accessibilityHidden(true)
+                }
+            }
+    }
+
+    /// The Search tab's title: a large title, which is what gives the result count its place under it
+    /// (`ToolbarItemPlacement.largeSubtitle`). The tab has no button beside its title for a pull to part it from.
+    func searchTabTitle(_ title: String) -> some View {
         navigationTitle(title)
             .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
                 ToolbarItem(placement: .largeTitle) {
                     ChatsLargeTitle(title)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
     }
@@ -120,7 +139,7 @@ struct ChatsLargeTitle: View {
         Text(title)
             .dsScreenTitleStyle()
             .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize()
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .accessibilityAddTraits(.isHeader)
     }

@@ -85,11 +85,22 @@ struct ComposerView: View {
             .transition(stripTransition)
         }
         ForEach(model.waiting(in: context)) { input in
-            DSComposerBannerStrip(
-                kicker: "Lands at the next step", message: Self.summary(of: input),
-                onTap: { model.takeBack(input, in: context) },
-                onDismiss: { model.discard(input, in: context) }
-            )
+            Group {
+                if input.mode.known == .followUp {
+                    DSComposerBannerStrip(
+                        queued: Self.summary(of: input),
+                        onTap: { model.takeBack(input, in: context) },
+                        onSendNow: { model.steerNow(input, in: context) },
+                        onDismiss: { model.discard(input, in: context) }
+                    )
+                } else {
+                    DSComposerBannerStrip(
+                        kicker: "Lands at the next step", message: Self.summary(of: input),
+                        onTap: { model.takeBack(input, in: context) },
+                        onDismiss: { model.discard(input, in: context) }
+                    )
+                }
+            }
             .accessibilityHint("Takes the message back to edit it")
             .transition(stripTransition)
         }
@@ -114,14 +125,8 @@ struct ComposerView: View {
 
     // MARK: Shell
 
-    @ViewBuilder private var shell: some View {
-        if let listening = model.listening {
-            TimelineView(.periodic(from: listening.startedAt, by: 1)) { _ in
-                shell(mode: .listening(elapsed: listening.elapsed(at: model.now()), levels: wave(listening.levels)))
-            }
-        } else {
-            shell(mode: .text)
-        }
+    private var shell: some View {
+        shell(mode: model.listening == nil ? .text : .listening(model.wave))
     }
 
     private func shell(mode: DSComposerMode) -> some View {
@@ -141,12 +146,28 @@ struct ComposerView: View {
                 model.tapTrailing(in: context)
                 if sends { followLatest() }
             },
+            sendChoices: sendChoices,
             onRemoveAttachment: { model.removeImage(AttachmentID($0)) },
             onCancelVoice: { model.cancelListening() },
             onConfirmVoice: { Task { await model.finishListening() } }
         )
         // While a new chat takes the message, nothing in the box can be changed.
         .disabled(model.isSubmitting)
+    }
+
+    /// What holding Send offers while a tap would steer: steer now, or wait for the end of the turn.
+    private var sendChoices: [DSComposerSendChoice] {
+        guard model.offersSendChoice(in: context) else { return [] }
+        return [
+            DSComposerSendChoice(title: "Steer now", subtitle: "Lands at the agent's next step") {
+                model.send(in: context)
+                followLatest()
+            },
+            DSComposerSendChoice(title: "Queue", subtitle: "Runs after this turn") {
+                model.send(in: context, queueing: true)
+                followLatest()
+            },
+        ]
     }
 
     /// While listening the box shows what was heard and can't be typed in.
@@ -165,11 +186,6 @@ struct ComposerView: View {
         }
     }
 
-    /// The bars heard so far, then low ones for the rest of the wave.
-    private func wave(_ levels: [Double]) -> [CGFloat] {
-        let quiet = Array(repeating: CGFloat(0.14), count: max(0, ComposerListening.bars - levels.count))
-        return levels.map { CGFloat($0) } + quiet
-    }
 
     private var confirmingEdit: Binding<Bool> {
         Binding(get: { model.isConfirmingEdit }, set: { model.isConfirmingEdit = $0 })

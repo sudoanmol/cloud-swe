@@ -3,140 +3,9 @@ import Foundation
 import SwiftUI
 import UIKit
 
-/// The content the work log and the command output sheet draw: the same steps, commands, times and output.
-nonisolated enum WorkLogSamples {
-    /// 9:39:40, six minutes and twelve seconds before the sample clock.
-    static let start = Sample.ago(minutes: 6.2)
-
-    static let bubblesRepo = Sample.repo(url: "https://github.com/sudoanmol/bubbles")
+/// The tool calls the tool detail sheet draws in the gallery and its tests: commands, their times and output.
+nonisolated enum ToolCallSamples {
     static let cloudSweRepo = Sample.repo(url: "https://github.com/sudoanmol/cloud-swe")
-
-    // MARK: Work log
-
-    static var boardSession: Session {
-        Sample.session(
-            id: "dark-mode", title: "Dark mode for the scoreboard", workspace: .stopped, run: .completed("run-dark"),
-            repos: [bubblesRepo], updatedAt: start.addingTimeInterval(372))
-    }
-
-    static var boardSnapshot: Snapshot { snapshot(boardSession, boardEntries) }
-
-    /// 14 steps in 7 groups over 6m 12s: a thought, 3 reads, 3 commands, 4 edits, a failed typecheck, a passing test
-    /// and the pull request it opened.
-    static var boardEntries: [Entry] {
-        let at = { (seconds: Double) in start.addingTimeInterval(seconds) }
-        return [
-            Sample.user(
-                "Add a dark mode to the scoreboard that follows the system setting, with a manual override.", id: "1",
-                at: at(0)),
-            Sample.assistant(
-                nil,
-                reasoning:
-                    "Theme should follow the system setting first, then a manual override. Let me read the scoreboard "
-                    + "and its styles before I change anything.",
-                id: "2", at: at(4)),
-
-            calls(
-                "3", at: at(8),
-                [
-                    (ToolCallID("toolu_4"), "read", ["path": .string("Scoreboard.tsx")]),
-                    (ToolCallID("toolu_5"), "read", ["path": .string("styles.css")]),
-                    (ToolCallID("toolu_6"), "read", ["path": .string("package.json")]),
-                ]),
-            tool(
-                "4", at: at(10), "read", ["path": .string("Scoreboard.tsx")], outcome: .succeeded(output: nil)),
-            tool("5", at: at(10.5), "read", ["path": .string("styles.css")], outcome: .succeeded(output: nil)),
-            tool("6", at: at(11), "read", ["path": .string("package.json")], outcome: .succeeded(output: nil)),
-
-            calls(
-                "7", at: at(20),
-                [
-                    (ToolCallID("toolu_8"), "bash", ["command": .string("rg \"color:\"")]),
-                    (ToolCallID("toolu_9"), "bash", ["command": .string("pnpm ls")]),
-                    (ToolCallID("toolu_10"), "bash", ["command": .string("git status")]),
-                ]),
-            tool("8", at: at(21), "bash", ["command": .string("rg \"color:\"")], outcome: .succeeded(output: "")),
-            tool("9", at: at(22), "bash", ["command": .string("pnpm ls")], outcome: .succeeded(output: "")),
-            tool("10", at: at(23), "bash", ["command": .string("git status")], outcome: .succeeded(output: "")),
-
-            calls(
-                "11", at: at(338),
-                [
-                    (ToolCallID("toolu_12"), "edit", ["path": .string("Scoreboard.tsx")]),
-                    (ToolCallID("toolu_13"), "edit", ["path": .string("styles.css")]),
-                    (ToolCallID("toolu_14"), "edit", ["path": .string("settings.tsx")]),
-                    (ToolCallID("toolu_15"), "edit", ["path": .string("theme.test.ts")]),
-                ]),
-            edit("12", at: at(340), "Scoreboard.tsx", added: 212, removed: 19),
-            edit("13", at: at(341), "styles.css", added: 120, removed: 8),
-            edit("14", at: at(342), "settings.tsx", added: 60, removed: 6),
-            edit("15", at: at(343), "theme.test.ts", added: 20, removed: 4),
-
-            calls(
-                "16", at: at(353),
-                [(ToolCallID("toolu_17"), "bash", ["command": .string("pnpm typecheck")])]),
-            tool(
-                "17", at: at(355), "bash", ["command": .string("pnpm typecheck")],
-                outcome: .failed(.init(message: "Command exited with code 2", output: typecheckOutput)),
-                structuredOutput: exitCode(2)),
-
-            calls("18", at: at(356), [(ToolCallID("toolu_19"), "bash", ["command": .string("pnpm test")])]),
-            tool(
-                "19", at: at(368), "bash", ["command": .string("pnpm test")],
-                outcome: .succeeded(output: Sample.testOutput), structuredOutput: exitCode(0)),
-
-            calls(
-                "20", at: at(370),
-                [(ToolCallID("toolu_21"), "bash", ["command": .string("gh pr create --base main")])]),
-            tool(
-                "21", at: at(372), "bash", ["command": .string("gh pr create --base main")],
-                outcome: .succeeded(output: "https://github.com/sudoanmol/bubbles/pull/8\n"),
-                structuredOutput: exitCode(0)),
-        ]
-    }
-
-    // MARK: Work log, running
-
-    static var runningSession: Session {
-        Sample.session(
-            id: "retry-proxy", title: "Retry Git proxy pushes on 429", run: .running("run-retry"),
-            repos: [cloudSweRepo], todos: Sample.todos, updatedAt: Sample.now)
-    }
-
-    static var runningSnapshot: Snapshot {
-        snapshot(runningSession, TranscriptSamples.retryEntries(last: .succeeded(output: "")))
-    }
-
-    static var runningLive: LiveState {
-        Sample.live(
-            tools: [
-                Sample.toolActivity(
-                    arguments: ["command": .string("pnpm --filter server test proxy --watch")],
-                    outcome: .running(output: "> server@0.0.0 test\n> node --test test/proxy.test.ts\n"),
-                    callID: ToolCallID("toolu_live")),
-                Sample.toolActivity(
-                    "codemode", arguments: [:], outcome: .running(output: nil), callID: ToolCallID("toolu_script"),
-                    nestedCalls: [
-                        .init(
-                            localId: 1, name: "read", argumentsPreview: "\"src/git/proxy.ts\"",
-                            status: Open(.succeeded), durationMs: 42, error: nil),
-                        .init(
-                            localId: 2, name: "bash", argumentsPreview: "\"pnpm test proxy\"",
-                            status: Open(.running), durationMs: nil, error: nil),
-                    ]),
-            ])
-    }
-
-    static let runningStarts: [ToolCallID: Date] = [
-        ToolCallID("toolu_live"): Sample.now.addingTimeInterval(-12),
-        ToolCallID("toolu_script"): Sample.now.addingTimeInterval(-3),
-    ]
-
-    static var runningSnapshotWithLive: Snapshot {
-        let base = runningSnapshot
-        return Snapshot(
-            conversationId: base.conversationId, session: base.session, history: base.history, live: runningLive)
-    }
 
     // MARK: Command output
 
@@ -151,7 +20,7 @@ nonisolated enum WorkLogSamples {
         var attachments: [(ImageRef, Data)] = []
         var live: LiveState = .idle
 
-        var snapshot: Snapshot { WorkLogSamples.snapshot(session, entries, live: live) }
+        var snapshot: Snapshot { ToolCallSamples.snapshot(session, entries, live: live) }
     }
 
     static var commandSession: Session {
@@ -267,12 +136,6 @@ nonisolated enum WorkLogSamples {
                     toolCallId: ToolCallID("toolu_\(id.rawValue)"), parentToolCallId: nil, taskId: nil,
                     name: name, arguments: arguments, outcome: outcome, structuredOutput: structuredOutput,
                     details: details, nestedCalls: nested, images: images)))
-    }
-
-    static func edit(_ id: EntryID, at date: Date, _ path: String, added: Int, removed: Int) -> Entry {
-        tool(
-            id, at: date, "edit", ["path": .string(path)], outcome: .succeeded(output: nil),
-            details: .object(["patch": .string(TranscriptSamples.patch(added: added, removed: removed))]))
     }
 
     static func exitCode(_ code: Int) -> JSONValue {

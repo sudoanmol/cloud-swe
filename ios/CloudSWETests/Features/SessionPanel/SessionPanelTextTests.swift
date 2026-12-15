@@ -126,14 +126,11 @@ import Testing
         #expect(SessionPanelText.homePath("/opt/repo") == "/opt/repo")
     }
 
-    @Test func theSandboxLineSaysWhyItIsNotRunning() {
-        #expect(SessionPanelText.sandboxBanner(Open(.running)) == nil)
-        #expect(SessionPanelText.sandboxBanner(Open(.stopped)) == "Sandbox stopped")
-        #expect(SessionPanelText.sandboxBanner(Open(.starting)) == "Sandbox starting")
-        #expect(SessionPanelText.sandboxBanner(Open(.deleted)) == "Sandbox deleted")
-        #expect(SessionPanelText.sandboxBanner(Open(.unreachable)) == "Sandbox unreachable")
-        #expect(SessionPanelText.sandboxRowValue(Open(.stopped)) == "Asleep")
-        #expect(SessionPanelText.sandboxRowValue(Open(.deleted)) == "Deleted")
+    @Test func theSandboxRowsSayWhyNothingIsRead() {
+        #expect(SessionPanelText.sandboxRowValue(Open(.stopped)) == "Sandbox asleep")
+        #expect(SessionPanelText.sandboxRowValue(Open(.starting)) == "Sandbox starting")
+        #expect(SessionPanelText.sandboxRowValue(Open(.deleted)) == "Sandbox deleted")
+        #expect(SessionPanelText.sandboxRowValue(Open(.unreachable)) == "Sandbox unreachable")
     }
 
     @Test func aCommandShowsAFolderOnlyWhenItIsNotTheWorkspaceRoot() {

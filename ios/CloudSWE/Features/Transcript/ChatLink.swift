@@ -7,7 +7,7 @@ nonisolated enum ChatLink: Hashable, Sendable {
     /// A path relative to the workspace, as the Files routes take it.
     case file(path: String, line: Int?)
 
-    /// A file link is placed by `WorkspacePaths`, the same rule as the Work log's "Open in Files": a relative path
+    /// A file link is placed by `WorkspacePaths`, the same rule as every "Open in Files": a relative path
     /// goes inside the base repository, and an absolute sandbox path is cut to the workspace. A path that leaves the
     /// workspace opens nothing.
     init?(_ url: URL, paths: WorkspacePaths) {

@@ -9,7 +9,7 @@ import test from 'node:test';
 
 import { ATTACHMENT_LIMITS } from '../src/attachments.ts';
 import { CommandRecord, Entry, ToolOutcome } from '../src/index.ts';
-import { NativeContent, NativeImageMessage, NativeToolResult } from '../src/native.ts';
+import { NativeContent, NativeLive, NativeToolResult, NativeUserMessage } from '../src/native.ts';
 import { CommandOperation, FileContent, ShellInput, ShellProgress } from '../src/tools.ts';
 
 const identity = {
@@ -85,6 +85,28 @@ test('tool arguments and parent identity are native values, including calls insi
   });
 });
 
+test('redacted reasoning projects as a thought with no text, in committed and live content alike', () => {
+  const content = NativeContent.parse([
+    { type: 'thinking', thinking: '[Reasoning redacted]', redacted: true },
+    { type: 'thinking', thinking: 'Check the proxy first.[Reasoning redacted]' },
+    { type: 'thinking', thinking: '  Keep  this  as written.  ' },
+  ]);
+
+  assert.deepEqual(content, [
+    { kind: 'reasoning', text: '' },
+    { kind: 'reasoning', text: 'Check the proxy first.' },
+    { kind: 'reasoning', text: '  Keep  this  as written.  ' },
+  ]);
+
+  const live = NativeLive.parse({
+    generation: {
+      message: { role: 'assistant', content: [{ type: 'thinking', thinking: '[Reasoning redacted]' }], timestamp: 1 },
+    },
+  });
+
+  assert.deepEqual(live.generation?.message?.content, [{ kind: 'reasoning', text: '' }]);
+});
+
 test('history can report unavailable arguments/results without inventing empty objects or success', () => {
   const entry = Entry.parse({
     id: '21',
@@ -139,14 +161,15 @@ test("Pi's image content projects only through the attachments its entry names, 
   assert.deepEqual(NativeContent.parse([{ type: 'text', text: 'look' }, image]), [{ kind: 'text', text: 'look' }]);
 
   const attachment = { id: identity.operationId, mediaType: 'image/png' };
-  assert.ok(NativeImageMessage.safeParse({ attachments: [attachment] }).success);
-  assert.equal(NativeImageMessage.safeParse({ attachments: [] }).success, false);
+  const operationId = identity.operationId;
+  assert.deepEqual(NativeUserMessage.parse({ attachments: [attachment] }), { attachments: [attachment] });
+  assert.deepEqual(NativeUserMessage.parse({ operationId }), { operationId, attachments: [] });
   assert.equal(
-    NativeImageMessage.safeParse({ attachments: Array(ATTACHMENT_LIMITS.perMessage + 1).fill(attachment) }).success,
+    NativeUserMessage.safeParse({ attachments: Array(ATTACHMENT_LIMITS.perMessage + 1).fill(attachment) }).success,
     false,
   );
   assert.equal(
-    NativeImageMessage.safeParse({ attachments: [{ ...attachment, mediaType: 'text/plain' }] }).success,
+    NativeUserMessage.safeParse({ attachments: [{ ...attachment, mediaType: 'text/plain' }] }).success,
     false,
   );
 });

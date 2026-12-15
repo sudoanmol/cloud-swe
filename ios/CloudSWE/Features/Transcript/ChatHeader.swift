@@ -50,6 +50,9 @@ struct ChatHeader<Menu: View>: View {
     let holdsUncertainTool: Bool
     @ViewBuilder let menu: () -> Menu
 
+    /// Where the title pill sits on screen, for the panel that grows out of it.
+    @State private var pillFrame: CGRect?
+
     var body: some View {
         GlassEffectContainer(spacing: DSSpacing.sm) {
             HStack(spacing: DSSpacing.sm) {
@@ -61,8 +64,9 @@ struct ChatHeader<Menu: View>: View {
                         title: session.title ?? "New chat", statusTone: status.tone,
                         statusText: ChatHeaderStatus.line(status, session: session)
                     ) {
-                        navigator.present(.sessionPanel(session.id))
+                        navigator.present(.sessionPanel(session.id), from: pillFrame)
                     }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pillFrame = $0 }
                 } else {
                     Spacer(minLength: 0)
                 }

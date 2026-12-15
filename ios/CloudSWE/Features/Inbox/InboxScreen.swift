@@ -55,26 +55,18 @@ struct InboxScreen: View {
     // MARK: Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.md) {
-            ScrollView(.horizontal) {
-                HStack(spacing: DSSpacing.sm) {
-                    ForEach(InboxFilter.allCases) { chip in
-                        DSFilterChip(
-                            chip.title,
-                            count: chip == .needsYou ? requests.count : nil,
-                            countTone: .warning,
-                            isSelected: filter == chip
-                        ) {
-                            filter = chip
-                        }
-                    }
+        DSFilterChipBar {
+            ForEach(InboxFilter.allCases) { chip in
+                DSFilterChip(
+                    chip.title,
+                    count: chip == .needsYou ? requests.count : nil,
+                    countTone: .warning,
+                    isSelected: filter == chip
+                ) {
+                    filter = chip
                 }
-                .padding(.horizontal, DSSpacing.screenMargin)
             }
-            .scrollIndicators(.hidden)
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         }
-        .padding(.top, DSSpacing.sm)
     }
 
     // MARK: States
@@ -132,7 +124,7 @@ struct InboxScreen: View {
                         .padding(.top, contents.requests.isEmpty ? 0 : DSSpacing.sectionGap)
                 }
             }
-            .padding(.top, DSSpacing.xl)
+            .padding(.top, DSSpacing.md)
         }
     }
 

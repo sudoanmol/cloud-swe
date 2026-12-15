@@ -12,8 +12,8 @@ nonisolated extension Route {
     /// The chat's detail screens slide up over it, so the chat stays where it was underneath.
     var opensAsSheet: Bool {
         switch self {
-        case .workLog, .commandOutput, .backgroundCommands, .backgroundOutput: true
-        case .chat, .apiKey, .environment, .changes, .files, .fileView: false
+        case .commandOutput, .backgroundCommands, .backgroundOutput: true
+        case .chat, .startingChat, .apiKey, .environment, .changes, .files, .fileView: false
         }
     }
 }
@@ -30,6 +30,8 @@ final class Navigator {
     private(set) var presented: [Presented] = []
     /// The chat whose session panel is down. It is a card over the chat, not a sheet.
     private(set) var panel: SessionID?
+    /// Where the title pill that opened the panel sits on screen: the panel grows out of it and shrinks back into it.
+    @ObservationIgnored private(set) var panelSource: CGRect?
     /// The request an inbox card opened its chat for: the chat's request dock shows it first.
     var focusedRequest: String?
 
@@ -60,8 +62,10 @@ final class Navigator {
         if !path.isEmpty { path.removeLast() }
     }
 
-    func present(_ sheet: SheetRoute) {
+    /// - Parameter source: the frame on screen of what opened the session panel.
+    func present(_ sheet: SheetRoute, from source: CGRect? = nil) {
         if case .sessionPanel(let session) = sheet {
+            panelSource = source
             panel = session
         } else {
             presented.append(.sheet(sheet))

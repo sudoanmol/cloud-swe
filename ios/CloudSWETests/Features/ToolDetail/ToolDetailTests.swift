@@ -6,14 +6,14 @@ import UIKit
 
 /// Each step's detail, read from the same samples the gallery draws.
 struct ToolDetailTests {
-    private func detail(_ sample: WorkLogSamples.CommandSample, now: Date = Sample.now) throws -> ToolDetail {
+    private func detail(_ sample: ToolCallSamples.CommandSample, now: Date = Sample.now) throws -> ToolDetail {
         try #require(
             ToolDetail(
                 entries: sample.entries, live: sample.live, id: sample.entry, session: sample.session, now: now))
     }
 
-    private func detail(command kind: WorkLogSamples.CommandKind) throws -> ToolDetail {
-        try detail(WorkLogSamples.command(kind))
+    private func detail(command kind: ToolCallSamples.CommandKind) throws -> ToolDetail {
+        try detail(ToolCallSamples.command(kind))
     }
 
     private func detail(_ kind: ToolDetailSamples.Kind) throws -> ToolDetail {
@@ -21,7 +21,7 @@ struct ToolDetailTests {
     }
 
     private func single(_ name: String, _ arguments: [String: JSONValue], outcome: ToolOutcome) throws -> ToolDetail {
-        let entry = WorkLogSamples.tool("1", at: Sample.ago(minutes: 1), name, arguments, outcome: outcome)
+        let entry = ToolCallSamples.tool("1", at: Sample.ago(minutes: 1), name, arguments, outcome: outcome)
         return try #require(ToolDetail(entries: [entry], id: "1", session: nil, now: Sample.now))
     }
 
@@ -77,7 +77,7 @@ struct ToolDetailTests {
     }
 
     @Test func saysWhenTheEntryIsGone() {
-        let sample = WorkLogSamples.command(.standard)
+        let sample = ToolCallSamples.command(.standard)
         #expect(ToolDetail(entries: sample.entries, id: "missing", session: sample.session, now: Sample.now) == nil)
         #expect(ToolDetail(entries: sample.entries, id: "call", session: sample.session, now: Sample.now) == nil)
     }
@@ -97,7 +97,7 @@ struct ToolDetailTests {
     }
 
     @Test func keepsAnImageAfterTheFirstRead() async throws {
-        let sample = WorkLogSamples.command(.images)
+        let sample = ToolCallSamples.command(.images)
         let service = SampleService(.chats)
         service.update { state in
             state.sessions[sample.session.id] = sample.session
@@ -115,7 +115,7 @@ struct ToolDetailTests {
     }
 
     @Test func keepsTheSmallImageNotTheFullOne() async throws {
-        let sample = WorkLogSamples.command(.images)
+        let sample = ToolCallSamples.command(.images)
         let ref = try #require(try detail(sample).images.first)
         let large = try #require(ImageDownsamplerTests.png(width: 2576, height: 1800))
         let service = SampleService(.chats)
@@ -169,7 +169,7 @@ struct ToolDetailTests {
         #expect(ranged.openLine == 40)
         let whole = try single("read", ["path": .string("a.ts")], outcome: .succeeded(output: "x"))
         #expect(whole.openLine == nil)
-        let entry = WorkLogSamples.tool(
+        let entry = ToolCallSamples.tool(
             "1", at: Sample.ago(minutes: 1), "edit", ["path": .string("a.ts")], outcome: .succeeded(output: nil),
             details: .object(["patch": .string("--- a.ts\n+++ a.ts\n"), "firstChangedLine": .number(17)]))
         let edit = try #require(ToolDetail(entries: [entry], id: "1", session: nil, now: Sample.now))
@@ -182,7 +182,7 @@ struct ToolDetailTests {
             "/home/user/cloud-swe-e2e/src/x.ts", "cloud-swe-e2e/src/x.ts", "src/x.ts", "./src/x.ts",
         ]
         for path in paths {
-            let entry = WorkLogSamples.tool("1", at: Sample.ago(minutes: 1), "write", ["path": .string(path)],
+            let entry = ToolCallSamples.tool("1", at: Sample.ago(minutes: 1), "write", ["path": .string(path)],
                 outcome: .succeeded(output: nil))
             let detail = try #require(ToolDetail(entries: [entry], id: "1", session: session, now: Sample.now))
             #expect(detail.content.workspacePath == "cloud-swe-e2e/src/x.ts", "\(path)")
@@ -329,7 +329,7 @@ struct ToolDetailTests {
 
     @Test func followsALiveCallOnceItIsCommitted() throws {
         let sample = ToolDetailSamples.sample(.running)
-        let committed = WorkLogSamples.tool(
+        let committed = ToolCallSamples.tool(
             "9", at: Sample.now, "codemode", ["code": .string("1")], outcome: .succeeded(output: "done"))
         guard case .tool(let tool) = committed.body else { return }
         let renamed = Entry(

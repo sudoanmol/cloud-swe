@@ -25,9 +25,9 @@ nonisolated extension ServiceError {
 /// refresh and for the next page.
 ///
 /// A failed fetch never takes rows away. With rows on screen the error goes in `failure`; without any, `state` is
-/// `.failed`. A cancelled fetch changes nothing.
+/// `.failed`. A cancelled fetch changes nothing, and so does an answer with the rows already showing.
 @Observable
-final class RemoteList<Row: Identifiable & Sendable> {
+final class RemoteList<Row: Identifiable & Sendable & Equatable> {
     typealias Page = (rows: [Row], next: Cursor?)
     /// A change the server confirmed. `isComplete` says the list holds its last page. It may run more than once on the
     /// same rows, so running it twice must give what running it once gives.
@@ -43,6 +43,8 @@ final class RemoteList<Row: Identifiable & Sendable> {
 
     private let fetch: @MainActor (Cursor?) async throws -> Page
     private let now: @MainActor () -> Date
+    /// Called with the rows each time they change, for a store that keeps something of them on the phone.
+    private let keep: (@MainActor ([Row]) -> Void)?
     /// Refreshes are numbered as they start, so an older answer never replaces a newer one.
     @ObservationIgnored private var started = 0
     @ObservationIgnored private var applied = 0
@@ -50,8 +52,12 @@ final class RemoteList<Row: Identifiable & Sendable> {
     @ObservationIgnored private var edits: [Edit] = []
     @ObservationIgnored private var fetching = 0
 
-    init(now: @escaping @MainActor () -> Date, fetch: @escaping @MainActor (Cursor?) async throws -> Page) {
+    init(
+        now: @escaping @MainActor () -> Date, keep: (@MainActor ([Row]) -> Void)? = nil,
+        fetch: @escaping @MainActor (Cursor?) async throws -> Page
+    ) {
         self.now = now
+        self.keep = keep
         self.fetch = fetch
     }
 
@@ -81,9 +87,9 @@ final class RemoteList<Row: Identifiable & Sendable> {
             applied = ticket
             var rows = page.rows
             replay(since: mark, on: &rows, isComplete: page.next == nil)
-            state = .loaded(rows)
+            show(rows)
             nextCursor = page.next
-            failure = nil
+            if failure != nil { failure = nil }
             loadedAt = now()
         } catch is CancellationError {
         } catch {
@@ -107,9 +113,9 @@ final class RemoteList<Row: Identifiable & Sendable> {
                 let held = Set(rows.map(\.id))
                 rows += page.rows.filter { !held.contains($0.id) }
                 replay(since: mark, on: &rows, isComplete: page.next == nil)
-                state = .loaded(rows)
+                show(rows)
                 nextCursor = page.next
-                failure = nil
+                if failure != nil { failure = nil }
             }
         } catch is CancellationError {
         } catch {
@@ -127,9 +133,16 @@ final class RemoteList<Row: Identifiable & Sendable> {
     func apply(_ edit: @escaping Edit) {
         if case .loaded(var rows) = state {
             edit(&rows, !hasMore)
-            state = .loaded(rows)
+            show(rows)
         }
         if fetching > 0 { edits.append(edit) }
+    }
+
+    /// Puts the rows on screen when they differ from the ones there, so the same answer redraws nothing.
+    private func show(_ rows: [Row]) {
+        guard state.value != rows else { return }
+        state = .loaded(rows)
+        keep?(rows)
     }
 
     private func fail(_ error: ServiceError) {

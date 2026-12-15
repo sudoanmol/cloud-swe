@@ -19,7 +19,7 @@ import { Response as WorkerResponse } from 'miniflare';
 
 import { sanitizedProvider, secretCredentials, sessionModels } from '../src/sessions/models.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
-import { modelAnswer } from './model-answer.ts';
+import { answerTitle, modelAnswer } from './model-answer.ts';
 import { headers, model, sandboxFile, storedText, waitFor } from './rig.ts';
 import { runtime, type RuntimeOptions } from './runtime.ts';
 
@@ -183,6 +183,9 @@ test(
             return new WorkerResponse(await response.arrayBuffer(), { status: response.status });
           }
 
+          const titled = answerTitle(await request.text());
+
+          if (titled) return titled;
           modelRequests++;
 
           await new Promise<void>((resolve) => {

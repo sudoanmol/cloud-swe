@@ -2,9 +2,9 @@ import SwiftUI
 
 extension GalleryCatalog {
     /// The gallery entries this folder owns. One per screen and state.
-    static var workLog: [GalleryEntry] {
+    static var toolDetail: [GalleryEntry] {
         #if DEBUG
-        WorkLogGallery.entries
+        ToolDetailGallery.entries
         #else
         []
         #endif
@@ -12,19 +12,9 @@ extension GalleryCatalog {
 }
 
 #if DEBUG
-private enum WorkLogGallery {
+private enum ToolDetailGallery {
     static var entries: [GalleryEntry] {
         [
-            GalleryEntry("work-log", title: "Work log") {
-                WorkLogSheet(
-                    store: ConversationStore(snapshot: WorkLogSamples.boardSnapshot),
-                    clock: { Sample.now })
-            },
-            GalleryEntry("work-log", state: "running", title: "Work log") {
-                WorkLogSheet(
-                    store: ConversationStore(snapshot: WorkLogSamples.runningSnapshotWithLive),
-                    clock: { Sample.now }, liveStarts: WorkLogSamples.runningStarts)
-            },
             GalleryEntry("command-output", title: "Command output") {
                 CommandSheet(.standard)
             },
@@ -46,34 +36,13 @@ private enum WorkLogGallery {
     }
 }
 
-/// A sheet over the plain background, so its detents, corners and glass are the real ones.
-private struct WorkLogSheet: View {
-    @State private var store: ConversationStore
-    private let clock: () -> Date
-    private let starts: [ToolCallID: Date]?
-
-    init(store: ConversationStore, clock: @escaping () -> Date, liveStarts: [ToolCallID: Date]? = nil) {
-        _store = State(initialValue: store)
-        self.clock = clock
-        starts = liveStarts
-    }
-
-    var body: some View {
-        DSColor.background
-            .ignoresSafeArea()
-            .sheet(isPresented: .constant(true)) {
-                WorkLogScreen(store: store, clock: clock, liveStarts: starts)
-            }
-    }
-}
-
 /// A command's sheet, from the command output samples.
 private struct CommandSheet: View {
-    let kind: WorkLogSamples.CommandKind
+    let kind: ToolCallSamples.CommandKind
 
-    init(_ kind: WorkLogSamples.CommandKind) { self.kind = kind }
+    init(_ kind: ToolCallSamples.CommandKind) { self.kind = kind }
 
-    var body: some View { DetailSheet(WorkLogSamples.command(kind)) }
+    var body: some View { DetailSheet(ToolCallSamples.command(kind)) }
 }
 
 /// A step's detail sheet on a service that also holds the sample tool's images.
@@ -82,7 +51,7 @@ private struct DetailSheet: View {
     @State private var service: SampleService
     private let entry: EntryID
 
-    init(_ sample: WorkLogSamples.CommandSample) {
+    init(_ sample: ToolCallSamples.CommandSample) {
         let service = SampleService(.chats)
         service.update { state in
             state.sessions[sample.session.id] = sample.session

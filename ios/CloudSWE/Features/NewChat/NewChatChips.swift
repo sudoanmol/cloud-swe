@@ -42,24 +42,23 @@ struct NewChatChips: View {
 
     private var environmentMenu: some View {
         Menu {
-            switch model.environments.environments.state {
-            case .loading:
-                Button("Loading environments…") {}
-                    .disabled(true)
-            case .failed(let error):
+            if let names = model.environments.names {
+                Picker("Environment", selection: $model.environment) {
+                    Text("No environment").tag(String?.none)
+                    ForEach(names, id: \.self) { name in
+                        Text(name).tag(String?.some(name))
+                    }
+                }
+                .pickerStyle(.inline)
+            } else if let error = model.environments.environments.error {
                 Section(ComposerModel.message(for: error)) {
                     Button("Try again", systemImage: "arrow.clockwise") {
                         Task { await model.environments.environments.refresh() }
                     }
                 }
-            case .loaded(let rows):
-                Picker("Environment", selection: $model.environment) {
-                    Text("No environment").tag(String?.none)
-                    ForEach(rows) { row in
-                        Text(row.name).tag(String?.some(row.name))
-                    }
-                }
-                .pickerStyle(.inline)
+            } else {
+                Button("Loading environments…") {}
+                    .disabled(true)
             }
         } label: {
             MenuChipLabel(

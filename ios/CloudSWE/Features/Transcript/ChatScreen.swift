@@ -8,6 +8,7 @@ import SwiftUI
 /// secret cards) and `menu` (what "…" holds).
 struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     @Environment(Navigator.self) private var navigator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let store: ConversationStore
     let service: any CloudService
@@ -19,14 +20,16 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     let send: ChatSend
     /// Puts quoted text in the composer.
     let quote: (String) -> Void
+    /// The messages steered into the running turn, which show as bubbles at the end of the chat.
+    let steering: ChatSteering
     /// The time counters count to. The gallery fixes it.
     let clock: () -> Date
+    /// Keeps where the person is in the transcript, for the next time the chat opens.
+    let remember: (TranscriptPlace) -> Void
     let composer: Composer
     let requests: Requests
     let menu: Menu
 
-    /// When this phone first saw each live tool call: the live layer carries no start time.
-    @State private var liveStarts: [ToolCallID: Date] = [:]
     @State private var isAskingToCompact = false
     /// True while a Try again is on its way, so a second tap doesn't send the message twice.
     @State private var isRetrying = false
@@ -38,8 +41,22 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     /// The transcript keeps its newest row in view, as a messaging app does. It opens following; scrolling up to read
     /// stops it, and scrolling back to the bottom or sending starts it again.
     @State private var isFollowing = true
+    /// Scrolled well up from the newest row: an arrow over the dock goes back down.
+    @State private var isFarFromNewest = false
     /// What the transcript's scroll is doing: following waits while the person scrolls.
     @State private var scrollPhase = ScrollPhase.idle
+    /// The message the person just sent, held at the top while its reply is shorter than the screen.
+    @State private var pin = TranscriptPin()
+    /// How tall the rows are, and how much of the transcript shows between the header and the dock.
+    @State private var rowsHeight: CGFloat = 0
+    @State private var visibleHeight: CGFloat = 0
+    /// Where the rows sit and how far the transcript is scrolled, measured without redrawing.
+    @State private var track = TranscriptScrollTrack()
+    /// The spot the person left this chat at, until the transcript is back on it, and the tries left to get there.
+    @State private var returning: TranscriptPlace.Anchor?
+    @State private var returnTries = 4
+    /// The rows opened in place (a thought, a group of calls, a finished turn's work), kept while the chat is open.
+    @State private var expanded: Set<String>
     /// The images messages sent, fetched once each while the chat is open.
     @State private var images: ToolImageCache
     @State private var failure: String?
@@ -47,7 +64,9 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     init(
         store: ConversationStore, service: any CloudService, editing: EntryID?,
         beginEdit: @escaping (EntryID, String) -> Void, send: @escaping ChatSend,
-        quote: @escaping (String) -> Void, clock: @escaping () -> Date = Date.init,
+        quote: @escaping (String) -> Void, steering: ChatSteering = ChatSteering(),
+        clock: @escaping () -> Date = Date.init, place: TranscriptPlace = TranscriptPlace(),
+        remember: @escaping (TranscriptPlace) -> Void = { _ in },
         @ViewBuilder composer: () -> Composer, @ViewBuilder requests: () -> Requests,
         @ViewBuilder menu: () -> Menu
     ) {
@@ -57,10 +76,15 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         self.beginEdit = beginEdit
         self.send = send
         self.quote = quote
+        self.steering = steering
         self.clock = clock
+        self.remember = remember
         self.composer = composer()
         self.requests = requests()
         self.menu = menu()
+        _expanded = State(initialValue: place.expanded)
+        _returning = State(initialValue: place.anchor)
+        _isFollowing = State(initialValue: place.anchor == nil)
         _images = State(initialValue: ToolImageCache(service: service, session: store.conversation.session))
     }
 
@@ -71,22 +95,22 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 ChatHeader(session: store.session, holdsUncertainTool: store.state.holdsUncertainTool) { menu }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { dock }
+            // A bar, not a plain inset: it insets the safe area the same way, and stretches the scroll view's soft
+            // edge down under the dock, so text in the strip below the floating composer blurs instead of showing
+            // sharp under the home indicator.
+            .safeAreaBar(edge: .bottom, spacing: 0) { dock }
             .toolbar(.hidden, for: .navigationBar)
             .environment(\.openURL, OpenURLAction(handler: open))
             .modifier(ChatConnectionWatch(store: store))
             // Leaving the chat with the keyboard up (to the panel's Changes or Files) left it up over a composer that
             // no longer rode on it when the chat came back. The keyboard goes down when the chat is left instead.
-            .onDisappear {
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-            }
+            .onDisappear { Self.dismissKeyboard() }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                 isKeyboardUp = true
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
                 isKeyboardUp = false
             }
-            .onChange(of: store.live.tools.map(\.id), initial: true) { _, ids in noteLiveTools(ids) }
             .alert("Couldn't do that", isPresented: failureShown) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -107,33 +131,67 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     }
 
     private var rows: [TranscriptRow] {
-        TranscriptLayout.rows(entries: store.entries, live: store.live, session: store.session, liveStarts: liveStarts)
+        TranscriptLayout.rows(
+            entries: store.entries, live: store.live, session: store.session, steers: steering.steers,
+            expanded: expanded)
     }
 
     private var transcript: some View {
         let rows = rows
         let dimmedAfter = editing.flatMap { target in rows.firstIndex { $0.entry == target } }
         let actions = actions
+        let pinned = pin.row
+        let rowsSpace = Self.rowsSpace
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if store.canLoadOlder || store.isLoadingOlder {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .padding(.bottom, DSSpacing.md)
-                        .task(id: store.entries.first?.id) { await store.loadOlder() }
+            VStack(spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if store.canLoadOlder || store.isLoadingOlder {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding(.bottom, DSSpacing.md)
+                            .task(id: store.entries.first?.id) { await store.loadOlder() }
+                    }
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                        TranscriptRowView(row: row, clock: clock, actions: actions)
+                            .padding(.top, index == 0 ? 0 : Self.gap(before: row, after: rows[index - 1]))
+                            // The room under the last row belongs to the row, not to the stack: following scrolls
+                            // the last row's bottom edge to the dock, and room outside the row was left behind it.
+                            .padding(.bottom, row.id == rows.last?.id ? Self.endGap : 0)
+                            .opacity(dimmedAfter.map { index > $0 } == true ? 0.4 : 1)
+                            .onGeometryChange(for: CGFloat?.self) { proxy in
+                                row.id == pinned ? proxy.frame(in: .named(rowsSpace)).minY : nil
+                            } action: { top in
+                                if let top { pin.top = top }
+                            }
+                            .onGeometryChange(for: ClosedRange<CGFloat>.self) { proxy in
+                                let frame = proxy.frame(in: .named(rowsSpace))
+                                return frame.minY...frame.maxY
+                            } action: { frame in
+                                track.frames[row.id] = frame
+                                if returning?.row == row.id { settleReturn() }
+                            }
+                            .onDisappear { track.frames[row.id] = nil }
+                    }
                 }
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                    TranscriptRowView(row: row, clock: clock, actions: actions)
-                        .padding(.top, index == 0 ? 0 : Self.gap(before: row, after: rows[index - 1]))
-                        .opacity(dimmedAfter.map { index > $0 } == true ? 0.4 : 1)
-                }
+                .padding(.horizontal, DSSpacing.screenMargin)
+                .padding(.top, DSSpacing.lg)
+                .coordinateSpace(.named(Self.rowsSpace))
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { rowsHeight = $0 }
+
+                // The room that lets a message just sent sit at the top with its reply still short.
+                Color.clear
+                    .frame(height: pin.room(rowsHeight: rowsHeight, visibleHeight: visibleHeight))
+                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, DSSpacing.screenMargin)
-            .padding(.top, DSSpacing.lg)
-            .padding(.bottom, DSSpacing.lg)
+            // A tap on the transcript puts the keyboard away, as a drag on it does.
+            .background { KeyboardDismissOnTap() }
         }
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.top, for: .alignment)
+        // The end stays at the dock as the content grows only while following. Reading further up, or opening a
+        // row, the content grows downwards from where the person is: without this the scroll view kept the end at
+        // the dock by itself, and a row the person opened shot up from under their finger.
+        .defaultScrollAnchor(isFollowing ? .bottom : .top, for: .sizeChanges)
         .scrollPosition($position)
         .scrollDismissesKeyboard(.interactively)
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
@@ -141,27 +199,127 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         // hasn't drawn, and at large text sizes the edge was past the end, blank until scrolled. Once a row is placed
         // by ID it stays put as rows land around it, so a new last row, or rows growing above the status line during
         // a run, scroll to it again.
-        .onChange(of: rows.last, initial: true) { if isFollowing { followNewest() } }
+        .onChange(of: rows.last, initial: true) {
+            if pin.settle(rows: rows, at: clock()) { isFollowing = true }
+            if isFollowing { followNewest() } else { beginReturning() }
+        }
+        .onScrollGeometryChange(for: CGPoint.self, of: { CGPoint(x: $0.contentInsets.top, y: $0.contentOffset.y) }) {
+            track.topInset = $1.x
+            track.offset = $1.y
+            settleReturn()
+        }
+        .onChange(of: isFollowing) { rememberPlace() }
+        // The sent message's place is known now, and with it the room under it: it slides up to the top.
+        .onChange(of: pin.top) { old, new in
+            guard old == nil, new != nil, isFollowing else { return }
+            withAnimation(reduceMotion ? nil : DSMotion.standard) { followNewest() }
+        }
+        // The container is the part of the scroll view that shows: the header, the dock and the keyboard are
+        // already out of it.
+        .onScrollGeometryChange(for: CGFloat.self, of: \.containerSize.height) { _, height in
+            visibleHeight = height
+            // The keyboard or a taller composer took room from the bottom: the newest row stays above it.
+            if isFollowing, scrollPhase == .idle { followNewest() }
+        }
         .onScrollGeometryChange(for: CGFloat.self, of: \.contentSize.height) { _, _ in
             if isFollowing, scrollPhase == .idle { followNewest() }
         }
+        .onScrollGeometryChange(for: Bool.self, of: { $0.isFar(aboveRowsEnd: rowsHeight) }) { _, far in
+            isFarFromNewest = far
+        }
+        .overlay(alignment: .bottom) {
+            ZStack {
+                if isFarFromNewest {
+                    DSGlassCircleButton(
+                        .custom(systemName: "arrow.down"), accessibilityLabel: "Scroll to the newest message",
+                        action: jumpToNewest
+                    )
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
+                }
+            }
+            .padding(.bottom, DSSpacing.sm)
+            .animation(reduceMotion ? nil : DSMotion.snappy, value: isFarFromNewest)
+        }
         .onScrollGeometryChange(for: Bool.self, of: \.isAtBottom) { _, atBottom in
             // Landing at the bottom without a drag, as when a finished turn folds up under the reader, follows again.
-            if atBottom, scrollPhase == .idle { isFollowing = true }
+            // Not on the way back to where the person left the chat: it opens at its end for a moment first.
+            if atBottom, scrollPhase == .idle, returning == nil { isFollowing = true }
         }
         .onScrollPhaseChange { old, new, context in
             scrollPhase = new
             // Only a scroll the person made decides whether to keep following, never one the transcript caused.
-            if new == .interacting { isFollowing = false }
+            if new == .interacting {
+                isFollowing = false
+                returning = nil
+            }
             guard new == .idle else { return }
             if old == .interacting || old == .decelerating { isFollowing = context.geometry.isAtBottom }
             // A tap on the status bar scrolls to the top: reading from there, nothing pulls the person back down.
             if old == .animating, context.geometry.isAtTop, !context.geometry.isAtBottom { isFollowing = false }
+            // Rows that landed while the transcript was moving were skipped: catch up with them now.
+            if isFollowing { followNewest() }
+            rememberPlace()
         }
     }
 
+    private static var rowsSpace: String { "transcript-rows" }
+
+    /// Between the last row and the dock, at rest at the end of the chat: about 6 mm, so the last line never sits
+    /// against the composer.
+    private static var endGap: CGFloat { DSSpacing.xxl + DSSpacing.lg }
+
+    /// Keeps the newest row in view. While a message just sent has room under it, that means holding the message
+    /// at the top: the newest row is on screen below it.
     private func followNewest() {
-        if let last = rows.last?.id { position.scrollTo(id: last, anchor: .bottom) }
+        if let pinned = pin.row, pin.room(rowsHeight: rowsHeight, visibleHeight: visibleHeight) > 0 {
+            position.scrollTo(id: pinned, anchor: .top)
+        } else if rowsHeight > 0, rowsHeight <= visibleHeight {
+            // Every row is on screen, as in a new chat. Putting the last row at the bottom would aim above the
+            // top, and the scroll view obeys for a moment, or for good: the rows drop and leave a gap over them.
+            position.scrollTo(edge: .top)
+        } else if let last = rows.last?.id {
+            position.scrollTo(id: last, anchor: .bottom)
+        }
+    }
+
+    /// The arrow over the dock: back down to the newest row, following again.
+    private func jumpToNewest() {
+        isFollowing = true
+        withAnimation(reduceMotion ? nil : DSMotion.standard) { followNewest() }
+    }
+
+    /// Back to the spot the person left this chat at. Its row is brought on screen first, since a lazy stack only
+    /// measures the rows it draws; `settleReturn` then places it to the point. A row that is gone, as after an
+    /// edit, opens the chat at its end instead.
+    private func beginReturning() {
+        guard let returning, !rows.isEmpty else { return }
+        if !rows.contains(where: { $0.id == returning.row }) {
+            self.returning = nil
+            isFollowing = true
+            followNewest()
+        } else if track.frames[returning.row] == nil {
+            position.scrollTo(id: returning.row, anchor: .top)
+        }
+    }
+
+    /// Scrolls to the spot and checks that it landed, on each new measurement: the first ones come before the
+    /// header's inset is known and land a point or two off. A spot that can't be reached is given up after a few
+    /// tries, as when the chat is now shorter than it was.
+    private func settleReturn() {
+        guard let returning, let wanted = track.scrollY(for: returning) else { return }
+        if abs(track.offset + track.topInset - wanted) < 0.5 || returnTries == 0 {
+            self.returning = nil
+            rememberPlace()
+        } else {
+            returnTries -= 1
+            position.scrollTo(y: wanted)
+        }
+    }
+
+    /// Tells the chat's model where the person is now. Not while still on the way back to where they were.
+    private func rememberPlace() {
+        guard returning == nil else { return }
+        remember(TranscriptPlace(anchor: isFollowing ? nil : track.anchor, expanded: expanded))
     }
 
     /// The person sent from this screen: follow again from wherever they had scrolled, so their message and the reply
@@ -169,14 +327,30 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     /// where they were.
     private func followLatest() {
         isFollowing = true
+        expectSentMessage()
         guard let last = rows.last?.id else { return }
         withAnimation { position.scrollTo(id: last, anchor: .bottom) }
     }
 
-    /// The transcript's rhythm: 14 between items, 8 between steps of one model answer, 12 above the status line.
+    /// A message that starts a turn goes to the top of the screen when it lands. One sent into a running turn shows at
+    /// the end of the chat at once, waiting to be read: that one isn't pinned (`TranscriptPin` skips steers).
+    private func expectSentMessage() {
+        guard let session = store.session else { return }
+        let startsTurn = !TranscriptLayout.isActive(session: session, live: store.live) && session.pending.isEmpty
+        if startsTurn { pin.expect(after: rows, at: clock()) }
+    }
+
+    private static func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    /// The transcript's rhythm: 4 between steers clubbed together, 8 between rows of work, 12 under a prompt so it
+    /// sits close to what answers it, 24 after a settled answer before the next prompt, and 16 everywhere else.
     static func gap(before row: TranscriptRow, after previous: TranscriptRow) -> CGFloat {
-        if row.isToolLine && previous.isToolLine && row.group == previous.group { return DSSpacing.sm }
-        if case .status = row.content, previous.isToolLine { return DSSpacing.md }
+        if previous.joinsNextSteer { return DSSpacing.xs }
+        if row.isWork && previous.isWork { return DSSpacing.sm }
+        if case .user = previous.content { return DSSpacing.md }
+        if case .user = row.content, case .reply = previous.content, previous.entry != nil { return DSSpacing.xxl }
         return DSSpacing.lg
     }
 
@@ -217,8 +391,9 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
 
     /// With the keyboard up and a waiting message's strip over the composer, the dock is too tall for the to-do strip
     /// as well: it covered the transcript. It comes back when the keyboard goes; the panel lists the to-dos meanwhile.
+    /// A steer has no strip: it waits in the transcript.
     private func hidesTodos(_ session: Session) -> Bool {
-        isKeyboardUp && session.pending.contains { $0.status.known != .running }
+        isKeyboardUp && session.pending.contains { $0.status.known != .running && $0.mode.known != .steer }
     }
 
     // MARK: Actions
@@ -233,14 +408,16 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     private var actions: TranscriptActions {
         let session = store.session?.id
         return TranscriptActions(
-            openWorkLog: { turn in if let session { navigator.open(.workLog(session, turn: turn)) } },
-            openCommand: { entry in if let session { navigator.open(.commandOutput(session, entry)) } },
+            openTool: { entry in if let session { navigator.open(.commandOutput(session, entry)) } },
             edit: isIdle ? beginEdit : nil,
             quote: quote,
             retry: retry,
             updateKey: { navigator.open(.apiKey) },
             newChat: { navigator.present(.newChat) },
-            image: { [images] ref in try await images.image(ref) })
+            image: { [images] ref in try await images.image(ref) },
+            takeBack: steering.takeBack,
+            discard: steering.discard,
+            toggle: toggle)
     }
 
     /// "Try again" on a failed run sends the person's message that started it again, as a new message, or "Try
@@ -249,10 +426,23 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         guard !isRetrying else { return }
         let message = TranscriptLayout.retryMessage(in: store.entries) ?? RetryMessage(text: "Try again.", images: [])
         isRetrying = true
+        isFollowing = true
+        expectSentMessage()
         run {
             defer { isRetrying = false }
             try await send(message, store.conversation)
         }
+    }
+
+    /// Opens or closes a row in place. The row stays where the person tapped it and the rows below it move, so
+    /// following stops: left on, it kept the last row at the dock and pushed the tapped row up, off the screen when
+    /// a turn's work was long.
+    private func toggle(_ id: String) {
+        isFollowing = false
+        withAnimation(reduceMotion ? nil : DSMotion.standard) {
+            if expanded.remove(id) == nil { expanded.insert(id) }
+        }
+        rememberPlace()
     }
 
     /// Opens the stream again after a refusal.
@@ -286,13 +476,6 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         }
     }
 
-    private func noteLiveTools(_ ids: [ToolCallID]) {
-        let now = clock()
-        var starts = liveStarts.filter { ids.contains($0.key) }
-        for id in ids where starts[id] == nil { starts[id] = now }
-        if starts != liveStarts { liveStarts = starts }
-    }
-
     private var failureShown: Binding<Bool> {
         Binding(
             get: { failure != nil },
@@ -306,64 +489,10 @@ extension EnvironmentValues {
     @Entry var followLatest: @MainActor () -> Void = {}
 }
 
-extension ScrollGeometry {
-    /// Scrolled to within a short distance of the end. The offset runs past the content by the insets, and a view
-    /// docked over the bottom (the composer, the keyboard) is an inset, so the end is where the visible area stops.
-    var isAtBottom: Bool {
-        contentOffset.y + containerSize.height - contentInsets.bottom >= contentSize.height - 40
-    }
-
-    /// Scrolled to within a short distance of the start.
-    var isAtTop: Bool { contentOffset.y <= -contentInsets.top + 40 }
-}
-
 /// True while the person types into a card in the chat's dock: a question's own answer or note, a secret's value or a
 /// host. The chat hides its composer meanwhile. With the keyboard up the card needs that room: without it, the hosts a
 /// secret goes to scrolled out of sight while its value was typed.
 struct DockTypingKey: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
-}
-
-/// The to-do strip's words: the task in progress (or next), its place in the list, and how much is done.
-nonisolated struct TodoProgress: Hashable, Sendable {
-    let title: String
-    let text: String
-    let fraction: Double
-
-    /// Nil when there is nothing left to do.
-    init?(_ todos: [Todo]) {
-        let current = todos.firstIndex { $0.status.known == .inProgress }
-            ?? todos.firstIndex { $0.status.known != .completed }
-        guard let current else { return nil }
-        title = todos[current].subject
-        text = "\(current + 1) of \(todos.count)"
-        fraction = Double(todos.count { $0.status.known == .completed }) / Double(todos.count)
-    }
-}
-
-/// Before the first event: a spinner, or why the stream isn't coming.
-private struct ChatPlaceholder: View {
-    let connection: ConversationStore.Connection
-    let retry: () -> Void
-
-    var body: some View {
-        switch connection {
-        case .reconnecting:
-            DSEmptyStateView(
-                systemImage: "wifi.exclamationmark", title: "Can't reach the server",
-                actionTitle: "Try again", action: retry)
-        case .signedOut:
-            DSEmptyStateView(
-                systemImage: "person.crop.circle.badge.exclamationmark", title: "You're signed out",
-                message: "Sign in again to see this chat.")
-        case .refused(let message):
-            DSEmptyStateView(
-                systemImage: "exclamationmark.bubble", title: "Couldn't open the chat", message: message,
-                actionTitle: "Try again", action: retry)
-        case .idle, .connecting, .live:
-            ProgressView()
-                .accessibilityLabel("Loading the chat")
-        }
-    }
 }

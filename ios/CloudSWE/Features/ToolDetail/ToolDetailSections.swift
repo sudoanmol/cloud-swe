@@ -241,3 +241,71 @@ struct ToolDetailSections: View {
         }
     }
 }
+
+/// One call a code-mode script made, with its status and time.
+private struct NestedCallRow: View {
+    /// The status icon's column: an error starts past it, under the call's name.
+    private static let iconWidth: CGFloat = 14
+
+    let call: NestedCallSummary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
+            HStack(spacing: DSSpacing.sm) {
+                statusIcon
+                    .frame(width: Self.iconWidth)
+                Text(call.name)
+                    .font(DSType.codeSmall)
+                    .foregroundStyle(DSColor.textPrimary)
+                Text(call.argumentsPreview)
+                    .font(DSType.codeSmall)
+                    .foregroundStyle(DSColor.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: DSSpacing.sm)
+                if let milliseconds = call.durationMs {
+                    Text(Self.duration(milliseconds))
+                        .font(DSType.footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(DSColor.textSecondary)
+                }
+            }
+            if let error = call.error, !error.isEmpty {
+                Text(error)
+                    .font(DSType.footnote)
+                    .foregroundStyle(DSColor.statusError)
+                    .lineLimit(2)
+                    .padding(.leading, Self.iconWidth + DSSpacing.sm)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var statusIcon: some View {
+        switch call.status.known {
+        case .running:
+            ArcSpinner(size: 12)
+        case .succeeded:
+            Image(systemName: "checkmark.circle")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(DSColor.statusSuccess)
+        case .failed:
+            Image(systemName: "xmark.circle")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(DSColor.statusError)
+        case .interrupted:
+            Image(systemName: "minus.circle")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(DSColor.textTertiary)
+        case nil:
+            Image(systemName: "circle")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(DSColor.textTertiary)
+        }
+    }
+
+    private static func duration(_ milliseconds: Double) -> String {
+        if milliseconds < 1_000 { return "\(Int(milliseconds.rounded()))ms" }
+        return String(format: "%.1fs", milliseconds / 1_000)
+    }
+}

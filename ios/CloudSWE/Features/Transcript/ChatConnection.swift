@@ -74,3 +74,29 @@ nonisolated struct NetworkRoute: Hashable, Sendable {
         isUp && (!previous.isUp || interfaces != previous.interfaces)
     }
 }
+
+/// Before the first event: a spinner, or why the stream isn't coming.
+struct ChatPlaceholder: View {
+    let connection: ConversationStore.Connection
+    let retry: () -> Void
+
+    var body: some View {
+        switch connection {
+        case .reconnecting:
+            DSEmptyStateView(
+                systemImage: "wifi.exclamationmark", title: "Can't reach the server",
+                actionTitle: "Try again", action: retry)
+        case .signedOut:
+            DSEmptyStateView(
+                systemImage: "person.crop.circle.badge.exclamationmark", title: "You're signed out",
+                message: "Sign in again to see this chat.")
+        case .refused(let message):
+            DSEmptyStateView(
+                systemImage: "exclamationmark.bubble", title: "Couldn't open the chat", message: message,
+                actionTitle: "Try again", action: retry)
+        case .idle, .connecting, .live:
+            ProgressView()
+                .accessibilityLabel("Loading the chat")
+        }
+    }
+}

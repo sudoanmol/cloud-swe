@@ -33,7 +33,7 @@ import {
   resumeWorkspace,
   waitForWorkspace,
 } from '../src/workspaces/index.ts';
-import { modelAnswer } from './model-answer.ts';
+import { answerTitle, modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
 import { callApi, headers, type Json, model, runEnded, waitFor } from './rig.ts';
 import { configuredModel, forwardOutbound, runtime } from './runtime.ts';
@@ -200,7 +200,11 @@ test(
           type: 'fetcher',
           handler: async (request) => {
             if (new URL(request.url).hostname !== 'api.anthropic.com') return forwardOutbound(request);
-            bodies.push(await request.text());
+            const body = await request.text();
+            const titled = answerTitle(body);
+
+            if (titled) return titled;
+            bodies.push(body);
 
             return modelAnswer(model.id, calls.shift() ?? []);
           },
@@ -403,7 +407,7 @@ test(
             if (hostname === host) return new WorkerResponse('ok');
 
             return hostname === 'api.anthropic.com'
-              ? modelAnswer(model.id, calls.shift() ?? [])
+              ? (answerTitle(await request.text()) ?? modelAnswer(model.id, calls.shift() ?? []))
               : forwardOutbound(request);
           },
         },
@@ -517,7 +521,11 @@ test(
           type: 'fetcher',
           handler: async (request) => {
             if (new URL(request.url).hostname !== 'api.anthropic.com') return forwardOutbound(request);
-            bodies.push(await request.text());
+            const body = await request.text();
+            const titled = answerTitle(body);
+
+            if (titled) return titled;
+            bodies.push(body);
 
             return modelAnswer(model.id, calls.shift() ?? []);
           },

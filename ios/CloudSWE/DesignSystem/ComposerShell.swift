@@ -25,11 +25,22 @@ struct DSComposerAttachment: Identifiable, Sendable {
     }
 }
 
+/// One way to send, offered in the menu a long press on the send button opens: a title and a line under it.
+struct DSComposerSendChoice: Identifiable {
+    let title: String
+    let subtitle: String
+    let action: () -> Void
+
+    var id: String { title }
+}
+
 /// Input mode of `DSComposerShell`.
-nonisolated enum DSComposerMode: Equatable, Sendable {
+enum DSComposerMode {
     case text
-    /// Voice dictation mode: cancel, live waveform, mono timer, confirm.
-    case listening(elapsed: String, levels: [CGFloat])
+    /// Voice dictation: cancel, the live wave, confirm.
+    case listening(DSVoiceWaveTrack)
+
+    var isListening: Bool { if case .listening = self { true } else { false } }
 }
 
 // MARK: - Composer Shell
@@ -50,6 +61,7 @@ struct DSComposerShell: View {
     let onModelTap: () -> Void
     let onVoiceTap: () -> Void
     let onTrailingAction: () -> Void
+    let sendChoices: [DSComposerSendChoice]
     let onRemoveAttachment: ((String) -> Void)?
     let onCancelVoice: (() -> Void)?
     let onConfirmVoice: (() -> Void)?
@@ -66,6 +78,7 @@ struct DSComposerShell: View {
         onModelTap: @escaping () -> Void,
         onVoiceTap: @escaping () -> Void,
         onTrailingAction: @escaping () -> Void,
+        sendChoices: [DSComposerSendChoice] = [],
         onRemoveAttachment: ((String) -> Void)? = nil,
         onCancelVoice: (() -> Void)? = nil,
         onConfirmVoice: (() -> Void)? = nil
@@ -81,6 +94,7 @@ struct DSComposerShell: View {
         self.onModelTap = onModelTap
         self.onVoiceTap = onVoiceTap
         self.onTrailingAction = onTrailingAction
+        self.sendChoices = sendChoices
         self.onRemoveAttachment = onRemoveAttachment
         self.onCancelVoice = onCancelVoice
         self.onConfirmVoice = onConfirmVoice
@@ -104,10 +118,15 @@ struct DSComposerShell: View {
             switch mode {
             case .text:
                 standardBottomRow
-            case .listening(let elapsed, let levels):
-                voiceBottomRow(elapsed: elapsed, levels: levels)
+                    .transition(rowChange)
+            case .listening(let wave):
+                voiceBottomRow(wave: wave)
+                    .transition(rowChange)
             }
         }
+        .animation(DSMotion.adaptive(DSMotion.snappy, reduceMotion: reduceMotion), value: mode.isListening)
+        // A tick as dictation starts and as it ends.
+        .sensoryFeedback(.impact(weight: .light), trigger: mode.isListening)
         .padding(.top, DSSpacing.md)
         .padding(.horizontal, DSSpacing.md)
         .padding(.bottom, DSSpacing.md)
@@ -115,6 +134,11 @@ struct DSComposerShell: View {
             in: RoundedRectangle(cornerRadius: DSRadius.dock, style: .continuous),
             docked: true
         )
+    }
+
+    /// How the bottom row gives way to the voice bar and back.
+    private var rowChange: AnyTransition {
+        reduceMotion ? .opacity : AnyTransition(.blurReplace)
     }
 
     private var contentOpacity: Double {
@@ -198,20 +222,14 @@ struct DSComposerShell: View {
         }
     }
 
-    private func voiceBottomRow(elapsed: String, levels: [CGFloat]) -> some View {
+    private func voiceBottomRow(wave: DSVoiceWaveTrack) -> some View {
         HStack(spacing: DSSpacing.sm) {
             composerIconButton(systemName: "xmark", accessibilityLabel: "Discard voice input") {
                 onCancelVoice?()
             }
 
-            waveformView(levels: levels)
-                .frame(maxWidth: .infinity)
+            DSVoiceWave(track: wave)
                 .accessibilityHidden(true)
-
-            Text(elapsed)
-                .font(DSType.footnote)
-                .monospacedDigit()
-                .foregroundStyle(DSColor.textSecondary)
 
             Button {
                 onConfirmVoice?()
@@ -226,21 +244,6 @@ struct DSComposerShell: View {
             .buttonStyle(DSPressButtonStyle(.icon))
             .accessibilityLabel("Keep transcribed text")
         }
-    }
-
-    private func waveformView(levels: [CGFloat]) -> some View {
-        let bars = levels.isEmpty ? [0.2, 0.4, 0.7, 0.9, 0.5, 0.3, 0.6, 0.85, 0.4, 0.25] : levels
-        return HStack(spacing: DSSpacing.xs) {
-            ForEach(Array(bars.enumerated()), id: \.offset) { _, rawLevel in
-                let clamped = min(max(rawLevel, 0.12), 1.0)
-                let height = reduceMotion ? 10 : (4 + clamped * 22)
-                Capsule()
-                    .fill(clamped > 0.15 ? DSColor.accent : DSColor.grabber)
-                    .frame(width: 3, height: height)
-            }
-        }
-        .frame(height: DSSize.tagHeight)
-        .animation(DSMotion.adaptive(DSMotion.snappy, reduceMotion: reduceMotion), value: levels)
     }
 
     private func composerIconButton(
@@ -260,41 +263,62 @@ struct DSComposerShell: View {
         .accessibilityLabel(accessibilityLabel)
     }
 
-    private var trailingButton: some View {
-        Button(action: onTrailingAction) {
-            Group {
-                switch trailingAction {
-                case .sendEnabled:
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundStyle(DSColor.textOnAccent)
-                        .frame(width: DSSize.circleButton, height: DSSize.circleButton)
-                        .background(DSColor.accent, in: Circle())
-                case .sendDisabled:
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundStyle(DSColor.textOnAccent)
-                        .frame(width: DSSize.circleButton, height: DSSize.circleButton)
-                        .background(DSColor.controlTrack, in: Circle())
-                case .sending:
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(DSColor.textOnAccent)
-                        .frame(width: DSSize.circleButton, height: DSSize.circleButton)
-                        .background(DSColor.accent, in: Circle())
-                case .stop:
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(DSColor.textPrimary)
-                        .frame(width: 13, height: 13)
-                        .frame(width: DSSize.circleButton, height: DSSize.circleButton)
-                        .background(DSColor.surfaceControl, in: Circle())
+    /// A tap acts. With `sendChoices` and Send on, holding the button opens a menu of them for this one message.
+    @ViewBuilder private var trailingButton: some View {
+        if trailingAction == .sendEnabled, !sendChoices.isEmpty {
+            Menu {
+                ForEach(sendChoices) { choice in
+                    Button(action: choice.action) {
+                        Text(choice.title)
+                        Text(choice.subtitle)
+                    }
                 }
+            } label: {
+                trailingLabel
+            } primaryAction: {
+                onTrailingAction()
             }
-            .contentShape(Circle())
+            .menuStyle(.button)
+            .buttonStyle(DSPressButtonStyle(.icon))
+            .accessibilityLabel(trailingAccessibilityLabel)
+        } else {
+            Button(action: onTrailingAction) { trailingLabel }
+                .buttonStyle(DSPressButtonStyle(.icon))
+                .disabled(trailingAction == .sendDisabled || trailingAction == .sending)
+                .accessibilityLabel(trailingAccessibilityLabel)
         }
-        .buttonStyle(DSPressButtonStyle(.icon))
-        .disabled(trailingAction == .sendDisabled || trailingAction == .sending)
-        .accessibilityLabel(trailingAccessibilityLabel)
+    }
+
+    private var trailingLabel: some View {
+        Group {
+            switch trailingAction {
+            case .sendEnabled:
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(DSColor.textOnAccent)
+                    .frame(width: DSSize.circleButton, height: DSSize.circleButton)
+                    .background(DSColor.accent, in: Circle())
+            case .sendDisabled:
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(DSColor.textOnAccent)
+                    .frame(width: DSSize.circleButton, height: DSSize.circleButton)
+                    .background(DSColor.controlTrack, in: Circle())
+            case .sending:
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(DSColor.textOnAccent)
+                    .frame(width: DSSize.circleButton, height: DSSize.circleButton)
+                    .background(DSColor.accent, in: Circle())
+            case .stop:
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(DSColor.textPrimary)
+                    .frame(width: 13, height: 13)
+                    .frame(width: DSSize.circleButton, height: DSSize.circleButton)
+                    .background(DSColor.surfaceControl, in: Circle())
+            }
+        }
+        .contentShape(Circle())
     }
 
     private var trailingAccessibilityLabel: String {
@@ -321,6 +345,8 @@ struct DSComposerBannerStrip: View {
     let leadingTint: Color
     let dismissLabel: String
     let onTap: (() -> Void)?
+    /// A queued message's arrow: sends it now. Nil leaves the arrow out.
+    let onSendNow: (() -> Void)?
     let onDismiss: () -> Void
 
     init(
@@ -337,6 +363,25 @@ struct DSComposerBannerStrip: View {
         leadingTint = DSColor.accent
         dismissLabel = "Dismiss \(kicker.lowercased())"
         self.onTap = onTap
+        onSendNow = nil
+        self.onDismiss = onDismiss
+    }
+
+    /// A message waiting in the queue: its text alone, an arrow that sends it now and an ✕ that drops it.
+    init(
+        queued message: String,
+        onTap: @escaping () -> Void,
+        onSendNow: @escaping () -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        kicker = nil
+        self.message = message
+        messageLineLimit = 2
+        leadingSystemImage = nil
+        leadingTint = DSColor.accent
+        dismissLabel = "Remove queued message"
+        self.onTap = onTap
+        self.onSendNow = onSendNow
         self.onDismiss = onDismiss
     }
 
@@ -349,6 +394,7 @@ struct DSComposerBannerStrip: View {
         leadingTint = DSColor.statusError
         dismissLabel = "Dismiss error"
         onTap = nil
+        onSendNow = nil
         self.onDismiss = onDismiss
     }
 
@@ -365,6 +411,18 @@ struct DSComposerBannerStrip: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let onSendNow {
+                Button(action: onSendNow) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(DSColor.accent)
+                        .frame(width: DSSize.minTapTarget, height: DSSize.minTapTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Steer now")
+            }
 
             Button(action: onDismiss) {
                 Image(systemName: "xmark")

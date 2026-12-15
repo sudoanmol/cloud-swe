@@ -20,11 +20,21 @@ nonisolated struct SampleBox: Sendable {
     var standing: [SampleRoute: SampleBehaviour] = [:]
     var receipts: [OperationID: SampleReceipt] = [:]
     var streams: [ConversationRef: [Int: Stream]] = [:]
+    /// Set by `actLikeTheServer()`: new chats start with a running sandbox, and a message that starts a run gets a reply.
+    var playsAgent = false
+    /// The beat between the steps of the sample agent's run.
+    var pace: Duration = .zero
+    /// How long a steer waits before the sample's agent reads it.
+    var reading: Duration = .zero
     private var serial = 0
 
     init(state: SampleState) {
         self.state = state
     }
+
+    /// The time a change is stamped with: the sample clock (`Sample.now`), so tests and the gallery read the same
+    /// times every run, or the real time while the sample plays the agent, so its run's clock ticks as it works.
+    var now: Date { playsAgent ? Date() : state.now }
 
     mutating func receive(_ call: SampleCall) -> SampleBehaviour? {
         calls.append(call)

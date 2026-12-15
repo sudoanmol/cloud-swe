@@ -30,8 +30,8 @@ nonisolated enum ToolDetailSamples {
     static let proxyPath = "server/src/git/proxy.ts"
     static let databaseURL = "postgres://app:hunter2@db.internal:5432/app"
 
-    static func sample(_ kind: Kind) -> WorkLogSamples.CommandSample {
-        let session = WorkLogSamples.commandSession
+    static func sample(_ kind: Kind) -> ToolCallSamples.CommandSample {
+        let session = ToolCallSamples.commandSession
         switch kind {
         case .read:
             return step(
@@ -104,11 +104,11 @@ nonisolated enum ToolDetailSamples {
                 arguments: ["code": .string(script)], outcome: .running(output: nil), structuredOutput: nil,
                 details: nil, nestedCalls: scriptCalls(running: true), images: [])
             let entries = [
-                WorkLogSamples.calls(
+                ToolCallSamples.calls(
                     "call", at: Sample.now.addingTimeInterval(-4),
                     [(call, "codemode", ["code": .string(script)])])
             ]
-            return WorkLogSamples.CommandSample(
+            return ToolCallSamples.CommandSample(
                 session: session, entries: entries, entry: ToolDetail.liveID(call),
                 live: Sample.live(tools: [tool]))
         }
@@ -117,16 +117,16 @@ nonisolated enum ToolDetailSamples {
     private static func step(
         _ name: String, _ arguments: [String: JSONValue], outcome: ToolOutcome, seconds: Double,
         structured: JSONValue? = nil, details: JSONValue? = nil, nested: [NestedCallSummary] = []
-    ) -> WorkLogSamples.CommandSample {
+    ) -> ToolCallSamples.CommandSample {
         let id = EntryID("step")
         let entries = [
-            WorkLogSamples.calls(
+            ToolCallSamples.calls(
                 "call", at: Sample.now.addingTimeInterval(-seconds), [(ToolCallID("toolu_step"), name, arguments)]),
-            WorkLogSamples.tool(
+            ToolCallSamples.tool(
                 id, at: Sample.now, name, arguments, outcome: outcome, structuredOutput: structured, details: details,
                 nested: nested),
         ]
-        return WorkLogSamples.CommandSample(session: WorkLogSamples.commandSession, entries: entries, entry: id)
+        return ToolCallSamples.CommandSample(session: ToolCallSamples.commandSession, entries: entries, entry: id)
     }
 
     // MARK: Content

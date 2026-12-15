@@ -5,13 +5,13 @@ import Testing
 
 /// A new chat on a sample account, with real stores, a real outbox and defaults of its own.
 @MainActor
-private final class NewChatRig {
+final class NewChatRig {
     let service: SampleService
     let outbox: Outbox
     let drafts = ComposerDrafts()
     let defaults: UserDefaults
     let model: NewChatModel
-    private(set) var opened: [SessionID] = []
+    let navigator = Navigator()
     private let suite = "new-chat-tests-\(UUID().uuidString)"
 
     init(_ state: SampleState = .chats, sleep: @escaping Outbox.Sleep = { _ in }) throws {
@@ -23,11 +23,16 @@ private final class NewChatRig {
             environments: EnvironmentStore(service: service), modelKey: ModelKeyStore(service: service),
             sessions: SessionListStore(service: service, now: { Sample.now }), outbox: outbox, drafts: drafts,
             defaults: defaults)
-        model.onStarted = { [weak self] id in self?.opened.append(id) }
+        navigator.follow(model)
     }
 
     isolated deinit {
         defaults.removePersistentDomain(forName: suite)
+    }
+
+    /// The chat the last start made, once its first message was accepted.
+    var accepted: SessionID? {
+        model.starting.flatMap { $0.isAccepted ? $0.session?.id : nil }
     }
 
     func choose() {
@@ -84,7 +89,7 @@ struct NewChatModelTests {
         #expect(message.request.mode == .reject)
         let session = try await rig.service.session(message.conversation.session)
         #expect(message.conversation.conversation == session.activeConversationId)
-        #expect(rig.opened == [session.id])
+        #expect(rig.accepted == session.id)
         #expect(rig.model.repo == nil)
         #expect(rig.model.environment == nil)
         #expect(rig.model.inFlight == nil)
@@ -111,7 +116,7 @@ struct NewChatModelTests {
         #expect(rig.model.composer.trailingAction(in: .newChat) == .sendDisabled)
         #expect(rig.created.count == 1)
         #expect(rig.sent.count == 1)
-        #expect(rig.opened.count == 1)
+        #expect(rig.accepted != nil)
     }
 
     @Test func startsWithTheStoredModel() async throws {
@@ -160,10 +165,10 @@ struct NewChatModelTests {
         #expect(rig.model.composer.text == "Add a retry.")
         #expect(rig.model.composer.trailingAction(in: .newChat) == .sendEnabled)
         #expect(rig.model.environment == "staging")
-        #expect(rig.opened.isEmpty)
+        #expect(rig.accepted == nil)
 
         rig.model.composer.send(in: .newChat)
-        try await waitUntil { !rig.opened.isEmpty }
+        try await waitUntil { rig.accepted != nil }
         // A refusal is the server's answer, so the next try is a new action.
         #expect(Set(rig.created.map(\.operationId)).count == 2)
     }
@@ -173,12 +178,12 @@ struct NewChatModelTests {
         rig.service.onNext(.submitMessage, .fail(.refusal(.modelUnavailable)))
         rig.choose()
         await #expect(throws: ServiceError.self) { try await rig.send() }
-        #expect(rig.opened.isEmpty)
+        #expect(rig.accepted == nil)
 
         try await rig.send()
         #expect(rig.created.count == 1)
         #expect(Set(rig.sent.map(\.conversation)).count == 1)
-        #expect(rig.opened.count == 1)
+        #expect(rig.accepted != nil)
     }
 
     @Test func changedChoicesAfterARefusedMessageMakeANewSession() async throws {

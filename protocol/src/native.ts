@@ -7,7 +7,15 @@
 import { z } from 'zod';
 
 import { ATTACHMENT_LIMITS, ImageMediaType } from './attachments.ts';
-import { AttachmentId, ToolCallId, ToolName, type ContentBlock } from './index.ts';
+import { AttachmentId, OperationId, ToolCallId, ToolName, type ContentBlock } from './index.ts';
+
+// Pi writes this text in place of thinking the provider redacted, and Bedrock appends it to what it already has. It
+// says nothing to a reader: a thought made only of it is a thought with no text.
+const REDACTED_REASONING = '[Reasoning redacted]';
+
+function withoutRedactedMarker(thinking: string): string {
+  return thinking.includes(REDACTED_REASONING) ? thinking.replaceAll(REDACTED_REASONING, '').trim() : thinking;
+}
 
 // The Pi content blocks the server projects. Transforms must not throw: limits live in the schemas, so a block over one
 // is dropped like any it doesn't recognise.
@@ -15,7 +23,7 @@ const NativeBlock = z.union([
   z.object({ type: z.literal('text'), text: z.string() }).transform(({ text }) => ({ kind: 'text' as const, text })),
   z
     .object({ type: z.literal('thinking'), thinking: z.string() })
-    .transform(({ thinking }) => ({ kind: 'reasoning' as const, text: thinking })),
+    .transform(({ thinking }) => ({ kind: 'reasoning' as const, text: withoutRedactedMarker(thinking) })),
   z
     .object({ type: z.literal('toolCall'), id: ToolCallId, name: ToolName, arguments: z.record(z.string(), z.json()) })
     .transform(({ id, name, arguments: args }) => ({
@@ -51,12 +59,15 @@ export const NativeToolOutput = z.object({
 
 export type NativeToolOutput = z.infer<typeof NativeToolOutput>;
 
-// The data of a user message placed with images: their attachments, in the order of the message's image content.
-export const NativeImageMessage = z.object({
+// The data of a user message the server places as its own entry kind: the operation ID of the person's request that
+// sent it, and its images' attachments in the order of the message's image content. Messages stored before
+// 2026-12-12 carry only images; a message the server writes carries no operation ID.
+export const NativeUserMessage = z.object({
+  operationId: OperationId.optional(),
   attachments: z
     .array(z.object({ id: AttachmentId, mediaType: ImageMediaType }))
-    .min(1)
-    .max(ATTACHMENT_LIMITS.perMessage),
+    .max(ATTACHMENT_LIMITS.perMessage)
+    .default([]),
 });
 
 // A settlement's detail is free JSON; only our own fixed text is ever read from it.

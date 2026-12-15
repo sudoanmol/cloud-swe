@@ -3,9 +3,10 @@ import Observation
 import os
 
 /// Durable outbox for the idempotent mutations (`createSession`, `submitMessage`, `cancelRun`), for a new chat's
-/// creation together with its first message (`startChat`), and for an edit's rewind together with its new message
-/// (`rewind(_:in:thenSend:)`). Each pair is one item, so a kill between the two never leaves an empty chat, or a cut
-/// conversation, without its message.
+/// creation together with its first message (`startChat`), for an edit's rewind together with its new message
+/// (`rewind(_:in:thenSend:)`), and for a queued message's cancel together with its steer (`steerNow`). Each pair is
+/// one item, so a kill between the two never leaves an empty chat, a cut conversation, or a withdrawn message,
+/// without its message.
 ///
 /// Every item is written to disk before its first network attempt and removed only when the server returns a real
 /// answer (success or a final API refusal). Requests with no answer or a retryable 503 unconfirmed code are retried
@@ -94,6 +95,7 @@ final class Outbox {
             case .submitMessage(let target, _, _): target == conversation
             case .startChat(_, _, _, let created): created == conversation
             case .rewind(_, _, _, _, let rewound): rewound == conversation
+            case .steerNow(let target, _, _, _, _): target == conversation
             case .createSession, .cancelRun: false
             }
         }
@@ -256,6 +258,43 @@ final class Outbox {
         return sent
     }
 
+    /// "Steer now" on a queued message: cancels its run, then sends its text again as a steer, as one item that
+    /// survives a restart in between. The cancel is repeated with its operation ID until answered; the steer is sent
+    /// under its own operation ID, made once and saved with the cancel, and only if the cancel gave back the queued
+    /// message (`queued`). If that message's turn started first, nothing is sent and this returns nil: the message
+    /// runs as it was. `cancelled` is told the cancel's answer as soon as it comes. A final refusal of the cancel
+    /// fails the steer too.
+    @discardableResult
+    func steerNow(
+        cancelling cancel: CancelRunRequest,
+        queued: OperationID,
+        in conversation: ConversationRef,
+        thenSend message: SubmitMessageRequest,
+        cancelled: (CancelRunResponse) -> Void = { _ in }
+    ) async throws -> OperationReceipt? {
+        expect(message.operationId)
+        defer { stopExpecting(message.operationId) }
+        let followUp = OutboxRecord.FollowUp(
+            operationId: message.operationId, requestBody: try JSONEncoder.cloudSWE.encode(message),
+            withdrawing: queued)
+        let answer = try await enqueue(
+            operationId: cancel.operationId,
+            kind: .cancelRun(session: conversation.session, conversation: conversation.conversation),
+            request: cancel,
+            images: [],
+            followUp: followUp
+        )
+        guard case .cancelledRun(let response) = answer else {
+            preconditionFailure("Unexpected outbox answer for a steer's cancel")
+        }
+        cancelled(response)
+        guard response.restoredMessages.contains(where: { $0.operationId == queued }) else { return nil }
+        guard case .submittedMessage(let sent) = try await outcome(of: message.operationId) else {
+            preconditionFailure("Unexpected outbox answer for a steer")
+        }
+        return sent
+    }
+
     private func expect(_ message: OperationID) {
         expecting[message, default: 0] += 1
     }
@@ -341,8 +380,9 @@ final class Outbox {
         return try await waitForOutcome(of: operationId)
     }
 
-    /// Waits for a started chat's first message. It may have been answered already, between the creation's answer
-    /// reaching the caller and this call, so a finished one is read from `recentEvents`.
+    /// Waits for a follow-up message (a started chat's first, an edit's, a steer-now's). It may have been answered
+    /// already, between the first request's answer reaching the caller and this call, so a finished one is read from
+    /// `recentEvents`.
     private func outcome(of message: OperationID) async throws -> OutboxAnswer {
         let pendingHere = records.contains { $0.followUp?.operationId == message }
         if !pendingHere, let event = recentEvents.last(where: { $0.id == message }) {
@@ -565,10 +605,10 @@ final class Outbox {
         try? storage.update(records[recordIndex])
     }
 
-    /// The record's own request was answered (a chat created, a rewind done): its follow-up message goes next, to
-    /// `target`, in that session's lane, where any later message to the chat waits behind it. The target is saved
-    /// with the record, so a relaunch sends the message without repeating the request. Whoever waits for the request
-    /// hears now.
+    /// The record's own request was answered (a chat created, a rewind done, a queued message withdrawn): its
+    /// follow-up message goes next, to `target`, in that session's lane, where any later message to the chat waits
+    /// behind it. The target is saved with the record, so a relaunch sends the message without repeating the request.
+    /// Whoever waits for the request hears now.
     private func markAnswered(operationId: OperationID, _ answer: OutboxAnswer, followUpTo target: ConversationRef) {
         guard let recordIndex = records.firstIndex(where: { $0.operationId == operationId }),
             var followUp = records[recordIndex].followUp
@@ -655,8 +695,8 @@ final class Outbox {
         pending.removeAll { $0.id == operationId }
         uploadedImages[operationId] = nil
 
-        // A started chat or an edit: once its request is answered, the item's answer is the message's. A refused
-        // request fails both.
+        // A started chat, an edit or a steer-now: once its request is answered, the item's answer is the message's. A
+        // refused request fails both, and a cancel that withdrew nothing answers both with itself.
         var answered = [operationId]
         if let followUp = finished?.followUp {
             answered = followUp.target == nil ? [operationId, followUp.operationId] : [followUp.operationId]
@@ -685,13 +725,14 @@ final class Outbox {
     }
 
     /// The message a record carries and the chat it belongs to: a message, or a follow-up whose chat exists. A new
-    /// chat refused before it was created has none.
+    /// chat refused before it was created has none, and neither has a steer whose queued message wasn't withdrawn.
     private static func message(of record: OutboxRecord) -> (session: SessionID, message: SubmitMessageRequest)? {
         switch try? record.decodedItemKind() {
         case .submitMessage(let conversation, let message, _): (conversation.session, message)
         case .startChat(_, let message, _, let created?): (created.session, message)
         case .rewind(let conversation, _, let message, _, _): (conversation.session, message)
-        case .startChat, .createSession, .cancelRun, nil: nil
+        case .steerNow(let conversation, _, _, let message, true): (conversation.session, message)
+        case .startChat, .createSession, .cancelRun, .steerNow, nil: nil
         }
     }
 

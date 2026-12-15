@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sessions/attachments.ts
- * Used by: server/src/sessions/{file-deletes,messages,models,routes,thread,tool-images,transcript}.ts.
+ * Used by: server/src/sessions/{file-deletes,messages,models,routes,sent,thread,tool-images,transcript}.ts.
  * Purpose: A session's image attachments: two files each in R2 (the model copy and the optional original), small rows in the Thread that name them, a message's or a tool's images as placeholders, and the swap of placeholders for the model copies' public bucket addresses, or a note when the model would refuse one, in each model request.
  */
 
@@ -8,7 +8,7 @@ import { Buffer } from 'node:buffer';
 
 import type { ContentBlock } from '@cloud-swe/protocol';
 import { Attachment, type ImageMediaType } from '@cloud-swe/protocol/attachments';
-import { NativeImageMessage } from '@cloud-swe/protocol/native';
+import { NativeUserMessage } from '@cloud-swe/protocol/native';
 import {
   StoredAttachment,
   StoredFileDeletes,
@@ -38,8 +38,9 @@ async function oweDeletes(tx: KvReader & KvWriter, keys: readonly string[]): Pro
   await tx.put(OUTBOX, StoredFileDeletes.parse({ keys: [...new Set([...owed, ...keys])] }));
 }
 
-// Not `pi.*`: an application kind. A user message with images is placed as it, with data naming each image's attachment.
-const IMAGE_MESSAGE_KIND = 'cloud-swe.user';
+// Not `pi.*`: an application kind. A message the person sent is placed as it, with data naming the request that sent it
+// and each image's attachment; so is a message of the server's that has images, which it never sends.
+export const USER_MESSAGE_KIND = 'cloud-swe.user';
 
 // What Pi's image content holds for an uploaded attachment instead of base64. `:` is not a base64 character, so no
 // base64 image can look like one.
@@ -397,16 +398,21 @@ export async function linkImages(
 }
 
 /**
- * What Pi gets for a message: its text, then a placeholder per image, placed as an entry that names them. Each named
- * attachment is marked sent in the same transaction, so it is never evicted: every later model request fetches it
- * again. Undefined when an attachment is not one of this session's or has no model copy.
+ * What Pi gets for a message: its text, then a placeholder per image, placed as an entry that names the person's
+ * request (`person`) and the images. Each named attachment is marked sent in the same transaction, so it is never
+ * evicted: every later model request fetches it again. Undefined when an attachment is not one of this session's or
+ * has no model copy.
  */
 export async function messageInput(
   host: { storage: DurableObjectStorage },
-  text: string,
-  attachments: readonly string[] = [],
+  request: { operationId: string; text: string; attachments?: readonly string[] | undefined },
+  person: boolean,
 ): Promise<{ content: string | (TextContent | ImageContent)[]; entry?: InputEntry } | undefined> {
-  if (attachments.length === 0) return { content: text };
+  const { text, attachments = [] } = request;
+  const operationId = person ? request.operationId : undefined;
+
+  if (attachments.length === 0)
+    return { content: text, entry: operationId === undefined ? undefined : userEntry(operationId, []) };
 
   const images = await host.storage.transaction(async (tx) => {
     const found: { id: string; mediaType: MediaType; saved: StoredAttachment }[] = [];
@@ -441,13 +447,25 @@ export async function messageInput(
         mimeType: mediaType,
       })),
     ],
-    entry: { kind: IMAGE_MESSAGE_KIND, data: { attachments: images.map(({ id, mediaType }) => ({ id, mediaType })) } },
+    entry: userEntry(
+      operationId,
+      images.map(({ id, mediaType }) => ({ id, mediaType })),
+    ),
   };
 }
 
+const userEntry = (
+  operationId: string | undefined,
+  attachments: z.input<typeof NativeUserMessage>['attachments'],
+): InputEntry => ({
+  kind: USER_MESSAGE_KIND,
+  // Pi drops an undefined `operationId` when it copies the entry's data.
+  data: NativeUserMessage.parse({ operationId, attachments }),
+});
+
 /** A user message's images as content blocks that name their attachments. */
 export function imageBlocks(record: EntryRecord): ContentBlock[] {
-  const named = record.kind === IMAGE_MESSAGE_KIND ? NativeImageMessage.safeParse(record.data) : undefined;
+  const named = record.kind === USER_MESSAGE_KIND ? NativeUserMessage.safeParse(record.data) : undefined;
 
   return named?.success
     ? named.data.attachments.map(({ id, mediaType }) => ({ kind: 'image', attachmentId: id, mediaType }))

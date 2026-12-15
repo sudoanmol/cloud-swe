@@ -20,6 +20,27 @@ private enum TranscriptGallery {
             GalleryEntry("chat", state: "running", title: "Chat running") {
                 GalleryChat(S.snapshot(S.retrySession(), S.retryEntries()))
             },
+            GalleryEntry("chat", state: "thinking", title: "Thinking, streaming") {
+                GalleryChat(
+                    S.snapshot(
+                        S.retrySession(), S.retryEntries(last: .succeeded(output: Sample.testOutput)),
+                        live: S.thinkingLive))
+            },
+            GalleryEntry("chat", state: "thought-open", title: "A thought opened") {
+                GalleryChat(S.snapshot(S.retrySession(), S.retryEntries()), expanded: ["t-2"])
+            },
+            GalleryEntry("chat", state: "group-open", title: "A group of calls opened") {
+                GalleryChat(S.snapshot(S.retrySession(), S.retryEntries()), expanded: ["g-toolu_3"])
+            },
+            GalleryEntry("chat", state: "fold-open", title: "A finished turn's work opened") {
+                GalleryChat(S.snapshot(S.retrySession(run: .completed("run-retry")), S.retryDone), expanded: ["fold-1"])
+            },
+            GalleryEntry("chat", state: "stopped", title: "Stopped") {
+                GalleryChat(
+                    S.snapshot(
+                        S.retrySession(run: .cancelled("run-retry")),
+                        S.retryEntries(last: .interrupted(.init(reason: "cancelled", output: nil)))))
+            },
             GalleryEntry("chat", state: "done", title: "Chat done") {
                 GalleryChat(S.snapshot(S.darkSession(), S.darkEntries()))
             },
@@ -83,6 +104,18 @@ private enum TranscriptGallery {
                                 .init(operationId: "op-push", reason: "The sandbox restarted.", output: nil))))
                 )
             },
+            GalleryEntry("chat", state: "steer-waiting", title: "Steer waiting to be read") {
+                GalleryChat(S.snapshot(S.retrySession(pending: [S.steer]), S.retryEntries()))
+            },
+            GalleryEntry("chat", state: "steers-together", title: "Two steers waiting, clubbed") {
+                GalleryChat(S.snapshot(S.retrySession(pending: [S.steer, S.secondSteer]), S.retryEntries()))
+            },
+            GalleryEntry("chat", state: "steer-read", title: "Steer read while the run works") {
+                GalleryChat(S.snapshot(S.retrySession(), S.retryEntries() + [S.steerEntry]))
+            },
+            GalleryEntry("chat", state: "steer-read-finished", title: "Steer read, run finished") {
+                GalleryChat(S.snapshot(S.retrySession(run: .completed("run-retry")), S.steeredEntries()))
+            },
             GalleryEntry("chat", state: "sandbox-starting", title: "Sandbox starting") {
                 GalleryChat(
                     S.snapshot(S.retrySession(workspace: .starting), [Sample.user(id: "1", at: S.retryStart)]))
@@ -126,10 +159,15 @@ private struct GalleryChat: View {
     @State private var service: SampleService
     @State private var outbox: Outbox
     @State private var composer: ComposerModel
+    private var expanded: Set<String> = []
     private var isStreaming = false
     private var refusesLater = false
 
-    init(_ snapshot: Snapshot, editing target: EntryID? = nil, confirming: Bool = false) {
+    /// `expanded` are the rows open in place.
+    init(
+        _ snapshot: Snapshot, editing target: EntryID? = nil, confirming: Bool = false, expanded: Set<String> = []
+    ) {
+        self.expanded = expanded
         let service = SampleService(.chats)
         let store = ConversationStore(snapshot: snapshot)
         let outbox = Self.outbox(service)
@@ -166,7 +204,8 @@ private struct GalleryChat: View {
     }
 
     var body: some View {
-        ChatScreen(
+        let context = store.session.map(ComposerContext.init(session:)) ?? ComposerContext()
+        return ChatScreen(
             store: store, service: service, editing: composer.edit?.entry,
             beginEdit: { entry, text in composer.beginEditing(entry, text: text, in: store) },
             send: { message, conversation in
@@ -177,11 +216,10 @@ private struct GalleryChat: View {
                         attachments: message.images.isEmpty ? nil : message.images),
                     to: conversation)
             },
-            quote: { _ in }, clock: { Sample.now },
+            quote: { _ in }, steering: composer.steering(in: context), clock: { Sample.now },
+            place: TranscriptPlace(expanded: expanded),
             composer: {
-                ComposerView(
-                    model: composer, context: store.session.map(ComposerContext.init(session:)) ?? ComposerContext(),
-                    modelName: "Opus 5.5", modelEffort: "Medium")
+                ComposerView(model: composer, context: context, modelName: "Opus 5.5", modelEffort: "Medium")
             },
             requests: { EmptyView() }, menu: { Button("Rename") {} }
         )

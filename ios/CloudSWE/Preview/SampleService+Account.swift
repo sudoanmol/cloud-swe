@@ -18,7 +18,7 @@ nonisolated extension SampleService {
             guard box.state.environments.count < EnvironmentLimits.environments else {
                 throw ServiceError.refusal(.environmentLimit)
             }
-            let environment = Sample.environment(name, variables: [:], secrets: [:], at: box.state.now)
+            let environment = Sample.environment(name, variables: [:], secrets: [:], at: box.now)
             box.state.environments.append(environment)
             return environment
         }
@@ -35,7 +35,7 @@ nonisolated extension SampleService {
         _ key: String, in environment: String, _ request: SetVariableRequest
     ) async throws -> EnvironmentView {
         try await answer(.setVariable(key, environment: environment, request)) { box in
-            let now = box.state.now
+            let now = box.now
             return try box.state.changeEnvironment(environment) { variables, secrets in
                 guard Sample.isSecretName(key), request.value.utf8.count <= EnvironmentLimits.variableBytes else {
                     throw ServiceError.refusal(.invalidRequest)

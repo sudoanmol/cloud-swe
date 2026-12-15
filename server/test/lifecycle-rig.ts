@@ -1,6 +1,6 @@
 /**
  * Path: server/test/lifecycle-rig.ts
- * Used by: server/test/{anthropic-live.test,archive.test,attachments.test,background-recovery.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,environment-delivery.test,event-frames.test,git-clone-access.test,history-arguments.test,interaction.test,lifecycle.test,long-response.test,messages.test,model-choice.test,model-errors.test,native-content.test,queue-full.test,rewind.test,sandbox-cap.test,sandbox-wake.test,secret-requests.test,session-delete.test,session-list.test,session-search.test,sse-disconnect.test,tool-events.test,tool-images.test,tools.test,transcript.test,web.test,withdraw-input.test}.ts.
+ * Used by: server/test/{anthropic-live.test,archive.test,attachments.test,background-recovery.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,conversations.test,credentials.test,delta-stream.test,environment-delivery.test,event-frames.test,git-clone-access.test,held-rig,history-arguments.test,interaction.test,lifecycle.test,long-response.test,messages.test,model-choice.test,model-errors.test,native-content.test,queue-full.test,rewind.test,sandbox-cap.test,sandbox-wake.test,secret-requests.test,sent-marks.test,session-delete.test,session-list.test,session-search.test,session-title.test,sse-disconnect.test,tool-events.test,tool-images.test,tools.test,transcript.test,web.test}.ts.
  * Purpose: A Worker with an interceptable sandbox and model, for lifecycle tests.
  */
 
@@ -23,7 +23,7 @@ import { type Request as WorkerRequest, Response as WorkerResponse } from 'minif
 
 import { DockerCreate, DockerWorkspaceInfo } from '../src/workspaces/docker.ts';
 import { sessionEvents } from './event-stream.ts';
-import { modelAnswer } from './model-answer.ts';
+import { modelAnswer, titleAnswer, titledMessage } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
 import { type Call, headers, model, runEnded, waitFor } from './rig.ts';
 import { runtime, type RuntimeOptions } from './runtime.ts';
@@ -54,6 +54,9 @@ export type Answer = (body: string, request: WorkerRequest) => WorkerResponse | 
 export async function lifecycleRig(settings: Record<string, string> = {}) {
   const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-lifecycle-'));
   const bodies: string[] = [];
+  // Title requests, kept apart so `bodies` holds only the agent's.
+  const titleBodies: string[] = [];
+  let titleAnswerOf: Answer | undefined;
   const log: SandboxRequest[] = [];
   let next: Call | undefined;
   let answer: Answer | undefined;
@@ -65,6 +68,14 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
       handler: async (request) => {
         if (new URL(request.url).hostname === 'api.anthropic.com') {
           const body = await request.text();
+          const titled = titledMessage(body);
+
+          if (titled !== undefined) {
+            titleBodies.push(body);
+
+            return titleAnswerOf ? titleAnswerOf(body, request) : titleAnswer(titled);
+          }
+
           bodies.push(body);
 
           if (answer) return answer(body, request);
@@ -123,6 +134,7 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
 
   const rig = {
     bodies,
+    titleBodies,
     log,
     api,
     session,
@@ -133,6 +145,10 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     /** Replaces the scripted model's answers until cleared. */
     setAnswer: (fn: Answer | undefined) => {
       answer = fn;
+    },
+    /** Answers title requests until cleared; the scripted title model answers them otherwise. */
+    setTitleAnswer: (fn: Answer | undefined) => {
+      titleAnswerOf = fn;
     },
     setIntercept: (fn: Intercept) => {
       intercept = fn;

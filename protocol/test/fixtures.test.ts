@@ -87,7 +87,15 @@ const tool = {
 
 const entries = {
   native: { id: '3', createdAt: at, kind: 'native', nativeKind: 'pi.compaction', payload: { summary: 'Earlier work' } },
-  message: { id: '4', createdAt: at, kind: 'message', role: 'user', content: [text, image], status: 'committed' },
+  message: {
+    id: '4',
+    createdAt: at,
+    kind: 'message',
+    role: 'user',
+    content: [text, image],
+    status: 'committed',
+    sent: { operationId: '6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d', steered: true },
+  },
   tool: { id: '5', createdAt: later, kind: 'tool', ...tool },
 };
 

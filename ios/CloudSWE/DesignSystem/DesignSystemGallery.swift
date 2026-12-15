@@ -358,8 +358,6 @@ private struct DSControlsGalleryView: View {
                             } trailing: {
                                 DSGlassCircleButton(.copy, appearance: .subtle) {}
                             }
-                            Divider().overlay(DSColor.separatorSubtle)
-                            DSSheetHeader(title: "Work log", subtitle: "Worked for 6m 12s · 14 steps", showsGrabber: false) {}
                         }
                         .padding(.horizontal, DSSpacing.lg)
                         .padding(.bottom, DSSpacing.lg)

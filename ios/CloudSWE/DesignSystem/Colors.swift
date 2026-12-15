@@ -62,6 +62,10 @@ nonisolated enum DSColor {
     /// Foreground on `invertedSurface` fills (#EFF1F5 / #1E1E2E).
     static let textOnInverted = dynamic(latte: 0xEFF1F5, mocha: 0x1E1E2E)
 
+    /// The band `DSShimmer` sweeps over a live line of muted text: it lifts the text toward the background in Latte
+    /// and toward white in Mocha (#EFF1F5 / #FFFFFF).
+    static let shimmerHighlight = dynamic(latte: 0xEFF1F5, mocha: 0xFFFFFF)
+
     // MARK: - Icons, Borders & Controls
 
     /// Non-text icons in tool rows, search fields, and empty states (#7C7F93 / #9399B2).

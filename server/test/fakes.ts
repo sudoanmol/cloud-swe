@@ -1,6 +1,6 @@
 /**
  * Path: server/test/fakes.ts
- * Used by: server/test/{catalog-store.test,cut-requests.test,deletion-teardown.test,egress-sync.test,environment-delivery.test,git-access.test,network-proxy.test,secret-answer-race.test}.ts.
+ * Used by: server/test/{anthropic-live.test,catalog-store.test,cut-requests.test,deletion-teardown.test,egress-sync.test,environment-delivery.test,git-access.test,network-proxy.test,secret-answer-race.test}.ts.
  * Purpose: In-memory stand-ins for Durable Object storage and a stored session, for tests that run without a Worker.
  */
 
@@ -72,6 +72,7 @@ export function fakeSession(workspaceId = crypto.randomUUID()) {
     workspace: { id: workspaceId },
     environment: 'dev',
     title: null,
+    titleFrom: null,
     archivedAt: null,
     createdAt: now,
   });

@@ -18,9 +18,10 @@ nonisolated extension SampleService {
             let session = Sample.session(
                 id: id, title: nil,
                 model: Sample.model(request.model?.id ?? .opus, effort: request.model?.effort ?? .default),
-                workspace: .starting, environment: request.environment, run: .idle,
+                // The server answers once the sandbox runs; without `actLikeTheServer` it stays starting, for tests.
+                workspace: box.playsAgent ? .running : .starting, environment: request.environment, run: .idle,
                 repos: request.repo.map { [Sample.repo(url: $0.url)] } ?? [],
-                createdAt: box.state.now, updatedAt: box.state.now)
+                createdAt: box.now, updatedAt: box.now)
             box.state.add(session)
             box.receipts[request.operationId] = .created(request, id)
             return CreateSessionResponse(operationId: request.operationId, session: session)
@@ -78,7 +79,7 @@ nonisolated extension SampleService {
 
     func archiveSession(_ id: SessionID) async throws -> Session {
         try await answer(.archiveSession(id)) { box in
-            let now = box.state.now
+            let now = box.now
             return try box.change(id) { $0.archivedAt = $0.archivedAt ?? now }
         }
     }
@@ -105,7 +106,7 @@ nonisolated extension SampleService {
     func submitMessage(
         _ request: SubmitMessageRequest, to conversation: ConversationRef
     ) async throws -> OperationReceipt {
-        try await answer(.submitMessage(request, conversation)) { box in
+        let receipt = try await answer(.submitMessage(request, conversation)) { box in
             if let first = box.receipts[request.operationId] {
                 guard case .message(let body, let ref, let receipt) = first, body == request, ref == conversation else {
                     throw ServiceError.refusal(.operationConflict)
@@ -128,11 +129,13 @@ nonisolated extension SampleService {
                 if request.mode == .reject { throw ServiceError.refusal(.sessionBusy) }
                 if session.pending.count >= SessionLimits.pendingInputs { throw ServiceError.refusal(.inputQueueFull) }
             } else {
+                // An idle chat takes it at once, whatever its mode: it starts a run of its own.
                 let entry = Sample.user(
-                    text, id: box.state.nextEntryID, images: attachments, at: box.state.now)
+                    text, id: box.state.nextEntryID, images: attachments, at: box.now,
+                    sent: .init(operationId: request.operationId, steered: false))
                 box.commit([entry], to: conversation)
             }
-            let now = box.state.now
+            let now = box.now
             _ = try box.change(conversation.session) { session in
                 if isBusy {
                     session.pending.append(
@@ -153,6 +156,9 @@ nonisolated extension SampleService {
             box.receipts[request.operationId] = .message(request, conversation, receipt)
             return receipt
         }
+        if request.mode == .steer { read(steer: request.operationId, in: conversation) }
+        reply(to: receipt.runId, in: conversation)
+        return receipt
     }
 
     /// A waiting message is withdrawn and restored. Cancelling the run itself ends it at once and restores every
@@ -184,7 +190,7 @@ nonisolated extension SampleService {
             let response = CancelRunResponse(
                 operationId: request.operationId, sessionId: conversation.session,
                 conversationId: conversation.conversation, runId: request.runId, action: Open(.cancelRun),
-                status: "accepted", acceptedAt: box.state.now,
+                status: "accepted", acceptedAt: box.now,
                 restoredMessages: withdrawn.map {
                     RestoredMessage(operationId: $0.operationId, mode: $0.mode, text: $0.text, attachments: $0.attachments)
                 })
@@ -224,7 +230,7 @@ nonisolated extension SampleService {
                 .compactMap { Int($0.conversation.rawValue) }.max() ?? 1
             let forked = ConversationRef(session: conversation.session, conversation: ConversationID(String(newest + 1)))
             box.state.entries[forked] = Array(entries[..<cut])
-            let now = box.state.now
+            let now = box.now
             let changed = try box.change(conversation.session) { session in
                 session.activeConversationId = forked.conversation
                 session.run = .idle

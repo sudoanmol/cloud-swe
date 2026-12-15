@@ -13,6 +13,7 @@ import {
   LiveState,
   NestedCallSummary,
   type PageQuery,
+  type SentMessage,
   type Session,
   Snapshot,
   ToolActivity,
@@ -37,6 +38,7 @@ import { failure, type Result, success } from '../errors.ts';
 import { imageBlocks } from './attachments.ts';
 import { isModelOnly, NOTICE_KIND } from './notice.ts';
 import { requireConversation } from './pi.ts';
+import { sentMessages } from './sent.ts';
 import { imageReplacer, nestedResults, toolImages } from './tool-images.ts';
 
 function toolArguments(records: readonly EntryRecord[]) {
@@ -267,6 +269,7 @@ function projectRecord(
   record: EntryRecord,
   args: ReturnType<typeof toolArguments>,
   commands: readonly OpenCommandOperation[],
+  sent: ReadonlyMap<number, SentMessage>,
 ): Entry {
   const tool = toolResultEntry(record, args, commands);
 
@@ -289,6 +292,7 @@ function projectRecord(
       role: message.role,
       content,
       status: message.role === 'assistant' && message.stopReason === 'aborted' ? 'interrupted' : 'committed',
+      sent: message.role === 'user' ? sent.get(Number(record.id)) : undefined,
     });
   }
 
@@ -332,6 +336,11 @@ function decodePosition(session: Session, conversationId: string, cursor: string
   }
 }
 
+/** The records before an entry, newest first: one page, which reaches past any realistic run of inputs and notes. */
+const earlierRecords = (conversation: Awaited<ReturnType<typeof requireConversation>>) => async (before: number) =>
+  (await conversation.entries({ order: 'descending' }, HISTORY_PAGE_LIMIT, { after: before, order: 'descending' }, BG))
+    .items;
+
 /** A page of the conversation's committed entries, newest page first, each page in transcript order. */
 export async function history(
   harness: PiHarness,
@@ -348,9 +357,10 @@ export async function history(
   const page = await conversation.entries({ order: 'descending' }, query.limit, native, BG);
 
   const records = [...page.items].reverse().map(visible);
+  const sent = await sentMessages(records, earlierRecords(conversation));
 
   const projectAll = (args: ReturnType<typeof toolArguments>) =>
-    records.map((record) => ({ ...project(session, record, args, commands), native: plain(record) }));
+    records.map((record) => ({ ...project(session, record, args, commands, sent), native: plain(record) }));
 
   let entries = projectAll(toolArguments(records));
 
@@ -391,8 +401,9 @@ export async function conversationState(
   commands: readonly OpenCommandOperation[],
 ): Promise<ConversationState> {
   const args = toolArguments(view.entries);
+  const sent = await sentMessages(view.entries, earlierRecords(await requireConversation(harness, conversationId)));
 
-  const projectOne = (record: EntryRecord) => project(session, visible(record), args, commands);
+  const projectOne = (record: EntryRecord) => project(session, visible(record), args, commands, sent);
   const projectAll = (records: readonly EntryRecord[]) => records.map(projectOne);
 
   const parsed = NativeLive.safeParse(view.docs['pi.live']);

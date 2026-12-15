@@ -13,7 +13,7 @@ final class AppModel {
     let sessions: SessionListStore
     let environments: EnvironmentStore
     let modelKey: ModelKeyStore
-    /// The GitHub login and picture, read when Settings first appears.
+    /// The GitHub login and picture, read when Settings first appears and kept on the phone between launches.
     let account: AccountStore
     /// The repositories the GitHub App reaches, read when the new chat's picker opens.
     let repositories: RepositoriesStore
@@ -27,13 +27,14 @@ final class AppModel {
 
     init(
         auth: any Authenticating, service: any CloudService, outboxDirectory: URL = AppModel.outboxDirectory,
+        kept: KeptAnswers = .none,
         fetchAvatar: @escaping AccountStore.AvatarFetch = AccountStore.fetchOverNetwork
     ) {
         self.service = service
         sessions = SessionListStore(service: service)
-        environments = EnvironmentStore(service: service)
-        modelKey = ModelKeyStore(service: service)
-        account = AccountStore(service: service, fetchAvatar: fetchAvatar)
+        environments = EnvironmentStore(service: service, kept: kept)
+        modelKey = ModelKeyStore(service: service, kept: kept)
+        account = AccountStore(service: service, kept: kept, fetchAvatar: fetchAvatar)
         repositories = RepositoriesStore(service: service)
         search = SearchModel(store: sessions)
         outbox = Outbox(service: service, directory: outboxDirectory)
@@ -49,6 +50,7 @@ final class AppModel {
             try? FileManager.default.removeItem(at: outboxDirectory)
             readState.reset()
         }
+        navigator.follow(newChat)
         sessions.openChatSessions = { [weak self] in self?.chats.values.compactMap { $0.store?.session } ?? [] }
         // A message refused with no one waiting, such as one sent again below, goes back to its chat's composer.
         outbox.onReturned = { [weak self] returned in self?.chat(returned.session).composer.giveBack(returned) }
@@ -61,6 +63,13 @@ final class AppModel {
         if let chat = chats[id] { return chat }
         let chat = ChatModel(id: id, service: service, sessions: sessions, outbox: outbox, drafts: drafts)
         chats[id] = chat
+        return chat
+    }
+
+    /// A chat this phone just created, whose conversation the creation's answer named: no fetch before its store.
+    func chat(created session: Session) -> ChatModel {
+        let chat = chat(session.id)
+        chat.open(created: session)
         return chat
     }
 
@@ -84,7 +93,7 @@ final class AppModel {
         _ = await (lists, environments, key, account)
     }
 
-    private func reload<Row: Identifiable & Sendable>(_ list: RemoteList<Row>) async {
+    private func reload<Row: Identifiable & Sendable & Equatable>(_ list: RemoteList<Row>) async {
         if list.error != nil { await list.refresh() }
     }
 

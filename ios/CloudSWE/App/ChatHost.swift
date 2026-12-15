@@ -37,6 +37,8 @@ struct ChatHost: View {
                     to: conversation)
             },
             quote: { composer.quote($0) },
+            steering: composer.steering(in: context),
+            place: chat.place, remember: { chat.place = $0 },
             composer: {
                 ComposerView(
                     model: composer, context: context, modelName: chat.modelName, modelEffort: chat.modelEffort)

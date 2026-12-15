@@ -59,7 +59,9 @@ private struct LiveApp: View {
             }
         }
         .onChange(of: signIn.isSignedIn, initial: true) { _, signedIn in
-            app = signedIn ? AppModel(auth: signIn, service: signIn.client) : nil
+            app = signedIn ? AppModel(auth: signIn, service: signIn.client, kept: .onPhone) : nil
+            // Signed out, by the person or by a refused token: the next sign-in may be another account.
+            if !signedIn { KeptAnswers.onPhone.forget() }
         }
         // Coming back to the app shows the chats as they are now (nothing polls while it is in front).
         .onChange(of: scenePhase) { _, phase in
@@ -91,9 +93,12 @@ private struct SampleApp: View {
     @State private var app: AppModel
 
     init(state: SampleState) {
+        let service = SampleService(state)
+        // A new chat takes about three seconds to start, then gets a reply, so the whole flow can be watched.
+        service.actLikeTheServer()
         _app = State(
             initialValue: AppModel(
-                auth: SampleAuth(), service: SampleService(state),
+                auth: SampleAuth(), service: service,
                 outboxDirectory: FileManager.default.temporaryDirectory
                     .appending(path: "sample-outbox-\(UUID().uuidString)"),
                 fetchAvatar: { _ in Sample.avatarBytes() }))

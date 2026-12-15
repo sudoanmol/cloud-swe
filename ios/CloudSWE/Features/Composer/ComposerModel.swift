@@ -28,8 +28,12 @@ final class ComposerModel {
     /// A plain line shown above the composer after something didn't work.
     var notice: String?
     private(set) var listening: ComposerListening?
+    /// The voice wave's levels for the dictation under way: a new track each time listening starts.
+    @ObservationIgnored var wave = DSVoiceWaveTrack(barDuration: VoiceMeter.slot)
     /// True while the new-chat screen's `submit` runs. The draft is in the box and can't be changed.
     private(set) var isSubmitting = false
+    /// The messages this chat steered into a running turn, which the transcript shows as bubbles.
+    var steerLog = SteerLog()
 
     @ObservationIgnored let key: ComposerDrafts.Key
     @ObservationIgnored let drafts: ComposerDrafts
@@ -137,10 +141,29 @@ final class ComposerModel {
 
     // MARK: Send
 
-    /// Sends the draft. During a run it steers; there is no queue. It steers too while an earlier message of this
-    /// chat is still in the outbox: that one may start a run first, and a steer to an idle chat starts normally.
-    /// While editing, it asks first.
-    func send(in context: ComposerContext) {
+    /// True when a plain send would steer, so the person may pick another way for this one message: Send is on, no
+    /// edit is under way, and the chat is busy or has an earlier message of its own still in the outbox. The button's
+    /// hold menu shows only then; an idle chat just sends.
+    func offersSendChoice(in context: ComposerContext) -> Bool {
+        guard trailingAction(in: context) == .sendEnabled, edit == nil, case .chat(let outbox, _) = target else {
+            return false
+        }
+        return wouldSteer(in: context, outbox: outbox)
+    }
+
+    /// True when a message sent now joins a chat that is busy or soon will be, so it can't be sent as `reject`. The
+    /// outbox counts: an earlier message of this chat may start a run first, and a steer to an idle chat starts
+    /// normally.
+    private func wouldSteer(in context: ComposerContext, outbox: Outbox) -> Bool {
+        let earlier = context.conversation.map { !outbox.pendingMessages(in: $0).isEmpty } ?? false
+        return context.isBusy || earlier
+    }
+
+    /// Sends the draft. While the chat is busy it steers, and the steer shows in the transcript at once
+    /// (`steers(in:)`); with `queueing` it waits for the end of the turn instead (`followUp`). `queueing` changes
+    /// nothing for an idle chat. It steers too while an earlier message of this chat is still in the outbox: that one
+    /// may start a run first, and a steer to an idle chat starts normally. While editing, it asks first.
+    func send(in context: ComposerContext, queueing: Bool = false) {
         guard canSend, !isSubmitting, !isGoingBack(in: context) else { return }
         if edit != nil {
             isConfirmingEdit = true
@@ -150,9 +173,12 @@ final class ComposerModel {
         case .newChat(let submit):
             submitKeepingDraft(through: submit)
         case .chat(let outbox, _):
-            let queued = context.conversation.map { !outbox.pendingMessages(in: $0).isEmpty } ?? false
             let (submission, sent) = takeSubmission()
-            let mode: MessageMode = context.isBusy || queued ? .steer : .reject
+            let mode: MessageMode =
+                if wouldSteer(in: context, outbox: outbox) { queueing ? .followUp : .steer } else { .reject }
+            if mode == .steer, let conversation = context.conversation {
+                steerLog.record(submission, to: conversation)
+            }
             Task { await deliver(submission, mode: mode, sent: sent, through: outbox, in: context) }
         }
     }
@@ -175,10 +201,15 @@ final class ComposerModel {
         in context: ComposerContext
     ) async {
         do {
-            guard let conversation = context.conversation else { return putBack(sent, because: nil) }
+            guard let conversation = context.conversation else {
+                putBack(sent, because: nil)
+                return
+            }
             try await outbox.send(submission.request(mode: mode), images: submission.images, to: conversation)
+            steerLog.accept(submission.operationId)
         } catch {
-            putBack(sent, because: error)
+            // A refused steer's bubble leaves the chat as its text comes back to the composer.
+            if putBack(sent, because: error) { steerLog.forget([submission.operationId]) }
         }
     }
 
@@ -203,9 +234,10 @@ final class ComposerModel {
     }
 
     /// A message the server refused comes back to the composer. A sign-out keeps it in the outbox, which sends it
-    /// after sign-in, so nothing comes back then.
-    func putBack(_ sent: ComposerDraft, because error: (any Error)?) {
-        if error is CancellationError || (error as? ServiceError) == .signedOut { return }
+    /// after sign-in, so nothing comes back then. Returns true when it came back.
+    @discardableResult
+    func putBack(_ sent: ComposerDraft, because error: (any Error)?) -> Bool {
+        if error is CancellationError || (error as? ServiceError) == .signedOut { return false }
         noteMoved(error)
         if draft.isEmpty {
             draft = sent
@@ -218,6 +250,7 @@ final class ComposerModel {
             draft.images = sent.images + draft.images
         }
         notice = Self.message(for: error)
+        return true
     }
 
     /// The chat moved to another conversation: tell the chat, so it follows.
@@ -229,8 +262,8 @@ final class ComposerModel {
         switch error {
         case let error as ServiceError:
             switch error.code {
-            // The server's text offers a follow-up, which the app doesn't have: a message sent while the agent works
-            // steers it, so sending again does just that.
+            // The server's text offers a follow-up: a message sent while the agent works steers it (or queues, from the
+            // send button's menu), so sending again does just that.
             case .sessionBusy: "The agent started working meanwhile. Send it again to steer the agent."
             // The server's text says to reload; the chat follows the new conversation by itself.
             case .conversationNotActive:
@@ -249,29 +282,77 @@ final class ComposerModel {
     /// Stops the run. Its waiting messages come back to the composer; a draft there is kept in the pill.
     func stop(in context: ComposerContext) {
         guard let run = context.activeRun, !context.isStopping, !stopped.contains(run) else { return }
-        cancel(run, restoring: true, in: context)
+        cancel(run, then: .restore, in: context)
     }
 
     /// Takes a waiting message back into the composer. If the model took it first, nothing comes back and its pill
     /// becomes a sent message.
     func takeBack(_ input: PendingInput, in context: ComposerContext) {
-        cancel(input.runId, restoring: true, in: context)
+        cancel(input.runId, then: .restore, in: context)
     }
 
     /// The pill's ✕: withdraws the waiting message and drops its text.
     func discard(_ input: PendingInput, in context: ComposerContext) {
-        cancel(input.runId, restoring: false, in: context)
+        cancel(input.runId, then: .drop, in: context)
+    }
+
+    /// The pill's arrow: a queued message goes to the agent now, as a steer. The server can't move a waiting message,
+    /// so it is withdrawn and sent again under a new operation ID, without passing through the composer. The steer's
+    /// request is made now and saved with the cancel as one outbox item, so a kill in between still sends it. If its
+    /// turn started first, nothing is sent and it runs as it was; a steer the server refuses comes back to the
+    /// composer.
+    func steerNow(_ input: PendingInput, in context: ComposerContext) {
+        guard case .chat(let outbox, _) = target, let conversation = context.conversation, cancels[input.runId] == nil
+        else { return }
+        let operation = OperationID.random()
+        // Its images are the session's already, so the steer names them by ID.
+        let steer = SubmitMessageRequest(
+            operationId: .random(), mode: .steer, text: input.text,
+            attachments: input.attachments.isEmpty ? nil : input.attachments)
+        cancels[input.runId] = operation
+        steerLog.record(steer, to: conversation)
+        Task {
+            defer { cancels[input.runId] = nil }
+            var withdrew = false
+            do {
+                let sent = try await outbox.steerNow(
+                    cancelling: CancelRunRequest(operationId: operation, runId: input.runId), queued: input.operationId,
+                    in: conversation, thenSend: steer
+                ) { response in
+                    withdrew = response.restoredMessages.contains { $0.operationId == input.operationId }
+                    noteCancelled(response, run: input.runId, in: context)
+                }
+                if sent == nil { steerLog.forget([steer.operationId]) } else { steerLog.accept(steer.operationId) }
+            } catch is CancellationError {
+            } catch ServiceError.signedOut {
+                // The outbox keeps the cancel and its steer, and sends both after sign-in.
+            } catch {
+                steerLog.forget([steer.operationId])
+                // The model took it first, or the run already ended: it runs as it was.
+                if !withdrew, (error as? ServiceError)?.code == .runNotActive { return }
+                noteMoved(error)
+                if withdrew {
+                    restore(
+                        [RestoredMessage(
+                            operationId: input.operationId, mode: input.mode, text: input.text,
+                            attachments: input.attachments)],
+                        in: conversation.session)
+                }
+                notice = Self.message(for: error)
+            }
+        }
     }
 
     /// Messages sent from this chat that the server hasn't taken yet: their images uploading, or no answer so far. An
     /// edit's rewind shows as going back until it is answered; then its message shows like any other, here or in
-    /// the conversation the rewind made.
+    /// the conversation the rewind made. A steer isn't listed: its bubble in the transcript says where it is.
     func sending(in context: ComposerContext) -> [ComposerSending] {
         guard case .chat(let outbox, _) = target, let conversation = context.conversation else { return [] }
         return outbox.pending(for: conversation.session).compactMap { item in
             let request: SubmitMessageRequest
             switch item.kind {
-            case .submitMessage(let to, let message, _) where to == conversation: request = message
+            case .submitMessage(let to, let message, _) where to == conversation && message.mode != .steer:
+                request = message
             case .startChat(_, let message, _, let created) where created == conversation: request = message
             case .rewind(let from, _, let message, _, nil) where from == conversation:
                 let status: ComposerSending.Status = if case .retrying = item.status { .noAnswer } else { .goingBack }
@@ -280,22 +361,39 @@ final class ComposerModel {
                 request = message
             default: return nil
             }
-            let images = request.attachments?.count ?? 0
-            let uploaded = outbox.uploadedImages[item.id] ?? 0
-            let status: ComposerSending.Status =
-                if case .retrying = item.status { .noAnswer }
-                else if uploaded < images { .uploading(done: uploaded, of: images) }
-                else { .sending }
+            let status = sendingStatus(of: item, images: request.attachments?.count ?? 0)
             return ComposerSending(id: item.id, text: request.text, status: status)
         }
     }
 
-    /// The waiting messages to show as pills: those not yet picked up and not being taken back.
-    func waiting(in context: ComposerContext) -> [PendingInput] {
-        context.waiting.filter { cancels[$0.runId] == nil && !withdrawn.contains($0.runId) }
+    /// Where a message in the outbox is: no answer yet, its images uploading, or on its way.
+    func sendingStatus(of item: OutboxItem, images: Int) -> ComposerSending.Status {
+        if case .retrying = item.status { return .noAnswer }
+        guard case .chat(let outbox, _) = target else { return .sending }
+        let uploaded = outbox.uploadedImages[item.id] ?? 0
+        return uploaded < images ? .uploading(done: uploaded, of: images) : .sending
     }
 
-    private func cancel(_ run: RunID, restoring: Bool, in context: ComposerContext) {
+    /// The waiting messages to show as pills: those not yet picked up and not being taken back or steered now. A
+    /// steer isn't one: it shows in the transcript, as a bubble waiting to be read. A mode this build doesn't know
+    /// stays a pill.
+    func waiting(in context: ComposerContext) -> [PendingInput] {
+        var steering: Set<OperationID> = []
+        if case .chat(let outbox, _) = target {
+            for item in outbox.pending { if case .steerNow(_, _, let queued, _, _) = item.kind { steering.insert(queued) } }
+        }
+        return context.waiting.filter {
+            $0.mode.known != .steer && cancels[$0.runId] == nil && !withdrawn.contains($0.runId)
+                && !steering.contains($0.operationId)
+        }
+    }
+
+    /// What becomes of the messages a cancel gives back.
+    private enum Withdrawn {
+        case restore, drop
+    }
+
+    private func cancel(_ run: RunID, then fate: Withdrawn, in context: ComposerContext) {
         guard case .chat(let outbox, _) = target, let conversation = context.conversation, cancels[run] == nil else {
             return
         }
@@ -305,11 +403,8 @@ final class ComposerModel {
             defer { cancels[run] = nil }
             do {
                 let response = try await outbox.cancelRun(CancelRunRequest(operationId: operation, runId: run), in: conversation)
-                if run == context.activeRun { stopped.insert(run) }
-                // Only runs the session may still list are worth keeping hidden.
-                withdrawn.formIntersection(context.pending.map(\.runId))
-                withdrawn.insert(run)
-                if restoring { restore(response.restoredMessages, in: conversation.session) }
+                noteCancelled(response, run: run, in: context)
+                if fate == .restore { restore(response.restoredMessages, in: conversation.session) }
             } catch let error as ServiceError where error.code == .runNotActive {
                 // The model took it first, or the run already ended: nothing to bring back.
             } catch is CancellationError {
@@ -318,6 +413,16 @@ final class ComposerModel {
                 notice = Self.message(for: error)
             }
         }
+    }
+
+    /// A cancel was answered: a stopped run's button stays put until the session says so, its withdrawn messages'
+    /// pills stay hidden until the session stops listing them, and steers it gave back leave the transcript.
+    private func noteCancelled(_ response: CancelRunResponse, run: RunID, in context: ComposerContext) {
+        if run == context.activeRun { stopped.insert(run) }
+        // Only runs the session may still list are worth keeping hidden.
+        withdrawn.formIntersection(context.pending.map(\.runId))
+        withdrawn.insert(run)
+        steerLog.forget(response.restoredMessages.map(\.operationId))
     }
 
     /// Puts withdrawn messages in the composer. A draft already there moves to the pill, unless one is kept already.
@@ -396,7 +501,10 @@ final class ComposerModel {
             } catch ServiceError.signedOut {
                 // The outbox keeps the rewind and its message, and sends both after sign-in.
             } catch {
-                guard !rewound else { return putBack(sent, because: error) }
+                guard !rewound else {
+                    putBack(sent, because: error)
+                    return
+                }
                 // The rewind was refused, so nothing was cut: the edit comes back as it was.
                 noteMoved(error)
                 saved.edit = ComposerEdit(

@@ -3,9 +3,8 @@ import UIKit
 
 /// What a row can ask the screen to do.
 struct TranscriptActions {
-    /// Opens the work log at the turn whose first entry is given; nil shows the whole chat.
-    var openWorkLog: (EntryID?) -> Void
-    var openCommand: (EntryID) -> Void
+    /// Opens a tool call's detail, by its entry or its live ID.
+    var openTool: (EntryID) -> Void
     /// Offered only while the chat is idle; nil hides Edit.
     var edit: ((EntryID, String) -> Void)?
     var quote: (String) -> Void
@@ -14,6 +13,11 @@ struct TranscriptActions {
     var newChat: () -> Void
     /// An image a message sent, from the server (`GET …/attachments/:id`), cached for the chat.
     var image: (ImageRef) async throws -> UIImage
+    /// A steer the model hasn't read, by its operation ID: back into the composer, or dropped.
+    var takeBack: (OperationID) -> Void = { _ in }
+    var discard: (OperationID) -> Void = { _ in }
+    /// Opens or closes a row in place, by its ID.
+    var toggle: (String) -> Void = { _ in }
 }
 
 /// One `TranscriptRow`.
@@ -26,78 +30,35 @@ struct TranscriptRowView: View {
     var body: some View {
         switch row.content {
         case .user(let text, let images):
-            UserBubble(text: text, images: images, load: actions.image)
+            UserBubble(
+                text: text, images: images, steer: row.steer, showsBadge: !row.joinsNextSteer, load: actions.image)
                 .contextMenu { userMenu(text) }
+                .frame(maxWidth: .infinity, alignment: .trailing)
         case .answers(let pairs):
             AnswersBubble(pairs: pairs)
-        case .thought(let seconds):
-            Text(seconds.map { "Thought for \($0)s" } ?? "Thought")
-                .font(DSType.detail)
-                .foregroundStyle(DSColor.textSecondary)
-        case .thinking:
-            Text("Thinking…")
-                .font(DSType.detail)
-                .foregroundStyle(DSColor.textSecondary)
+        case .thought(let thought):
+            ThoughtRow(thought: thought) { actions.toggle(row.id) }
         case .reply(let markdown):
             MarkdownView(markdown: markdown, isLive: row.entry == nil)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
-        case .tool(let summary):
-            ToolLine(summary: summary)
-                .onTapGesture { if summary.isCommand, let entry = row.entry { actions.openCommand(entry) } }
-                .accessibilityAddTraits(summary.isCommand ? .isButton : [])
-        case .commands(let count):
-            Button { actions.openWorkLog(row.turn) } label: {
-                HStack(spacing: DSSpacing.sm) {
-                    ToolIcon(icon: .terminal)
-                    Text("Ran \(count) commands in parallel")
-                        .font(DSType.detail)
-                        .foregroundStyle(DSColor.textSecondary)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(DSColor.chevron)
-                        .accessibilityHidden(true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+        case .tool(let call):
+            Button { actions.openTool(call.opens) } label: {
+                if call.isLive { LiveToolLine(summary: call.summary) } else { ToolLine(summary: call.summary) }
             }
             .buttonStyle(DSPressButtonStyle(.row))
-            .accessibilityHint("Opens the work log")
-        case .running(let summary, let startedAt):
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                RunningPill(summary: summary, seconds: startedAt.map { max(0, Int(clock().timeIntervalSince($0))) })
-            }
-            .onTapGesture { if summary.isCommand, let entry = row.entry { actions.openCommand(entry) } }
+            .accessibilityHint("Opens the call's detail")
+        case .group(let group):
+            ToolGroupRow(group: group) { actions.toggle(row.id) }
         case .uncertain(let command):
             UncertainCard(command: command)
-        case .worked(let seconds, let steps):
-            Button { actions.openWorkLog(row.turn) } label: {
-                Text("Worked for \(TranscriptFormat.duration(seconds)) · \(steps) \(steps == 1 ? "step" : "steps") ›")
-                    .font(DSType.detail)
-                    .foregroundStyle(DSColor.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(DSPressButtonStyle(.row))
-            .accessibilityHint("Opens the work log")
+        case .fold(let fold):
+            FoldRow(fold: fold, clock: clock) { actions.toggle(row.id) }
         case .summarised:
             SummarisedDivider()
         case .status(let line):
-            if case .working = line {
-                // Like "Worked for …" on a finished turn, the running turn's line opens its steps.
-                Button { actions.openWorkLog(row.turn) } label: {
-                    TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        StatusLineView(line: line, now: clock())
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(DSPressButtonStyle(.row))
-                .accessibilityHint("Opens the work log")
-            } else {
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    StatusLineView(line: line, now: clock())
-                }
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                StatusLineView(line: line, now: clock())
             }
         case .failure(let failure):
             FailureBlock(failure: failure, actions: actions)
@@ -105,6 +66,11 @@ struct TranscriptRowView: View {
     }
 
     @ViewBuilder private func userMenu(_ text: String) -> some View {
+        // A steer still waiting can come back to the composer, as its strip over the composer once did.
+        if row.steer?.canTakeBack == true, let operation = row.steerOperation {
+            Button("Take back", systemImage: "arrow.uturn.backward") { actions.takeBack(operation) }
+            Button("Discard", systemImage: "xmark", role: .destructive) { actions.discard(operation) }
+        }
         Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
         if let edit = actions.edit, let entry = row.entry {
             Button("Edit", systemImage: "pencil") { edit(entry, text) }
@@ -138,13 +104,30 @@ nonisolated enum TranscriptFormat {
 private struct UserBubble: View {
     let text: String
     let images: [ImageRef]
+    let steer: TranscriptRow.Steer?
+    /// False on a steer clubbed with the next one, which carries the badge for both.
+    var showsBadge = true
     let load: (ImageRef) async throws -> UIImage
 
     var body: some View {
+        VStack(alignment: .trailing, spacing: DSSpacing.xs) {
+            bubble
+            if let steer, showsBadge {
+                SteerBadge(steer: steer)
+            }
+        }
+        // A long press lifts the bubble with its badge.
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(steer.map { "You, \($0.spoken): \(text)" } ?? "You: \(text)")
+    }
+
+    private var bubble: some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
             if !images.isEmpty {
                 HStack(spacing: DSSpacing.sm) {
-                    ForEach(images, id: \.attachmentId) { SentImage(ref: $0, load: load) }
+                    // A steer's images may still be uploading: each new state of it tries a failed one again.
+                    ForEach(images, id: \.attachmentId) { SentImage(ref: $0, attempt: steer?.label, load: load) }
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(images.count == 1 ? "1 image" : "\(images.count) images")
@@ -157,11 +140,24 @@ private struct UserBubble: View {
         .padding(.vertical, DSSpacing.md)
         .padding(.horizontal, DSSpacing.lg)
         .background(DSColor.surfaceMuted, in: RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous))
-        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous))
         .frame(maxWidth: 300, alignment: .trailing)
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("You: \(text)")
+    }
+}
+
+/// "Steer · waiting to be read" under a steered message's bubble, trailing, as T3 Code places it.
+private struct SteerBadge: View {
+    let steer: TranscriptRow.Steer
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: DSSpacing.xs) {
+            Image(systemName: "arrow.uturn.forward")
+                .font(DSType.footnote)
+            Text(steer.label)
+                .font(DSType.detail)
+                .multilineTextAlignment(.trailing)
+        }
+        .foregroundStyle(steer.needsAttention ? DSColor.statusNeedsYouText : DSColor.textSecondary)
+        .padding(.trailing, DSSpacing.xs)
     }
 }
 
@@ -171,6 +167,8 @@ private struct SentImage: View {
     static let side: CGFloat = 56
 
     let ref: ImageRef
+    /// Changes when it is worth asking again after a failure.
+    var attempt: String? = nil
     let load: (ImageRef) async throws -> UIImage
 
     @State private var image: UIImage?
@@ -190,7 +188,9 @@ private struct SentImage: View {
             }
             .frame(width: Self.side, height: Self.side)
             .clipShape(RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
-            .task(id: ref.attachmentId) {
+            .task(id: [ref.attachmentId.rawValue, attempt]) {
+                guard image == nil else { return }
+                failed = false
                 do {
                     image = try await load(ref)
                 } catch is CancellationError {
@@ -247,11 +247,7 @@ private struct ToolIcon: View {
     let icon: ToolSummary.Icon
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(DSColor.iconMuted)
-            .frame(width: 18)
-            .accessibilityHidden(true)
+        WorkIcon(systemName: symbol)
     }
 
     private var symbol: String {
@@ -332,33 +328,24 @@ struct ArcSpinner: View {
     }
 }
 
-private struct RunningPill: View {
+/// A call under way: its icon and "Running pnpm test", with a highlight sweeping across the words.
+private struct LiveToolLine: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let summary: ToolSummary
-    let seconds: Int?
 
     var body: some View {
-        HStack(spacing: DSSpacing.sm) {
-            ArcSpinner()
-                .frame(width: 18)
-            summary.styledText(prose: DSType.footnote, code: DSType.codeSmall)
-                .foregroundStyle(DSColor.textPrimary)
+        HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
+            ToolIcon(icon: summary.icon)
+            summary.activeStyledText(prose: DSType.detail, code: DSType.code)
+                .foregroundStyle(DSColor.textSecondary)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                 .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if let seconds {
-                Text(TranscriptFormat.duration(seconds))
-                    .font(DSType.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(DSColor.textSecondary)
-            }
+                .dsShimmer()
         }
-        .padding(.vertical, DSSpacing.md)
-        .padding(.horizontal, DSSpacing.md)
-        .background(DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Running \(summary.runningText)")
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(summary.activeText)
     }
 }
 
@@ -419,11 +406,9 @@ private struct SummarisedDivider: View {
 }
 
 extension ToolSummary {
-    /// The verb and target as one line: the verb in the text font and the target in the code font when it is code.
-    /// A shell command is the command alone, all code.
-    func styledText(prose: Font, code: Font) -> Text {
-        if isCommand, let target { return Text(target).font(code) }
-        guard let target else { return Text(verb).font(prose) }
-        return Text("\(Text(verb).font(prose)) \(Text(target).font(isTargetCode ? code : prose))")
+    /// "Running pnpm test" as one line: the verb in the text font and the target in the code font when it is code.
+    func activeStyledText(prose: Font, code: Font) -> Text {
+        guard let target else { return Text(activeVerb).font(prose) }
+        return Text("\(Text(activeVerb).font(prose)) \(Text(target).font(isTargetCode ? code : prose))")
     }
 }

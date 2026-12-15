@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// New chat, and New chat without a model key: the repository, branch and environment chips over the composer, which
-/// holds the first message and the model chip. It is a sheet's content; sending creates the chat and opens it.
+/// holds the first message and the model chip. It is a sheet's content. Sending closes it at once and shows the chat
+/// while it starts (`StartingChatHost`); a refusal opens it again with the draft and the reason.
 struct NewChatScreen: View {
     @Bindable var model: NewChatModel
 
@@ -67,8 +68,6 @@ struct NewChatScreen: View {
         }
         .task { await model.modelKey.refresh() }
         .task { await model.environments.environments.refresh() }
-        .onAppear { model.onStarted = { navigator.show(chat: $0) } }
-        .onDisappear { model.onStarted = nil }
     }
 
     /// The composer, under the one thing its spinner can't say: that the server hasn't answered yet.

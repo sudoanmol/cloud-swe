@@ -1,28 +1,22 @@
 import SwiftUI
 
-/// The line under a turn that is still going: working, retrying, summarising, checking or starting.
+/// The line under a turn that is still going: thinking, stopping, retrying, summarising, checking or starting.
 struct StatusLineView: View {
     let line: TranscriptRow.StatusLine
     let now: Date
 
     var body: some View {
         switch line {
-        case .working(let since):
-            accentText("Working for \(TranscriptFormat.duration(Int(now.timeIntervalSince(since))))")
+        case .thinking:
+            live("Thinking")
         case .stopping:
-            accentText("Stopping…")
+            live("Stopping…")
         case .checking:
-            accentText("Checking the sandbox…")
+            live("Checking the sandbox…")
         case .starting:
-            accentText("Starting the sandbox…")
+            live("Starting the sandbox…")
         case .compacting:
-            HStack(spacing: DSSpacing.sm) {
-                ArcSpinner(size: 16)
-                Text("Summarising earlier messages to make room")
-                    .font(DSType.detail)
-                    .foregroundStyle(DSColor.accentText)
-            }
-            .accessibilityElement(children: .combine)
+            live("Summarising earlier messages to make room")
         case .retrying(let code, let at):
             HStack(spacing: DSSpacing.sm) {
                 Image(systemName: "clock")
@@ -37,11 +31,13 @@ struct StatusLineView: View {
         }
     }
 
-    private func accentText(_ text: String) -> some View {
+    /// Work under way, in the quiet colour of the work rows, under the sweeping highlight.
+    private func live(_ text: String) -> some View {
         Text(text)
             .font(DSType.detail)
-            .foregroundStyle(DSColor.accentText)
-            .monospacedDigit()
+            .foregroundStyle(DSColor.textSecondary)
+            .dsShimmer()
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func retryText(_ code: Open<RunFailureCode>, seconds: Int) -> String {

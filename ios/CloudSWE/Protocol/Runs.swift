@@ -87,8 +87,9 @@ nonisolated enum RunState: Hashable, Sendable, Codable {
 nonisolated enum MessageMode: String, Hashable, Sendable, Codable, CaseIterable {
     /// Refused with `session_busy` while a run is going (the server's default).
     case reject
-    /// Delivered at Pi's next boundary, or starts a run when idle. The app sends every message during a run this way.
+    /// Delivered at Pi's next boundary, or starts a run when idle. A tap on Send during a run sends this way.
     case steer
+    /// Runs as its own turn after the current one ends. The send button's hold menu sends it.
     case followUp
 }
 

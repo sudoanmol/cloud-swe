@@ -4,7 +4,7 @@ extension GalleryCatalog {
     /// The gallery entries this folder owns. One per screen and state.
     static var newChat: [GalleryEntry] {
         #if DEBUG
-        NewChatGallery.entries
+        NewChatGallery.entries + StartingChatGallery.entries
         #else
         []
         #endif

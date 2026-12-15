@@ -16,7 +16,7 @@ import { type Response as WorkerResponse } from 'miniflare';
 import { z } from 'zod';
 
 import { lifecycleRig } from './lifecycle-rig.ts';
-import { modelAnswer } from './model-answer.ts';
+import { generatedTitle, modelAnswer } from './model-answer.ts';
 import { type Call, headers, model, threadDatabases, waitFor } from './rig.ts';
 import { runtime } from './runtime.ts';
 
@@ -54,7 +54,8 @@ test(
         'a new session is listed at once, newest first',
       );
 
-      // A run the model holds open: the list says running, with the first message as title and preview.
+      // A run the model holds open: the list says running, with the first message as preview, and as title until the
+      // title model's answer replaces it.
       rig.setAnswer(
         (_, request) =>
           new Promise<WorkerResponse>((resolve) => {
@@ -67,7 +68,8 @@ test(
       const receipt = await rig.accepted(await rig.send(a.id, 'Fix the flaky test\nin the parser'));
 
       const running = await until(a.id, (summary) => summary.run.kind === 'running');
-      assert.equal(running.title, 'Fix the flaky test');
+      assert.ok(['Fix the flaky test', generatedTitle('Fix the flaky test')].includes(running.title ?? ''));
+      await until(a.id, (summary) => summary.title === generatedTitle('Fix the flaky test'));
       assert.equal(running.preview, 'Fix the flaky test in the parser');
       assert.equal(running.openRequests, 0);
       assert.equal((await list())[0]?.id, a.id, 'its message moved it to the top');

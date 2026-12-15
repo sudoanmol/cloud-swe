@@ -18,7 +18,7 @@ import { type Request as WorkerRequest, Response as WorkerResponse } from 'minif
 import { DockerExecResult } from '../src/workspaces/docker.ts';
 import { createSession, gitWorker } from './git-env.ts';
 import { FakeGitHub } from './github-fake.ts';
-import { modelAnswer } from './model-answer.ts';
+import { answerTitle, modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
 import { type Call, callApi, type Json, model, waitFor } from './rig.ts';
 import { cutResponse, forwardOutbound, runtime } from './runtime.ts';
@@ -123,7 +123,11 @@ test('network secrets are swapped in transparently on the egress double', { time
           const url = new URL(request.url);
 
           if (url.hostname === 'api.anthropic.com') {
-            bodies.push(await request.text());
+            const body = await request.text();
+            const titled = answerTitle(body);
+
+            if (titled) return titled;
+            bodies.push(body);
 
             return modelAnswer(model.id, calls.shift() ?? []);
           }

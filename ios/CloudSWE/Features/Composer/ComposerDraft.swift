@@ -116,7 +116,7 @@ nonisolated struct ComposerSending: Hashable, Sendable, Identifiable {
 nonisolated struct ComposerContext: Equatable, Sendable {
     /// Where messages go; nil before the chat exists.
     var conversation: ConversationRef?
-    /// The run the agent is working on, while it works. Stop cancels it, and a message sent meanwhile steers.
+    /// The run the agent is working on, while it works. Stop cancels it, and a message sent meanwhile steers, or queues from the send button's menu.
     var activeRun: RunID?
     /// True once a stop was asked for and the run hasn't ended yet.
     var isStopping = false

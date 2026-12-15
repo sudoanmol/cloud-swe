@@ -4,18 +4,34 @@ import Observation
 /// The account's environments, for Settings, one environment's screen and the new chat's picker. Each mutation replaces
 /// the held `EnvironmentView` with the server's answer, reads the list again (no stream tells the app of a change made
 /// elsewhere), and throws `ServiceError` when it is refused. A read that fails after a change the server accepted is
-/// not that change failing: it shows on the list as a stale-list failure.
+/// not that change failing: it shows on the list as a stale-list failure. Only the environments' names are kept on
+/// the phone, never a variable's value: a menu lists them from the last launch until the server answers.
 @Observable
 final class EnvironmentStore {
     /// In name order. The route has no pages.
     let environments: RemoteList<EnvironmentView>
 
     private let service: any CloudService
+    /// The names as the last launch left them. Nil when none were kept.
+    private let keptNames: [String]?
 
-    init(service: any CloudService, now: @escaping @MainActor () -> Date = { .now }) {
+    init(
+        service: any CloudService, kept: KeptAnswers = .none, now: @escaping @MainActor () -> Date = { .now }
+    ) {
         self.service = service
-        environments = RemoteList(now: now) { _ in
+        keptNames = kept.read(.environments)
+        environments = RemoteList(now: now, keep: { kept.write($0.map(\.name), as: .environments) }) { _ in
             (try await service.environments().environments, nil)
+        }
+    }
+
+    /// The names a menu lists: the server's, or the last launch's until it answers. Nil while neither is known, and
+    /// after a read that failed with nothing on screen.
+    var names: [String]? {
+        switch environments.state {
+        case .loaded(let rows): rows.map(\.name)
+        case .loading: keptNames
+        case .failed: nil
         }
     }
 

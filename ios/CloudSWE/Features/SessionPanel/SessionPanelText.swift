@@ -35,20 +35,15 @@ nonisolated enum SessionPanelText {
         return ([host] + parts).joined(separator: "/")
     }
 
-    /// The panel's line about a sandbox that isn't running, or nil while it is.
-    static func sandboxBanner(_ state: Open<Workspace.State>) -> String? {
+    /// What the Changes and Files rows say instead of a count while the sandbox isn't running: the panel reads nothing
+    /// then, and opening either row wakes it.
+    static func sandboxRowValue(_ state: Open<Workspace.State>) -> String {
         switch state.known {
-        case .running: nil
         case .starting: "Sandbox starting"
         case .deleted: "Sandbox deleted"
         case .unreachable: "Sandbox unreachable"
-        case .stopped, nil: "Sandbox stopped"
+        case .running, .stopped, nil: "Sandbox asleep"
         }
-    }
-
-    /// What the Changes and Files rows say instead of a count while the panel doesn't read a sandbox that isn't running.
-    static func sandboxRowValue(_ state: Open<Workspace.State>) -> String {
-        state.known == .deleted ? "Deleted" : "Asleep"
     }
 
     /// `184k tokens · $1.42`.

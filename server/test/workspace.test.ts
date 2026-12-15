@@ -133,6 +133,7 @@ test('the run deadline is three keep-alive intervals, and nonsense settings are 
     signInCodeTtlSeconds: 60,
     deliveryIntervalMs: 15_000,
     sseHeartbeatMs: 15_000,
+    titleTimeoutMs: 30_000,
   });
 
   assert.deepEqual(

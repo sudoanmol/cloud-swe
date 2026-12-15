@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// One open chat: its live transcript and its composer. The app keeps it while signed in, so a draft, an edit in
-/// progress and the scroll of loaded history outlive leaving the chat and coming back.
+/// progress, the loaded history and where the person was reading outlive leaving the chat and coming back.
 @Observable
 final class ChatModel {
     let id: SessionID
@@ -15,6 +15,9 @@ final class ChatModel {
     let composer: ComposerModel
     /// The "…" menu's actions and alerts.
     let menu: ChatMenuModel
+    /// Where the person was in the transcript when they left, and the rows they had opened. The screen reads it
+    /// once, when it opens, so nothing watches it.
+    @ObservationIgnored var place = TranscriptPlace()
 
     @ObservationIgnored private let service: any CloudService
     @ObservationIgnored private let sessions: SessionListStore
@@ -42,6 +45,13 @@ final class ChatModel {
         } catch {
             failure = ChatErrorText.message(for: error)
         }
+    }
+
+    /// Opens a chat this phone just created, from the creation's answer, so nothing is fetched first.
+    func open(created session: Session) {
+        guard store == nil, session.id == id else { return }
+        failure = nil
+        hold(session.activeConversationId)
     }
 
     private func hold(_ conversation: ConversationID) {
