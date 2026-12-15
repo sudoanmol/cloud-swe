@@ -173,6 +173,20 @@ struct KeptSettingsTests {
         #expect(fetches.withLock { $0 } == 2)
     }
 
+    @Test func theKeptPictureIsDrawnWhenTheCardFirstAsksNotAtLaunch() async {
+        let folder = KeptFolder()
+        let service = SampleService(.chats)
+        let first = AccountStore(service: service, kept: folder.kept, fetchAvatar: { _ in Sample.avatarBytes() })
+        await first.load()
+        await first.avatarSettled()
+
+        let next = AccountStore(service: service, kept: folder.kept, fetchAvatar: { _ in Sample.avatarBytes() })
+        #expect(next.keptPictureDraws == 0)
+        #expect(next.avatar != nil)
+        #expect(next.avatar != nil)
+        #expect(next.keptPictureDraws == 1)
+    }
+
     @Test func aNewPictureAtTheSameAddressReplacesTheKeptOne() async throws {
         let folder = KeptFolder()
         let service = SampleService(.chats)

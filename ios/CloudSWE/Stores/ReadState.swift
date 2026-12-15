@@ -15,14 +15,19 @@ final class ReadState {
 
     init(defaults: UserDefaults = .standard, now: Date = .now) {
         self.defaults = defaults
-        let stored = defaults.dictionary(forKey: Self.seenKey) as? [String: Date]
-        seen = stored ?? [:]
+        let baseline: Date
         if let saved = defaults.object(forKey: Self.baselineKey) as? Date {
             baseline = saved
         } else {
             baseline = now
             defaults.set(now, forKey: Self.baselineKey)
         }
+        self.baseline = baseline
+        let stored = defaults.dictionary(forKey: Self.seenKey) as? [String: Date] ?? [:]
+        // A chat read up to the baseline or earlier reads the same with no entry, so it needs none.
+        let kept = stored.filter { $0.value > baseline }
+        seen = kept
+        if kept.count != stored.count { defaults.set(kept, forKey: Self.seenKey) }
     }
 
     /// True when the chat changed after it was last opened on this phone.
@@ -30,9 +35,10 @@ final class ReadState {
         chat.updatedAt > (seen[chat.id.rawValue] ?? baseline)
     }
 
-    /// Call when a chat is opened, while it is on screen and changes, and for "Mark as read".
+    /// Call when a chat is opened, when it is left, and for "Mark as read". A chat already read that far changes
+    /// nothing, so the rows that show it don't redraw.
     func markRead(_ session: SessionID, updatedAt: Date) {
-        guard updatedAt > (seen[session.rawValue] ?? .distantPast) else { return }
+        guard updatedAt > (seen[session.rawValue] ?? baseline) else { return }
         seen[session.rawValue] = updatedAt
         defaults.set(seen, forKey: Self.seenKey)
     }
@@ -46,11 +52,5 @@ final class ReadState {
         seen = [:]
         defaults.removeObject(forKey: Self.seenKey)
         defaults.removeObject(forKey: Self.baselineKey)
-    }
-
-    /// Forgets a chat that was deleted or archived for good.
-    func forget(_ session: SessionID) {
-        guard seen.removeValue(forKey: session.rawValue) != nil else { return }
-        defaults.set(seen, forKey: Self.seenKey)
     }
 }

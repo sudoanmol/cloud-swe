@@ -35,4 +35,21 @@ import Testing
         // The first run's baseline is kept, so a chat that changed after it is still unread.
         #expect(later.isUnread(Sample.summary(id: "other", updatedAt: start.addingTimeInterval(30))))
     }
+
+    @Test func aChatReadUpToTheBaselineIsNotWrittenDown() {
+        let store = defaults()
+        let state = ReadState(defaults: store, now: start)
+        state.markRead(Sample.summary(updatedAt: start.addingTimeInterval(-60)))
+        #expect(store.dictionary(forKey: "readState.seen") == nil)
+    }
+
+    @Test func entriesAtOrBeforeTheBaselineAreDroppedOnLoad() {
+        let store = defaults()
+        _ = ReadState(defaults: store, now: start)
+        let after = Sample.summary(id: "after", updatedAt: start.addingTimeInterval(60))
+        store.set(["before": start.addingTimeInterval(-60), "after": after.updatedAt], forKey: "readState.seen")
+        let later = ReadState(defaults: store, now: start.addingTimeInterval(3600))
+        #expect(store.dictionary(forKey: "readState.seen")?.keys.sorted() == ["after"])
+        #expect(!later.isUnread(after))
+    }
 }
