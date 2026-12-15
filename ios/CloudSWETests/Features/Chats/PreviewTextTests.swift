@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import CloudSWE
@@ -19,6 +20,21 @@ struct PreviewTextTests {
     ])
     func stripsInlineMarkdown(markdown: String, plain: String) {
         #expect(PreviewText.plain(markdown) == plain)
+    }
+
+    @Test func aPreviewIsMadeOnceAndRememberedForTheNextDraw() {
+        let preview = "A **row** that redraws \(UUID().uuidString)"
+        #expect(!PreviewText.isRemembered(preview))
+        let first = ChatRowContent(Sample.summary(preview: preview), isUnread: false, now: Sample.now)
+        #expect(PreviewText.isRemembered(preview))
+        let again = ChatRowContent(Sample.summary(preview: preview), isUnread: false, now: Sample.now)
+        #expect(again.preview == first.preview)
+    }
+
+    @Test func aRowThatSaysItsStateNeverMakesThePreview() {
+        let preview = "Hidden by the state \(UUID().uuidString)"
+        _ = ChatRowContent(Sample.summary(preview: preview, openRequests: 1), isUnread: false, now: Sample.now)
+        #expect(!PreviewText.isRemembered(preview))
     }
 
     @Test func aCutStretchKeepsItsEllipsesAndLosesItsStrayMarks() {

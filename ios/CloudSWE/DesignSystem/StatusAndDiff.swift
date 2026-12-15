@@ -78,6 +78,7 @@ struct DSStatusDot: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
+    @Environment(\.scenePhase) private var scenePhase
     @State private var pulseExpanded = false
 
     let tone: DSStatusTone
@@ -89,6 +90,8 @@ struct DSStatusDot: View {
         self.size = size
         self.showsHalo = showsHalo
     }
+
+    private var pulses: Bool { showsHalo && !reduceMotion && scenePhase == .active }
 
     var body: some View {
         Group {
@@ -112,10 +115,17 @@ struct DSStatusDot: View {
                 .frame(width: size.diameter, height: size.diameter)
             }
         }
-        .onAppear {
-            guard showsHalo, !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
-                pulseExpanded = true
+        // Started whenever the halo shows, also on a dot already on screen, and stopped while the app isn't in front,
+        // so a running row draws no frames then.
+        .onChange(of: pulses, initial: true) { _, pulses in
+            if pulses {
+                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
+                    pulseExpanded = true
+                }
+            } else {
+                var still = Transaction()
+                still.disablesAnimations = true
+                withTransaction(still) { pulseExpanded = false }
             }
         }
         .accessibilityLabel(tone.accessibilityName)
