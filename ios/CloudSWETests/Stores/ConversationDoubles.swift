@@ -118,11 +118,6 @@ nonisolated final class ConversationScriptedFeed: ConversationFeed {
         waiting?.resume(with: result)
     }
 
-    func snapshot(of conversation: ConversationRef) async throws -> Snapshot {
-        Issue.record("The store reads snapshots off the stream, not this route")
-        throw ServiceError.noAnswer
-    }
-
     func history(of conversation: ConversationRef, _ query: PageQuery) async throws -> HistoryResponse {
         try await withCheckedThrowingContinuation { continuation in
             state.withLock { state in

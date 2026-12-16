@@ -1,27 +1,27 @@
-import Combine
 import Foundation
 
-/// A background command as the output screen last read it, passed to the list screen under it. The list reads the
+/// A background command as the output screen last read it, handed to the commands list under it. The list reads the
 /// session's `backgroundCommands`, which the server updates only when it checks; an output read comes back with the
 /// command's state at that moment, so a command that has ended shows as ended in the list too, with no extra read.
+///
+/// The two screens are sheets the app shell opens from routes, so neither holds the other: the list registers here
+/// while it is on screen, and each read is handed straight to it.
 enum BackgroundCommandReads {
-    private static let name = Notification.Name("CloudSWE.backgroundCommandRead")
-    private static let commandKey = "command"
-    private static let sessionKey = "session"
+    private static var lists: [SessionID: (token: UUID, observe: (BackgroundCommand) -> Void)] = [:]
 
-    static func post(_ command: BackgroundCommand, in session: SessionID) {
-        NotificationCenter.default.post(
-            name: name, object: nil, userInfo: [commandKey: command, sessionKey: session])
+    /// The commands list of `session` hears every read until `stop` is called with the token returned.
+    static func listen(in session: SessionID, _ observe: @escaping (BackgroundCommand) -> Void) -> UUID {
+        let token = UUID()
+        lists[session] = (token, observe)
+        return token
     }
 
-    /// The commands of `session` that an output screen has read, as they were read.
-    static func commands(in session: SessionID) -> AnyPublisher<BackgroundCommand, Never> {
-        NotificationCenter.default.publisher(for: name)
-            .compactMap { note -> BackgroundCommand? in
-                guard (note.userInfo?[sessionKey] as? SessionID) == session else { return nil }
-                return note.userInfo?[commandKey] as? BackgroundCommand
-            }
-            .eraseToAnyPublisher()
+    static func stop(_ token: UUID, in session: SessionID) {
+        if lists[session]?.token == token { lists[session] = nil }
+    }
+
+    static func hand(_ command: BackgroundCommand, in session: SessionID) {
+        lists[session]?.observe(command)
     }
 }
 

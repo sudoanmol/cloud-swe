@@ -1,3 +1,4 @@
+#if DEBUG
 import SwiftUI
 
 extension GalleryCatalog {
@@ -370,3 +371,4 @@ private struct DSControlsGalleryView: View {
         .background(DSColor.background.ignoresSafeArea())
     }
 }
+#endif

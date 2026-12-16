@@ -134,6 +134,14 @@ nonisolated struct ConversationStateTests {
         #expect(state.lastId == "6")
     }
 
+    @Test func anIDTwiceInOneBatchKeepsItsLastEntry() throws {
+        var state = try started()
+        let last = try S.message("6", "second")
+        _ = state.apply(.entries(after: "5", [try S.message("6", "first"), last, try S.message("7")]))
+        #expect(ids(state) == ["3", "4", "5", "6", "7"])
+        #expect(state.entries[3] == last)
+    }
+
     @Test func theFixtureEntriesEventAppliesToWhatComesBeforeIt() throws {
         // `SessionEvent.entries.json` sends entry 5 after 4: a client holding 3 and 4 appends it.
         let snapshot = try S.snapshot()

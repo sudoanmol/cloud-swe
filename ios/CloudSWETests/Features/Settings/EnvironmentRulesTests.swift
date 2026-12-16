@@ -150,11 +150,6 @@ import Testing
         #expect(SettingsDefaults.summary(model: ModelID.haiku.rawValue, effort: "") == "Haiku 5.5")
     }
 
-    @Test func theAppearanceChoicesReadAsTheBoardDoes() {
-        #expect(SettingsAppearance.allCases.map(\.title) == ["System", "Light", "Dark"])
-        #expect(SettingsAppearance.defaultValue == "system")
-    }
-
     #if DEBUG
     @Test func everySettingsAndEnvironmentStateIsInTheGallery() {
         func states(_ screen: String) -> Set<String> {

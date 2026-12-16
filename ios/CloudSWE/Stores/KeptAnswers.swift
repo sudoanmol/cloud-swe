@@ -1,15 +1,23 @@
 import Foundation
+import os
 
-/// The server's last answers to what Settings reads, kept on the phone so the screen opens with them instead of
-/// placeholders: the account and its picture, whether a model key is saved, and the environments' names. A store
-/// shows its kept answer at once, asks the server as before, and changes what it shows and keeps only when the answer
-/// differs.
+/// The server's last answers to what the first screens read, kept on the phone so they open with them instead of
+/// placeholders: the Chats list's first page, the account and its picture, whether a model key is saved, and the
+/// environments' names. A store shows its kept answer at once, asks the server as before, and changes what it shows
+/// and keeps only when the answer differs.
 ///
 /// No secret is kept: not the model key, and not a variable's value, so an environment's own screen waits for the
-/// server. The files can be read only while the phone is unlocked, sit in the caches folder, which no backup takes,
-/// and are removed when the person signs out or the server refuses the sign-in.
+/// server. A chat's row holds what the list shows of it: its title, the start of its newest message, its repository,
+/// its run state and its times. The files can be read only while the phone is unlocked, sit in the caches folder,
+/// which no backup takes, and are removed when the person signs out or the server refuses the sign-in.
+///
+/// One value stands for one sign-in. `forget()` ends it: the files go and every later write through this value, or a
+/// copy of it, is dropped, so an answer still on its way to the ended sign-in's stores never keeps that account's rows
+/// for the next one.
 nonisolated struct KeptAnswers: Sendable {
     enum Name: String {
+        /// The Chats list's first page, as `[SessionSummary]`.
+        case chats
         case account
         case picture
         case modelKey = "model-key"
@@ -19,6 +27,12 @@ nonisolated struct KeptAnswers: Sendable {
 
     /// Nil keeps nothing: sample data, the gallery and tests.
     let directory: URL?
+    /// True once `forget()` ran. Held across each write and the removal, so neither can land in the middle of the other.
+    private let forgotten = OSAllocatedUnfairLock(initialState: false)
+
+    init(directory: URL?) {
+        self.directory = directory
+    }
 
     static let none = KeptAnswers(directory: nil)
 
@@ -32,16 +46,23 @@ nonisolated struct KeptAnswers: Sendable {
         return try? JSONDecoder.cloudSWE.decode(Value.self, from: data)
     }
 
-    /// A write that fails only leaves the next launch without this answer.
+    /// A write that fails only leaves the next launch without this answer. After `forget()` it keeps nothing.
     func write(_ value: some Encodable, as name: Name) {
         guard let directory, let file = file(name), let data = try? JSONEncoder.cloudSWE.encode(value) else { return }
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? data.write(to: file, options: [.atomic, .completeFileProtection])
+        forgotten.withLock { forgotten in
+            guard !forgotten else { return }
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try? data.write(to: file, options: [.atomic, .completeFileProtection])
+        }
     }
 
+    /// Removes every answer and ends this sign-in's writes.
     func forget() {
         guard let directory else { return }
-        try? FileManager.default.removeItem(at: directory)
+        forgotten.withLock { forgotten in
+            forgotten = true
+            try? FileManager.default.removeItem(at: directory)
+        }
     }
 
     private func file(_ name: Name) -> URL? {

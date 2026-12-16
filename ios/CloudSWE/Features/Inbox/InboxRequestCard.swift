@@ -6,7 +6,8 @@ struct InboxRequestCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let item: InboxItem
-    let now: Date
+    /// The list's clock, read again each minute so the time moves on while the card is on screen.
+    let now: () -> Date
     let isDeclining: Bool
     let onOpen: () -> Void
     let onDecline: () -> Void
@@ -25,11 +26,13 @@ struct InboxRequestCard: View {
 
                         Spacer(minLength: 0)
 
-                        Text(InboxFormat.relativeTime(item.createdAt, now: now))
-                            .font(DSType.footnote)
-                            .foregroundStyle(DSColor.textTertiary)
-                            .monospacedDigit()
-                            .lineLimit(1)
+                        TimelineView(.everyMinute) { _ in
+                            Text(InboxFormat.relativeTime(item.createdAt, now: now()))
+                        }
+                        .font(DSType.footnote)
+                        .foregroundStyle(DSColor.textTertiary)
+                        .monospacedDigit()
+                        .lineLimit(1)
                     }
 
                     headline

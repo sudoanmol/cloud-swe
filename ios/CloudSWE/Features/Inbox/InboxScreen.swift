@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Inbox: what waits on the person, as cards, and what has just happened, as rows. The chips narrow the list;
 /// requests open their chat, with that request first in its dock, and `Decline` answers a secret request in place.
-/// Loads on open, on pull to refresh and when the app becomes active again, never on a timer.
+/// Loads on open when what it holds is old, on pull to refresh and when the app becomes active again, never on a timer.
+/// While the requests load, the rows the chat list already holds show.
 struct InboxScreen: View {
     let store: SessionListStore
     let requests: InboxRequests
@@ -10,22 +11,22 @@ struct InboxScreen: View {
 
     @Environment(Navigator.self) private var navigator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
     @State private var filter: InboxFilter = .all
     @State private var declining: SecretRequestID?
     @State private var declineFailure: String?
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+            // Lazy, so a long list of updates builds only the rows on screen.
+            LazyVStack(alignment: .leading, spacing: 0) {
                 header
 
                 switch requests.state {
-                case .loading:
+                case .loading where !showsRowsWhileLoading:
                     loading
                 case .failed(let error):
                     failed(error)
-                case .loaded:
+                case .loading, .loaded:
                     loaded
                 }
             }
@@ -33,10 +34,11 @@ struct InboxScreen: View {
         }
         .scrollIndicators(.hidden)
         .refreshable { await refresh() }
-        .task { await refresh() }
-        .onChange(of: scenePhase) { _, phase in
-            // The app shell refreshes the requests; the rows under them come from the chat list.
-            if phase == .active, navigator.tab == .inbox { Task { await store.chats.refresh() } }
+        // Opening the tab and coming back to it. The app refreshes both when it becomes active again.
+        .task {
+            async let chats: Void = store.chats.refresh(ifOlderThan: SessionListStore.foregroundRefreshAfter)
+            async let found: Void = requests.refresh(ifOlderThan: InboxRequests.refreshAfter)
+            _ = await (chats, found)
         }
         .background(DSColor.background.ignoresSafeArea())
         .tabTitle("Inbox")
@@ -92,6 +94,15 @@ struct InboxScreen: View {
         .padding(.top, DSSpacing.emptyStateTop)
     }
 
+    /// The requests are still loading: `Needs you` waits for them, the other chips show the chat list's rows.
+    private var isLoadingRequests: Bool {
+        if case .loading = requests.state { true } else { false }
+    }
+
+    private var showsRowsWhileLoading: Bool {
+        filter != .needsYou && store.chats.state.value != nil
+    }
+
     @ViewBuilder
     private var loaded: some View {
         let contents = InboxContents.of(
@@ -112,19 +123,23 @@ struct InboxScreen: View {
             .padding(.top, DSSpacing.md)
         }
 
-        if contents.isEmpty {
-            empty
+        // The chat list counts open requests too, so the section's place is kept while its cards load.
+        let awaitsRequests = isLoadingRequests && filter == .all && requests.count > 0
+        if contents.isEmpty && !awaitsRequests {
+            if isLoadingRequests { loading } else { empty }
         } else {
-            VStack(alignment: .leading, spacing: 0) {
-                if !contents.requests.isEmpty {
-                    requestsSection(contents.requests)
-                }
-                if !contents.updates.isEmpty || !contents.unread.isEmpty {
-                    rowsSection(contents)
-                        .padding(.top, contents.requests.isEmpty ? 0 : DSSpacing.sectionGap)
-                }
+            // The rows stay direct children of the lazy stack, so each is built only as it scrolls on screen.
+            let showsRequests = awaitsRequests || !contents.requests.isEmpty
+            if awaitsRequests {
+                loadingRequestsSection
+                    .padding(.top, DSSpacing.md)
+            } else if !contents.requests.isEmpty {
+                requestsSection(contents.requests)
+                    .padding(.top, DSSpacing.md)
             }
-            .padding(.top, DSSpacing.md)
+            if !contents.updates.isEmpty || !contents.unread.isEmpty {
+                rowsSection(contents, top: showsRequests ? DSSpacing.sectionGap : DSSpacing.md)
+            }
         }
     }
 
@@ -159,7 +174,7 @@ struct InboxScreen: View {
                 ForEach(requests) { item in
                     InboxRequestCard(
                         item: item,
-                        now: store.now(),
+                        now: store.now,
                         isDeclining: declining == secretID(of: item),
                         onOpen: { open(item.session, focusing: item.id) },
                         onDecline: { decline(item) }
@@ -173,17 +188,27 @@ struct InboxScreen: View {
         }
     }
 
-    private func rowsSection(_ contents: InboxContents) -> some View {
+    private var loadingRequestsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            sectionHeader(filter == .done ? "Done" : "Updates")
-                .padding(.bottom, DSSpacing.sm)
+            sectionHeader("Needs you")
+            ProgressView()
+                .tint(DSColor.accent)
+                .frame(maxWidth: .infinity)
+                .padding(.top, DSSpacing.md)
+                .accessibilityLabel("Loading what needs you")
+        }
+    }
 
-            ForEach(contents.updates) { update in
-                InboxUpdateRow(update: update, now: store.now()) { open(update.chat) }
-            }
-            ForEach(contents.unread) { chat in
-                InboxUpdateRow(update: .unread(chat), now: store.now()) { open(chat) }
-            }
+    @ViewBuilder
+    private func rowsSection(_ contents: InboxContents, top: CGFloat) -> some View {
+        sectionHeader(filter == .done ? "Done" : "Updates")
+            .padding(.top, top)
+            .padding(.bottom, DSSpacing.sm)
+        ForEach(contents.updates) { update in
+            InboxUpdateRow(update: update, now: store.now) { open(update.chat) }
+        }
+        ForEach(contents.unread) { chat in
+            InboxUpdateRow(update: .unread(chat), now: store.now) { open(chat) }
         }
     }
 

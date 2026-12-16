@@ -55,7 +55,7 @@ struct MainChatRows: View {
     private func row(_ chat: SessionSummary, isLast: Bool) -> some View {
         let isUnread = readState.isUnread(chat)
         let content = ChatRowContent(chat, isUnread: isUnread, now: store.now())
-        return ChatRowButton(content: content, isLast: isLast) { open(chat) }
+        return ChatRowButton(content: content, isLast: isLast, now: store.now) { open(chat) }
             .swipeActions(edge: .trailing) {
                 Button("Archive", systemImage: "archivebox") {
                     Task { await actions.archive(chat.id) }
@@ -117,7 +117,9 @@ struct ArchivedChatRows: View {
     }
 
     private func row(_ chat: SessionSummary, isLast: Bool) -> some View {
-        ChatRowButton(content: ChatRowContent(archived: chat, now: store.now()), isLast: isLast) { open(chat) }
+        ChatRowButton(content: ChatRowContent(archived: chat, now: store.now()), isLast: isLast, now: store.now) {
+            open(chat)
+        }
             .swipeActions(edge: .trailing) {
                 Button("Unarchive", systemImage: "square.and.arrow.up") {
                     Task { await actions.unarchive(chat.id) }
@@ -139,13 +141,13 @@ struct ArchivedChatRows: View {
 struct ChatRowButton: View {
     let content: ChatRowContent
     let isLast: Bool
+    let now: () -> Date
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            ChatRowLabel(content: content)
+            ChatRowLabel(content: content, now: now)
         }
-        .accessibilityLabel(content.accessibilityLabel)
         .listRowInsets(EdgeInsets())
         .listRowBackground(DSColor.background)
         .listRowSeparator(.hidden, edges: .top)
@@ -159,11 +161,20 @@ struct ChatRowButton: View {
 /// The design system's chat row, filled from `ChatRowContent`.
 struct ChatRowLabel: View {
     let content: ChatRowContent
+    /// The list's clock, read again each minute so the row moves on while it is on screen and nothing else changes:
+    /// its age, an archived chat's days left, and the label VoiceOver speaks, all from the same moment.
+    let now: () -> Date
 
     var body: some View {
-        DSChatListRow(
-            title: content.title, preview: content.preview, previewTone: content.previewTone,
-            statusTone: content.statusTone, isRunning: content.isRunning, isEmphasized: content.isEmphasized,
-            relativeTime: content.time, repository: content.repository, showsSeparator: false)
+        TimelineView(.everyMinute) { _ in
+            let content = content.at(now())
+            DSChatListRow(
+                title: content.title, preview: content.preview, previewTone: content.previewTone,
+                statusTone: content.statusTone, isRunning: content.isRunning, isEmphasized: content.isEmphasized,
+                relativeTime: content.time, repository: content.repository, showsSeparator: false
+            )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(content.accessibilityLabel)
+        }
     }
 }

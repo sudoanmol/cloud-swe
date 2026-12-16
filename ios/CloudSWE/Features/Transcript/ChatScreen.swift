@@ -47,9 +47,10 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     @State private var scrollPhase = ScrollPhase.idle
     /// The message the person just sent, held at the top while its reply is shorter than the screen.
     @State private var pin = TranscriptPin()
-    /// How tall the rows are, and how much of the transcript shows between the header and the dock.
-    @State private var rowsHeight: CGFloat = 0
-    @State private var visibleHeight: CGFloat = 0
+    @State private var heights = TranscriptHeights()
+    /// The rows, kept from one pass to the next so a change builds only what changed.
+    @State private var kept = TranscriptRows()
+    @State private var hooks = ChatHooks()
     /// Where the rows sit and how far the transcript is scrolled, measured without redrawing.
     @State private var track = TranscriptScrollTrack()
     /// The spot the person left this chat at, until the transcript is back on it, and the tries left to get there.
@@ -57,8 +58,6 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     @State private var returnTries = 4
     /// The rows opened in place (a thought, a group of calls, a finished turn's work), kept while the chat is open.
     @State private var expanded: Set<String>
-    /// The images messages sent, fetched once each while the chat is open.
-    @State private var images: ToolImageCache
     @State private var failure: String?
 
     init(
@@ -85,26 +84,40 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         _expanded = State(initialValue: place.expanded)
         _returning = State(initialValue: place.anchor)
         _isFollowing = State(initialValue: place.anchor == nil)
-        _images = State(initialValue: ToolImageCache(service: service, session: store.conversation.session))
     }
 
     var body: some View {
-        content
+        hooks.take(open: open, follow: followLatest)
+        return content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(DSColor.background.ignoresSafeArea())
             .safeAreaInset(edge: .top, spacing: 0) {
-                ChatHeader(session: store.session, holdsUncertainTool: store.state.holdsUncertainTool) { menu }
+                ChatHeader(session: store.session, holdsUncertainTool: store.holdsUncertainTool) { menu }
             }
             // A bar, not a plain inset: it insets the safe area the same way, and stretches the scroll view's soft
             // edge down under the dock, so text in the strip below the floating composer blurs instead of showing
             // sharp under the home indicator.
             .safeAreaBar(edge: .bottom, spacing: 0) { dock }
             .toolbar(.hidden, for: .navigationBar)
-            .environment(\.openURL, OpenURLAction(handler: open))
+            .environment(\.openURL, hooks.openURL)
             .modifier(ChatConnectionWatch(store: store))
             // Leaving the chat with the keyboard up (to the panel's Changes or Files) left it up over a composer that
             // no longer rode on it when the chat came back. The keyboard goes down when the chat is left instead.
-            .onDisappear { Self.dismissKeyboard() }
+            .onDisappear {
+                Self.dismissKeyboard()
+                hooks.disappeared()
+            }
+            .onAppear {
+                hooks.appeared()
+                hooks.take(open: open, follow: followLatest)
+                hooks.take(actions)
+            }
+            // Code is one tap from a chat (a file link, a step's sheet). Its page starts loading once the chat has
+            // settled, so the first file opens without the wait for a web view to start.
+            .task {
+                try? await Task.sleep(for: .seconds(2))
+                if !Task.isCancelled { CodeViewerPool.shared.prepare() }
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                 isKeyboardUp = true
             }
@@ -130,8 +143,9 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         }
     }
 
+    /// Asked for in the body and again by what follows the newest row: the same values give the kept rows back.
     private var rows: [TranscriptRow] {
-        TranscriptLayout.rows(
+        kept.rows(
             entries: store.entries, live: store.live, session: store.session, steers: steering.steers,
             expanded: expanded)
     }
@@ -139,7 +153,10 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     private var transcript: some View {
         let rows = rows
         let dimmedAfter = editing.flatMap { target in rows.firstIndex { $0.entry == target } }
-        let actions = actions
+        let latest = actions
+        hooks.take(latest)
+        var actions = hooks.rowActions(image: latest.image)
+        if !isIdle { actions.edit = nil }
         let pinned = pin.row
         let rowsSpace = Self.rowsSpace
         return ScrollView {
@@ -149,10 +166,15 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
                         ProgressView()
                             .frame(maxWidth: .infinity)
                             .padding(.bottom, DSSpacing.md)
-                            .task(id: store.entries.first?.id) { await store.loadOlder() }
+                            // Asked again once the connection is back: a page that failed to load while offline
+                            // left this spinner turning for good.
+                            .task(id: OlderPage(before: store.entries.first?.id, isLive: store.connection == .live)) {
+                                await store.loadOlder()
+                            }
                     }
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                         TranscriptRowView(row: row, clock: clock, actions: actions)
+                            .equatable()
                             .padding(.top, index == 0 ? 0 : Self.gap(before: row, after: rows[index - 1]))
                             // The room under the last row belongs to the row, not to the stack: following scrolls
                             // the last row's bottom edge to the dock, and room outside the row was left behind it.
@@ -176,12 +198,9 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
                 .padding(.horizontal, DSSpacing.screenMargin)
                 .padding(.top, DSSpacing.lg)
                 .coordinateSpace(.named(Self.rowsSpace))
-                .onGeometryChange(for: CGFloat.self, of: \.size.height) { rowsHeight = $0 }
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { heights.rows = $0 }
 
-                // The room that lets a message just sent sit at the top with its reply still short.
-                Color.clear
-                    .frame(height: pin.room(rowsHeight: rowsHeight, visibleHeight: visibleHeight))
-                    .accessibilityHidden(true)
+                PinRoom(pin: pin, heights: heights)
             }
             // A tap on the transcript puts the keyboard away, as a drag on it does.
             .background { KeyboardDismissOnTap() }
@@ -217,14 +236,14 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         // The container is the part of the scroll view that shows: the header, the dock and the keyboard are
         // already out of it.
         .onScrollGeometryChange(for: CGFloat.self, of: \.containerSize.height) { _, height in
-            visibleHeight = height
+            heights.visible = height
             // The keyboard or a taller composer took room from the bottom: the newest row stays above it.
             if isFollowing, scrollPhase == .idle { followNewest() }
         }
         .onScrollGeometryChange(for: CGFloat.self, of: \.contentSize.height) { _, _ in
             if isFollowing, scrollPhase == .idle { followNewest() }
         }
-        .onScrollGeometryChange(for: Bool.self, of: { $0.isFar(aboveRowsEnd: rowsHeight) }) { _, far in
+        .onScrollGeometryChange(for: Bool.self, of: { [heights] in $0.isFar(aboveRowsEnd: heights.rows) }) { _, far in
             isFarFromNewest = far
         }
         .overlay(alignment: .bottom) {
@@ -271,9 +290,9 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     /// Keeps the newest row in view. While a message just sent has room under it, that means holding the message
     /// at the top: the newest row is on screen below it.
     private func followNewest() {
-        if let pinned = pin.row, pin.room(rowsHeight: rowsHeight, visibleHeight: visibleHeight) > 0 {
+        if let pinned = pin.row, pin.room(rowsHeight: heights.rows, visibleHeight: heights.visible) > 0 {
             position.scrollTo(id: pinned, anchor: .top)
-        } else if rowsHeight > 0, rowsHeight <= visibleHeight {
+        } else if heights.rows > 0, heights.rows <= heights.visible {
             // Every row is on screen, as in a new chat. Putting the last row at the bottom would aim above the
             // top, and the scroll view obeys for a moment, or for good: the rows drop and leave a gap over them.
             position.scrollTo(edge: .top)
@@ -384,7 +403,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             }
         }
         // A message sent while scrolled up into older work landed out of sight, so the send looked lost.
-        .environment(\.followLatest, followLatest)
+        .environment(\.followLatest, hooks.followLatest)
         .padding(.horizontal, DSSpacing.dockMargin)
         .padding(.bottom, DSSpacing.sm)
     }
@@ -407,6 +426,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
 
     private var actions: TranscriptActions {
         let session = store.session?.id
+        let images = hooks.images(service: service, session: store.conversation.session)
         return TranscriptActions(
             openTool: { entry in if let session { navigator.open(.commandOutput(session, entry)) } },
             edit: isIdle ? beginEdit : nil,
@@ -414,7 +434,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             retry: retry,
             updateKey: { navigator.open(.apiKey) },
             newChat: { navigator.present(.newChat) },
-            image: { [images] ref in try await images.image(ref) },
+            image: { ref in try await images.image(ref) },
             takeBack: steering.takeBack,
             discard: steering.discard,
             toggle: toggle)
@@ -481,18 +501,4 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             get: { failure != nil },
             set: { shown in if !shown { failure = nil } })
     }
-}
-
-extension EnvironmentValues {
-    /// Scrolls the chat to its newest row and keeps following. The chat hands it to its dock, so the composer can
-    /// follow a message the person sends. Elsewhere it does nothing.
-    @Entry var followLatest: @MainActor () -> Void = {}
-}
-
-/// True while the person types into a card in the chat's dock: a question's own answer or note, a secret's value or a
-/// host. The chat hides its composer meanwhile. With the keyboard up the card needs that room: without it, the hosts a
-/// secret goes to scrolled out of sight while its value was typed.
-struct DockTypingKey: PreferenceKey {
-    static let defaultValue = false
-    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }

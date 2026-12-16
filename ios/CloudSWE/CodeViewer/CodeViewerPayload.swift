@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// One changed file, as `GET …/changes` sends it (`protocol/src/changes.ts`, `FileChange`). Plain values, so the
 /// viewer doesn't depend on the API models.
@@ -35,30 +36,39 @@ nonisolated enum CodeViewerPayload {
         }
     }
 
-    struct Appearance: Encodable, Equatable, Sendable {
+    /// Sent as a plain object, not JSON: it is small and changes on its own.
+    struct Appearance: Equatable, Sendable {
         var scheme: String
         var fontScale: Double
         var wrap: Bool
+
+        var object: [String: Any] { ["scheme": scheme, "fontScale": fontScale, "wrap": wrap] }
     }
 
-    static func diff(_ files: [CodeDiffFile], footer: String?, strings: Strings) throws -> String {
+    /// A list of changed files can be megabytes: encode it once per answer, off the main actor.
+    @concurrent static func diff(_ files: [CodeDiffFile], footer: String?, strings: Strings) async throws -> String {
         try json(DiffBody(files: files.map(DiffFileBody.init), footer: footer, strings: strings))
     }
 
-    static func file(path: String, text: String, highlight: ClosedRange<Int>?) throws -> String {
+    /// A file can be a megabyte: encode it once per read, off the main actor.
+    @concurrent static func file(path: String, text: String, highlight: ClosedRange<Int>?) async throws -> String {
         try json(FileBody(path: path, text: text, highlight: highlight))
     }
 
-    static func collapsed(_ paths: Set<String>) throws -> String {
-        try json(paths.sorted())
-    }
+    /// Counts the payloads encoded inside `withValue`, so a test can check that an action encodes only what it must.
+    @TaskLocal static var encodes: EncodeCount?
 
-    static func appearance(_ appearance: Appearance) throws -> String {
-        try json(appearance)
+    final class EncodeCount: Sendable {
+        private let count = Mutex(0)
+
+        var value: Int { count.withLock { $0 } }
+
+        func add() { count.withLock { $0 += 1 } }
     }
 
     private static func json(_ value: some Encodable) throws -> String {
-        // Sorted, so the same content always encodes to the same string and a fold isn't taken for new content.
+        encodes?.add()
+        // Sorted, so the same content always encodes to the same string.
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         return String(decoding: try encoder.encode(value), as: UTF8.self)
@@ -137,17 +147,24 @@ nonisolated enum CodeViewerPayload {
 nonisolated enum CodeViewerEvent: Equatable, Sendable {
     /// The page's script is running and takes commands.
     case loaded
-    /// The content sent last is on screen.
-    case rendered
+    /// The content shown under this number is on screen (`CodeViewerSender.shown`).
+    case rendered(seq: Int)
     /// The person tapped a file's header.
     case toggle(path: String)
+    /// A point on the way to the first draw, `at` milliseconds after the page began loading.
+    case mark(String, at: Int)
     case error(String)
 
     init?(message body: Any) {
         guard let body = body as? [String: Any], let type = body["type"] as? String else { return nil }
         switch type {
         case "loaded": self = .loaded
-        case "rendered": self = .rendered
+        case "rendered":
+            guard let seq = body["seq"] as? Int else { return nil }
+            self = .rendered(seq: seq)
+        case "mark":
+            guard let name = body["name"] as? String else { return nil }
+            self = .mark(name, at: body["at"] as? Int ?? 0)
         case "toggle":
             guard let path = body["path"] as? String else { return nil }
             self = .toggle(path: path)

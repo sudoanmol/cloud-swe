@@ -16,8 +16,9 @@ nonisolated enum Timestamp {
 }
 
 nonisolated extension JSONDecoder {
-    /// The decoder for everything the server sends. Use only this one, so every timestamp is read the same way.
-    static var cloudSWE: JSONDecoder {
+    /// The decoder for everything the server sends. Use only this one, so every timestamp is read the same way. One
+    /// instance, shared: never change its options.
+    static let cloudSWE: JSONDecoder = {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
@@ -29,13 +30,13 @@ nonisolated extension JSONDecoder {
             return date
         }
         return decoder
-    }
+    }()
 }
 
 nonisolated extension JSONEncoder {
     /// The encoder for every request body and anything the app stores. Keys are sorted, so the same body always
-    /// encodes to the same bytes, which a same-ID retry relies on.
-    static var cloudSWE: JSONEncoder {
+    /// encodes to the same bytes, which a same-ID retry relies on. One instance, shared: never change its options.
+    static let cloudSWE: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .custom { date, encoder in
@@ -43,5 +44,5 @@ nonisolated extension JSONEncoder {
             try container.encode(Timestamp.string(from: date))
         }
         return encoder
-    }
+    }()
 }

@@ -21,11 +21,27 @@ struct TranscriptActions {
 }
 
 /// One `TranscriptRow`.
-struct TranscriptRowView: View {
+///
+/// Drawn again only when its row changed, or when Edit became possible or stopped being: the chat's body runs on
+/// every streamed word, and without this every row on screen ran with it. Its closures aren't compared, so they
+/// must do the same thing from one pass to the next, as `ChatHooks.rowActions` does.
+struct TranscriptRowView: View, Equatable {
     let row: TranscriptRow
     /// The time "Working for …" and a running command's seconds count to. Read once a second by the rows that tick.
     let clock: () -> Date
     let actions: TranscriptActions
+    private let offersEdit: Bool
+
+    init(row: TranscriptRow, clock: @escaping () -> Date, actions: TranscriptActions) {
+        self.row = row
+        self.clock = clock
+        self.actions = actions
+        offersEdit = actions.edit != nil
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.row == rhs.row && lhs.offersEdit == rhs.offersEdit
+    }
 
     var body: some View {
         switch row.content {
@@ -57,7 +73,12 @@ struct TranscriptRowView: View {
         case .summarised:
             SummarisedDivider()
         case .status(let line):
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
+            // Only the wait before another try counts down: the other lines don't change with the time.
+            if case .retrying = line {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    StatusLineView(line: line, now: clock())
+                }
+            } else {
                 StatusLineView(line: line, now: clock())
             }
         case .failure(let failure):

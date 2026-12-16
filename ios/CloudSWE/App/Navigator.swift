@@ -18,10 +18,16 @@ nonisolated extension Route {
     }
 }
 
-/// Where the app is: the tab, each tab's stack of pushed screens, the sheets stacked on top, and the chat whose
-/// panel is pulled down. Screens read it from the environment (`@Environment(Navigator.self)`) and ask it to go
-/// somewhere; they never push or present by themselves. The app shell binds its `NavigationStack`s and sheets to it.
-/// In the screen gallery it is there but drives nothing.
+/// A change the server refused after the person left the screen that asked for it: an alert over whatever is on screen.
+nonisolated struct Refusal: Hashable, Sendable {
+    let title: String
+    let message: String
+}
+
+/// Where the app is: the tab, each tab's stack of pushed screens, the sheets stacked on top, the chat whose panel is
+/// pulled down, and a refusal to show wherever the person is now. Screens read it from the environment
+/// (`@Environment(Navigator.self)`) and ask it to go somewhere; they never push or present by themselves. The app
+/// shell binds its `NavigationStack`s and sheets to it. In the screen gallery it is there but drives nothing.
 @Observable
 final class Navigator {
     var tab: AppTab = .chats
@@ -34,6 +40,8 @@ final class Navigator {
     @ObservationIgnored private(set) var panelSource: CGRect?
     /// The request an inbox card opened its chat for: the chat's request dock shows it first.
     var focusedRequest: String?
+    /// Shown as an alert over the app until dismissed.
+    var refusal: Refusal?
 
     /// The stack of the tab on screen.
     var path: [Route] {
@@ -60,6 +68,14 @@ final class Navigator {
     /// Pops the top screen of the current tab.
     func back() {
         if !path.isEmpty { path.removeLast() }
+    }
+
+    /// Takes a chat off the stack that holds it, with the screens pushed over it, whatever tab is on screen now.
+    func leave(chat session: SessionID) {
+        for (tab, stack) in paths {
+            if let index = stack.firstIndex(of: .chat(session)) { paths[tab] = Array(stack[..<index]) }
+        }
+        if panel == session { panel = nil }
     }
 
     /// - Parameter source: the frame on screen of what opened the session panel.

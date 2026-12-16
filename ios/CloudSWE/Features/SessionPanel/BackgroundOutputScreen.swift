@@ -59,7 +59,7 @@ struct BackgroundOutputScreen: View {
             }
             // A running command's log keeps to its newest line while the person is there; a finished one stays where
             // it opened, at the top.
-            .onChange(of: model.text) {
+            .onChange(of: model.received) {
                 if model.isRunning, follows { position.scrollTo(edge: .bottom) }
             }
             .overlay(alignment: .bottom) {
@@ -167,32 +167,42 @@ struct BackgroundOutputScreen: View {
     }
 
     @ViewBuilder private var output: some View {
-        if model.text.isEmpty && model.isLoading {
+        if !model.hasOutput && model.isLoading {
             ProgressView()
                 .frame(maxWidth: .infinity, minHeight: 80)
                 .accessibilityLabel("Loading the output")
         } else {
-            VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            // Lazy, one block per chunk of lines: a long log draws only what is on screen, and a read redraws only the
+            // chunks it changed.
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if model.isTrimmed {
+                    note("Some earlier output isn't shown.")
+                }
                 if model.hasSkippedOutput {
-                    Text("Some output was skipped.")
-                        .font(DSType.footnote)
-                        .foregroundStyle(DSColor.textSecondary)
+                    note("Some output was skipped.")
                 }
 
-                if model.text.isEmpty {
+                if !model.hasOutput {
                     Text("No output yet.")
                         .font(DSType.footnote)
                         .foregroundStyle(DSColor.textSecondary)
                 } else {
-                    DSCodeBlock(
-                        model.text, showsLineNumbers: false,
-                        showsCardBackground: false)
+                    ForEach(model.chunks) { chunk in
+                        OutputChunk(chunk: chunk).equatable()
+                    }
                 }
             }
             .padding(DSSpacing.lg)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous))
         }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(DSType.footnote)
+            .foregroundStyle(DSColor.textSecondary)
+            .padding(.bottom, DSSpacing.sm)
     }
 
     private func failureNotice(_ failure: ServiceError) -> some View {
@@ -230,5 +240,14 @@ struct BackgroundOutputScreen: View {
 
     private func copy() {
         UIPasteboard.general.string = model.text.isEmpty ? model.command?.command : model.text
+    }
+}
+
+/// One chunk of the log. It is equal to itself until a read adds to it, so SwiftUI skips every chunk but the last.
+private struct OutputChunk: View, Equatable {
+    let chunk: BackgroundOutputChunk
+
+    var body: some View {
+        DSCodeBlock(chunk.lines.joined(separator: "\n"), showsLineNumbers: false, showsCardBackground: false)
     }
 }

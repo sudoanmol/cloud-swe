@@ -90,16 +90,6 @@ nonisolated extension SampleService {
         }
     }
 
-    func operation(_ id: OperationID, in session: SessionID) async throws -> OperationLookup {
-        try await answer(.operation(id, session)) { box in
-            switch box.receipts[id] {
-            case .message(_, let conversation, let receipt) where conversation.session == session: .message(receipt)
-            case .cancel(_, let conversation, let response) where conversation.session == session: .cancel(response)
-            default: throw ServiceError.refusal(.operationNotFound)
-            }
-        }
-    }
-
     // MARK: One conversation
 
     /// Idle, the message becomes an entry and starts a run. Busy, it waits in `pending`, or is refused in `reject` mode.
@@ -246,10 +236,6 @@ nonisolated extension SampleService {
         }
     }
 
-    func snapshot(of conversation: ConversationRef) async throws -> Snapshot {
-        try await answer(.snapshot(conversation)) { box in try box.snapshot(of: conversation) }
-    }
-
     func history(of conversation: ConversationRef, _ query: PageQuery) async throws -> HistoryResponse {
         try await answer(.history(conversation, query)) { box in
             _ = try box.knownSession(conversation)
@@ -290,7 +276,7 @@ nonisolated extension SampleBox {
     func snapshot(of conversation: ConversationRef) throws -> Snapshot {
         Snapshot(
             conversationId: conversation.conversation, session: try knownSession(conversation),
-            history: try state.history(of: conversation, before: nil, limit: HistoryLimits.page),
+            history: try state.history(of: conversation, before: nil, limit: state.snapshotEntries),
             live: state.live[conversation] ?? Sample.live(tools: []))
     }
 }
@@ -320,7 +306,7 @@ nonisolated extension SampleState {
             else { throw ServiceError.refusal(.invalidCursor) }
             end = index
         }
-        let start = max(0, end - min(limit, pageSize ?? HistoryLimits.page))
+        let start = max(0, end - min(limit, pageSize ?? limit))
         return HistoryResponse(
             entries: Array(held[start..<end]),
             nextCursor: start > 0 ? Cursor(prefix + held[start].id.rawValue) : nil)

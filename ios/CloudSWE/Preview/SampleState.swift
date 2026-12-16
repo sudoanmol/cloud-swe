@@ -32,6 +32,8 @@ nonisolated struct SampleState: Sendable {
     var attachments: [SampleAttachmentKey: AttachmentBytes] = [:]
     /// Caps every page of the lists, search, history and snapshots, so paging shows with a few rows.
     var pageSize: Int?
+    /// How many entries a snapshot holds at most, as the server's does.
+    var snapshotEntries = HistoryLimits.page
     /// The time mutations are stamped with.
     var now = Sample.now
 

@@ -1,9 +1,12 @@
 import SwiftUI
 
 /// The shared part of the two code views: follows the colour scheme and Dynamic Type, and keeps the web view
-/// see-through until its first render so nothing flashes.
+/// see-through until its first render so nothing flashes. It takes its page as soon as it appears, before the content
+/// has arrived, so a page that still loads does so during the screen's read.
 struct CodeViewerHost: View {
     let content: CodeViewerContent?
+    /// The language of content still on its way.
+    var language: String?
     var wrap = false
     let onEvent: (CodeViewerEvent) -> Void
 
@@ -14,15 +17,14 @@ struct CodeViewerHost: View {
     @State private var rendered = false
 
     var body: some View {
-        if let content {
-            CodeViewerWebView(content: content, appearance: appearance) { event in
-                if event == .rendered, !rendered {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { rendered = true }
-                }
-                onEvent(event)
+        CodeViewerWebView(request: CodeViewerRequest(content: content, language: language, appearance: appearance)) {
+            event in
+            if case .rendered = event, !rendered {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { rendered = true }
             }
-            .opacity(rendered ? 1 : 0)
+            onEvent(event)
         }
+        .opacity(rendered ? 1 : 0)
     }
 
     private var appearance: CodeViewerPayload.Appearance {

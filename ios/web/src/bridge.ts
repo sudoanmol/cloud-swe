@@ -6,8 +6,9 @@
 
 export type PageEvent =
   | { type: 'loaded' }
-  | { type: 'rendered' }
+  | { type: 'rendered'; seq: number }
   | { type: 'toggle'; path: string }
+  | { type: 'mark'; name: string; at: number }
   | { type: 'error'; message: string };
 
 interface MessageHandler {
@@ -22,4 +23,9 @@ declare global {
 
 export function post(event: PageEvent): void {
   window.webkit?.messageHandlers?.codeViewer?.postMessage(event);
+}
+
+// A point on the way to the first draw, which the app logs with its own marks to time an open.
+export function mark(name: string): void {
+  post({ type: 'mark', name, at: Math.round(performance.now()) });
 }

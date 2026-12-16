@@ -4,33 +4,24 @@ import SwiftUI
 /// One web view holds the whole list. The navigation bar, scope chips and the "3 files +86 −12 / Collapse all" row stay with the
 /// screen that hosts this.
 ///
-/// `collapsed` holds the paths of the folded files: set it to every path to collapse all, empty it to expand all.
-/// Tapping the chevron before a file's name adds or removes its path. A binary file, a file with nothing to show and a file whose
-/// diff the server left out have no code to fold.
+/// `payload` is the list as `CodeViewerPayload.diff` encodes it, once per answer; nil until it is ready, while the
+/// page loads. `collapsed` holds the paths of the folded files: set it to every path to collapse all, empty it to
+/// expand all. Tapping the chevron before a file's name adds or removes its path. A binary file, a file with nothing
+/// to show and a file whose diff the server left out have no code to fold.
 struct CodeDiffView: View {
-    let files: [CodeDiffFile]
+    let payload: String?
     @Binding var collapsed: Set<String>
-    /// A line under the last file, such as "Showing the first 1,000 changed files."
-    var footer: String?
-    var strings: CodeViewerPayload.Strings = .standard
     /// Called once the first content is on screen.
     var onReady: () -> Void = {}
 
     var body: some View {
-        CodeViewerHost(content: content) { event in
+        CodeViewerHost(content: payload.map { .diff(payload: $0, collapsed: collapsed) }) { event in
             switch event {
             case .rendered: onReady()
             case let .toggle(path):
                 if collapsed.contains(path) { collapsed.remove(path) } else { collapsed.insert(path) }
-            case .loaded, .error: break
+            case .loaded, .mark, .error: break
             }
         }
-    }
-
-    private var content: CodeViewerContent? {
-        guard let payload = try? CodeViewerPayload.diff(files, footer: footer, strings: strings),
-            let collapsed = try? CodeViewerPayload.collapsed(collapsed)
-        else { return nil }
-        return .diff(payload: payload, collapsed: collapsed)
     }
 }

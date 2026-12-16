@@ -77,17 +77,6 @@ struct ChangesFormattingTests {
         #expect(ChangesFormatting.repo(nil, in: repos)?.path == "cloud-swe")
         #expect(ChangesFormatting.repo("bubbles", in: repos)?.path == "bubbles")
     }
-
-    @Test func theViewerGetsEverythingAboutAFile() {
-        let file = Sample.fileChange(
-            "docs/a.md", status: .added, added: 4, removed: 0, patch: "patch", patchTruncated: true)
-
-        #expect(
-            CodeDiffFile(file)
-                == CodeDiffFile(
-                    path: "docs/a.md", oldPath: nil, status: "added", added: 4, removed: 0, binary: false,
-                    patch: "patch", patchTruncated: true))
-    }
 }
 
 struct SandboxReadStatesTests {

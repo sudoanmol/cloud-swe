@@ -49,7 +49,7 @@ nonisolated enum ThinkingEffort: String, Hashable, Sendable, Codable, CaseIterab
 
 /// A model choice as the app sends it, at creation or in `PATCH /v1/sessions/:sessionId`. Without an effort, creation
 /// uses `ThinkingEffort.default` and a change keeps the session's effort.
-nonisolated struct ModelChoice: Hashable, Sendable, Encodable {
+nonisolated struct ModelChoice: Hashable, Sendable, Codable {
     var provider: ModelProvider = .anthropic
     var id: ModelID
     var effort: ThinkingEffort?

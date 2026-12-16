@@ -11,6 +11,9 @@ final class AppModel {
     let readState = ReadState()
     let drafts = ComposerDrafts()
     let sessions: SessionListStore
+    /// Every open question and secret request, for the Inbox and its badge. One for the sign-in: it is what the chat
+    /// list tells when a chat is archived.
+    let requests: InboxRequests
     let environments: EnvironmentStore
     let modelKey: ModelKeyStore
     /// The GitHub login and picture, read when Settings first appears and kept on the phone between launches.
@@ -31,7 +34,8 @@ final class AppModel {
         fetchAvatar: @escaping AccountStore.AvatarFetch = AccountStore.fetchOverNetwork
     ) {
         self.service = service
-        sessions = SessionListStore(service: service)
+        sessions = SessionListStore(service: service, kept: kept)
+        requests = InboxRequests(service: service, sessions: sessions)
         environments = EnvironmentStore(service: service, kept: kept)
         modelKey = ModelKeyStore(service: service, kept: kept)
         account = AccountStore(service: service, kept: kept, fetchAvatar: fetchAvatar)
@@ -81,11 +85,13 @@ final class AppModel {
 
     /// The app is in the foreground again: lists fetched a moment ago stay as they are.
     func becameActive() async {
+        outbox.retryNow()
         await sessions.refreshLoaded(ifOlderThan: SessionListStore.foregroundRefreshAfter)
     }
 
     /// The network is back: whatever failed for want of it loads again.
     func connectionRestored() async {
+        outbox.retryNow()
         async let lists: Void = sessions.refreshLoaded()
         async let environments: Void = reload(environments.environments)
         async let key: Void = reloadKey()

@@ -34,6 +34,21 @@ struct LiveMarkdownTests {
         #expect(LiveMarkdown.settled(text) == text)
     }
 
+    /// A line of the other fence's marks, or a shorter run of the block's own, is code and closes nothing.
+    @Test(arguments: [
+        "```\n~~~\nlet a = `b",
+        "~~~~\n~~~\nlet a = `b",
+        "````\n```\nlet a = **b",
+    ])
+    func aFenceLineInsideAnotherBlockIsCode(_ open: String) {
+        #expect(LiveMarkdown.settled(open) == open)
+    }
+
+    @Test func textAfterABlockThatHeldAnotherFencesMarksIsStillTidied() {
+        #expect(LiveMarkdown.settled("```\n~~~\n```\nopen **bold") == "```\n~~~\n```\nopen **bold**")
+        #expect(LiveMarkdown.settled("~~~~\n~~~\n~~~~\nopen `code") == "~~~~\n~~~\n~~~~\nopen `code`")
+    }
+
     @Test func onlyTheLastLineIsClosed() {
         let text = "A stray ** star\n\nNext line is fine"
         #expect(LiveMarkdown.settled(text) == text)

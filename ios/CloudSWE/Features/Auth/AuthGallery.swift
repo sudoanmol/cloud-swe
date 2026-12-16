@@ -1,18 +1,14 @@
+#if DEBUG
 import Observation
 import SwiftUI
 
 extension GalleryCatalog {
     /// The gallery entries this folder owns: sign-in and the API key, in each of their states and load paths.
     static var auth: [GalleryEntry] {
-        #if DEBUG
         AuthGallery.entries
-        #else
-        []
-        #endif
     }
 }
 
-#if DEBUG
 private enum AuthGallery {
     static var entries: [GalleryEntry] {
         [

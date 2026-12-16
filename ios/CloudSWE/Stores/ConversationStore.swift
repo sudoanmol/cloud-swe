@@ -3,6 +3,10 @@ import Observation
 
 /// One conversation's transcript, kept live from its event stream. Screens read it; all stream rules live in
 /// `ConversationState`, and this class only opens, watches and reopens the stream.
+///
+/// What screens read (`session`, `entries`, `live` and the rest) are stored properties of their own, each written
+/// only when its value changed. So a streamed word redraws what reads `live`, and a heartbeat that changed nothing
+/// redraws nothing: with one observed state, every event redrew every reader.
 @Observable
 final class ConversationStore {
     enum Connection: Hashable, Sendable {
@@ -29,9 +33,20 @@ final class ConversationStore {
     /// enough: a server that sends its snapshot and then drops would otherwise be asked again every second.
     static let healthyAfter = 2
 
-    private(set) var state: ConversationState
+    /// The stream's rules and what they hold. Not observed: `publish()` copies what changed into the properties
+    /// below.
+    @ObservationIgnored private(set) var state: ConversationState
+    /// Null until the first event arrives.
+    private(set) var session: Session?
+    private(set) var entries: [Entry]
+    private(set) var live: LiveState
+    /// A held tool entry's outcome is unknown: the header says the chat is checking.
+    private(set) var holdsUncertainTool: Bool
     private(set) var connection: Connection
     private(set) var isLoadingOlder = false
+    /// Entries older than the first held one can be fetched.
+    private var hasOlder: Bool
+    private var conversationID: ConversationID
 
     @ObservationIgnored private let sessionID: SessionID
     @ObservationIgnored private let feed: (any ConversationFeed)?
@@ -39,6 +54,9 @@ final class ConversationStore {
     @ObservationIgnored private var stream: Task<Void, Never>?
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var retry: Task<Void, Never>?
+    /// The read of an older page under way, and whether it was asked for again meanwhile.
+    @ObservationIgnored private var olderRead: Task<Void, Never>?
+    @ObservationIgnored private var olderAskedAgain = false
     /// Bumped on every open and stop, so a callback from an older stream, watchdog or retry does nothing.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var failures = 0
@@ -49,7 +67,10 @@ final class ConversationStore {
         self.feed = feed
         self.clock = clock
         sessionID = conversation.session
-        state = ConversationState(conversation: conversation.conversation)
+        let state = ConversationState(conversation: conversation.conversation)
+        self.state = state
+        (session, entries, live) = (state.session, state.entries, state.live)
+        (holdsUncertainTool, hasOlder, conversationID) = (false, false, state.conversation)
         connection = .idle
     }
 
@@ -58,7 +79,10 @@ final class ConversationStore {
         feed = nil
         clock = ContinuousClock()
         sessionID = snapshot.session.id
-        state = ConversationState(snapshot: snapshot)
+        let state = ConversationState(snapshot: snapshot)
+        self.state = state
+        (session, entries, live) = (state.session, state.entries, state.live)
+        (holdsUncertainTool, hasOlder, conversationID) = (state.holdsUncertainTool, false, state.conversation)
         self.connection = connection
     }
 
@@ -67,12 +91,23 @@ final class ConversationStore {
     }
 
     /// The conversation shown. It changes when the session is rewound.
-    var conversation: ConversationRef { ConversationRef(session: sessionID, conversation: state.conversation) }
-    /// Null until the first event arrives.
-    var session: Session? { state.session }
-    var entries: [Entry] { state.entries }
-    var live: LiveState { state.live }
-    var canLoadOlder: Bool { feed != nil && state.nextCursor != nil && !isLoadingOlder }
+    var conversation: ConversationRef { ConversationRef(session: sessionID, conversation: conversationID) }
+    var canLoadOlder: Bool { feed != nil && hasOlder && !isLoadingOlder }
+
+    /// Shows what the rules now hold. Each property is written only when it changed, and comparing is cheap when it
+    /// didn't: an array that wasn't touched shares its storage with the copy here.
+    private func publish() {
+        if session != state.session { session = state.session }
+        if live != state.live { live = state.live }
+        if entries != state.entries {
+            entries = state.entries
+            let uncertain = state.holdsUncertainTool
+            if holdsUncertainTool != uncertain { holdsUncertainTool = uncertain }
+        }
+        let older = state.nextCursor != nil
+        if hasOlder != older { hasOlder = older }
+        if conversationID != state.conversation { conversationID = state.conversation }
+    }
 
     /// Opens the stream. After `stop()`, it resumes from what is held (rule 8). After a refusal, it tries again.
     func start() {
@@ -121,19 +156,40 @@ final class ConversationStore {
         state.expectRewind(to: receipt.conversationId, cut: cut)
     }
 
-    /// Fetches the page before the first held entry (rule 9). One at a time: a call while one is loading does nothing.
+    /// Fetches the page before the first held entry (rule 9). One at a time: a call while one is loading starts
+    /// nothing. The read is the store's own, so the caller going away doesn't cancel it: the transcript's spinner asks
+    /// from a task SwiftUI replaces when the connection changes, and the task that replaces it finds a read on its way
+    /// and leaves the page to it. A read that fails after such a second ask is made again, since nothing else would.
     func loadOlder() async {
-        guard let feed, let cursor = state.nextCursor, !isLoadingOlder else { return }
-        isLoadingOlder = true
-        defer { isLoadingOlder = false }
-        do {
-            let page = try await feed.history(of: conversation, PageQuery(cursor: cursor))
-            state.prepend(page, requestedWith: cursor)
-        } catch ServiceError.signedOut {
-            signOut()
-        } catch {
-            // Left as it was; the screen asks again when the top of the transcript shows again.
+        if olderRead != nil {
+            olderAskedAgain = true
+            return
         }
+        guard let feed, state.nextCursor != nil else { return }
+        isLoadingOlder = true
+        let conversation = conversation
+        let read = Task {
+            repeat {
+                olderAskedAgain = false
+                guard let cursor = state.nextCursor else { break }
+                do {
+                    // The largest page the server gives: half the round trips of its default.
+                    let page = try await feed.history(of: conversation, PageQuery(cursor: cursor, limit: HistoryLimits.page))
+                    state.prepend(page, requestedWith: cursor)
+                    publish()
+                    break
+                } catch ServiceError.signedOut {
+                    signOut()
+                    break
+                } catch {
+                    // Left as it was; the screen asks again when the top of the transcript shows again.
+                }
+            } while olderAskedAgain
+            isLoadingOlder = false
+            olderRead = nil
+        }
+        olderRead = read
+        await read.value
     }
 
     // MARK: The connection
@@ -163,7 +219,9 @@ final class ConversationStore {
         received += 1
         if received >= Self.healthyAfter { failures = 0 }
         watch(generation)
-        switch state.apply(message) {
+        let next = state.apply(message)
+        publish()
+        switch next {
         case .proceed: break
         case .reconnect(let resume):
             connection = .reconnecting

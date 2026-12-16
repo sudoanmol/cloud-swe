@@ -18,7 +18,9 @@ nonisolated enum TranscriptionError: Error, Equatable {
 /// cloud transcriber can replace it later behind this protocol.
 nonisolated protocol Transcribing: AnyObject, Sendable {
     /// Starts listening. Events arrive until `finish()` or `cancel()`; after `finish()` the last `words` event holds
-    /// every word heard, settled, and then the stream ends.
+    /// every word heard, settled, and then the stream ends. It may take a while to get ready. Stopped meanwhile, it
+    /// either throws `CancellationError` without turning the microphone on, or returns listening, for the caller to
+    /// stop again.
     func start() async throws -> AsyncThrowingStream<TranscriptionEvent, any Error>
     /// Stops listening and settles the words still in flight.
     func finish() async

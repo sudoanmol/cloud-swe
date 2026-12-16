@@ -170,8 +170,6 @@ nonisolated struct ToolActivity: Hashable, Sendable, Codable, Identifiable {
 nonisolated struct Entry: Hashable, Sendable, Codable, Identifiable {
     let id: EntryID
     let createdAt: Date
-    /// The raw Pi record (`native` on the wire). Only paginated history carries it.
-    let nativeRecord: JSONValue?
     let body: Body
 
     enum Body: Hashable, Sendable {
@@ -214,15 +212,11 @@ nonisolated struct Entry: Hashable, Sendable, Codable, Identifiable {
         }
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case id, createdAt, kind
-        case nativeRecord = "native"
-    }
+    private enum CodingKeys: String, CodingKey { case id, createdAt, kind }
 
-    init(id: EntryID, createdAt: Date, nativeRecord: JSONValue? = nil, body: Body) {
+    init(id: EntryID, createdAt: Date, body: Body) {
         self.id = id
         self.createdAt = createdAt
-        self.nativeRecord = nativeRecord
         self.body = body
     }
 
@@ -230,7 +224,6 @@ nonisolated struct Entry: Hashable, Sendable, Codable, Identifiable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(EntryID.self, forKey: .id)
         createdAt = try container.decode(Date.self, forKey: .createdAt)
-        nativeRecord = try container.decodeIfPresent(JSONValue.self, forKey: .nativeRecord)
         let kind = try container.decode(String.self, forKey: .kind)
         switch kind {
         case "native": body = .native(try Native(from: decoder))
@@ -252,7 +245,6 @@ nonisolated struct Entry: Hashable, Sendable, Codable, Identifiable {
         try container.encode(kind, forKey: .kind)
         try container.encode(id, forKey: .id)
         try container.encode(createdAt, forKey: .createdAt)
-        try container.encodeIfPresent(nativeRecord, forKey: .nativeRecord)
     }
 }
 

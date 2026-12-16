@@ -9,9 +9,14 @@ nonisolated extension APIClient {
     /// A non-200 answer's body is read up to this many bytes, enough for any `ApiError`.
     private static let errorBodyLimit = 64 * 1024
 
-    /// Opens the stream. A frame whose data isn't a `SessionEvent` is skipped. The stream finishes throwing
-    /// `.noAnswer` when the connection drops or the server ends it, or the mapped `ServiceError` for a status other
-    /// than 200. It never reconnects. Ending the consumer's task, or dropping the stream, closes the connection.
+    /// The event kinds this app applies. A frame of one of them that doesn't decode ends the stream; any other kind
+    /// that doesn't decode is skipped.
+    private static let knownKinds: Set<String> = ["snapshot", "entries", "session", "live"]
+
+    /// Opens the stream. A frame of a kind this app doesn't know, whose data isn't a `SessionEvent`, is skipped. The
+    /// stream finishes throwing `.noAnswer` when the connection drops or the server ends it, `.badAnswer(status: 200)`
+    /// when an event of a known kind doesn't decode, or the mapped `ServiceError` for a status other than 200. It
+    /// never reconnects. Ending the consumer's task, or dropping the stream, closes the connection.
     func events(of conversation: ConversationRef, resume: StreamResume) -> AsyncThrowingStream<StreamMessage, any Error> {
         var call = Call(.get, ["v1", "sessions", conversation.session.rawValue,
                                "conversations", conversation.conversation.rawValue, "events"])
@@ -52,9 +57,16 @@ nonisolated extension APIClient {
             }
             var parser = ServerSentEventParser()
             for try await byte in bytes {
-                guard let frame = parser.feed(byte),
-                    let event = try? decoder.decode(SessionEvent.self, from: Data(frame.data.utf8))
-                else { continue }
+                guard let frame = parser.feed(byte) else { continue }
+                let event: SessionEvent
+                do {
+                    event = try decoder.decode(SessionEvent.self, from: frame.payload)
+                } catch {
+                    // Skipping a known event would leave the chat waiting for it: a lost snapshot spins forever,
+                    // and every later `entries` misses its `after` and reopens at once. Ending lets the store back off.
+                    if let kind = frame.event, Self.knownKinds.contains(kind) { throw ServiceError.badAnswer(status: 200) }
+                    continue
+                }
                 continuation.yield(StreamMessage(id: frame.id, event: event))
             }
         } catch let error as ServiceError {

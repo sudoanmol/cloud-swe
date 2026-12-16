@@ -83,29 +83,29 @@ struct ChatMenuModelTests {
 
     // MARK: Archive
 
-    @Test func archivingMovesTheChatAndAsksTheCallerToLeave() async throws {
+    @Test func archivingMovesTheChat() async throws {
         let (model, store) = await make()
         await store.archived.refresh()
-        let archived = await model.archive(session)
-        #expect(archived)
+        #expect(await model.archive(session) == nil)
         #expect(!store.chats.rows.contains { $0.id == SampleState.darkModeChat.id })
         #expect(store.archived.rows.contains { $0.id == SampleState.darkModeChat.id })
     }
 
-    @Test func aRefusedArchiveKeepsTheChatAndSaysWhy() async throws {
+    @Test func aRefusedArchiveKeepsTheChatAndSaysWhyToTheScreenThePersonIsOn() async throws {
         let (model, store) = await make()
         service.onNext(.archiveSession, .fail(.refusal(.sessionNotIdle)))
-        let archived = await model.archive(session)
-        #expect(!archived)
+        let refusal = await model.archive(session)
         #expect(store.chats.rows.contains { $0.id == SampleState.darkModeChat.id })
-        #expect(model.failure?.title == "Couldn't archive the chat")
-        #expect(model.failure?.message.contains("still working") == true)
+        #expect(refusal?.title == "Couldn't archive the chat")
+        #expect(refusal?.message.contains("still working") == true)
+        // The chat's own alert is not where the person is any more.
+        #expect(model.failure == nil)
     }
 
     @Test func unarchivingPutsTheChatBackInChats() async throws {
         let (model, store) = await make()
         await store.archived.refresh()
-        #expect(await model.archive(session))
+        #expect(await model.archive(session) == nil)
         await model.unarchive(session)
         #expect(model.failure == nil)
         #expect(store.chats.rows.contains { $0.id == SampleState.darkModeChat.id })

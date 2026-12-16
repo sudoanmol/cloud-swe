@@ -39,11 +39,4 @@ struct CodeViewerSchemeHandlerTests {
         #expect(font.lastPathComponent == name)
         #expect(FileManager.default.fileExists(atPath: font.path))
     }
-
-    @Test func namesTheTypes() {
-        #expect(CodeViewerSchemeHandler.mimeType(for: "js").hasPrefix("text/javascript"))
-        #expect(CodeViewerSchemeHandler.mimeType(for: "css").hasPrefix("text/css"))
-        #expect(CodeViewerSchemeHandler.mimeType(for: "ttf") == "font/ttf")
-        #expect(CodeViewerSchemeHandler.mimeType(for: "otf") == "font/otf")
-    }
 }

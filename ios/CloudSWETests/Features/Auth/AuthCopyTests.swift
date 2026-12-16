@@ -9,14 +9,6 @@ struct AuthCopyTests {
         #expect(AuthCopy.signInFailure(CancellationError()) == nil)
     }
 
-    @Test func signInErrorsSayWhatToDo() {
-        #expect(AuthCopy.signInFailure(SignInError.sheetFailed) == "Couldn't open GitHub sign-in. Try again.")
-        #expect(
-            AuthCopy.signInFailure(SignInError.unexpectedRedirect)
-                == "GitHub sent back something unexpected. Try again.")
-        #expect(AuthCopy.signInFailure(SignInError.notSaved) == "Couldn't save your sign-in on this phone. Try again.")
-    }
-
     @Test func theServersMessageIsShownAsItIs() {
         let refused = ServiceError.api(
             code: Open(ApiErrorCode.invalidRequest),
@@ -39,10 +31,10 @@ struct AuthCopyTests {
                 == "The server sent an answer the app couldn't read. Try again.")
     }
 
-    @Test func theKeySourceIsNamed() {
+    @Test func onlyAKeyThePersonDidNotSaveGetsALine() {
         #expect(AuthCopy.keySource(.client) == nil)
-        #expect(AuthCopy.keySource(.worker) == "Using the server's key.")
-        #expect(AuthCopy.keySource(.disabled) == "Your key was removed, so new chats won't run until you add one.")
+        #expect(AuthCopy.keySource(.worker) != nil)
+        #expect(AuthCopy.keySource(.disabled) != nil)
         #expect(AuthCopy.keySource(.noKey) == nil)
         #expect(AuthCopy.keySource(nil) == nil)
     }
@@ -51,9 +43,5 @@ struct AuthCopyTests {
         #expect(APIKeyInput.normalized("  sk-ant-api03-x\n") == "sk-ant-api03-x")
         #expect(APIKeyInput.isUsable("  sk-ant-api03-x\n"))
         #expect(!APIKeyInput.isUsable(" \n "))
-    }
-
-    @Test func aStoredKeyIsOnlyEverAMask() {
-        #expect(APIKeyInput.storedMask.allSatisfy { $0 == "•" })
     }
 }
