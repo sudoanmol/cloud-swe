@@ -38,19 +38,25 @@ export function callApi(base: URL | string, path: string, method = 'GET', body?:
   return fetch(new URL(path, base), init);
 }
 
-/** Everything this process and the Worker print while `run` runs. */
-export async function printed(run: () => Promise<void>) {
+/**
+ * Everything this process and the Worker print while `run` runs. Workerd's output reaches this process a moment later:
+ * with `until`, the capture goes on until that is printed, and fails if it isn't within 10 s; without, it goes on
+ * for a fixed half second, which is only enough to show that nothing was printed.
+ */
+export async function printed(run: () => Promise<void>, until?: RegExp) {
   const writes = [mock.method(process.stdout, 'write'), mock.method(process.stderr, 'write')];
+  const text = () => writes.flatMap((write) => write.mock.calls.map((call) => String(call.arguments[0]))).join('');
 
   try {
     await run();
-    // Workerd's output reaches this process asynchronously.
-    await setTimeout(500);
+
+    if (until) await waitFor(() => until.test(text()) || undefined, undefined, 10_000);
+    else await setTimeout(500);
   } finally {
     for (const write of writes) write.mock.restore();
   }
 
-  return writes.flatMap((write) => write.mock.calls.map((call) => String(call.arguments[0]))).join('');
+  return text();
 }
 
 /** A tool call a scripted model answer makes. */

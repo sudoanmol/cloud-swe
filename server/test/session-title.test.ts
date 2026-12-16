@@ -262,15 +262,13 @@ test(
       const session = await rig.create();
       const first = 'Profile the slow search page\nIt takes four seconds to load.';
 
-      const output = await printed(async () => {
+      // The request ends at its timeout and logs why; the capture waits for that line and fails without it.
+      await printed(async () => {
         await rig.accepted(await rig.send(session.id, first));
         await waitFor(() => held.length > 0 || undefined);
         assert.equal((await rig.settled(session.id)).run.kind, 'completed', 'the run never waits on the title');
-        // Well past the timeout, so the request has ended and logged why.
-        await setTimeout(1_500);
-      });
+      }, /Session title not written/);
 
-      assert.match(output, /Session title not written/);
       assert.equal((await rig.session(session.id)).title, 'Profile the slow search page');
 
       // An answer that arrives after the timeout is dropped with its request.
