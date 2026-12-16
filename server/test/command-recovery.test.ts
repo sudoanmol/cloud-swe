@@ -67,7 +67,7 @@ test(
       );
       assert.match(lastOutput(), /once/);
 
-      await send('printf restart-once >> restart.txt; printf before-restart; sleep 1; cat restart.txt');
+      await send('printf restart-once >> restart.txt; printf before-restart; sleep 2; cat restart.txt');
       assert.equal((await progress(1)).kind, 'running');
       await rig.restart();
       assert.equal((await settled()).run.kind, 'completed');

@@ -113,6 +113,8 @@ test(
       const settled = () => waitFor(getSession, runEnded);
 
       assert.equal(session.title, null);
+      assert.equal((await submit({ ...input, text: '  ' })).status, 400);
+      assert.equal((await submit({ ...input, token: secret })).status, 400);
 
       const responses = await Promise.all([submit(input), submit(input), submit(input)]);
       const receipts = [];

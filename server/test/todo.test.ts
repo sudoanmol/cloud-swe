@@ -39,7 +39,9 @@ test('todo enforces status transitions, dependency graph rules and clear/reset b
   ok({ action: 'update', id: 1, status: 'in_progress', activeForm: 'parsing' });
   assert.equal(state.tasks.find((task) => task.id === 1)?.status, 'in_progress');
   assert.match(ok({ action: 'update', id: 1, status: 'in_progress' }), /No change/);
-  assert.match(ok({ action: 'list', status: 'pending' }), /#2/);
+  const pending = ok({ action: 'list', status: 'pending' });
+  assert.match(pending, /#2/);
+  assert.doesNotMatch(pending, /^\[in_progress\]/m, 'the filter leaves other statuses out');
   assert.match(ok({ action: 'get', id: 1 }), /blocks: #2/);
 
   rejected({ action: 'update' }, /id/);

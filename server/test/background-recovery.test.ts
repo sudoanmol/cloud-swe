@@ -85,7 +85,7 @@ test(
       assert.equal(await sandboxFile(session.workspace.id, 'counter.txt'), undefined, 'it never ran');
       assert.equal(dropped, 1, 'and was never sent again');
 
-      await run(rig, session, [background('sleep 1; echo finished')]);
+      await run(rig, session, [background('sleep 2; echo finished')]);
       const [later] = await commands(rig, session.id);
       assert.ok(later);
       await rig.restart();

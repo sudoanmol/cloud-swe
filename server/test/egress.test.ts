@@ -1,7 +1,7 @@
 /**
  * Path: server/test/egress.test.ts
  * Used by: pnpm test.
- * Purpose: Transparent network secrets end to end on the egress double: unchanged curl and Node fetch reach a fake provider with the real key swapped in, while the sandbox holds only the placeholder. Covers hosts added mid-session, daemon respawn, visible truncation, HEAD, SSE, redirects, the Worker's own refusals and syncs that make no calls. Also `gh` reaching the fake GitHub as the App the same way.
+ * Purpose: Transparent network secrets end to end on the egress double: unchanged curl and Node fetch reach a fake provider with the real key swapped in, while the sandbox holds only the placeholder. Covers hosts added mid-session, daemon respawn, visible truncation, HEAD, SSE, redirects, the Worker's own refusals; a sync that makes no calls is in egress-sync.test.ts. Also `gh` reaching the fake GitHub as the App the same way.
  */
 
 import assert from 'node:assert/strict';

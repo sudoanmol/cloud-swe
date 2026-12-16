@@ -153,28 +153,41 @@ test(
         await settled(t, (run) => assert.deepEqual(run, { kind: 'cancelled', runId: first.runId }), true);
       });
 
-      await ctx.test('a follow-up that ran after a later steer reports its own run when it finishes', async () => {
-        const t = await pool.open();
-        await t.send('first input');
-        await t.call(0);
-        const withSteer = await t.send('runs with the steer', 'followUp');
-        const later = await t.send('runs last', 'followUp');
-        const steer = await t.send('admitted last, runs before the follow-up', 'steer');
+      for (const ending of ['finishes', 'is stopped'] as const) {
+        await ctx.test(`a follow-up that ran after a later steer reports its own run when it ${ending}`, async () => {
+          const t = await pool.open();
+          await t.send('first input');
+          await t.call(0);
+          const withSteer = await t.send('runs with the steer', 'followUp');
+          const later = await t.send('runs last', 'followUp');
+          const steer = await t.send('admitted last, runs before the follow-up', 'steer');
 
-        (await t.call(0)).finish();
-        const second = await t.call(1);
-        assert.ok(second.body.includes('admitted last, runs before the follow-up'));
-        assert.ok(second.body.includes('runs with the steer'));
-        assert.equal(second.body.includes('runs last'), false);
-        assert.notEqual(steer.runId, later.runId);
-        assert.notEqual(withSteer.runId, later.runId);
+          (await t.call(0)).finish();
+          const second = await t.call(1);
+          assert.ok(second.body.includes('admitted last, runs before the follow-up'));
+          assert.ok(second.body.includes('runs with the steer'));
+          assert.equal(
+            second.body.includes('runs last'),
+            false,
+            'the steer ran before the follow-up admitted ahead of it',
+          );
+          assert.notEqual(steer.runId, later.runId);
+          assert.notEqual(withSteer.runId, later.runId);
 
-        second.finish();
-        const last = await t.call(2);
-        assert.ok(last.body.includes('runs last'));
-        last.finish();
-        await settled(t, (run) => assert.deepEqual(run, { kind: 'completed', runId: later.runId }));
-      });
+          second.finish();
+          const last = await t.call(2);
+          assert.ok(last.body.includes('runs last'));
+
+          if (ending === 'finishes') {
+            last.finish();
+            await settled(t, (run) => assert.deepEqual(run, { kind: 'completed', runId: later.runId }));
+          } else {
+            const response = await t.cancel(later);
+            assert.equal(response.status, 202, await response.clone().text());
+            await settled(t, (run) => assert.deepEqual(run, { kind: 'cancelled', runId: later.runId }), true);
+          }
+        });
+      }
     } finally {
       await pool.close();
     }

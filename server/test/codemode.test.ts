@@ -47,7 +47,7 @@ return {textFile, outputs: results.map(r => r.output)};`);
       assert.match(rig.bodies.at(-1) ?? '', /parallel-two/);
       assert.equal(dispatches().length, 2);
 
-      await send(`await tools.bash({command: 'printf once >> codemode-once.txt; printf before; sleep 1.5; cat codemode-once.txt'});
+      await send(`await tools.bash({command: 'printf once >> codemode-once.txt; printf before; sleep 4; cat codemode-once.txt'});
 return {saved: load('file'), result: await tools.read({path: 'script.txt'})};`);
 
       await waitFor(

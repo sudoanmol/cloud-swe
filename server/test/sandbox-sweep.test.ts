@@ -88,7 +88,7 @@ test(
   "the sweep deletes this Catalog's idle and orphaned sandboxes once, retrying a failed delete, and touches nothing else",
   { timeout: 60_000 },
   async () => {
-    // Two seconds.
+    // Three seconds.
     const rig = await lifecycleRig({ SANDBOX_DELETE_AFTER_DAYS: '0.0000347' });
     // Made straight in the double, so the rig's close never deletes them.
     const unrecorded = sandboxLedger();
@@ -198,15 +198,16 @@ test(
 );
 
 test('a sandbox whose create is in flight is not taken for an orphan', { timeout: 60_000 }, async () => {
-  // Two seconds.
-  const rig = await lifecycleRig({ SANDBOX_DELETE_AFTER_DAYS: '0.0000231' });
+  // Four seconds.
+  const rig = await lifecycleRig({ SANDBOX_DELETE_AFTER_DAYS: '0.0000463' });
 
   try {
     const first = await rig.create();
     const lists = () => rig.requests('GET', /^\/workspaces$/).length;
 
-    // Made halfway to the two-second sweep, the second sandbox is under the limit when listed.
-    await setTimeout(1000);
+    // The sweep runs four seconds after the first create. Made halfway there, the second sandbox is two seconds old
+    // when listed, so a late alarm or a slow delete of the first cannot age it past the limit.
+    await setTimeout(2000);
 
     // The second sandbox exists, but its entry is only written once this answer arrives: after a sweep has listed it.
     rig.setIntercept(async ({ method, path }, forward) => {

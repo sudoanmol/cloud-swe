@@ -141,6 +141,14 @@ test(
 
       assert.equal((await rig.api(`/v1/sessions/${running.id}`, { title: 'Doomed title' }, 'PATCH')).status, 200);
 
+      const found = async () =>
+        SearchSessionsResponse.parse(await (await rig.api('/v1/sessions/search?query=Doomed')).json()).results.map(
+          ({ session }) => session.id,
+        );
+
+      // The search finds it while it exists, so finding nothing after the deletion means something.
+      assert.deepEqual(await found(), [running.id]);
+
       // One sandbox runs, one is paused, and one is already gone at the provider.
       assert.equal((await rig.sandbox(paused.workspace.id, '/stop', '{}')).status, 200);
       await fetch(new URL(`/workspaces/${vanished.workspace.id}`, process.env.DOCKER_SANDBOX_URL), {
@@ -186,11 +194,7 @@ test(
 
       assert.deepEqual(await listed(''), [kept.id]);
       assert.deepEqual(await listed('?archived=true'), []);
-      assert.deepEqual(
-        SearchSessionsResponse.parse(await (await rig.api('/v1/sessions/search?query=Doomed')).json()).results,
-        [],
-        'a deleted session is never found by search',
-      );
+      assert.deepEqual(await found(), [], 'a deleted session is never found by search');
       assert.equal((await rig.session(kept.id)).workspace.state, 'running', 'a session never archived is untouched');
 
       // Every Thread but the kept one's is empty, its alarm included; at most Miniflare's own name table is left.

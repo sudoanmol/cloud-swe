@@ -1,7 +1,7 @@
 /**
  * Path: server/test/lifecycle.test.ts
  * Used by: pnpm test.
- * Purpose: The sandbox lifecycle end to end: keep-alive, stop, resume and replacement. The cap and the delete sweep are in sandbox-cap.test.ts.
+ * Purpose: The sandbox lifecycle end to end: keep-alive, stop, resume and replacement. The cap is in sandbox-cap.test.ts and the delete sweep in sandbox-sweep.test.ts.
  */
 
 import assert from 'node:assert/strict';
@@ -240,6 +240,61 @@ test(
           .length,
         1,
       );
+    } finally {
+      await rig.close();
+    }
+  },
+);
+
+test(
+  'an orphaned command is stopped by the reconcile job after a Worker restart, with no client request',
+  { timeout: 90_000 },
+  async () => {
+    const rig = await lifecycleRig({
+      COMMAND_RECONCILE_MS: '500',
+      COMMAND_STOP_MS: '1500',
+      COMMAND_SILENCE_MS: '2500',
+    });
+
+    try {
+      const session = await rig.create();
+      let blockStop = true;
+
+      rig.setIntercept(({ path, body }) =>
+        blockStop && path.endsWith('/file') && body.includes('.cancel')
+          ? new Response('sandbox unreachable', { status: 503 })
+          : undefined,
+      );
+
+      const started = await rig.accepted(
+        await rig.send(session.id, 'go', undefined, rig.bash('printf started; sleep 30; printf must-not-survive')),
+      );
+
+      const dispatched = await waitFor(async () => rig.requests('POST', /\/commands$/)[0]);
+      const identity = commandIdentity(dispatched.body);
+
+      // The command runs in the sandbox before it is cancelled.
+      await waitFor(
+        () => commandProgress(identity),
+        (progress) => progress?.output.includes('started') === true,
+      );
+
+      const cancelled = await rig.api(`/v1/sessions/${session.id}/conversations/1/cancel`, {
+        operationId: crypto.randomUUID(),
+        runId: started.runId,
+      });
+
+      assert.equal(cancelled.status, 503, 'the stop marker could not be written, so the command is orphaned');
+
+      blockStop = false;
+      await rig.restart();
+
+      const final = await waitFor(
+        () => commandProgress(identity),
+        (value) => value?.kind === 'exited',
+      );
+
+      assert.equal(final?.kind === 'exited' ? final.termination : final?.kind, 'cancelled');
     } finally {
       await rig.close();
     }

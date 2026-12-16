@@ -6,6 +6,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { setTimeout } from 'node:timers/promises';
 
 import { SessionId } from '@cloud-swe/protocol';
 import { ListEnvironmentsResponse } from '@cloud-swe/protocol/environments';
@@ -30,8 +31,8 @@ test('an agent edit replayed after a newer client edit changes nothing', async (
   assert.deepEqual(replay.variables.FOO?.updatedBy, { kind: 'client' });
 });
 
-test('environment variables reach agent commands', { timeout: 120_000 }, async () => {
-  const rig = await lifecycleRig();
+test('environment variables reach agent commands', { timeout: 120_000 }, async (t) => {
+  const rig = await lifecycleRig({ COMMAND_SILENCE_MS: '2500' });
   const bash = (id: string, command: string) => ({ id, name: 'bash', arguments: { command } });
 
   const calls: Call[][] = [
@@ -46,9 +47,21 @@ test('environment variables reach agent commands', { timeout: 120_000 }, async (
     [],
     [bash('e', 'echo "E=$FOO"')],
     [],
+    [bash('f', 'sleep 1; echo "SLOW=$FOO"')],
+    [],
   ];
 
+  let delaySync = false;
   rig.setAnswer(() => modelAnswer(model.id, calls.shift() ?? []));
+  rig.setIntercept(async ({ path }) => {
+    if (delaySync && path.endsWith('/exec')) {
+      delaySync = false;
+      // Longer than COMMAND_SILENCE_MS (2.5 s) so it proves a slow sync does not count against the fresh command.
+      await setTimeout(3_200);
+    }
+
+    return undefined;
+  });
 
   try {
     const { bodies } = rig;
@@ -126,6 +139,17 @@ test('environment variables reach agent commands', { timeout: 120_000 }, async (
       [],
       'an unchanged environment makes no setup call',
     );
+
+    await t.test('a slow sync does not count against the fresh command', async () => {
+      await api('/v1/environments/dev/variables/FOO', 'PUT', { value: 'slow' });
+      delaySync = true;
+      await send('sixth');
+      assert.equal(delaySync, false, 'the sync took the slow path');
+      const result = toolResults(bodies.at(-1) ?? '').at(-1);
+
+      assert.notEqual(result?.isError, true, result?.output);
+      assert.match(result?.output ?? '', /SLOW=slow/);
+    });
   } finally {
     await rig.close();
   }

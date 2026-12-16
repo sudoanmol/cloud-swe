@@ -154,8 +154,10 @@ test(
       assert.ok(third);
 
       script.push([rig.bash('sleep 10')]);
+      const commandsBefore = rig.requests('POST', /\/commands$/).length;
       const work = await rig.accepted(await rig.send(session.id, 'Work'));
-      await waitFor(async () => rig.requests('POST', /\/commands$/).at(-1));
+      // This run's own command, not the one an earlier run dispatched.
+      await waitFor(async () => rig.requests('POST', /\/commands$/).length > commandsBefore || undefined);
 
       const answered = await answer(third.id, { decline: true });
       assert.equal(answered.status, 200, await answered.clone().text());

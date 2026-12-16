@@ -20,7 +20,7 @@ import {
 } from '@cloud-swe/protocol';
 import { Sandbox } from 'e2b';
 
-import { sandboxLedger } from './rig.ts';
+import { headers, sandboxLedger } from './rig.ts';
 import { runtime, configuredModel, token } from './runtime.ts';
 
 const template = 'base';
@@ -93,6 +93,25 @@ test(
 
         const wrong = await request('/v1/sessions', { headers: { Authorization: 'Bearer wrong' } });
         assert.equal(wrong.status, 401);
+      });
+
+      await t.test('invalid requests do not create sessions', async () => {
+        for (const value of [
+          {},
+          { ...intent, token: 'never-accepted' },
+          { ...intent, model: { provider: 'other', id: 'other' } },
+          { ...intent, template: 'not-allowlisted' },
+          { ...intent, workspaceId: crypto.randomUUID() },
+        ]) {
+          const response = await post(JSON.stringify(value));
+          assert.equal(response.status, 400);
+          ApiError.parse(await response.json());
+        }
+
+        assert.equal((await post('{')).status, 400);
+        const oversized = await post('x'.repeat(128 * 1024 + 1));
+        assert.equal(oversized.status, 413);
+        assert.deepEqual(ListSessionsResponse.parse(await (await request('/v1/sessions')).json()).sessions, []);
       });
 
       await t.test(`creation checks the actual ${backend} workspace and opens a native Pi conversation`, async () => {
@@ -223,3 +242,40 @@ test(
     }
   },
 );
+
+test('a sandbox from a provider this Worker no longer runs holds no slot', { timeout: 60_000 }, async () => {
+  const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-provider-switch-'));
+  const sandboxes = sandboxLedger();
+
+  const create = async (base: URL) =>
+    fetch(new URL('/v1/sessions', base), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        operationId: crypto.randomUUID(),
+        template: 'base',
+        model: configuredModel,
+      }),
+    });
+
+  try {
+    const before = runtime(storage, { bindings: { MAX_SANDBOXES: '1' } });
+    const created = await create(await before.ready);
+    assert.equal(created.status, 201);
+    sandboxes.add(CreateSessionResponse.parse(await created.json()).session.workspace.id);
+    await before.dispose();
+
+    // The stored entry still says running, and asking the new provider about it can only fail.
+    const after = runtime(storage, { bindings: { MAX_SANDBOXES: '1', WORKSPACE_BACKEND: 'e2b', E2B_API_KEY: '' } });
+
+    try {
+      const refused = ApiError.parse(await (await create(await after.ready)).json());
+      assert.equal(refused.error.code, 'sandbox_not_configured');
+    } finally {
+      await after.dispose();
+    }
+  } finally {
+    await sandboxes.deleteAll();
+    await rm(storage, { recursive: true, force: true });
+  }
+});

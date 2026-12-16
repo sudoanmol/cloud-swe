@@ -1,15 +1,17 @@
 /**
  * Path: server/test/server-units.test.ts
  * Used by: pnpm test.
- * Purpose: Fast unit tests for core server primitives: singleFlight coalescing, sameRequest equality, and follow-up delivery, cut-request handling, visibility caps and in-flight tracking.
+ * Purpose: Fast unit tests for core server primitives: singleFlight coalescing, sameRequest equality, name-derived message IDs, and follow-up delivery (one ID across retries), cut-request handling, visibility caps and in-flight tracking.
  */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import type { SubmitMessageRequest } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { followUps, RECENT, requestsWorking, tracked } from '../src/follow-ups.ts';
+import { deterministicUuid } from '../src/ids.ts';
 import { sameRequest, singleFlight } from '../src/sessions/idempotency.ts';
 import { memoryStorage } from './fakes.ts';
 
@@ -120,12 +122,15 @@ test('followUps: dropCut, delivery retry, mid-flight mutation guard, visible cap
 
   let allow = false;
   let mutateMidFlight = false;
+  const attempts: SubmitMessageRequest[] = [];
 
   const host = {
     storage,
     armDelivery: async () => {},
     changed: () => {},
-    deliver: async () => {
+    deliver: async (request: SubmitMessageRequest) => {
+      attempts.push(request);
+
       if (!allow) throw new Error('busy');
 
       if (mutateMidFlight) {
@@ -153,6 +158,23 @@ test('followUps: dropCut, delivery retry, mid-flight mutation guard, visible cap
   assert.equal(await store.deliverAll(host), false, 'next pass delivers v2 cleanly');
   assert.equal((await store.read(storage, 'retry-me'))?.delivered, true);
 
+  // A retry names the outcome by the same operation ID, so an admission whose answer was lost is not admitted twice.
+  assert.deepEqual(
+    attempts.map(({ text }) => text),
+    ['v1', 'v1', 'v2'],
+  );
+  assert.equal(attempts[1]?.operationId, attempts[0]?.operationId, 'the retry reuses its ID');
+  assert.equal(attempts[0]?.operationId, await deterministicUuid('ans:retry-me'));
+
+  await store.write(storage, {
+    delivered: false,
+    afterEntry: 2,
+    item: { id: 'another', state: 'answered', createdAt: ts(5), note: 'other' },
+  });
+  assert.equal(await store.deliverAll(host), false);
+  assert.equal(attempts.at(-1)?.text, 'other');
+  assert.notEqual(attempts.at(-1)?.operationId, attempts[0]?.operationId, 'another outcome gets its own ID');
+
   // visible keeps all open items plus only the newest RECENT closed items.
   for (let i = 0; i < RECENT + 3; i++) {
     await store.write(storage, {
@@ -176,4 +198,12 @@ test('followUps: dropCut, delivery retry, mid-flight mutation guard, visible cap
     /boom/,
   );
   assert.equal(requestsWorking(storage), false);
+});
+
+test('message IDs derive deterministically from a name', async () => {
+  const first = await deterministicUuid('question:call-1');
+
+  assert.equal(first, await deterministicUuid('question:call-1'));
+  assert.notEqual(first, await deterministicUuid('question:call-2'));
+  assert.match(first, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 });

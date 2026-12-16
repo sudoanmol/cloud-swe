@@ -92,7 +92,7 @@ test(
       const path = `/v1/sessions/${session.id}`;
       const answer = (id: string, body: AnswerQuestionRequest) => rig.api(`${path}/questions/${id}`, body);
 
-      await rig.accepted(await rig.send(session.id, 'Add caching', undefined, ask()));
+      const sent = await rig.accepted(await rig.send(session.id, 'Add caching', undefined, ask()));
       const asked = await rig.settled(session.id);
       assert.equal(asked.run.kind, 'completed');
       assert.equal(rig.bodies.length, 2, 'the agent gets another request after asking');
@@ -135,6 +135,26 @@ test(
         /User has answered your questions: \\"Which cache\?\\"=\\"Memcached\\"\. \\"Which checks\?\\"=\\"Lint, Test\\"\. user notes: fast ones\. global note: ship today\./,
       );
       assert.ok(rig.requests('POST', /\/resume$/).length >= 1, 'the answer resumes the stopped sandbox');
+
+      // The person's message carries its mark; the answer, which the server writes, carries none.
+      const { entries } = await rig.history(session.id);
+
+      const userMessage = (text: string) => {
+        const found = entries.find(
+          (entry) =>
+            entry.kind === 'message' &&
+            entry.role === 'user' &&
+            entry.content.some((block) => block.kind === 'text' && block.text.includes(text)),
+        );
+
+        assert.ok(found?.kind === 'message', `no user message with "${text}"`);
+
+        return found;
+      };
+
+      assert.deepEqual(userMessage('Add caching').sent, { operationId: sent.operationId, steered: false });
+      assert.equal(userMessage('User has answered your questions').sent, undefined);
+
       const shown = (await rig.session(session.id)).questions[0];
       assert.equal(shown?.questions[0]?.options[0]?.preview, undefined, 'an answered question drops its previews');
 
@@ -184,7 +204,7 @@ test('a rejected question files nothing, and an answer joins work still running'
     assert.match(rejected?.output ?? '', /Option label is reserved \(Other, Type something\., Next\)/);
     assert.deepEqual((await rig.session(session.id)).questions, []);
 
-    let round = [ask(), rig.bash('sleep 1.2; printf finished')];
+    let round = [ask(), rig.bash('sleep 3; printf finished')];
 
     rig.setAnswer(() => {
       const answer = modelAnswer(model.id, round);
