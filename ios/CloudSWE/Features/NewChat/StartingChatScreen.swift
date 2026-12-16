@@ -30,7 +30,7 @@ struct StartingChatScreen: View {
                 DSGlassCircleButton(.back, action: back)
                 DSTitlePill(
                     title: starting.title(live: live), statusTone: .running, statusText: starting.statusLine,
-                    action: {})
+                    action: nil)
                     .accessibilityHint("The chat is starting")
                 DSGlassCircleButton(.more, accessibilityLabel: "Chat actions", isDisabled: true) {}
             }

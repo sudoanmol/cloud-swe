@@ -97,9 +97,11 @@ struct ChatHeader<Menu: View>: View {
 
                 if let pill {
                     // One pill for both, so it stays the same view when the session takes over from the list's row.
-                    DSTitlePill(title: pill.title, statusTone: pill.tone, statusText: pill.line) {
-                        if let session { navigator.present(.sessionPanel(session.id), from: pillFrame) }
-                    }
+                    // Until the session arrives the pill only names the chat: its panel has nothing to show.
+                    DSTitlePill(
+                        title: pill.title, statusTone: pill.tone, statusText: pill.line,
+                        action: session.map { session in { navigator.present(.sessionPanel(session.id), from: pillFrame) } }
+                    )
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pillFrame = $0 }
                 } else {
                     Spacer(minLength: 0)

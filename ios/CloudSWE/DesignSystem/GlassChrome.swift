@@ -185,27 +185,25 @@ struct DSGlassCircleButton: View {
 // MARK: - Title Pill
 
 /// Floating glass chat header pill showing title, status dot + status line, and trailing disclosure chevron.
-/// Tapping opens the pull-down session panel.
+/// Tapping opens the pull-down session panel. With no `action` there is nothing to open yet: the pill shows the same
+/// title and status without the chevron, and is not a button.
 struct DSTitlePill: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let title: String
     let statusTone: DSStatusTone
     let statusText: String
-    let showsChevron: Bool
-    let action: () -> Void
+    let action: (() -> Void)?
 
     init(
         title: String,
         statusTone: DSStatusTone,
         statusText: String,
-        showsChevron: Bool = true,
-        action: @escaping () -> Void
+        action: (() -> Void)?
     ) {
         self.title = title
         self.statusTone = statusTone
         self.statusText = statusText
-        self.showsChevron = showsChevron
         self.action = action
     }
 
@@ -213,7 +211,7 @@ struct DSTitlePill: View {
         let cornerRadius: CGFloat = dynamicTypeSize.isAccessibilitySize ? DSRadius.card : 24
         let pillShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
-        Button(action: action) {
+        Button(action: { action?() }) {
             HStack(spacing: DSSpacing.sm) {
                 VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                     Text(title)
@@ -231,7 +229,7 @@ struct DSTitlePill: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                if showsChevron {
+                if action != nil {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(DSColor.chevron)
@@ -249,6 +247,7 @@ struct DSTitlePill: View {
         .buttonStyle(DSPressButtonStyle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title), \(statusText)")
-        .accessibilityHint("Opens session details")
+        .accessibilityHint(action == nil ? "" : "Opens session details")
+        .disabled(action == nil)
     }
 }

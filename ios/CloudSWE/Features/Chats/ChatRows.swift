@@ -148,7 +148,6 @@ struct ChatRowButton: View {
         Button(action: action) {
             ChatRowLabel(content: content, now: now)
         }
-        .accessibilityLabel(content.accessibilityLabel)
         .listRowInsets(EdgeInsets())
         .listRowBackground(DSColor.background)
         .listRowSeparator(.hidden, edges: .top)
@@ -162,16 +161,20 @@ struct ChatRowButton: View {
 /// The design system's chat row, filled from `ChatRowContent`.
 struct ChatRowLabel: View {
     let content: ChatRowContent
-    /// The list's clock, read again each minute so the age moves on while the row is on screen and nothing else
-    /// changes.
+    /// The list's clock, read again each minute so the row moves on while it is on screen and nothing else changes:
+    /// its age, an archived chat's days left, and the label VoiceOver speaks, all from the same moment.
     let now: () -> Date
 
     var body: some View {
         TimelineView(.everyMinute) { _ in
+            let content = content.at(now())
             DSChatListRow(
                 title: content.title, preview: content.preview, previewTone: content.previewTone,
                 statusTone: content.statusTone, isRunning: content.isRunning, isEmphasized: content.isEmphasized,
-                relativeTime: content.time(at: now()), repository: content.repository, showsSeparator: false)
+                relativeTime: content.time, repository: content.repository, showsSeparator: false
+            )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(content.accessibilityLabel)
         }
     }
 }

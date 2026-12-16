@@ -29,11 +29,18 @@ nonisolated enum InboxUpdate: Identifiable, Hashable, Sendable {
 /// A row with a 32pt tinted icon, a title line, the chat's name and the time. Tapping it opens the chat.
 struct InboxUpdateRow: View {
     let update: InboxUpdate
-    /// The list's clock, read again each minute so the time moves on while the row is on screen.
+    /// The list's clock, read again each minute so the time moves on while the row is on screen, in what it shows and
+    /// in what VoiceOver speaks alike.
     let now: () -> Date
     let action: () -> Void
 
     var body: some View {
+        TimelineView(.everyMinute) { _ in
+            row(time: InboxFormat.relativeTime(update.chat.updatedAt, now: now()))
+        }
+    }
+
+    private func row(time: String) -> some View {
         Button(action: action) {
             HStack(alignment: .top, spacing: DSSpacing.md) {
                 badge
@@ -52,12 +59,10 @@ struct InboxUpdateRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 HStack(spacing: DSSpacing.sm) {
-                    TimelineView(.everyMinute) { _ in
-                        Text(InboxFormat.relativeTime(update.chat.updatedAt, now: now()))
-                    }
-                    .font(DSType.footnote)
-                    .foregroundStyle(DSColor.textSecondary)
-                    .monospacedDigit()
+                    Text(time)
+                        .font(DSType.footnote)
+                        .foregroundStyle(DSColor.textSecondary)
+                        .monospacedDigit()
                     Color.clear
                         .frame(width: 8, height: 8)
                 }
@@ -69,7 +74,7 @@ struct InboxUpdateRow: View {
         }
         .buttonStyle(DSPressButtonStyle(.row))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabel)
+        .accessibilityLabel(accessibilityLabel(time: time))
         .accessibilityAddTraits(.isButton)
     }
 
@@ -122,9 +127,8 @@ struct InboxUpdateRow: View {
         }
     }
 
-    private var accessibilityLabel: String {
-        let time = InboxFormat.relativeTime(update.chat.updatedAt, now: now())
-        return switch update {
+    private func accessibilityLabel(time: String) -> String {
+        switch update {
         case .finished(let chat): "Finished, \(InboxFormat.title(of: chat)), \(time)"
         case .failed(let chat, let message): "Run failed: \(message), \(InboxFormat.title(of: chat)), \(time)"
         case .unread(let chat): "\(InboxFormat.title(of: chat)), unread, \(time)"

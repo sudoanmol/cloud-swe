@@ -9,19 +9,23 @@ nonisolated struct ChatRowContent: Hashable, Sendable {
     /// The agent is working and waits on nothing: the dot has a halo and the time is tinted.
     var isRunning = false
     var isEmphasized = false
-    /// The age as of the `now` the row was made with. `time(at:)` gives it at a later moment.
+    /// The age as of the `now` the row was made with. `at(_:)` gives the row at a later moment.
     var time: String
-    /// What the age counts from: the main list's calendar age, or the archived list's time since archiving.
-    private var age: Age
     var repository: String?
     var accessibilityLabel: String
+    /// What the row was made from, for `at(_:)`.
+    private let chat: SessionSummary
+    private let isUnread: Bool
+    private let isArchivedRow: Bool
 
     /// A row of the main list.
     init(
         _ chat: SessionSummary, isUnread: Bool, now: Date, calendar: Calendar = .current, locale: Locale = .current
     ) {
         let age = ChatAge.recent(chat.updatedAt, now: now, calendar: calendar)
-        self.age = .recent(chat.updatedAt)
+        self.chat = chat
+        self.isUnread = isUnread
+        isArchivedRow = false
         title = ChatText.title(chat)
         time = age.label(calendar: calendar, locale: locale)
         repository = ChatText.repository(chat)
@@ -54,7 +58,9 @@ nonisolated struct ChatRowContent: Hashable, Sendable {
     /// A row of the archived list, which counts down to deletion instead of showing a message.
     init(archived chat: SessionSummary, now: Date) {
         let age = ChatAge.elapsed(since: chat.archivedAt ?? chat.updatedAt, now: now)
-        self.age = .elapsed(chat.archivedAt ?? chat.updatedAt)
+        self.chat = chat
+        isUnread = false
+        isArchivedRow = true
         let days = chat.daysUntilDeletion(now: now)
         title = ChatText.title(chat)
         preview = days.map { ChatText.deletion(days: $0) } ?? ChatText.preview(chat)
@@ -66,18 +72,13 @@ nonisolated struct ChatRowContent: Hashable, Sendable {
         ])
     }
 
-    /// The row's trailing label at `now`, so it moves on while the row stays on screen.
-    func time(at now: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
-        switch age {
-        case .recent(let date):
-            ChatAge.recent(date, now: now, calendar: calendar).label(calendar: calendar, locale: locale)
-        case .elapsed(let date): ChatAge.elapsed(since: date, now: now).label()
-        }
-    }
-
-    private enum Age: Hashable, Sendable {
-        case recent(Date)
-        case elapsed(Date)
+    /// The row as it reads at `now`, for a row that stays on screen while time passes. Everything that depends on the
+    /// time is worked out again from the one moment: the age, an archived chat's countdown to deletion and its
+    /// warning colour, and what VoiceOver speaks.
+    func at(_ now: Date, calendar: Calendar = .current, locale: Locale = .current) -> ChatRowContent {
+        isArchivedRow
+            ? ChatRowContent(archived: chat, now: now)
+            : ChatRowContent(chat, isUnread: isUnread, now: now, calendar: calendar, locale: locale)
     }
 
     private static func spoken(_ parts: [String?]) -> String {

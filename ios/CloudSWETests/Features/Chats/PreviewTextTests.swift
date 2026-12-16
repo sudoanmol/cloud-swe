@@ -22,19 +22,27 @@ struct PreviewTextTests {
         #expect(PreviewText.plain(markdown) == plain)
     }
 
-    @Test func aPreviewIsMadeOnceAndRememberedForTheNextDraw() {
+    @Test func aPreviewIsParsedOnceHoweverOftenItsRowIsDrawn() {
         let preview = "A **row** that redraws \(UUID().uuidString)"
-        #expect(!PreviewText.isRemembered(preview))
-        let first = ChatRowContent(Sample.summary(preview: preview), isUnread: false, now: Sample.now)
-        #expect(PreviewText.isRemembered(preview))
-        let again = ChatRowContent(Sample.summary(preview: preview), isUnread: false, now: Sample.now)
-        #expect(again.preview == first.preview)
+        let parses = PreviewText.ParseCount()
+        PreviewText.$parses.withValue(parses) {
+            let first = ChatRowContent(Sample.summary(preview: preview), isUnread: false, now: Sample.now)
+            let again = ChatRowContent(Sample.summary(preview: preview), isUnread: false, now: Sample.now)
+            let later = first.at(Sample.now.addingTimeInterval(60))
+            #expect(first.preview == "A row that redraws \(preview.suffix(36))")
+            #expect(again.preview == first.preview)
+            #expect(later.preview == first.preview)
+        }
+        #expect(parses.value == 1)
     }
 
     @Test func aRowThatSaysItsStateNeverMakesThePreview() {
         let preview = "Hidden by the state \(UUID().uuidString)"
-        _ = ChatRowContent(Sample.summary(preview: preview, openRequests: 1), isUnread: false, now: Sample.now)
-        #expect(!PreviewText.isRemembered(preview))
+        let parses = PreviewText.ParseCount()
+        PreviewText.$parses.withValue(parses) {
+            _ = ChatRowContent(Sample.summary(preview: preview, openRequests: 1), isUnread: false, now: Sample.now)
+        }
+        #expect(parses.value == 0)
     }
 
     @Test func aCutStretchKeepsItsEllipsesAndLosesItsStrayMarks() {

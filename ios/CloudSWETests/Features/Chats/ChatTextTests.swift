@@ -125,6 +125,33 @@ struct ChatRowContentTests {
         #expect(rows.allSatisfy { $0.statusTone == nil })
     }
 
+    /// A row stays on screen while time passes, and is drawn again each minute. What it shows and what VoiceOver
+    /// speaks come from the same moment, so they can't disagree.
+    @Test func aRowReadAtALaterMomentShowsAndSpeaksThatMoment() {
+        let chat = Sample.summary(run: .running("run-1"), updatedAt: Sample.ago(minutes: 1))
+        let later = Sample.now.addingTimeInterval(2 * 60)
+        let moved = row(chat, isUnread: true).at(later, calendar: calendar, locale: english)
+        #expect(moved.time == "3m")
+        #expect(moved.accessibilityLabel.hasSuffix("3 minutes ago"))
+        #expect(moved == ChatRowContent(chat, isUnread: true, now: later, calendar: calendar, locale: english))
+    }
+
+    @Test func anArchivedRowReadADayLaterCountsDownAndWarns() {
+        let chat = Sample.summary(archivedAt: Sample.ago(days: 28))
+        let made = ChatRowContent(archived: chat, now: Sample.now)
+        #expect(made.preview == "Deleted in 2 days")
+        #expect(made.previewTone == nil)
+
+        let tomorrow = Sample.now.addingTimeInterval(24 * 60 * 60)
+        let moved = made.at(tomorrow)
+        #expect(moved.preview == "Deleted tomorrow")
+        #expect(moved.previewTone == .failed)
+        #expect(moved.time == "29d")
+        #expect(moved.accessibilityLabel.contains("Deleted tomorrow"))
+        #expect(moved.accessibilityLabel.hasSuffix("archived 29 days ago"))
+        #expect(moved == ChatRowContent(archived: chat, now: tomorrow))
+    }
+
     @Test func aRenameIsTrimmedAndCutToTheLimitWithoutSplittingACharacter() {
         #expect(ChatText.renamed("  New name \n") == "New name")
         #expect(ChatText.renamed("   ") == nil)

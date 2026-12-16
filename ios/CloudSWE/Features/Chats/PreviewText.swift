@@ -21,12 +21,19 @@ nonisolated enum PreviewText {
         return result
     }
 
-    /// True when `plain(text)` answers without parsing.
-    static func isRemembered(_ text: String) -> Bool {
-        made.withLock { $0[text] != nil }
+    /// Counts the previews parsed inside `withValue`, so a test can check that a row drawn again parses nothing.
+    @TaskLocal static var parses: ParseCount?
+
+    final class ParseCount: Sendable {
+        private let count = Mutex(0)
+
+        var value: Int { count.withLock { $0 } }
+
+        func add() { count.withLock { $0 += 1 } }
     }
 
     private static func parse(_ text: String) -> String {
+        parses?.add()
         let lines = text.split(whereSeparator: \.isNewline).map { stripBlockMarks(String($0)) }
         let joined = lines.joined(separator: " ")
         let options = AttributedString.MarkdownParsingOptions(
