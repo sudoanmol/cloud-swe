@@ -126,6 +126,9 @@ export const MessageOperation = z.object({
   // Written by the server (a question answer or a secret request's outcome), not typed by the user, so a cancellation
   // never hands it back to the editor.
   system: z.literal(true).optional(),
+  // The attachments this message first marked sent. Kept with the intent, since a retry finds them marked already and
+  // could not tell they are its own: a refusal on any attempt hands exactly these back to the unsent uploads.
+  marked: Attachments,
 });
 
 export type MessageOperation = z.infer<typeof MessageOperation>;

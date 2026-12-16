@@ -400,8 +400,9 @@ export async function linkImages(
 /**
  * What Pi gets for a message: its text, then a placeholder per image, placed as an entry that names the person's
  * request (`person`) and the images. Each named attachment is marked sent in the same transaction, so it is never
- * evicted: every later model request fetches it again. `marked` lists the ones this call marked, for `unmarkSent` if
- * Pi refuses the message. Undefined when an attachment is not one of this session's or has no model copy.
+ * evicted: every later model request fetches it again. `marked` lists the ones this call marked, which the message's
+ * intent keeps for `unmarkSent` if Pi refuses the message. Undefined when an attachment is not one of this session's or
+ * has no model copy.
  */
 export async function messageInput(
   host: { storage: DurableObjectStorage },

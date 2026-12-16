@@ -231,6 +231,15 @@ async function admissionRefusal(
 type MessageInput = NonNullable<Awaited<ReturnType<typeof messageInput>>>;
 
 /**
+ * Takes back a prepared message Pi never placed. Its images wait as unsent uploads again instead of staying for the
+ * session's life. They are unmarked first: a crash in between leaves the intent, whose next attempt marks them again.
+ */
+async function refuseMessage(storage: DurableObjectStorage, operation: MessageOperation, previous: string | undefined) {
+  await unmarkSent(storage, operation.marked ?? []);
+  await withdrawMessage(storage, operation, previous);
+}
+
+/**
  * Dispatches a prepared intent to Pi and marks it accepted, or withdraws it on a definitive refusal. `built` is the
  * input of a message admitted in this same call; an intent from an earlier call has its input built again.
  */
@@ -245,7 +254,7 @@ async function dispatchPrepared(
 
   if (!input) {
     // An admitted message whose upload is gone since must not stay unresolved and hold the session.
-    await withdrawMessage(host.storage, operation, previousMessage);
+    await refuseMessage(host.storage, operation, previousMessage);
 
     return failure('attachment_not_found');
   }
@@ -263,9 +272,7 @@ async function dispatchPrepared(
     });
   } catch (error) {
     if (error instanceof ConversationBusy) {
-      await withdrawMessage(host.storage, operation, previousMessage);
-      // Its images were never placed, so they wait as unsent uploads again instead of staying for the session's life.
-      await unmarkSent(host.storage, input.marked);
+      await refuseMessage(host.storage, operation, previousMessage);
 
       return failure('session_busy');
     }
@@ -378,6 +385,7 @@ export async function submitMessage(
       state: 'prepared',
       notice: await readNotice(host.storage),
       system,
+      marked: input.marked,
     });
     await admitMessage(host.storage, operation);
   }
