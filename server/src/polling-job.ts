@@ -4,7 +4,9 @@
  * Purpose: A durable job that repeats a step until the step says it is finished. It lives in the Thread's own alarm queue, next to PiHarness's wake job, so it survives a restart.
  */
 
-import { LifecycleCapability, type LifecycleJobOutcome } from 'agents/lifecycle';
+import { LifecycleCapability, type LifecycleJobContext, type LifecycleJobOutcome } from 'agents/lifecycle';
+
+import { logFault } from './errors.ts';
 
 export class PollingJob extends LifecycleCapability {
   private readonly job: string;
@@ -37,8 +39,11 @@ export class PollingJob extends LifecycleCapability {
     return (await this.step()) ? this.later() : undefined;
   }
 
-  // An unreachable sandbox, provider or catalog must not end the job; Lifecycle would otherwise complete it.
-  onJobError(): LifecycleJobOutcome {
+  // An unreachable sandbox, provider or catalog must not end the job; Lifecycle would otherwise complete it. A step
+  // that fails every time is logged on each try, so it can't loop unseen.
+  onJobError(_context: LifecycleJobContext, cause: unknown): LifecycleJobOutcome {
+    if (cause instanceof Error) logFault(`Job ${this.job} failed`, cause);
+
     return this.later();
   }
 

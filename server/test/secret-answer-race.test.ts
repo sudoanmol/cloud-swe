@@ -70,7 +70,7 @@ async function secretHost(request: SecretRequest, storeKey: () => Promise<void> 
   return { host, storage, attempts, admitted, stored };
 }
 
-test('an answer racing an in-flight Credentials call returns the first decision', async () => {
+test('an answer racing an in-flight Credentials call returns the first decision, delivered exactly once', async () => {
   const request = pendingRequest();
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -93,23 +93,13 @@ test('an answer racing an in-flight Credentials call returns the first decision'
   assert.equal(declined.state, 'provided', 'the later decline returns the first decision');
   assert.equal(keyWasStored, true);
   assert.equal(stored().request.state, 'provided');
-  assert.equal(stored().delivered, true);
-  assert.equal(admitted.size, 1);
-  assert.match(attempts[0] ?? '', /stored the network secret/);
-  assert.equal(await deliverSecretAnswers(host), false, 'nothing is owed');
-  assert.equal(JSON.stringify([...storage.rows]).includes('review-dummy-key'), false);
-});
-
-test('a provided answer is marked delivered once admitted, so the delivery job sends nothing more', async () => {
-  const request = pendingRequest();
-  const { host, attempts, stored } = await secretHost(request);
-
-  const answered = await answerSecretRequest(host, request.id, { value: 'dummy-key', hosts: request.hosts });
-  assert.equal(SecretRequest.parse(await answered.json()).state, 'provided');
   assert.deepEqual(stored().request.confirmedHosts, request.hosts);
   assert.equal(stored().delivered, true);
+  assert.equal(admitted.size, 1);
   assert.equal(attempts.length, 1);
-
-  assert.equal(await deliverSecretAnswers(host), false);
+  assert.match(attempts[0] ?? '', /stored the network secret/);
+  assert.equal(await deliverSecretAnswers(host), false, 'nothing is owed');
+  // Nothing owed is not the same as nothing sent: an admitted re-send would also leave nothing owed.
   assert.equal(attempts.length, 1, 'the delivery job re-sent nothing');
+  assert.equal(JSON.stringify([...storage.rows]).includes('review-dummy-key'), false);
 });

@@ -4,6 +4,8 @@
   "main": "src/codemode.ts",
   "compatibility_date": "2026-10-29",
   "compatibility_flags": ["nodejs_compat"],
+  // Its fetch only answers 404, and the Worker that runs scripts reaches it by binding, so it needs no public URL.
+  "workers_dev": false,
   "observability": { "enabled": true },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CodemodeSandbox"] }],
 }

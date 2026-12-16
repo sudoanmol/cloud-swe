@@ -1,7 +1,7 @@
 /**
  * Path: server/test/sandbox-reads.test.ts
  * Used by: pnpm test.
- * Purpose: The app's read-only looks into a running sandbox: listing, searching and reading files inside the workspace only, and a cloned repository's changes and refs for each scope, without touching the checkout, waking a sleeping sandbox first.
+ * Purpose: The app's read-only looks into a running sandbox: listing, searching and reading files inside the workspace only, and a cloned repository's changes and refs for each scope, whatever diff prefixes the repository sets, without touching the checkout, waking a sleeping sandbox first.
  */
 
 import assert from 'node:assert/strict';
@@ -166,6 +166,28 @@ test('files and changes are read from a running sandbox, inside the workspace on
     assert.ok(patchOf('b.txt').includes('-b\n+b2\n'));
     assert.ok(patchOf('link.txt').includes('new file mode 120000'));
     assert.ok(patchOf('untracked.txt').includes('+new'));
+
+    // A repository that changes Git's diff prefixes, and a path Git still quotes, keep their patches.
+    const quirks = await sandboxRun(
+      workspace,
+      `cd hello && git config diff.mnemonicPrefix true && git config diff.srcPrefix x/ && printf 'q\\n' > 'say "hi".txt'`,
+    );
+
+    assert.equal(quirks.code, 0, quirks.output);
+    const prefixed = Changes.parse(await read(`${base}/changes?scope=uncommitted`));
+    assert.ok(
+      prefixed.files.find((file) => file.path === 'README')?.patch?.startsWith('diff --git a/README b/README\n'),
+    );
+
+    for (const file of prefixed.files) assert.ok(file.patch?.startsWith('diff --git '), `${file.path}: ${file.patch}`);
+    assert.ok(prefixed.files.find((file) => file.path === 'say "hi".txt')?.patch?.includes('+q'));
+
+    const restored = await sandboxRun(
+      workspace,
+      `cd hello && git config --unset diff.mnemonicPrefix && git config --unset diff.srcPrefix && rm 'say "hi".txt'`,
+    );
+
+    assert.equal(restored.code, 0, restored.output);
 
     const refs = GitRefs.parse(await read(`${base}/changes/refs`));
     assert.deepEqual(refs.head.branch, 'feature');

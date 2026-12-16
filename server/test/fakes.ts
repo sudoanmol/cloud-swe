@@ -1,6 +1,6 @@
 /**
  * Path: server/test/fakes.ts
- * Used by: server/test/{anthropic-live.test,catalog-store.test,cut-requests.test,deletion-teardown.test,egress-sync.test,environment-delivery.test,git-access.test,network-proxy.test,secret-answer-race.test}.ts.
+ * Used by: server/test/{anthropic-live.test,catalog-store.test,cut-requests.test,deletion-teardown.test,egress-sync.test,environment-delivery.test,git-access.test,message-records.test,network-proxy.test,secret-answer-race.test,supervisor.test}.ts.
  * Purpose: In-memory stand-ins for Durable Object storage and a stored session, for tests that run without a Worker.
  */
 
@@ -41,13 +41,12 @@ export function memoryStorage(rows = new Map<string, unknown>()) {
     },
     async list<T>({
       prefix = '',
-      startAfter = '',
       end,
       reverse = false,
       limit = Infinity,
-    }: { prefix?: string; startAfter?: string; end?: string; reverse?: boolean; limit?: number } = {}) {
+    }: { prefix?: string; end?: string; reverse?: boolean; limit?: number } = {}) {
       const keys = [...rows.keys()]
-        .filter((key) => key.startsWith(prefix) && key > startAfter && (end === undefined || key < end))
+        .filter((key) => key.startsWith(prefix) && (end === undefined || key < end))
         .toSorted();
 
       const listed = reverse ? keys.toReversed() : keys;
@@ -57,8 +56,17 @@ export function memoryStorage(rows = new Map<string, unknown>()) {
     },
   };
 
-  // Tests make no concurrent writes, so a transaction runs on the same rows with nothing to isolate.
-  return { ...storage, transaction: <T>(change: (tx: typeof storage) => Promise<T>) => change(storage) };
+  let last: Promise<unknown> = Promise.resolve();
+
+  /** One at a time, as Durable Object storage runs them. Nothing is rolled back: no test needs a failed one undone. */
+  function transaction<T>(change: (tx: typeof storage) => Promise<T>): Promise<T> {
+    const run = last.then(() => change(storage));
+    last = run.catch(() => undefined);
+
+    return run;
+  }
+
+  return { ...storage, transaction };
 }
 
 /** A stored session in the environment `dev`. */

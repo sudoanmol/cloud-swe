@@ -20,7 +20,7 @@ import {
 } from '@cloud-swe/protocol';
 import { Sandbox } from 'e2b';
 
-import { headers } from './rig.ts';
+import { headers, sandboxLedger } from './rig.ts';
 import { runtime, configuredModel, token } from './runtime.ts';
 
 const template = 'base';
@@ -227,6 +227,14 @@ test(
       }
 
       await mf.dispose();
+
+      if (backend !== 'e2b') {
+        const sandboxes = sandboxLedger();
+
+        for (const workspaceId of workspaceIds) sandboxes.add(workspaceId);
+        await sandboxes.deleteAll();
+      }
+
       await rm(storage, { recursive: true, force: true });
     }
   },
@@ -235,6 +243,7 @@ test(
 test('a request without a template or model gets the defaults; a retry must repeat the body as sent', async () => {
   const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-defaults-'));
   const mf = runtime(storage);
+  const sandboxes = sandboxLedger();
 
   try {
     const base = await mf.ready;
@@ -246,6 +255,7 @@ test('a request without a template or model gets the defaults; a retry must repe
     const created = await create(bare);
     assert.equal(created.status, 201, await created.clone().text());
     const { session } = CreateSessionResponse.parse(await created.json());
+    sandboxes.add(session.workspace.id);
     assert.deepEqual(session.model, { ...model, effort: 'high' });
 
     const retried = await create(bare);
@@ -259,6 +269,7 @@ test('a request without a template or model gets the defaults; a retry must repe
     assert.equal((await create({ ...bare, model })).status, 409);
   } finally {
     await mf.dispose();
+    await sandboxes.deleteAll();
     await rm(storage, { recursive: true, force: true });
   }
 });
@@ -301,6 +312,7 @@ test(
 
 test('a sandbox from a provider this Worker no longer runs holds no slot', { timeout: 60_000 }, async () => {
   const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-provider-switch-'));
+  const sandboxes = sandboxLedger();
 
   const create = async (base: URL) =>
     fetch(new URL('/v1/sessions', base), {
@@ -315,7 +327,9 @@ test('a sandbox from a provider this Worker no longer runs holds no slot', { tim
 
   try {
     const before = runtime(storage, { bindings: { MAX_SANDBOXES: '1' } });
-    assert.equal((await create(await before.ready)).status, 201);
+    const created = await create(await before.ready);
+    assert.equal(created.status, 201);
+    sandboxes.add(CreateSessionResponse.parse(await created.json()).session.workspace.id);
     await before.dispose();
 
     // The stored entry still says running, and asking the new provider about it can only fail.
@@ -328,6 +342,7 @@ test('a sandbox from a provider this Worker no longer runs holds no slot', { tim
       await after.dispose();
     }
   } finally {
+    await sandboxes.deleteAll();
     await rm(storage, { recursive: true, force: true });
   }
 });

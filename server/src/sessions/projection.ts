@@ -20,6 +20,7 @@ import { readTodos } from '../tools/todo.ts';
 import { compactionState } from './compaction.ts';
 import { messageState } from './messages.ts';
 import { effortOf, sessionUsage } from './models.ts';
+import { newestMessageTimes } from './notice.ts';
 import { requireConversation } from './pi.ts';
 
 /**
@@ -32,12 +33,7 @@ async function sessionCore(host: ToolHost) {
   const conversation = await requireConversation(host.harness, active);
 
   // The transcript already stamps every message, so activity needs no write of its own.
-  const recent = await conversation.entries({ order: 'descending' }, 8, undefined, BG);
-
-  // A timestamp that isn't a time, such as a string Pi didn't write, moves nothing.
-  const stamps = recent.items
-    .flatMap((entry) => (entry.model ?? []).map(({ timestamp }) => timestamp))
-    .filter((stamp) => Number.isFinite(stamp) && Number.isFinite(new Date(stamp).getTime()));
+  const stamps = await newestMessageTimes(conversation);
 
   // Going back counts as activity too, though it leaves an older message as the newest.
   const rewoundAt = Date.parse(saved.runtime.rewoundAt ?? saved.createdAt);

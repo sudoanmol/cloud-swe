@@ -6,7 +6,6 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 
 import { branchSuffix } from '../src/git/repos.ts';
 import { createSession, getSession, gitToken, gitWorker } from './git-env.ts';
@@ -39,6 +38,7 @@ test(
 
       // The private repo was fetched with the installation token, which only the Worker holds.
       const basic = 'Basic ' + Buffer.from(`x-access-token:${fake.installationToken('octo')}`).toString('base64');
+      assert.ok(fake.gitAuth.length > 0, 'the clone reached GitHub, so the check below covers its calls');
       assert.ok(fake.gitAuth.every((header) => header === basic));
       const leak = await sandboxRun(workspace, `grep -rl ghs_fake_installation "$HOME" /tmp 2>/dev/null; true`);
       assert.equal(leak.output.trim(), '');
@@ -137,8 +137,10 @@ test(
       assert.equal(redirected.headers.get('Location'), null);
       fake.redirectGit = false;
 
-      // The installation token is in no Thread or Pi record.
-      assert.equal((await storedText(worker.storage)).includes(fake.installationToken('octo')), false);
+      // The installation token is in no Thread or Pi record, which the scan reads: it finds the session's repository.
+      const stored = await storedText(worker.storage);
+      assert.ok(stored.includes('https://github.com/octo/hello'), 'the scan reads the Thread records');
+      assert.equal(stored.includes(fake.installationToken('octo')), false);
     } finally {
       await worker.close();
     }
@@ -191,18 +193,17 @@ test('a failed GitHub token lookup is remembered, so the next request fails fast
       (requests) => requests > 0,
     );
     const token = await waitFor(() => gitToken(session.workspace.id), Boolean);
-    // Long enough for the Worker to have read that failure.
-    await setTimeout(1000);
+
+    const refs = () =>
+      fetch(new URL(`/git/${session.id}/github.com/octo/hello.git/info/refs?service=git-upload-pack`, worker.base), {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+    // Once one request has been answered 502, the Worker has read the failure, whichever lookup made it.
+    assert.equal((await refs()).status, 502);
     const before = fake.appRequests;
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const refs = await fetch(
-        new URL(`/git/${session.id}/github.com/octo/hello.git/info/refs?service=git-upload-pack`, worker.base),
-        { headers: { Authorization: `Bearer ${token}` } },
-      );
-
-      assert.equal(refs.status, 502);
-    }
+    for (let attempt = 0; attempt < 2; attempt++) assert.equal((await refs()).status, 502);
 
     assert.equal(fake.appRequests, before);
   } finally {

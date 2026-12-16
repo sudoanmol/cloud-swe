@@ -50,7 +50,7 @@ import { claimDeletion, refusedIfGone, teardownThread, whileHeld } from './delet
 import { events } from './events.ts';
 import { fileCleanupJob } from './file-deletes.ts';
 import { keepAliveJob } from './keep-alive.ts';
-import { messageReceipt, resolveUnresolvedMessage, submitMessage } from './messages.ts';
+import { messageReceipt, operationTaken, resolveUnresolvedMessage, submitMessage } from './messages.ts';
 import { modelAvailable, sessionModels } from './models.ts';
 import { openConversation } from './pi.ts';
 import { conversationCommands, sessionProjection } from './projection.ts';
@@ -209,12 +209,14 @@ export class SessionThread extends DurableObject<Env> {
     const modelReady = await modelAvailable(this.models, found.value);
 
     // A retry of an admitted message gets its receipt and never starts, pays for or replaces a sandbox; nor does a new
-    // message the session would refuse for its conversation or model.
+    // message the session would refuse for its conversation, its model or an operation ID another request took.
     const retry = await hasMessage(this.ctx.storage, request.operationId);
 
     if (!retry) {
       const blocked =
-        (await this.inactive(conversationId)) ?? (modelReady ? await readyWorkspace(this.host) : undefined);
+        (await operationTaken(this.ctx.storage, request.operationId)) ??
+        (await this.inactive(conversationId)) ??
+        (modelReady ? await readyWorkspace(this.host) : undefined);
 
       if (blocked) return blocked;
 
@@ -243,6 +245,9 @@ export class SessionThread extends DurableObject<Env> {
     });
 
     this.publish();
+
+    // A message Pi refused as busy may have put attachments back past the unsent bound, owing their files a delete.
+    if (!result.ok && result.code === 'session_busy') this.ctx.waitUntil(this.fileCleanup.settle());
 
     // Each new user message tries once while the title is provisional, beside the run and never in its way.
     if (result.ok && !system && !retry) this.ctx.waitUntil(writeTitle(this.titleHost));
@@ -341,12 +346,14 @@ export class SessionThread extends DurableObject<Env> {
     this.summary.changed();
   }
 
-  /** Pi summarizes while the conversation keeps working; progress and failure reach clients through `Session.compaction`. */
+  /** Starts Pi's summary under the gate, so no rewind lands in between; clients follow it in `Session.compaction`. */
   async compact(conversationId: string, { instructions }: CompactRequest): Promise<Response> {
     const found = (await this.open()) ?? (await this.conversation(conversationId));
-    const refused = found.ok ? await this.inactive(conversationId) : found;
 
-    return respond(refused ?? (await startCompaction(this.harness, conversationId, instructions)), 202);
+    const start = async () =>
+      (await this.inactive(conversationId)) ?? startCompaction(this.harness, conversationId, instructions);
+
+    return respond(found.ok ? await whileHeld(this.ctx, start) : found, 202);
   }
 
   /** Going back: under the admission gate, so no message is admitted between the idle check and the move. */

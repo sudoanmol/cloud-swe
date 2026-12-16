@@ -142,6 +142,7 @@ test('environment variables reach agent commands', { timeout: 120_000 }, async (
       await api('/v1/environments/dev/variables/FOO', 'PUT', { value: 'slow' });
       delaySync = true;
       await send('sixth');
+      assert.equal(delaySync, false, 'the sync took the slow path');
       const result = toolResults(bodies.at(-1) ?? '').at(-1);
 
       assert.notEqual(result?.isError, true, result?.output);

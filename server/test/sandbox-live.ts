@@ -19,6 +19,7 @@ import {
   readRemoteFile,
   remoteFileInfo,
   runRemoteCommand,
+  tempPath,
   type ToolsEnv,
   writeRemoteFile,
 } from '../src/sandbox/remote.ts';
@@ -132,7 +133,7 @@ export async function checkSandboxAdapter(env: ToolsEnv, workspace: WorkspaceRec
   await assert.rejects(readRemoteFile(env, workspace, home.path, signal()), { code: 'invalid' });
 
   // Cancel markers and agents write under /tmp, and a retry writes the same path again.
-  const shared = `/tmp/cloud-swe-live-${crypto.randomUUID()}`;
+  const shared = tempPath(workspace.id, 'live-' + crypto.randomUUID());
   await writeRemoteFile(env, workspace, shared, 'first', signal());
   await writeRemoteFile(env, workspace, shared, 'second', signal());
   assert.equal(await readRemoteFile(env, workspace, shared, signal()), 'second');

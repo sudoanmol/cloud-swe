@@ -1,7 +1,7 @@
 /**
  * Path: server/test/egress.test.ts
  * Used by: pnpm test.
- * Purpose: Transparent network secrets end to end on the egress double: unchanged curl and Node fetch reach a fake provider with the real key swapped in, while the sandbox holds only the placeholder. Covers hosts added mid-session, daemon respawn, visible truncation, HEAD, SSE and syncs that make no calls. Also `gh` reaching the fake GitHub as the App the same way.
+ * Purpose: Transparent network secrets end to end on the egress double: unchanged curl and Node fetch reach a fake provider with the real key swapped in, while the sandbox holds only the placeholder. Covers hosts added mid-session, daemon respawn, visible truncation, HEAD, SSE, redirects, the Worker's own refusals and syncs that make no calls. Also `gh` reaching the fake GitHub as the App the same way.
  */
 
 import assert from 'node:assert/strict';
@@ -42,6 +42,9 @@ async function provider(request: WorkerRequest) {
   const verdict = auth === `Bearer ${expected}` ? 'real-key' : 'wrong-key';
 
   if (url.pathname === '/break') return cutResponse(Array.from({ length: 3 }, () => 'chunk '.repeat(1000)));
+
+  if (url.pathname === '/redirect')
+    return new WorkerResponse(null, { status: 302, headers: { Location: `https://${url.hostname}/landing` } });
 
   if (url.pathname === '/sse') {
     let event = 0;
@@ -84,6 +87,14 @@ async function run(workspaceId: string, script: string, user?: 'root') {
   const result = await sandbox(workspaceId, 'exec', user ? { ...command, user } : command);
 
   return DockerExecResult.parse(result);
+}
+
+/** Deletes a sandbox the test made, so none outlives it. */
+async function deleteSandbox(workspaceId: string) {
+  await fetch(new URL(`/workspaces/${workspaceId}`, SANDBOX), {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${process.env.DOCKER_SANDBOX_TOKEN}` },
+  }).catch(() => undefined);
 }
 
 async function rootFile(workspaceId: string, path: string) {
@@ -143,6 +154,8 @@ test('network secrets are swapped in transparently on the egress double', { time
     listen: { host: '0.0.0.0', port: PORT },
   });
 
+  const made: string[] = [];
+
   try {
     const base = await mf.ready;
 
@@ -161,6 +174,7 @@ test('network secrets are swapped in transparently on the egress double', { time
     assert.equal(created.status, 201, await created.clone().text());
     const session = CreateSessionResponse.parse(await created.json()).session;
     const workspace = session.workspace.id;
+    made.push(workspace);
 
     const send = async (text: string) => {
       const sent = await api(`/v1/sessions/${session.id}/conversations/1/messages`, 'POST', {
@@ -240,9 +254,25 @@ test('network secrets are swapped in transparently on the egress double', { time
       assert.equal(nodeCut.stdout.trim(), 'error');
     });
 
+    await t.test('a redirect reaches the client as it is, which follows it holding only the placeholder', async () => {
+      const seen = await run(
+        workspace,
+        `curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' https://${HOST}/redirect -H "Authorization: Bearer $KEY"; echo " exit=$?"`,
+      );
+
+      assert.equal(seen.stdout.trim(), `302 https://${HOST}/landing exit=0`);
+
+      const followed = await run(workspace, `curl -sS -L https://${HOST}/redirect -H "Authorization: Bearer $KEY"`);
+      assert.match(followed.stdout, /real-key GET \/landing/);
+      assert.equal(followed.stdout.includes(SECRET), false);
+    });
+
     await t.test('a secret added mid-session reaches the next command, and only its own host', async () => {
+      const before = setupCalls.length;
       await api('/v1/environments/dev/network-secrets/SECOND', 'PUT', { value: SECOND_SECRET, hosts: [SECOND_HOST] });
       assert.match(await send('second'), /real-key GET \/echo/);
+      // The count of setup calls sees a changed environment, so its silence below means something.
+      assert.ok(setupCalls.length > before, 'a changed environment makes setup calls');
 
       // A placeholder sent to another secret's host is never swapped for that secret's value.
       const wrongSecond = await run(workspace, `curl -sS https://${SECOND_HOST}/echo -H "Authorization: Bearer $KEY"`);
@@ -279,9 +309,22 @@ test('network secrets are swapped in transparently on the egress double', { time
       assert.equal(log.includes('cloudswe_ph_'), false);
       assert.match(log, /egress daemon listening/);
     });
+
+    await t.test("the Worker's own refusal reaches the client with its reason, not a dropped connection", async () => {
+      await api('/v1/environments/dev/network-secrets/SECOND', 'DELETE');
+
+      // No command has synced since, so the daemon still routes the host, and the Worker refuses it.
+      const refused = await run(
+        workspace,
+        `curl -sS -w ' %{http_code}' https://${SECOND_HOST}/echo -H "Authorization: Bearer $SECOND"; echo " exit=$?"`,
+      );
+
+      assert.equal(refused.stdout.trim(), 'No network secret allows this host\n 403 exit=0');
+    });
   } finally {
     await mf.dispose();
     await rm(storage, { recursive: true, force: true });
+    await Promise.all(made.map(deleteSandbox));
   }
 });
 
@@ -298,10 +341,12 @@ test('gh acts on GitHub as the App while the sandbox holds only a placeholder', 
   });
 
   const { api } = worker;
+  const made: string[] = [];
 
   try {
     const session = await createSession(api, 'https://github.com/octo/hello');
     const workspace = session.workspace.id;
+    made.push(workspace);
 
     /** Runs one shell command as the scripted agent and returns its output. */
     const agent = async (command: string) => {
@@ -394,5 +439,6 @@ test('gh acts on GitHub as the App while the sandbox holds only a placeholder', 
     });
   } finally {
     await worker.close();
+    await Promise.all(made.map(deleteSandbox));
   }
 });

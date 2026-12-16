@@ -11,21 +11,39 @@ import { readdirSync } from 'node:fs';
 const BROKEN = new Set(['invariant', 'action-property', 'liveness', 'deadlock']);
 let failed = false;
 
+/**
+ * everystate's JSON report, its last line. When it printed nothing readable, or never started, the report has no
+ * status, which passes neither kind of configuration: an exit code alone never counts as a checked model.
+ */
+function report(stdout) {
+  const last = (stdout ?? '').trim().split('\n').at(-1);
+
+  try {
+    return (last ? JSON.parse(last) : undefined) ?? {};
+  } catch {
+    return {};
+  }
+}
+
 for (const config of readdirSync('specs').filter((name) => name.endsWith('.cfg'))) {
   const [model, ...rest] = config.split('.');
   const mustFail = rest.length > 1;
 
-  const { status, stdout } = spawnSync('everystate', ['-json', '-workers', 'auto', '-config', config, `${model}.tla`], {
-    cwd: 'specs',
-    encoding: 'utf8',
-  });
+  const { status, stdout, error } = spawnSync(
+    'everystate',
+    ['-json', '-workers', 'auto', '-config', config, `${model}.tla`],
+    {
+      cwd: 'specs',
+      encoding: 'utf8',
+    },
+  );
 
-  const result = JSON.parse(stdout.trim().split('\n').at(-1) ?? '{}');
-  const ok = mustFail ? BROKEN.has(result.status) : status === 0;
+  const result = report(stdout);
+  const ok = !error && (mustFail ? BROKEN.has(result.status) : status === 0 && result.status === 'ok');
   failed ||= !ok;
 
   process.stdout.write(
-    `${ok ? 'ok  ' : 'FAIL'} ${config}: ${result.status ?? `exit ${status}`}${result.name ? ` ${result.name}` : ''}, ` +
+    `${ok ? 'ok  ' : 'FAIL'} ${config}: ${result.status ?? error?.message ?? `no report, exit ${status}`}${result.name ? ` ${result.name}` : ''}, ` +
       `${result.distinct ?? '?'} states${mustFail ? ' (must break)' : ''}\n`,
   );
 

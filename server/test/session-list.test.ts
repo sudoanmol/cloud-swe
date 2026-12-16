@@ -163,6 +163,11 @@ test(
       const full = await rig.session(session.id);
       assert.equal(full.questions.length, 1);
       assert.equal(full.secretRequests.length, 1);
+      // Checked on their own, since the row and the comparison below are both built by `sessionSummary`.
+      assert.equal(row.openRequests, 2);
+      assert.deepEqual(row.run, full.run);
+      assert.equal(row.title, full.title);
+      // A freshness check: the stored row matches what the summary of the session's current view would be.
       assert.deepEqual(row, sessionSummary(full, row.preview));
     } finally {
       await rig.close();
@@ -183,10 +188,11 @@ const id = crypto.randomUUID();
 const conversation = `/v1/sessions/${id}/conversations/1`;
 const operationId = crypto.randomUUID();
 
-// Every route under /v1/sessions, with a body each would accept.
+// Every route under /v1/sessions, with a body and query each would accept.
 const routes: Array<[method: string, path: string, body?: object]> = [
   ['GET', '/v1/sessions'],
   ['POST', '/v1/sessions', { operationId }],
+  ['GET', '/v1/sessions/search?query=cache'],
   ['GET', `/v1/sessions/${id}`],
   ['PATCH', `/v1/sessions/${id}`, { title: 'Named' }],
   ['POST', `/v1/sessions/${id}/archive`],
@@ -194,12 +200,20 @@ const routes: Array<[method: string, path: string, body?: object]> = [
   ['POST', `${conversation}/messages`, { operationId, text: 'Hello' }],
   ['POST', `${conversation}/cancel`, { operationId, runId: operationId }],
   ['POST', `${conversation}/compact`, {}],
+  ['POST', `${conversation}/rewind`, { operationId, before: '1' }],
   ['GET', `${conversation}/snapshot`],
   ['GET', `${conversation}/events`],
   ['GET', `${conversation}/history`],
   ['GET', `/v1/sessions/${id}/operations/${operationId}`],
   ['POST', `/v1/sessions/${id}/questions/${operationId}`, { decline: true }],
   ['POST', `/v1/sessions/${id}/secret-requests/${operationId}`, { decline: true }],
+  ['GET', `/v1/sessions/${id}/background-commands/${operationId}/output`],
+  ['POST', `/v1/sessions/${id}/background-commands/${operationId}/stop`],
+  ['GET', `/v1/sessions/${id}/files?path=src`],
+  ['GET', `/v1/sessions/${id}/files/search?query=main`],
+  ['GET', `/v1/sessions/${id}/files/content?path=README.md`],
+  ['GET', `/v1/sessions/${id}/changes`],
+  ['GET', `/v1/sessions/${id}/changes/refs`],
 ];
 
 test('session routes need sign-in, keep the body limit, and an unknown session stores nothing', async () => {
@@ -224,11 +238,14 @@ test('session routes need sign-in, keep the body limit, and an unknown session s
           assert.equal(oversized.status, 413, `${method} ${path} with an oversized body`);
         }
 
-        if (path === '/v1/sessions') continue;
+        // Search and the list are the Catalog's; only the routes below reach a session's Thread.
+        if (!path.startsWith(`/v1/sessions/${id}`)) continue;
 
-        // For a session that doesn't exist, the 404 comes before a bad body or query, as it always has.
+        // For a session that doesn't exist, the 404 comes before a bad body or query, as it always has. Every query
+        // schema is strict, so `limit=0` alone is a bad query for each route that reads one.
         const bad = body ? { method, body: '{"unexpected":true}' } : { method };
-        const refused = await fetch(new URL(path + (body ? '' : '?limit=0'), base), { ...bad, headers });
+        const badPath = body ? path : `${path.split('?')[0] ?? path}?limit=0`;
+        const refused = await fetch(new URL(badPath, base), { ...bad, headers });
 
         assert.equal(refused.status, 404, `${method} ${path} for an unknown session, with a bad request`);
         const unknown = await fetch(new URL(path, base), { ...init, headers });

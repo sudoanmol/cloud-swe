@@ -126,6 +126,9 @@ export const MessageOperation = z.object({
   // Written by the server (a question answer or a secret request's outcome), not typed by the user, so a cancellation
   // never hands it back to the editor.
   system: z.literal(true).optional(),
+  // The attachments this message first marked sent. Kept with the intent, since a retry finds them marked already and
+  // could not tell they are its own: a refusal on any attempt hands exactly these back to the unsent uploads.
+  marked: Attachments,
 });
 
 export type MessageOperation = z.infer<typeof MessageOperation>;
@@ -219,12 +222,19 @@ export const HistoryPosition = z.strictObject({
 export type HistoryPosition = z.infer<typeof HistoryPosition>;
 
 // Only the SHA-256 of the per-session Git capability token is stored.
-const GitToken = z.object({ hash: z.string().regex(/^[0-9a-f]{64}$/), expiresAt: z.number().nonnegative() });
+// `installed` turns true once the sandbox's git config is known to hold the token. Until then the token is valid, since
+// the write may have landed, but it never counts as the sandbox's current one.
+const GitToken = z.object({
+  hash: z.string().regex(/^[0-9a-f]{64}$/),
+  expiresAt: z.number().nonnegative(),
+  installed: z.boolean(),
+});
 
 // Every unexpired token stays valid, newest last, so a Git command that started under any of them can finish. Bounded.
 export const GIT_TOKEN_LIMIT = 16;
 
-export const GitAccess = z.object({ tokens: z.array(GitToken).min(1).max(GIT_TOKEN_LIMIT) });
+// Bound to the sandbox it was written into: a token copied out of a replaced sandbox is refused.
+export const GitAccess = z.object({ workspaceId: WorkspaceId, tokens: z.array(GitToken).min(1).max(GIT_TOKEN_LIMIT) });
 
 export type GitAccess = z.infer<typeof GitAccess>;
 

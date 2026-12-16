@@ -47,7 +47,7 @@ export const NativeContent = z
 
 // Pi's image content: a tool's image as base64, or a user's attachment as `attachment:<id>`. NativeContent drops it,
 // because a projected user image names an attachment, which only the entry's data below knows. A tool's image is listed
-// in `ToolActivity.images` and fetched by its index; its base64 never reaches a client.
+// in `ToolActivity.images` and fetched by its attachmentId; its base64 never reaches a client.
 export const NativeImage = z.object({ type: z.literal('image'), data: z.string(), mimeType: z.string() });
 
 // The parts of a tool result that can hold images, as free JSON, for listing them and replacing their base64.

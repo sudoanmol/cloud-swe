@@ -40,8 +40,8 @@ import {
   sessionSummary,
   SessionSummary,
   sessionTitle,
+  SessionTitle,
   SessionEvent,
-  Snapshot,
   SubmitMessageRequest,
   ToolOutcome,
 } from '../src/index.ts';
@@ -139,6 +139,19 @@ test('a title is the first line of the first message, trimmed and capped, and a 
   }
 });
 
+test('a title drops half of a surrogate pair, including one the cut makes, and a title holding one is refused', () => {
+  const title = sessionTitle('a'.repeat(SESSION_TITLE_LIMIT - 1) + '😀 rest');
+
+  assert.equal(title, 'a'.repeat(SESSION_TITLE_LIMIT - 1));
+  // encodeURIComponent throws on a lone surrogate, as a client's JSON decoder refuses one.
+  assert.doesNotThrow(() => encodeURIComponent(title));
+  assert.ok(SessionTitle.safeParse(title).success);
+  assert.equal(sessionTitle('Fix \uD83D login'), 'Fix  login');
+  assert.ok(SessionTitle.safeParse('Fix 😀 login').success);
+  assert.equal(SessionTitle.safeParse('Fix \uD83D').success, false);
+  assert.equal(SessionTitle.safeParse('\uDE00 login').success, false);
+});
+
 test('a session stored before model-written titles still reads, with no title pending', () => {
   const stored = {
     id: crypto.randomUUID(),
@@ -201,7 +214,7 @@ test('cancellation targets a run, and a receipt means admission rather than comp
   assert.equal(OperationReceipt.safeParse({ ...receipt, status: 'completed' }).success, false);
 });
 
-test('message intents retain the request separately from confirmed admission, and drop a stored model', () => {
+test('message intents retain the request separately from confirmed admission', () => {
   const operation = {
     request: { operationId: id, mode: 'reject', text: 'hello' },
     receipt: {
@@ -218,8 +231,6 @@ test('message intents retain the request separately from confirmed admission, an
 
   assert.ok(MessageOperation.safeParse(operation).success);
   assert.ok(MessageOperation.safeParse({ ...operation, state: 'accepted' }).success);
-  // Rows from before 2026-12-02 carry the session's model, which a retry no longer compares.
-  assert.equal('model' in MessageOperation.parse({ ...operation, model: session.model }), false);
   assert.equal(
     MessageOperation.safeParse({ ...operation, receipt: { ...operation.receipt, action: 'cancel_run' } }).success,
     false,
@@ -324,7 +335,7 @@ test('a session list row counts what waits on the user and opens the active conv
   assert.equal(ListSessionsResponse.safeParse({ sessions: [parsed], nextCursor: null }).success, false);
 });
 
-test('conversation and attachment IDs are path-safe, and a message names at most three distinct uploads', () => {
+test('conversation and attachment IDs are path-safe, and a message names at most five distinct uploads', () => {
   for (const bad of ['', 'a/b', '..', 'x'.repeat(65)]) assert.equal(ConversationId.safeParse(bad).success, false);
   assert.ok(ConversationParams.safeParse({ sessionId: id, conversationId: '42' }).success);
 
@@ -421,7 +432,7 @@ test('compaction progress and its last failure are optional, strict projections'
   );
 });
 
-test('history preserves native entries without inventing an app run identity', () => {
+test('history preserves native entries without an app run identity, and a cursor names one conversation', () => {
   const sessionId = crypto.randomUUID();
 
   const entry = {
@@ -435,11 +446,18 @@ test('history preserves native entries without inventing an app run identity', (
   assert.ok(EntryId.safeParse('42').success && EntryId.safeParse('live').success);
   assert.equal(EntryId.safeParse('').success, false);
   assert.ok(Entry.safeParse(entry).success);
-  assert.equal(Snapshot.safeParse({}).success, false);
-  assert.ok(
-    HistoryPosition.safeParse({ sessionId, conversationId: '1', native: { after: 42, order: 'descending' } }).success,
+  assert.equal(Entry.safeParse({ ...entry, runId: id }).success, false);
+
+  const position = { sessionId, conversationId: '1', native: { after: 42, order: 'descending' } };
+
+  assert.ok(HistoryPosition.safeParse(position).success);
+  assert.equal(HistoryPosition.safeParse({ ...position, sessionId: '1' }).success, false);
+  assert.equal(HistoryPosition.safeParse({ sessionId, native: position.native }).success, false);
+  assert.equal(HistoryPosition.safeParse({ ...position, native: { ...position.native, after: 0 } }).success, false);
+  assert.equal(
+    HistoryPosition.safeParse({ ...position, native: { ...position.native, order: 'ascending' } }).success,
+    false,
   );
-  assert.equal(HistoryPosition.safeParse({ sessionId: '1', native: {} }).success, false);
 });
 
 test('keys are write-only, bounded and separate from credential metadata', () => {

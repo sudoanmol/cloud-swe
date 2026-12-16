@@ -4,7 +4,7 @@
  * Purpose: The Thread DO's session, message-intent and cancellation storage keys and their parsing, in one place, with each conversation's current-message and current-cancellation pointers.
  */
 
-import { sessionTitle } from '@cloud-swe/protocol';
+import { SessionTitle, sessionTitle } from '@cloud-swe/protocol';
 import {
   CancelOperation,
   ConversationPointers,
@@ -67,7 +67,7 @@ export async function hasMessage(storage: Reader, id: string): Promise<boolean> 
 }
 
 async function writeMessage(storage: Writer, operation: MessageOperation) {
-  await storage.put(`message:${operation.request.operationId}`, operation);
+  await storage.put(`message:${operation.request.operationId}`, MessageOperation.parse(operation));
 }
 
 type Pointer = 'currentMessage' | 'currentCancellation';
@@ -140,20 +140,21 @@ export async function acceptMessage(storage: Pick<DurableObjectStorage, 'transac
 
     if (session.title !== null) return;
     const titleFrom = operation.request.operationId;
-    await writeSession(tx, { ...session, title: sessionTitle(operation.request.text), titleFrom });
+    const title = sessionTitle(operation.request.text);
+    await writeSession(tx, { ...session, title: title || null, titleFrom });
   });
 }
 
 /**
  * Stores a model's title for the message `from` names, only while the title is still that message's provisional one:
- * a rename, or an earlier model title, already ended it. True when it was stored.
+ * a rename, or an earlier model title, already ended it. True when it was stored; a title `SessionTitle` refuses throws.
  */
 export async function nameSession(storage: Pick<DurableObjectStorage, 'transaction'>, from: string, title: string) {
   return storage.transaction(async (tx) => {
     const session = await readSession(tx);
 
     if (session?.titleFrom !== from) return false;
-    await writeSession(tx, { ...session, title, titleFrom: null });
+    await writeSession(tx, { ...session, title: SessionTitle.parse(title), titleFrom: null });
 
     return true;
   });
@@ -182,7 +183,7 @@ export async function hasCancellation(storage: Reader, id: string): Promise<bool
 }
 
 export async function writeCancellation(storage: Writer, operation: CancelOperation) {
-  await storage.put(`cancel:${operation.request.operationId}`, operation);
+  await storage.put(`cancel:${operation.request.operationId}`, CancelOperation.parse(operation));
 }
 
 /** One atomic write: the intent and its conversation's current-cancellation pointer never disagree. */

@@ -29,7 +29,16 @@ test('shell transport has no default time limit; a timeout is optional and only 
 });
 
 test('remote progress and persisted intent retain identity, bounded output and confirmed termination', () => {
-  const running = { kind: 'running', identity, heartbeat: 1, output: 'partial', outputBytes: 7 };
+  const running = {
+    kind: 'running',
+    identity,
+    heartbeat: 1,
+    output: 'partial',
+    outputBytes: 7,
+    outputNewlines: 0,
+    droppedEndsWithNewline: false,
+  };
+
   const { heartbeat: _, ...finished } = running;
   assert.ok(ShellProgress.safeParse(running).success);
   assert.ok(ShellProgress.safeParse({ ...finished, kind: 'exited', exitCode: 143, termination: 'cancelled' }).success);
@@ -71,7 +80,7 @@ test('terminal commands cannot carry a cancellation request or liveness', () => 
   }
 });
 
-test('tool arguments and parent identity are native values, including calls inside assistant content', () => {
+test('tool call arguments are native values inside assistant content', () => {
   const content = NativeContent.parse([
     { type: 'text', text: 'Working' },
     { type: 'toolCall', id: 'call-A', name: 'codemode', arguments: { code: 'return 1' } },
@@ -118,7 +127,8 @@ test('history can report unavailable arguments/results without inventing empty o
     outcome: { kind: 'succeeded', output: 'contents' },
   });
 
-  assert.equal(entry.kind, 'tool');
+  assert.ok(entry.kind === 'tool');
+  assert.equal(entry.arguments, null);
   assert.ok(ToolOutcome.safeParse({ kind: 'succeeded', output: null }).success);
   assert.equal(ToolOutcome.safeParse({ kind: 'uncertain', output: 'partial' }).success, false);
 });

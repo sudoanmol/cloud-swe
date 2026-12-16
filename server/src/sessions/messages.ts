@@ -30,7 +30,7 @@ import {
   readNotice,
   withdrawMessage,
 } from '../thread-store.ts';
-import { messageInput } from './attachments.ts';
+import { messageInput, unmarkSent } from './attachments.ts';
 import { failureFromDetail } from './failures.ts';
 import { sameRequest } from './idempotency.ts';
 import { isNotice, writeNotice } from './notice.ts';
@@ -71,14 +71,16 @@ function settledFailure(reason: string | undefined, detail: string | undefined) 
   return { code: 'internal', message: 'The run ended because of an internal fault' } as const;
 }
 
-async function liveRetry(host: MessageHost, conversationId: string) {
+/** Whether Pi has a run going on the conversation, and the retry it waits on, read in one commit. */
+async function liveRunState(host: MessageHost, conversationId: string) {
   const conversation = await requireConversation(host.harness, conversationId);
 
   return conversation.commit(async (tx) => {
-    const retry = (await tx.doc(LiveDoc, conversation.id)).generation?.retry;
+    const live = await tx.doc(LiveDoc, conversation.id);
+    const retry = live.generation?.retry;
 
     // A document draft does not outlive its transaction.
-    return retry && { at: retry.at, error: retry.error };
+    return { running: live.run !== undefined, retry: retry && { at: retry.at, error: retry.error } };
   }, BG);
 }
 
@@ -117,13 +119,12 @@ export async function messageState(
   host: MessageHost,
   conversationId: string,
 ): Promise<Pick<Session, 'run' | 'pending'>> {
+  // A retry withdrawn as busy can clear the pointer; the run that ended before it still stands.
   const current = await currentMessageId(host.storage, conversationId);
+  const last = current === undefined ? undefined : await readMessage(host.storage, current);
 
-  if (current === undefined) return { run: { kind: 'idle' }, pending: [] };
-  const last = await readMessage(host.storage, current);
-
-  if (!last) throw new Error('Missing current message intent');
-  const native = await nativeMessage(host, last);
+  if (current !== undefined && !last) throw new Error('Missing current message intent');
+  const native = last && (await nativeMessage(host, last));
   const messages = await pendingMessages(host, conversationId);
 
   const pending = messages.map(({ operation, status }) => ({
@@ -135,7 +136,7 @@ export async function messageState(
     attachments: operation.request.attachments ?? [],
   }));
 
-  if (!native)
+  if (last && !native)
     return {
       run: {
         kind: 'uncertain',
@@ -146,8 +147,10 @@ export async function messageState(
       pending,
     };
 
-  // Pi owns ordering. A queued steer may join the current generation; follow-ups wait for its end.
-  const active = messages.find((message) => message.status !== 'queued') ?? messages[0];
+  // Pi owns ordering. A queued steer may join the current generation; follow-ups wait for its end. A run that failed
+  // leaves the inputs queued behind it waiting for the next one, so with no run they show the run that ended.
+  const live = await liveRunState(host, conversationId);
+  const active = messages.find((message) => message.status !== 'queued') ?? (live.running ? messages[0] : undefined);
 
   if (active) {
     const runId = active.operation.receipt.runId;
@@ -164,7 +167,7 @@ export async function messageState(
     )
       return { run: { kind: 'cancelling', runId }, pending };
 
-    const retry = await liveRetry(host, conversationId);
+    const { retry } = live;
 
     if (retry)
       return {
@@ -228,6 +231,15 @@ async function admissionRefusal(
 type MessageInput = NonNullable<Awaited<ReturnType<typeof messageInput>>>;
 
 /**
+ * Takes back a prepared message Pi never placed. Its images wait as unsent uploads again instead of staying for the
+ * session's life. They are unmarked first: a crash in between leaves the intent, whose next attempt marks them again.
+ */
+async function refuseMessage(storage: DurableObjectStorage, operation: MessageOperation, previous: string | undefined) {
+  await unmarkSent(storage, operation.marked ?? []);
+  await withdrawMessage(storage, operation, previous);
+}
+
+/**
  * Dispatches a prepared intent to Pi and marks it accepted, or withdraws it on a definitive refusal. `built` is the
  * input of a message admitted in this same call; an intent from an earlier call has its input built again.
  */
@@ -242,7 +254,7 @@ async function dispatchPrepared(
 
   if (!input) {
     // An admitted message whose upload is gone since must not stay unresolved and hold the session.
-    await withdrawMessage(host.storage, operation, previousMessage);
+    await refuseMessage(host.storage, operation, previousMessage);
 
     return failure('attachment_not_found');
   }
@@ -260,7 +272,7 @@ async function dispatchPrepared(
     });
   } catch (error) {
     if (error instanceof ConversationBusy) {
-      await withdrawMessage(host.storage, operation, previousMessage);
+      await refuseMessage(host.storage, operation, previousMessage);
 
       return failure('session_busy');
     }
@@ -303,6 +315,13 @@ export async function resolveUnresolvedMessage(
   await dispatchPrepared(host, conversationId, operation, previous);
 }
 
+/** The conflict for a message whose operation ID a cancellation or rewind already took: a storage read only. */
+export async function operationTaken(storage: DurableObjectStorage, id: string): Promise<ApiFailure | undefined> {
+  const taken = (await hasCancellation(storage, id)) || (await hasRewind(storage, id));
+
+  return taken ? failure('operation_conflict') : undefined;
+}
+
 /**
  * Called under the Thread's admission gate; the client connection does not own Pi's run. A new message goes only to the
  * session's active conversation. A retry is the same request only for the conversation it was admitted to.
@@ -315,12 +334,9 @@ export async function submitMessage(
   modelReady: boolean,
   system?: true,
 ): Promise<Result<OperationReceipt>> {
-  if (
-    (await hasCancellation(host.storage, request.operationId)) ||
-    (await hasRewind(host.storage, request.operationId))
-  )
-    return failure('operation_conflict');
+  const taken = await operationTaken(host.storage, request.operationId);
 
+  if (taken) return taken;
   const previousMessage = await currentMessageId(host.storage, conversationId);
   let operation = await readMessage(host.storage, request.operationId);
 
@@ -369,6 +385,7 @@ export async function submitMessage(
       state: 'prepared',
       notice: await readNotice(host.storage),
       system,
+      marked: input.marked,
     });
     await admitMessage(host.storage, operation);
   }

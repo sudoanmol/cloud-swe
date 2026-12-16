@@ -129,6 +129,8 @@ test(
       assert.equal(calls, 1);
 
       const stored = await storedText(rig.storage);
+      // The scan finds what the Thread does store, so its misses below mean something.
+      assert.ok(stored.includes('hello'), 'the scan finds the stored message');
       assert.equal(stored.includes(rawDetail), false);
       assert.equal(stored.includes(secret), false);
 

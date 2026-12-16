@@ -32,7 +32,7 @@ import {
 import { syncSandbox } from './egress.ts';
 import { runBinding, type ToolHost } from './host.ts';
 import { dispatchRemoteCommand } from './remote.ts';
-import { commandPrefix, supervisorCommand } from './runner.ts';
+import { commandPrefix, outputChunk, spilled, supervisorCommand } from './runner.ts';
 
 type Prepared =
   | { kind: 'blocked' }
@@ -93,6 +93,57 @@ async function prepare(
   return { kind: 'fresh', operation, envPath };
 }
 
+/** Reports each new stretch of output to Pi, and the command's state to its details. */
+function progressReporter(api: ToolExecutionApi, options: ShellExecOptions | undefined, context: Context) {
+  // Pi clears a replayed tool's progress; rebuild it from the same remote job.
+  const seen = { bytes: 0, newlines: 0 };
+
+  return async (progress: ShellProgress) => {
+    if (progress.outputBytes > seen.bytes) {
+      const chunk = outputChunk(progress, seen, options?.window);
+      const stream = 'stdout' as const;
+      options?.onOutput?.(chunk.text, context, chunk.skipped ? { stream, skipped: chunk.skipped } : { stream });
+
+      // Only without Pi's window: it can't be told what was left out, so say so.
+      if (chunk.lost) {
+        api.diagnostic({
+          severity: 'warn',
+          code: 'truncated',
+          message: 'Remote output exceeded the retained window; full output is in the sandbox spill file',
+        });
+      }
+
+      seen.bytes = progress.outputBytes;
+      seen.newlines = progress.outputNewlines;
+    }
+
+    await api.details(
+      { operationId: progress.identity.operationId, status: progress.kind, outputBytes: progress.outputBytes },
+      context,
+    );
+  };
+}
+
+/** The result of an exited command, naming the spill file when the output passed Pi's thresholds. */
+function exited(
+  progress: Extract<ShellProgress, { kind: 'exited' }>,
+  options: ShellExecOptions | undefined,
+): Result<ShellExecResult, ExecutionError> {
+  const spillPath = spilled(progress, options?.spill) ? commandPrefix(progress.identity) + '.log' : undefined;
+
+  if (progress.termination === 'exit')
+    return ok(spillPath ? { exitCode: progress.exitCode, spillPath } : { exitCode: progress.exitCode });
+
+  const error = new ExecutionError(
+    progress.termination === 'timeout' ? 'timeout' : 'aborted',
+    'Remote command ' + progress.termination,
+  );
+
+  if (spillPath) error.spillPath = spillPath;
+
+  return err(error);
+}
+
 export async function executeCommand(
   host: ToolHost,
   workspace: WorkspaceRecord,
@@ -109,7 +160,12 @@ export async function executeCommand(
     timeoutSeconds: options?.timeout,
   });
 
-  if (!input.success) return err(new ExecutionError('spawn_error', 'Command exceeds sandbox limits: 16000 characters'));
+  if (!input.success) {
+    const [issue] = input.error.issues;
+
+    return err(new ExecutionError('spawn_error', `Invalid ${issue?.path.join('.') || 'command'}: ${issue?.message}`));
+  }
+
   const prepared = await prepare(host, workspace, api, input.data);
 
   if (prepared.kind === 'blocked') return err(new ExecutionError('unknown', unresolvedReason));
@@ -136,40 +192,13 @@ export async function executeCommand(
     }
   }
 
-  // Pi clears a replayed tool's progress; rebuild it from the same remote job.
-  let seenBytes = 0;
-
-  const onProgress = async (progress: ShellProgress) => {
-    const delta = progress.outputBytes - seenBytes;
-
-    if (delta > 0) {
-      const bytes = new TextEncoder().encode(progress.output);
-      const available = Math.min(delta, bytes.length);
-      const text = new TextDecoder().decode(bytes.slice(bytes.length - available));
-      options?.onOutput?.(text, context, { stream: 'stdout' });
-
-      if (delta > bytes.length)
-        api.diagnostic({
-          severity: 'warn',
-          code: 'truncated',
-          message: 'Remote output exceeded the retained window; full output is in the sandbox spill file',
-        });
-      seenBytes = progress.outputBytes;
-    }
-
-    await api.details(
-      { operationId: progress.identity.operationId, status: progress.kind, outputBytes: progress.outputBytes },
-      context,
-    );
-  };
-
   try {
     const { operation: settled, progress } = await Effect.runPromise(
       pollCommand(host, workspace, operation, {
         every: '500 millis',
         // A command without a timeout runs until it exits or its heartbeat stops.
         deadline: input.data.timeoutSeconds === undefined ? undefined : input.data.timeoutSeconds * 1000 + 15_000,
-        onProgress,
+        onProgress: progressReporter(api, options, context),
       }),
       { signal: context.abortSignal },
     );
@@ -178,18 +207,7 @@ export async function executeCommand(
 
     if (progress?.kind !== 'exited' || isOpen(settled)) return err(new ExecutionError('unknown', unresolvedReason));
 
-    if (progress.termination !== 'exit')
-      return err(
-        new ExecutionError(
-          progress.termination === 'timeout' ? 'timeout' : 'aborted',
-          'Remote command ' + progress.termination,
-        ),
-      );
-    const result: ShellExecResult = { exitCode: progress.exitCode };
-
-    if (progress.outputBytes > 50_000) result.spillPath = commandPrefix(progress.identity) + '.log';
-
-    return ok(result);
+    return exited(progress, options);
   } catch {
     await markUncertain(host, operation);
 

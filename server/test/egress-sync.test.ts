@@ -73,7 +73,8 @@ function syncRig(hosts: string[] = []) {
       paused = on;
     },
     // The row as the code before rotation stored it: one token that never expired.
-    seedLegacy: (token: string) => host.storage.put('netAccess', { workspaceId: workspace.id, token }),
+    // A row whose shape fails the schema (one bare token, no list): unreadable, so it must grant nothing.
+    seedMalformed: (token: string) => host.storage.put('netAccess', { workspaceId: workspace.id, token }),
   };
 }
 
@@ -173,21 +174,21 @@ test('the network token rotates into the daemon config; an old one works until i
   assert.equal(await rig.authorized(second), false);
 });
 
-test('a network token from before rotation is refused and replaced on the next sync', async (t) => {
+test('an unreadable network-access row grants nothing and is replaced on the next sync', async (t) => {
   const configs: string[] = [];
   stubSandbox(t, configs);
   const rig = syncRig(['api.example.test']);
-  const legacy = 'a'.repeat(64);
-  await rig.seedLegacy(legacy);
+  const malformed = 'a'.repeat(64);
+  await rig.seedMalformed(malformed);
 
-  assert.equal(await rig.authorized(legacy), false);
+  assert.equal(await rig.authorized(malformed), false);
   await rig.sync();
   assert.equal(configs.length, 1);
-  assert.notEqual(configs[0], legacy);
+  assert.notEqual(configs[0], malformed);
   assert.ok(await rig.authorized(configs[0] ?? ''));
 });
 
 test('the shipped daemon and setup script keep their SETUP_VERSION', () => {
   // A new value re-runs the root setup in every sandbox on its next command. Update the pin only when that is the intent.
-  assert.equal(SETUP_VERSION, '72044a954ab0d619');
+  assert.equal(SETUP_VERSION, '7e4c9809fa7e508b');
 });

@@ -133,7 +133,7 @@ Only hosts that have a network secret are listed, plus GitHub's API hosts when t
 curl starts the TLS handshake and says, through SNI, "I want `api.openai.com`". The daemon's TLS server handles that in its `SNICallback`, which calls `contextFor(host)`:
 
 1. If the host isn't one the daemon was told about, it refuses the handshake.
-2. Otherwise it uses `openssl` to make a certificate for `api.openai.com`, signed by the sandbox's CA, valid for 30 days. It keeps it in memory so it only does this once per host.
+2. Otherwise it uses `openssl` to make a certificate for `api.openai.com`, signed by the sandbox's CA, valid for 30 days. It keeps it in memory so it does this once per host, and makes a new one before the 30 days run out, since a paused sandbox's daemon can live much longer.
 
 curl checks the certificate. The name matches, and it's signed by a CA in the trust store, the one we added in step 1. So curl accepts it, and the encrypted connection is set up between curl and the daemon.
 
@@ -179,6 +179,8 @@ It checks, in order:
 
 4. **This host is allowed.** `Credentials.networkSwaps(environment, host)` (in `server/src/environments.ts`) returns only the secrets whose list of allowed hosts includes this exact host. If none do: 403.
 
+Each of these refusals ends with the trailer from step 8, with a clean status, whenever the request sent a valid nonce, so the program in the sandbox gets the status and the reason ("No network secret allows this host", for example). Only a request without a valid nonce (the 400) gets none: the daemon has nothing to check it against, so it drops that connection.
+
 ## Step 6: the swap itself
 
 This is the step everything else exists for. `upstreamHeaders()` in `server/src/sandbox/network-proxy.ts` builds the headers for the real request:
@@ -201,7 +203,7 @@ Then the Worker makes the real call:
 fetch(`https://api.openai.com/v1/models`, { method, headers, body, redirect: 'manual' });
 ```
 
-`redirect: 'manual'` is important. If the server answered "302, go to `evil.com` instead", following it would send the request, with the real key in it, to `evil.com`. So any redirect is refused and the sandbox gets a 502. WebSocket connections follow the same rule.
+`redirect: 'manual'` is important. If the server answered "302, go to `evil.com` instead", following it would send the request, with the real key in it, to `evil.com`. So the Worker never follows a redirect. It passes the 3xx back like any other reply, with its headers cleaned and the trailer on its body, and the program in the sandbox decides whether to follow `Location`, holding only the placeholder. That is how `gh run download` reaches GitHub's blob storage, a renamed repository's 301 is followed, and a conditional GET gets its 304. A WebSocket upgrade isn't followed either: anything but a 101 is a 502.
 
 The Worker never retries a call. The first try may already have done something on the other side, like creating a resource, so trying again could do it twice.
 

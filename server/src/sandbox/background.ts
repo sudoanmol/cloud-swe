@@ -328,6 +328,7 @@ async function refreshBackground(
   // Before giving up, stop a supervisor that is merely slow or has not started yet.
   if (verdict.kind === 'silent') await writeCancelMarker(host, workspace, row.record.identity);
 
+  // Judged from the row read above; a refresh running alongside may have saved newer progress since.
   const next = await update(host, id, (current) => {
     const checked = { ...current, checkedAt: iso(now) };
 
@@ -337,7 +338,12 @@ async function refreshBackground(
       case 'silent':
         return lost(checked, current.record.kind === 'prepared' ? unconfirmedReason : silentReason, now);
       case 'advanced': {
-        const record = advance(current.record, verdict.progress, now);
+        const { progress: seen } = verdict;
+
+        // Never move the heartbeat or the output back to an older read.
+        if (seen.kind === 'running' && current.record.kind === 'running' && seen.heartbeat < current.record.heartbeat)
+          return checked;
+        const record = advance(current.record, seen, now);
 
         return { ...checked, record, endedAt: isOpenRecord(record) ? null : iso(now) };
       }
@@ -434,6 +440,9 @@ export const requestStop = (host: ToolHost, id: string, by: 'agent' | 'user') =>
  * confirm. The supervisor signals the whole process group. An unconfirmed stop stays `running`, and a later refresh
  * finishes it.
  */
+/** How long a stop waits to be confirmed: the stop limit, and a moment for the supervisor's last save. */
+export const stopWaitMs = (env: ToolHost['env']) => stoppingLimits(env).frozenMs + 3_000;
+
 export async function stopBackground(
   host: ToolHost,
   workspace: WorkspaceRecord,
@@ -451,9 +460,7 @@ export async function stopBackground(
     return marked;
   }
 
-  const limits = stoppingLimits(host.env);
-
-  return settle(host, workspace, id, limits, limits.frozenMs + 3_000);
+  return settle(host, workspace, id, stoppingLimits(host.env), stopWaitMs(host.env));
 }
 
 /** The sandbox was deleted or replaced, so every open command's process is gone. They end now, truthfully. */
@@ -464,27 +471,4 @@ export async function endBackgroundOfDeletedSandbox(host: ToolHost): Promise<boo
   await Promise.all(open.map((row) => update(host, row.id, (current) => lost(current, deletedSandboxReason, now))));
 
   return open.length > 0;
-}
-
-/**
- * The part of a command's output from byte `offset`, at most `limit` bytes, out of `window`: the newest output, which
- * ends at byte `outputBytes`. It starts on a character boundary; what was asked for before the window is skipped.
- */
-export function outputSlice(window: string, outputBytes: number, offset: number, limit = Number.POSITIVE_INFINITY) {
-  const bytes = new TextEncoder().encode(window);
-  const windowStart = Math.max(0, outputBytes - bytes.length);
-  let index = Math.min(Math.max(offset, windowStart), outputBytes) - windowStart;
-
-  while (index < bytes.length && ((bytes[index] ?? 0) & 0xc0) === 0x80) index++;
-  let end = Math.min(bytes.length, index + limit);
-
-  while (end < bytes.length && ((bytes[end] ?? 0) & 0xc0) === 0x80) end--;
-
-  return {
-    offset: windowStart + index,
-    end: windowStart + end,
-    outputBytes,
-    skippedBytes: Math.max(0, windowStart - offset),
-    text: new TextDecoder().decode(bytes.subarray(index, end)),
-  };
 }

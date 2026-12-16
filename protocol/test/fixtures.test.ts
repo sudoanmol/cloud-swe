@@ -35,7 +35,7 @@ import {
   ToolOutcome,
 } from '../src/index.ts';
 import { Question } from '../src/interaction.ts';
-import { SearchSessionsResponse } from '../src/search.ts';
+import { SearchSessionsResponse, SessionMatch } from '../src/search.ts';
 
 const DIR = new URL('../fixtures/', import.meta.url);
 
@@ -81,7 +81,7 @@ const tool = {
   name: 'bash',
   arguments: { command: 'pnpm test' },
   outcome: toolOutcomes.succeeded,
-  nestedCalls: [],
+  nestedCalls: [{ localId: 1, name: 'read', argumentsPreview: 'src/auth.ts', status: 'succeeded', durationMs: 12 }],
   images: [{ attachmentId, mediaType: 'image/png' }],
 };
 
@@ -311,6 +311,7 @@ const FIXTURES = new Map<string, Sample>([
             session: sessionSummary(session, 'Fixed the token check.'),
             match: { field: 'preview', snippet: 'Fixed the token check.' },
           },
+          { session: sessionSummary(session, 'Fixed the token check.'), match: { field: 'repo' } },
         ],
         nextCursor: 'YWN0aXZpdHk6MjAyNi0xMi0wM1QxMDowMDowMC4wMDBaOi4uLg',
       },
@@ -394,6 +395,7 @@ const FIXTURES = new Map<string, Sample>([
         name: 'dev',
         variables: {
           DATABASE_URL: { value: 'postgres://localhost/dev', updatedAt: at, updatedBy: { kind: 'client' } },
+          API_HOST: { value: 'localhost:8787', updatedAt: later, updatedBy: { kind: 'session', sessionId } },
         },
         networkSecrets: { OPENAI_API_KEY: { hosts: ['api.openai.com'], header: 'Authorization', updatedAt: at } },
         createdAt: at,
@@ -510,6 +512,28 @@ test('every variant of every client-facing union has a fixture', () => {
       assert.equal(key, `${name}.${String(tag)}`, 'a variant fixture is named by its tag');
     assert.equal(covered.length, union.options.length, `${name} has a variant without a fixture`);
   }
+});
+
+// Unions inside a response, which have no fixture of their own: every variant shows in the response that carries it.
+test('every variant of a union nested in a response appears in its fixture', () => {
+  const sample = (name: string) => FIXTURES.get(name)?.[1];
+
+  const search = SearchSessionsResponse.parse(sample('SearchSessionsResponse'));
+  assert.deepEqual(
+    new Set(search.results.map((result) => result.match.field)),
+    new Set(SessionMatch.options.map((option) => option.shape.field.value)),
+  );
+
+  const view = EnvironmentView.parse(sample('EnvironmentView'));
+  const updatedBy = EnvironmentView.shape.variables.valueType.shape.updatedBy;
+  assert.deepEqual(
+    new Set(Object.values(view.variables).map((variable) => variable.updatedBy.kind)),
+    new Set(updatedBy.options.map((option) => option.shape.kind.value)),
+  );
+
+  const tool = Entry.parse(sample('Entry.tool'));
+  assert.ok(tool.kind === 'tool');
+  assert.ok(tool.nestedCalls.length > 0, 'Entry.tool has no nested call');
 });
 
 test('the committed fixtures are what the schemas produce', async () => {

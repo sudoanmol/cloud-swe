@@ -26,7 +26,9 @@ test('repository URLs are canonical https without credentials, ssh or odd hosts'
     'https://github.com/owner/repo/tree/main',
     'https://github.com/owner/repo?x=1',
     'https://github.com:444/owner/repo',
-    'https://github.com/owner/..',
+    // URL parsing removes a bare `..`; these keep a dot segment until `.git` is stripped.
+    'https://github.com/owner/..git',
+    'https://gitlab.com/a/...git',
     'https://localhost/a/b',
     'https://127.0.0.1/a/b',
     'https://example.com/a b',
