@@ -130,12 +130,7 @@ nonisolated enum OutboxFailureDisposition: Equatable, Sendable {
 nonisolated enum OutboxRetryPolicy {
     static func classify(_ error: ServiceError) -> OutboxFailureDisposition {
         if error == .signedOut { return .signedOut }
-        if error.isUnanswered { return .retry }
-        // A 2xx the app couldn't read: the server took the request, but its receipt is lost. It is sent again under
-        // the same ID, which returns the same receipt, and never ends as a refusal: a refused message goes back to the
-        // composer, and sending it from there would run it twice.
-        if case .badAnswer(let status) = error, (200..<300).contains(status) { return .retry }
-        return .final(error)
+        return error.isUnanswered ? .retry : .final(error)
     }
 }
 

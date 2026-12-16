@@ -9,12 +9,14 @@ nonisolated extension ServiceError {
     static let gatewayStatuses: Set<Int> = [502, 503, 504]
 
     /// Whether the call should be sent again, unchanged, because its outcome is unknown: no answer, an unconfirmed
-    /// 503, or a gateway's 502, 503 or 504.
+    /// 503, a gateway's 502, 503 or 504, or a 2xx the app couldn't read. In the last the server took the request and
+    /// its receipt is lost: the same ID returns the same receipt, and ending it as a refusal would invite a second
+    /// send under a new ID, which runs it twice.
     var isUnanswered: Bool {
         switch self {
         case .noAnswer: true
         case .api: code.map(Self.unconfirmedCodes.contains) ?? false
-        case .badAnswer(let status): Self.gatewayStatuses.contains(status)
+        case .badAnswer(let status): Self.gatewayStatuses.contains(status) || (200..<300).contains(status)
         case .signedOut: false
         }
     }

@@ -13,6 +13,8 @@ struct RetryTests {
         .badAnswer(status: 502),
         .badAnswer(status: 503),
         .badAnswer(status: 504),
+        .badAnswer(status: 200),
+        .badAnswer(status: 204),
     ])
     func anUnknownOutcomeIsSentAgain(_ error: ServiceError) {
         #expect(error.isUnanswered)
