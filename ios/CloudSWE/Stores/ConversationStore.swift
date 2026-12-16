@@ -54,6 +54,9 @@ final class ConversationStore {
     @ObservationIgnored private var stream: Task<Void, Never>?
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var retry: Task<Void, Never>?
+    /// The read of an older page under way, and whether it was asked for again meanwhile.
+    @ObservationIgnored private var olderRead: Task<Void, Never>?
+    @ObservationIgnored private var olderAskedAgain = false
     /// Bumped on every open and stop, so a callback from an older stream, watchdog or retry does nothing.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var failures = 0
@@ -153,21 +156,40 @@ final class ConversationStore {
         state.expectRewind(to: receipt.conversationId, cut: cut)
     }
 
-    /// Fetches the page before the first held entry (rule 9). One at a time: a call while one is loading does nothing.
+    /// Fetches the page before the first held entry (rule 9). One at a time: a call while one is loading starts
+    /// nothing. The read is the store's own, so the caller going away doesn't cancel it: the transcript's spinner asks
+    /// from a task SwiftUI replaces when the connection changes, and the task that replaces it finds a read on its way
+    /// and leaves the page to it. A read that fails after such a second ask is made again, since nothing else would.
     func loadOlder() async {
-        guard let feed, let cursor = state.nextCursor, !isLoadingOlder else { return }
-        isLoadingOlder = true
-        defer { isLoadingOlder = false }
-        do {
-            // The largest page the server gives: half the round trips of its default.
-            let page = try await feed.history(of: conversation, PageQuery(cursor: cursor, limit: HistoryLimits.page))
-            state.prepend(page, requestedWith: cursor)
-            publish()
-        } catch ServiceError.signedOut {
-            signOut()
-        } catch {
-            // Left as it was; the screen asks again when the top of the transcript shows again.
+        if olderRead != nil {
+            olderAskedAgain = true
+            return
         }
+        guard let feed, state.nextCursor != nil else { return }
+        isLoadingOlder = true
+        let conversation = conversation
+        let read = Task {
+            repeat {
+                olderAskedAgain = false
+                guard let cursor = state.nextCursor else { break }
+                do {
+                    // The largest page the server gives: half the round trips of its default.
+                    let page = try await feed.history(of: conversation, PageQuery(cursor: cursor, limit: HistoryLimits.page))
+                    state.prepend(page, requestedWith: cursor)
+                    publish()
+                    break
+                } catch ServiceError.signedOut {
+                    signOut()
+                    break
+                } catch {
+                    // Left as it was; the screen asks again when the top of the transcript shows again.
+                }
+            } while olderAskedAgain
+            isLoadingOlder = false
+            olderRead = nil
+        }
+        olderRead = read
+        await read.value
     }
 
     // MARK: The connection
