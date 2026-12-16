@@ -98,3 +98,12 @@ struct ServerSentEventParserTests {
         #expect(frames == [ServerSentEvent(event: "live", data: half + "\n" + half, id: "1")])
     }
 }
+
+/// A frame written and read as text, which only these tests do: the app hands `payload` to a JSON decoder as bytes.
+nonisolated extension ServerSentEvent {
+    fileprivate init(event: String? = nil, data: String, id: String? = nil) {
+        self.init(event: event, payload: Data(data.utf8), id: id)
+    }
+
+    fileprivate var data: String { String(decoding: payload, as: UTF8.self) }
+}

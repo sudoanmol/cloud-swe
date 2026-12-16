@@ -8,17 +8,6 @@ nonisolated struct ServerSentEvent: Hashable, Sendable {
     /// Nil when the frame had no `id:` line; empty when it had an empty one.
     var id: String?
 
-    init(event: String? = nil, payload: Data, id: String? = nil) {
-        self.event = event
-        self.payload = payload
-        self.id = id
-    }
-
-    init(event: String? = nil, data: String, id: String? = nil) {
-        self.init(event: event, payload: Data(data.utf8), id: id)
-    }
-
-    var data: String { String(decoding: payload, as: UTF8.self) }
 }
 
 /// Reads a `text/event-stream` as it arrives, following the WHATWG event-stream rules: lines end with `\n`, `\r\n`

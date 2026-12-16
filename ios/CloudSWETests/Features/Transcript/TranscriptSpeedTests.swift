@@ -5,7 +5,9 @@ import Testing
 
 /// How long the transcript's rows take in the longest chat the app holds (`SampleStress`): 2,000 entries. A change
 /// must cost what changed. Each check compares against a build from nothing on the same machine, in the same run,
-/// so a slow or busy machine can't fail it and a change that rebuilds the whole chat can't pass it.
+/// so a slow machine can't fail it and a change that rebuilds the whole chat can't pass it. Each side is its fastest
+/// run: other work on the machine only ever adds time, and a median let a burst of it during one side fail the
+/// smallest gain (the full suite on a Mac at a load of 90, 2026-12-15).
 @Suite(.serialized) struct TranscriptSpeedTests {
     private static let finished = SampleStress.entries(turns: 200, steps: 2)
     private static let running = Sample.session(run: .running("run-2"))
@@ -15,14 +17,14 @@ import Testing
         Sample.live(String(repeating: "The proxy retries a refused push. ", count: step + 1), tools: [])
     }
 
-    /// The median of `runs` timings of `work`, in milliseconds.
+    /// The fastest of `runs` timings of `work`, in milliseconds.
     private static func milliseconds(runs: Int = 15, _ work: (Int) -> Void) -> Double {
         let clock = ContinuousClock()
         let times = (0..<runs).map { run in
             let duration = clock.measure { work(run) }
             return Double(duration.components.seconds) * 1_000 + Double(duration.components.attoseconds) / 1e15
         }
-        return times.sorted()[runs / 2]
+        return times.min() ?? 0
     }
 
     private static func fromNothing(_ entries: [Entry], live: LiveState) -> Double {

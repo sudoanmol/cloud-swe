@@ -169,12 +169,15 @@ struct CodeViewerPoolTests {
         #expect(pool.take() === lent)
     }
 
-    @Test func theExtraPageGivenBackLastStillLeavesTheKeptOne() {
+    /// The first test gives the kept page back first. The other order: the extra one leaves while the kept one is
+    /// still lent, which must neither free the kept page for a second viewer nor replace it.
+    @Test func theExtraPageGivenBackFirstStillLeavesTheKeptOne() {
         let pool = CodeViewerPool()
         let kept = pool.take()
         let extra = pool.take()
-        pool.giveBack(kept)
         pool.giveBack(extra)
+        #expect(pool.take() !== kept, "the kept page is still lent")
+        pool.giveBack(kept)
         #expect(pool.take() === kept)
     }
 }
