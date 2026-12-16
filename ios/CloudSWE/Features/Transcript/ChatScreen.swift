@@ -87,8 +87,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     }
 
     var body: some View {
-        hooks.open = open
-        hooks.follow = followLatest
+        hooks.take(open: open, follow: followLatest)
         return content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(DSColor.background.ignoresSafeArea())
@@ -104,7 +103,15 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             .modifier(ChatConnectionWatch(store: store))
             // Leaving the chat with the keyboard up (to the panel's Changes or Files) left it up over a composer that
             // no longer rode on it when the chat came back. The keyboard goes down when the chat is left instead.
-            .onDisappear { Self.dismissKeyboard() }
+            .onDisappear {
+                Self.dismissKeyboard()
+                hooks.disappeared()
+            }
+            .onAppear {
+                hooks.appeared()
+                hooks.take(open: open, follow: followLatest)
+                hooks.take(actions)
+            }
             // Code is one tap from a chat (a file link, a step's sheet). Its page starts loading once the chat has
             // settled, so the first file opens without the wait for a web view to start.
             .task {
@@ -147,7 +154,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         let rows = rows
         let dimmedAfter = editing.flatMap { target in rows.firstIndex { $0.entry == target } }
         let latest = actions
-        hooks.actions = latest
+        hooks.take(latest)
         var actions = hooks.rowActions(image: latest.image)
         if !isIdle { actions.edit = nil }
         let pinned = pin.row

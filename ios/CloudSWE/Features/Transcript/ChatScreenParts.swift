@@ -24,10 +24,40 @@ struct PinRoom: View {
 /// What the chat hands down to its rows, its replies and its dock, made once. Each closure here calls the newest one
 /// the chat set, so the views that hold them see the same value on every pass and aren't drawn again for it: a new
 /// closure on every pass redrew every reply and the composer on each streamed word.
+///
+/// The chat's own closures are held only while the chat is on screen. Each captures the screen, whose state holds this
+/// object: kept after the chat was gone, that ring kept every chat ever opened alive, with its rows and its images
+/// (eleven of each after opening one chat eleven times, 2026-12-15). A pass made while another screen covers the chat
+/// is not taken either, since the chat can be closed from under that screen without showing again.
 final class ChatHooks {
-    var open: (URL) -> OpenURLAction.Result = { _ in .systemAction }
-    var follow: () -> Void = {}
-    var actions: TranscriptActions?
+    private var open: (URL) -> OpenURLAction.Result = { _ in .systemAction }
+    private var follow: () -> Void = {}
+    private var actions: TranscriptActions?
+    private var isShown = false
+
+    /// The chat came on screen. It hands its closures over right after, with both `take`s.
+    func appeared() { isShown = true }
+
+    /// The chat left the screen, for a pushed screen or for good: its closures are let go.
+    func disappeared() {
+        isShown = false
+        open = { _ in .systemAction }
+        follow = {}
+        actions = nil
+    }
+
+    /// The chat's newest closures, from each pass and from its appearing.
+    func take(open: @escaping (URL) -> OpenURLAction.Result, follow: @escaping () -> Void) {
+        guard isShown else { return }
+        self.open = open
+        self.follow = follow
+    }
+
+    /// The rows' newest actions, from each pass that draws the transcript and from the chat's appearing.
+    func take(_ actions: TranscriptActions) {
+        guard isShown else { return }
+        self.actions = actions
+    }
 
     private(set) lazy var openURL = OpenURLAction { [unowned self] url in open(url) }
     private(set) lazy var followLatest: @MainActor () -> Void = { [unowned self] in follow() }
