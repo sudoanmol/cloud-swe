@@ -10,6 +10,9 @@ struct ComposerListening: Equatable {
     let before: String
     var settled = ""
     var volatile = ""
+    /// The person asked to stop and keep the words. A transcriber still getting ready then had nothing to stop, so it
+    /// is stopped as soon as it has started.
+    var isEnding = false
 
     /// The text before, then the settled words; the volatile ones follow in grey.
     var settledText: String { Self.join(before, settled) }
@@ -122,7 +125,13 @@ extension ComposerModel {
         setListening(ComposerListening(before: text))
         listenTask = Task {
             do {
-                for try await event in try await transcriber.start() {
+                let events = try await transcriber.start()
+                // Getting ready can take a while (the first use asks for the microphone and may download the speech
+                // model), and a stop asked for meanwhile found nothing to stop: the person left the chat, or tapped ✕.
+                // The microphone is on now, so it is turned off here.
+                if self.transcriber !== transcriber { return await transcriber.cancel() }
+                if listening?.isEnding == true { await transcriber.finish() }
+                for try await event in events {
                     hear(event)
                 }
             } catch {
@@ -130,14 +139,17 @@ extension ComposerModel {
                 text = listening.fullText
                 setListening(nil)
                 self.transcriber = nil
-                notice = Self.message(for: error)
+                // A transcriber stopped while it was getting ready gives up with a cancellation: nothing went wrong.
+                if !(error is CancellationError) { notice = Self.message(for: error) }
             }
         }
     }
 
     /// ✓: keeps every word heard in the composer.
     func finishListening() async {
-        guard listening != nil, let transcriber else { return }
+        guard var ending = listening, let transcriber else { return }
+        ending.isEnding = true
+        setListening(ending)
         await transcriber.finish()
         await listenTask?.value
         guard self.transcriber === transcriber, let listening else { return }
