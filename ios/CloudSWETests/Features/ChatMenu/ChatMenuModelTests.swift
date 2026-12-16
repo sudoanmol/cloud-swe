@@ -13,6 +13,41 @@ struct ChatMenuModelTests {
         return (ChatMenuModel(store: store, service: service), store)
     }
 
+    // MARK: Rename
+
+    @Test func renamingStartsFromTheTitleSendsNothingForNoChangeAndSavesTheTrimmedTitle() async {
+        let (model, store) = await make()
+        model.beginRename(session)
+        #expect(model.draft == "Dark mode for the scoreboard")
+        #expect(model.canSaveRename)
+
+        // Unchanged, then blank: neither is sent.
+        await model.saveRename(of: session)
+        model.draft = "   "
+        #expect(!model.canSaveRename)
+        await model.saveRename(of: session)
+        #expect(service.calls(to: .updateSession).isEmpty)
+
+        model.draft = "  \(String(repeating: "a", count: 100))  "
+        await model.saveRename(of: session)
+        let row = store.chats.rows.first { $0.id == SampleState.darkModeChat.id }
+        #expect(row?.title == String(repeating: "a", count: SessionLimits.title))
+        #expect(model.failure == nil)
+    }
+
+    @Test func aRefusedRenameSaysWhyAndKeepsTheTitle() async {
+        let (model, store) = await make()
+        service.onNext(.updateSession, .fail(.refusal(.invalidRequest)))
+        model.beginRename(session)
+        model.draft = "Another title"
+        await model.saveRename(of: session)
+        #expect(model.failure?.title == "Couldn't rename the chat")
+        let row = store.chats.rows.first { $0.id == SampleState.darkModeChat.id }
+        #expect(row?.title == "Dark mode for the scoreboard")
+    }
+
+    // MARK: Compact
+
     @Test func compactionSwallowsAlreadyRunningAndReportsOtherRefusals() async {
         let (model, _) = await make()
         service.onNext(.compact, .fail(.refusal(.compactionRunning)))

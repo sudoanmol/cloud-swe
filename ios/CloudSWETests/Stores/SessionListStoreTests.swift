@@ -73,6 +73,19 @@ struct SessionListLoadingTests {
         #expect(store.chats.titles == Array(Board.chats.prefix(4)))
     }
 
+    @Test func aPageThatARefreshOvertookIsDropped() async {
+        let (service, store) = makeStore(paged(.chats, by: 2))
+        await store.chats.refresh()
+        let gate = service.holdNext(.sessions)
+        let page = Task { await store.chats.loadMore() }
+        await gate.arrived()
+        await store.chats.refresh()
+        gate.release()
+        await page.value
+        #expect(store.chats.titles == Array(Board.chats.prefix(2)))
+        #expect(store.chats.hasMore)
+    }
+
     @Test func aRefreshKeepsThePagesLoadedAfterTheFirst() async {
         let (service, store) = makeStore(paged(.chats, by: 2))
         await store.chats.refresh()

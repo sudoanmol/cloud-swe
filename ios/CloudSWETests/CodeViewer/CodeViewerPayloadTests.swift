@@ -34,6 +34,15 @@ struct CodeViewerPayloadTests {
         #expect(payload["notShown"] as? String == CodeViewerPayload.Strings.standard.notShown)
     }
 
+    /// Text that looks like markup or script stays a JSON string: the page never parses it as HTML.
+    @Test func keepsTextAsData() async throws {
+        let text = "</script><script>alert(1)</script>\n\"quoted\" \\ back\u{2028}line"
+        let payload = try object(await CodeViewerPayload.file(path: "a.html", text: text, highlight: nil))
+        #expect(payload["text"] as? String == text)
+        #expect(payload["highlight"] is NSNull)
+        #expect(payload["language"] as? String == "html")
+    }
+
     @Test func writesTheHighlightedRange() async throws {
         let payload = try object(await CodeViewerPayload.file(path: "a.ts", text: "", highlight: 42...46))
         let range = try #require(payload["highlight"] as? [String: Int])

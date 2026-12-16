@@ -45,10 +45,17 @@ import Testing
         state.markRead(chat.id, updatedAt: start.addingTimeInterval(60))
         #expect(!state.isUnread(chat))
 
+        // Never opened, and changed after the first launch: unread until a reset moves the baseline.
+        let unopened = Sample.summary(id: "c2", updatedAt: start.addingTimeInterval(60))
+        #expect(state.isUnread(unopened))
+        #expect(store.dictionary(forKey: "readState.seen") != nil)
+
         state.reset()
+        #expect(store.dictionary(forKey: "readState.seen") == nil)
         // After reset, a new launch gets a fresh baseline at its own `now`.
         let next = ReadState(defaults: store, now: start.addingTimeInterval(300))
         #expect(!next.isUnread(chat))
+        #expect(!next.isUnread(unopened))
     }
 
     @Test func aChatReadUpToTheBaselineIsNotWrittenDown() {

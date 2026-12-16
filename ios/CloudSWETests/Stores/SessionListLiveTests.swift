@@ -53,11 +53,15 @@ struct SessionListPagingTests {
         // A chat becomes the newest while the second page is on its way, then a refresh lands first.
         service.update { $0.summaries.append(Sample.summary(title: "Brand new", updatedAt: Sample.now.addingTimeInterval(10))) }
         await store.chats.refresh()
+        let refreshed = store.chats.rows.map(\.id)
         gate.release()
         await page.value
+        // The page the refresh overtook is dropped whole: its rows would be old, and it would move the cursor on.
         let ids = store.chats.rows.map(\.id)
+        #expect(ids == refreshed)
         #expect(Set(ids).count == ids.count)
         #expect(store.chats.titles.first == "Brand new")
+        #expect(store.chats.hasMore)
     }
 }
 

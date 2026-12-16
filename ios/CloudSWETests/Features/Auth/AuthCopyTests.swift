@@ -21,4 +21,12 @@ struct AuthCopyTests {
         #expect(shown != nil)
         #expect(shown?.contains("internal-secret-token") == false)
     }
+
+    @Test func onlyAKeyThePersonDidNotSaveGetsALine() {
+        #expect(AuthCopy.keySource(.client) == nil)
+        #expect(AuthCopy.keySource(.worker) != nil)
+        #expect(AuthCopy.keySource(.disabled) != nil)
+        #expect(AuthCopy.keySource(.noKey) == nil)
+        #expect(AuthCopy.keySource(nil) == nil)
+    }
 }

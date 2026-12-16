@@ -5,6 +5,22 @@ import Testing
 
 @Suite("RequestHostRules")
 struct RequestHostRulesTests {
+    @Test(arguments: ["api.stripe.com", "sentry.io", "us.sentry.io", "a-b.example.co.uk", "v2.api-1.test.dev"])
+    func validHostsPass(_ host: String) {
+        #expect(RequestHostRules.singleHostProblem(host) == nil)
+        #expect(RequestHostRules.hostsProblem([host]) == nil)
+    }
+
+    @Test(arguments: [
+        "", "API.stripe.com", "localhost", "api.localhost", "127.0.0.1", "10.0.0.1",
+        "api.stripe.com:443", "https://api.stripe.com", "*.stripe.com", "-bad.example.com",
+        "bad-.example.com", "singlelabel", "bad..example.com", "has space.com",
+    ])
+    func invalidHostsAreRefused(_ host: String) {
+        #expect(RequestHostRules.singleHostProblem(host) != nil)
+        #expect(RequestHostRules.hostsProblem([host]) != nil)
+    }
+
     @Test(arguments: Array(EnvironmentLimits.excludedHosts))
     func excludedHostsAreRefused(_ host: String) {
         #expect(RequestHostRules.singleHostProblem(host) != nil)
@@ -19,6 +35,22 @@ struct RequestHostRulesTests {
         #expect(RequestHostRules.hostsProblem(ten) == nil)
         #expect(RequestHostRules.newHostProblem("extra.example.com", existing: ten) != nil)
         #expect(RequestHostRules.hostsProblem(ten + ["extra.example.com"]) != nil)
+    }
+
+    @Test func hostLengthLimitEnforced() {
+        let tooLong = String(repeating: "a", count: 250) + ".com"
+        #expect(tooLong.utf8.count > EnvironmentLimits.hostLength)
+        #expect(RequestHostRules.singleHostProblem(tooLong) != nil)
+    }
+
+    @Test func secretValueRules() {
+        #expect(RequestHostRules.secretValueProblem("test-value-123") == nil)
+        #expect(RequestHostRules.secretValueProblem("") != nil)
+        #expect(RequestHostRules.secretValueProblem("line1\nline2") != nil)
+        #expect(RequestHostRules.secretValueProblem("line1\rline2") != nil)
+        #expect(RequestHostRules.secretValueProblem("null\0byte") != nil)
+        #expect(RequestHostRules.secretValueProblem(String(repeating: "a", count: EnvironmentLimits.networkSecretLength)) == nil)
+        #expect(RequestHostRules.secretValueProblem(String(repeating: "a", count: EnvironmentLimits.networkSecretLength + 1)) != nil)
     }
 }
 

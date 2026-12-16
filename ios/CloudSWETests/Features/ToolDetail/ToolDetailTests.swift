@@ -31,6 +31,7 @@ struct ToolDetailTests {
         #expect(abs((standard.seconds(at: Sample.now) ?? 0) - 14.2) < 0.01)
         #expect(!standard.isRunning)
         #expect(standard.note == nil)
+        #expect(standard.copyText == Sample.testOutput, "Copy takes a command's output")
 
         let failed = try detail(command: .failed)
         #expect(failed.status == .failed(code: 2, message: "Command exited with code 2"))
@@ -106,7 +107,9 @@ struct ToolDetailTests {
                     data: data, mediaType: ref.mediaType.rawValue)
             }
         }
-        let ref = try #require(try detail(sample).images.first)
+        let images = try detail(sample).images
+        #expect(Set(images.map(\.attachmentId)).count == 2, "every image the tool returned is kept, not only the first")
+        let ref = try #require(images.first)
         let cache = ToolImageCache(service: service, session: sample.session.id)
         let first = try await cache.image(ref)
         let second = try await cache.image(ref)
@@ -148,6 +151,7 @@ struct ToolDetailTests {
         #expect(text == ToolDetailSamples.proxyLines)
         #expect(lines == 40...53)
         #expect(workspace == "cloud-swe/server/src/git/proxy.ts")
+        #expect(ranged.copyText == ToolDetailSamples.proxyLines, "Copy takes a file's text, not its path")
         #expect(ToolDetailViewer(ranged.content) != nil)
 
         let whole = try single("read", ["path": .string("a.ts")], outcome: .succeeded(output: "x\ny"))
@@ -300,6 +304,7 @@ struct ToolDetailTests {
                 entries: sample.entries + [renamed], id: sample.entry, session: sample.session))
         #expect(detail.status == .succeeded(code: nil))
         #expect(detail.content == .script(code: "1", calls: [], result: "done"))
+        #expect(detail.copyText == "1", "Copy takes a script's code, not its result")
     }
 
     @Test func neverShowsASecretsValueEvenWhenTheArgumentsHoldOne() throws {
