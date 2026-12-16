@@ -328,6 +328,41 @@ test(
       await run(rig, other, [call('bash_output', { id: printer.id, offset: 2 })]);
       assert.match(lastResults(rig).at(-1)?.output ?? '', /Output bytes 2–6 of 6\.\ncdef\nNext offset: 6$/);
 
+      // A read is cut to what Pi keeps of a tool's answer, so the text arrives whole with the offset that follows it:
+      // one line longer than a read, then more lines than a read holds.
+      await run(rig, other, [background(`head -c 60000 /dev/zero | tr '\\0' x; exec sleep 600`)]);
+      const [wide] = await commands(rig, other.id);
+      assert.ok(wide);
+      await waitFor(
+        () => output(rig, other, wide.id),
+        (read) => read.outputBytes === 60_000,
+      );
+      await run(rig, other, [call('bash_output', { id: wide.id, offset: 0 })]);
+      assert.match(
+        lastResults(rig).at(-1)?.output ?? '',
+        /Output bytes 0–50000 of 60000\.\nx{50000}\nNext offset: 50000$/,
+      );
+
+      await run(rig, other, [background('seq 1 5000; exec sleep 600')]);
+      const [tall] = await commands(rig, other.id);
+      assert.ok(tall);
+      await waitFor(
+        () => output(rig, other, tall.id),
+        (read) => read.outputBytes === 23_893,
+      );
+      await run(rig, other, [call('bash_output', { id: tall.id, offset: 0 })]);
+      const firstRead = lastResults(rig).at(-1)?.output ?? '';
+      const nextOffset = Number(/\nNext offset: (\d+)$/.exec(firstRead)?.[1]);
+      assert.match(firstRead, /of 23893\.\n1\n2\n[\d\n]*\n1990\n\nNext offset: \d+$/, 'the first 1,990 lines, whole');
+      await run(rig, other, [call('bash_output', { id: tall.id, offset: nextOffset })]);
+      assert.match(lastResults(rig).at(-1)?.output ?? '', /of 23893\.\n1991\n1992\n/, 'and the next read goes on');
+      await run(rig, other, [call('bash_output', { id: tall.id })]);
+      assert.match(
+        lastResults(rig).at(-1)?.output ?? '',
+        /of 23893\.\n3011\n[\d\n]*\n5000\n\nNext offset: 23893$/,
+        'the newest',
+      );
+
       // A timeout ends a command as timed out.
       await run(rig, other, [call('bash_background', { command: 'sleep 30', timeout: 1 })]);
       const [timed] = await commands(rig, other.id);

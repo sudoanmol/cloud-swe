@@ -10,13 +10,13 @@ import { failure, type Result, success } from '../errors.ts';
 import {
   backgroundCommandView,
   backgroundOutput,
-  outputSlice,
   readBackground,
   requestStop,
   stopBackground,
 } from '../sandbox/background.ts';
 import { endCommandsOfDeletedSandbox } from '../sandbox/command-lifecycle.ts';
 import { runningWorkspace, type ToolHost } from '../sandbox/host.ts';
+import { outputSlice } from '../sandbox/output-slice.ts';
 
 export type BackgroundAction =
   | { kind: 'output'; commandId: string; offset: number }

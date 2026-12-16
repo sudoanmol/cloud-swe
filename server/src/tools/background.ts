@@ -14,7 +14,6 @@ import {
   backgroundCommandView,
   backgroundOutput,
   listBackground,
-  outputSlice,
   refreshOpenBackground,
   startBackground,
   stopBackground,
@@ -23,12 +22,14 @@ import {
 import { hasUnresolvedCommands } from '../sandbox/command-lifecycle.ts';
 import { unresolvedReason } from '../sandbox/command-records.ts';
 import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
+import { outputSlice, type SliceLimit } from '../sandbox/output-slice.ts';
 import { sandboxRoot } from '../sandbox/remote.ts';
 import { commandPrefix } from '../sandbox/runner.ts';
 import { text } from '../tool-result.ts';
 
-// What one bash_output call returns at most: Pi's bash keeps this much of a command's output (its DEFAULT_MAX_BYTES).
-const READ_BYTES = 51_200;
+// Pi keeps the first 51,200 bytes and 2,000 lines of a tool's answer, whole lines only. One bash_output read stays under
+// both with room for its first line and its last, so the text arrives whole and the next offset is never cut off.
+const READ: SliceLimit = { bytes: 50_000, lines: 1_990 };
 
 const START = `Start a bash command in the background, in the current working directory, and return at once with its ID. Use it for anything that keeps running, such as a dev server or a watcher, instead of \`&\`, \`nohup\` or \`setsid\` in bash: those escape stop and are not tracked. The command keeps running after your turn ends; read it with bash_output and stop it with bash_stop. A paused sandbox freezes it and a resumed one continues it. At most ${BACKGROUND_LIMITS.running} run at once. Optionally provide a timeout in seconds.`;
 
@@ -135,8 +136,7 @@ export function backgroundTools(host: ToolHost) {
       const read = id.success ? await backgroundOutput(host, await toolWorkspace(host), id.data) : undefined;
 
       if (!read) return text(`No background command has the ID ${args.id}.`, true);
-      const { offset = Math.max(0, read.outputBytes - READ_BYTES) } = args;
-      const slice = outputSlice(read.window, read.outputBytes, offset, READ_BYTES);
+      const slice = outputSlice(read.window, read.outputBytes, args.offset, READ);
       const command = backgroundCommandView(read.row);
 
       const skipped =

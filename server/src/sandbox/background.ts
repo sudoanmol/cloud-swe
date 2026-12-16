@@ -472,26 +472,3 @@ export async function endBackgroundOfDeletedSandbox(host: ToolHost): Promise<boo
 
   return open.length > 0;
 }
-
-/**
- * The part of a command's output from byte `offset`, at most `limit` bytes, out of `window`: the newest output, which
- * ends at byte `outputBytes`. It starts on a character boundary; what was asked for before the window is skipped.
- */
-export function outputSlice(window: string, outputBytes: number, offset: number, limit = Number.POSITIVE_INFINITY) {
-  const bytes = new TextEncoder().encode(window);
-  const windowStart = Math.max(0, outputBytes - bytes.length);
-  let index = Math.min(Math.max(offset, windowStart), outputBytes) - windowStart;
-
-  while (index < bytes.length && ((bytes[index] ?? 0) & 0xc0) === 0x80) index++;
-  let end = Math.min(bytes.length, index + limit);
-
-  while (end < bytes.length && ((bytes[end] ?? 0) & 0xc0) === 0x80) end--;
-
-  return {
-    offset: windowStart + index,
-    end: windowStart + end,
-    outputBytes,
-    skippedBytes: Math.max(0, windowStart - offset),
-    text: new TextDecoder().decode(bytes.subarray(index, end)),
-  };
-}
