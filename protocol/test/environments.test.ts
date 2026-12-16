@@ -9,6 +9,7 @@ import test from 'node:test';
 
 import {
   AnswerSecretRequest,
+  EnvironmentName,
   EnvironmentView,
   HeaderName,
   Hostname,
@@ -22,6 +23,14 @@ import {
 
 const ok = (schema: { safeParse: (value: string) => { success: boolean } }, value: string) =>
   schema.safeParse(value).success;
+
+test('environment names are short lowercase slugs', () => {
+  for (const name of ['dev', 'prod-2', '0', 'a'.repeat(40)]) assert.ok(ok(EnvironmentName, name), name);
+
+  for (const name of ['', '-dev', 'Dev', 'dev_1', 'a'.repeat(41), 'has space', '../x']) {
+    assert.equal(ok(EnvironmentName, name), false, name);
+  }
+});
 
 test('secret names reject platform and shell reserved names', () => {
   for (const name of ['DATABASE_URL', '_x', 'a1', 'A'.repeat(128)]) assert.ok(ok(SecretName, name), name);
