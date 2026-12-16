@@ -4,11 +4,9 @@
  * Purpose: The durable command record and its state machine: storage, cancel markers and the poll that ends every command.
  */
 
-import { Buffer } from 'node:buffer';
-
 import { type CommandRecord, OpenCommandRecord } from '@cloud-swe/protocol';
 import type { WorkspaceRecord } from '@cloud-swe/protocol/storage';
-import { CommandOperation, FileContent, type OpenCommandOperation, ShellProgress } from '@cloud-swe/protocol/tools';
+import { CommandOperation, type OpenCommandOperation, ShellProgress } from '@cloud-swe/protocol/tools';
 import { FileError } from '@earendil-works/pi-durable/env';
 import { type Duration, Effect, Schedule } from 'effect';
 
@@ -42,7 +40,7 @@ const OPEN_PREFIX = 'command-open:';
 
 const commandKey = (taskId: number) => 'command:' + taskId;
 
-const outputKey = (taskId: number) => 'command-output:' + taskId;
+const endKey = (taskId: number) => 'command-end:' + taskId;
 
 const OPEN_KINDS: ReadonlySet<string> = new Set(OpenCommandRecord.options.map((option) => option.shape.kind.value));
 
@@ -140,25 +138,13 @@ export function requestInterruption(host: ToolHost, operation: CommandOperation)
   }));
 }
 
+/** The supervisor's last report, kept whole when the command ended, so a replay hands Pi what the first run did. */
 async function completedProgress(host: ToolHost, operation: CommandOperation): Promise<ShellProgress> {
-  if (operation.record.kind !== 'exited') throw new Error('Command is not terminal');
+  const progress = ShellProgress.parse(await host.storage.get<unknown>(endKey(operation.nativeTaskId)));
 
-  const encoded = FileContent.parse({
-    content: await host.storage.get<unknown>(outputKey(operation.nativeTaskId)),
-  }).content;
+  if (operation.record.kind !== 'exited' || progress.kind !== 'exited') throw new Error('Command is not terminal');
 
-  const output = Buffer.from(encoded, 'base64').toString('utf8');
-
-  return ShellProgress.parse({
-    kind: 'exited',
-    identity: operation.record.identity,
-    output,
-    outputBytes: operation.record.outputBytes,
-    // Exact whenever the stored tail is all the output; a longer output spills by its bytes anyway.
-    outputNewlines: output.split('\n').length - 1,
-    exitCode: operation.record.exitCode,
-    termination: operation.record.termination,
-  });
+  return progress;
 }
 
 export async function writeCancelMarker(
@@ -296,8 +282,8 @@ async function reconcileCommand(
       return {
         operation: await updateOpen(host, operation.nativeTaskId, async (current, tx) => {
           if (verdict.progress.kind === 'exited') {
-            // Separate bounded blob: keep terminal output recoverable even if the sandbox loses /tmp.
-            await tx.put(outputKey(current.nativeTaskId), Buffer.from(verdict.progress.output).toString('base64'));
+            // Kept beside the record, which holds only a tail: the end stays readable if the sandbox loses /tmp.
+            await tx.put(endKey(current.nativeTaskId), verdict.progress);
           }
 
           return { ...current, record: advance(current.record, verdict.progress, Date.now()) };

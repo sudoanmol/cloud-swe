@@ -1,7 +1,7 @@
 /**
  * Path: server/test/supervisor.test.ts
  * Used by: pnpm test.
- * Purpose: Runs the real command supervisor script locally (exit, timeout, signals and output counts), and checks the rules that turn its progress into Pi's output, spill path and verdicts.
+ * Purpose: Runs the real command supervisor script locally (exit, timeout, signals and output counts), and checks the rules that turn its progress into Pi's output, spill path and verdicts, and that a finished command's replay reads back the report it ended with.
  */
 
 import assert from 'node:assert/strict';
@@ -11,10 +11,12 @@ import test from 'node:test';
 
 import { CommandIdentity, type CommandRecord } from '@cloud-swe/protocol';
 import { BACKGROUND_LIMITS } from '@cloud-swe/protocol/background';
-import { ShellProgress } from '@cloud-swe/protocol/tools';
+import { CommandOperation, ShellProgress } from '@cloud-swe/protocol/tools';
+import { Effect } from 'effect';
 
-import { judge, type OpenRecord } from '../src/sandbox/command-records.ts';
+import { judge, type OpenRecord, pollCommand, saveCommand } from '../src/sandbox/command-records.ts';
 import { commandPrefix, outputChunk, spilled, supervisorCommand } from '../src/sandbox/runner.ts';
+import { memoryStorage } from './fakes.ts';
 
 // Runs the real supervisor script locally. A 600 s test would prove the same thing slowly: the old limit was a
 // default timer, so a command with no timeout must end by exit alone and one with a timeout must still be stopped.
@@ -134,4 +136,62 @@ test("a prepared command's first progress advances it, even a heartbeat 0 read l
   assert.equal(judge(record, late, limits, 60_000).kind, 'advanced');
   assert.equal(judge(record, null, limits, 60_000).kind, 'silent');
   assert.equal(judge({ ...record, kind: 'running' }, late, limits, 60_000).kind, 'silent');
+});
+
+test('a finished command replayed after a restart hands Pi the report it ended with', async (t) => {
+  const identity = CommandIdentity.parse({ workspaceId: crypto.randomUUID(), operationId: crypto.randomUUID() });
+  const workspace = { id: identity.workspaceId, sessionId: crypto.randomUUID(), provider: 'docker', sandboxId: 'test' };
+
+  const host = {
+    env: {
+      WORKSPACE_BACKEND: 'docker',
+      DOCKER_SANDBOX_URL: 'http://sandbox.test',
+      DOCKER_SANDBOX_TOKEN: 'dummy-token',
+    },
+    storage: memoryStorage(),
+  };
+
+  // Output that outran the kept window, so the counts can't be worked out again from the text that is left.
+  const ended = ShellProgress.parse({
+    kind: 'exited',
+    identity,
+    output: 'the last line\n',
+    outputBytes: 70_000,
+    outputNewlines: 3_000,
+    droppedEndsWithNewline: true,
+    exitCode: 0,
+    termination: 'exit',
+  });
+
+  const started = CommandOperation.parse({
+    record: {
+      kind: 'running',
+      identity,
+      cancelRequested: false,
+      heartbeat: 1,
+      lastSeenAt: Date.now(),
+      output: '',
+      outputBytes: 0,
+    },
+    nativeTaskId: 1,
+    toolCallId: 'call',
+    messageOperationId: crypto.randomUUID(),
+    runId: crypto.randomUUID(),
+    intent: '{}',
+  });
+
+  // SAFETY: the poll uses the env and storage members above only, and validates its stored records itself.
+  const poll = (operation: CommandOperation) =>
+    Effect.runPromise(pollCommand(host as never, workspace as never, operation, { every: '5 millis', deadline: 2000 }));
+
+  // SAFETY: as for poll.
+  await saveCommand(host as never, started);
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ content: JSON.stringify(ended) }));
+  const first = await poll(started);
+  assert.deepEqual(first.progress, ended);
+
+  // The exit is saved and Pi never got it. The replay reads the Thread's own copy: the sandbox may have lost the file.
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
+  const replayed = await poll(first.operation);
+  assert.deepEqual(replayed.progress, ended);
 });
