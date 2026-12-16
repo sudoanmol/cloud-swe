@@ -4,7 +4,7 @@
 
   The cast: a run that is already working, which may end in a failure; U, a message the user
   queues behind it; A, the user's answer to a question the agent asked, which the server
-  delivers as a message of its own; and one cancel of the run.
+  delivers as a message of its own; and one cancel, of the run or of one waiting input.
 
   Promises:
     SubmitOnce        an operation is handed to Pi at most once, whatever is retried
@@ -49,7 +49,8 @@
   is a .cfg that must fail.
 
   Left out: rewind, compaction, attachments, the queue limit, more than one of each input, and
-  a model change. Modes are left out too: U and A are never refused as busy (A is a steer). So is
+  a model change. A cancel of a waiting input that Pi places before the cancel reaches it aborts
+  that input's whole run in the code; here it aborts the input alone. Modes are left out too: U and A are never refused as busy (A is a steer). So is
   the way out of a message refused on a retry: a stored intent that Pi refuses as busy (a `reject`
   message), whose upload is gone, or whose conversation has no usable model is withdrawn or
   refused, and the client sends it again as a new message. A notice write admitted behind a
@@ -62,13 +63,17 @@
 
   Run it: pnpm verify
 
-  Last confirmed against the code on 2026-12-14: messageState reads Pi's run (LiveDoc.run) with its retry, and with
-  nothing placed reports a waiting input as running only while that run exists, else the run that ended
-  (ReadsRunning); with no current-message pointer it still reports that ended run. RunFails models a failed run's
-  queued inputs, which ended-run.test.ts replays. Admission now refuses an operation ID a cancel or rewind took
-  before waking the sandbox, which is the same refusal earlier; a message Pi refuses as busy also puts its images back
-  among the unsent uploads, outside this model. Earlier confirmations (2026-12-12): the title, the steer mark and the
-  ended run read or write only fields no guard here reads.
+  Last confirmed against the code on 2026-12-15: a cancel names a run ID, and admitCancellation finds its target
+  among the pending inputs. A target Pi placed, or the earlier run, takes every pending input with it (CancelAdmit); a
+  waiting target is withdrawn alone (CancelQueued, cancellationScope); a run that failed is no target, so its cancel
+  is refused as run_not_active and the inputs behind it stay. Until this date CancelAdmit froze every pending input
+  whenever any was pending, which let a cancel take the inputs waiting behind a failed run. A refused message's images
+  go back among the unsent uploads on any attempt, outside this model. Earlier (2026-12-14): messageState reads Pi's
+  run (LiveDoc.run) with its retry, and with nothing placed reports a waiting input as running only while that run
+  exists, else the run that ended (ReadsRunning); with no current-message pointer it still reports that ended run.
+  RunFails models a failed run's queued inputs, which ended-run.test.ts replays. Admission refuses an operation ID a
+  cancel or rewind took before waking the sandbox, which is the same refusal earlier. Earlier (2026-12-12): the
+  title, the steer mark and the ended run read or write only fields no guard here reads.
 *)
 EXTENDS Naturals, FiniteSets
 
@@ -95,8 +100,8 @@ VARIABLES
   delivered,  \* the answer's record is marked delivered
   admitted,   \* the delivery got its admission back and has yet to mark the record
   cancel,     \* the stored cancellation: none, prepared, accepted
-  scope,      \* the inputs it froze at admission
-  restored,   \* those of them still queued then: the ones it withdraws
+  scope,      \* what it froze at admission: inputs, and "R" when it stops the run
+  restored,   \* the inputs among them still queued then: the ones it withdraws
   step,       \* where its execution is: idle, abort, note, interrupt, accept
   canceller,  \* the client that cancels: start, sent, told (unconfirmed), done, gaveUp
   notice,     \* the withdrawn answer was written into the conversation as a notice
@@ -110,11 +115,14 @@ vars == <<intent, pi, seen, submits, gate, phase, sender, busy, answered, delive
 Pending(m) == pi[m] \in {"queued", "placed"}
 Active == busy \/ \E m \in Msgs : Pending(m)
 
+\* A run a cancel can stop: the earlier one, or one that placed an input.
+Stoppable == busy \/ \E m \in Msgs : pi[m] = "placed"
+
 \* messageState(): a stored intent Pi does not hold, with nobody admitting it right now.
 Uncertain == \E m \in Msgs : intent[m] = "prepared" /\ pi[m] = "none" /\ gate # m
 
 \* messageState(): a cancellation that has not finished with the run it froze.
-Cancelling == cancel = "prepared" /\ (busy \/ \E m \in scope : pi[m] = "placed")
+Cancelling == cancel = "prepared" /\ (("R" \in scope /\ busy) \/ \E m \in scope \cap Msgs : pi[m] = "placed")
 
 \* admissionRefusal(): session_settling. It runs only for a new message, so it never refuses a retry
 \* of a stored intent (the refusals a retry can still meet are under Left out).
@@ -290,19 +298,35 @@ RunFails ==
 
 ---- \* admitCancellation() under the gate, then executeCancellation() outside it
 
-\* The scope is frozen: every pending input, with the run. Nothing left to cancel answers the client.
+\* A cancel that names the run. With a run to stop, the scope is frozen: the run and every pending
+\* input. With none, the client is answered run_not_active: a run that failed is over, and the
+\* inputs waiting behind it stay where they are.
 CancelAdmit ==
   /\ gate = "free" /\ canceller = "sent" /\ cancel = "none"
-  /\ IF Active
+  /\ IF Stoppable
        THEN /\ cancel' = "prepared"
-            /\ scope' = {m \in Msgs : Pending(m)}
+            /\ scope' = {"R"} \cup {m \in Msgs : Pending(m)}
             /\ restored' = {m \in Msgs : pi[m] = "queued"}
             /\ step' = "abort"
             /\ UNCHANGED canceller
        ELSE /\ canceller' = "done"
-            /\ UNCHANGED <<cancel, scope, restored, step, failedRun>>
+            /\ UNCHANGED <<cancel, scope, restored, step>>
   /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, sender, busy, answered, delivered, admitted,
                  notice, editor, crashes, fails, failedRun>>
+
+\* A cancel that names a waiting input instead (cancellationScope): it is withdrawn alone, and the
+\* run, if there is one, goes on. This is also what a cancel does in the moment before Pi places the
+\* first input of a new run, when the session shows that input's run. Which one the person names is
+\* their choice, so it has no fairness.
+CancelQueued(m) ==
+  /\ gate = "free" /\ canceller = "sent" /\ cancel = "none"
+  /\ pi[m] = "queued"
+  /\ cancel' = "prepared"
+  /\ scope' = {m}
+  /\ restored' = {m}
+  /\ step' = "abort"
+  /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, sender, busy, answered, delivered, admitted,
+                 canceller, notice, editor, crashes, fails, failedRun>>
 
 \* A retry of a cancellation that did not finish executes it again.
 CancelRetry ==
@@ -319,8 +343,8 @@ CancelAbort(m) ==
                  cancel, scope, restored, step, canceller, notice, editor, crashes, fails, failedRun>>
 
 CancelAborted ==
-  /\ step = "abort" /\ \A m \in scope : ~Pending(m)
-  /\ busy' = FALSE
+  /\ step = "abort" /\ \A m \in scope \cap Msgs : ~Pending(m)
+  /\ busy' = (busy /\ "R" \notin scope)
   /\ step' = IF NoticeAfterStop THEN "interrupt" ELSE "note"
   /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, sender, answered, delivered, admitted,
                  cancel, scope, restored, canceller, notice, editor, crashes, fails, failedRun>>
@@ -377,7 +401,7 @@ Next ==
   \/ MarkDelivered
   \/ \E m \in Msgs : Place(m) \/ Finish(m)
   \/ RunEnds \/ RunFails
-  \/ CancelAdmit \/ CancelRetry \/ (\E m \in Msgs : CancelAbort(m)) \/ CancelAborted
+  \/ CancelAdmit \/ CancelRetry \/ (\E m \in Msgs : CancelQueued(m) \/ CancelAbort(m)) \/ CancelAborted
   \/ CancelNoted \/ CancelInterrupted \/ CancelUnconfirmed \/ CancelAccept
   \/ Crash
 
@@ -402,7 +426,8 @@ TypeOK ==
   /\ sender \in {"start", "sent", "done", "gaveUp"}
   /\ canceller \in {"start", "sent", "told", "done", "gaveUp"}
   /\ busy \in BOOLEAN /\ answered \in BOOLEAN /\ delivered \in BOOLEAN /\ admitted \in BOOLEAN
-  /\ cancel \in {"none", "prepared", "accepted"} /\ scope \subseteq Msgs /\ restored \subseteq scope
+  /\ cancel \in {"none", "prepared", "accepted"}
+  /\ scope \subseteq Msgs \cup {"R"} /\ restored \subseteq scope \cap Msgs
   /\ step \in {"idle", "abort", "note", "interrupt", "accept"}
   /\ notice \in BOOLEAN /\ editor \in BOOLEAN
   /\ crashes \in 0..MaxCrashes /\ fails \in 0..MaxFails /\ failedRun \in BOOLEAN
