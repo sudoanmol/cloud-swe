@@ -1,7 +1,7 @@
 /**
  * Path: server/test/ended-run.test.ts
  * Used by: pnpm test.
- * Purpose: Once nothing runs, the session and its list row report the run of the message Pi placed last, as it ended: not a message taken back while it waited, and not a steer that ran before an earlier follow-up.
+ * Purpose: Once nothing runs, the session and its list row report the run of the message Pi placed last, as it ended: not a message taken back while it waited, not one left waiting behind a run that failed, and not a steer that ran before an earlier follow-up.
  */
 
 import assert from 'node:assert/strict';
@@ -82,6 +82,55 @@ test(
         assert.equal(run.runId, first.runId);
         assert.equal(run.kind === 'failed' && run.code, 'auth');
       });
+    } finally {
+      await t.close();
+    }
+  },
+);
+
+test(
+  'a follow-up left waiting behind a run that failed reads the failure, and the next message runs it',
+  { timeout: 120_000 },
+  async () => {
+    const t = await heldRig();
+
+    try {
+      const first = await t.send('first input');
+      await t.call(0);
+      const waiting = await t.send('waits behind the failure', 'followUp');
+
+      // A 401 is not retried, so the turn fails at once, and Pi keeps the follow-up queued until the next input.
+      (await t.call(0)).finish(providerError(401, 'authentication_error', 'invalid x-api-key'));
+
+      const stranded = await waitFor(
+        () => t.getSession(),
+        (s) => s.run.kind === 'failed',
+      );
+
+      assert.equal(stranded.run.kind === 'failed' && stranded.run.runId, first.runId);
+      assert.equal(stranded.run.kind === 'failed' && stranded.run.code, 'auth');
+      assert.deepEqual(
+        stranded.pending.map(({ operationId, status }) => ({ operationId, status })),
+        [{ operationId: waiting.operationId, status: 'queued' }],
+      );
+      assert.equal(t.calls.length, 1, 'nothing runs the waiting follow-up on its own');
+
+      await waitFor(async () => {
+        const listed = ListSessionsResponse.parse(await (await t.rig.api('/v1/sessions')).json()).sessions;
+
+        return listed.find(({ id }) => id === t.sessionId)?.run.kind === 'failed' || undefined;
+      });
+
+      // Nothing runs, so a message that refuses a busy session is taken, and Pi runs the waiting one first.
+      const next = await t.send('the next message');
+      const resumed = await t.call(1);
+      assert.ok(resumed.body.includes('waits behind the failure'));
+      resumed.finish();
+
+      const last = await t.call(2);
+      assert.ok(last.body.includes('the next message'));
+      last.finish();
+      await settled(t, (run) => assert.deepEqual(run, { kind: 'completed', runId: next.runId }));
     } finally {
       await t.close();
     }

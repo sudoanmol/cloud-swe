@@ -78,6 +78,21 @@ const waitingIds = async (storage: KvReader) => (await readParsed(storage, 'uplo
 const keysOf = (attachment: StoredAttachment | undefined) =>
   [attachment?.model?.key, attachment?.original?.key].filter((key) => key !== undefined);
 
+/** Stores the unsent uploads, oldest first, and removes those past the bound; returns their files, now owed a delete. */
+async function keepUnsent(tx: DurableObjectTransaction, waiting: string[]): Promise<string[]> {
+  const evicted = waiting.splice(0, Math.max(0, waiting.length - UNSENT_UPLOAD_LIMIT));
+
+  const files = await Promise.all(
+    evicted.map(async (old) => keysOf(await readParsed(tx, attachmentKey(old), StoredAttachment))),
+  );
+
+  await tx.put('uploads', StoredUploads.parse({ ids: waiting }));
+  await tx.delete(evicted.map(attachmentKey));
+  await oweDeletes(tx, files.flat());
+
+  return files.flat();
+}
+
 type Size = { width: number; height: number } | undefined;
 
 const sized = (width: number, height: number): Size => (width > 0 && height > 0 ? { width, height } : undefined);
@@ -263,22 +278,8 @@ export async function recordUpload(
       return { existing: kept, removed: true };
     }
 
-    const evicted: string[] = [];
+    const keys = saved ? [] : await keepUnsent(tx, [...(await waitingIds(tx)), id]);
 
-    if (!saved) {
-      const waiting = [...(await waitingIds(tx)), id];
-
-      evicted.push(...waiting.splice(0, Math.max(0, waiting.length - UNSENT_UPLOAD_LIMIT)));
-      await tx.put('uploads', StoredUploads.parse({ ids: waiting }));
-    }
-
-    const files = await Promise.all(
-      evicted.map(async (old) => keysOf(await readParsed(tx, attachmentKey(old), StoredAttachment))),
-    );
-
-    const keys = files.flat();
-
-    await tx.delete(evicted.map(attachmentKey));
     await tx.put(
       attachmentKey(id),
       StoredAttachment.parse({
@@ -288,7 +289,6 @@ export async function recordUpload(
         [file]: stored,
       }),
     );
-    await oweDeletes(tx, keys);
 
     return { existing: undefined, removed: keys.length > 0 };
   });
@@ -400,19 +400,20 @@ export async function linkImages(
 /**
  * What Pi gets for a message: its text, then a placeholder per image, placed as an entry that names the person's
  * request (`person`) and the images. Each named attachment is marked sent in the same transaction, so it is never
- * evicted: every later model request fetches it again. Undefined when an attachment is not one of this session's or
+ * evicted: every later model request fetches it again. `marked` lists the ones this call marked, which the message's
+ * intent keeps for `unmarkSent` if Pi refuses the message. Undefined when an attachment is not one of this session's or
  * has no model copy.
  */
 export async function messageInput(
   host: { storage: DurableObjectStorage },
   request: { operationId: string; text: string; attachments?: readonly string[] | undefined },
   person: boolean,
-): Promise<{ content: string | (TextContent | ImageContent)[]; entry?: InputEntry } | undefined> {
+): Promise<{ content: string | (TextContent | ImageContent)[]; entry?: InputEntry; marked: string[] } | undefined> {
   const { text, attachments = [] } = request;
   const operationId = person ? request.operationId : undefined;
 
   if (attachments.length === 0)
-    return { content: text, entry: operationId === undefined ? undefined : userEntry(operationId, []) };
+    return { content: text, entry: operationId === undefined ? undefined : userEntry(operationId, []), marked: [] };
 
   const images = await host.storage.transaction(async (tx) => {
     const found: { id: string; mediaType: MediaType; saved: StoredAttachment }[] = [];
@@ -451,7 +452,32 @@ export async function messageInput(
       operationId,
       images.map(({ id, mediaType }) => ({ id, mediaType })),
     ),
+    marked: images.filter(({ saved }) => !saved.sent).map(({ id }) => id),
   };
+}
+
+/**
+ * Undoes `messageInput`'s marks for a message Pi refused: the attachments it marked go back to the unsent uploads, as
+ * the newest, so the bound can evict them again. No other message names them, since they were unsent until this one.
+ * Uploads that arrived meanwhile may push the oldest past the bound, whose files go into the outbox.
+ */
+export async function unmarkSent(storage: DurableObjectStorage, marked: readonly string[]): Promise<void> {
+  if (marked.length === 0) return;
+
+  await storage.transaction(async (tx) => {
+    const unsent: string[] = [];
+
+    for (const id of marked) {
+      const saved = await readParsed(tx, attachmentKey(id), StoredAttachment);
+
+      if (saved?.sent) {
+        await tx.put(attachmentKey(id), StoredAttachment.parse({ ...saved, sent: false }));
+        unsent.push(id);
+      }
+    }
+
+    await keepUnsent(tx, [...(await waitingIds(tx)).filter((id) => !unsent.includes(id)), ...unsent]);
+  });
 }
 
 const userEntry = (

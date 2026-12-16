@@ -7,13 +7,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { SessionCreation } from '@cloud-swe/protocol/storage';
+import { SessionCreation, WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import { Effect, Fiber } from 'effect';
 import { TestClock } from 'effect/testing';
 
 import { inspectWorkspace, provisionWorkspace, waitForWorkspace } from '../src/workspaces/index.ts';
 import { timingSettings, workspaceSettings } from '../src/workspaces/settings.ts';
-import { checkSandboxListing } from './sandbox-live.ts';
+import { sandboxLedger } from './rig.ts';
+import { checkDeleteGone, checkDeletePaused, checkSandboxAdapter, checkSandboxListing } from './sandbox-live.ts';
 
 const sandboxId = 'fa879d6e-bd71-48df-a621-f070c8df45da';
 
@@ -91,32 +92,66 @@ test('cancellation stops scheduled readiness polling', async (t) => {
   );
 });
 
-test('Docker double provisions one isolated directory per workspace and rejects wrong authentication', async () => {
-  const config = {
-    WORKSPACE_BACKEND: 'docker',
-    DOCKER_SANDBOX_URL: process.env.DOCKER_SANDBOX_URL,
-    DOCKER_SANDBOX_TOKEN: process.env.DOCKER_SANDBOX_TOKEN,
-  } satisfies Parameters<typeof inspectWorkspace>[0];
+test(
+  'the Docker double provisions idempotently, passes the checks every provider must, and refuses a wrong token',
+  { timeout: 120_000 },
+  async () => {
+    const config = {
+      WORKSPACE_BACKEND: 'docker',
+      DOCKER_SANDBOX_URL: process.env.DOCKER_SANDBOX_URL,
+      DOCKER_SANDBOX_TOKEN: process.env.DOCKER_SANDBOX_TOKEN,
+    } satisfies Parameters<typeof inspectWorkspace>[0];
 
-  const input = creation();
-  const catalogId = crypto.randomUUID();
-  assert.equal(await Effect.runPromise(inspectWorkspace(config, input.workspaceId)), 'deleted', 'not provisioned yet');
-  assert.equal(await Effect.runPromise(provisionWorkspace(config, input, catalogId)), input.workspaceId);
-  assert.equal(
-    await Effect.runPromise(provisionWorkspace(config, input, catalogId)),
-    input.workspaceId,
-    'provisioning is idempotent',
-  );
-  assert.equal(await Effect.runPromise(inspectWorkspace(config, input.workspaceId)), 'running');
-  await checkSandboxListing(config, catalogId, input.workspaceId);
-  await assert.rejects(Effect.runPromise(inspectWorkspace(config, 'not-a-workspace-id')), {
-    _tag: 'WorkspaceError',
-    reason: 'invalid_response',
-  });
-  await assert.rejects(
-    Effect.runPromise(inspectWorkspace({ ...config, DOCKER_SANDBOX_TOKEN: 'wrong-token' }, input.workspaceId)),
-  );
-});
+    const input = creation();
+    const catalogId = crypto.randomUUID();
+    const sandboxes = sandboxLedger();
+    sandboxes.add(input.workspaceId);
+
+    try {
+      assert.equal(await Effect.runPromise(inspectWorkspace(config, input.workspaceId)), 'deleted', 'not provisioned');
+      assert.equal(await Effect.runPromise(provisionWorkspace(config, input, catalogId)), input.workspaceId);
+      assert.equal(
+        await Effect.runPromise(provisionWorkspace(config, input, catalogId)),
+        input.workspaceId,
+        'provisioning is idempotent',
+      );
+      assert.equal(await Effect.runPromise(inspectWorkspace(config, input.workspaceId)), 'running');
+      await checkSandboxListing(config, catalogId, input.workspaceId);
+      await assert.rejects(Effect.runPromise(inspectWorkspace(config, 'not-a-workspace-id')), {
+        _tag: 'WorkspaceError',
+        reason: 'invalid_response',
+      });
+      // The double answers 401, which is a refusal: nothing was acted on.
+      await assert.rejects(
+        Effect.runPromise(inspectWorkspace({ ...config, DOCKER_SANDBOX_TOKEN: 'wrong-token' }, input.workspaceId)),
+        { _tag: 'WorkspaceError', reason: 'refused' },
+      );
+
+      // The same checks E2B passes in e2b-live.test.ts, so the double every Docker test trusts stays at parity.
+      const workspace = WorkspaceRecord.parse({
+        id: input.workspaceId,
+        sessionId: input.sessionId,
+        provider: 'docker',
+        sandboxId: input.workspaceId,
+      });
+
+      await checkSandboxAdapter(config, workspace);
+
+      // `stop` is the double's stand-in for an E2B pause.
+      const stopped = await fetch(new URL(`/workspaces/${input.workspaceId}/stop`, config.DOCKER_SANDBOX_URL), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${config.DOCKER_SANDBOX_TOKEN ?? ''}`, 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+
+      assert.equal(stopped.status, 200);
+      await checkDeletePaused(config, input.workspaceId);
+      await checkDeleteGone(config, input.workspaceId);
+    } finally {
+      await sandboxes.deleteAll();
+    }
+  },
+);
 
 test('the run deadline is three keep-alive intervals, and nonsense settings are refused', () => {
   assert.equal(workspaceSettings({ MAX_SANDBOXES: '2', KEEPALIVE_INTERVAL_SECONDS: '1' }).ttlSeconds, 3);

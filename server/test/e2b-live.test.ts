@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
-import { CreateSessionResponse, OperationReceipt, Session } from '@cloud-swe/protocol';
+import { CreateSessionResponse, OperationReceipt, Session, Snapshot } from '@cloud-swe/protocol';
 import { BackgroundCommand, BackgroundOutput } from '@cloud-swe/protocol/background';
 import { Changes, GitRefs } from '@cloud-swe/protocol/changes';
 import { DirectoryListing, FileContent, FileSearchResult } from '@cloud-swe/protocol/files';
@@ -27,6 +27,7 @@ import { supervisorCommand } from '../src/sandbox/runner.ts';
 import {
   deleteWorkspace,
   inspectWorkspace,
+  listSandboxes,
   provisionWorkspace,
   recoverOrProvisionWorkspace,
   renewWorkspace,
@@ -55,6 +56,19 @@ const signal = () => AbortSignal.timeout(20_000);
 
 // This run's own Catalog ID, so nothing it lists can be another run's, local dev's or production's sandbox.
 const catalogId = crypto.randomUUID();
+
+/** The E2B sandbox stamped with a workspace's ID, looked up again while E2B's list has not shown it yet. */
+async function sandboxOf(workspaceId: string): Promise<string | undefined> {
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const [found] = await Sandbox.list({ apiKey, query: { metadata: { cloudSweWorkspace: workspaceId } } }).nextItems();
+
+    if (found) return found.sandboxId;
+    // E2B's list takes a moment to show a new sandbox.
+    await setTimeout(250);
+  }
+
+  return undefined;
+}
 
 const creationFor = (template: string) =>
   SessionCreation.parse({
@@ -155,9 +169,22 @@ test(
 );
 
 test('E2B refuses an unknown template with nothing created', { skip: !live, timeout: 60_000 }, async () => {
-  await assert.rejects(run(provisionWorkspace(env, creationFor('cloud-swe-no-such-template'), catalogId)), {
+  // A Catalog ID of this test's own, so a sandbox listed under it can only be one this refusal made.
+  const refusedCatalog = crypto.randomUUID();
+
+  await assert.rejects(run(provisionWorkspace(env, creationFor('cloud-swe-no-such-template'), refusedCatalog)), {
     reason: 'refused',
   });
+
+  // E2B's list takes up to about half a second to show a new sandbox, so keep looking for three seconds.
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const listed = await run(listSandboxes(env, refusedCatalog));
+
+    for (const { sandboxId } of listed) await Sandbox.kill(sandboxId, { apiKey });
+    assert.deepEqual(listed, [], 'the refused create made no sandbox');
+    // A quiet period: nothing should appear in the list while E2B catches up.
+    await setTimeout(250);
+  }
 });
 
 test(
@@ -311,8 +338,17 @@ test(
       assert.ok(refs.head.branch && refs.head.sha, JSON.stringify(refs.head));
       assert.equal(refs.commits[0]?.subject, 'kept');
 
-      // Let the long command start before pausing under it.
-      await setTimeout(3000);
+      // The long command runs, and has started its background process, before the pause lands under it.
+      await waitFor(
+        async () => Snapshot.parse(await read('conversations/1/snapshot')),
+        ({ live: state }) => state.tools.some((tool) => tool.toolCallId === 'long' && tool.outcome.kind === 'running'),
+        60_000,
+      );
+      await waitFor(
+        async () => (await api(`${path}/files/content?path=sleeper.pid`)).status,
+        (status) => status === 200,
+        30_000,
+      );
       assert.equal(await Sandbox.pause(sandboxId, { apiKey }), true);
 
       // The branch only E2B takes: a message resumes the sandbox, and its open command stays open.
@@ -415,6 +451,7 @@ test(
     });
 
     let sandboxId: string | undefined;
+    let workspaceId: string | undefined;
 
     try {
       const base = await mf.ready;
@@ -456,13 +493,8 @@ test(
       };
 
       await message('Sync the environment');
-
-      const [found] = await Sandbox.list({
-        apiKey,
-        query: { metadata: { cloudSweWorkspace: session.workspace.id } },
-      }).nextItems();
-
-      sandboxId = found?.sandboxId;
+      workspaceId = session.workspace.id;
+      sandboxId = await sandboxOf(workspaceId);
       assert.ok(sandboxId, 'the session has a sandbox');
 
       // The agent can read the token with sudo; this is that copy, used from outside.
@@ -486,6 +518,9 @@ test(
       await message('Resume');
       assert.equal(await net(), 200);
     } finally {
+      // A lookup that failed above is tried again, so a sandbox that listed late is still deleted.
+      sandboxId ??= workspaceId === undefined ? undefined : await sandboxOf(workspaceId);
+
       if (sandboxId) await Sandbox.kill(sandboxId, { apiKey });
       await mf.dispose();
       await rm(storage, { recursive: true, force: true });

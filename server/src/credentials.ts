@@ -170,7 +170,8 @@ export class Credentials extends DurableObject<Env> {
     await this.ctx.storage.put('github-identity', GitIdentity.parse(identity));
   }
 
-  // Better Auth's session store. ponytail: an entry nobody reads again stays until overwritten; one user keeps this small.
+  // Better Auth's session store. An expired entry is deleted when it is next read, and the alarm deletes the ones nobody
+  // reads again, such as the rate limiter's per-address counters.
   /** The unexpired entry, or undefined; an expired one is deleted. */
   private async authEntry(key: string) {
     const entry = await readParsed(this.ctx.storage, authKey(key), AuthEntry);
@@ -188,6 +189,8 @@ export class Credentials extends DurableObject<Env> {
   async authSet(key: string, value: string, ttlSeconds?: number) {
     const expiresAt = ttlSeconds ? Date.now() + ttlSeconds * 1000 : null;
     await this.ctx.storage.put(authKey(key), AuthEntry.parse({ value, expiresAt }));
+
+    if (expiresAt !== null) await this.alarmBy(expiresAt);
   }
 
   async authDelete(key: string) {
@@ -221,9 +224,14 @@ export class Credentials extends DurableObject<Env> {
   // exchanges doesn't stay.
   async storeSignInCode(code: string, row: z.input<typeof StoredSignInCode>) {
     await this.ctx.storage.put(SIGN_IN_CODE_PREFIX + code, StoredSignInCode.parse(row));
+    await this.alarmBy(row.expiresAt);
+  }
+
+  /** Makes the alarm ring no later than `time`. */
+  private async alarmBy(time: number) {
     const alarm = await this.ctx.storage.getAlarm();
 
-    if (alarm === null || alarm > row.expiresAt) await this.ctx.storage.setAlarm(row.expiresAt);
+    if (alarm === null || alarm > time) await this.ctx.storage.setAlarm(time);
   }
 
   /** The code's row, deleted in the same step: the input gate holds a second exchange until this one is done. */
@@ -234,13 +242,22 @@ export class Credentials extends DurableObject<Env> {
     return row;
   }
 
+  // Deletes every expired sign-in code and Better Auth entry, and rings again at the earliest expiry left.
   override async alarm() {
     const now = Date.now();
-    const codes = await this.ctx.storage.list({ prefix: SIGN_IN_CODE_PREFIX });
     const pending: number[] = [];
 
-    for (const [key, raw] of codes) {
+    for (const [key, raw] of await this.ctx.storage.list({ prefix: SIGN_IN_CODE_PREFIX })) {
       const { expiresAt } = StoredSignInCode.parse(raw);
+
+      if (expiresAt > now) pending.push(expiresAt);
+      else await this.ctx.storage.delete(key);
+    }
+
+    for (const [key, raw] of await this.ctx.storage.list({ prefix: authKey('') })) {
+      const { expiresAt } = AuthEntry.parse(raw);
+
+      if (expiresAt === null) continue;
 
       if (expiresAt > now) pending.push(expiresAt);
       else await this.ctx.storage.delete(key);

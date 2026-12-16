@@ -17,7 +17,9 @@ const template = Template()
   .runCmd(
     'curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli-archive-keyring.gpg && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list && apt-get update -qq && apt-get install -y -qq gh',
   )
-  .runCmd('curl -fsSL https://deb.nodesource.com/setup_24.x | bash - && apt-get install -y -qq nodejs && npm i -g pnpm')
+  .runCmd(
+    'curl -fsSL https://deb.nodesource.com/setup_24.x | bash - && apt-get install -y -qq nodejs && npm i -g pnpm@11.22.0',
+  )
   .runCmd('curl -fsSL https://get.docker.com | sh && usermod -aG docker user')
   .setEnvs({ PLAYWRIGHT_BROWSERS_PATH: '/opt/playwright' })
   .runCmd('npx -y playwright@latest install --with-deps chromium && chmod -R a+rX /opt/playwright')

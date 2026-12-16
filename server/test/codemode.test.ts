@@ -6,7 +6,6 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { toolResults } from './provider-request.ts';
@@ -56,8 +55,13 @@ return {saved: load('file'), result: await tools.read({path: 'script.txt'})};`);
         (count) => count >= 3,
       );
       assert.equal(dispatches().length, 3);
-      // Let the nested bash command start in the sandbox before the restart.
-      await setTimeout(300);
+      const nested = dispatches()[2];
+      assert.ok(nested);
+      // The nested bash command runs in the sandbox before the restart.
+      await waitFor(
+        () => commandProgress(nested),
+        (progress) => progress?.output.includes('before') === true,
+      );
       await rig.restart();
       assert.equal((await settled()).run.kind, 'completed');
       assert.equal(

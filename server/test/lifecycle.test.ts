@@ -100,12 +100,12 @@ test(
       await rig.accepted(
         await rig.send(session.id, 'go', undefined, rig.bash('printf started; sleep 3; printf survived')),
       );
+      const dispatched = await waitFor(async () => rig.requests('POST', /\/commands$/)[0]);
+      // The command runs before the sandbox stops under it.
       await waitFor(
-        async () => rig.requests('POST', /\/commands$/).length,
-        (count) => count >= 1,
+        () => commandProgress(commandIdentity(dispatched.body)),
+        (progress) => progress?.output.includes('started') === true,
       );
-      // Let the command start before the sandbox stops under it.
-      await setTimeout(600);
       const before = rig.requests('POST', /\/resume$/).length;
       await rig.sandbox(id, '/stop', '{}');
 
@@ -123,20 +123,33 @@ test(
       );
       await rig.sandbox(id, '/stop', '{}');
 
-      // Reads may show a cached state for up to 15 s (FRESH_MS) after a silent pause, so wait past it.
+      // Reads cache the sandbox's state for 200 ms here (SANDBOX_STATE_CACHE_MS), so a silent pause shows after that.
       await waitFor(
         () => rig.session(session.id),
         (s) => s.workspace.state === 'stopped',
       );
       const resumed = rig.requests('POST', /\/resume$/).length;
 
+      // Hold the resume, so the sandbox stays starting for as long as the test looks.
+      const { promise: resumeHeld, resolve: releaseResume } = Promise.withResolvers<void>();
+
+      rig.setIntercept(async ({ method, path }) => {
+        if (method === 'POST' && path.endsWith('/resume')) await resumeHeld;
+
+        return undefined;
+      });
+
       const pending = rig.send(session.id, 'again', undefined, rig.bash('printf resumed'));
 
       // The resuming sandbox is reported as starting.
-      await waitFor(
-        () => rig.session(session.id),
-        (s) => s.workspace.state === 'starting',
-      );
+      try {
+        await waitFor(
+          () => rig.session(session.id),
+          (s) => s.workspace.state === 'starting',
+        );
+      } finally {
+        releaseResume();
+      }
 
       await rig.accepted(await pending);
       await waitFor(
@@ -237,7 +250,11 @@ test(
   'an orphaned command is stopped by the reconcile job after a Worker restart, with no client request',
   { timeout: 90_000 },
   async () => {
-    const rig = await lifecycleRig();
+    const rig = await lifecycleRig({
+      COMMAND_RECONCILE_MS: '500',
+      COMMAND_STOP_MS: '1500',
+      COMMAND_SILENCE_MS: '2500',
+    });
 
     try {
       const session = await rig.create();
@@ -256,8 +273,11 @@ test(
       const dispatched = await waitFor(async () => rig.requests('POST', /\/commands$/)[0]);
       const identity = commandIdentity(dispatched.body);
 
-      // Let the command start in the sandbox before cancelling it.
-      await setTimeout(500);
+      // The command runs in the sandbox before it is cancelled.
+      await waitFor(
+        () => commandProgress(identity),
+        (progress) => progress?.output.includes('started') === true,
+      );
 
       const cancelled = await rig.api(`/v1/sessions/${session.id}/conversations/1/cancel`, {
         operationId: crypto.randomUUID(),

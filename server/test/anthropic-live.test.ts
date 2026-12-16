@@ -80,12 +80,7 @@ test(
       const done = await rig.session(session.id);
 
       // The events after the run ended can trail the server's state by a frame.
-      let snapshot = await rig.snapshot(session.id);
-
-      while (!sameState(stream.held().snapshot, snapshot)) {
-        await stream.next();
-        snapshot = await rig.snapshot(session.id);
-      }
+      const snapshot = await stream.converge(() => rig.snapshot(session.id), 60_000);
 
       await stream.close();
 
@@ -124,6 +119,7 @@ test(
         assert.ok(done.usage.cost.total > before.usage.cost.total, 'the cost grew');
 
         const stored = await storedText(rig.storage);
+        assert.ok(stored.includes('live-check.txt'), 'the scan finds the stored message');
         assert.equal(stored.includes(key), false, 'no Thread stores the key');
       });
     } finally {
@@ -248,9 +244,11 @@ test(
     const rig = await lifecycleRig();
     const wrong = `sk-ant-api03-wrong-${crypto.randomUUID()}`;
     const answers: { status: number; text: string }[] = [];
+    // Recorded here and asserted after the run: an assert inside the handler fails Miniflare's fetch, not the test.
+    const sentKeys: Array<string | null> = [];
 
     rig.setAnswer(async (body, request) => {
-      assert.equal(request.headers.get('x-api-key'), wrong, "the account's saved key is the one sent");
+      sentKeys.push(request.headers.get('x-api-key'));
       const response = await toAnthropic(body, request);
       const text = await response.text();
       answers.push({ status: response.status, text });
@@ -277,13 +275,16 @@ test(
         'one request, not retried',
       );
 
+      assert.deepEqual(sentKeys, [wrong], "the account's saved key is the one sent");
       const provider = ProviderError.parse(JSON.parse(answers[0]?.text ?? ''));
+      const stored = await storedText(rig.storage);
+      assert.ok(stored.includes('Say hi'), 'the scan finds the stored message');
 
       const responses = [
         JSON.stringify(failed),
         await (await rig.api(rig.conversation(session.id) + '/snapshot')).text(),
         await (await rig.api(rig.conversation(session.id) + '/history?limit=100')).text(),
-        await storedText(rig.storage),
+        stored,
       ];
 
       for (const text of responses) {
@@ -398,7 +399,7 @@ test(
     assert.equal(session?.titleFrom, null);
     assert.ok(title.length > 0 && title.length <= SESSION_TITLE_LIMIT, title);
     assert.equal(title.includes('\n'), false);
-    assert.notEqual(title, text.split('\n')[0]);
+    assert.notEqual(title, 'hey so the session list', 'the model replaced the provisional title');
     assert.doesNotMatch(title, /cloud-swe|sudoanmol/i, 'no repository name');
     assert.doesNotMatch(title, /\bPR\b|pull request/i, 'no incidental instruction');
   },

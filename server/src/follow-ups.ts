@@ -4,7 +4,7 @@
  * Purpose: Requests a person decides later (questions, secret requests): their records in Thread storage, the list clients see, and the delivery of each outcome to the agent as one message.
  */
 
-import { SubmitMessageRequest } from '@cloud-swe/protocol';
+import { FOLLOW_UP_LIMIT, SubmitMessageRequest } from '@cloud-swe/protocol';
 import type { Context } from '@earendil-works/chord/context';
 import type { ToolExecutionApi } from '@earendil-works/pi-durable';
 import type { z } from 'zod';
@@ -153,12 +153,17 @@ export function followUps<
       return (await list(storage)).filter((stored) => kind.isOpen(kind.item(stored))).length;
     },
 
-    /** Open items plus the newest ones that are no longer open, oldest first. */
+    /**
+     * Open items plus the newest ones that are no longer open, oldest first, never more than `FOLLOW_UP_LIMIT`: tool
+     * calls filed in parallel can pass the tools' open cap, and a longer list would fail the session's schema.
+     */
     async visible(storage: KvLister): Promise<Item[]> {
       const all = (await list(storage)).map(kind.item);
-      const closed = all.filter((item) => !kind.isOpen(item)).slice(-RECENT);
+      const open = all.filter((item) => kind.isOpen(item)).slice(0, FOLLOW_UP_LIMIT);
+      const room = Math.min(RECENT, FOLLOW_UP_LIMIT - open.length);
+      const closed = room > 0 ? all.filter((item) => !kind.isOpen(item)).slice(-room) : [];
 
-      return all.filter((item) => kind.isOpen(item) || closed.includes(item));
+      return all.filter((item) => open.includes(item) || closed.includes(item));
     },
 
     /** Delivers every outcome still owed. Returns whether any remains. */

@@ -19,6 +19,8 @@
     - A replacement sandbox. It is admitted like a creation, so a spare box stands for it.
     - A create that times out and lands later, making a second sandbox for one creation.
     - The orphan sweep, the 15 s state cache, and an inspect that fails (it writes nothing).
+    - The provider's `starting` state. inspect() writes it as running with no cap check, and wake()
+      skips claim() for it; here it is live = running, which a resume reads the same way.
 
   The first five switches each bring back a bug this model found (2026-11-29 and 30) and the
   code has since fixed. LateRequests and RenewResumes are guesses about the provider that the cap
@@ -32,10 +34,12 @@
   SandboxCap.cfg takes about half a minute with two boxes (12 million states). Three boxes with
   Max = 2 take far longer; run them by hand.
 
-  Last confirmed against the code on 2026-12-03 (client activity added: the app's files and
-  changes reads wake a stopped sandbox through resume(), under the cap, read, then renew its deadline,
-  the new RenewSend and RenewLands steps; removing fillSummaries and reading() in catalog-store.ts
-  leaves runningCount and the cap guards unchanged).
+  Last confirmed against the code on 2026-12-14. No change to create.ts, workspace-lifecycle.ts or
+  catalog-store.ts since 2026-12-03; two steps were made to match the code: ResumeApply checks the
+  cap for a resume that read the box stopped only when its entry is stored stopped, as takeSlot()
+  does (it was stricter), and RenewSend also covers the final keep-alive tick, which renews an entry
+  stored stopped. Earlier (2026-12-03): client activity wakes a stopped sandbox through resume(),
+  under the cap, reads, then renews its deadline (RenewSend, RenewLands).
 *)
 EXTENDS Naturals, FiniteSets
 
@@ -259,8 +263,9 @@ ResumeApply(b) ==
               /\ stored' = TakeSlot(corrected, b)
               /\ resume' = [resume EXCEPT ![b] = IF NoSlot(corrected, b) THEN "roomRunning" ELSE "idle"]
               /\ UNCHANGED <<renew, req, pseen>>
-         [] seen = "stopped" /\ ~FullIn(corrected, {b}) -> SendResume(corrected, b)
-         [] seen = "stopped" /\ FullIn(corrected, {b}) ->
+         \* takeSlot() checks the cap only for an entry stored as stopped: one stored as running holds its slot.
+         [] seen = "stopped" /\ ~(corrected[b] = "stopped" /\ FullIn(corrected, {b})) -> SendResume(corrected, b)
+         [] seen = "stopped" /\ corrected[b] = "stopped" /\ FullIn(corrected, {b}) ->
               \* hasRoom() goes to the provider to correct the count before it refuses.
               /\ stored' = corrected
               /\ resume' = [resume EXCEPT ![b] = "room"]
@@ -372,13 +377,13 @@ KeepFails(b) ==
 ---- \* clientActivity(): the app reads files or changes
 
 \* Its resume() is ResumeStart and the steps after it, as for a message: a stopped entry comes back
-\* only under the cap, and no run starts. Once that left the entry counted as running, the read runs
-\* (a SandboxCall) and then sets the deadline to the idle TTL with E2B's setTimeout. Nothing holds
-\* the box in between: it may pause, an inspect may give its slot away and another box may take it
-\* before the renew lands.
+\* only under the cap, and no run starts. The read runs (a SandboxCall) and then sets the deadline to
+\* the idle TTL with E2B's setTimeout. Nothing holds the box in between: it may pause, an inspect may
+\* give its slot away and another box may take it before the renew lands. A run's final keep-alive
+\* tick (keepAlive 'finished') sends the same renew whatever the entry's state, stopped included.
 RenewSend(b) ==
   /\ renew[b] = "idle"
-  /\ stored[b] = "running"
+  /\ stored[b] \in {"running", "stopped"}
   /\ resume[b] = "idle"
   /\ renew' = [renew EXCEPT ![b] = "flying"]
   /\ UNCHANGED <<live, stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>

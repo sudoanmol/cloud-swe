@@ -20,7 +20,7 @@ import { z } from 'zod';
 import { DockerWorkspaceInfo } from '../src/workspaces/docker.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { answerTitle, generatedTitle, modelAnswer, providerError } from './model-answer.ts';
-import { callApi, headers, model, runEnded, storedText, waitFor } from './rig.ts';
+import { callApi, headers, model, runEnded, sandboxLedger, storedText, waitFor } from './rig.ts';
 import { runtime, type RuntimeOptions } from './runtime.ts';
 import { TOOL_NAMES } from './tool-names.ts';
 
@@ -38,13 +38,19 @@ test(
     let release: (() => void) | undefined;
     let failProvider = false;
     let firstRequest: string | undefined;
+    // Recorded here and asserted after the run: an assert inside the handler fails Miniflare's fetch, not the test.
+    const strayHosts: string[] = [];
+    const wrongKeys: Array<string | null> = [];
+    const wrongPaths: string[] = [];
+    const sandboxes = sandboxLedger();
 
     const dev = {
       outboundService: {
         type: 'fetcher',
         handler: async (request) => {
           if (new URL(request.url).hostname !== 'api.anthropic.com') {
-            assert.equal(new URL(request.url).hostname, 'sandbox');
+            if (new URL(request.url).hostname !== 'sandbox') strayHosts.push(new URL(request.url).hostname);
+            sandboxes.note(request.method, request.url, request.headers.get('authorization'));
             const response = await fetch(request.url, { method: request.method, headers: [...request.headers] });
 
             return new WorkerResponse(await response.arrayBuffer(), {
@@ -54,8 +60,9 @@ test(
           }
 
           // The title request too goes out with the session's own key.
-          assert.equal(request.headers.get('x-api-key'), secret);
-          assert.equal(new URL(request.url).pathname, '/v1/messages');
+          if (request.headers.get('x-api-key') !== secret) wrongKeys.push(request.headers.get('x-api-key'));
+
+          if (new URL(request.url).pathname !== '/v1/messages') wrongPaths.push(new URL(request.url).pathname);
           const body = await request.text();
           const titled = answerTitle(body);
 
@@ -230,12 +237,18 @@ test(
       assert.equal(failed.run.kind, 'failed');
       assert.equal(failed.title, 'Greeting');
 
-      assert.equal((await storedText(storage)).includes(secret), false, 'no Thread stores the provider secret');
+      const stored = await storedText(storage);
+      assert.ok(stored.includes(input.text), 'the scan finds the stored message');
+      assert.equal(stored.includes(secret), false, 'no Thread stores the provider secret');
       assert.equal(JSON.stringify(failed).includes(secret), false);
       assert.equal(calls, 2);
+      assert.deepEqual(strayHosts, [], 'the Worker calls only the model and the sandbox double');
+      assert.deepEqual(wrongKeys, [], "every model request carries the session's key");
+      assert.deepEqual(wrongPaths, [], 'every model request goes to /v1/messages');
     } finally {
       release?.();
       await mf.dispose();
+      await sandboxes.deleteAll();
       await rm(storage, { recursive: true, force: true });
     }
   },

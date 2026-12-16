@@ -428,6 +428,7 @@ test(
       const pi = await piRecords(rig.storage);
       const files = await threadFiles(rig.storage);
       assert.ok(pi.includes(marker('')), 'the Pi records hold tool images as attachments');
+      assert.ok(files.includes(marker('')), 'the file scan finds what the Pi records hold');
 
       for (const data of base64) {
         const prefix = data.slice(0, 40);

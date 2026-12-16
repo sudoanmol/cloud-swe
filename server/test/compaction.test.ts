@@ -17,6 +17,7 @@ import { modelAnswer, providerError } from './model-answer.ts';
 import { model, storedText, waitFor } from './rig.ts';
 
 const rawDetail = 'raw-provider-detail-never-persist';
+const apiKey = 'compaction-key-never-persist';
 const SUMMARY = 'SUMMARY-OF-EARLIER-WORK';
 
 // Enough text that Pi finds an old prefix to summarize (it keeps the newest ~20k estimated tokens).
@@ -31,7 +32,7 @@ test(
   'Pi compacts at the threshold and on overflow, fails clearly without a cut, and recovers from a restart',
   { timeout: 240_000 },
   async () => {
-    const rig = await lifecycleRig();
+    const rig = await lifecycleRig({ ANTHROPIC_API_KEY: apiKey });
     const turns: string[] = [];
     let summaries = 0;
     let inputTokens = 3;
@@ -250,8 +251,11 @@ test(
       assert.ok(row, 'the session is listed');
       assert.equal((row.preview ?? '').includes(SUMMARY), false, 'the list row never previews the summary');
 
-      // Nothing the provider said, or the key, is saved.
-      assert.equal((await storedText(rig.storage)).includes(rawDetail), false);
+      // Nothing the provider said, or the key, is saved; the scan does find a message the Thread stores.
+      const stored = await storedText(rig.storage);
+      assert.ok(stored.includes('MARK-B'), 'the scan finds the stored message');
+      assert.equal(stored.includes(rawDetail), false);
+      assert.equal(stored.includes(apiKey), false);
     } finally {
       await rig.close();
     }
