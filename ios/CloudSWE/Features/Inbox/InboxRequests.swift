@@ -37,6 +37,8 @@ final class InboxRequests {
     @ObservationIgnored private var started = 0
     @ObservationIgnored private var applied = 0
     @ObservationIgnored private var inFlight = 0
+    /// The refresh the app and the Inbox share. It is this object's own, so a screen that goes away cancels nothing.
+    @ObservationIgnored private var shared: Task<Void, Never>?
     @ObservationIgnored private var overrides: [SessionID: Override] = [:]
     @ObservationIgnored private var models: [SessionID: RequestsModel] = [:]
 
@@ -58,11 +60,15 @@ final class InboxRequests {
 
     // MARK: Refresh
 
-    /// Reads the cards again unless they were read less than `age` ago or a refresh is already on its way.
+    /// Reads the cards again unless they were read less than `age` ago or a shared refresh is already on its way. The
+    /// read outlives its caller, so the one told to leave it alone still gets its answer (`RemoteList` does the same).
     func refresh(ifOlderThan age: TimeInterval) async {
-        guard inFlight == 0 else { return }
+        guard shared == nil else { return }
         if let loadedAt, sessions.now().timeIntervalSince(loadedAt) < age { return }
-        await refresh()
+        let read = Task { await refresh() }
+        shared = read
+        await read.value
+        shared = nil
     }
 
     func refresh() async {

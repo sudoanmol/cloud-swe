@@ -209,7 +209,7 @@ private struct ClosedChatsWatcher: View {
                 let left = before.filter { !after.contains($0) }
                 guard !left.isEmpty else { return }
                 left.forEach(app.chatClosed)
-                Task { await app.sessions.refreshLoaded(ifOlderThan: 1) }
+                Task { await app.sessions.refreshLoaded(ifOlderThan: SessionListStore.chatClosedRefreshAfter) }
             }
     }
 }

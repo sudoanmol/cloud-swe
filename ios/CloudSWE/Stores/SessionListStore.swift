@@ -126,6 +126,9 @@ final class SessionListStore {
     /// A list that is already up is left alone for this long when the app comes back to the foreground or a tab shows
     /// it again.
     static let foregroundRefreshAfter: TimeInterval = 5
+    /// The same wait when a chat closes. Shorter, because that chat's own row has usually just changed: only a list
+    /// read within the last second, such as by the screen the person lands on, is left alone.
+    static let chatClosedRefreshAfter: TimeInterval = 1
 
     /// Refreshes what the person has looked at, after coming back from a chat or to the app. The open chats' own newer
     /// state shows first, so a row never goes back to an older run state while the answer is on its way. With

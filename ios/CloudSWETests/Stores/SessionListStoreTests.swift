@@ -104,7 +104,37 @@ struct SessionListLoadingTests {
         #expect(store.chats.hasMore)
         await store.chats.loadMore()
         #expect(store.chats.titles == Board.chats)
-        #expect(service.calls(to: .sessions).count == 4)
+        #expect(service.calls(to: .sessions).count == 5, "the refresh read its first page and the page kept under it")
+    }
+
+    @Test func aChatAddedUnderTheFirstPageShowsAfterARefresh() async {
+        let (service, store) = makeStore(paged(.chats, by: 2))
+        await store.chats.refresh()
+        await store.chats.loadMore()
+        await store.chats.loadMore()
+        #expect(store.chats.titles == Board.chats)
+        #expect(!store.chats.hasMore)
+        // A chat joins the server's list just under the first page, as one unarchived on another phone does.
+        let third = store.chats.rows[2].updatedAt
+        #expect(store.chats.rows[1].updatedAt > third.addingTimeInterval(1))
+        service.update { $0.summaries.append(Sample.summary(title: "Added", updatedAt: third.addingTimeInterval(1))) }
+        await store.chats.refresh()
+        #expect(store.chats.titles == Array(Board.chats.prefix(2)) + ["Added"] + Board.chats.suffix(4))
+        #expect(!store.chats.hasMore)
+    }
+
+    @Test func aScreenThatLeavesMidReadDoesNotStrandTheNextOne() async {
+        let (service, store) = makeStore()
+        let gate = service.holdNext(.sessions)
+        let chatsTab = Task { await store.chats.refresh(ifOlderThan: SessionListStore.foregroundRefreshAfter) }
+        await gate.arrived()
+        // The person picks another tab: the first screen's task is cancelled, and the next screen asks.
+        chatsTab.cancel()
+        await store.chats.refresh(ifOlderThan: SessionListStore.foregroundRefreshAfter)
+        gate.release()
+        await chatsTab.value
+        #expect(store.chats.titles == Board.chats)
+        #expect(service.calls(to: .sessions).count == 1)
     }
 
     @Test func aRowThatMovedIntoTheFirstPageShowsOnce() async {
@@ -127,7 +157,7 @@ struct SessionListLoadingTests {
         await store.chats.loadMore()
         service.update { $0.summaries.removeAll { $0.title == Board.chats[1] } }
         await store.chats.refresh()
-        #expect(store.chats.titles == [Board.chats[0], Board.chats[2], Board.chats[3]])
+        #expect(store.chats.titles == [Board.chats[0], Board.chats[2], Board.chats[3], Board.chats[4]])
         #expect(store.chats.hasMore)
     }
 
@@ -181,6 +211,25 @@ struct SessionListLoadingTests {
         await next.chats.loadMore()
         #expect(next.chats.titles == Array(Board.chats.prefix(5)))
         #expect(kept.read(.chats, as: [SessionSummary].self)?.compactMap(\.title) == Array(Board.chats.prefix(5)))
+    }
+
+    @Test func aRefreshThatAnswersAfterSignOutKeepsNoChats() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "kept-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let kept = KeptAnswers(directory: directory)
+        let service = SampleService(.chats)
+        let store = SessionListStore(service: service, kept: kept, now: { Sample.now })
+        let gate = SampleGate()
+        service.onNext(.sessions, .holdAnswer(gate))
+        let late = Task { await store.chats.refresh() }
+        await gate.arrived()
+        // The person signs out while the list is on its way.
+        kept.forget()
+        gate.release()
+        await late.value
+        #expect(store.chats.titles == Board.chats, "the old store still got its answer")
+        let next = SessionListStore(service: service, kept: KeptAnswers(directory: directory), now: { Sample.now })
+        #expect(next.chats.state == .loading, "nothing of the last sign-in shows before the next one's own answer")
     }
 
     @Test func anOlderRefreshNeverReplacesANewerOne() async throws {

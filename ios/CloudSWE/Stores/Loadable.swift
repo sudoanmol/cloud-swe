@@ -41,7 +41,8 @@ final class RemoteList<Row: Identifiable & Sendable & Equatable> {
     private(set) var isLoadingMore = false
     /// Counts the changes of `rows`, so a reader can keep what it works out of them until they change.
     private(set) var rowsChanges = 0
-    private var nextCursor: Cursor?
+    /// Where the next page starts. Nil when the list holds its last page.
+    private(set) var nextCursor: Cursor?
 
     private let fetch: @MainActor (Cursor?) async throws -> Page
     private let now: @MainActor () -> Date
@@ -57,7 +58,11 @@ final class RemoteList<Row: Identifiable & Sendable & Equatable> {
     /// Edits made while a fetch is on its way, whose answer may predate them. Emptied when none is.
     @ObservationIgnored private var edits: [Edit] = []
     @ObservationIgnored private var fetching = 0
-    @ObservationIgnored private var refreshing = 0
+    /// The refresh screens and app events share. The list owns it, so a screen that goes away mid-read cancels nothing
+    /// and the next one to ask is right to leave the read to it.
+    @ObservationIgnored private var shared: Task<Void, Never>?
+    /// The held rows a refresh kept under its first page without reading them again. The pages read next replace them.
+    @ObservationIgnored private var unchecked: Set<Row.ID> = []
     /// The rows on screen were kept on the phone, not fetched: no page follows them, and the first refresh replaces
     /// them.
     @ObservationIgnored private var showsKept = false
@@ -91,54 +96,83 @@ final class RemoteList<Row: Identifiable & Sendable & Equatable> {
     var isOffline: Bool { state.value != nil && failure == .noAnswer }
 
     /// Fetches the first page and puts it at the top. With an order (`follows`), the held rows that come after the
-    /// page's last row stay under it with their cursor, so the pages loaded with `loadMore` are still there; a held row
-    /// the page should hold and doesn't is gone from the server's list.
+    /// page's last row stay on screen under it, so the pages loaded with `loadMore` are still there, and are then read
+    /// again from the page's own cursor: a row added among them shows, and one that is gone leaves. A held row the
+    /// first page should hold and doesn't is gone from the server's list.
     func refresh() async {
         if case .failed = state { state = .loading }
         started += 1
         let ticket = started
         let mark = beginFetch()
-        refreshing += 1
-        defer {
-            refreshing -= 1
-            endFetch()
-        }
+        defer { endFetch() }
         do {
             let page = try await fetch(nil)
             guard ticket > applied else { return }
             applied = ticket
-            var (rows, next) = merged(page)
-            replay(since: mark, on: &rows, isComplete: next == nil)
+            let kept = keptRows(under: page)
+            var rows = page.rows + kept
+            replay(since: mark, on: &rows, isComplete: page.next == nil)
             show(rows)
-            nextCursor = next
+            nextCursor = page.next
+            unchecked = Set(kept.map(\.id))
             showsKept = false
             if failure != nil { failure = nil }
             loadedAt = now()
         } catch is CancellationError {
+            return
         } catch {
             guard ticket > applied else { return }
-            fail(ServiceError(thrown: error))
+            return fail(ServiceError(thrown: error))
+        }
+        // A read that fails here leaves the kept rows up: the end of the list reads on from the same cursor.
+        while applied == ticket, !unchecked.isEmpty, let cursor = nextCursor {
+            guard let page = try? await fetch(cursor), applied == ticket, nextCursor == cursor else { return }
+            place(page, since: mark)
         }
     }
 
-    /// Refreshes unless the first page on screen was fetched less than `age` ago or a refresh is already on its way,
-    /// whose answer is as new as this one's would be. What every screen and app event that isn't the person asking
-    /// calls, so two of them at once fetch once.
+    /// Refreshes unless the first page on screen was fetched less than `age` ago or a shared refresh is already on its
+    /// way, whose answer is as new as this one's would be. What every screen and app event that isn't the person
+    /// asking calls, so two of them at once fetch once. The read is the list's own: the caller going away, as a tab
+    /// does when another is picked, doesn't cancel it, so the one that was told to leave the read alone still gets it.
     func refresh(ifOlderThan age: TimeInterval) async {
-        guard refreshing == 0 else { return }
+        guard shared == nil else { return }
         if let loadedAt, now().timeIntervalSince(loadedAt) < age { return }
-        await refresh()
+        let read = Task { await refresh() }
+        shared = read
+        await read.value
+        shared = nil
     }
 
-    /// The first page on top of the held rows that come after it. A page with no next one is the whole list.
-    private func merged(_ page: Page) -> Page {
+    /// The held rows that come after a first page, to stay on screen until they are read again. A page with no next
+    /// one is the whole list, and rows kept on the phone are no page.
+    private func keptRows(under page: Page) -> [Row] {
         guard let follows, !showsKept, page.next != nil, let last = page.rows.last, let held = state.value else {
-            return page
+            return []
         }
         let fetched = Set(page.rows.map(\.id))
-        let tail = held.filter { !fetched.contains($0.id) && follows($0, last) }
-        // Nothing held past the page: the page's own cursor goes on from its last row.
-        return tail.isEmpty ? page : (page.rows + tail, nextCursor)
+        return held.filter { !fetched.contains($0.id) && follows($0, last) }
+    }
+
+    /// Puts the page read at the list's cursor under the rows read so far. It replaces the kept rows it covers: one it
+    /// should hold and doesn't is gone from the server's list, and with no next page every one left is.
+    private func place(_ page: Page, since mark: Int) {
+        guard case .loaded(var rows) = state else { return }
+        let fetched = Set(page.rows.map(\.id))
+        let last = page.next == nil ? nil : page.rows.last
+        rows.removeAll { row in
+            guard unchecked.contains(row.id) else { return false }
+            guard !fetched.contains(row.id), let last, let follows else { return true }
+            return !follows(row, last)
+        }
+        let held = Set(rows.map(\.id))
+        let end = rows.firstIndex { unchecked.contains($0.id) } ?? rows.endIndex
+        rows.insert(contentsOf: page.rows.filter { !held.contains($0.id) }, at: end)
+        unchecked = unchecked.subtracting(fetched).intersection(rows.map(\.id))
+        replay(since: mark, on: &rows, isComplete: page.next == nil)
+        show(rows)
+        nextCursor = page.next
+        if failure != nil { failure = nil }
     }
 
     /// Appends the next page. Does nothing while one is already on its way or when there is none. A cursor the server no
@@ -151,15 +185,9 @@ final class RemoteList<Row: Identifiable & Sendable & Equatable> {
         var cursorRefused = false
         do {
             let page = try await fetch(cursor)
-            // A refresh replaced the list meanwhile, so this page continues rows that are gone.
-            if replaced == applied, case .loaded(var rows) = state {
-                let held = Set(rows.map(\.id))
-                rows += page.rows.filter { !held.contains($0.id) }
-                replay(since: mark, on: &rows, isComplete: page.next == nil)
-                show(rows)
-                nextCursor = page.next
-                if failure != nil { failure = nil }
-            }
+            // A refresh replaced the list meanwhile, so this page continues rows that are gone; or the list already
+            // read on past this cursor.
+            if replaced == applied, nextCursor == cursor { place(page, since: mark) }
         } catch is CancellationError {
         } catch {
             let error = ServiceError(thrown: error)
