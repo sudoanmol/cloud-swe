@@ -6,12 +6,12 @@ import Foundation
 nonisolated enum LiveMarkdown {
     static func settled(_ markdown: String) -> String {
         var lines = markdown.components(separatedBy: "\n")
-        // Both kinds of fence, as `LineBreaks` reads them: inside an open `~~~` block a closing mark was added to
-        // the last line of code.
-        for fence in ["```", "~~~"] {
-            let marks = lines.count { $0.trimmingCharacters(in: .whitespaces).hasPrefix(fence) }
-            guard marks.isMultiple(of: 2) else { return markdown }
-        }
+        // Fences as `LineBreaks` reads them. Counting fence lines got two cases wrong: a `~~~` line inside a backtick
+        // block, and a short run of marks inside a longer fence, each made an open block look closed or a closed one
+        // look open, so the text flickered as it grew.
+        var fence = CodeFence()
+        for line in lines { _ = fence.takes(line) }
+        guard fence.open == nil else { return markdown }
 
         // The last block: the lines after the last blank one.
         let start = (lines.lastIndex { $0.trimmingCharacters(in: .whitespaces).isEmpty }).map { $0 + 1 } ?? 0

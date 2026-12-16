@@ -7,18 +7,10 @@ import Foundation
 nonisolated enum LineBreaks {
     static func kept(_ markdown: String) -> String {
         var lines = markdown.replacing("\r\n", with: "\n").replacing("\r", with: "\n").components(separatedBy: "\n")
-        var fence: String?
+        var fence = CodeFence()
         for index in lines.indices.dropLast() {
+            if fence.takes(lines[index]) { continue }
             let line = lines[index].trimmingCharacters(in: .whitespaces)
-            if let open = fence {
-                // A fence closes on a line of at least as many of its marks, and nothing else.
-                if line.hasPrefix(open), line.allSatisfy({ $0 == open.first }) { fence = nil }
-                continue
-            }
-            if let mark = line.first, mark == "`" || mark == "~", line.hasPrefix(String(repeating: mark, count: 3)) {
-                fence = String(line.prefix { $0 == mark })
-                continue
-            }
             let next = lines[index + 1].trimmingCharacters(in: .whitespaces)
             if !line.isEmpty, !next.isEmpty, !lines[index].hasSuffix("  ") { lines[index] += "  " }
         }
