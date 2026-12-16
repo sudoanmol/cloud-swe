@@ -13,7 +13,7 @@ import { readCommand } from '../sandbox/command-records.ts';
 import { executeCommand } from '../sandbox/commands.ts';
 import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
 import { text } from '../tool-result.ts';
-import { prepareClone } from './clone.ts';
+import { creditsCoAuthor, prepareClone } from './clone.ts';
 import { registerRepo, setBaseRepo, unregisterRepo } from './repos.ts';
 
 const CLONE_TIMEOUT_SECONDS = 600;
@@ -67,27 +67,48 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
         return text(error instanceof Error ? error.message : 'Cannot register repository', true);
       }
 
-      const clone = await prepareClone(host, workspace, { url: url.data, path: path.data, branch: branch?.data });
-
-      if (!clone) {
-        await host.storage.transaction(async (tx) => {
-          if (ours) await unregisterRepo(tx, url.data);
+      /** Ends this call's claim on the repository; a clone known not to have happened takes its registration back. */
+      const release = (failed: boolean) =>
+        host.storage.transaction(async (tx) => {
+          if (failed && ours) await unregisterRepo(tx, url.data);
           await tx.delete(added);
         });
+
+      // A replay reattaches to the command it saved, with that command's own script and directory: it prepares nothing
+      // again, so an outage now can't take back a clone that already ran, and a co-author who has since changed can't
+      // change the script.
+      const saved = await readCommand(host.storage, api.taskId);
+
+      const planned = async () => {
+        if (saved) {
+          const { command: script, cwd: root } = ShellInput.parse(JSON.parse(saved.intent));
+
+          return { script, root };
+        }
+
+        try {
+          return await prepareClone(host, workspace, { url: url.data, path: path.data, branch: branch?.data });
+        } catch (error) {
+          await release(true);
+          throw error;
+        }
+      };
+
+      const clone = await planned();
+
+      if (!clone) {
+        await release(true);
 
         return text('Git access is unavailable on this server', true);
       }
 
-      // A replay reattaches to the command it saved, whose script may name a co-author who has since changed.
-      const saved = await readCommand(host.storage, api.taskId);
-      const script = saved ? ShellInput.parse(JSON.parse(saved.intent)).command : clone.script;
       let output = '';
 
       const result = await executeCommand(
         host,
         workspace,
         api,
-        script,
+        clone.script,
         {
           cwd: clone.root,
           timeout: CLONE_TIMEOUT_SECONDS,
@@ -99,18 +120,17 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
       );
 
       // An unresolved outcome may still be a clone that finishes, so only a definite failure takes back the registration
-      // this call made.
-      const failed = result.ok ? result.value.exitCode !== 0 : result.error.code !== 'unknown';
+      // this call made. A call refused before it saved a command, as when another command is unresolved, ran nothing.
+      const failed = result.ok
+        ? result.value.exitCode !== 0
+        : result.error.code !== 'unknown' || !(await readCommand(host.storage, api.taskId));
 
-      await host.storage.transaction(async (tx) => {
-        if (failed && ours) await unregisterRepo(tx, url.data);
-        await tx.delete(added);
-      });
+      await release(failed);
 
       if (!result.ok || result.value.exitCode !== 0)
         return text(`Clone failed${result.ok ? '' : ': ' + result.error.message}\n${output}`, true);
 
-      const note = clone.identity ? '' : ' Nobody has signed in yet, so commits have no co-author.';
+      const note = creditsCoAuthor(clone.script) ? '' : ' Nobody has signed in yet, so commits have no co-author.';
 
       return text(`Cloned ${url.data} into ${path.data}.${note}\n${output}`.trim());
     },

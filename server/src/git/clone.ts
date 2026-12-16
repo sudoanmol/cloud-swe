@@ -23,6 +23,11 @@ const BOT_EMAIL = '332717987+cloud-swe[bot]@users.noreply.github.com';
 
 type CloneTarget = { url: string; path: string; branch?: string };
 
+const CO_AUTHOR_HOOK = 'hook.cloud-swe-co-author';
+
+/** Whether a clone script credits a co-author. A replay has only the script it saved, not who was signed in then. */
+export const creditsCoAuthor = (script: string) => script.includes(CO_AUTHOR_HOOK);
+
 function coAuthorHook(identity: GitIdentity): string {
   const trailer = `Co-authored-by: ${identity.name} <${identity.email}>`;
 
@@ -66,15 +71,18 @@ export function cloneScript(input: CloneTarget & { configPath: string; identity?
           `mkdir -p ${quote(hooks)}`,
           `printf '%s\n' ${quote(coAuthorHook(input.identity))} > ${quote(`${hooks}/prepare-commit-msg`)}`,
           `chmod +x ${quote(`${hooks}/prepare-commit-msg`)}`,
-          `git -C ${path} config hook.cloud-swe-co-author.event prepare-commit-msg`,
+          `git -C ${path} config ${CO_AUTHOR_HOOK}.event prepare-commit-msg`,
           // Resolved at commit time: the checkout path is relative, and `--git-path` would follow core.hooksPath.
-          `git -C ${path} config hook.cloud-swe-co-author.command ${quote('"$(git rev-parse --git-common-dir)/hooks/prepare-commit-msg"')}`,
+          `git -C ${path} config ${CO_AUTHOR_HOOK}.command ${quote('"$(git rev-parse --git-common-dir)/hooks/prepare-commit-msg"')}`,
         ]
       : []),
   ].join('\n');
 }
 
-/** Makes the sandbox's Git access current and builds the clone command; undefined when Git access is unavailable. */
+/**
+ * Makes the sandbox's Git access current and builds the clone command and the directory it runs in; undefined when Git
+ * access is unavailable.
+ */
 export async function prepareClone(host: ToolHost, workspace: WorkspaceRecord, target: CloneTarget) {
   const root = await sandboxRoot(host.env, workspace);
   let configPath: string;
@@ -87,7 +95,7 @@ export async function prepareClone(host: ToolHost, workspace: WorkspaceRecord, t
 
   const identity = await credentialsStub(host.env).githubIdentity();
 
-  return { root, identity, script: cloneScript({ ...target, configPath, identity }) };
+  return { root, script: cloneScript({ ...target, configPath, identity }) };
 }
 
 type Repo = z.output<typeof InitialRepo>;

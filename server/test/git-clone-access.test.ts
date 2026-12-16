@@ -1,7 +1,7 @@
 /**
  * Path: server/test/git-clone-access.test.ts
  * Used by: pnpm test.
- * Purpose: git_clone keeps a fresh token, reports only a Git access failure as unavailable, and the keep-alive replaces a token during a long run.
+ * Purpose: git_clone keeps a fresh token, reports only a Git access failure as unavailable, takes back the registration of a clone that never ran, reattaches to its command on a replay without preparing Git access again, and the keep-alive replaces a token during a long run.
  */
 
 import assert from 'node:assert/strict';
@@ -170,6 +170,7 @@ test('git_clone reports Git access as unavailable only when Git access itself fa
     assert.equal(access?.isError, true);
     assert.match(access?.output ?? '', /Git access is unavailable/);
     assert.ok(cloneRead > 0, 'the clone read the sandbox root before its Git config');
+    assert.deepEqual((await rig.session(learning.id)).repos, [], 'a clone that never ran registers nothing');
 
     // A fresh session reads in the same order, so failing that read fails the clone's own and nothing before it.
     const session = await rig.create();
@@ -178,10 +179,65 @@ test('git_clone reports Git access as unavailable only when Git access itself fa
     const root = await clone(session.id, 'hello');
     assert.equal(root?.isError, true);
     assert.doesNotMatch(root?.output ?? '', /Git access is unavailable/);
+    assert.deepEqual((await rig.session(session.id)).repos, [], 'nor does one that failed before its command');
   } finally {
     await rig.close();
   }
 });
+
+test(
+  'a replayed git_clone reattaches to its command, so Git access failing then cannot take back a clone that ran',
+  { timeout: 60_000 },
+  async () => {
+    const rig = await lifecycleRig();
+    const down = () => new Response('sandbox unavailable', { status: 503 });
+    let phase: 'first' | 'outage' | 'replay' = 'first';
+
+    try {
+      const session = await rig.create();
+      const workspace = session.workspace.id;
+      const url = 'https://github.com/octo/hello';
+
+      // A checkout that already exists: the clone command skips the clone itself and exits 0, with no GitHub to reach.
+      assert.equal((await sandboxRun(workspace, 'git init -q hello')).code, 0);
+
+      rig.setIntercept((r) => {
+        if (!r.path.includes(workspace)) return undefined;
+
+        // The command is dispatched, and from then on the Worker can't read how it went.
+        if (phase === 'first' && r.path.endsWith('/commands')) phase = 'outage';
+        else if (phase === 'outage') return down();
+
+        // After the restart the sandbox answers again, except where Git access is prepared.
+        const config = [r.path, r.search, r.body].some((part) => part.includes('git.config'));
+
+        return phase === 'replay' && config ? down() : undefined;
+      });
+
+      const call = { id: crypto.randomUUID(), name: 'git_clone', arguments: { url } };
+      const dispatched = () => rig.requests('POST', /\/commands$/).length;
+      const before = dispatched();
+      await rig.accepted(await rig.send(session.id, 'Clone hello', undefined, call));
+      await waitFor(() => (phase === 'outage' ? true : undefined));
+
+      await rig.restart(async () => {
+        phase = 'replay';
+      });
+      await rig.settled(session.id);
+
+      const result = toolResults(rig.bodies.at(-1) ?? '').at(-1);
+      assert.match(result?.output ?? '', /^Cloned https:\/\/github\.com\/octo\/hello into hello\./);
+      assert.equal(result?.isError, false);
+      assert.deepEqual(
+        (await rig.session(session.id)).repos.map((repo) => repo.url),
+        [url],
+      );
+      assert.equal(dispatched(), before + 1, 'the replay never ran the command again');
+    } finally {
+      await rig.close();
+    }
+  },
+);
 
 test('a Git token stops working while its sandbox is paused', { timeout: 120_000 }, async () => {
   const fake = await FakeGitHub.create();
