@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import os
 
 @testable import CloudSWE
 
@@ -150,6 +151,53 @@ struct OutboxEditTests {
         #expect(outbox.pending.isEmpty)
         // Its caller heard, so nothing is handed back on top.
         #expect(returned.isEmpty)
+        await outbox.waitUntilIdle()
+        #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
+    }
+
+    @Test("An edit tried again under its rewind's ID, while the refused one is still leaving the disk, stays saved")
+    func aRetriedEditOutlivesTheRefusedOnesRemoval() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let network = SampleGate()
+        let retried = SampleGate()
+        let disk = SampleGate()
+        let diskIsSlow = OSAllocatedUnfairLock(initialState: false)
+        let refusal = ServiceError.api(code: .known(.sessionNotIdle), message: "Wait for the agent.", status: 409)
+        let service = OutboxTestService(onRewind: { request, conversation, attempt in
+            if attempt == 1 {
+                try await network.pass()
+                throw refusal
+            }
+            try await retried.pass()
+            return OutboxTestService.sampleRewindReceipt(for: request.operationId, in: conversation)
+        })
+        let outbox = Outbox(
+            service: service, directory: dir, sleep: { _ in },
+            beforeWrite: { if diskIsSlow.withLock({ $0 }) { try? await disk.pass() } })
+        // The composer keeps one rewind ID for the message being edited, and makes a new ID for each message.
+        let rewind = rewind()
+
+        let first = Task { try await outbox.rewind(rewind, in: chat, thenSend: edited("First try")) }
+        await network.arrived()
+        diskIsSlow.withLock { $0 = true }
+        network.release()
+        await disk.arrived()
+        // The refused item's removal is waiting on the disk when the same rewind is asked for again.
+        let second = Task { try await outbox.rewind(rewind, in: chat, thenSend: edited("Second try")) }
+        for _ in 0..<50 { await Task.yield() }
+        diskIsSlow.withLock { $0 = false }
+        disk.release()
+        await #expect(throws: refusal) { try await first.value }
+
+        await retried.arrived()
+        // In flight: a kill now must find the second try on disk, not removed by the first one's cleanup.
+        let saved = OutboxStorage(directory: dir).loadAll()
+        #expect(saved.map(\.operationId) == [rewind.operationId])
+        #expect(outbox.pending.count == 1)
+        retried.release()
+        let receipt = try await second.value
+        #expect(receipt.conversationId == rewound.conversation)
         await outbox.waitUntilIdle()
         #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
     }

@@ -54,16 +54,22 @@ final class Outbox {
     @ObservationIgnored private var waiters: [OperationID: [Waiter]] = [:]
     @ObservationIgnored private var laneWorkers: [Lane: ActiveWorker] = [:]
     /// Items in their lane but still being written to disk; nothing is sent until they are.
-    @ObservationIgnored private var saves: [OperationID: Task<Void, any Error>] = [:]
+    @ObservationIgnored private var saves: [OperationID: Task<(any Error)?, Never>] = [:]
     /// Follow-up messages whose caller is still in `startChat` or `rewind(_:in:thenSend:)`, between waits, by count.
     @ObservationIgnored private var expecting: [OperationID: Int] = [:]
-    /// Refused messages no one heard, whose files are being read back for their chat.
-    @ObservationIgnored private var returns: [OperationID: Task<Void, Never>] = [:]
+    /// Refused items on their way off the disk. No one hears a refusal, and no message goes back to its composer,
+    /// until its item can't be loaded again: the server kept nothing of a refused request, so the same ID sent after a
+    /// relaunch could still run.
+    @ObservationIgnored private var retiring: [OperationID: Task<Void, Never>] = [:]
     /// Lane workers asleep in their backoff, which `retryNow()` may wake. A worker sending a request is never in it.
     @ObservationIgnored private var backingOff: Set<UUID> = []
-    /// The newest update or removal of an item on disk. Each waits for the one before, so they land in order, off
-    /// the main actor: a removal deletes up to five images of tens of megabytes.
+    /// The newest save, update or removal of an item on disk. Each waits for the one before, so they land in the
+    /// order they were asked for, off the main actor: a save writes, and a removal deletes, up to five images of tens
+    /// of megabytes. A save is in the same line as the rest, so an ID used again is never deleted by the removal of
+    /// the item that had it before.
     @ObservationIgnored private var writes: Task<Void, Never>?
+    /// Awaited before each disk change. Tests hold the disk here; the app passes nothing.
+    @ObservationIgnored private let beforeWrite: @Sendable () async -> Void
     /// Told when the server refuses a message for good and no caller is waiting to hear it, such as one sent again
     /// after a relaunch, so its text and images go back to its chat's composer.
     @ObservationIgnored var onReturned: ((OutboxReturned) -> Void)?
@@ -73,11 +79,13 @@ final class Outbox {
     init(
         service: any CloudService,
         directory: URL,
-        sleep: @escaping Sleep = { try await Task.sleep(for: $0) }
+        sleep: @escaping Sleep = { try await Task.sleep(for: $0) },
+        beforeWrite: @escaping @Sendable () async -> Void = {}
     ) {
         self.service = service
         self.storage = OutboxStorage(directory: directory)
         self.sleep = sleep
+        self.beforeWrite = beforeWrite
         loadFromDisk()
     }
 
@@ -154,11 +162,11 @@ final class Outbox {
     /// Waits until every item is saved, all active lane workers finish draining or pause on sign-out, refused
     /// messages are handed back, and every change has reached the disk.
     func waitUntilIdle() async {
-        while !laneWorkers.isEmpty || !saves.isEmpty || !returns.isEmpty {
+        while !laneWorkers.isEmpty || !saves.isEmpty || !retiring.isEmpty {
             for save in Array(saves.values) {
-                _ = await save.result
+                _ = await save.value
             }
-            for task in laneWorkers.values.map(\.task) + Array(returns.values) {
+            for task in laneWorkers.values.map(\.task) + Array(retiring.values) {
                 await task.value
             }
         }
@@ -335,6 +343,9 @@ final class Outbox {
         images: [OutboxImage],
         followUp: OutboxRecord.FollowUp? = nil
     ) async throws -> OutboxAnswer {
+        // An ID whose refused item is still leaving the disk: that refusal is told first, so it reaches only those who
+        // waited for it, and this one starts clean.
+        await retiring[operationId]?.value
         if isDiscarded { throw ServiceError.signedOut }
         let requestBody = try JSONEncoder.cloudSWE.encode(request)
 
@@ -378,15 +389,20 @@ final class Outbox {
             )
         )
         let storage = self.storage
-        let save = Task { try await storage.save(record, images: images) }
+        let save = write { () async -> (any Error)? in
+            do {
+                try await storage.save(record, images: images)
+                return nil
+            } catch {
+                return error
+            }
+        }
         saves[operationId] = save
-        do {
-            try await save.value
-            saves[operationId] = nil
-        } catch {
-            saves[operationId] = nil
-            drop(record, because: ServiceError(thrown: error))
-            throw error
+        let failure = await save.value
+        saves[operationId] = nil
+        if let failure {
+            drop(record, because: ServiceError(thrown: failure))
+            throw failure
         }
 
         if isDiscarded {
@@ -456,7 +472,7 @@ final class Outbox {
             nextSequence = max(nextSequence, maxSequence + 1)
         }
 
-        let existingIDs = Set(records.map(\.operationId)).union(returns.keys)
+        let existingIDs = Set(records.map(\.operationId)).union(retiring.keys)
         var added = false
         for record in diskRecords where !existingIDs.contains(record.operationId) {
             guard let itemKind = try? record.decodedItemKind() else { continue }
@@ -727,20 +743,48 @@ final class Outbox {
         if let followUp = finished?.followUp {
             answered = followUp.target == nil ? [operationId, followUp.operationId] : [followUp.operationId]
         }
-        for id in answered {
-            record(OutboxEvent(id: id, sessionID: sessionID, outcome: outcome))
-        }
 
-        if case .failed(let error) = outcome, let finished, let unheard = Self.message(of: finished),
-            waiters[unheard.message.operationId]?.isEmpty != false, expecting[unheard.message.operationId] == nil
-        {
-            giveBack(finished, as: OutboxReturned(session: unheard.session, message: unheard.message, images: [], error: error))
-        } else {
+        guard case .failed(let error) = outcome else {
+            // The server holds this answer under the item's ID, so a relaunch that sends it again gets the same one.
             remove(operationId)
+            return publish(outcome, to: answered, in: sessionID)
         }
 
-        let itemWaiters = answered.flatMap { waiters.removeValue(forKey: $0) ?? [] }
-        for waiter in itemWaiters {
+        // A refused message no one is waiting to hear goes back to its chat, with its images read off the disk before
+        // its files go.
+        var unheard: (session: SessionID, message: SubmitMessageRequest)?
+        if let finished, let message = Self.message(of: finished),
+            waiters[message.message.operationId]?.isEmpty != false, expecting[message.message.operationId] == nil
+        {
+            unheard = message
+        }
+        let storage = self.storage
+        let returned = unheard
+        let removal = write { () async -> [OutboxImage] in
+            var images: [OutboxImage] = []
+            if let finished, returned != nil { images = await storage.readImages(of: finished) ?? [] }
+            storage.remove(operationId: operationId)
+            return images
+        }
+        retiring[operationId] = Task { [weak self] in
+            let images = await removal.value
+            guard let self else { return }
+            self.retiring[operationId] = nil
+            guard !self.isDiscarded else { return }
+            self.publish(outcome, to: answered, in: sessionID)
+            if let returned {
+                self.onReturned?(
+                    OutboxReturned(session: returned.session, message: returned.message, images: images, error: error))
+            }
+        }
+    }
+
+    /// Records the outcome and tells everyone waiting on it.
+    private func publish(_ outcome: OutboxOutcome, to answered: [OperationID], in session: SessionID?) {
+        for id in answered {
+            record(OutboxEvent(id: id, sessionID: session, outcome: outcome))
+        }
+        for waiter in answered.flatMap({ waiters.removeValue(forKey: $0) ?? [] }) {
             switch outcome {
             case .succeeded(let answer):
                 waiter.continuation.resume(returning: answer)
@@ -762,22 +806,6 @@ final class Outbox {
         }
     }
 
-    /// Hands a refused message no one heard back to its chat, with its images read back off the main actor before
-    /// its files go. A relaunch meanwhile doesn't load it again.
-    private func giveBack(_ record: OutboxRecord, as returned: OutboxReturned) {
-        let storage = self.storage
-        let id = record.operationId
-        returns[id] = Task { [weak self] in
-            let images = await storage.readImages(of: record) ?? []
-            guard let self else { return }
-            self.remove(id)
-            self.returns[id] = nil
-            guard !self.isDiscarded else { return }
-            self.onReturned?(
-                OutboxReturned(session: returned.session, message: returned.message, images: images, error: returned.error))
-        }
-    }
-
     // MARK: - Disk Writes
 
     private func update(_ record: OutboxRecord) {
@@ -790,12 +818,18 @@ final class Outbox {
         write { storage.remove(operationId: operationId) }
     }
 
-    private func write(_ change: @escaping @Sendable () -> Void) {
+    /// Puts a disk change at the end of the line and returns what it will answer.
+    @discardableResult
+    private func write<Answer: Sendable>(_ change: @escaping @Sendable () async -> Answer) -> Task<Answer, Never> {
         let previous = writes
-        writes = Task.detached {
+        let beforeWrite = self.beforeWrite
+        let task = Task.detached {
             await previous?.value
-            change()
+            await beforeWrite()
+            return await change()
         }
+        writes = Task.detached { _ = await task.value }
+        return task
     }
 
     /// An item that couldn't be saved leaves its lane; anyone waiting on it hears why, and its lane goes on.

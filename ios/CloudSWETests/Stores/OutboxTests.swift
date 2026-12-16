@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import os
 
 @testable import CloudSWE
 
@@ -247,6 +248,47 @@ struct OutboxTests {
         #expect(await service.calls.count == 1)
         #expect(await sleeper.delays.isEmpty)
         #expect(outbox.recentEvents.last == OutboxEvent(id: opID, sessionID: sessionA, outcome: .failed(error)))
+    }
+
+    @Test("A refusal is heard only once its item is off the disk, so a relaunch right then sends nothing")
+    func aRefusalIsHeardAfterItsItemLeavesTheDisk() async throws {
+        let dir = try makeTempDir()
+        defer { removeTempDir(dir) }
+
+        let network = SampleGate()
+        let disk = SampleGate()
+        let diskIsSlow = OSAllocatedUnfairLock(initialState: false)
+        let busy = ServiceError.api(code: .known(.sessionBusy), message: "Busy", status: 409)
+        let service = OutboxTestService(onSubmit: { _, _, _ in
+            try await network.pass()
+            throw busy
+        })
+        let outbox = Outbox(
+            service: service, directory: dir, sleep: { _ in },
+            beforeWrite: { if diskIsSlow.withLock({ $0 }) { try? await disk.pass() } })
+        let request = SubmitMessageRequest(operationId: .random(), mode: .reject, text: "Refuse me")
+        let heard = OSAllocatedUnfairLock(initialState: false)
+        let sending = Task {
+            defer { heard.withLock { $0 = true } }
+            return try await outbox.send(request, to: conversationA)
+        }
+        await network.arrived()
+        // The server refuses while the disk is slow, so the item's removal waits.
+        diskIsSlow.withLock { $0 = true }
+        network.release()
+        await disk.arrived()
+        for _ in 0..<50 { await Task.yield() }
+        // The app could die here with the item still on disk, to be sent again by the next launch: the server keeps
+        // nothing of a busy refusal, so that send could run. Nobody may have been told it was refused.
+        #expect(OutboxStorage(directory: dir).loadAll().map(\.operationId) == [request.operationId])
+        #expect(!heard.withLock { $0 })
+
+        disk.release()
+        await #expect(throws: busy) { try await sending.value }
+        // Told, and at that moment a relaunch finds nothing to send.
+        let relaunched = Outbox(service: OutboxTestService(), directory: dir, sleep: { _ in })
+        #expect(relaunched.pending.isEmpty)
+        await outbox.waitUntilIdle()
     }
 
     @Test("A 2xx answer that doesn't read is sent again under the same ID, and the message never comes back")
