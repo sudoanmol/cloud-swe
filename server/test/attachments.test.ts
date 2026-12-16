@@ -382,7 +382,7 @@ test(
 
       assert.equal(images.length, ATTACHMENT_LIMITS.perMessage);
       const original = randomBytes(16 * 1024);
-      // A slice of each image's bytes, raw and as base64: no stored row may hold the one, no response the other.
+      // A slice of each image's bytes, raw and as base64: no stored row may hold either, no response the base64.
       const raw = images.map(({ bytes }) => bytes.subarray(4096, 4160).toString('latin1'));
       const encoded = images.map(({ bytes }) => bytes.toString('base64').slice(8192, 8256));
       const responses: string[] = [];
@@ -517,6 +517,8 @@ test(
       );
 
       const stored = await storedText(rig.storage);
+      // The scan finds what the Thread does store, so its misses below mean something.
+      assert.ok(stored.includes('And this one again?'), 'the scan finds the stored message');
 
       // The key's random part is what keeps a file private: no response or event names it, nor the bucket's address.
       for (const secret of [PUBLIC_BASE, ...urls.map((url) => url.pathname.split('/').at(-1) ?? 'missing')]) {
@@ -529,11 +531,13 @@ test(
 
       assert.equal(stored.includes(PUBLIC_BASE), false, 'no stored row holds a URL');
 
-      for (const marker of encoded)
+      for (const marker of encoded) {
         assert.equal(
           responses.some((body) => body.includes(marker)),
           false,
         );
+        assert.equal(stored.includes(marker), false, 'the Thread stores no image as base64');
+      }
 
       for (const marker of raw) assert.equal(stored.includes(marker), false, 'the Thread stores no image bytes');
 

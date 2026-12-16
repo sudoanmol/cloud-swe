@@ -374,12 +374,7 @@ test('todos reach clients live and survive a restart and compaction', { timeout:
     assert.equal(await run({ action: 'create', subject: 'First' }), 'Created #1: First (pending)');
     assert.equal(await run({ action: 'create', subject: 'Second', blockedBy: [1] }), 'Created #2: Second (pending)');
 
-    for (;;) {
-      const frame = await events.next();
-
-      if (frame.session.todos.length === 2) break;
-    }
-
+    await events.until((state) => state.session.todos.length === 2);
     await events.close();
 
     assert.equal(
@@ -403,13 +398,23 @@ test('todos reach clients live and survive a restart and compaction', { timeout:
     const compact = await rig.api(`/v1/sessions/${session.id}/conversations/1/compact`, {});
     assert.equal(compact.status, 202, await compact.clone().text());
 
+    // Idle with no failure is also the state before a compaction starts, so wait for Pi's summary marker too.
     const compacted = await waitFor(
-      () => rig.session(session.id),
-      (current) => current.compaction === null && current.compactionFailure === null,
+      () => rig.snapshot(session.id),
+      ({ session: current, history }) =>
+        current.compaction === null &&
+        current.compactionFailure === null &&
+        history.entries[0]?.kind === 'native' &&
+        history.entries[0].nativeKind === 'pi.compaction',
       60_000,
     );
 
-    assert.deepEqual(compacted.todos, expected);
+    assert.equal(compacted.session.compactionFailure, null);
+    assert.ok(
+      rig.bodies.some((body) => body.includes('context summarization assistant')),
+      'a summary request reached the model',
+    );
+    assert.deepEqual(compacted.session.todos, expected);
     assert.match((await run({ action: 'list' })) ?? '', /\[in_progress\] #1 First \(working\)/);
   } finally {
     await rig.close();

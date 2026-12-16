@@ -12,7 +12,7 @@ import { NativeContent, NativeLive, NativeToolResult, NativeUserMessage } from '
 
 const operationId = 'fa879d6e-bd71-48df-a621-f070c8df45db';
 
-test('tool arguments and parent identity are native values, including calls inside assistant content', () => {
+test('tool call arguments are native values inside assistant content', () => {
   const content = NativeContent.parse([
     { type: 'text', text: 'Working' },
     { type: 'toolCall', id: 'call-A', name: 'codemode', arguments: { code: 'return 1' } },

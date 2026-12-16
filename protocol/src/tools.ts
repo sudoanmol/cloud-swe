@@ -41,8 +41,12 @@ export const CommandDispatched = z.strictObject({ started: z.literal(true) });
 
 const progress = {
   identity: CommandIdentity,
+  // The tail of the output the supervisor keeps, starting on a character boundary.
   output: z.string().max(64_000),
   outputBytes: z.number().int().nonnegative(),
+  // Newlines in all output, and whether the text dropped before `output` ended with one: Pi's spill and skip counts.
+  outputNewlines: z.int().nonnegative(),
+  droppedEndsWithNewline: z.boolean(),
 };
 
 export const ShellProgress = z.discriminatedUnion('kind', [

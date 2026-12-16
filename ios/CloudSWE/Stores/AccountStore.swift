@@ -17,7 +17,8 @@ final class AccountStore {
     private(set) var account: Loadable<GitHubAccount> = .loading
     /// Why the newest refresh failed while an account was showing.
     private(set) var failure: ServiceError?
-    private(set) var avatar: UIImage?
+    /// Counts the changes of `picture`, so the card redraws when it changes.
+    private var pictureChanges = 0
 
     /// The picture as it was fetched, with its address: what is kept on the phone and compared with the next fetch.
     nonisolated struct Picture: Codable, Equatable, Sendable {
@@ -31,8 +32,12 @@ final class AccountStore {
     /// The address the picture was fetched from in this launch, or is being fetched from; nil after a failed fetch.
     @ObservationIgnored private var avatarURL: URL?
     @ObservationIgnored private var avatarTask: Task<Void, Never>?
-    /// The picture `avatar` was drawn from.
+    /// The picture `avatar` is drawn from.
     @ObservationIgnored private var picture: Picture?
+    /// `avatar` as last drawn, and the `pictureChanges` it was drawn at.
+    @ObservationIgnored private var drawn: (change: Int, image: UIImage?)?
+    /// How many times a kept picture was drawn on the main thread: once, when the card first asks.
+    @ObservationIgnored private(set) var keptPictureDraws = 0
     /// True once the server has answered in this launch: until then a kept account is only the last one known.
     @ObservationIgnored private var isFresh = false
 
@@ -45,11 +50,20 @@ final class AccountStore {
         self.fetchAvatar = fetchAvatar
         guard let github: GitHubAccount = kept.read(.account) else { return }
         account = .loaded(github)
-        // The kept picture is small and already on the phone, so it is drawn here instead of after a first frame.
         if let picture: Picture = kept.read(.picture), picture.url == Self.pictureURL(of: github) {
             self.picture = picture
-            avatar = ImageDownsampler.downsample(picture.bytes, shorterSide: Self.avatarPixels)
         }
+    }
+
+    /// The card's picture. A kept one is small and already on the phone, so it is drawn when the card first asks,
+    /// in the same frame, and not at launch, where the Chats tab waits on it. A fetched one is drawn off the main
+    /// thread before it is shown.
+    var avatar: UIImage? {
+        if let drawn, drawn.change == pictureChanges { return drawn.image }
+        let image = picture.flatMap { ImageDownsampler.downsample($0.bytes, shorterSide: Self.avatarPixels) }
+        if picture != nil { keptPictureDraws += 1 }
+        drawn = (pictureChanges, image)
+        return image
     }
 
     /// Why the newest refresh failed, whether or not an account is showing.
@@ -94,9 +108,8 @@ final class AccountStore {
         avatarURL = url
         // A picture from this address stays up while it is fetched again; one from another address is not this
         // account's any more.
-        if picture?.url != url {
-            picture = nil
-            avatar = nil
+        if picture?.url != url, picture != nil {
+            show(nil, drawn: nil)
         }
         guard let url else { return }
 
@@ -114,10 +127,15 @@ final class AccountStore {
                 self.avatarURL = nil
                 return
             }
-            self.picture = fetched
-            self.avatar = image
+            self.show(fetched, drawn: image)
             self.kept.write(fetched, as: .picture)
         }
+    }
+
+    private func show(_ picture: Picture?, drawn image: UIImage?) {
+        self.picture = picture
+        pictureChanges += 1
+        drawn = (pictureChanges, image)
     }
 
     private nonisolated static func pictureURL(of github: GitHubAccount) -> URL? {

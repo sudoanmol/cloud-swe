@@ -16,8 +16,8 @@ struct RootView: View {
         if options.screen != nil {
             GalleryHost(options: options)
                 .environment(Navigator())
-        } else if options.usesSampleData {
-            SampleApp(state: options.usesWorstCaseData ? .worstCase : .chats)
+        } else if let sample = options.sample {
+            SampleApp(state: sample.state)
         } else {
             LiveApp(server: options.server)
         }
@@ -40,6 +40,8 @@ struct RootView: View {
 private struct LiveApp: View {
     @State private var signIn: SignIn
     @State private var app: AppModel?
+    /// What the phone keeps of the sign-in `app` belongs to.
+    @State private var kept: KeptAnswers?
     @State private var connection = ConnectionMonitor()
 
     @Environment(\.scenePhase) private var scenePhase
@@ -59,23 +61,22 @@ private struct LiveApp: View {
             }
         }
         .onChange(of: signIn.isSignedIn, initial: true) { _, signedIn in
-            app = signedIn ? AppModel(auth: signIn, service: signIn.client, kept: .onPhone) : nil
-            // Signed out, by the person or by a refused token: the next sign-in may be another account.
-            if !signedIn { KeptAnswers.onPhone.forget() }
+            if signedIn {
+                let answers = KeptAnswers.onPhone
+                kept = answers
+                app = AppModel(auth: signIn, service: signIn.client, kept: answers)
+            } else {
+                app = nil
+                // Signed out, by the person or by a refused token: the next sign-in may be another account. The ended
+                // sign-in's own value is the one forgotten, so an answer still on its way to its stores keeps nothing.
+                (kept ?? .onPhone).forget()
+                kept = nil
+            }
         }
         // Coming back to the app shows the chats as they are now (nothing polls while it is in front).
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active, let app else { return }
             Task { await app.becameActive() }
-        }
-        // Leaving a chat marks it read as far as it got, and shows the run state it ended on without waiting for the
-        // tab's own refresh.
-        .onChange(of: app?.navigator.openChats ?? []) { before, after in
-            guard let app else { return }
-            let left = before.filter { !after.contains($0) }
-            guard !left.isEmpty else { return }
-            left.forEach(app.chatClosed)
-            Task { await app.sessions.refreshLoaded(ifOlderThan: 1) }
         }
         // A list that failed for want of a connection loads again by itself when one is back.
         .task { connection.start() }
@@ -109,6 +110,16 @@ private struct SampleApp: View {
     }
 }
 
+private extension LaunchOptions.SampleAccount {
+    var state: SampleState {
+        switch self {
+        case .chats: .chats
+        case .worstCase: .worstCase
+        case .stress: .stress
+        }
+    }
+}
+
 @Observable
 private final class SampleAuth: Authenticating {
     private(set) var isSignedIn = true
@@ -122,10 +133,3 @@ private final class SampleAuth: Authenticating {
     }
 }
 #endif
-
-private extension Navigator {
-    /// The chats open in any tab.
-    var openChats: [SessionID] {
-        paths.values.flatMap { $0 }.compactMap { if case .chat(let id) = $0 { id } else { nil } }
-    }
-}

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import CloudSWE
@@ -205,5 +206,44 @@ struct ChangesModelTests {
         await binaryOnly.loadMissing()
         #expect(!binaryOnly.canFold)
         #expect(!binaryOnly.isAllFolded)
+    }
+
+    /// The diff, up to 2 MB, is encoded once per answer. A fold, "Collapse all" and reading what the screen draws
+    /// encode nothing.
+    @Test func anAnswerIsEncodedOnceAndFoldingEncodesNothing() async throws {
+        let model = makeModel(makeService(changes: ChangesSamples.cutShort))
+        let encodes = CodeViewerPayload.EncodeCount()
+
+        await CodeViewerPayload.$encodes.withValue(encodes) { await model.loadMissing() }
+        #expect(encodes.value == 1)
+
+        CodeViewerPayload.$encodes.withValue(encodes) {
+            model.collapsed = [CodeViewerSamples.proxyPath]
+            model.toggleAll()
+            model.toggleAll()
+            _ = (model.viewer?.payload, model.canFold, model.isAllFolded)
+        }
+        #expect(encodes.value == 1)
+    }
+
+    /// The viewer gets each file as the server sent it, with the language its name picks.
+    @Test func theViewerGetsEverythingAboutAFile() async throws {
+        let file = Sample.fileChange(
+            "docs/a.ts", status: .added, added: 4, removed: 1, patch: "patch", patchTruncated: true)
+        let model = makeModel(makeService(changes: ChangesSamples.changes(files: [file])))
+        await model.loadMissing()
+
+        let json = try #require(model.viewer?.payload)
+        let payload = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let sent = try #require((payload["files"] as? [[String: Any]])?.first)
+        #expect(sent["path"] as? String == "docs/a.ts")
+        #expect(sent["oldPath"] is NSNull)
+        #expect(sent["status"] as? String == "added")
+        #expect(sent["added"] as? Int == 4)
+        #expect(sent["removed"] as? Int == 1)
+        #expect(sent["binary"] as? Bool == false)
+        #expect(sent["patch"] as? String == "patch")
+        #expect(sent["patchTruncated"] as? Bool == true)
+        #expect(sent["language"] as? String == "typescript")
     }
 }

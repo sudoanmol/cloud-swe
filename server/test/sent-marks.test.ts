@@ -1,7 +1,7 @@
 /**
  * Path: server/test/sent-marks.test.ts
  * Used by: pnpm test.
- * Purpose: Pure unit coverage of sentMessages() plus one end-to-end check that Pi stamps steered vs new-turn marks across restart and history pagination.
+ * Purpose: Pure unit coverage of sentMessages() plus one end-to-end check that Pi stamps steered vs new-turn marks across restart and history pagination, and that a steer whose tool round a compaction summarized away still reads steered.
  */
 
 import assert from 'node:assert/strict';
@@ -89,7 +89,7 @@ test('sentMessages derives steered marks from Pi placement, page boundaries and 
 
 type Rig = Awaited<ReturnType<typeof lifecycleRig>>;
 
-type Held = { body: string; answer: (calls?: Call[]) => void };
+type Held = { body: string; answer: (calls?: Call[], text?: string) => void };
 
 function held(rig: Rig) {
   const requests: Held[] = [];
@@ -97,7 +97,9 @@ function held(rig: Rig) {
   rig.setAnswer(
     (body, request) =>
       new Promise<WorkerResponse>((resolve) => {
-        const answer = (calls: Call[] = []) => resolve(modelAnswer(model.id, calls));
+        const answer = (calls: Call[] = [], text?: string) =>
+          resolve(modelAnswer(model.id, calls, text === undefined ? {} : { text }));
+
         requests.push({ body, answer });
         request.signal.addEventListener('abort', () => answer(), { once: true });
       }),
@@ -113,6 +115,12 @@ function held(rig: Rig) {
 }
 
 const toolRound = (): Call[] => [{ id: crypto.randomUUID(), name: 'todo', arguments: {} }];
+
+async function send(rig: Rig, sessionId: string, text: string, mode: 'reject' | 'steer' | 'followUp' = 'reject') {
+  const path = `/v1/sessions/${sessionId}/conversations/1/messages`;
+
+  return rig.accepted(await rig.api(path, { operationId: crypto.randomUUID(), text, mode }));
+}
 
 const userMessage = (entries: readonly Entry[], text: string) => {
   const found = entries.find(
@@ -186,3 +194,50 @@ test(
     }
   },
 );
+
+test('a steer whose tool round a compaction summarized away still reads steered', { timeout: 120_000 }, async () => {
+  const rig = await lifecycleRig();
+  const model = held(rig);
+
+  try {
+    const session = await rig.create();
+    // Sizes in Pi's estimate (3.5 characters a token): the steer and the answer after it pass the 20k tokens a
+    // summary keeps only together, so the cut falls right at the steer, and the whole chat is over the 40k a manual
+    // compaction needs.
+    await send(rig, session.id, `Read this first ${'lorem '.repeat(10_600)}`);
+    await model.request(0);
+    const steer = await send(rig, session.id, `Keep this steer ${'ipsum '.repeat(3_400)}`, 'steer');
+
+    (await model.request(0)).answer(toolRound());
+    const next = await model.request(1);
+    assert.match(next.body, /Keep this steer/, 'the run went on with the steer');
+    next.answer([], `Done ${'dolor '.repeat(10_500)}`);
+    await rig.settled(session.id);
+
+    const compacted = await rig.api(`/v1/sessions/${session.id}/conversations/1/compact`, {});
+    assert.equal(compacted.status, 202, await compacted.clone().text());
+    const summary = await model.request(2);
+    assert.match(summary.body, /context summarization assistant/);
+    summary.answer();
+    await waitFor(
+      () => rig.session(session.id),
+      (s) => s.compaction === null && s.compactionFailure === null,
+    );
+
+    // The context now starts at the summary, then the steer: the tool round before it is only in the summary.
+    const context = (await rig.snapshot(session.id)).history.entries;
+    assert.equal(context[0]?.kind === 'native' && context[0].nativeKind, 'pi.compaction');
+    assert.equal(
+      context.some((entry) => entry.kind === 'message' && entry.role === 'user' && entry.sent?.steered === false),
+      false,
+      'the first message was summarized away',
+    );
+
+    const expected = { operationId: steer.operationId, steered: true };
+    assert.deepEqual(sentOf(context, 'Keep this steer'), expected);
+    assert.deepEqual(sentOf((await rig.history(session.id)).entries, 'Keep this steer'), expected);
+  } finally {
+    model.release();
+    await rig.close();
+  }
+});

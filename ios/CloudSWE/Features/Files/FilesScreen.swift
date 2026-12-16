@@ -41,6 +41,7 @@ struct FilesScreen: View {
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
         .task(id: model.query) { await model.queryChanged() }
+        .onAppear { CodeViewerPool.shared.prepare() }
         .task { await model.open() }
         .refreshable { await model.refresh() }
         .navigationTitle("Files")

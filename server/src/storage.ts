@@ -15,6 +15,11 @@ export type KvLister = { list<T>(options: { prefix: string }): Promise<Map<strin
 
 export type KvDeleter = { delete(key: string): Promise<boolean> };
 
+/** Storage that runs `change` as one transaction. Durable Object storage runs them one at a time. */
+export type KvTransactions = {
+  transaction<T>(change: (tx: KvReader & KvWriter & KvDeleter) => Promise<T>): Promise<T>;
+};
+
 /** The stored value parsed with `schema`, or undefined when the key is absent. */
 export async function readParsed<S extends z.ZodType>(
   storage: KvReader,

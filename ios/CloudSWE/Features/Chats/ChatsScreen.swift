@@ -57,9 +57,10 @@ struct ChatsScreen: View {
         .background(DSColor.background)
         .animation(reduceMotion ? nil : DSMotion.standard, value: rowIDs)
         .refreshable { await shownList.refresh() }
+        // Opening the tab, and coming back to it from a chat, which refreshes the list itself as the chat closes.
         .task {
             store.foldOpenChats()
-            await store.chats.refresh()
+            await store.chats.refresh(ifOlderThan: SessionListStore.foregroundRefreshAfter)
         }
         .task(id: chip == .archived) {
             if chip == .archived { await store.archived.refresh() }

@@ -58,18 +58,42 @@ struct ComposerSaved: Equatable {
 
 /// The composers' drafts, per chat, in memory. Whoever owns the chat screens holds one, so a draft survives leaving a
 /// chat and coming back to it.
-@Observable
 final class ComposerDrafts {
     nonisolated enum Key: Hashable, Sendable {
         case newChat
         case session(SessionID)
     }
 
-    private var saved: [Key: ComposerSaved] = [:]
+    /// What one chat's composer keeps, each part observed on its own. A keystroke changes only `draft`, so it
+    /// redraws the composer and not the chat's transcript, which reads only `edit`: when every chat's drafts were
+    /// one observed table, typing a letter rebuilt the whole chat.
+    @Observable
+    final class Slot {
+        var draft = ComposerDraft()
+        var kept: ComposerDraft?
+        var edit: ComposerEdit?
+    }
+
+    private var slots: [Key: Slot] = [:]
+
+    func slot(_ key: Key) -> Slot {
+        if let slot = slots[key] { return slot }
+        let slot = Slot()
+        slots[key] = slot
+        return slot
+    }
 
     subscript(key: Key) -> ComposerSaved {
-        get { saved[key] ?? ComposerSaved() }
-        set { saved[key] = newValue == ComposerSaved() ? nil : newValue }
+        get {
+            let slot = slot(key)
+            return ComposerSaved(draft: slot.draft, kept: slot.kept, edit: slot.edit)
+        }
+        set {
+            let slot = slot(key)
+            if slot.draft != newValue.draft { slot.draft = newValue.draft }
+            if slot.kept != newValue.kept { slot.kept = newValue.kept }
+            if slot.edit != newValue.edit { slot.edit = newValue.edit }
+        }
     }
 }
 

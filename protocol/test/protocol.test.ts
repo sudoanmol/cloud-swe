@@ -23,6 +23,7 @@ import {
   SESSION_TITLE_LIMIT,
   sessionSummary,
   sessionTitle,
+  SessionTitle,
   SubmitMessageRequest,
   TemplateName,
   UpdateSessionRequest,
@@ -73,6 +74,19 @@ test('a title is the first line of the first message, trimmed and capped, and up
   }
 });
 
+test('a title drops half of a surrogate pair, including one the cut makes, and a title holding one is refused', () => {
+  const title = sessionTitle('a'.repeat(SESSION_TITLE_LIMIT - 1) + '😀 rest');
+
+  assert.equal(title, 'a'.repeat(SESSION_TITLE_LIMIT - 1));
+  // encodeURIComponent throws on a lone surrogate, as a client's JSON decoder refuses one.
+  assert.doesNotThrow(() => encodeURIComponent(title));
+  assert.ok(SessionTitle.safeParse(title).success);
+  assert.equal(sessionTitle('Fix \uD83D login'), 'Fix  login');
+  assert.ok(SessionTitle.safeParse('Fix 😀 login').success);
+  assert.equal(SessionTitle.safeParse('Fix \uD83D').success, false);
+  assert.equal(SessionTitle.safeParse('\uDE00 login').success, false);
+});
+
 test('a session summary counts open requests and derives the base repository name', () => {
   const question = {
     id,
@@ -117,7 +131,7 @@ test('a session summary counts open requests and derives the base repository nam
   assert.equal(sessionSummary(Session.parse(session), null).baseRepo, null);
 });
 
-test('conversation IDs are path-safe, and messages allow at most three distinct uploads with no inline image bytes', () => {
+test('conversation IDs are path-safe, and messages allow at most five distinct uploads with no inline image bytes', () => {
   for (const bad of ['', 'a/b', '..', 'x'.repeat(65)]) assert.equal(ConversationId.safeParse(bad).success, false);
 
   const message = { operationId: id, text: 'see this' };

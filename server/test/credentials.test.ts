@@ -20,7 +20,7 @@ import { Response as WorkerResponse } from 'miniflare';
 import { sanitizedProvider, secretCredentials, sessionModels } from '../src/sessions/models.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { answerTitle, modelAnswer } from './model-answer.ts';
-import { headers, model, sandboxFile, storedText, waitFor } from './rig.ts';
+import { headers, model, sandboxFile, sandboxLedger, storedText, waitFor } from './rig.ts';
 import { runtime, type RuntimeOptions } from './runtime.ts';
 
 const noImages = async () => {
@@ -127,8 +127,11 @@ test(
       const sessionPath = '/v1/sessions/' + session.id;
       const getSession = () => rig.session(session.id);
 
+      // A character past Latin-1 makes V8 store the text as UTF-16, which the scan below must still read.
+      const text = 'hello … scan-marker';
+
       const submit = () =>
-        request(sessionPath + '/conversations/1/messages', 'POST', { operationId: crypto.randomUUID(), text: 'hello' });
+        request(sessionPath + '/conversations/1/messages', 'POST', { operationId: crypto.randomUUID(), text });
 
       const settle = () => waitFor(getSession, (current) => current.run.kind === 'completed');
 
@@ -154,7 +157,9 @@ test(
       assert.equal((await submit()).status, 503);
       assert.equal(seen.length, 3);
 
-      assert.equal((await storedText(rig.storage)).includes('client-key-'), false);
+      const stored = await storedText(rig.storage);
+      assert.ok(stored.includes(text), 'the scan finds the stored message, UTF-16 included');
+      assert.equal(stored.includes('client-key-'), false);
     } finally {
       await rig.close();
     }
@@ -169,12 +174,14 @@ test(
     let modelRequests = 0;
     let release: (() => void) | undefined;
     let down = false;
+    const sandboxes = sandboxLedger();
 
     const dev = {
       outboundService: {
         type: 'fetcher',
         handler: async (request) => {
           if (new URL(request.url).hostname !== 'api.anthropic.com') {
+            sandboxes.note(request.method, request.url, request.headers.get('authorization'));
             const response = await fetch(request.url, { method: request.method, headers: [...request.headers] });
 
             return new WorkerResponse(await response.arrayBuffer(), { status: response.status });
@@ -251,6 +258,7 @@ test(
       assert.equal((await send(secondId)).status, 202, 'the same operation is accepted once credentials return');
     } finally {
       await mf.dispose();
+      await sandboxes.deleteAll();
       await rm(storage, { recursive: true, force: true });
     }
   },

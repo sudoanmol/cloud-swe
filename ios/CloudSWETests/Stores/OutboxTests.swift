@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import os
 
 @testable import CloudSWE
 
@@ -71,6 +72,7 @@ struct OutboxTests {
 
         // Removed from disk and pending after success.
         #expect(outbox.pending.isEmpty)
+        await outbox.waitUntilIdle()
         #expect(!FileManager.default.fileExists(atPath: storage.itemDirectory(for: opID).path(percentEncoded: false)))
         #expect(outbox.recentEvents.last == OutboxEvent(id: opID, sessionID: sessionA, outcome: .succeeded(.submittedMessage(receipt))))
     }
@@ -222,7 +224,7 @@ struct OutboxTests {
         ServiceError.api(code: .known(.modelUnavailable), message: "No key", status: 503),
         ServiceError.api(code: .known(.internalError), message: "Internal", status: 500),
         ServiceError.api(code: .known(.sandboxUnreachable), message: "Unreachable", status: 503),
-        ServiceError.badAnswer(status: 200),
+        ServiceError.badAnswer(status: 400),
     ])
     func finalRefusalRemovesAndThrows(error: ServiceError) async throws {
         let dir = try makeTempDir()
@@ -241,10 +243,143 @@ struct OutboxTests {
         }
 
         #expect(outbox.pending.isEmpty)
+        await outbox.waitUntilIdle()
         #expect(!FileManager.default.fileExists(atPath: storage.itemDirectory(for: opID).path(percentEncoded: false)))
         #expect(await service.calls.count == 1)
         #expect(await sleeper.delays.isEmpty)
         #expect(outbox.recentEvents.last == OutboxEvent(id: opID, sessionID: sessionA, outcome: .failed(error)))
+    }
+
+    @Test("A refusal is heard only once its item is off the disk, so a relaunch right then sends nothing")
+    func aRefusalIsHeardAfterItsItemLeavesTheDisk() async throws {
+        let dir = try makeTempDir()
+        defer { removeTempDir(dir) }
+
+        let network = SampleGate()
+        let disk = SampleGate()
+        let diskIsSlow = OSAllocatedUnfairLock(initialState: false)
+        let busy = ServiceError.api(code: .known(.sessionBusy), message: "Busy", status: 409)
+        let service = OutboxTestService(onSubmit: { _, _, _ in
+            try await network.pass()
+            throw busy
+        })
+        let outbox = Outbox(
+            service: service, directory: dir, sleep: { _ in },
+            beforeWrite: { if diskIsSlow.withLock({ $0 }) { try? await disk.pass() } })
+        let request = SubmitMessageRequest(operationId: .random(), mode: .reject, text: "Refuse me")
+        let heard = OSAllocatedUnfairLock(initialState: false)
+        let sending = Task {
+            defer { heard.withLock { $0 = true } }
+            return try await outbox.send(request, to: conversationA)
+        }
+        await network.arrived()
+        // The server refuses while the disk is slow, so the item's removal waits.
+        diskIsSlow.withLock { $0 = true }
+        network.release()
+        await disk.arrived()
+        for _ in 0..<50 { await Task.yield() }
+        // The app could die here with the item still on disk, to be sent again by the next launch: the server keeps
+        // nothing of a busy refusal, so that send could run. Nobody may have been told it was refused.
+        #expect(OutboxStorage(directory: dir).loadAll().map(\.operationId) == [request.operationId])
+        #expect(!heard.withLock { $0 })
+
+        disk.release()
+        await #expect(throws: busy) { try await sending.value }
+        // Told, and at that moment a relaunch finds nothing to send.
+        let relaunched = Outbox(service: OutboxTestService(), directory: dir, sleep: { _ in })
+        #expect(relaunched.pending.isEmpty)
+        await outbox.waitUntilIdle()
+    }
+
+    @Test("A 2xx answer that doesn't read is sent again under the same ID, and the message never comes back")
+    func unreadableSuccessIsSentAgainNotGivenBack() async throws {
+        let dir = try makeTempDir()
+        defer { removeTempDir(dir) }
+
+        let opID = OperationID.random()
+        let sleeper = TestSleeper()
+        let service = OutboxTestService(onSubmit: { request, conversation, attempt in
+            // The server admitted it the first time; only its receipt didn't decode.
+            if attempt == 1 { throw ServiceError.badAnswer(status: 202) }
+            return OutboxTestService.sampleReceipt(for: request.operationId, in: conversation)
+        })
+        let outbox = Outbox(service: service, directory: dir, sleep: { try await sleeper.sleep($0) })
+        var returned: [OutboxReturned] = []
+        outbox.onReturned = { returned.append($0) }
+        let request = SubmitMessageRequest(operationId: opID, mode: .reject, text: "Admitted once")
+
+        let receipt = try await outbox.send(request, to: conversationA)
+        await outbox.waitUntilIdle()
+
+        #expect(receipt.operationId == opID)
+        #expect(returned.isEmpty)
+        #expect(await sleeper.delays == [.seconds(1)])
+        let body = try JSONEncoder.cloudSWE.encode(request)
+        #expect(await service.calls == [
+            .submitMessage(operationId: opID, conversation: conversationA, body: body),
+            .submitMessage(operationId: opID, conversation: conversationA, body: body),
+        ])
+    }
+
+    // MARK: - Waking the backoff
+
+    @Test("retryNow sends an item waiting out its backoff at once, with the same ID and body, and only once")
+    func retryNowWakesTheBackoff() async throws {
+        let dir = try makeTempDir()
+        defer { removeTempDir(dir) }
+
+        let opID = OperationID.random()
+        let backoff = AsyncGate()
+        let sleeper = TestSleeper()
+        // The backoff never ends by itself: only retryNow can end it.
+        await sleeper.setHook { _, _ in try await backoff.wait() }
+        let service = OutboxTestService(onSubmit: { request, conversation, attempt in
+            if attempt == 1 { throw ServiceError.noAnswer }
+            return OutboxTestService.sampleReceipt(for: request.operationId, in: conversation)
+        })
+        let outbox = Outbox(service: service, directory: dir, sleep: { try await sleeper.sleep($0) })
+        let request = SubmitMessageRequest(operationId: opID, mode: .reject, text: "Sent offline")
+
+        let sending = Task { try await outbox.send(request, to: conversationA) }
+        await backoff.waitUntilEntered()
+        #expect(outbox.pending.first?.status == .retrying(attempt: 1))
+        #expect(await service.calls.count == 1)
+
+        outbox.retryNow()
+        let receipt = try await sending.value
+        await outbox.waitUntilIdle()
+
+        #expect(receipt.operationId == opID)
+        #expect(outbox.pending.isEmpty)
+        let body = try JSONEncoder.cloudSWE.encode(request)
+        #expect(await service.calls == [
+            .submitMessage(operationId: opID, conversation: conversationA, body: body),
+            .submitMessage(operationId: opID, conversation: conversationA, body: body),
+        ])
+    }
+
+    @Test("retryNow leaves a request in flight alone, so it is never sent twice")
+    func retryNowLeavesARequestInFlight() async throws {
+        let dir = try makeTempDir()
+        defer { removeTempDir(dir) }
+
+        let opID = OperationID.random()
+        let inFlight = AsyncGate()
+        let service = OutboxTestService(onSubmit: { request, conversation, _ in
+            try await inFlight.wait()
+            return OutboxTestService.sampleReceipt(for: request.operationId, in: conversation)
+        })
+        let outbox = Outbox(service: service, directory: dir, sleep: { _ in })
+        let request = SubmitMessageRequest(operationId: opID, mode: .reject, text: "On its way")
+
+        let sending = Task { try await outbox.send(request, to: conversationA) }
+        await inFlight.waitUntilEntered()
+        outbox.retryNow()
+        await inFlight.release()
+        _ = try await sending.value
+        await outbox.waitUntilIdle()
+
+        #expect(await service.calls.count == 1)
     }
 
     // MARK: - Killed mid-send / restart recovery (Inputs.ClientForgetsMessage & ClientForgetsCancel)
@@ -504,6 +639,7 @@ struct OutboxTests {
         // Progress resets backoff between distinct failing uploads.
         #expect(await sleeper.delays == [.seconds(1), .seconds(1)])
         // Image files are deleted from disk when the item completes.
+        await outbox.waitUntilIdle()
         #expect(!FileManager.default.fileExists(atPath: storage.itemDirectory(for: opID).path(percentEncoded: false)))
     }
 
@@ -573,6 +709,7 @@ struct OutboxTests {
         }
 
         #expect(outbox.pending.isEmpty)
+        await outbox.waitUntilIdle()
         #expect(!FileManager.default.fileExists(atPath: storage.itemDirectory(for: opID).path(percentEncoded: false)))
         #expect(await service.calls.count == 1)
     }
@@ -748,6 +885,7 @@ struct OutboxTests {
         await #expect(throws: ServiceError.signedOut) { try await sendingSecond.value }
         #expect(outbox.isPaused)
         #expect(outbox.pending.isEmpty)
+        await outbox.waitUntilIdle()
         #expect(storage.loadAll().isEmpty)
 
         // A worker woken from its backoff finds nothing to send.

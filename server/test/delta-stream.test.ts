@@ -10,7 +10,7 @@ import test from 'node:test';
 import type { Snapshot } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
-import { type Held, sameState, sessionEvents } from './event-stream.ts';
+import { type Held, sessionEvents } from './event-stream.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer, streamedAnswer } from './model-answer.ts';
 import { commandIdentity, commandProgress, headers, model, waitFor } from './rig.ts';
@@ -19,15 +19,8 @@ type Rig = Awaited<ReturnType<typeof lifecycleRig>>;
 
 type Stream = Awaited<ReturnType<typeof sessionEvents>>;
 
-/** Reads events until what the client built from them equals the server's own snapshot. */
-async function converge(stream: Stream, server: () => Promise<Snapshot>) {
-  for (;;) {
-    const expected = await server();
-
-    if (sameState(stream.held().snapshot, expected)) return expected;
-    await stream.next();
-  }
-}
+/** Reads events until what the client built from them equals the server's own snapshot, failing after 10 s. */
+const converge = (stream: Stream, server: () => Promise<Snapshot>) => stream.converge(server);
 
 /** Connects to a conversation's events, resuming with a `Last-Event-ID` header and/or a `?after=` query. */
 function connect(rig: Rig, sessionId: string, options: { header?: string; after?: string; held?: Held; cid?: string }) {
@@ -198,9 +191,10 @@ test('compaction resets the stream with a snapshot that matches the server', { t
     const compacted = await rig.api(rig.conversation(session.id) + '/compact', { instructions: 'Keep it short' });
     assert.equal(compacted.status, 202);
 
+    const deadline = Date.now() + 10_000;
     let reset;
 
-    while (!reset) reset = (await stream.read()).event.kind === 'snapshot';
+    while (!reset) reset = (await stream.readBefore(deadline, 'a reset snapshot')).event.kind === 'snapshot';
     await converge(stream, () => rig.snapshot(session.id));
     await stream.close();
   } finally {
@@ -229,10 +223,11 @@ test(
       const session = await rig.create();
       const call = rig.bash('printf started; sleep 30; printf must-not-survive');
       const active = await rig.accepted(await rig.send(session.id, 'Run and cancel', undefined, call));
-      const found = await waitFor(async () => identity);
+      const dispatched = await waitFor(async () => identity);
+      // The command runs in the sandbox before its writes fail.
       await waitFor(
-        () => commandProgress(found),
-        (progress) => progress?.kind === 'running',
+        () => commandProgress(dispatched),
+        (progress) => progress?.output.includes('started') === true,
       );
       stopWrites = true;
 
@@ -304,8 +299,11 @@ test(
       await converge(stream, () => rig.snapshot(session.id));
       const quiet = (await calls(rig, session.id))['catalog.workspaceState'] ?? 0;
 
+      // Within one 4 s heartbeat a frame reads the sandbox state, then sends the session; 12 s leaves room for load.
+      const deadline = Date.now() + 12_000;
+
       for (;;) {
-        const { event, id } = await stream.read();
+        const { event, id } = await stream.readBefore(deadline, 'a heartbeat');
 
         if (event.kind !== 'session') continue;
         assert.equal(id, undefined);

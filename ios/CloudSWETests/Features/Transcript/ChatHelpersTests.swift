@@ -81,3 +81,15 @@ struct QuestionAnswersTests {
         #expect(!QuestionAnswers.isAnswer("Add a test for the manual override."))
     }
 }
+
+struct ChatHeaderStatusTests {
+    /// While the chat opens the header reads the list's row, and must say what the session then says.
+    @Test func saysTheSameFromTheListRow() {
+        func line(_ row: SessionSummary) -> String {
+            ChatHeaderStatus.line(.init(listed: row), repository: row.baseRepo?.name)
+        }
+        #expect(line(Sample.summary()) == "Done · cloud-swe")
+        #expect(line(Sample.summary(run: .running("run-1"), openRequests: 1, repo: nil)) == "Needs you")
+        #expect(line(Sample.summary(archivedAt: Sample.now)) == "Archived · cloud-swe")
+    }
+}

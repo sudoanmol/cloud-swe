@@ -48,6 +48,7 @@ struct OutboxStartChatTests {
             .submitMessage(
                 operationId: first.operationId, conversation: created, body: try JSONEncoder.cloudSWE.encode(first)),
         ])
+        await outbox.waitUntilIdle()
         #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
     }
 
@@ -124,6 +125,7 @@ struct OutboxStartChatTests {
             .submitMessage(
                 operationId: first.operationId, conversation: created, body: try JSONEncoder.cloudSWE.encode(first)),
         ])
+        await outbox2.waitUntilIdle()
         #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
     }
 
@@ -160,6 +162,7 @@ struct OutboxStartChatTests {
         }
         #expect(told == [created.session])
         #expect(outbox.pending.isEmpty)
+        await outbox.waitUntilIdle()
         #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
     }
 
@@ -178,6 +181,7 @@ struct OutboxStartChatTests {
         }
         #expect(told == [created.session])
         #expect(outbox.pending.isEmpty)
+        await outbox.waitUntilIdle()
         #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
         #expect(outbox.recentEvents.last == OutboxEvent(
             id: first.operationId, sessionID: created.session, outcome: .failed(.badAnswer(status: 0))))

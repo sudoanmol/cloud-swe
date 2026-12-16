@@ -14,7 +14,7 @@ import type { Request as WorkerRequest } from 'miniflare';
 
 import { FakeGitHub } from './github-fake.ts';
 import { answerTitle, modelAnswer } from './model-answer.ts';
-import { type Call, callApi, type Json, model, runEnded, sandboxFile, waitFor } from './rig.ts';
+import { type Call, callApi, type Json, model, runEnded, sandboxFile, sandboxLedger, waitFor } from './rig.ts';
 import { forwardOutbound, runtime } from './runtime.ts';
 
 /**
@@ -29,6 +29,7 @@ export async function gitWorker(
   settings: Record<string, string> = {},
 ) {
   const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-git-'));
+  const sandboxes = sandboxLedger();
 
   const start = () =>
     runtime(storage, {
@@ -56,6 +57,7 @@ export async function gitWorker(
             }
 
             if (host === 'api.github.com' || host === 'github.com') return fake.handle(request);
+            sandboxes.note(request.method, request.url, request.headers.get('authorization'));
 
             return forwardOutbound(request);
           },
@@ -70,15 +72,13 @@ export async function gitWorker(
   const api = (path: string, method?: string, body?: Json) => callApi(base, path, method, body);
 
   return {
-    get mf() {
-      return mf;
-    },
     base,
     api,
     storage,
-    /** Stops the Worker and deletes its storage and the fake GitHub's repositories. */
+    /** Stops the Worker and deletes its storage, every Docker sandbox it made and the fake GitHub's repositories. */
     close: async () => {
       await mf.dispose();
+      await sandboxes.deleteAll();
       await rm(storage, { recursive: true, force: true });
 
       if (fake instanceof FakeGitHub) await rm(fake.root, { recursive: true, force: true });

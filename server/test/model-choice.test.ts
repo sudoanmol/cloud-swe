@@ -12,7 +12,7 @@ import type { AgentChange } from '@earendil-works/pi-durable';
 import type { Response as WorkerResponse } from 'miniflare';
 import { z } from 'zod';
 
-import { chooseModel } from '../src/sessions/models.ts';
+import { chooseModel, effortOf } from '../src/sessions/models.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
 import { type Call, callApi, type Json, model, waitFor } from './rig.ts';
@@ -127,12 +127,11 @@ test('a model change reaches the next model request of a run already going', { t
   }
 });
 
-test('a model change without an effort writes the effort it keeps, so Haiku never inherits thinking off', async () => {
+test('a model change without an effort writes the effort the conversation holds', async () => {
   const written: AgentChange[] = [];
 
-  // A conversation configured before efforts holds Pi's `off`, which Opus and Sonnet run as `high`.
   const fake = {
-    agent: async () => ({ thinkingLevel: 'off' }),
+    agent: async () => ({ thinkingLevel: 'xhigh' }),
     configure: async (change: AgentChange) => {
       written.push(change);
     },
@@ -142,7 +141,13 @@ test('a model change without an effort writes the effort it keeps, so Haiku neve
   await chooseModel(fake, { provider: 'anthropic', id: 'claude-haiku-5-5', effort: 'low' });
 
   assert.deepEqual(written, [
-    { model: { provider: 'anthropic', modelId: 'claude-haiku-5-5' }, thinkingLevel: 'high' },
+    { model: { provider: 'anthropic', modelId: 'claude-haiku-5-5' }, thinkingLevel: 'xhigh' },
     { model: { provider: 'anthropic', modelId: 'claude-haiku-5-5' }, thinkingLevel: 'low' },
   ]);
+});
+
+test('an effort outside the protocol is corruption, never read as another', () => {
+  assert.equal(effortOf('max'), 'max');
+  assert.throws(() => effortOf('off'));
+  assert.throws(() => effortOf(''));
 });

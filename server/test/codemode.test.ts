@@ -55,9 +55,12 @@ return {saved: load('file'), result: await tools.read({path: 'script.txt'})};`);
         (count) => count >= 3,
       );
       assert.equal(dispatches().length, 3);
+      const nested = dispatches()[2];
+      assert.ok(nested);
+      // The nested bash command runs in the sandbox before the restart.
       await waitFor(
-        () => commandProgress(dispatches()[2]!),
-        (progress) => progress?.kind === 'running',
+        () => commandProgress(nested),
+        (progress) => progress?.output.includes('before') === true,
       );
       await rig.restart();
       assert.equal((await settled()).run.kind, 'completed');

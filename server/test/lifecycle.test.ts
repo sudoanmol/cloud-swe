@@ -101,10 +101,10 @@ test(
         await rig.send(session.id, 'go', undefined, rig.bash('printf started; sleep 3; printf survived')),
       );
       const dispatched = await waitFor(async () => rig.requests('POST', /\/commands$/)[0]);
-      const identity = commandIdentity(dispatched.body);
+      // The command runs before the sandbox stops under it.
       await waitFor(
-        () => commandProgress(identity),
-        (progress) => progress?.kind === 'running',
+        () => commandProgress(commandIdentity(dispatched.body)),
+        (progress) => progress?.output.includes('started') === true,
       );
       const before = rig.requests('POST', /\/resume$/).length;
       await rig.sandbox(id, '/stop', '{}');
@@ -123,20 +123,33 @@ test(
       );
       await rig.sandbox(id, '/stop', '{}');
 
-      // Reads may show a cached state for up to 15 s (FRESH_MS) after a silent pause, so wait past it.
+      // Reads cache the sandbox's state for 200 ms here (SANDBOX_STATE_CACHE_MS), so a silent pause shows after that.
       await waitFor(
         () => rig.session(session.id),
         (s) => s.workspace.state === 'stopped',
       );
       const resumed = rig.requests('POST', /\/resume$/).length;
 
+      // Hold the resume, so the sandbox stays starting for as long as the test looks.
+      const { promise: resumeHeld, resolve: releaseResume } = Promise.withResolvers<void>();
+
+      rig.setIntercept(async ({ method, path }) => {
+        if (method === 'POST' && path.endsWith('/resume')) await resumeHeld;
+
+        return undefined;
+      });
+
       const pending = rig.send(session.id, 'again', undefined, rig.bash('printf resumed'));
 
       // The resuming sandbox is reported as starting.
-      await waitFor(
-        () => rig.session(session.id),
-        (s) => s.workspace.state === 'starting',
-      );
+      try {
+        await waitFor(
+          () => rig.session(session.id),
+          (s) => s.workspace.state === 'starting',
+        );
+      } finally {
+        releaseResume();
+      }
 
       await rig.accepted(await pending);
       await waitFor(

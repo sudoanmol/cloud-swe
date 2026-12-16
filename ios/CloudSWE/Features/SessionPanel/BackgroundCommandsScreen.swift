@@ -10,6 +10,8 @@ struct BackgroundCommandsScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(Navigator.self) private var navigator
     @State private var model: BackgroundCommandsModel
+    /// While on screen, the output screen hands this list each command it reads.
+    @State private var listening: UUID?
 
     init(session: Session, service: any CloudService, now: @escaping () -> Date = Date.init) {
         self.session = session
@@ -28,7 +30,8 @@ struct BackgroundCommandsScreen: View {
         .presentationDetents([.fraction(0.83), .large])
         .presentationDragIndicator(.visible)
         .onChange(of: session.backgroundCommands) { _, _ in model.adopt(session) }
-        .onReceive(BackgroundCommandReads.commands(in: session.id)) { model.observe($0) }
+        .onAppear { listening = BackgroundCommandReads.listen(in: session.id, model.observe) }
+        .onDisappear { listening.map { BackgroundCommandReads.stop($0, in: session.id) } }
         .alert("Couldn't stop the command", isPresented: failureShown) {
             Button("OK", role: .cancel) {}
         } message: {

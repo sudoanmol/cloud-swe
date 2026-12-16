@@ -14,9 +14,12 @@ actor OnDeviceTranscriber: Transcribing {
     }
 
     private var running: Running?
+    /// Counts the stops, so a `start()` still getting ready when one arrives gives up before the microphone is on.
+    private var stops = 0
 
     func start() async throws -> AsyncThrowingStream<TranscriptionEvent, any Error> {
         await stopNow()
+        let stops = stops
         guard await AVAudioApplication.requestRecordPermission() else { throw TranscriptionError.microphoneDenied }
         guard SpeechTranscriber.isAvailable else { throw TranscriptionError.unavailable }
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: .current) else {
@@ -28,6 +31,8 @@ actor OnDeviceTranscriber: Transcribing {
         if let install = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
             try await install.downloadAndInstall()
         }
+        // The permission prompt and the download can take long enough for the person to leave.
+        guard stops == self.stops else { throw CancellationError() }
 
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.record, mode: .measurement, options: .duckOthers)
@@ -38,6 +43,12 @@ actor OnDeviceTranscriber: Transcribing {
         let (events, eventContinuation) = AsyncThrowingStream<TranscriptionEvent, any Error>.makeStream()
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         try await analyzer.start(inputSequence: inputs)
+        guard stops == self.stops else {
+            inputContinuation.finish()
+            await analyzer.cancelAndFinishNow()
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            throw CancellationError()
+        }
 
         let results = Task {
             var settled = ""
@@ -80,6 +91,7 @@ actor OnDeviceTranscriber: Transcribing {
     }
 
     func finish() async {
+        stops += 1
         guard let running else { return }
         self.running = nil
         running.engine.stop()
@@ -99,6 +111,7 @@ actor OnDeviceTranscriber: Transcribing {
     }
 
     private func stopNow() async {
+        stops += 1
         guard let running else { return }
         self.running = nil
         running.engine.stop()

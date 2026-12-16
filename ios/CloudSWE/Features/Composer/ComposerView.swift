@@ -8,6 +8,7 @@ struct ComposerView: View {
     @Environment(Navigator.self) private var navigator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.followLatest) private var followLatest
+    @Environment(\.scenePhase) private var scenePhase
 
     let model: ComposerModel
     let context: ComposerContext
@@ -36,6 +37,12 @@ struct ComposerView: View {
             shell
         }
         .animation(DSMotion.adaptive(reduceMotion: reduceMotion), value: stripIDs)
+        // Dictation ends when its composer leaves the screen or the app leaves the foreground, keeping what was
+        // heard: the composer's model outlives the screen, and the microphone stayed on behind it.
+        .onDisappear(perform: endListening)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { endListening() }
+        }
         .photosPicker(
             isPresented: $isPickingPhotos, selection: $picked, maxSelectionCount: max(model.imageRoom, 1),
             selectionBehavior: .ordered, matching: .images, preferredItemEncoding: .current
@@ -54,6 +61,11 @@ struct ComposerView: View {
         } message: {
             Text(model.editConfirmation)
         }
+    }
+
+    private func endListening() {
+        guard model.listening != nil else { return }
+        Task { await model.finishListening() }
     }
 
     // MARK: Strips

@@ -6,9 +6,9 @@ import Observation
 /// outlives leaving the chat.
 ///
 /// A refresh pages through the whole chat list for the chats with open requests, then reads each of those sessions
-/// (`GET /v1/sessions/:id` never wakes a sandbox). It runs when the Inbox opens, on pull, when the app becomes active
-/// again and after an answer; nothing polls. A chat that is open feeds in what its stream says (`note`), so a new
-/// request counts at once.
+/// (`GET /v1/sessions/:id` never wakes a sandbox). It runs at launch, on pull and after an answer, and when the app
+/// becomes active or the Inbox opens if the cards are older than `refreshAfter`; nothing polls. A chat that is open
+/// feeds in what its stream says (`note`), so a new request counts at once.
 @Observable
 final class InboxRequests {
     /// A chat's requests as something newer than a fetch in flight knows them.
@@ -19,10 +19,16 @@ final class InboxRequests {
 
     /// How many pages of chats a refresh reads: a bound, not a limit anyone should reach.
     static let maxPages = 20
+    /// Cards younger than this are left as they are when the app comes back or the Inbox opens. A refresh costs a
+    /// request per page of chats and one per waiting chat, and in between the open chat's stream, answers and archives
+    /// keep the cards current. Pull to refresh always reads them again.
+    static let refreshAfter: TimeInterval = 30
 
     private(set) var state: Loadable<[InboxItem]> = .loading
     /// Why the newest refresh failed while cards were showing.
     private(set) var failure: ServiceError?
+    /// When the cards on screen were read.
+    @ObservationIgnored private(set) var loadedAt: Date?
 
     @ObservationIgnored private let service: any CloudService
     @ObservationIgnored private let sessions: SessionListStore
@@ -31,6 +37,8 @@ final class InboxRequests {
     @ObservationIgnored private var started = 0
     @ObservationIgnored private var applied = 0
     @ObservationIgnored private var inFlight = 0
+    /// The refresh the app and the Inbox share. It is this object's own, so a screen that goes away cancels nothing.
+    @ObservationIgnored private var shared: Task<Void, Never>?
     @ObservationIgnored private var overrides: [SessionID: Override] = [:]
     @ObservationIgnored private var models: [SessionID: RequestsModel] = [:]
 
@@ -52,6 +60,17 @@ final class InboxRequests {
 
     // MARK: Refresh
 
+    /// Reads the cards again unless they were read less than `age` ago or a shared refresh is already on its way. The
+    /// read outlives its caller, so the one told to leave it alone still gets its answer (`RemoteList` does the same).
+    func refresh(ifOlderThan age: TimeInterval) async {
+        guard shared == nil else { return }
+        if let loadedAt, sessions.now().timeIntervalSince(loadedAt) < age { return }
+        let read = Task { await refresh() }
+        shared = read
+        await read.value
+        shared = nil
+    }
+
     func refresh() async {
         started += 1
         let ticket = started
@@ -64,6 +83,7 @@ final class InboxRequests {
             guard ticket > applied else { return }
             applied = ticket
             land(found, ticket: ticket)
+            loadedAt = sessions.now()
             failure = nil
         } catch is CancellationError {
         } catch {

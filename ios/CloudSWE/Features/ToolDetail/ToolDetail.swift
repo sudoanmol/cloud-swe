@@ -41,8 +41,10 @@ nonisolated struct ToolDetail: Hashable, Sendable {
     let kind: Kind
     let content: ToolDetailContent
     let status: Status
-    /// Seconds from the call's message to its result, or to `now` while it still runs.
-    let seconds: Double?
+    /// When the call's message came, or when a live call was first seen.
+    let start: Date?
+    /// When the result was committed; nil while the call runs, or when only the live layer holds it.
+    let endedAt: Date?
     let images: [ImageRef]
     /// The line "Open in Files" scrolls to: where a ranged read began, or the first line an edit changed.
     let openLine: Int?
@@ -51,8 +53,11 @@ nonisolated struct ToolDetail: Hashable, Sendable {
     private let output: String?
 
     /// Nil when the entry is gone, or is not a tool call. A live call's ID is `live-<tool call ID>`: it is read from
-    /// the live layer, or from its committed entry once it has one.
-    init?(entries: [Entry], live: LiveState = .idle, id: EntryID, session: Session?, now: Date) {
+    /// the live layer, or from its committed entry once it has one. `live` is read only then, so a screen showing a
+    /// committed step doesn't follow every streamed token.
+    ///
+    /// The detail doesn't depend on the time: a running step's seconds come from `seconds(at:)`.
+    init?(entries: [Entry], live: @autoclosure () -> LiveState = .idle, id: EntryID, session: Session?) {
         guard let found = Self.find(id, entries: entries, live: live) else { return nil }
         let tool = found.tool
         toolName = tool.name
@@ -63,13 +68,15 @@ nonisolated struct ToolDetail: Hashable, Sendable {
         openLine = Self.openLine(of: tool, content: content)
         output = tool.outputText
         isRunning = Self.isRunning(tool.outcome)
-        let start = Self.callStart(of: tool, in: entries) ?? found.seenAt
-        if let start, let end = isRunning ? now : found.endedAt {
-            let seconds = end.timeIntervalSince(start)
-            self.seconds = seconds >= 0 ? seconds : nil
-        } else {
-            seconds = nil
-        }
+        start = Self.callStart(of: tool, in: entries) ?? found.seenAt
+        endedAt = found.endedAt
+    }
+
+    /// Seconds from the call's message to its result, or to `now` while it still runs.
+    func seconds(at now: Date) -> Double? {
+        guard let start, let end = isRunning ? now : endedAt else { return nil }
+        let seconds = end.timeIntervalSince(start)
+        return seconds >= 0 ? seconds : nil
     }
 
     /// The sheet's title: what kind of step this was.
@@ -130,7 +137,7 @@ nonisolated struct ToolDetail: Hashable, Sendable {
         let seenAt: Date?
     }
 
-    private static func find(_ id: EntryID, entries: [Entry], live: LiveState) -> Found? {
+    private static func find(_ id: EntryID, entries: [Entry], live: () -> LiveState) -> Found? {
         if let entry = entries.first(where: { $0.id == id }) {
             guard case .tool(let tool) = entry.body else { return nil }
             return Found(tool: tool, endedAt: entry.createdAt, seenAt: nil)
@@ -142,6 +149,7 @@ nonisolated struct ToolDetail: Hashable, Sendable {
                 return Found(tool: tool, endedAt: entry.createdAt, seenAt: nil)
             }
         }
+        let live = live()
         guard let tool = live.tools.first(where: { $0.id == call }) else { return nil }
         return Found(tool: tool, endedAt: nil, seenAt: live.message?.createdAt)
     }

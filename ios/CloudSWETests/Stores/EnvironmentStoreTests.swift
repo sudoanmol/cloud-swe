@@ -14,20 +14,36 @@ struct EnvironmentStoreTests {
         let (service, store) = makeStore()
         await store.environments.refresh()
         try await store.create("preview")
+        await store.rereadSettled()
         #expect(store.environments.rows.map(\.name) == ["dev", "preview", "production", "staging"])
 
         try await store.setVariable("LOG_LEVEL", to: "debug", in: "preview")
+        await store.rereadSettled()
         #expect(store.environment(named: "preview")?.variables["LOG_LEVEL"]?.value == "debug")
         #expect(
             service.mutations.last == .setVariable("LOG_LEVEL", environment: "preview", SetVariableRequest(value: "debug")))
 
         try await store.deleteVariable("LOG_LEVEL", in: "preview")
+        await store.rereadSettled()
         #expect(store.environment(named: "preview")?.variables["LOG_LEVEL"] == nil)
 
-        // An external change on the server shows up because each mutation refreshes.
+        // An external change on the server shows up because each mutation reads the list again.
         service.update { $0.environments.removeAll { $0.name == "dev" } }
         try await store.delete("preview")
+        await store.rereadSettled()
         #expect(store.environments.rows.map(\.name) == ["production", "staging"])
+    }
+
+    @Test func aChangeReturnsBeforeTheListIsReadAgain() async throws {
+        let (service, store) = makeStore()
+        await store.environments.refresh()
+        let gate = service.holdNext(.environments)
+        try await store.create("preview")
+        #expect(store.environments.rows.map(\.name).contains("preview"))
+        await gate.arrived()
+        gate.release()
+        await store.rereadSettled()
+        #expect(store.environments.rows.map(\.name) == ["dev", "preview", "production", "staging"])
     }
 
     @Test func aFailedReadAfterAChangeKeepsTheChange() async throws {
@@ -35,6 +51,7 @@ struct EnvironmentStoreTests {
         await store.environments.refresh()
         service.onNext(.environments, .fail(.noAnswer))
         try await store.create("preview")
+        await store.rereadSettled()
         #expect(store.environments.rows.map(\.name).contains("preview"))
         #expect(store.environments.isOffline)
     }
@@ -98,6 +115,7 @@ struct EnvironmentStoreTests {
         try await store.delete("production")
         gate.release()
         await stale.value
+        await store.rereadSettled()
         #expect(store.environments.rows.map(\.name) == ["dev", "staging"])
         #expect(store.environment(named: "dev")?.variables["LOG_LEVEL"]?.value == "debug")
     }

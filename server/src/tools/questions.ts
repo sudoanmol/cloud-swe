@@ -96,6 +96,9 @@ export function questionTool(host: Pick<ToolHost, 'storage'>) {
       const id = await deterministicUuid('question:' + api.callId);
 
       if (!(await questions.read(host.storage, id))) {
+        // Read before the count, so no other wait sits between counting and writing.
+        const afterEntry = await newestEntry(api, context);
+
         if ((await questions.openCount(host.storage)) >= MAX_OPEN) {
           return text(
             `${MAX_OPEN} questions are already waiting for the user. Wait for answers before asking more.`,
@@ -105,7 +108,7 @@ export function questionTool(host: Pick<ToolHost, 'storage'>) {
 
         await questions.write(host.storage, {
           delivered: false,
-          afterEntry: await newestEntry(api, context),
+          afterEntry,
           question: { id, state: 'pending', questions: items.data, createdAt: new Date().toISOString() },
         });
       }

@@ -15,7 +15,8 @@ test(
   'snapshot/SSE exposes native parent and nested tool arguments, live output, results, cancellation and restart history',
   { timeout: 50_000 },
   async () => {
-    const rig = await lifecycleRig();
+    // A 1 s stop limit, so the cancel below shows within its 3 s wait even if the kill path waits on the limit.
+    const rig = await lifecycleRig({ COMMAND_STOP_MS: '1000' });
     const streams: Array<Awaited<ReturnType<typeof sessionEvents>>> = [];
 
     try {

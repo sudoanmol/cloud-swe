@@ -4,8 +4,8 @@ import Synchronization
 
 /// One method of `CloudService`, for the knobs that change how a call to it goes.
 nonisolated enum SampleRoute: Hashable, Sendable, CaseIterable {
-    case createSession, sessions, searchSessions, session, updateSession, archiveSession, unarchiveSession, operation
-    case submitMessage, cancelRun, compact, rewind, snapshot, history, events
+    case createSession, sessions, searchSessions, session, updateSession, archiveSession, unarchiveSession
+    case submitMessage, cancelRun, compact, rewind, history, events
     case answerQuestion, answerSecretRequest, backgroundOutput, stopBackgroundCommand
     case files, searchFiles, fileContent, changes, gitRefs, uploadAttachment, attachment
     case environments, putEnvironment, deleteEnvironment
@@ -23,12 +23,10 @@ nonisolated enum SampleCall: Hashable, Sendable {
     case updateSession(SessionID, UpdateSessionRequest)
     case archiveSession(SessionID)
     case unarchiveSession(SessionID)
-    case operation(OperationID, SessionID)
     case submitMessage(SubmitMessageRequest, ConversationRef)
     case cancelRun(CancelRunRequest, ConversationRef)
     case compact(CompactRequest, ConversationRef)
     case rewind(RewindRequest, ConversationRef)
-    case snapshot(ConversationRef)
     case history(ConversationRef, PageQuery)
     case events(ConversationRef, StreamResume)
     case answerQuestion(QuestionID, SessionID, AnswerQuestionRequest)
@@ -65,12 +63,10 @@ nonisolated enum SampleCall: Hashable, Sendable {
         case .updateSession: .updateSession
         case .archiveSession: .archiveSession
         case .unarchiveSession: .unarchiveSession
-        case .operation: .operation
         case .submitMessage: .submitMessage
         case .cancelRun: .cancelRun
         case .compact: .compact
         case .rewind: .rewind
-        case .snapshot: .snapshot
         case .history: .history
         case .events: .events
         case .answerQuestion: .answerQuestion

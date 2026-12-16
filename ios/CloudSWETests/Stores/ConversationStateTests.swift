@@ -121,6 +121,14 @@ nonisolated struct ConversationStateTests {
         #expect(state.lastId == "6")
     }
 
+    @Test func anIDTwiceInOneBatchKeepsItsLastEntry() throws {
+        var state = try started()
+        let last = try S.message("6", "second")
+        _ = state.apply(.entries(after: "5", [try S.message("6", "first"), last, try S.message("7")]))
+        #expect(ids(state) == ["3", "4", "5", "6", "7"])
+        #expect(state.entries[3] == last)
+    }
+
     // MARK: Rule 6: an uncertain tool entry makes the next reconnect fresh
 
     @Test func holdingAnUncertainToolEntryReconnectsWithoutACursor() throws {

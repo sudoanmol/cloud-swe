@@ -13,6 +13,8 @@ struct RepoPickerSheet: View {
     @State private var text = ""
 
     var body: some View {
+        // Worked out once per keystroke: the field's text is all that changes as it is typed.
+        let filter = RepoQuery(text)
         VStack(spacing: DSSpacing.lg) {
             DSSheetHeader(title: "Repository", showsGrabber: false) {
                 DSGlassCircleButton(.back, appearance: .subtle) { dismiss() }
@@ -26,7 +28,7 @@ struct RepoPickerSheet: View {
                 VStack(alignment: .leading, spacing: DSSpacing.xl) {
                     field
                     if filter.isEmpty { noRepository }
-                    results
+                    results(filter)
                 }
                 .padding(.horizontal, DSSpacing.screenMargin)
                 .padding(.bottom, DSSpacing.xl)
@@ -43,20 +45,14 @@ struct RepoPickerSheet: View {
         .task { await repositories.repositories.refresh() }
     }
 
-    private var filter: RepoQuery { RepoQuery(text) }
-
-    private var recentRepos: [RecentRepo] {
-        RecentRepo.list(from: sessions.chats.rows + sessions.archived.rows)
-    }
-
     /// The recent repositories the field keeps.
-    private var recentMatches: [RecentRepo] {
-        recentRepos.filter { filter.matches($0.repo) }
+    private func recentMatches(_ filter: RepoQuery) -> [RecentRepo] {
+        RecentRepo.list(from: sessions.chats.rows + sessions.archived.rows).filter { filter.matches($0.repo) }
     }
 
     /// The reachable repositories the field keeps, less the ones `Recent` already shows.
-    private var repositoryMatches: [AccessibleRepository] {
-        let shown = Set(recentMatches.map(\.id))
+    private func repositoryMatches(_ filter: RepoQuery, besides recent: [RecentRepo]) -> [AccessibleRepository] {
+        let shown = Set(recent.map(\.id))
         return AccessibleRepository.matching(filter, in: repositories.repositories.rows).filter { !shown.contains($0.id) }
     }
 
@@ -93,7 +89,7 @@ struct RepoPickerSheet: View {
             .keyboardType(.URL)
             .submitLabel(.done)
             .onSubmit {
-                if let pasted = filter.pasted { choose(pasted) }
+                if let pasted = RepoQuery(text).pasted { choose(pasted) }
             }
             if !text.isEmpty {
                 Button {
@@ -127,9 +123,9 @@ struct RepoPickerSheet: View {
 
     /// What the field keeps, or everything while it is empty: what was pasted when it isn't in a list, then `Recent`,
     /// then the reachable repositories.
-    @ViewBuilder private var results: some View {
-        let recent = recentMatches
-        let others = repositoryMatches
+    @ViewBuilder private func results(_ filter: RepoQuery) -> some View {
+        let recent = recentMatches(filter)
+        let others = repositoryMatches(filter, besides: recent)
         if let pasted = filter.pasted, !recent.contains(where: { $0.id == pasted.id }),
             !others.contains(where: { $0.id == pasted.id }) {
             DSGroupedCard {
@@ -139,7 +135,7 @@ struct RepoPickerSheet: View {
                 ) { choose(pasted) }
             }
         }
-        recents(recent)
+        recents(recent, filter: filter)
         reachable(others)
         if !filter.isEmpty, filter.pasted == nil, recent.isEmpty, others.isEmpty,
             repositories.repositories.state.value != nil {
@@ -150,7 +146,7 @@ struct RepoPickerSheet: View {
         }
     }
 
-    @ViewBuilder private func recents(_ repos: [RecentRepo]) -> some View {
+    @ViewBuilder private func recents(_ repos: [RecentRepo], filter: RepoQuery) -> some View {
         switch sessions.chats.state {
         case .loading:
             if filter.isEmpty {

@@ -20,6 +20,7 @@ import {
 } from '@cloud-swe/protocol';
 import { Sandbox } from 'e2b';
 
+import { sandboxLedger } from './rig.ts';
 import { runtime, configuredModel, token } from './runtime.ts';
 
 const template = 'base';
@@ -174,6 +175,14 @@ test(
       }
 
       await mf.dispose();
+
+      if (backend !== 'e2b') {
+        const sandboxes = sandboxLedger();
+
+        for (const workspaceId of workspaceIds) sandboxes.add(workspaceId);
+        await sandboxes.deleteAll();
+      }
+
       await rm(storage, { recursive: true, force: true });
     }
   },

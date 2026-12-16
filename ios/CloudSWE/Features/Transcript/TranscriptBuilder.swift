@@ -22,12 +22,20 @@ nonisolated struct TranscriptBuilder {
 
     let questions: [Question]
     /// The rows the person opened in place.
-    let expanded: Set<String>
+    private let expanded: Set<String>
     var rows: [TranscriptRow] = []
+    /// Every row ID this build asked `expanded` about, in order. Rows built from the same entries stay right for
+    /// as long as each of these is still open, or still closed (`TranscriptRows`).
+    private(set) var asked: [String] = []
 
     init(questions: [Question], expanded: Set<String>) {
         self.questions = questions
         self.expanded = expanded
+    }
+
+    private mutating func isOpen(_ id: String) -> Bool {
+        asked.append(id)
+        return expanded.contains(id)
     }
 
     mutating func append(
@@ -53,10 +61,12 @@ nonisolated struct TranscriptBuilder {
     /// - Parameter stopped: the person stopped this turn's last run.
     mutating func folded(_ turn: [Entry], stopped: Bool) {
         let runs = TranscriptTiming.runs(of: turn)
-        emit(runs.enumerated().flatMap { index, run in fold(run, stopped: stopped && index == runs.count - 1) })
+        var items: [Item] = []
+        for (index, run) in runs.enumerated() { items += fold(run, stopped: stopped && index == runs.count - 1) }
+        emit(items)
     }
 
-    private func fold(_ run: [Entry], stopped: Bool) -> [Item] {
+    private mutating func fold(_ run: [Entry], stopped: Bool) -> [Item] {
         var segments: [[Entry]] = []
         for entry in run {
             if segments.isEmpty || entry.sent?.steered == true { segments.append([entry]) } else {
@@ -83,7 +93,7 @@ nonisolated struct TranscriptBuilder {
                 let seconds = TranscriptTiming.seconds(of: run)
                 kind = stopped ? .stopped(seconds: seconds) : .worked(seconds: seconds)
             }
-            let isExpanded = expanded.contains(id)
+            let isExpanded = isOpen(id)
             items += work[..<anchor]
             items.append(.fold(id: id, entry: first.id, .init(kind: kind, isExpanded: isExpanded)))
             items += work[anchor...].filter { isExpanded || !hides($0) }
@@ -95,19 +105,30 @@ nonisolated struct TranscriptBuilder {
     /// 12s" ticking where its work starts. The line has the ID the turn's first fold gets when it finishes, so it stays
     /// one row.
     ///
-    /// - Parameter since: where the clock counts from; nil leaves the line out.
-    mutating func expanded(_ turn: [Entry], live: LiveState, committed: Set<ToolCallID>, since: Date?) {
-        var items = Self.items(turn) + Self.items(live, committed: committed)
-        if let first = turn.first, let since {
-            let start = items.firstIndex { if case .message = $0 { false } else { true } } ?? items.endIndex
-            items.insert(.fold(id: "fold-\(first.id.rawValue)", entry: first.id, .init(kind: .working(since: since))), at: start)
+    /// - Parameters:
+    ///   - items: the turn's items, or a part of them: `TranscriptRows` builds a long turn in two parts.
+    ///   - clock: the turn's first entry and where the clock counts from; nil leaves the line out.
+    mutating func expanded(_ items: [Item], clock: (first: EntryID, since: Date)?) {
+        var items = items
+        if let clock {
+            let start = items.firstIndex { !$0.isMessage } ?? items.endIndex
+            let fold = TranscriptRow.Fold(kind: .working(since: clock.since))
+            items.insert(.fold(id: "fold-\(clock.first.rawValue)", entry: clock.first, fold), at: start)
         }
         emit(items)
     }
 
     // MARK: Items
 
-    static func items(_ turn: [Entry]) -> [Item] {
+    /// True when the entry ends the work before it, whatever comes after: the person's message, or the agent's
+    /// words. The rows up to such an entry don't change when entries land after it. A call whose outcome is unknown
+    /// ends work too, but only when its tool can be drawn, so it isn't counted here.
+    static func endsWork(_ entry: Entry) -> Bool {
+        guard case .message(let message) = entry.body else { return false }
+        return message.role.known == .user || message.content.text != nil
+    }
+
+    static func items(_ turn: some Sequence<Entry>) -> [Item] {
         turn.flatMap { entry -> [Item] in
             switch entry.body {
             case .message(let message) where message.role.known == .user:
@@ -190,12 +211,13 @@ nonisolated struct TranscriptBuilder {
             return
         }
         let id = "g-\(first.id.dropFirst("x-".count))"
-        let isExpanded = expanded.contains(id)
+        let isExpanded = isOpen(id)
         let failed = calls.last.map { if case .failed = $0.tool.outcome { true } else { false } } ?? false
+        let activity = Self.activity(work)
         let group = TranscriptRow.ToolGroup(
             summary: ToolGroupSummary.sentence(calls.map(\.tool)), count: calls.count,
-            entries: calls.compactMap(\.entry), activity: Self.activity(work).map(\.words),
-            thought: Self.activity(work)?.thought, failed: failed, isExpanded: isExpanded)
+            entries: calls.compactMap(\.entry), activity: activity?.words, thought: activity?.thought,
+            failed: failed, isExpanded: isExpanded)
         append(.group(group), id: id, entry: first.entry)
         if isExpanded {
             for item in work { single(item) }
@@ -220,7 +242,7 @@ nonisolated struct TranscriptBuilder {
     private mutating func single(_ item: Item) {
         switch item {
         case .thought(let id, let entry, let text, let isLive):
-            let thought = TranscriptRow.Thought(text: text, isLive: isLive, isExpanded: expanded.contains(id))
+            let thought = TranscriptRow.Thought(text: text, isLive: isLive, isExpanded: isOpen(id))
             append(.thought(thought), id: id, entry: entry)
         case .call(let id, let entry, let tool, let summary, let isLive):
             let call = TranscriptRow.Call(summary: summary, opens: entry ?? ToolDetail.liveID(tool.id), isLive: isLive)
@@ -266,6 +288,10 @@ nonisolated extension TranscriptBuilder.Item {
             .fold(let id, _, _):
             id
         }
+    }
+
+    var isMessage: Bool {
+        if case .message = self { true } else { false }
     }
 
     /// Folds into a finished run's line: its thoughts, calls and words.

@@ -118,4 +118,18 @@ struct NavigatorTests {
         navigator.back()
         #expect(navigator.path.isEmpty)
     }
+
+    @Test func leavingAChatTakesItOffItsStackWhereverThePersonIs() {
+        let navigator = Navigator()
+        navigator.open(.chat(other))
+        navigator.open(.chat(chat))
+        navigator.open(.changes(chat))
+        navigator.tab = .settings
+        navigator.open(.apiKey)
+
+        navigator.leave(chat: chat)
+
+        #expect(navigator.paths[.chats] == [.chat(other)])
+        #expect(navigator.paths[.settings] == [.apiKey], "the screen on top elsewhere stays")
+    }
 }

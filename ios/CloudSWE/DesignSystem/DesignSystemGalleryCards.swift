@@ -1,3 +1,4 @@
+#if DEBUG
 import SwiftUI
 
 // MARK: - 6. Code, Banners, Docked Request Card & Empty State
@@ -111,3 +112,4 @@ struct DSCardsGalleryView: View {
         .background(DSColor.background.ignoresSafeArea())
     }
 }
+#endif

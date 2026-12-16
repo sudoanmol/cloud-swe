@@ -71,14 +71,6 @@ nonisolated private let routeCases: [RouteCase] = [
     RouteCase(name: "unarchive", method: "POST", target: "/v1/sessions/s1/unarchive", reply: .fixture("Session.json")) {
         try await $0.unarchiveSession(sid) == fixture("Session.json")
     },
-    RouteCase(
-        name: "look up a message operation", method: "GET",
-        target: "/v1/sessions/s1/operations/2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a", reply: .fixture("OperationReceipt.json")
-    ) { try await $0.operation(operationID, in: sid) == .message(fixture("OperationReceipt.json")) },
-    RouteCase(
-        name: "look up a cancel operation", method: "GET",
-        target: "/v1/sessions/s1/operations/2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a", reply: .fixture("CancelRunResponse.json")
-    ) { try await $0.operation(operationID, in: sid) == .cancel(fixture("CancelRunResponse.json")) },
 
     // One conversation
     RouteCase(
@@ -110,9 +102,6 @@ nonisolated private let routeCases: [RouteCase] = [
     ) {
         try await $0.rewind(RewindRequest(operationId: operationID, before: EntryID("e9")), in: conversation)
             == fixture("RewindReceipt.json")
-    },
-    RouteCase(name: "snapshot", method: "GET", target: "\(conv)/snapshot", reply: .fixture("Snapshot.json")) {
-        try await $0.snapshot(of: conversation) == fixture("Snapshot.json")
     },
     RouteCase(
         name: "history", method: "GET", target: "\(conv)/history?cursor=old%2Bpage&limit=10",

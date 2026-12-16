@@ -1,7 +1,7 @@
 /**
  * Path: server/test/background-records.test.ts
  * Used by: pnpm test.
- * Purpose: A background command's public view for every stored state, the command preview cut, and the byte slicing behind output reads.
+ * Purpose: A background command's public view for every stored state, the command preview cut, and the byte and line slicing behind output reads.
  */
 
 import assert from 'node:assert/strict';
@@ -13,8 +13,9 @@ import { StoredBackgroundCommand } from '@cloud-swe/protocol/storage';
 import { ShellProgress } from '@cloud-swe/protocol/tools';
 import type { z } from 'zod';
 
-import { backgroundCommandView, outputSlice } from '../src/sandbox/background.ts';
+import { backgroundCommandView } from '../src/sandbox/background.ts';
 import { advance, isOpenRecord, judge, stoppingLimits, watchingLimits } from '../src/sandbox/command-records.ts';
+import { outputSlice } from '../src/sandbox/output-slice.ts';
 
 const id = '9e0f1a2b-3c4d-4e5f-8a7b-8c9d0e1f2a3b';
 const identity = { workspaceId: '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f', operationId: id };
@@ -105,14 +106,44 @@ test('output slices by byte offset within the window, on character boundaries', 
   assert.deepEqual([outputSlice(window, 10, 10).text, outputSlice(window, 10, 99).offset], ['', 10]);
 
   // A limit stops before a split character, and the end says where to read next.
-  assert.deepEqual([outputSlice(window, 10, 5, 2).text, outputSlice(window, 10, 5, 2).end], ['d', 6]);
+  const two = { bytes: 2, lines: Number.POSITIVE_INFINITY };
+  assert.deepEqual([outputSlice(window, 10, 5, two).text, outputSlice(window, 10, 5, two).end], ['d', 6]);
+});
+
+test('an output read stops at its line limit, and the next read starts on the next line', () => {
+  const lines = Array.from({ length: 10 }, (_, index) => `line ${index}\n`).join('');
+  const limit = { bytes: 1000, lines: 4 };
+  const first = outputSlice(lines, lines.length, 0, limit);
+
+  assert.equal(first.text, 'line 0\nline 1\nline 2\nline 3\n');
+  assert.equal(first.end, first.text.length, 'the next offset counts only what was returned');
+  assert.equal(outputSlice(lines, lines.length, first.end, limit).text, 'line 4\nline 5\nline 6\nline 7\n');
+
+  // The byte limit still applies when it comes first.
+  assert.equal(outputSlice(lines, lines.length, 0, { bytes: 9, lines: 4 }).text, 'line 0\nli');
+
+  // Without an offset the read is the newest output that fits: the last lines, whole.
+  const newest = outputSlice(lines, lines.length, undefined, limit);
+  assert.deepEqual([newest.text, newest.end], ['line 6\nline 7\nline 8\nline 9\n', lines.length]);
+  assert.equal(outputSlice(lines + 'tail', lines.length + 4, undefined, limit).text, 'line 7\nline 8\nline 9\ntail');
+  assert.equal(outputSlice(lines, lines.length, undefined, { bytes: 9, lines: 4 }).text, '8\nline 9\n');
 });
 
 test('a saved tail holds at most 8 KB of UTF-8 and starts on a character boundary', () => {
   // 3,000 emoji are 12,000 bytes but 6,000 UTF-16 code units, so a cut by code units would keep them all.
   const text = 'x' + '😀'.repeat(3000);
   const record = CommandRecord.parse({ ...open, kind: 'running' });
-  const progress = ShellProgress.parse({ kind: 'running', identity, output: text, outputBytes: 12_001, heartbeat: 4 });
+
+  const progress = ShellProgress.parse({
+    kind: 'running',
+    identity,
+    output: text,
+    outputBytes: 12_001,
+    outputNewlines: 0,
+    droppedEndsWithNewline: false,
+    heartbeat: 4,
+  });
+
   assert.ok(isOpenRecord(record));
   const next = advance(record, progress, 2);
   const saved = 'output' in next ? next.output : '';
@@ -129,14 +160,33 @@ test('judge enforces production silence and stop limits with a synthetic clock',
   const running = CommandRecord.parse({ ...open, kind: 'running', heartbeat: 3, lastSeenAt: base });
   assert.ok(isOpenRecord(running));
 
-  const stale = ShellProgress.parse({ kind: 'running', identity, output: 'hi', outputBytes: 2, heartbeat: 3 });
-  const moved = ShellProgress.parse({ kind: 'running', identity, output: 'hi', outputBytes: 2, heartbeat: 4 });
+  const stale = ShellProgress.parse({
+    kind: 'running',
+    identity,
+    output: 'hi',
+    outputBytes: 2,
+    outputNewlines: 0,
+    droppedEndsWithNewline: false,
+    heartbeat: 3,
+  });
+
+  const moved = ShellProgress.parse({
+    kind: 'running',
+    identity,
+    output: 'hi',
+    outputBytes: 2,
+    outputNewlines: 0,
+    droppedEndsWithNewline: false,
+    heartbeat: 4,
+  });
 
   const exited = ShellProgress.parse({
     kind: 'exited',
     identity,
     output: 'done',
     outputBytes: 4,
+    outputNewlines: 0,
+    droppedEndsWithNewline: false,
     exitCode: 0,
     termination: 'exit',
   });

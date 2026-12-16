@@ -21,8 +21,4 @@ struct AuthCopyTests {
         #expect(shown != nil)
         #expect(shown?.contains("internal-secret-token") == false)
     }
-
-    @Test func aStoredKeyIsOnlyEverAMask() {
-        #expect(APIKeyInput.storedMask.allSatisfy { $0 == "•" })
-    }
 }

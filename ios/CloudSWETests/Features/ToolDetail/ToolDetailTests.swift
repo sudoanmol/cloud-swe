@@ -6,10 +6,8 @@ import UIKit
 
 /// Each step's detail, read from the same samples the gallery draws.
 struct ToolDetailTests {
-    private func detail(_ sample: ToolCallSamples.CommandSample, now: Date = Sample.now) throws -> ToolDetail {
-        try #require(
-            ToolDetail(
-                entries: sample.entries, live: sample.live, id: sample.entry, session: sample.session, now: now))
+    private func detail(_ sample: ToolCallSamples.CommandSample) throws -> ToolDetail {
+        try #require(ToolDetail(entries: sample.entries, live: sample.live, id: sample.entry, session: sample.session))
     }
 
     private func detail(command kind: ToolCallSamples.CommandKind) throws -> ToolDetail {
@@ -22,7 +20,7 @@ struct ToolDetailTests {
 
     private func single(_ name: String, _ arguments: [String: JSONValue], outcome: ToolOutcome) throws -> ToolDetail {
         let entry = ToolCallSamples.tool("1", at: Sample.ago(minutes: 1), name, arguments, outcome: outcome)
-        return try #require(ToolDetail(entries: [entry], id: "1", session: nil, now: Sample.now))
+        return try #require(ToolDetail(entries: [entry], id: "1", session: nil))
     }
 
     // MARK: Commands and notes
@@ -30,20 +28,20 @@ struct ToolDetailTests {
     @Test func readsCommandStatusTimingAndNotes() throws {
         let standard = try detail(command: .standard)
         #expect(standard.status == .succeeded(code: 0))
-        #expect(abs((standard.seconds ?? 0) - 14.2) < 0.01)
+        #expect(abs((standard.seconds(at: Sample.now) ?? 0) - 14.2) < 0.01)
         #expect(!standard.isRunning)
         #expect(standard.note == nil)
 
         let failed = try detail(command: .failed)
         #expect(failed.status == .failed(code: 2, message: "Command exited with code 2"))
-        #expect(abs((failed.seconds ?? 0) - 1.6) < 0.01)
+        #expect(abs((failed.seconds(at: Sample.now) ?? 0) - 1.6) < 0.01)
         // Command views draw their own output, so a failed command with output suppresses note.
         #expect(failed.note == nil)
 
         let running = try detail(command: .running)
         #expect(running.status == .running)
         #expect(running.isRunning)
-        #expect(abs((running.seconds ?? 0) - 8) < 0.01)
+        #expect(abs((running.seconds(at: Sample.now) ?? 0) - 8) < 0.01)
     }
 
     @Test func noteSuppressesWhenOutputIsDrawnAndAppendsOutputOtherwise() throws {
@@ -72,10 +70,30 @@ struct ToolDetailTests {
         #expect(editDuplicate.note == "Edit failed")
     }
 
+    /// The sheet redraws only when its step's detail changes: an entry the chat adds after it leaves the detail equal,
+    /// and a committed step never reads the live layer, which changes with every streamed token.
+    @Test func aCommittedStepIgnoresTheChatMovingOn() throws {
+        let sample = ToolCallSamples.command(.standard)
+        let before = try detail(sample)
+        let later = ToolCallSamples.tool(
+            "later", at: Sample.now, "bash", ["command": .string("ls")], outcome: .succeeded(output: "a"))
+
+        // Outside `#require`, which reads every argument to show it on a failure.
+        let after = ToolDetail(
+            entries: sample.entries + [later], live: unexpectedLiveRead(), id: sample.entry, session: sample.session)
+
+        #expect(after == before)
+    }
+
+    private func unexpectedLiveRead() -> LiveState {
+        Issue.record("A committed step read the live layer")
+        return .idle
+    }
+
     @Test func saysWhenTheEntryIsGone() {
         let sample = ToolCallSamples.command(.standard)
-        #expect(ToolDetail(entries: sample.entries, id: "missing", session: sample.session, now: Sample.now) == nil)
-        #expect(ToolDetail(entries: sample.entries, id: "call", session: sample.session, now: Sample.now) == nil)
+        #expect(ToolDetail(entries: sample.entries, id: "missing", session: sample.session) == nil)
+        #expect(ToolDetail(entries: sample.entries, id: "call", session: sample.session) == nil)
     }
 
     @Test func keepsAnImageAfterTheFirstRead() async throws {
@@ -150,7 +168,7 @@ struct ToolDetailTests {
         let entry = ToolCallSamples.tool(
             "1", at: Sample.ago(minutes: 1), "edit", ["path": .string("a.ts")], outcome: .succeeded(output: nil),
             details: .object(["patch": .string("--- a.ts\n+++ a.ts\n"), "firstChangedLine": .number(17)]))
-        let edit = try #require(ToolDetail(entries: [entry], id: "1", session: nil, now: Sample.now))
+        let edit = try #require(ToolDetail(entries: [entry], id: "1", session: nil))
         #expect(edit.openLine == 17)
     }
 
@@ -162,7 +180,7 @@ struct ToolDetailTests {
         for path in paths {
             let entry = ToolCallSamples.tool("1", at: Sample.ago(minutes: 1), "write", ["path": .string(path)],
                 outcome: .succeeded(output: nil))
-            let detail = try #require(ToolDetail(entries: [entry], id: "1", session: session, now: Sample.now))
+            let detail = try #require(ToolDetail(entries: [entry], id: "1", session: session))
             #expect(detail.content.workspacePath == "cloud-swe-e2e/src/x.ts", "\(path)")
         }
     }
@@ -259,7 +277,7 @@ struct ToolDetailTests {
         let live = try detail(sample)
         #expect(live.isRunning)
         #expect(live.status == .running)
-        #expect(abs((live.seconds ?? 0) - 4) < 0.01)
+        #expect(abs((live.seconds(at: Sample.now) ?? 0) - 4) < 0.01)
         guard case .script(_, let calls, let result) = live.content else {
             Issue.record("not a script")
             return
@@ -279,7 +297,7 @@ struct ToolDetailTests {
                     nestedCalls: [], images: [])))
         let detail = try #require(
             ToolDetail(
-                entries: sample.entries + [renamed], id: sample.entry, session: sample.session, now: Sample.now))
+                entries: sample.entries + [renamed], id: sample.entry, session: sample.session))
         #expect(detail.status == .succeeded(code: nil))
         #expect(detail.content == .script(code: "1", calls: [], result: "done"))
     }

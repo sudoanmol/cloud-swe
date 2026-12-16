@@ -15,7 +15,7 @@ import { ENVIRONMENT_LIMITS, EnvironmentView, ListEnvironmentsResponse } from '@
 
 import { deleteEnvironment, putEnvironment, setNetworkSecret, setVariable } from '../src/environments.ts';
 import { memoryStorage } from './fakes.ts';
-import { callApi, type Json } from './rig.ts';
+import { callApi, type Json, sandboxLedger } from './rig.ts';
 import { configuredModel, runtime } from './runtime.ts';
 
 const SECRET = 'sk-network-value-never-returned';
@@ -67,6 +67,7 @@ test(
   async (t) => {
     const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-env-'));
     const mf = runtime(storage, { bindings: { PUBLIC_URL: 'https://cloud-swe.example.com' } });
+    const sandboxes = sandboxLedger();
     // Every response body this test sees, checked at the end for the network value and any placeholder.
     const seen: string[] = [];
 
@@ -192,13 +193,16 @@ test(
         assert.equal(await code(unknown), 'unknown_environment');
 
         const plain = await api('/v1/sessions', 'POST', { ...request, operationId: crypto.randomUUID() });
-        assert.equal(CreateSessionResponse.parse(plain.json()).session.environment, null);
+        const unbound = CreateSessionResponse.parse(plain.json()).session;
+        sandboxes.add(unbound.workspace.id);
+        assert.equal(unbound.environment, null);
 
         await api('/v1/environments/staging', 'PUT', {});
         const operationId = crypto.randomUUID();
         const bound = await api('/v1/sessions', 'POST', { ...request, operationId, environment: 'staging' });
         assert.equal(bound.status, 201);
         const { session } = CreateSessionResponse.parse(bound.json());
+        sandboxes.add(session.workspace.id);
         assert.equal(session.environment, 'staging');
 
         // A retry after the environment is deleted returns the same session; reads project it.
@@ -216,6 +220,7 @@ test(
       });
     } finally {
       await mf.dispose();
+      await sandboxes.deleteAll();
       await rm(storage, { recursive: true, force: true });
     }
   },

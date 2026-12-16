@@ -69,9 +69,9 @@ struct EventStreamTests {
         #expect(error as? ServiceError == .noAnswer)
     }
 
-    @Test func skipsAFrameItCantRead() async throws {
+    @Test func skipsAFrameOfAnUnknownKindItCantRead() async throws {
         let server = StubServer(always: .events([
-            "event: live\ndata: {not json\n\n",
+            "event: future\ndata: {not json\n\n",
             #"event: novel\#ndata: { "kind": "novel", "x": 1 }\#n\#n"#,
             try frame("SessionEvent.session.json", kind: "session", id: "3"),
         ]))
@@ -82,6 +82,18 @@ struct EventStreamTests {
             return
         }
         #expect(variant.tag == "novel")
+    }
+
+    @Test(arguments: ["snapshot", "entries", "session", "live"])
+    func aKnownEventItCantReadEndsTheStream(_ kind: String) async throws {
+        let server = StubServer(always: .events([
+            try frame("SessionEvent.session.json", kind: "session", id: "1"),
+            "event: \(kind)\ndata: { \"kind\": \"\(kind)\" }\n\n",
+            try frame("SessionEvent.session.json", kind: "session", id: "3"),
+        ]))
+        let (messages, error) = await drain(server.client().events(of: conversation, resume: .fresh))
+        #expect(messages.map(\.id) == ["1"])
+        #expect(error as? ServiceError == .badAnswer(status: 200))
     }
 
     @Test func aDroppedConnectionEndsWithNoAnswer() async throws {

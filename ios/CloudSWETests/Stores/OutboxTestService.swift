@@ -184,7 +184,6 @@ actor OutboxTestService: CloudService {
 
     // MARK: - Unused routes (must not be called by Outbox)
 
-    func snapshot(of conversation: ConversationRef) async throws -> Snapshot { fatalError("Unused in Outbox") }
     func history(of conversation: ConversationRef, _ query: PageQuery) async throws -> HistoryResponse { fatalError("Unused in Outbox") }
     nonisolated func events(of conversation: ConversationRef, resume: StreamResume) -> AsyncThrowingStream<StreamMessage, any Error> { fatalError("Unused in Outbox") }
     func sessions(_ query: ListSessionsQuery) async throws -> ListSessionsResponse { fatalError("Unused in Outbox") }
@@ -193,7 +192,6 @@ actor OutboxTestService: CloudService {
     func updateSession(_ id: SessionID, _ request: UpdateSessionRequest) async throws -> Session { fatalError("Unused in Outbox") }
     func archiveSession(_ id: SessionID) async throws -> Session { fatalError("Unused in Outbox") }
     func unarchiveSession(_ id: SessionID) async throws -> Session { fatalError("Unused in Outbox") }
-    func operation(_ id: OperationID, in session: SessionID) async throws -> OperationLookup { fatalError("Unused in Outbox") }
     func compact(_ request: CompactRequest, in conversation: ConversationRef) async throws { fatalError("Unused in Outbox") }
     func answerQuestion(_ id: QuestionID, in session: SessionID, _ request: AnswerQuestionRequest) async throws -> Question { fatalError("Unused in Outbox") }
     func answerSecretRequest(_ id: SecretRequestID, in session: SessionID, _ request: AnswerSecretRequest) async throws -> SecretRequest { fatalError("Unused in Outbox") }

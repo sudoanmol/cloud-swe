@@ -142,7 +142,9 @@ struct NextPageRow<Row: Identifiable & Sendable & Equatable>: View {
                 } else {
                     ProgressView()
                         .accessibilityLabel("Loading more chats")
-                        .task(id: list.rows.count) { await list.loadMore() }
+                        // Each page moves the cursor, so the next one is read while this row is still in view, also
+                        // after a page that brought no new row.
+                        .task(id: list.nextCursor) { await list.loadMore() }
                 }
             }
             .frame(maxWidth: .infinity, minHeight: DSSize.minTapTarget)

@@ -1,8 +1,15 @@
+#if DEBUG
 import SwiftUI
 
 extension GalleryCatalog {
     /// The code viewer on its own, on sample data: `-screen code-diff` and `-screen code-file`.
     static var codeViewer: [GalleryEntry] {
+        codeViewerEntries
+    }
+}
+
+extension GalleryCatalog {
+    private static var codeViewerEntries: [GalleryEntry] {
         [
             GalleryEntry("code-diff", title: "Changes") {
                 CodeDiffSample(files: CodeViewerSamples.changes, collapsed: [CodeViewerSamples.testPath, CodeViewerSamples.docsPath])
@@ -31,9 +38,11 @@ private struct CodeDiffSample: View {
     let files: [CodeDiffFile]
     @State var collapsed: Set<String> = []
     var footer: String?
+    @State private var payload: String?
 
     var body: some View {
-        CodeDiffView(files: files, collapsed: $collapsed, footer: footer)
+        CodeDiffView(payload: payload, collapsed: $collapsed)
+            .task { payload = try? await CodeViewerPayload.diff(files, footer: footer, strings: .standard) }
     }
 }
 
@@ -41,9 +50,13 @@ private struct CodeFileSample: View {
     let text: String
     let lines: ClosedRange<Int>
     var wrap = false
+    @State private var payload: String?
 
     var body: some View {
-        CodeFileView(path: CodeViewerSamples.proxyPath, text: text, highlightedLines: lines, wrap: wrap)
+        CodeFileView(payload: payload, wrap: wrap)
+            .task {
+                payload = try? await CodeViewerPayload.file(path: CodeViewerSamples.proxyPath, text: text, highlight: lines)
+            }
     }
 }
 
@@ -187,3 +200,4 @@ enum CodeViewerSamples {
         }.joined()
     }
 }
+#endif

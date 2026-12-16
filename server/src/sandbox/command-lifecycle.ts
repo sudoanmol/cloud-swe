@@ -67,10 +67,15 @@ export async function interruptCommands(host: ToolHost, messageIds: readonly str
   return results.every(Boolean);
 }
 
+// Open commands are read first: almost always there are none, and then no conversation's live state is scanned. A record
+// is saved only once Pi owns its task, so reading the records before the owners can't take a new one for an orphan.
 async function commandBlocker(host: ToolHost) {
+  const operations = await commandOperations(host);
+
+  if (operations.length === 0) return undefined;
   const owned = await liveTaskIds(host);
 
-  return (await commandOperations(host)).find(
+  return operations.find(
     (op) => op.record.kind === 'uncertain' || op.record.cancelRequested || !owned.includes(op.nativeTaskId),
   );
 }
@@ -85,8 +90,11 @@ export async function assertResolvedCommands(host: ToolHost): Promise<void> {
 
 // Called outside DO admission locks. Pi has already moved on from these, so stop them and never start a replacement.
 async function reconcileCommands(host: ToolHost): Promise<void> {
+  const operations = await commandOperations(host);
+
+  if (operations.length === 0) return;
   const owned = await liveTaskIds(host);
-  const orphans = (await commandOperations(host)).filter((op) => !owned.includes(op.nativeTaskId));
+  const orphans = operations.filter((op) => !owned.includes(op.nativeTaskId));
 
   if (orphans.length === 0) return;
   const workspace = await toolWorkspace(host);

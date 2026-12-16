@@ -1,7 +1,7 @@
 /**
  * Path: server/test/network-proxy.test.ts
  * Used by: pnpm test.
- * Purpose: The /net route against a fake provider: the swap in the named header only, the token, sandbox state and host checks, stripped headers, refused redirects, redaction, the end-of-body trailer, no retries, WebSockets, refusal while the sandbox is paused, and revocation when it is deleted or replaced.
+ * Purpose: The /net route against a fake provider: the swap in the named header only, the token, sandbox state and host checks, stripped headers, redirects relayed but never followed, redaction, the end-of-body trailer on replies and the Worker's own refusals, no retries, WebSockets, refusal while the sandbox is paused, and revocation when it is deleted or replaced.
  */
 
 import assert from 'node:assert/strict';
@@ -31,11 +31,14 @@ function fakeProvider(hits: Map<string, number>) {
     const url = new URL(request.url);
     hits.set(url.pathname, (hits.get(url.pathname) ?? 0) + 1);
 
-    if (url.pathname === '/redirect')
-      return new WorkerResponse(null, { status: 302, headers: { Location: 'https://evil.example/' } });
+    // Echoes the credential into `Location`, as a careless upstream might, and sends the client back to this host.
+    if (url.pathname === '/redirect') {
+      const location = `https://${HOST}/landing?auth=${request.headers.get('authorization') ?? ''}`;
 
-    if (url.pathname === '/ws-redirect')
-      return new WorkerResponse(null, { status: 302, headers: { Location: 'https://unapproved.example.test/ws' } });
+      return new WorkerResponse(null, { status: 302, headers: { Location: location } });
+    }
+
+    if (url.pathname === '/not-modified') return new WorkerResponse(null, { status: 304, headers: { ETag: '"v1"' } });
 
     if (url.pathname === '/ws') {
       const [client, server] = Object.values(new WebSocketPair());
@@ -122,7 +125,11 @@ test('network authorization: an unexpired token, and a sandbox that is running w
   assert.deepEqual(await check('stopped', 'running'), allowed, 'just after a resume the cache can still say stopped');
   assert.deepEqual(reads, ['cached', 'fresh']);
   assert.deepEqual(await check('stopped'), unauthorized, 'a paused sandbox refuses its token');
-  assert.deepEqual(await check('running', 'stopped'), allowed, 'up to the 15 s cache after a pause');
+  assert.deepEqual(
+    await check('running', 'stopped'),
+    allowed,
+    'while the state cache still says running after a pause',
+  );
   assert.deepEqual(await check('deleted'), unauthorized);
   assert.deepEqual(reads, ['cached'], 'deleted is final');
   assert.deepEqual(await check('starting'), unavailable);
@@ -214,6 +221,9 @@ test('the /net route swaps network secrets for approved hosts only', { timeout: 
     ],
   });
 
+  // Every sandbox the test makes, deleted at the end so none outlives it.
+  const sandboxes = new Set<string>();
+
   try {
     const base = await mf.ready;
 
@@ -237,6 +247,7 @@ test('the /net route swaps network secrets for approved hosts only', { timeout: 
     });
 
     const session = CreateSessionResponse.parse(await created.json()).session;
+    sandboxes.add(session.workspace.id);
 
     const settle = (runId: string) =>
       waitFor(
@@ -267,6 +278,14 @@ test('the /net route swaps network secrets for approved hosts only', { timeout: 
     const nonce = 'ab'.repeat(16);
     const net = (path: string) => `/net/${session.id}/${HOST}${path}`;
     const routing = { 'x-cloud-swe-network-token': token, 'x-cloud-swe-nonce': nonce };
+
+    /** The body without its trailer, after checking the trailer says the body is complete. */
+    const trailed = (body: Buffer) => {
+      assert.equal(body.subarray(-17, -1).toString('hex'), nonce, 'the trailer carries the nonce');
+      assert.equal(body.at(-1), 0, 'and says the body is complete');
+
+      return body.subarray(0, -17).toString();
+    };
 
     await t.test('the placeholder is swapped in its named header only', async () => {
       const reply = await raw(base, net(`/echo?key=${placeholder}`), {
@@ -311,30 +330,54 @@ test('the /net route swaps network secrets for approved hosts only', { timeout: 
       assert.equal(echoed.headers.authorization, `Basic ${Buffer.from(`user:${BASIC_SECRET}`).toString('base64')}`);
     });
 
-    await t.test('refusals', async () => {
+    await t.test('refusals, trailed once the nonce is known so the sandbox client reads the reason', async () => {
       const unlisted = await raw(base, `/net/${session.id}/api.unlisted.test/echo`, routing);
       assert.equal(unlisted.status, 403);
-      assert.equal(
-        (
-          await raw(base, `/net/${session.id}/api.elsewhere.test/x`, {
-            ...routing,
-            'x-cloud-swe-network-token': 'f'.repeat(64),
-          })
-        ).status,
-        401,
-      );
-      assert.equal((await raw(base, net('/echo'), { 'x-cloud-swe-network-token': token })).status, 400);
-      assert.equal((await raw(base, net('/echo'), { 'x-cloud-swe-nonce': nonce })).status, 401);
-      assert.equal((await raw(base, `/net/${session.id}/127.0.0.1/echo`, routing)).status, 404);
-      assert.equal((await raw(base, `/net/not-a-session/${HOST}/echo`, routing)).status, 404);
+      assert.equal(trailed(unlisted.body), 'No network secret allows this host\n');
+
+      const forged = await raw(base, `/net/${session.id}/api.elsewhere.test/x`, {
+        ...routing,
+        'x-cloud-swe-network-token': 'f'.repeat(64),
+      });
+
+      assert.equal(forged.status, 401);
+      assert.equal(trailed(forged.body), 'Network token is invalid or expired, or its sandbox is not running\n');
+
+      // Without a nonce there is nothing to trail with.
+      const unnonced = await raw(base, net('/echo'), { 'x-cloud-swe-network-token': token });
+      assert.equal(unnonced.status, 400);
+      assert.equal(unnonced.body.toString(), 'Missing or invalid nonce\n');
+
+      const tokenless = await raw(base, net('/echo'), { 'x-cloud-swe-nonce': nonce });
+      assert.equal(tokenless.status, 401);
+      assert.equal(trailed(tokenless.body), 'Missing network token\n');
+
+      // A path the route doesn't know is refused with its reason too, since the request carried a nonce.
+      for (const path of [`/net/${session.id}/127.0.0.1/echo`, `/net/not-a-session/${HOST}/echo`]) {
+        const unknown = await raw(base, path, routing);
+        assert.equal(unknown.status, 404);
+        assert.equal(trailed(unknown.body), 'Not found\n');
+      }
+
+      const bare = await raw(base, `/net/not-a-session/${HOST}/echo`, {});
+      assert.deepEqual([bare.status, bare.body.toString()], [404, 'Not found\n'], 'and untrailed without one');
       assert.equal((await raw(base, `/net/${crypto.randomUUID()}/${HOST}/echo`, routing)).status, 401);
     });
 
-    await t.test('a redirect is refused, not followed', async () => {
-      const reply = await raw(base, net('/redirect'), routing);
-      assert.equal(reply.status, 502);
-      assert.equal(reply.headers.location, undefined);
-      assert.match(reply.body.toString(), /upstream redirected/);
+    await t.test('a redirect is relayed with the value redacted, and never followed with the key', async () => {
+      const reply = await raw(base, net('/redirect'), { ...routing, Authorization: `Bearer ${placeholder}` });
+      assert.equal(reply.status, 302);
+      assert.equal(reply.headers.location, `https://${HOST}/landing?auth=Bearer [redacted]`);
+      assert.equal(trailed(reply.body), '', 'an empty body still ends with the trailer');
+      assert.equal(hits.get('/redirect'), 1);
+      assert.equal(hits.get('/landing'), undefined, 'the Worker never went where it pointed');
+    });
+
+    await t.test('a 304 is relayed with no body and no trailer, as the daemon expects', async () => {
+      const reply = await raw(base, net('/not-modified'), { ...routing, 'If-None-Match': '"v1"' });
+      assert.equal(reply.status, 304);
+      assert.equal(reply.headers.etag, '"v1"');
+      assert.equal(reply.body.length, 0);
     });
 
     await t.test('a broken upstream body is marked in the trailer and never retried', async () => {
@@ -405,13 +448,14 @@ test('the /net route swaps network secrets for approved hosts only', { timeout: 
 
       await box('/stop');
       const before = resumes.length;
-      // A cached `running` is trusted for up to 15 s after the inspection that read it.
+      // A cached `running` is trusted for up to the state cache (200 ms here) after the inspection that read it.
       await waitFor(
         async () => (await raw(base, net('/echo'), routing)).status,
         (status) => status === 401,
       );
       assert.equal(resumes.length, before, 'authorization never resumes a sandbox');
-      // The inspection above cached `stopped`. Resumed behind the catalog's back, the cache is stale for 15 s.
+      // The inspection above cached `stopped`. Resumed behind the catalog's back, the cache is stale until it is read
+      // afresh, which any state but `running` is.
       await box('/resume');
       await waitFor(
         async () => DockerWorkspaceInfo.parse(await (await box('')).json()).state,
@@ -426,7 +470,7 @@ test('the /net route swaps network secrets for approved hosts only', { timeout: 
         headers: { Authorization: `Bearer ${process.env.DOCKER_SANDBOX_TOKEN}` },
       });
 
-      // The catalog caches workspace state for 15 s.
+      // The catalog caches workspace state (200 ms here) before it sees the deletion.
       await waitFor(
         async () => Session.parse(await (await api(`/v1/sessions/${session.id}`)).json()),
         ({ workspace }) => workspace.state === 'deleted',
@@ -443,11 +487,19 @@ test('the /net route swaps network secrets for approved hosts only', { timeout: 
 
       assert.equal(next.status, 202, await next.clone().text());
       const replaced = await settle(OperationReceipt.parse(await next.json()).runId);
+      sandboxes.add(replaced.workspace.id);
       assert.notEqual(replaced.workspace.id, session.workspace.id);
       assert.equal((await raw(base, net('/echo'), routing)).status, 401);
     });
   } finally {
     await mf.dispose();
     await rm(storage, { recursive: true, force: true });
+
+    for (const id of sandboxes) {
+      await fetch(new URL(`/workspaces/${id}`, process.env.DOCKER_SANDBOX_URL), {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${process.env.DOCKER_SANDBOX_TOKEN}` },
+      }).catch(() => undefined);
+    }
   }
 });

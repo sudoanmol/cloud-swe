@@ -1,3 +1,4 @@
+#if DEBUG
 import SwiftUI
 
 /// One screen in one state, built on sample data with no network. The debug launch arguments
@@ -36,7 +37,6 @@ enum GalleryCatalog {
     }
 }
 
-#if DEBUG
 /// What the app shows when launched with `-screen`. An unknown screen, or `-screen gallery`, lists every entry.
 struct GalleryHost: View {
     let options: LaunchOptions

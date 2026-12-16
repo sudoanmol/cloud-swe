@@ -9,7 +9,20 @@ nonisolated struct ChatHeaderStatus: Hashable, Sendable {
     init(session: Session, holdsUncertainTool: Bool) {
         let needsYou = session.questions.contains { $0.state == .pending }
             || session.secretRequests.contains { $0.state.known == .pending }
-        switch session.run {
+        self.init(
+            run: session.run, needsYou: needsYou, holdsUncertainTool: holdsUncertainTool,
+            isStarting: session.workspace.state.known == .starting, isArchived: session.archivedAt != nil)
+    }
+
+    /// The chat as its row in the list last said, for the header while the chat itself is on its way.
+    init(listed: SessionSummary) {
+        self.init(
+            run: listed.run, needsYou: listed.openRequests > 0, holdsUncertainTool: false, isStarting: false,
+            isArchived: listed.archivedAt != nil)
+    }
+
+    private init(run: RunState, needsYou: Bool, holdsUncertainTool: Bool, isStarting: Bool, isArchived: Bool) {
+        switch run {
         case .failed:
             (word, tone) = ("Failed", .failed)
         case _ where needsYou:
@@ -20,7 +33,7 @@ nonisolated struct ChatHeaderStatus: Hashable, Sendable {
             (word, tone) = ("Checking", .needsYou)
         case .retrying:
             (word, tone) = ("Retrying", .needsYou)
-        case .running where session.workspace.state.known == .starting:
+        case .running where isStarting:
             (word, tone) = ("Starting", .running)
         case .running:
             (word, tone) = ("Running", .running)
@@ -28,23 +41,35 @@ nonisolated struct ChatHeaderStatus: Hashable, Sendable {
             (word, tone) = ("Stopping", .running)
         // A settled chat opened from Archived says so, and its menu offers Unarchive.
         case .cancelled:
-            (word, tone) = session.archivedAt == nil ? ("Stopped", .idle) : ("Archived", .idle)
+            (word, tone) = isArchived ? ("Archived", .idle) : ("Stopped", .idle)
         case .idle, .completed, .unknown:
-            (word, tone) = session.archivedAt == nil ? ("Done", .done) : ("Archived", .idle)
+            (word, tone) = isArchived ? ("Archived", .idle) : ("Done", .done)
         }
     }
 
     /// The status word, then the base repository's folder name when the chat has one.
     static func line(_ status: ChatHeaderStatus, session: Session) -> String {
-        let repo = session.repos.first(where: \.base) ?? session.repos.first
-        let name = repo.map { String($0.path.split(separator: "/").last ?? Substring($0.path)) }
+        line(status, repository: (session.repos.first(where: \.base) ?? session.repos.first)?.path)
+    }
+
+    /// - Parameter repository: a path or an `owner/repo` name; its last part is shown.
+    static func line(_ status: ChatHeaderStatus, repository: String?) -> String {
+        let name = repository.map { String($0.split(separator: "/").last ?? Substring($0)) }
         return [status.word, name].compactMap(\.self).joined(separator: " · ")
     }
+}
+
+extension EnvironmentValues {
+    /// The chat as the list last showed it. The chat's header shows its title and state from it until the chat's own
+    /// session arrives, instead of nothing over a spinner.
+    @Entry var listedChat: SessionSummary?
 }
 
 /// The floating header of 09: back, the title pill that pulls down the session panel, and "…" with the chat's actions.
 struct ChatHeader<Menu: View>: View {
     @Environment(Navigator.self) private var navigator
+
+    @Environment(\.listedChat) private var listed
 
     let session: Session?
     let holdsUncertainTool: Bool
@@ -53,19 +78,30 @@ struct ChatHeader<Menu: View>: View {
     /// Where the title pill sits on screen, for the panel that grows out of it.
     @State private var pillFrame: CGRect?
 
+    /// What the title pill says: the session's own words, or the list row's until the session has arrived.
+    private var pill: (title: String, tone: DSStatusTone, line: String)? {
+        if let session {
+            let status = ChatHeaderStatus(session: session, holdsUncertainTool: holdsUncertainTool)
+            return (session.title ?? "New chat", status.tone, ChatHeaderStatus.line(status, session: session))
+        }
+        guard let listed else { return nil }
+        let status = ChatHeaderStatus(listed: listed)
+        let line = ChatHeaderStatus.line(status, repository: listed.baseRepo?.name)
+        return (listed.title ?? "New chat", status.tone, line)
+    }
+
     var body: some View {
         GlassEffectContainer(spacing: DSSpacing.sm) {
             HStack(spacing: DSSpacing.sm) {
                 DSGlassCircleButton(.back) { navigator.back() }
 
-                if let session {
-                    let status = ChatHeaderStatus(session: session, holdsUncertainTool: holdsUncertainTool)
+                if let pill {
+                    // One pill for both, so it stays the same view when the session takes over from the list's row.
+                    // Until the session arrives the pill only names the chat: its panel has nothing to show.
                     DSTitlePill(
-                        title: session.title ?? "New chat", statusTone: status.tone,
-                        statusText: ChatHeaderStatus.line(status, session: session)
-                    ) {
-                        navigator.present(.sessionPanel(session.id), from: pillFrame)
-                    }
+                        title: pill.title, statusTone: pill.tone, statusText: pill.line,
+                        action: session.map { session in { navigator.present(.sessionPanel(session.id), from: pillFrame) } }
+                    )
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pillFrame = $0 }
                 } else {
                     Spacer(minLength: 0)

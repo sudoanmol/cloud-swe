@@ -213,6 +213,27 @@ struct ConversationStoreTests {
         try await eventually { feed.wasCancelled(0) && clock.sleeping == 0 }
     }
 
+    /// The transcript's spinner asks from a task SwiftUI replaces when the connection changes. The task it cancels
+    /// must not take the read with it, and a read that fails after the new task asked is made again: the new task
+    /// found one on its way and started nothing, so nothing else would.
+    @Test func aPageAskedForTwiceSurvivesItsFirstCallerAndIsReadAgainWhenItFails() async throws {
+        let store = try await liveStore()
+        let first = Task { await store.loadOlder() }
+        try await eventually { feed.historyAsked.count == 1 }
+        first.cancel()
+        await store.loadOlder()
+        #expect(feed.historyAsked.count == 1)
+        #expect(store.isLoadingOlder)
+
+        feed.answerHistory(.failure(ServiceError.noAnswer))
+        try await eventually { feed.historyAsked.count == 2 }
+        #expect(feed.historyAsked[1].cursor == feed.historyAsked[0].cursor)
+        feed.answerHistory(.success(HistoryResponse(entries: [try S.message("1"), try S.message("2")], nextCursor: nil)))
+        await first.value
+        #expect(store.entries.map(\.id.rawValue) == ["1", "2", "3", "4", "5"])
+        #expect(!store.isLoadingOlder)
+    }
+
     // MARK: Stopping
 
     @Test func stopCancelsTheStreamAndStartResumesWithTheLastID() async throws {

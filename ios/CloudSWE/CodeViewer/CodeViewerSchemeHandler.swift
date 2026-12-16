@@ -3,23 +3,42 @@ import WebKit
 
 /// Serves the code viewer's page from the app: `cloudswe-code://app/<path>` reads `CodeViewer.bundle/<path>`, and
 /// `cloudswe-code://app/fonts/<file>` reads one of the app's bundled fonts (`DesignSystem.bundledFontFiles`) from its
-/// resources. Nothing else.
+/// resources. Nothing else. Files are read off the main thread and mapped rather than copied: the fonts alone are
+/// megabytes.
 final class CodeViewerSchemeHandler: NSObject, WKURLSchemeHandler {
     nonisolated static let scheme = "cloudswe-code"
     nonisolated static let page = URL(string: "\(scheme)://app/index.html")!
 
+    /// Tasks started and not yet stopped. WebKit raises an exception when a stopped task is answered.
+    private var running: Set<ObjectIdentifier> = []
+
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
-        guard let url = task.request.url, let file = Self.file(for: url), let data = try? Data(contentsOf: file) else {
-            task.didFailWithError(URLError(.fileDoesNotExist))
-            return
+        let id = ObjectIdentifier(task)
+        running.insert(id)
+        let url = task.request.url
+        Task {
+            let found = await Self.read(url.flatMap { Self.file(for: $0) })
+            guard running.remove(id) != nil else { return }
+            guard let url, let found else {
+                task.didFailWithError(URLError(.fileDoesNotExist))
+                return
+            }
+            let (file, data) = found
+            let headers = ["Content-Type": Self.mimeType(for: file.pathExtension), "Content-Length": String(data.count)]
+            task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!)
+            task.didReceive(data)
+            task.didFinish()
         }
-        let headers = ["Content-Type": Self.mimeType(for: file.pathExtension), "Content-Length": String(data.count)]
-        task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!)
-        task.didReceive(data)
-        task.didFinish()
     }
 
-    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
+    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+        running.remove(ObjectIdentifier(task))
+    }
+
+    @concurrent private static func read(_ file: URL?) async -> (URL, Data)? {
+        guard let file, let data = try? Data(contentsOf: file, options: .alwaysMapped) else { return nil }
+        return (file, data)
+    }
 
     /// The file a URL names, or nil when it names anything outside the bundle or the fonts.
     nonisolated static func file(for url: URL, in bundle: Bundle = .main) -> URL? {

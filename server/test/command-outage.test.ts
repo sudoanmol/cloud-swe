@@ -1,7 +1,7 @@
 /**
  * Path: server/test/command-outage.test.ts
  * Used by: pnpm test.
- * Purpose: An orphaned command is stopped on its own schedule without blocking new messages; a command whose sandbox is deleted ends as deleted; an old heartbeat read after an outage does not end a running command.
+ * Purpose: A command rides out a sandbox API outage longer than the silence limit and an old heartbeat read after it, and is dispatched once; an orphaned command is stopped on its own schedule; a command whose sandbox is deleted ends as deleted.
  */
 
 import assert from 'node:assert/strict';
@@ -29,10 +29,8 @@ async function orphanedCommand() {
 
   const active = await session.send('printf started; sleep 30; printf must-not-survive');
   const found = await waitFor(async () => identity);
-  await waitFor(
-    () => commandProgress(found),
-    (progress) => progress?.kind === 'running',
-  );
+  // The command runs in the sandbox before its writes fail.
+  await waitFor(() => commandProgress(found));
   stopWrites = true;
   const cancelled = await session.post('/cancel', { operationId: crypto.randomUUID(), runId: active.runId });
   assert.equal(cancelled.status, 503, 'the stop marker could not be written, so cancellation is unresolved');
@@ -96,10 +94,11 @@ test('a command whose sandbox is deleted ends as deleted, not as silent', { time
       (found) => found !== undefined,
     );
 
+    // The command has started and beaten once, so the deletion lands on a running command.
     const found = await waitFor(async () => identity);
     await waitFor(
       () => commandProgress(found),
-      (progress) => progress?.kind === 'running',
+      (progress) => progress?.kind === 'running' && progress.heartbeat > 0,
     );
 
     await fetch(new URL(path ?? '', process.env.DOCKER_SANDBOX_URL), {
@@ -114,43 +113,52 @@ test('a command whose sandbox is deleted ends as deleted, not as silent', { time
   }
 });
 
-test('an old heartbeat read just after an outage does not end a running command', { timeout: 60_000 }, async () => {
-  let dispatchedAt: number | undefined;
-  let stale: string | undefined;
-  let replayed = false;
+test(
+  'an outage past the silence limit, then an old heartbeat, does not end a running command',
+  { timeout: 60_000 },
+  async () => {
+    let dispatchedAt: number | undefined;
+    let dispatches = 0;
+    let stale: string | undefined;
+    let replayed = false;
 
-  const session = await commandSession(async ({ method, path }, forward) => {
-    if (path.endsWith('/commands')) dispatchedAt ??= Date.now();
+    const session = await commandSession(async ({ method, path }, forward) => {
+      if (path.endsWith('/commands')) {
+        dispatches++;
+        dispatchedAt ??= Date.now();
+      }
 
-    if (method !== 'GET' || !path.endsWith('/file') || dispatchedAt === undefined) return undefined;
-    const elapsed = Date.now() - dispatchedAt;
+      if (method !== 'GET' || !path.endsWith('/file') || dispatchedAt === undefined) return undefined;
+      const elapsed = Date.now() - dispatchedAt;
 
-    if (elapsed < 600) {
-      const response = await forward();
-      stale = await response.text();
+      if (elapsed < 600) {
+        const response = await forward();
+        stale = await response.text();
 
-      return new Response(stale, { status: response.status });
+        return new Response(stale, { status: response.status });
+      }
+
+      // Longer than the configured 2.5 s silence limit, then one read that still shows the heartbeat from before it.
+      if (elapsed < 3_200) return new Response('sandbox unreachable', { status: 503 });
+
+      if (!replayed && stale !== undefined) {
+        replayed = true;
+
+        return new Response(stale, { status: 200 });
+      }
+
+      return undefined;
+    }, FAST);
+
+    try {
+      await session.send('sleep 5; printf finished');
+      assert.equal((await session.settled()).run.kind, 'completed');
+      assert.ok(replayed, 'the stale read was served');
+      assert.equal(session.lastResult()?.isError, false);
+      assert.match(session.lastResult()?.output ?? '', /finished/);
+      assert.equal(dispatches, 1, 'an outage never redispatches the command');
+    } finally {
+      await session.close();
     }
-
-    // Longer than the configured 2.5 s silence limit, then one read that still shows the heartbeat from before it.
-    if (elapsed < 3_200) return new Response('sandbox unreachable', { status: 503 });
-
-    if (!replayed && stale !== undefined) {
-      replayed = true;
-
-      return new Response(stale, { status: 200 });
-    }
-
-    return undefined;
-  }, FAST);
-
-  try {
-    await session.send('sleep 4.5; printf finished');
-    assert.equal((await session.settled()).run.kind, 'completed');
-    assert.ok(replayed, 'the stale read was served');
-    assert.equal(session.lastResult()?.isError, false);
-    assert.match(session.lastResult()?.output ?? '', /finished/);
-  } finally {
-    await session.close();
-  }
-});
+  },
+);

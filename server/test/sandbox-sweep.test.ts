@@ -9,7 +9,7 @@ import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
 import { lifecycleRig, type SandboxRequest } from './lifecycle-rig.ts';
-import { waitFor } from './rig.ts';
+import { sandboxLedger, waitFor } from './rig.ts';
 
 type Rig = Awaited<ReturnType<typeof lifecycleRig>>;
 
@@ -52,15 +52,21 @@ test(
         return deleting !== undefined;
       });
 
-      await waitFor(
-        async () => firstDelete.held(),
-        (held) => held,
-      );
+      let survivor = a;
+      let listsBefore = 0;
 
-      const survivor = deleting === a.workspace.id ? b : a;
-      const listsBefore = rig.requests('GET', /^\/workspaces$/).length;
-      await rig.accepted(await rig.send(survivor.id, 'me too'));
-      firstDelete.release();
+      try {
+        await waitFor(
+          async () => firstDelete.held(),
+          (held) => held,
+        );
+
+        survivor = deleting === a.workspace.id ? b : a;
+        listsBefore = rig.requests('GET', /^\/workspaces$/).length;
+        await rig.accepted(await rig.send(survivor.id, 'me too'));
+      } finally {
+        firstDelete.release();
+      }
 
       await waitFor(
         () => rig.boxState(deleting ?? ''),
@@ -84,12 +90,17 @@ test(
   async () => {
     // Two seconds.
     const rig = await lifecycleRig({ SANDBOX_DELETE_AFTER_DAYS: '0.0000347' });
+    // Made straight in the double, so the rig's close never deletes them.
+    const unrecorded = sandboxLedger();
 
     try {
       const recorded = await rig.create();
       const orphan = await rig.unrecordedBox(rig.catalogId());
       const foreign = await rig.unrecordedBox(crypto.randomUUID());
       const unstamped = await rig.unrecordedBox();
+
+      for (const id of [orphan, foreign, unstamped]) unrecorded.add(id);
+
       let failOnce = true;
 
       rig.setIntercept(({ method, path }) => {
@@ -132,6 +143,7 @@ test(
       assert.equal(deletePaths(rig, [recordedId]).length, 1, 'already-deleted sandbox is not deleted again');
     } finally {
       await rig.close();
+      await unrecorded.deleteAll();
     }
   },
 );
@@ -141,6 +153,8 @@ test(
   { timeout: 60_000 },
   async () => {
     const rig = await lifecycleRig({ SANDBOX_DELETE_AFTER_DAYS: '0.0000347' });
+    // Made straight in the double, so the rig's close never deletes it.
+    const unrecorded = sandboxLedger();
 
     try {
       let failList = true;
@@ -151,6 +165,7 @@ test(
 
       const session = await rig.create();
       const orphan = await rig.unrecordedBox(rig.catalogId());
+      unrecorded.add(orphan);
 
       await waitFor(
         () => rig.boxState(session.workspace.id),
@@ -177,6 +192,7 @@ test(
       );
     } finally {
       await rig.close();
+      await unrecorded.deleteAll();
     }
   },
 );

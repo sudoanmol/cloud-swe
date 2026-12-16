@@ -152,7 +152,7 @@ nonisolated struct RewindReceipt: Hashable, Sendable, Codable {
 }
 
 /// `POST …/c/:conversationId/messages`. Upload the attachments first; the text is still required and not blank.
-nonisolated struct SubmitMessageRequest: Hashable, Sendable, Encodable {
+nonisolated struct SubmitMessageRequest: Hashable, Sendable, Codable {
     var operationId: OperationID
     var mode: MessageMode
     var text: String
@@ -160,7 +160,7 @@ nonisolated struct SubmitMessageRequest: Hashable, Sendable, Encodable {
 }
 
 /// `POST …/c/:conversationId/cancel`: one pending input, by its run ID.
-nonisolated struct CancelRunRequest: Hashable, Sendable, Encodable {
+nonisolated struct CancelRunRequest: Hashable, Sendable, Codable {
     var operationId: OperationID
     var runId: RunID
 }
@@ -171,7 +171,7 @@ nonisolated struct CompactRequest: Hashable, Sendable, Encodable {
 }
 
 /// `POST …/c/:conversationId/rewind`: `before` and every entry after it leave the conversation.
-nonisolated struct RewindRequest: Hashable, Sendable, Encodable {
+nonisolated struct RewindRequest: Hashable, Sendable, Codable {
     var operationId: OperationID
     var before: EntryID
 }

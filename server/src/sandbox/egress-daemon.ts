@@ -110,7 +110,8 @@ function reload() {
 function contextFor(host) {
   if (!config || !config.hosts.includes(host)) return null;
   const cached = contexts.get(host);
-  if (cached) return cached;
+  // A paused sandbox keeps this process for months: mint a new leaf well before the old one's 30 days run out.
+  if (cached && Date.now() < cached.expiresAt) return cached.context;
   const base = DIR + '/leaf-' + host;
   fs.writeFileSync(base + '.ext', 'subjectAltName=DNS:' + host + '\nbasicConstraints=critical,CA:FALSE\n' +
     'keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\n' +
@@ -120,7 +121,7 @@ function contextFor(host) {
   execFileSync('openssl', ['x509', '-req', '-in', base + '.csr', '-CA', DIR + '/ca.crt', '-CAkey', DIR + '/ca.key',
     '-CAcreateserial', '-days', '30', '-sha256', '-extfile', base + '.ext', '-out', base + '.crt'], { stdio: 'ignore' });
   const context = tls.createSecureContext({ key: fs.readFileSync(base + '.key'), cert: fs.readFileSync(base + '.crt') });
-  contexts.set(host, context);
+  contexts.set(host, { context, expiresAt: Date.now() + 25 * 24 * 60 * 60 * 1000 });
   return context;
 }
 
@@ -150,7 +151,8 @@ function handle(request, response) {
     const broken = (why) => { log('broken response:', why, host); response.destroy(); };
     reply.on('aborted', () => broken('worker connection aborted'));
     reply.on('error', () => broken('worker connection error'));
-    if (request.method === 'HEAD' || reply.statusCode === 204 || reply.statusCode === 304) return reply.pipe(response);
+    // The statuses that carry no body, so no trailer either (network-proxy.ts sends none for them).
+    if (request.method === 'HEAD' || [204, 205, 304].includes(reply.statusCode)) return reply.pipe(response);
     let held = Buffer.alloc(0);
     reply.on('data', (chunk) => {
       held = Buffer.concat([held, chunk]);

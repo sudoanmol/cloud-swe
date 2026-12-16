@@ -22,6 +22,9 @@ const TITLE_MODEL = { provider: 'anthropic', id: 'claude-haiku-5-5', effort: 'me
 // The model reads at most this much of the message, as T3 Code does; a title needs the start, not every detail.
 export const TITLE_INPUT_LIMIT = 8_000;
 
+// Cuts count UTF-16 units, so one can split an emoji; a lone high surrogate left at the end is dropped.
+const LONE_HIGH = /[\uD800-\uDBFF]$/;
+
 // Room for medium thinking and a short answer. A cut-off answer is a failure, like any other.
 const TITLE_MAX_TOKENS = 8_000;
 
@@ -38,7 +41,8 @@ export type TitleHost = {
 /** What the model reads: the repository to leave out, then the message as material, cut to TITLE_INPUT_LIMIT. */
 export function titleRequest(text: string, repository: string | undefined): string {
   const cut = text.length > TITLE_INPUT_LIMIT;
-  const message = cut ? text.slice(0, TITLE_INPUT_LIMIT) + '\n[The rest of the message is cut]' : text;
+  const kept = cut ? text.slice(0, TITLE_INPUT_LIMIT).replace(LONE_HIGH, '') : text;
+  const message = cut ? kept + '\n[The rest of the message is cut]' : text;
   const named = repository ? `Repository: ${repository} (leave it out of the title)` : 'Repository: none';
 
   return `${named}\n\n<message>\n${message}\n</message>`;
@@ -65,10 +69,11 @@ export function cleanTitle(answer: string): string | undefined {
   }
 
   if (bare.length <= SESSION_TITLE_LIMIT) return bare || undefined;
-  const cut = bare.slice(0, SESSION_TITLE_LIMIT);
+  const cut = bare.slice(0, SESSION_TITLE_LIMIT).replace(LONE_HIGH, '');
   const space = cut.lastIndexOf(' ');
 
-  return (space > SESSION_TITLE_LIMIT / 2 ? cut.slice(0, space) : cut).replace(TRAILING, '');
+  // Words cut at the limit can leave only end punctuation, which is no title.
+  return (space > SESSION_TITLE_LIMIT / 2 ? cut.slice(0, space) : cut).replace(TRAILING, '') || undefined;
 }
 
 const answerText = (message: AssistantMessage) =>

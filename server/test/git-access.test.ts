@@ -1,7 +1,7 @@
 /**
  * Path: server/test/git-access.test.ts
  * Used by: pnpm test.
- * Purpose: Capability tokens, the repo inventory, the sandbox git config, clone scripts and commit identity, without a running Worker.
+ * Purpose: Capability tokens and their rotation (two at once, a failed config write, a restart in between), the repo inventory, the sandbox git config, clone scripts and commit identity, without a running Worker.
  */
 
 import assert from 'node:assert/strict';
@@ -9,60 +9,233 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test, { mock } from 'node:test';
+import test, { mock, type TestContext } from 'node:test';
 
-import { gitConfig, storeToken, tokenExpiring, tokenValid } from '../src/git/access.ts';
+import { StoredSession } from '@cloud-swe/protocol/storage';
+
+import {
+  confirmToken,
+  ensureGitAccess,
+  gitConfig,
+  refreshGitAccessIfNeeded,
+  stageToken,
+  tokenExpiring,
+  tokenValid,
+} from '../src/git/access.ts';
 import { cloneScript } from '../src/git/clone.ts';
 import { readRepos, registerRepo, setBaseRepo, unregisterRepo } from '../src/git/repos.ts';
 import { randomToken as newToken } from '../src/ids.ts';
 import { sandboxReplacedNotice } from '../src/sessions/notice.ts';
-import { memoryStorage } from './fakes.ts';
+import { fakeSession, memoryStorage } from './fakes.ts';
 
 const session = crypto.randomUUID();
 
+type Storage = ReturnType<typeof memoryStorage>;
+
+/** A rotation that finished: the token is stored, and its config write is known to have landed. */
+async function storeToken(storage: Storage, workspace: string, token: string) {
+  await stageToken(storage, workspace, token);
+  await confirmToken(storage, workspace, token);
+}
+
+/**
+ * A host whose sandbox calls go to the `fetch` a test stubs, with one registered repository. With `rows`, it is the
+ * same session after a restart: what was stored, and nothing that was in memory.
+ */
+async function accessRig(rows?: Map<string, unknown>) {
+  const stored = rows ? StoredSession.parse(rows.get('session')) : fakeSession();
+  const workspace = { id: stored.workspace.id, sessionId: stored.id, provider: 'docker', sandboxId: 'test' };
+  const storage = memoryStorage(rows ?? new Map<string, unknown>([['session', stored]]));
+
+  if (!rows) await registerRepo(storage, 'https://github.com/octo/one', 'one');
+
+  const host = {
+    env: {
+      WORKSPACE_BACKEND: 'docker',
+      DOCKER_SANDBOX_URL: 'http://sandbox.test',
+      DOCKER_SANDBOX_TOKEN: 'dummy-test-token',
+      PUBLIC_URL: 'https://worker.test',
+      CATALOG: { idFromName: () => 'account', get: () => ({ workspaceBinding: async () => workspace }) },
+    },
+    storage,
+  };
+
+  return {
+    storage,
+    workspace: workspace.id,
+    // SAFETY: Git access uses the env and storage members above only, and validates its stored records itself.
+    ensure: () => ensureGitAccess(host as never, workspace as never, '/workspace'),
+    // SAFETY: as for ensure.
+    refresh: () => refreshGitAccessIfNeeded(host as never),
+  };
+}
+
+/** Answers the sandbox's file calls: no config file to read, a root that exists, and `write` for each config write. */
+function stubSandbox(t: TestContext, write: (token: string) => Promise<Response> | Response) {
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+
+    if (path.endsWith('/info'))
+      return Response.json({ path: '/workspace', name: 'workspace', kind: 'directory', size: 0, mtimeMs: 0 });
+
+    if (init?.method !== 'PUT' && init?.method !== 'POST') return new Response(null, { status: 404 });
+
+    return write(/Bearer ([A-Za-z0-9_-]+)/.exec(String(init.body))?.[1] ?? '');
+  });
+}
+
+const written = () => Response.json({ written: true });
+
 test('capability tokens are hashed, expire after an hour and survive many rotations, up to a bound', async () => {
   const storage = memoryStorage();
+  const workspace = crypto.randomUUID();
   const first = newToken();
-  await storeToken(storage, first);
+  await storeToken(storage, workspace, first);
 
-  assert.equal(await tokenValid(storage, first), true);
-  assert.equal(await tokenValid(storage, newToken()), false);
+  assert.equal(await tokenValid(storage, workspace, first), true);
+  assert.equal(await tokenValid(storage, workspace, newToken()), false);
   assert.equal(JSON.stringify(await storage.get('gitAccess')).includes(first), false);
 
   const second = newToken();
-  await storeToken(storage, second);
-  assert.equal(await tokenValid(storage, first), true, 'a running Git command keeps working');
-  assert.equal(await tokenValid(storage, second), true);
-  assert.equal(await tokenExpiring(storage), false);
+  await storeToken(storage, workspace, second);
+  assert.equal(await tokenValid(storage, workspace, first), true, 'a running Git command keeps working');
+  assert.equal(await tokenValid(storage, workspace, second), true);
+  assert.equal(await tokenExpiring(storage, workspace), false);
 
   const third = newToken();
-  await storeToken(storage, third);
-  assert.equal(await tokenValid(storage, first), true, 'a clone can outlive several rotations');
+  await storeToken(storage, workspace, third);
+  assert.equal(await tokenValid(storage, workspace, first), true, 'a clone can outlive several rotations');
 
   const later = [];
 
   for (let rotation = 0; rotation < 20; rotation++) {
     later.push(newToken());
-    await storeToken(storage, later[rotation] ?? '');
+    await storeToken(storage, workspace, later[rotation] ?? '');
   }
 
-  assert.equal(await tokenValid(storage, first), false, 'only the newest 16 are kept');
-  assert.equal(await tokenValid(storage, later[3] ?? ''), false);
-  assert.equal(await tokenValid(storage, later[4] ?? ''), true);
-  assert.equal(await tokenValid(storage, later[19] ?? ''), true);
+  assert.equal(await tokenValid(storage, workspace, first), false, 'only the newest 16 are kept');
+  assert.equal(await tokenValid(storage, workspace, later[3] ?? ''), false);
+  assert.equal(await tokenValid(storage, workspace, later[4] ?? ''), true);
+  assert.equal(await tokenValid(storage, workspace, later[19] ?? ''), true);
 
   const now = Date.now();
   mock.method(Date, 'now', () => now + 45 * 60 * 1000);
-  assert.equal(await tokenExpiring(storage), true);
+  assert.equal(await tokenExpiring(storage, workspace), true);
   mock.restoreAll();
   mock.method(Date, 'now', () => now + 59 * 60 * 1000);
-  assert.equal(await tokenValid(storage, later[4] ?? ''), true, 'still-retained token works before expiry');
-  assert.equal(await tokenValid(storage, later[19] ?? ''), true);
+  assert.equal(await tokenValid(storage, workspace, later[4] ?? ''), true, 'still-retained token works before expiry');
+  assert.equal(await tokenValid(storage, workspace, later[19] ?? ''), true);
   mock.restoreAll();
   mock.method(Date, 'now', () => now + 61 * 60 * 1000);
-  assert.equal(await tokenValid(storage, later[4] ?? ''), false, 'still-retained token is refused once expired');
-  assert.equal(await tokenValid(storage, later[19] ?? ''), false);
+  assert.equal(
+    await tokenValid(storage, workspace, later[4] ?? ''),
+    false,
+    'still-retained token is refused once expired',
+  );
+  assert.equal(await tokenValid(storage, workspace, later[19] ?? ''), false);
   mock.restoreAll();
+});
+
+test('a Git token works only for the sandbox it was written into', async () => {
+  const storage = memoryStorage();
+  const [replaced, current] = [crypto.randomUUID(), crypto.randomUUID()];
+  const copied = newToken();
+  await storeToken(storage, replaced, copied);
+
+  assert.equal(await tokenValid(storage, replaced, copied), true);
+  assert.equal(
+    await tokenValid(storage, current, copied),
+    false,
+    'a token copied out of a replaced sandbox is refused',
+  );
+  assert.equal(await tokenExpiring(storage, current), true, 'the new sandbox needs a token of its own');
+
+  const own = newToken();
+  await storeToken(storage, current, own);
+  assert.equal(await tokenValid(storage, current, own), true);
+  assert.equal(await tokenValid(storage, current, copied), false, "the replaced sandbox's tokens are dropped");
+  assert.equal(await tokenExpiring(storage, current), false);
+});
+
+test("a token is valid as soon as it is stored, and the sandbox's own only once its config write is confirmed", async () => {
+  const storage = memoryStorage();
+  const workspace = crypto.randomUUID();
+  const token = newToken();
+  await stageToken(storage, workspace, token);
+
+  assert.equal(await tokenValid(storage, workspace, token), true, 'a Git command may already hold it');
+  assert.equal(await tokenExpiring(storage, workspace), true, 'an unconfirmed write must be tried again');
+
+  await confirmToken(storage, workspace, token);
+  assert.equal(await tokenExpiring(storage, workspace), false);
+});
+
+test('a stored row that cannot be read counts as no access and is replaced', async () => {
+  const storage = memoryStorage();
+  const workspace = crypto.randomUUID();
+  // The shape before tokens were bound to a sandbox.
+  await storage.put('gitAccess', { tokens: [{ hash: '0'.repeat(64), expiresAt: Date.now() + 60_000 }] });
+
+  assert.equal(await tokenExpiring(storage, workspace), true);
+  assert.equal(await tokenValid(storage, workspace, newToken()), false);
+
+  const token = newToken();
+  await storeToken(storage, workspace, token);
+  assert.equal(await tokenValid(storage, workspace, token), true);
+});
+
+test('of two rotations at once, the one whose config write fails takes back only its own token', async (t) => {
+  const rig = await accessRig();
+  const tokens: string[] = [];
+
+  // The first write lands and the second fails, so the sandbox's config holds the first token.
+  stubSandbox(t, (token) => {
+    tokens.push(token);
+
+    return tokens.length === 1 ? written() : new Response(null, { status: 503 });
+  });
+
+  const results = await Promise.allSettled([rig.ensure(), rig.ensure()]);
+
+  assert.deepEqual(results.map((result) => result.status).toSorted(), ['fulfilled', 'rejected']);
+  assert.equal(tokens.length, 2);
+  assert.equal(await tokenValid(rig.storage, rig.workspace, tokens[0] ?? ''), true, 'the installed token works');
+  assert.equal(await tokenValid(rig.storage, rig.workspace, tokens[1] ?? ''), false, 'the failed one is gone');
+  assert.equal(await tokenExpiring(rig.storage, rig.workspace), false);
+});
+
+test('a restart between storing a token and writing its config leaves the next refresh to write it', async (t) => {
+  const rig = await accessRig();
+  const reached = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<Response>();
+
+  stubSandbox(t, () => {
+    reached.resolve();
+
+    return release.promise;
+  });
+
+  const interrupted = rig.refresh();
+  await reached.promise;
+  // What a restart finds: the token stored, its config write never answered.
+  const restarted = await accessRig(structuredClone(rig.storage.rows));
+  release.resolve(new Response(null, { status: 503 }));
+  await interrupted;
+
+  let writes = 0;
+  t.mock.restoreAll();
+  stubSandbox(t, () => {
+    writes++;
+
+    return written();
+  });
+
+  await restarted.refresh();
+  assert.equal(writes, 1, 'a stored token alone must not count as fresh');
+  assert.equal(await tokenExpiring(restarted.storage, rig.workspace), false);
+
+  await restarted.refresh();
+  assert.equal(writes, 1, 'a confirmed token is fresh');
 });
 
 test('the repo inventory keeps one base and refuses clashes', async () => {
@@ -123,6 +296,30 @@ test('clone scripts quote every value and parse as valid shell', () => {
   assert.match(github, /git clone -c remote\.origin\.vcs=cloud-swe -- 'https:\/\/github.com\/octo\/hello' "\$staging"/);
   assert.match(github, /git -C 'hello' config remote\.origin\.vcs cloud-swe/);
   execFileSync('bash', ['-n'], { input: github });
+});
+
+test("a clone script's include replaces only its own entry, never the sandbox's other includes", async () => {
+  const home = await mkdtemp(join(tmpdir(), 'clone-include-'));
+  const env = { ...process.env, HOME: home, GIT_CONFIG_GLOBAL: join(home, '.gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  const run = (command: string) => execFileSync('bash', ['-c', command], { cwd: home, env, encoding: 'utf8' });
+  const configPath = join(home, 'cloud-swe', 'git.config');
+
+  const include = cloneScript({ url: 'https://github.com/octo/hello', path: 'hello', configPath })
+    .split('\n')
+    .find((line) => line.includes('include.path'));
+
+  try {
+    assert.ok(include);
+    run(`git config --global --add include.path ${join(home, 'team.config')}`);
+    run(`${include}\n${include}`);
+
+    assert.deepEqual(run('git config --global --get-all include.path').trim().split('\n'), [
+      join(home, 'team.config'),
+      configPath,
+    ]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 test('commits are authored by the bot and credit the signed-in account on every kind of commit', async () => {

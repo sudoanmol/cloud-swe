@@ -82,6 +82,10 @@ final class SessionListStore {
 
     private let service: any CloudService
     @ObservationIgnored private var searching: Task<Void, Never>?
+    @ObservationIgnored private var filtered: [ChatFilter: (change: Int, chats: [SessionSummary])] = [:]
+    @ObservationIgnored private var sectioned: [ChatFilter: (change: Int, day: Date, sections: [ChatSection])] = [:]
+    /// How many times the sections were worked out rather than reused.
+    @ObservationIgnored private(set) var sectionsMade = 0
     /// The sessions the app's open chats already know, which can be newer than a row the list last fetched. Set by the
     /// app model; nothing reads it until a screen asks for `foldOpenChats()`.
     @ObservationIgnored var openChatSessions: @MainActor () -> [Session] = { [] }
@@ -89,14 +93,29 @@ final class SessionListStore {
     /// count only chats in the main list, follow at once. Set by `InboxRequests`.
     @ObservationIgnored var archivedChanged: @MainActor (SessionID, _ isArchived: Bool) -> Void = { _, _ in }
 
-    init(service: any CloudService, now: @escaping @MainActor () -> Date = { .now }) {
+    /// How many rows of Chats are kept on the phone for the next launch: one page, as the server sends it.
+    static let keptRows = 50
+
+    init(
+        service: any CloudService, kept: KeptAnswers = .none, now: @escaping @MainActor () -> Date = { .now }
+    ) {
         self.service = service
         self.now = now
-        chats = RemoteList(now: now) { cursor in
+        // The next launch shows these at once and refreshes behind them. Written only when they change.
+        let keep: @MainActor ([SessionSummary], [SessionSummary]?) -> Void = { rows, before in
+            let first = rows.prefix(Self.keptRows)
+            guard before.map({ $0.prefix(Self.keptRows) != first }) ?? true else { return }
+            kept.write(Array(first), as: .chats)
+        }
+        let follows: (SessionSummary, SessionSummary) -> Bool = { $0.updatedAt <= $1.updatedAt }
+        chats = RemoteList(now: now, keep: keep, follows: follows, kept: kept.read(.chats)) { cursor in
             let page = try await service.sessions(ListSessionsQuery(cursor: cursor))
             return (page.sessions, page.nextCursor)
         }
-        archived = RemoteList(now: now) { cursor in
+        let archivedOrder: (SessionSummary, SessionSummary) -> Bool = {
+            ($0.archivedAt ?? .distantPast) <= ($1.archivedAt ?? .distantPast)
+        }
+        archived = RemoteList(now: now, follows: archivedOrder) { cursor in
             let page = try await service.sessions(ListSessionsQuery(cursor: cursor, archived: true))
             return (page.sessions, page.nextCursor)
         }
@@ -104,29 +123,30 @@ final class SessionListStore {
 
     // MARK: Staying current
 
-    /// A list that is already up is left alone for this long when the app comes back to the foreground.
+    /// A list that is already up is left alone for this long when the app comes back to the foreground or a tab shows
+    /// it again.
     static let foregroundRefreshAfter: TimeInterval = 5
+    /// The same wait when a chat closes. Shorter, because that chat's own row has usually just changed: only a list
+    /// read within the last second, such as by the screen the person lands on, is left alone.
+    static let chatClosedRefreshAfter: TimeInterval = 1
 
     /// Refreshes what the person has looked at, after coming back from a chat or to the app. The open chats' own newer
     /// state shows first, so a row never goes back to an older run state while the answer is on its way. With
     /// `age`, a list fetched more recently than that is left as it is.
     func refreshLoaded(ifOlderThan age: TimeInterval = 0) async {
         foldOpenChats()
-        let current = now()
-        func isStale(_ loadedAt: Date?) -> Bool { loadedAt.map { current.timeIntervalSince($0) >= age } ?? true }
+        // Archived is read only once it has been opened.
+        let shownArchive = archived.state.value != nil ? archived : nil
         let search = searchResults?.results
-        let refreshesChats = isStale(chats.loadedAt)
-        let refreshesArchived = archived.state.value != nil && isStale(archived.loadedAt)
-        let refreshesSearch = search.map { isStale($0.loadedAt) } ?? false
-        async let main: Void = refresh(chats, if: refreshesChats)
-        async let archive: Void = refresh(archived, if: refreshesArchived)
-        async let found: Void = refresh(search, if: refreshesSearch)
+        async let main: Void = chats.refresh(ifOlderThan: age)
+        async let archive: Void = refresh(shownArchive, ifOlderThan: age)
+        async let found: Void = refresh(search, ifOlderThan: age)
         _ = await (main, archive, found)
         foldOpenChats()
     }
 
-    private func refresh<Row: Identifiable & Sendable>(_ list: RemoteList<Row>?, if condition: Bool) async {
-        if condition { await list?.refresh() }
+    private func refresh<Row: Identifiable & Sendable>(_ list: RemoteList<Row>?, ifOlderThan age: TimeInterval) async {
+        await list?.refresh(ifOlderThan: age)
     }
 
     /// Shows the state the open chats already know on their rows, when it is newer than the row's.
@@ -149,16 +169,29 @@ final class SessionListStore {
     /// The `Running` chip's count, over the chats loaded so far.
     var runningCount: Int { chats(matching: .running).count }
 
+    /// Worked out once per change of the rows, not on every draw of the list: a chat's update redraws it.
     func chats(matching filter: ChatFilter) -> [SessionSummary] {
-        switch filter {
+        let change = chats.rowsChanges
+        if let held = filtered[filter], held.change == change { return held.chats }
+        let found = switch filter {
         case .all: chats.rows
         case .running: chats.rows.filter(\.isRunning)
         case .needsYou: chats.rows.filter(\.needsYou)
         }
+        filtered[filter] = (change, found)
+        return found
     }
 
+    /// Worked out once per change of the rows and per day, since a chat moves from `Today` to `Earlier` at midnight.
     func chatSections(_ filter: ChatFilter = .all) -> [ChatSection] {
-        ChatSection.group(chats(matching: filter), now: now(), calendar: .current)
+        let calendar = Calendar.current
+        let change = chats.rowsChanges
+        let day = calendar.startOfDay(for: now())
+        if let held = sectioned[filter], held.change == change, held.day == day { return held.sections }
+        let sections = ChatSection.group(chats(matching: filter), now: now(), calendar: calendar)
+        sectioned[filter] = (change, day, sections)
+        sectionsMade += 1
+        return sections
     }
 
     // MARK: Inbox

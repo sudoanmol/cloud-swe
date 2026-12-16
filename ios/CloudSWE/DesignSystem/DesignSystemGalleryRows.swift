@@ -1,3 +1,4 @@
+#if DEBUG
 import SwiftUI
 
 // MARK: - 4. Rows, Menus & Banners
@@ -258,3 +259,4 @@ struct DSComposerGalleryView: View {
         .background(DSColor.background.ignoresSafeArea())
     }
 }
+#endif

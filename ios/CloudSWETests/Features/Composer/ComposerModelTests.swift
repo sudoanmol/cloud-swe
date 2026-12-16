@@ -732,6 +732,40 @@ struct ComposerVoiceTests {
         try await waitUntil { transcriber.log == ["start", "cancel"] }
     }
 
+    @Test func leavingWhileDictationGetsReadyStopsItOnceItListens() async throws {
+        let startup = SampleGate()
+        let transcriber = ScriptedTranscriber(
+            [.words(settled: "", volatile: "Heard after leaving")], final: "", startup: startup)
+        let rig = ComposerRig(transcriber: transcriber)
+        rig.model.text = "Note:"
+        rig.model.startListening()
+        await startup.arrived()
+        // The person leaves the chat, and its composer ends the dictation: nothing is listening yet to be stopped.
+        let leaving = Task { await rig.model.finishListening() }
+        try await waitUntil { transcriber.log == ["start", "finish"] }
+        startup.release()
+        await leaving.value
+        #expect(transcriber.log == ["start", "finish", "finish"], "stopped again once it had started")
+        #expect(rig.model.listening == nil)
+        #expect(rig.model.text == "Note:")
+        #expect(rig.model.notice == nil)
+    }
+
+    @Test func cancellingWhileDictationGetsReadyStopsItOnceItListens() async throws {
+        let startup = SampleGate()
+        let transcriber = ScriptedTranscriber([.words(settled: "Too late", volatile: "")], final: "", startup: startup)
+        let rig = ComposerRig(transcriber: transcriber)
+        rig.model.text = "Note:"
+        rig.model.startListening()
+        await startup.arrived()
+        // ✕ stops a transcriber that has nothing to stop yet. Cancelling the start lets the gate go, so the scripted
+        // transcriber starts listening after all, as one that was past its own checks would: it is stopped again.
+        rig.model.cancelListening()
+        try await waitUntil { transcriber.log == ["start", "cancel", "cancel"] }
+        #expect(rig.model.listening == nil)
+        #expect(rig.model.text == "Note:")
+    }
+
     @Test func aRefusedMicrophoneSaysWhy() async throws {
         let rig = ComposerRig(transcriber: ScriptedTranscriber([], final: "", failure: TranscriptionError.microphoneDenied))
         rig.model.startListening()

@@ -1,145 +1,162 @@
 import SwiftUI
-import WebKit
-import os
+import UIKit
 
-/// What one web view shows. Each case holds the JSON the page reads, so a change is spotted by comparing strings.
+/// What one web view shows. Each case holds the JSON the page reads, encoded once by the screen, so a change is spotted
+/// by comparing strings that share their storage.
 enum CodeViewerContent: Equatable {
-    case diff(payload: String, collapsed: String)
+    case diff(payload: String, collapsed: Set<String>)
     case file(payload: String)
 }
 
-/// The web view that runs `@pierre/diffs` from the app's own files (`CodeViewer.bundle`, built by `ios/web`). It
-/// loads nothing from the network: pages come from the `cloudswe-code:` scheme only, and every other navigation is
-/// refused. The app sends data as JSON arguments, never as markup.
+/// What a screen wants its page to show.
+struct CodeViewerRequest {
+    var content: CodeViewerContent?
+    /// The language of a file still on its way, so the page loads its grammar during the read.
+    var language: String?
+    var appearance: CodeViewerPayload.Appearance?
+}
+
+/// Sends a page only what changed since it last heard: a fold sends the folded paths, a new text size or colour scheme
+/// sends the appearance, and the payload, which can be megabytes, goes only when it is new. Nothing is sent before the
+/// page's script runs; it then gets everything wanted so far.
+struct CodeViewerSender {
+    /// Runs `window.codeViewer.<command>` with its arguments.
+    let call: (String, [String: Any]) -> Void
+
+    private(set) var isLoaded = false
+    /// The number of the content shown last. A `rendered` with any other number is an earlier content's first draw.
+    private(set) var shown = 0
+    private var wanted = CodeViewerRequest()
+    private var sentAppearance: CodeViewerPayload.Appearance?
+    private var sentPayload: String?
+    private var sentCollapsed: Set<String>?
+    private var sentLanguage: String?
+
+    mutating func show(_ request: CodeViewerRequest) {
+        wanted = request
+        send()
+    }
+
+    mutating func pageLoaded() {
+        isLoaded = true
+        send()
+    }
+
+    /// The page's process ended. It loads again and then hears everything afresh.
+    mutating func pageLost() {
+        isLoaded = false
+        sentAppearance = nil
+        sentPayload = nil
+        sentCollapsed = nil
+        sentLanguage = nil
+    }
+
+    /// Empties the page for the next screen. The page keeps its appearance, so the next screen sends it only if it
+    /// differs.
+    mutating func clear() {
+        wanted = CodeViewerRequest()
+        if isLoaded, sentPayload != nil { call("clear()", [:]) }
+        sentPayload = nil
+        sentCollapsed = nil
+        sentLanguage = nil
+    }
+
+    private mutating func send() {
+        guard isLoaded else { return }
+        if let appearance = wanted.appearance, appearance != sentAppearance {
+            call("setAppearance(a)", ["a": appearance.object])
+            sentAppearance = appearance
+        }
+        switch wanted.content {
+        case nil:
+            if sentPayload == nil, let language = wanted.language, language != sentLanguage {
+                call("prepare(l)", ["l": language])
+                sentLanguage = language
+            }
+        case let .diff(payload, collapsed):
+            if payload != sentPayload {
+                shown += 1
+                call("showDiff(p, c, n)", ["p": payload, "c": collapsed.sorted(), "n": shown])
+            } else if collapsed != sentCollapsed {
+                call("setCollapsed(c)", ["c": collapsed.sorted()])
+            }
+            sentPayload = payload
+            sentCollapsed = collapsed
+        case let .file(payload):
+            if payload != sentPayload {
+                shown += 1
+                call("showFile(p, n)", ["p": payload, "n": shown])
+            }
+            sentPayload = payload
+            sentCollapsed = nil
+        }
+    }
+}
+
+/// The web view that runs `@pierre/diffs` from the app's own files (`CodeViewer.bundle`, built by `ios/web`), on the
+/// page `CodeViewerPool` keeps loaded.
 struct CodeViewerWebView: UIViewRepresentable {
-    let content: CodeViewerContent
-    let appearance: CodeViewerPayload.Appearance
+    let request: CodeViewerRequest
     let onEvent: (CodeViewerEvent) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        configuration.setURLSchemeHandler(CodeViewerSchemeHandler(), forURLScheme: CodeViewerSchemeHandler.scheme)
-        configuration.userContentController.add(context.coordinator, name: "codeViewer")
-        configuration.userContentController.addUserScript(Self.reportErrors)
-        configuration.dataDetectorTypes = []
-
-        let webView = WKWebView(frame: .zero, configuration: configuration)
-        webView.isOpaque = false
-        webView.backgroundColor = .clear
-        webView.underPageBackgroundColor = .clear
-        webView.scrollView.backgroundColor = .clear
-        // The page scrolls its own list, which keeps the library's virtual window in step with the scroll.
-        webView.scrollView.isScrollEnabled = false
-        webView.scrollView.contentInsetAdjustmentBehavior = .never
-        webView.allowsLinkPreview = false
-        webView.navigationDelegate = context.coordinator
-        #if DEBUG
-        webView.isInspectable = true
-        #endif
-        context.coordinator.webView = webView
-        context.coordinator.update(self)
-        webView.load(URLRequest(url: CodeViewerSchemeHandler.page))
-        return webView
+    func makeUIView(context: Context) -> CodeViewerHolder {
+        let holder = CodeViewerHolder()
+        updateUIView(holder, context: context)
+        return holder
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {
-        context.coordinator.update(self)
+    func updateUIView(_ holder: CodeViewerHolder, context: Context) {
+        holder.show(request, onEvent: onEvent)
     }
 
-    /// Runs before the page's own script, so a failure to load it reaches the app's log too.
-    private static let reportErrors = WKUserScript(
-        source: """
-            const report = (message) => window.webkit.messageHandlers.codeViewer.postMessage({ type: 'error', message: String(message) });
-            window.addEventListener('error', (event) => report(event.message || event.target?.src || 'load error'), true);
-            window.addEventListener('unhandledrejection', (event) => report(event.reason?.stack ?? event.reason));
-            """,
-        injectionTime: .atDocumentStart,
-        forMainFrameOnly: true
-    )
+    static func dismantleUIView(_ holder: CodeViewerHolder, coordinator: ()) {
+        holder.release()
+    }
+}
 
-    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "codeViewer")
+/// Where a page's web view sits while one screen shows it. It has the pool's page only while it is in a window: it
+/// takes the page on entering one and gives it back on leaving, which happens as soon as its screen is popped or
+/// covered by a pushed one. SwiftUI tears a popped screen down seconds later, and a page given back only then was
+/// still out when the next file opened, so each file started a new web view.
+final class CodeViewerHolder: UIView {
+    private var page: CodeViewerPage?
+    private var request = CodeViewerRequest()
+    private var onEvent: ((CodeViewerEvent) -> Void)?
+
+    init() {
+        super.init(frame: .zero)
+        backgroundColor = .clear
     }
 
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-        weak var webView: WKWebView?
-        private var view: CodeViewerWebView?
-        private var loaded = false
-        // What the page has been sent, to send only what changed.
-        private var sentAppearance: String?
-        private var sentPayload: String?
-        private var sentCollapsed: String?
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
 
-        func update(_ view: CodeViewerWebView) {
-            self.view = view
-            send()
+    func show(_ request: CodeViewerRequest, onEvent: @escaping (CodeViewerEvent) -> Void) {
+        self.request = request
+        self.onEvent = onEvent
+        page?.onEvent = onEvent
+        page?.show(request)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            release()
+        } else if page == nil {
+            let page = CodeViewerPool.shared.take()
+            self.page = page
+            page.webView.frame = bounds
+            page.webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            addSubview(page.webView)
+            page.onEvent = onEvent
+            page.show(request)
         }
+    }
 
-        private func send() {
-            guard loaded, let view else { return }
-            do {
-                let appearance = try CodeViewerPayload.appearance(view.appearance)
-                if appearance != sentAppearance {
-                    call("setAppearance(a)", ["a": appearance])
-                    sentAppearance = appearance
-                }
-            } catch {
-                Self.log.error("Appearance did not encode: \(error)")
-            }
-            switch view.content {
-            case let .diff(payload, collapsed):
-                if payload != sentPayload {
-                    call("showDiff(p, c)", ["p": payload, "c": collapsed])
-                } else if collapsed != sentCollapsed {
-                    call("setCollapsed(c)", ["c": collapsed])
-                }
-                sentPayload = payload
-                sentCollapsed = collapsed
-            case let .file(payload):
-                if payload != sentPayload { call("showFile(p)", ["p": payload]) }
-                sentPayload = payload
-                sentCollapsed = nil
-            }
-        }
-
-        private func call(_ command: String, _ arguments: [String: String]) {
-            webView?.callAsyncJavaScript("window.codeViewer.\(command)", arguments: arguments, in: nil, in: .page) { result in
-                if case let .failure(error) = result { Self.log.error("Code viewer command failed: \(error)") }
-            }
-        }
-
-        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let event = CodeViewerEvent(message: message.body) else { return }
-            Self.log.debug("Code viewer event: \(String(describing: event), privacy: .public)")
-            switch event {
-            case .loaded:
-                loaded = true
-                send()
-            case let .error(text):
-                Self.log.error("Code viewer page: \(text)")
-            case .rendered, .toggle:
-                break
-            }
-            view?.onEvent(event)
-        }
-
-        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-            action.request.url == CodeViewerSchemeHandler.page ? .allow : .cancel
-        }
-
-        /// The page's process can be ended by the system when the app is in the background. Load it again and send
-        /// everything afresh.
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            loaded = false
-            sentAppearance = nil
-            sentPayload = nil
-            sentCollapsed = nil
-            webView.load(URLRequest(url: CodeViewerSchemeHandler.page))
-        }
-
-        private static let log = Logger(subsystem: "com.anmolhurkat.CloudSWE", category: "CodeViewer")
+    func release() {
+        guard let page else { return }
+        self.page = nil
+        page.webView.removeFromSuperview()
+        CodeViewerPool.shared.giveBack(page)
     }
 }

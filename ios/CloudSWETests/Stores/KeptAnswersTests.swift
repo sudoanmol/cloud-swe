@@ -50,6 +50,19 @@ struct KeptAnswersTests {
         KeptAnswers.none.write(Sample.credential(), as: .modelKey)
         #expect(KeptAnswers.none.read(.modelKey, as: ModelCredentialStatus.self) == nil)
     }
+
+    @Test func aWriteAfterForgettingKeepsNothingForTheNextSignIn() {
+        let folder = KeptFolder()
+        let ended = folder.kept
+        let copy = ended
+        ended.forget()
+        copy.write(Sample.credential(), as: .modelKey)
+        // The next sign-in opens the same folder with a value of its own, and finds nothing of the last one.
+        let next = KeptAnswers(directory: ended.directory)
+        #expect(next.read(.modelKey, as: ModelCredentialStatus.self) == nil)
+        next.write(Sample.credential(.worker), as: .modelKey)
+        #expect(next.read(.modelKey, as: ModelCredentialStatus.self) == Sample.credential(.worker))
+    }
 }
 
 /// The three stores Settings reads, started a second time over the same folder as a new launch would.
@@ -165,6 +178,20 @@ struct KeptSettingsTests {
         #expect(!same)
         #expect(service.calls(to: .account).count == 2)
         #expect(fetches.withLock { $0 } == 2)
+    }
+
+    @Test func theKeptPictureIsDrawnWhenTheCardFirstAsksNotAtLaunch() async {
+        let folder = KeptFolder()
+        let service = SampleService(.chats)
+        let first = AccountStore(service: service, kept: folder.kept, fetchAvatar: { _ in Sample.avatarBytes() })
+        await first.load()
+        await first.avatarSettled()
+
+        let next = AccountStore(service: service, kept: folder.kept, fetchAvatar: { _ in Sample.avatarBytes() })
+        #expect(next.keptPictureDraws == 0)
+        #expect(next.avatar != nil)
+        #expect(next.avatar != nil)
+        #expect(next.keptPictureDraws == 1)
     }
 
     @Test func aNewPictureAtTheSameAddressReplacesTheKeptOne() async throws {

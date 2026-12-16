@@ -11,6 +11,15 @@ import { lifecycleRig } from './lifecycle-rig.ts';
 
 const writes = 60;
 
+// Within a frame the server writes a committed entries event, then the live layer, then the session (`step` in
+// events.ts), so an event that does not come later in that order starts a new frame.
+const FRAME_ORDER: readonly string[] = ['entries', 'live', 'session'];
+
+/** How many frames a run of events arrived in, counted by the fixed order of events inside a frame. */
+const frameCount = (kinds: readonly string[]) =>
+  kinds.filter((kind, index) => index === 0 || FRAME_ORDER.indexOf(kind) <= FRAME_ORDER.indexOf(kinds[index - 1] ?? ''))
+    .length;
+
 test('a burst of publications is coalesced into fewer frames and the last frame has the final state', async () => {
   const rig = await lifecycleRig();
 
@@ -24,18 +33,15 @@ test('a burst of publications is coalesced into fewer frames and the last frame 
       await rig.send(session.id, 'burst', undefined, { id: 'burst', name: 'codemode', arguments: { code } }),
     );
 
-    let frames = 0;
-    let last = await stream.next();
+    const from = stream.received.length;
 
-    const finished = () =>
-      last.session.run.kind === 'completed' &&
-      last.history.entries.some((entry) => entry.kind === 'tool' && entry.name === 'codemode');
+    const last = await stream.until(
+      (state) =>
+        state.session.run.kind === 'completed' &&
+        state.history.entries.some((entry) => entry.kind === 'tool' && entry.name === 'codemode'),
+    );
 
-    while (!finished()) {
-      frames++;
-      last = await stream.next();
-    }
-
+    const frames = frameCount(stream.received.slice(from).map(({ event }) => event.kind));
     const codemode = last.history.entries.find((entry) => entry.kind === 'tool' && entry.name === 'codemode');
     assert.equal(codemode?.kind === 'tool' ? codemode.nestedCalls.length : 0, writes);
     // Every nested write commits at least once, so publications >= writes.

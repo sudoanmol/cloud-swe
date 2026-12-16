@@ -11,6 +11,8 @@ final class ChangesModel {
     private(set) var refs: Loadable<GitRefs> = .loading
     /// Why a refresh failed while an answer stayed on screen.
     private(set) var refreshFailure: ServiceError?
+    /// The diff as the code viewer reads it, worked out once per answer.
+    private(set) var viewer: ChangesViewer?
     /// The paths of the folded files.
     var collapsed: Set<String> = []
 
@@ -66,8 +68,11 @@ final class ChangesModel {
         let asked = query
         do {
             let answer = try await service.changes(in: sessionID, asked)
+            CodeViewerLog.mark("changes read")
+            let viewer = await ChangesViewer(answer)
             guard asked == query else { return }
             changes = .loaded(answer)
+            self.viewer = viewer
             refreshFailure = nil
         } catch is CancellationError {
         } catch {
@@ -113,15 +118,14 @@ final class ChangesModel {
 
     private func startOver() {
         changes = .loading
+        viewer = nil
         refreshFailure = nil
         collapsed = []
     }
 
     // MARK: Folding
 
-    private var foldable: Set<String> {
-        Set((changes.value?.files ?? []).filter(ChangesFormatting.hasHunks).map(\.path))
-    }
+    private var foldable: Set<String> { viewer?.foldable ?? [] }
 
     var canFold: Bool { !foldable.isEmpty }
 
@@ -130,5 +134,20 @@ final class ChangesModel {
     /// "Collapse all", or "Expand all" once every file is folded.
     func toggleAll() {
         collapsed = isAllFolded ? [] : foldable
+    }
+}
+
+/// What the code viewer needs from one answer: its payload, which can be megabytes, and the files that have lines to
+/// fold. Both are worked out off the main actor when the answer arrives, never while a screen draws.
+nonisolated struct ChangesViewer: Sendable {
+    /// Nil when the answer did not encode, which leaves the viewer empty.
+    let payload: String?
+    let foldable: Set<String>
+
+    @concurrent init(_ changes: Changes) async {
+        payload = try? await CodeViewerPayload.diff(
+            changes.files.map(CodeDiffFile.init), footer: ChangesFormatting.truncationNote(changes),
+            strings: ChangesFormatting.diffStrings)
+        foldable = Set(changes.files.filter(ChangesFormatting.hasHunks).map(\.path))
     }
 }

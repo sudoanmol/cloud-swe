@@ -32,6 +32,17 @@ struct TokenStoreTests {
         store.delete()
         #expect(store.token() == nil)
     }
+
+    @Test func theKeychainStoreReadsTheKeychainOnceWhenMade() throws {
+        let service = "com.anmolhurkat.CloudSWETests.\(UUID())"
+        try KeychainTokenStore(service: service).save("kept")
+        let store = KeychainTokenStore(service: service)
+        defer { store.delete() }
+        #expect(store.token() == "kept")
+        // Removed behind its back: a store that read the Keychain on every call would now find nothing.
+        KeychainTokenStore(service: service).delete()
+        #expect(store.token() == "kept")
+    }
 }
 
 private nonisolated struct FailingTokenStore: TokenStore {

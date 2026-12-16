@@ -94,12 +94,15 @@ export function secretRequestTool(host: Pick<FollowUpHost, 'storage'>) {
       const id = await deterministicUuid('secret-request:' + api.callId);
 
       if (!(await requests.read(host.storage, id))) {
+        // Read before the count, so no other wait sits between counting and writing.
+        const afterEntry = await newestEntry(api, context);
+
         if ((await requests.openCount(host.storage)) >= MAX_OPEN)
           return text(`${MAX_OPEN} secret requests are already waiting for the user.`, true);
 
         await requests.write(host.storage, {
           delivered: false,
-          afterEntry: await newestEntry(api, context),
+          afterEntry,
           request: {
             id,
             environment: session.environment,

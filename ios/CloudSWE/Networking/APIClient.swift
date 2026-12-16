@@ -1,7 +1,8 @@
 import Foundation
 
 /// The real `CloudService`: one method per server route, each a few lines over `send`. It never retries and never
-/// makes or changes an operation ID; a caller that wants a same-ID retry wraps the call in `untilAnswered`.
+/// makes or changes an operation ID; a caller that retries sends the same request again while its error
+/// `isUnanswered`, as the outbox does.
 ///
 /// Every method throws `ServiceError`, or `CancellationError` when its task is cancelled.
 nonisolated struct APIClient: CloudService {

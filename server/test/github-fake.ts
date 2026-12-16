@@ -6,7 +6,7 @@
 
 import { execFile, spawn } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -39,11 +39,7 @@ const Body = z.object({
   title: z.string().optional(),
   head: z.string().optional(),
   base: z.string().optional(),
-  state: z.enum(['open', 'closed']).optional(),
-  body: z.string().optional(),
-  ref: z.string().optional(),
   sha: z.string().optional(),
-  force: z.boolean().optional(),
 });
 
 type Body = z.infer<typeof Body>;
@@ -83,7 +79,6 @@ export class FakeGitHub {
   readonly gitCalls: string[] = [];
   readonly gitAuth: (string | null)[] = [];
   readonly pulls = new Map<number, Pull>();
-  readonly comments: { number: number; body: string }[] = [];
   readonly privateRepos = new Set<string>();
   // Each repository as `owner/repo`, in creation order, with its push time; null when it was never pushed.
   readonly pushedAt = new Map<string, string | null>();
@@ -109,13 +104,6 @@ export class FakeGitHub {
 
   private git(owner: string, repo: string, ...args: string[]) {
     return run('git', ['-C', this.bare(owner, repo), ...args], { env: { ...process.env, ...identity } });
-  }
-
-  private async succeeds(owner: string, repo: string, ...args: string[]) {
-    return this.git(owner, repo, ...args).then(
-      () => true,
-      () => false,
-    );
   }
 
   /** The token of the App's installation on `owner`, covering every repository there. */
@@ -162,20 +150,25 @@ export class FakeGitHub {
   async advance(owner: string, repo: string, branch: string, file: string, content: string) {
     const work = await mkdtemp(join(tmpdir(), 'fake-work-'));
     const env = { ...process.env, ...identity };
-    await run('git', ['init', '-b', branch, work], { env });
-    const base = (await this.sha(owner, repo, branch)) ?? (await this.sha(owner, repo, 'main'));
 
-    if (base) {
-      await run('git', ['-C', work, 'fetch', this.bare(owner, repo), base], { env });
-      await run('git', ['-C', work, 'reset', '--hard', 'FETCH_HEAD'], { env });
+    try {
+      await run('git', ['init', '-b', branch, work], { env });
+      const base = (await this.sha(owner, repo, branch)) ?? (await this.sha(owner, repo, 'main'));
+
+      if (base) {
+        await run('git', ['-C', work, 'fetch', this.bare(owner, repo), base], { env });
+        await run('git', ['-C', work, 'reset', '--hard', 'FETCH_HEAD'], { env });
+      }
+
+      await run('bash', ['-c', 'printf %s "$1" > "$2"', 'write', content, join(work, file)]);
+      await run('git', ['-C', work, 'add', file], { env });
+      await run('git', ['-C', work, 'commit', '-m', `change ${file}`], { env });
+      await run('git', ['-C', work, 'push', '--force', this.bare(owner, repo), `HEAD:refs/heads/${branch}`], { env });
+
+      return (await run('git', ['-C', work, 'rev-parse', 'HEAD'])).stdout.trim();
+    } finally {
+      await rm(work, { recursive: true, force: true });
     }
-
-    await run('bash', ['-c', 'printf %s "$1" > "$2"', 'write', content, join(work, file)]);
-    await run('git', ['-C', work, 'add', file], { env });
-    await run('git', ['-C', work, 'commit', '-m', `change ${file}`], { env });
-    await run('git', ['-C', work, 'push', '--force', this.bare(owner, repo), `HEAD:refs/heads/${branch}`], { env });
-
-    return (await run('git', ['-C', work, 'rev-parse', 'HEAD'])).stdout.trim();
   }
 
   async sha(owner: string, repo: string, ref: string): Promise<string | undefined> {
@@ -188,10 +181,6 @@ export class FakeGitHub {
 
   async hasTag(owner: string, repo: string, tag: string) {
     return (await this.git(owner, repo, 'tag', '-l', tag)).stdout.trim() === tag;
-  }
-
-  hasCommit(owner: string, repo: string, sha: string) {
-    return this.succeeds(owner, repo, 'cat-file', '-e', sha + '^{commit}');
   }
 
   count(pattern: RegExp) {
@@ -278,32 +267,12 @@ export class FakeGitHub {
     return new WorkerResponse('lost', { status: 502 });
   }
 
+  /** The REST calls a sandbox's `gh` makes in the Docker tests: read a branch, open a pull request and merge it. */
   private async route(method: string, url: URL, body: Body): Promise<WorkerResponse> {
-    const path = url.pathname;
-
-    const repo = /^\/repos\/([^/]+)\/([^/]+)(\/.*)$/.exec(path);
+    const repo = /^\/repos\/([^/]+)\/([^/]+)(\/.*)$/.exec(url.pathname);
 
     if (!repo?.[1] || !repo[2] || !repo[3]) return notFound();
     const [, owner, name, rest] = repo;
-
-    const tag = /^\/git\/refs?\/tags\/(.+)$/.exec(rest);
-
-    if (tag?.[1] && method === 'GET') {
-      const found = await this.git(owner, name, 'rev-parse', '--verify', '-q', `refs/tags/${tag[1]}`).catch(
-        () => undefined,
-      );
-
-      return found ? json({ object: { sha: found.stdout.trim() } }) : notFound();
-    }
-
-    const deleted = /^\/git\/refs\/((?:heads|tags)\/.+)$/.exec(rest);
-
-    if (deleted?.[1] && method === 'DELETE') {
-      await this.git(owner, name, 'update-ref', '-d', `refs/${deleted[1]}`);
-
-      return json({}, 204);
-    }
-
     const ref = /^\/git\/ref\/heads\/(.+)$/.exec(rest);
 
     if (method === 'GET' && ref?.[1]) {
@@ -312,75 +281,9 @@ export class FakeGitHub {
       return sha ? json({ object: { sha } }) : notFound();
     }
 
-    const commit = /^\/git\/commits\/([0-9a-f]{40})$/.exec(rest);
-
-    if (method === 'GET' && commit?.[1]) {
-      return (await this.hasCommit(owner, name, commit[1])) ? json({ sha: commit[1] }) : notFound();
-    }
-
-    if (method === 'POST' && rest === '/git/refs') {
-      const newTag = /^refs\/tags\/.+$/.exec(body.ref ?? '');
-
-      if (newTag) {
-        if (!(await this.hasCommit(owner, name, body.sha ?? ''))) return json({ message: 'Unprocessable' }, 422);
-        await this.git(owner, name, 'update-ref', newTag[0], body.sha ?? '');
-
-        return json({ object: { sha: body.sha } }, 201);
-      }
-
-      const created = /^refs\/heads\/(.+)$/.exec(body.ref ?? '');
-      const sha = body.sha ?? '';
-
-      if (!created?.[1] || (await this.sha(owner, name, created[1])) || !(await this.hasCommit(owner, name, sha))) {
-        return json({ message: 'Unprocessable' }, 422);
-      }
-
-      await this.git(owner, name, 'update-ref', `refs/heads/${created[1]}`, sha);
-
-      return json({ object: { sha } }, 201);
-    }
-
-    const patch = /^\/git\/refs\/heads\/(.+)$/.exec(rest);
-
-    if (method === 'PATCH' && patch?.[1]) {
-      const current = await this.sha(owner, name, patch[1]);
-      const sha = body.sha ?? '';
-
-      if (!current) return notFound();
-      const fastForward = await this.succeeds(owner, name, 'merge-base', '--is-ancestor', current, sha);
-
-      if (!(await this.hasCommit(owner, name, sha)) || (!body.force && !fastForward)) {
-        return json({ message: 'Update is not a fast forward' }, 422);
-      }
-
-      await this.git(owner, name, 'update-ref', `refs/heads/${patch[1]}`, sha);
-
-      return json({ object: { sha } });
-    }
-
-    const compare = /^\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/.exec(rest);
-
-    if (method === 'GET' && compare?.[1] && compare[2]) {
-      const [, a, b] = compare;
-
-      if (!(await this.hasCommit(owner, name, a)) || !(await this.hasCommit(owner, name, b))) return notFound();
-
-      if (a === b) return json({ status: 'identical' });
-
-      if (await this.succeeds(owner, name, 'merge-base', '--is-ancestor', a, b)) return json({ status: 'ahead' });
-
-      return json({
-        status: (await this.succeeds(owner, name, 'merge-base', '--is-ancestor', b, a)) ? 'behind' : 'diverged',
-      });
-    }
-
-    return this.pullApi(method, rest, url, body, `${owner}/${name}`);
-  }
-
-  private pullApi(method: string, rest: string, url: URL, body: Body, repo: string): WorkerResponse {
     const pull = (value: Pull) => ({
       number: value.number,
-      html_url: `https://github.com/${repo}/pull/${value.number}`,
+      html_url: `https://github.com/${owner}/${name}/pull/${value.number}`,
       title: value.title,
       state: value.state,
       merged: value.merged,
@@ -388,19 +291,6 @@ export class FakeGitHub {
       head: { sha: value.sha, ref: value.head },
       base: { ref: value.base },
     });
-
-    if (rest === '/pulls' && method === 'GET') {
-      const head = url.searchParams.get('head')?.split(':')[1];
-      const base = url.searchParams.get('base');
-
-      return json(
-        this.pulls
-          .values()
-          .filter((value) => value.state === 'open' && (!head || value.head === head) && (!base || value.base === base))
-          .map(pull)
-          .toArray(),
-      );
-    }
 
     if (rest === '/pulls' && method === 'POST') {
       const created: Pull = {
@@ -418,44 +308,15 @@ export class FakeGitHub {
       return json(pull(created), 201);
     }
 
-    const single = /^\/pulls\/(\d+)(\/merge)?$/.exec(rest);
-    const found = single?.[1] ? this.pulls.get(Number(single[1])) : undefined;
+    const merge = /^\/pulls\/(\d+)\/merge$/.exec(rest);
+    const found = merge?.[1] ? this.pulls.get(Number(merge[1])) : undefined;
 
-    if (single && !found) return notFound();
-
-    if (found && !single?.[2]) {
-      if (method === 'PATCH') {
-        found.state = body.state ?? found.state;
-        found.title = body.title ?? found.title;
-      }
-
-      return json(pull(found));
-    }
-
-    if (found && single?.[2] && method === 'PUT') {
+    if (found && method === 'PUT') {
       if (found.state !== 'open' || body.sha !== found.sha) return json({ message: 'Head branch was modified' }, 409);
       found.merged = true;
       found.state = 'closed';
 
       return json({ merged: true, sha: 'b'.repeat(40) });
-    }
-
-    const comments = /^\/issues\/(\d+)\/comments$/.exec(rest);
-
-    if (comments?.[1] && method === 'GET') {
-      return json(
-        this.comments.flatMap((comment, id) =>
-          comment.number === Number(comments[1])
-            ? [{ id, body: comment.body, html_url: `https://github.com/${repo}/pull/1#c${id}` }]
-            : [],
-        ),
-      );
-    }
-
-    if (comments?.[1] && method === 'POST') {
-      this.comments.push({ number: Number(comments[1]), body: body.body ?? '' });
-
-      return json({ id: this.comments.length, body: body.body, html_url: `https://github.com/${repo}/pull/1#c` }, 201);
     }
 
     return notFound();

@@ -51,13 +51,10 @@ struct ChatHost: View {
                 }
             },
             menu: {
-                if let session = store.session {
-                    ChatMenu(
-                        model: chat.menu, session: session, showsStop: composer.offersStopInMenu(in: context),
-                        stop: { composer.stop(in: context) })
-                }
+                if let session = store.session { ChatMenuSlot(chat: chat, session: session, context: context) }
             }
         )
+        .environment(\.listedChat, chat.listed)
         // The server's session now says what was picked, or something else changed it: stop showing the pick.
         .onChange(of: store.session?.model) { chat.pickedModel = nil }
         // What the person watches here is read, up to the newest message, so the list doesn't call it unread after.
@@ -65,6 +62,21 @@ struct ChatHost: View {
         .onChange(of: store.session?.updatedAt, initial: true) {
             if let session = store.session { app.readState.markRead(session.id, updatedAt: session.updatedAt) }
         }
+    }
+}
+
+/// The "…" menu. A view of its own: whether it offers Stop depends on the composer's draft, and read in the chat's
+/// own body that made every keystroke redraw the chat and rebuild its transcript.
+private struct ChatMenuSlot: View {
+    let chat: ChatModel
+    let session: Session
+    let context: ComposerContext
+
+    var body: some View {
+        let composer = chat.composer
+        ChatMenu(
+            model: chat.menu, session: session, showsStop: composer.offersStopInMenu(in: context),
+            stop: { composer.stop(in: context) })
     }
 }
 

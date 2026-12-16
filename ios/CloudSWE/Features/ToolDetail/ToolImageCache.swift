@@ -96,7 +96,7 @@ struct ToolImageView: View {
         }
         .accessibilityLabel("Image the tool returned")
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .task(id: LoadKey(id: ref.attachmentId, pixels: pixels)) {
+        .task(id: LoadKey(id: ref.attachmentId, pixels: pixels, cache: cache.map(ObjectIdentifier.init))) {
             guard let cache, pixels > 0 else { return }
             do {
                 image = try await cache.image(ref, shorterSide: pixels)
@@ -108,7 +108,9 @@ struct ToolImageView: View {
     }
 }
 
+/// What a load depends on. The sheet makes its cache when it appears, so an image asks again once the cache is there.
 private struct LoadKey: Hashable {
     let id: AttachmentID
     let pixels: Int
+    let cache: ObjectIdentifier?
 }

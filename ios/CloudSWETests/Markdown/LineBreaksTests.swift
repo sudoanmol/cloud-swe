@@ -15,6 +15,7 @@ struct LineBreaksTests {
         #expect(LineBreaks.kept("Done.\n\nAll tests pass.") == "Done.\n\nAll tests pass.")
         #expect(LineBreaks.kept("```swift\nlet a = 1\nlet b = 2\n```\nAfter\nthat") == "```swift\nlet a = 1\nlet b = 2\n```\nAfter  \nthat")
         #expect(LineBreaks.kept("~~~\nx\ny\n~~~") == "~~~\nx\ny\n~~~")
+        #expect(LineBreaks.kept("```\n~~~\nx\ny\n```") == "```\n~~~\nx\ny\n```")
     }
 
     @Test func readsWindowsLineEndingsAndLongFences() {

@@ -276,8 +276,9 @@ test(
     const { rig } = await deletionRig();
 
     try {
-      // One session per moment, from well before its deadline to well after, each archived at the same time.
-      const offsets = [-700, -50, 0, 100, 1200];
+      // One session per moment, from well before its deadline to well after, each archived at the same time. The two
+      // ends are seconds away, so a loaded runner can't move them to the other side of the deletion.
+      const offsets = [-3000, -50, 0, 100, 6000];
       const sessions = [];
 
       for (const _ of offsets) sessions.push(await rig.create());
