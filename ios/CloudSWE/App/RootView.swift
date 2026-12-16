@@ -40,6 +40,8 @@ struct RootView: View {
 private struct LiveApp: View {
     @State private var signIn: SignIn
     @State private var app: AppModel?
+    /// What the phone keeps of the sign-in `app` belongs to.
+    @State private var kept: KeptAnswers?
     @State private var connection = ConnectionMonitor()
 
     @Environment(\.scenePhase) private var scenePhase
@@ -59,9 +61,17 @@ private struct LiveApp: View {
             }
         }
         .onChange(of: signIn.isSignedIn, initial: true) { _, signedIn in
-            app = signedIn ? AppModel(auth: signIn, service: signIn.client, kept: .onPhone) : nil
-            // Signed out, by the person or by a refused token: the next sign-in may be another account.
-            if !signedIn { KeptAnswers.onPhone.forget() }
+            if signedIn {
+                let answers = KeptAnswers.onPhone
+                kept = answers
+                app = AppModel(auth: signIn, service: signIn.client, kept: answers)
+            } else {
+                app = nil
+                // Signed out, by the person or by a refused token: the next sign-in may be another account. The ended
+                // sign-in's own value is the one forgotten, so an answer still on its way to its stores keeps nothing.
+                (kept ?? .onPhone).forget()
+                kept = nil
+            }
         }
         // Coming back to the app shows the chats as they are now (nothing polls while it is in front).
         .onChange(of: scenePhase) { _, phase in

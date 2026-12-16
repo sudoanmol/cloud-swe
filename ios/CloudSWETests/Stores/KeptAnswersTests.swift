@@ -52,6 +52,19 @@ struct KeptAnswersTests {
         #expect(folder.kept.read(.modelKey, as: ModelCredentialStatus.self) == nil)
     }
 
+    @Test func aWriteAfterForgettingKeepsNothingForTheNextSignIn() {
+        let folder = KeptFolder()
+        let ended = folder.kept
+        let copy = ended
+        ended.forget()
+        copy.write(Sample.credential(), as: .modelKey)
+        // The next sign-in opens the same folder with a value of its own, and finds nothing of the last one.
+        let next = KeptAnswers(directory: ended.directory)
+        #expect(next.read(.modelKey, as: ModelCredentialStatus.self) == nil)
+        next.write(Sample.credential(.worker), as: .modelKey)
+        #expect(next.read(.modelKey, as: ModelCredentialStatus.self) == Sample.credential(.worker))
+    }
+
     @Test func withNoFolderNothingIsKept() {
         KeptAnswers.none.write(Sample.credential(), as: .modelKey)
         #expect(KeptAnswers.none.read(.modelKey, as: ModelCredentialStatus.self) == nil)
