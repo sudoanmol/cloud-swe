@@ -28,23 +28,17 @@ struct SessionPanelModelTests {
         #expect(service.calls(to: .changes).count == 1)
     }
 
-    @Test func aSleepingSandboxIsNotReadAtAll() async {
+    @Test func asleepOrRepoLessSessionsAreNotReadAtAll() async {
         let service = SampleService(.chats)
-        let model = SessionPanelModel(session: SampleState.darkModeChat, service: service, kept: KeptChangeTotals())
+        let asleep = SessionPanelModel(session: SampleState.darkModeChat, service: service)
+        #expect(asleep.changes == .asleep)
+        await asleep.load()
+        #expect(asleep.changes == .asleep)
 
-        #expect(model.changes == .asleep)
-        await model.load()
-        #expect(model.changes == .asleep)
-        #expect(service.calls(to: .changes).isEmpty)
-    }
-
-    @Test func aChatWithoutARepositoryReadsNothing() async {
-        let service = SampleService(.chats)
-        let session = Sample.session(title: "Try E2B desktop sandboxes", workspace: .running, repos: [])
-        let model = SessionPanelModel(session: session, service: service, kept: KeptChangeTotals())
-
-        #expect(model.changes == .noRepository)
-        await model.load()
+        let noRepoSession = Sample.session(title: "Try E2B desktop sandboxes", workspace: .running, repos: [])
+        let noRepo = SessionPanelModel(session: noRepoSession, service: service)
+        #expect(noRepo.changes == .noRepository)
+        await noRepo.load()
         #expect(service.calls(to: .changes).isEmpty)
     }
 

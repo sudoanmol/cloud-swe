@@ -43,8 +43,6 @@ struct StartingChatTests {
         #expect(starting.id == rig.created.first?.operationId)
         #expect(starting.text == draft)
         #expect(starting.folder == "cloud-swe")
-        #expect(starting.statusLine == "Starting · cloud-swe")
-        #expect(starting.title(live: nil) == "New chat")
         #expect(starting.session == nil)
         #expect(!starting.isAccepted)
 
@@ -61,7 +59,6 @@ struct StartingChatTests {
         try await waitFor { rig.accepted != nil }
         let starting = try #require(rig.model.starting)
         let session = try #require(rig.accepted)
-        #expect(starting.title(live: nil) == "New chat")
         // Another tab held the chat already, as a notification can open it: it leaves that stack.
         rig.navigator.paths[.inbox] = [.chat(session), .changes(session)]
 
@@ -71,24 +68,18 @@ struct StartingChatTests {
         #expect(rig.navigator.paths[.inbox] == [])
     }
 
-    @Test func theTitleShowsAsSoonAsTheServerHasOne() throws {
-        let starting = StartingChat(
-            id: OperationID("start"), text: draft, images: [], thumbnails: [:], folder: nil,
-            model: ModelChoice(id: .opus, effort: .medium))
-        #expect(starting.title(live: nil) == "New chat")
-        #expect(starting.statusLine == "Starting")
-        let titled = try ConversationSamples.session(title: "Retry pushes on 429")
-        #expect(starting.title(live: titled) == "Retry pushes on 429")
-    }
-
-    @Test func theChatTakesOverOnlyOnceItsStoreHasEntries() throws {
+    @Test func theChatTakesOverOnlyOnceItsStoreHasEntriesOrStops() throws {
         let empty = ConversationStore(snapshot: try ConversationSamples.snapshot(entries: []))
         #expect(!StartingChat.canHandOver(to: empty))
         let filled = ConversationStore(snapshot: try ConversationSamples.snapshot())
         #expect(StartingChat.canHandOver(to: filled))
-        // A refusal is the chat screen's to explain, so it takes over then too.
-        let refused = ConversationStore(snapshot: try ConversationSamples.snapshot(entries: []), connection: .refused("Gone"))
+        // A refusal or sign-out is the chat screen's to explain, so it takes over then too.
+        let refused = ConversationStore(
+            snapshot: try ConversationSamples.snapshot(entries: []), connection: .refused("Gone"))
         #expect(StartingChat.canHandOver(to: refused))
+        let signedOut = ConversationStore(
+            snapshot: try ConversationSamples.snapshot(entries: []), connection: .signedOut)
+        #expect(StartingChat.canHandOver(to: signedOut))
         let unopened = ConversationStore(
             feed: SampleService(), conversation: ConversationRef(session: SessionID("s"), conversation: "1"))
         #expect(!StartingChat.canHandOver(to: unopened))

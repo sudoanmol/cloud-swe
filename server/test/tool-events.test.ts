@@ -42,8 +42,8 @@ test(
           code: `await tools.write({path: 'event.txt', content: 'event-content'});
 await tools.read({path: 'event.txt'});
 const results = await Promise.all([
-  tools.bash({command: 'printf left-start; sleep 4; printf left-end'}),
-  tools.bash({command: 'printf right-start; sleep 4; printf right-end'})
+  tools.bash({command: 'printf left-start; sleep 1.2; printf left-end'}),
+  tools.bash({command: 'printf right-start; sleep 1.2; printf right-end'})
 ]); return results;`,
         },
       });

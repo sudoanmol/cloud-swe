@@ -19,16 +19,6 @@ nonisolated struct ConversationStateTests {
 
     // MARK: Rule 1: what is held
 
-    @Test func holdsNothingBeforeTheFirstEvent() {
-        let state = ConversationState(conversation: ConversationID("1"))
-        #expect(state.session == nil)
-        #expect(state.entries.isEmpty)
-        #expect(state.nextCursor == nil)
-        #expect(state.live == .idle)
-        #expect(state.lastId.isEmpty)
-        #expect(state.resume == .fresh)
-    }
-
     @Test func aSnapshotFillsEveryPart() throws {
         let snapshot = try S.snapshot()
         let state = try started()
@@ -94,29 +84,26 @@ nonisolated struct ConversationStateTests {
 
     // MARK: Rule 5: the gap check, then replace by ID and append
 
-    @Test func entriesAfterTheLastIDAreAppended() throws {
-        var state = try started()
-        #expect(state.apply(.entries(after: "5", [try S.message("6")])) == .proceed)
-        #expect(ids(state) == ["3", "4", "5", "6"])
-    }
-
-    @Test func entriesAfterAnotherIDMeanAGapAndAreNotApplied() throws {
+    @Test func entriesApplyOnlyAfterMatchingLastIDAndReconnectOnGap() throws {
         var state = try started()
         let before = state
         let gap = try Self.fixtureEntries()  // `after: "4"` while "5" is held
         #expect(state.apply(gap) == .reconnect(.lastEventID("5")))
         #expect(state == before)
-    }
+        #expect(state.apply(.entries(after: nil, [try S.message("6")])) == .reconnect(.lastEventID("5")))
+        #expect(state.apply(.entries(after: "5", [try S.message("6")])) == .proceed)
+        #expect(ids(state) == ["3", "4", "5", "6"])
 
-    @Test func aNullAfterEqualsAnEmptyLastID() throws {
         var empty = ConversationState(conversation: ConversationID("1"))
         _ = empty.apply(.snapshot(try S.snapshot(entries: [])))
         #expect(empty.apply(.entries(after: nil, [try S.message("1")])) == .proceed)
         #expect(ids(empty) == ["1"])
 
-        var held = try started()
-        #expect(held.apply(.entries(after: nil, [try S.message("6")])) == .reconnect(.lastEventID("5")))
-        #expect(ids(held) == ["3", "4", "5"])
+        // `SessionEvent.entries.json` sends entry 5 after 4: a client holding 3 and 4 appends it.
+        let snapshot = try S.snapshot()
+        var partial = ConversationState(snapshot: try S.snapshot(entries: Array(snapshot.history.entries.prefix(2))))
+        #expect(partial.apply(gap) == .proceed)
+        #expect(partial.entries == snapshot.history.entries)
     }
 
     @Test func anOldIDComesAgainAndReplacesTheHeldEntryInPlace() throws {
@@ -140,14 +127,6 @@ nonisolated struct ConversationStateTests {
         _ = state.apply(.entries(after: "5", [try S.message("6", "first"), last, try S.message("7")]))
         #expect(ids(state) == ["3", "4", "5", "6", "7"])
         #expect(state.entries[3] == last)
-    }
-
-    @Test func theFixtureEntriesEventAppliesToWhatComesBeforeIt() throws {
-        // `SessionEvent.entries.json` sends entry 5 after 4: a client holding 3 and 4 appends it.
-        let snapshot = try S.snapshot()
-        var state = ConversationState(snapshot: try S.snapshot(entries: Array(snapshot.history.entries.prefix(2))))
-        #expect(state.apply(try Self.fixtureEntries()) == .proceed)
-        #expect(state.entries == snapshot.history.entries)
     }
 
     // MARK: Rule 6: an uncertain tool entry makes the next reconnect fresh
@@ -235,12 +214,10 @@ nonisolated struct ConversationStateTests {
         _ = state.apply(.snapshot(try S.snapshot(conversation: "2", entries: tail, cursor: "c2")))
         #expect(ids(state) == ["4", "9"])
         #expect(state.nextCursor == Cursor("c2"))
-    }
 
-    @Test func aSnapshotOnAnotherConversationSwitchesToo() throws {
-        var state = try started()
+        var fromSnapshot = try started()
         let moved = try S.snapshot(conversation: "1", session: try S.session(active: "2"), entries: [try S.message("5")])
-        #expect(state.apply(.snapshot(moved))
+        #expect(fromSnapshot.apply(.snapshot(moved))
             == .switchConversation(.init(conversation: ConversationID("2"), resume: .fresh, dropped: [])))
     }
 

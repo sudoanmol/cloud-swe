@@ -16,7 +16,7 @@ import { memoryStorage } from './fakes.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
-import { type Call, model, sandboxFile, waitFor } from './rig.ts';
+import { type Call, model, sandboxFile, sandboxRun, waitFor } from './rig.ts';
 
 test('an agent edit replayed after a newer client edit changes nothing', async () => {
   const storage = memoryStorage();
@@ -38,7 +38,7 @@ test('environment variables reach agent commands', { timeout: 120_000 }, async (
   const calls: Call[][] = [
     [bash('a', 'echo "A=$FOO"')],
     [],
-    [bash('b', 'echo started > started.txt; sleep 3; echo "B=$FOO"')],
+    [bash('b', 'echo started > started.txt; until [ -f release ]; do sleep 0.1; done; echo "B=$FOO"')],
     [],
     [bash('c', 'echo "C=$FOO"')],
     [],
@@ -107,7 +107,9 @@ test('environment variables reach agent commands', { timeout: 120_000 }, async (
     await rig.restart();
     await running;
 
-    // Reads start the restarted Thread, which resumes the run and reattaches to command b.
+    // Reads start the restarted Thread, which resumes the run and reattaches to command b; then release b.
+    await api(`/v1/sessions/${session.id}`);
+    await sandboxRun(session.workspace.id, 'touch release');
     await waitFor(
       () => api(`/v1/sessions/${session.id}`),
       () => /B=/.test(lastOutput()),

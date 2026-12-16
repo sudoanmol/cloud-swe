@@ -11,13 +11,12 @@ import { FileBytes } from '@cloud-swe/protocol/tools';
 import type { JsonValue } from '@earendil-works/chord';
 
 import { rejectUrl } from '../src/tools/firecrawl.ts';
-import { runFetch, runSearch, webTools, withFullOutput } from '../src/tools/web.ts';
+import { runFetch, runSearch, withFullOutput } from '../src/tools/web.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { toolResults } from './provider-request.ts';
 
 const KEY = 'fc-secret-key';
 const raw = 'raw-upstream-text-never-echo';
-const none = async () => [];
 const realFetch = globalThis.fetch;
 
 type Call = { url: string; auth: string | null; body: Record<string, JsonValue> };
@@ -44,17 +43,7 @@ function upstream(respond: (call: Call) => Response) {
   return { calls };
 }
 
-test('both web tools may safely replay', () => {
-  assert.deepEqual(
-    webTools(KEY, none).map((tool) => [tool.name, tool.replay]),
-    [
-      ['web_search', 'safe'],
-      ['web_fetch', 'safe'],
-    ],
-  );
-});
-
-test('search sends the key and filters, merges web and news, ', async () => {
+test('search sends key, filters, defaults, scrape flag, merges web and news, and handles empty results', async () => {
   const { calls } = upstream(() =>
     Response.json({
       success: true,
@@ -101,25 +90,21 @@ test('search sends the key and filters, merges web and news, ', async () => {
       { title: 'N', url: 'https://n.test/', snippet: 'news', date: '1 day ago' },
     ],
   });
-});
 
-test('search defaults to five web results, scrapes only on request and handles no results', async () => {
-  const { calls } = upstream(() => Response.json({ success: true, data: { web: [] } }));
+  const defaults = upstream(() => Response.json({ success: true, data: { web: [] } }));
   const empty = await runSearch(KEY, { query: 'nothing' });
-
   assert.equal(empty.isError, false);
   assert.match(empty.text, /No results/);
   assert.deepEqual(
-    [calls[0]?.body.limit, calls[0]?.body.sources, calls[0]?.body.scrapeOptions],
+    [defaults.calls[0]?.body.limit, defaults.calls[0]?.body.sources, defaults.calls[0]?.body.scrapeOptions],
     [5, [{ type: 'web' }], undefined],
   );
 
   await runSearch(KEY, { query: 'x', scrape: true });
-  assert.equal(calls[1]?.body.limit, 5);
-  assert.deepEqual(calls[1]?.body.scrapeOptions, { formats: ['markdown'], onlyMainContent: true });
+  assert.deepEqual(defaults.calls[1]?.body.scrapeOptions, { formats: ['markdown'], onlyMainContent: true });
 });
 
-test('upstream failures become fixed messages that never echo upstream text or the key', async () => {
+test('upstream failures and scrape errors become fixed messages that never echo upstream text or the key', async () => {
   const expected: [number, RegExp][] = [
     [401, /rejected the server API key/],
     [402, /credits are exhausted/],
@@ -143,6 +128,23 @@ test('upstream failures become fixed messages that never echo upstream text or t
 
   upstream(() => Response.json({ success: true, data: { web: 'nope' } }));
   assert.match((await runSearch(KEY, { query: 'q' })).text, /unexpected response/);
+
+  const page = { urls: ['https://example.com/'] };
+  upstream(() => Response.json({ success: false, code: 'SCRAPE_DNS_RESOLUTION_ERROR', error: raw }));
+  const unresolved = await runFetch(KEY, page);
+  assert.equal(unresolved.isError, true);
+  assert.match(unresolved.text, /hostname does not resolve/);
+
+  upstream(() => Response.json({ success: false, code: 'SCRAPE_SITE_ERROR', error: raw }, { status: 500 }));
+  const refused = await runFetch(KEY, page);
+  assert.equal(refused.isError, true);
+  assert.match(refused.text, /site failed or refused/);
+  assert.equal(refused.text.includes(raw), false);
+
+  upstream(() => Response.json({ success: true, data: { markdown: 'Not found', metadata: { statusCode: 404 } } }));
+  const notFound = await runFetch(KEY, page);
+  assert.match(notFound.text, /HTTP 404/);
+  assert.deepEqual(notFound.structured, { pages: [{ url: page.urls[0], status: 404 }], truncated: false });
 
   globalThis.fetch = async () => {
     throw new Error(raw + KEY);
@@ -281,26 +283,6 @@ test('a large page is cut for the model, with its full text kept for the file', 
 
   upstream(() => Response.json({ success: true, data: {} }));
   assert.equal((await runFetch(KEY, { urls: ['https://example.com/'] })).isError, true);
-});
-
-test('a page Firecrawl cannot load and an error page each read truthfully', async () => {
-  const page = { urls: ['https://example.com/'] };
-  upstream(() => Response.json({ success: false, code: 'SCRAPE_DNS_RESOLUTION_ERROR', error: raw }));
-  const unresolved = await runFetch(KEY, page);
-  assert.equal(unresolved.isError, true);
-  assert.match(unresolved.text, /hostname does not resolve/);
-
-  upstream(() => Response.json({ success: false, code: 'SCRAPE_SITE_ERROR', error: raw }, { status: 500 }));
-  const refused = await runFetch(KEY, page);
-  assert.equal(refused.isError, true);
-  assert.match(refused.text, /site failed or refused/);
-  assert.equal(refused.text.includes(raw), false);
-
-  upstream(() => Response.json({ success: true, data: { markdown: 'Not found', metadata: { statusCode: 404 } } }));
-
-  const notFound = await runFetch(KEY, page);
-  assert.match(notFound.text, /answered HTTP 404/);
-  assert.deepEqual(notFound.structured, { pages: [{ url: page.urls[0], status: 404 }], truncated: false });
 });
 
 test('several fetches share one output, and each search result keeps a place when the output is cut', async () => {

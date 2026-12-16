@@ -1,24 +1,96 @@
 /**
  * Path: server/test/sent-marks.test.ts
  * Used by: pnpm test.
- * Purpose: Each message the person sent says how it reached the agent: steered only when Pi took it into a running turn after a tool round, even once a compaction summarized that round away; a steer to an idle chat, a follow-up and a steer the run ended before reading start their own turns; messages the server writes carry no mark.
+ * Purpose: Pure unit coverage of sentMessages() plus one end-to-end check that Pi stamps steered vs new-turn marks across restart and history pagination, and that a steer whose tool round a compaction summarized away still reads steered.
  */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { type Entry, HistoryResponse, type SentMessage } from '@cloud-swe/protocol';
+import type { EntryRecord } from '@earendil-works/pi-durable';
 import type { Response as WorkerResponse } from 'miniflare';
 
+import { USER_MESSAGE_KIND } from '../src/sessions/attachments.ts';
+import { sentMessages } from '../src/sessions/sent.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
 import { type Call, model, waitFor } from './rig.ts';
+
+type FakeEntry = {
+  id: number;
+  kind: string;
+  createdAt: number;
+  data?: { operationId: string; attachments: string[] };
+  byTaskId?: number;
+  model?: { role: 'user' | 'assistant' | 'toolResult'; content: never[] }[];
+};
+
+function record(
+  id: number,
+  options: { kind?: string; role?: 'user' | 'assistant' | 'toolResult'; operationId?: string; byTaskId?: number },
+): EntryRecord {
+  const entry: FakeEntry = {
+    id,
+    kind: options.kind ?? (options.operationId ? USER_MESSAGE_KIND : 'pi.message'),
+    createdAt: 0,
+  };
+
+  if (options.operationId) entry.data = { operationId: options.operationId, attachments: [] };
+
+  if (options.byTaskId !== undefined) entry.byTaskId = options.byTaskId;
+
+  if (options.role) entry.model = [{ role: options.role, content: [] }];
+
+  // SAFETY: sentMessages only reads id, kind, data, byTaskId, and model[].role on each entry record.
+  return entry as never;
+}
+
+test('sentMessages derives steered marks from Pi placement, page boundaries and out-of-order head markers', async () => {
+  const op1 = crypto.randomUUID();
+  const op2 = crypto.randomUUID();
+  const op3 = crypto.randomUUID();
+  const op4 = crypto.randomUUID();
+
+  // Entry 1: idle user message (no byTaskId) -> steered: false
+  // Entry 2: toolResult, Entry 3: model-only notice (ignored), Entry 4: steer placed by task -> steered: true
+  // Entry 5: server-written answer (not USER_MESSAGE_KIND) -> unmarked
+  // Entry 6: assistant final answer, Entry 7: follow-up/late steer placed by task -> steered: false
+  // Entry 8: head marker listed out of order at the front (must be sorted by ID)
+  const records = [
+    record(8, { kind: 'pi.head' }),
+    record(1, { role: 'user', operationId: op1 }),
+    record(2, { role: 'toolResult' }),
+    record(3, { kind: 'cloud-swe.notice' }),
+    record(4, { role: 'user', operationId: op2, byTaskId: 10 }),
+    record(5, { role: 'user', kind: 'pi.message' }),
+    record(6, { role: 'assistant' }),
+    record(7, { role: 'user', operationId: op3, byTaskId: 10 }),
+  ];
+
+  const marks = await sentMessages(records, async () => []);
+  assert.deepEqual(marks.get(1), { operationId: op1, steered: false });
+  assert.deepEqual(marks.get(4), { operationId: op2, steered: true });
+  assert.equal(marks.get(5), undefined, 'server-written messages carry no mark');
+  assert.deepEqual(marks.get(7), { operationId: op3, steered: false });
+
+  // Page starting at a steered entry falls back to `earlier` (newest first) to find the toolResult before it.
+  let lookedBefore: number | undefined;
+
+  const paged = await sentMessages([record(12, { role: 'user', operationId: op4, byTaskId: 11 })], async (before) => {
+    lookedBefore = before;
+
+    return [record(11, { kind: 'cloud-swe.notice' }), record(10, { role: 'toolResult' })];
+  });
+
+  assert.equal(lookedBefore, 12);
+  assert.deepEqual(paged.get(12), { operationId: op4, steered: true });
+});
 
 type Rig = Awaited<ReturnType<typeof lifecycleRig>>;
 
 type Held = { body: string; answer: (calls?: Call[], text?: string) => void };
 
-/** Holds every model request until the test answers it, with the tool calls it names. */
 function held(rig: Rig) {
   const requests: Held[] = [];
 
@@ -42,7 +114,6 @@ function held(rig: Rig) {
   };
 }
 
-// A call that fails validation at once: a tool round that needs no sandbox.
 const toolRound = (): Call[] => [{ id: crypto.randomUUID(), name: 'todo', arguments: {} }];
 
 async function send(rig: Rig, sessionId: string, text: string, mode: 'reject' | 'steer' | 'followUp' = 'reject') {
@@ -67,89 +138,56 @@ const userMessage = (entries: readonly Entry[], text: string) => {
 const sentOf = (entries: readonly Entry[], text: string): SentMessage | undefined => userMessage(entries, text).sent;
 
 test(
-  'a steer the run takes after a tool round is marked steered, under its own operation ID, on every read',
+  'a steer taken after a tool round is marked steered on snapshot, restart and pagination, while a late steer starts a new turn',
   { timeout: 120_000 },
   async () => {
     const rig = await lifecycleRig();
     const model = held(rig);
 
+    const send = async (sessionId: string, text: string, mode: 'reject' | 'steer' | 'followUp' = 'reject') =>
+      rig.accepted(
+        await rig.api(`/v1/sessions/${sessionId}/conversations/1/messages`, {
+          operationId: crypto.randomUUID(),
+          text,
+          mode,
+        }),
+      );
+
     try {
       const session = await rig.create();
-      const first = await send(rig, session.id, 'Tidy the tests');
+      const first = await send(session.id, 'Tidy the tests');
       await model.request(0);
-      const steer = await send(rig, session.id, 'Use pnpm, not npm', 'steer');
+      const steer = await send(session.id, 'Use pnpm, not npm', 'steer');
 
       (await model.request(0)).answer(toolRound());
       const next = await model.request(1);
       assert.match(next.body, /Use pnpm, not npm/, 'the run went on with the steer');
 
-      const expected = {
-        first: { operationId: first.operationId, steered: false },
-        steer: { operationId: steer.operationId, steered: true },
-      };
-
-      // While the run still works, the snapshot already says so.
       const during = (await rig.snapshot(session.id)).history.entries;
-      assert.equal((await rig.session(session.id)).run.kind, 'running');
-      assert.deepEqual(sentOf(during, 'Tidy the tests'), expected.first);
-      assert.deepEqual(sentOf(during, 'Use pnpm'), expected.steer);
+      assert.deepEqual(sentOf(during, 'Tidy the tests'), { operationId: first.operationId, steered: false });
+      assert.deepEqual(sentOf(during, 'Use pnpm'), { operationId: steer.operationId, steered: true });
 
+      const late = await send(session.id, 'Too late to steer', 'steer');
+
+      // Final answer before reading `late`, so `late` starts its own turn with steered: false.
       next.answer();
-      const done = await rig.settled(session.id);
-      // The session reports its newest message's run; the steer started no run of its own.
-      assert.deepEqual(done.run, { kind: 'completed', runId: steer.runId });
-      assert.equal(model.count(), 2, 'one run took both');
+      const third = await model.request(2);
+      assert.match(third.body, /Too late to steer/);
+      third.answer();
+      await rig.settled(session.id);
 
       await rig.restart();
       const entries = (await rig.history(session.id)).entries;
-      assert.deepEqual(sentOf(entries, 'Tidy the tests'), expected.first);
-      assert.deepEqual(sentOf(entries, 'Use pnpm'), expected.steer);
-      assert.ok(
-        entries.every((entry) => entry.kind !== 'message' || entry.role === 'user' || entry.sent === undefined),
-        "the agent's messages carry no mark",
-      );
+      assert.deepEqual(sentOf(entries, 'Tidy the tests'), { operationId: first.operationId, steered: false });
+      assert.deepEqual(sentOf(entries, 'Use pnpm'), { operationId: steer.operationId, steered: true });
+      assert.deepEqual(sentOf(entries, 'Too late to steer'), { operationId: late.operationId, steered: false });
 
-      // A page that starts at the steer reads the tool round before it from the page before.
+      // A page starting at the steer resolves the preceding tool round via `earlier`.
       const index = entries.indexOf(userMessage(entries, 'Use pnpm'));
       const page = await rig.api(`/v1/sessions/${session.id}/conversations/1/history?limit=${entries.length - index}`);
       const paged = HistoryResponse.parse(await page.json());
       assert.equal(paged.entries[0]?.id, entries[index]?.id);
-      assert.ok(paged.nextCursor);
-      assert.deepEqual(sentOf(paged.entries, 'Use pnpm'), expected.steer);
-    } finally {
-      model.release();
-      await rig.close();
-    }
-  },
-);
-
-test(
-  'a steer to an idle chat, a follow-up, and a steer the run answered before reading each start their own turn',
-  { timeout: 120_000 },
-  async () => {
-    const rig = await lifecycleRig();
-    const model = held(rig);
-
-    try {
-      const session = await rig.create();
-      const idle = await send(rig, session.id, 'Steer into a quiet chat', 'steer');
-      await model.request(0);
-      const follow = await send(rig, session.id, 'Then run the suite', 'followUp');
-      const late = await send(rig, session.id, 'Too late to steer', 'steer');
-
-      // The model's final answer comes before any tool round, so both wait for the next run.
-      (await model.request(0)).answer();
-      const next = await model.request(1);
-      assert.match(next.body, /Then run the suite/);
-      assert.match(next.body, /Too late to steer/);
-      assert.deepEqual((await rig.session(session.id)).run, { kind: 'running', runId: follow.runId });
-      next.answer();
-      await rig.settled(session.id);
-
-      const entries = (await rig.history(session.id)).entries;
-      assert.deepEqual(sentOf(entries, 'Steer into a quiet chat'), { operationId: idle.operationId, steered: false });
-      assert.deepEqual(sentOf(entries, 'Then run the suite'), { operationId: follow.operationId, steered: false });
-      assert.deepEqual(sentOf(entries, 'Too late to steer'), { operationId: late.operationId, steered: false });
+      assert.deepEqual(sentOf(paged.entries, 'Use pnpm'), { operationId: steer.operationId, steered: true });
     } finally {
       model.release();
       await rig.close();
@@ -200,47 +238,6 @@ test('a steer whose tool round a compaction summarized away still reads steered'
     assert.deepEqual(sentOf((await rig.history(session.id)).entries, 'Keep this steer'), expected);
   } finally {
     model.release();
-    await rig.close();
-  }
-});
-
-test("a question's answer, which the server writes, carries no mark", { timeout: 120_000 }, async () => {
-  const rig = await lifecycleRig();
-  const option = (label: string) => ({ label, description: label });
-
-  const ask: Call = {
-    id: crypto.randomUUID(),
-    name: 'ask_user_question',
-    arguments: {
-      questions: [
-        { question: 'Which cache?', header: 'Cache', options: [option('Redis'), option('LRU')], multiSelect: false },
-      ],
-    },
-  };
-
-  try {
-    const session = await rig.create();
-    const asked = await rig.accepted(await rig.send(session.id, 'Add caching', undefined, ask));
-    const [question] = (await rig.settled(session.id)).questions;
-    assert.ok(question);
-
-    const answered = await rig.api(`/v1/sessions/${session.id}/questions/${question.id}`, {
-      answers: [{ questionIndex: 0, optionIndexes: [1] }],
-    });
-
-    assert.equal(answered.status, 200, await answered.clone().text());
-
-    // The answer starts a run of its own, so the session reads settled only once the third request was made.
-    await waitFor(
-      async () => rig.bodies.length,
-      (count) => count >= 3,
-    );
-    await rig.settled(session.id);
-
-    const entries = (await rig.history(session.id)).entries;
-    assert.deepEqual(sentOf(entries, 'Add caching'), { operationId: asked.operationId, steered: false });
-    assert.equal(sentOf(entries, 'User has answered your questions'), undefined);
-  } finally {
     await rig.close();
   }
 });

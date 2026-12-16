@@ -105,11 +105,11 @@ test(
       const session = await rig.create();
       const id = session.workspace.id;
       const start = background(`seq 1 12000 | sed 's/^/line-/'; echo ready; exec sleep 600`);
-      const quick = background('sleep 1.5; echo done');
+      const quick = background('sleep 0.8; echo done');
 
       // The second command exits while the run is still busy, and a tick sees it without any tool looking.
       const stream = await rig.events(session.id);
-      script(rig, [start], [quick], [call('bash', { command: 'sleep 4' })]);
+      script(rig, [start], [quick], [call('bash', { command: 'sleep 2.5' })]);
       await rig.accepted(await rig.send(session.id, 'go'));
 
       const during = await stream.until((snapshot) =>
@@ -165,8 +165,8 @@ test(
 
       const settledReads = progressReads(rig, running.id).length;
       const resumes = rig.requests('POST', /\/resume$/).length;
-      // A quiet period: three keep-alive intervals in which nothing may read the command.
-      await setTimeout(3000);
+      // A quiet period: past a keep-alive interval in which nothing may read the command.
+      await setTimeout(1500);
       assert.equal(progressReads(rig, running.id).length, settledReads, 'nothing polls a background command');
       assert.equal(rig.requests('POST', /\/resume$/).length, resumes, 'nor keeps its sandbox awake');
       assert.notEqual((await commands(rig, session.id))[1]?.checkedAt, null);
@@ -364,7 +364,7 @@ test(
       );
 
       // A timeout ends a command as timed out.
-      await run(rig, other, [call('bash_background', { command: 'sleep 30', timeout: 1 })]);
+      await run(rig, other, [call('bash_background', { command: 'sleep 30', timeout: 0.3 })]);
       const [timed] = await commands(rig, other.id);
       assert.ok(timed);
 
@@ -375,14 +375,14 @@ test(
 
       assert.equal(expired.command.state === 'exited' && expired.command.termination, 'timeout');
 
-      // 24 commands end, and the session keeps the 20 newest.
+      // 21 commands end, and the session keeps the 20 newest.
       const busy = await rig.create();
 
-      for (let round = 0; round < 3; round++) {
+      for (const count of [8, 8, 5]) {
         await run(
           rig,
           busy,
-          Array.from({ length: 8 }, () => background('true')),
+          Array.from({ length: count }, () => background('true')),
         );
 
         for (const { id } of (await commands(rig, busy.id)).filter(({ state }) => state !== 'exited')) {

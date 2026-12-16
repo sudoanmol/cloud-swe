@@ -31,23 +31,21 @@ struct TranscriptPinTests {
         #expect(pin.row == "d")
     }
 
-    @Test func aMessageNobodySentFromHereIsNotPinned() {
-        var pin = TranscriptPin()
-        let pinned4 = pin.settle(rows: [user("a"), reply("b"), user("c")], at: Self.start)
-        #expect(!pinned4)
-        #expect(pin.row == nil)
-    }
+    @Test func unrequestedOrLateMessagesAreNotPinned() {
+        var unrequested = TranscriptPin()
+        let pinnedUnrequested = unrequested.settle(rows: [user("a"), reply("b"), user("c")], at: Self.start)
+        #expect(!pinnedUnrequested)
+        #expect(unrequested.row == nil)
 
-    @Test func aMessageThatLandsTooLateIsNotPinned() {
         var pin = TranscriptPin()
         pin.expect(after: [user("a")], at: Self.start)
         let late = Self.start.addingTimeInterval(TranscriptPin.patience + 1)
-        let pinned5 = pin.settle(rows: [user("a"), user("b")], at: late)
-        #expect(!pinned5)
+        let pinnedLate = pin.settle(rows: [user("a"), user("b")], at: late)
+        #expect(!pinnedLate)
         #expect(pin.row == nil)
         // The request is spent: the next message from elsewhere pins nothing either.
-        let pinned6 = pin.settle(rows: [user("a"), user("b"), user("c")], at: late)
-        #expect(!pinned6)
+        let pinnedSpent = pin.settle(rows: [user("a"), user("b"), user("c")], at: late)
+        #expect(!pinnedSpent)
     }
 
     @Test func aPinnedRowThatIsGoneLetsGo() {

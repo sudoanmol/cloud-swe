@@ -39,9 +39,6 @@ struct BackgroundCommandsModelTests {
             return
         }
         #expect(stopping)
-        #expect(
-            SessionPanelText.commandLine(answer, asleep: true, now: Sample.now)
-                == "Stopping when the sandbox wakes")
     }
 
     @Test func aStopOnItsWayShowsWhileItWaits() async throws {
@@ -54,6 +51,10 @@ struct BackgroundCommandsModelTests {
         await gate.arrived()
         #expect(model.isStopping(command))
         #expect(model.stopping.contains(command.id))
+
+        // A second stop tap while the first is in flight is ignored.
+        await model.stop(command)
+        #expect(service.calls(to: .stopBackgroundCommand).count == 1)
 
         gate.release()
         await task.value

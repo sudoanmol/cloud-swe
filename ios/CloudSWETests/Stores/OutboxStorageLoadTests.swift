@@ -44,4 +44,48 @@ struct OutboxStorageLoadTests {
         #expect(exists(inFlight))
         #expect(!exists(crashed))
     }
+
+    @Test("Drops a record whose image file vanished on disk")
+    func removesARecordMissingAnImageFile() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let storage = OutboxStorage(directory: dir)
+        let opID = OperationID.random()
+        let session = SessionID.random()
+        let conversation = ConversationID("1")
+        let image = OutboxImage(
+            id: AttachmentID.random(),
+            model: .init(data: Data([1, 2, 3]), mediaType: .png),
+            original: .init(data: Data([4, 5, 6]), mediaType: .jpeg)
+        )
+        let body = try JSONEncoder.cloudSWE.encode(
+            SubmitMessageRequest(operationId: opID, mode: .reject, text: "pic", attachments: [image.id]))
+        let stored = OutboxStorage.storedImages(from: [image])
+        let record = OutboxRecord(
+            sequence: 1, operationId: opID, createdAt: .now,
+            kind: .submitMessage(session: session, conversation: conversation),
+            requestBody: body, images: stored, followUp: nil)
+        try await storage.save(record, images: [image])
+
+        // Delete the original image file to simulate partial corruption/eviction.
+        let folder = storage.itemDirectory(for: opID)
+        let originalFilename = try #require(stored.first?.originalFilename)
+        try FileManager.default.removeItem(at: folder.appending(component: originalFilename))
+
+        #expect(storage.loadAll().isEmpty)
+        #expect(!exists(folder))
+    }
+
+    @Test("safeFilename neutralizes empty strings, dots and path separators")
+    func safeFilenameNeutralizesTraversal() {
+        #expect(OutboxStorage.safeFilename("") == "_empty")
+        for unsafe in [".", "..", "../escape", "a/b\\c"] {
+            let safe = OutboxStorage.safeFilename(unsafe)
+            #expect(!safe.isEmpty)
+            #expect(safe != "." && safe != "..")
+            #expect(!safe.contains("/") && !safe.contains("\\"))
+        }
+        let uuid = "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a"
+        #expect(OutboxStorage.safeFilename(uuid) == uuid)
+    }
 }

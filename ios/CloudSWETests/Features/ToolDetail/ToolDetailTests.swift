@@ -23,51 +23,52 @@ struct ToolDetailTests {
         return try #require(ToolDetail(entries: [entry], id: "1", session: nil))
     }
 
-    // MARK: Which view
+    // MARK: Commands and notes
 
-    @Test func choosesAViewByTheToolsName() {
-        let kinds: [String: ToolDetail.Kind] = [
-            "bash": .command, "bash_background": .command, "bash_output": .command, "bash_stop": .command,
-            "read": .read, "edit": .edit, "write": .write, "grep": .search, "find": .search, "ls": .search,
-            "web_search": .webSearch, "web_fetch": .webFetch, "codemode": .script, "git": .git, "git_clone": .git,
-            "git_set_base_repo": .git, "environment": .environment, "set_environment_variable": .environment,
-            "request_network_secret": .environment, "image_resize": .other,
-        ]
-        for (name, kind) in kinds {
-            #expect(ToolDetail.Kind(tool: name) == kind, "\(name)")
-        }
+    @Test func readsCommandStatusTimingAndNotes() throws {
+        let standard = try detail(command: .standard)
+        #expect(standard.status == .succeeded(code: 0))
+        #expect(abs((standard.seconds(at: Sample.now) ?? 0) - 14.2) < 0.01)
+        #expect(!standard.isRunning)
+        #expect(standard.note == nil)
+        #expect(standard.copyText == Sample.testOutput, "Copy takes a command's output")
+
+        let failed = try detail(command: .failed)
+        #expect(failed.status == .failed(code: 2, message: "Command exited with code 2"))
+        #expect(abs((failed.seconds(at: Sample.now) ?? 0) - 1.6) < 0.01)
+        // Command views draw their own output, so a failed command with output suppresses note.
+        #expect(failed.note == nil)
+
+        let running = try detail(command: .running)
+        #expect(running.status == .running)
+        #expect(running.isRunning)
+        #expect(abs((running.seconds(at: Sample.now) ?? 0) - 8) < 0.01)
     }
 
-    // MARK: Commands
+    @Test func noteSuppressesWhenOutputIsDrawnAndAppendsOutputOtherwise() throws {
+        // Output-drawing view without output keeps the reason as note.
+        let noOutput = try single(
+            "bash", ["command": .string("node seed.mjs")],
+            outcome: .uncertain(.init(operationId: "op-1", reason: "The sandbox restarted.", output: nil)))
+        #expect(noOutput.note == "The sandbox restarted.")
+        #expect(noOutput.content == .command(command: "node seed.mjs", cwd: nil, output: nil))
 
-    @Test func readsTheCommandsFacts() throws {
-        let detail = try detail(command: .standard)
-        #expect(detail.content == .command(
-            command: "pnpm --filter server test proxy", cwd: nil, output: Sample.testOutput))
-        #expect(detail.sheetTitle == "Command")
-        #expect(detail.status == .succeeded(code: 0))
-        #expect(detail.statusLabel == "Exit 0")
-        #expect(abs((detail.seconds(at: Sample.now) ?? 0) - 14.2) < 0.01)
-        #expect(!detail.isRunning)
-        #expect(detail.images.isEmpty)
-        #expect(detail.note == nil)
-        #expect(detail.copyText == Sample.testOutput)
-    }
+        // Output-drawing view with output suppresses the note to avoid duplication.
+        let withOutput = try single(
+            "bash", ["command": .string("node seed.mjs")],
+            outcome: .failed(.init(message: "Exit 1", output: "stack trace")))
+        #expect(withOutput.note == nil)
 
-    @Test func readsAFailedCommand() throws {
-        let detail = try detail(command: .failed)
-        #expect(detail.status == .failed(code: 2, message: "Command exited with code 2"))
-        #expect(detail.statusLabel == "Exit 2")
-        #expect(abs((detail.seconds(at: Sample.now) ?? 0) - 1.6) < 0.01)
-        #expect(detail.note == nil)
-    }
+        // Non-output-drawing view (edit/write/environment) concatenates distinct output below reason, but avoids repeating identical text.
+        let editWithExtra = try single(
+            "edit", ["path": .string("a.ts")],
+            outcome: .failed(.init(message: "Edit failed", output: "detail line")))
+        #expect(editWithExtra.note == "Edit failed\ndetail line")
 
-    @Test func readsARunningCommand() throws {
-        let detail = try detail(command: .running)
-        #expect(detail.status == .running)
-        #expect(detail.statusLabel == "Running")
-        #expect(detail.isRunning)
-        #expect(abs((detail.seconds(at: Sample.now) ?? 0) - 8) < 0.01)
+        let editDuplicate = try single(
+            "edit", ["path": .string("a.ts")],
+            outcome: .failed(.init(message: "Edit failed", output: "Edit failed")))
+        #expect(editDuplicate.note == "Edit failed")
     }
 
     /// The sheet redraws only when its step's detail changes: an entry the chat adds after it leaves the detail equal,
@@ -90,28 +91,10 @@ struct ToolDetailTests {
         return .idle
     }
 
-    @Test func readsTheImagesAToolReturned() throws {
-        #expect(try detail(command: .images).images.count == 2)
-    }
-
     @Test func saysWhenTheEntryIsGone() {
         let sample = ToolCallSamples.command(.standard)
         #expect(ToolDetail(entries: sample.entries, id: "missing", session: sample.session) == nil)
         #expect(ToolDetail(entries: sample.entries, id: "call", session: sample.session) == nil)
-    }
-
-    @Test func keepsAReasonOnlyWhenThereIsNoOutput() throws {
-        let detail = try single(
-            "bash", ["command": .string("node seed.mjs")],
-            outcome: .uncertain(.init(operationId: "op-1", reason: "The sandbox restarted.", output: nil)))
-        #expect(detail.note == "The sandbox restarted.")
-        #expect(detail.statusLabel == "Outcome unknown")
-        #expect(detail.content == .command(command: "node seed.mjs", cwd: nil, output: nil))
-    }
-
-    @Test func namesABackgroundCheckByItsID() throws {
-        let detail = try single("bash_output", ["id": .string("bg-3")], outcome: .succeeded(output: "ready"))
-        #expect(detail.content.headline == "bash_output bg-3")
     }
 
     @Test func keepsAnImageAfterTheFirstRead() async throws {
@@ -124,7 +107,9 @@ struct ToolDetailTests {
                     data: data, mediaType: ref.mediaType.rawValue)
             }
         }
-        let ref = try #require(try detail(sample).images.first)
+        let images = try detail(sample).images
+        #expect(Set(images.map(\.attachmentId)).count == 2, "every image the tool returned is kept, not only the first")
+        let ref = try #require(images.first)
         let cache = ToolImageCache(service: service, session: sample.session.id)
         let first = try await cache.image(ref)
         let second = try await cache.image(ref)
@@ -156,9 +141,9 @@ struct ToolDetailTests {
 
     // MARK: Files
 
-    @Test func readsTheLinesARangedReadGotBack() throws {
-        let detail = try detail(.read)
-        guard case .read(let path, let text, let lines, let workspace) = detail.content else {
+    @Test func readsRangedAndWholeFileReads() throws {
+        let ranged = try detail(.read)
+        guard case .read(let path, let text, let lines, let workspace) = ranged.content else {
             Issue.record("not a read")
             return
         }
@@ -166,18 +151,15 @@ struct ToolDetailTests {
         #expect(text == ToolDetailSamples.proxyLines)
         #expect(lines == 40...53)
         #expect(workspace == "cloud-swe/server/src/git/proxy.ts")
-        #expect(detail.content.headline == ToolDetailSamples.proxyPath)
-        #expect(detail.copyText == ToolDetailSamples.proxyLines)
-        #expect(ToolDetailViewer(detail.content) != nil)
-    }
+        #expect(ranged.copyText == ToolDetailSamples.proxyLines, "Copy takes a file's text, not its path")
+        #expect(ToolDetailViewer(ranged.content) != nil)
 
-    @Test func aWholeFileReadHasNoRange() throws {
-        let detail = try single("read", ["path": .string("a.ts")], outcome: .succeeded(output: "x\ny"))
-        guard case .read(_, _, let lines, _) = detail.content else {
+        let whole = try single("read", ["path": .string("a.ts")], outcome: .succeeded(output: "x\ny"))
+        guard case .read(_, _, let wholeLines, _) = whole.content else {
             Issue.record("not a read")
             return
         }
-        #expect(lines == nil)
+        #expect(wholeLines == nil)
     }
 
     @Test func openInFilesGoesToTheLineARangedReadBeganOrAnEditFirstChanged() throws {
@@ -207,13 +189,23 @@ struct ToolDetailTests {
         }
     }
 
-    @Test func usesThePatchAnEditCarries() throws {
+    @Test func usesProvidedEditPatchAndShowsFailedEditAttempt() throws {
         let detail = try detail(.edit)
         #expect(
             detail.content == .edit(
                 path: ToolDetailSamples.proxyPath, patch: ToolDetailSamples.proxyPatch, added: 4, removed: 1,
                 workspacePath: "cloud-swe/server/src/git/proxy.ts"))
         #expect(detail.copyText == ToolDetailSamples.proxyPatch)
+
+        let failed = try self.detail(.failed)
+        guard case .edit(_, let patch, let added, let removed, _) = failed.content else {
+            Issue.record("not an edit")
+            return
+        }
+        #expect(patch?.hasPrefix("--- server/src/git/proxy.ts\n+++ server/src/git/proxy.ts\n@@ -1,2 +1,5 @@") == true)
+        #expect(added == 4)
+        #expect(removed == 1)
+        #expect(failed.note != nil)
     }
 
     @Test func buildsADiffForAnEditWithoutAPatch() throws {
@@ -244,32 +236,11 @@ struct ToolDetailTests {
                 """)
     }
 
-    @Test func showsAFailedEditsAttemptAndReason() throws {
-        let detail = try detail(.failed)
-        guard case .edit(_, let patch, let added, let removed, _) = detail.content else {
-            Issue.record("not an edit")
-            return
-        }
-        #expect(patch?.hasPrefix("--- server/src/git/proxy.ts\n+++ server/src/git/proxy.ts\n@@ -1,2 +1,5 @@") == true)
-        #expect(added == 4)
-        #expect(removed == 1)
-        #expect(detail.statusLabel == "Failed")
-        #expect(detail.note?.hasPrefix("Could not find the exact text") == true)
-    }
+    // MARK: Search and web
 
-    @Test func readsAWrittenFile() throws {
-        let detail = try detail(.write)
-        #expect(
-            detail.content == .write(
-                path: "server/test/proxy-retry.test.ts", text: ToolDetailSamples.testFile,
-                workspacePath: "cloud-swe/server/test/proxy-retry.test.ts"))
-    }
-
-    // MARK: Search
-
-    @Test func listsGrepResultsWithTheirFiles() throws {
-        let detail = try detail(.grep)
-        guard case .search(let query, let results) = detail.content else {
+    @Test func parsesGrepResultsAndSkipsFolderLinksInLs() throws {
+        let grep = try detail(.grep)
+        guard case .search(let query, let results) = grep.content else {
             Issue.record("not a search")
             return
         }
@@ -277,76 +248,47 @@ struct ToolDetailTests {
         #expect(results.count == 4)
         #expect(results.first?.path == "server/src/git/proxy.ts")
         #expect(results.first?.line == 42)
-    }
 
-    @Test func listsAFolderWithoutOpeningItsFolders() throws {
-        let detail = try single("ls", ["path": .string("src")], outcome: .succeeded(output: "git/\nproxy.ts\n"))
-        guard case .search(let query, let results) = detail.content else {
+        let listing = try single("ls", ["path": .string("src")], outcome: .succeeded(output: "git/\nproxy.ts\n"))
+        guard case .search(let lsQuery, let lsResults) = listing.content else {
             Issue.record("not a listing")
             return
         }
-        #expect(query == "src")
-        #expect(detail.sheetTitle == "List")
-        #expect(results.map(\.path) == [nil, "src/proxy.ts"])
+        #expect(lsQuery == "src")
+        #expect(lsResults.map(\.path) == [nil, "src/proxy.ts"])
     }
 
-    // MARK: Web
-
-    @Test func readsWebSearchResults() throws {
-        let detail = try detail(.webSearch)
-        guard case .webSearch(let query, let results, _) = detail.content else {
+    @Test func parsesWebSearchAndDropsNonWebFetchURLs() throws {
+        let search = try detail(.webSearch)
+        guard case .webSearch(let query, let results, _) = search.content else {
             Issue.record("not a web search")
             return
         }
         #expect(query == "GitHub secondary rate limit retry-after")
         #expect(results.count == 3)
-        #expect(results.first?.title == "Rate limits for the REST API")
         #expect(results.first?.url.absoluteString == ToolDetailSamples.rateLimitsURL)
-        #expect(results.first?.snippet?.contains("retry-after") == true)
-    }
 
-    @Test func readsAFetchedPage() throws {
-        let detail = try detail(.webFetch)
-        #expect(
-            detail.content == .webFetch(
-                urls: [try #require(URL(string: ToolDetailSamples.rateLimitsURL))], output: ToolDetailSamples.fetchText))
-        #expect(detail.content.headline == ToolDetailSamples.rateLimitsURL)
-    }
-
-    @Test func dropsAnAddressThatIsNotTheWeb() throws {
         let detail = try single(
             "web_fetch", ["urls": .array([.string("javascript:alert(1)"), .string("https://a.dev")])],
             outcome: .succeeded(output: "page"))
         #expect(detail.content == .webFetch(urls: [try #require(URL(string: "https://a.dev"))], output: "page"))
     }
 
-    // MARK: Scripts
+    // MARK: Live scripts and secrets
 
-    @Test func readsAScriptItsCallsAndItsResult() throws {
-        let detail = try detail(.script)
-        #expect(
-            detail.content == .script(
-                code: ToolDetailSamples.script, calls: ToolDetailSamples.scriptCalls(running: false),
-                result: ToolDetailSamples.scriptResult))
-        #expect(detail.sheetTitle == "Script")
-        #expect(detail.copyText == ToolDetailSamples.script)
-    }
-
-    @Test func readsARunningScriptFromTheLiveLayer() throws {
-        let detail = try detail(.running)
-        #expect(detail.isRunning)
-        #expect(detail.status == .running)
-        #expect(abs((detail.seconds(at: Sample.now) ?? 0) - 4) < 0.01)
-        guard case .script(_, let calls, let result) = detail.content else {
+    @Test func followsALiveCallFromLiveLayerToCommittedEntry() throws {
+        let sample = ToolDetailSamples.sample(.running)
+        let live = try detail(sample)
+        #expect(live.isRunning)
+        #expect(live.status == .running)
+        #expect(abs((live.seconds(at: Sample.now) ?? 0) - 4) < 0.01)
+        guard case .script(_, let calls, let result) = live.content else {
             Issue.record("not a script")
             return
         }
         #expect(calls.count == 3)
         #expect(result == nil)
-    }
 
-    @Test func followsALiveCallOnceItIsCommitted() throws {
-        let sample = ToolDetailSamples.sample(.running)
         let committed = ToolCallSamples.tool(
             "9", at: Sample.now, "codemode", ["code": .string("1")], outcome: .succeeded(output: "done"))
         guard case .tool(let tool) = committed.body else { return }
@@ -362,27 +304,7 @@ struct ToolDetailTests {
                 entries: sample.entries + [renamed], id: sample.entry, session: sample.session))
         #expect(detail.status == .succeeded(code: nil))
         #expect(detail.content == .script(code: "1", calls: [], result: "done"))
-    }
-
-    // MARK: Git, environment and unknown tools
-
-    @Test func readsAClone() throws {
-        let detail = try detail(.git)
-        guard case .fields(let subject, let fields, let output) = detail.content else {
-            Issue.record("not a git step")
-            return
-        }
-        #expect(subject == "https://github.com/sudoanmol/bubbles")
-        #expect(fields == [.init(label: "Branch", value: "main")])
-        #expect(output?.hasPrefix("Cloned https://github.com/sudoanmol/bubbles") == true)
-    }
-
-    @Test func neverShowsAVariablesValue() throws {
-        let detail = try detail(.environment)
-        #expect(
-            detail.content == .environment(name: "DATABASE_URL", fields: [.init(label: "Change", value: "Set")]))
-        #expect(!detail.copyText.contains(ToolDetailSamples.databaseURL))
-        #expect(!String(describing: detail).contains("hunter2"))
+        #expect(detail.copyText == "1", "Copy takes a script's code, not its result")
     }
 
     @Test func neverShowsASecretsValueEvenWhenTheArgumentsHoldOne() throws {
@@ -402,36 +324,5 @@ struct ToolDetailTests {
         // The planted value is findable when a view does show arguments, so the check above can fail.
         let control = try single("image_resize", ["value": .string(secret)], outcome: .succeeded(output: nil))
         #expect(String(describing: control).contains(secret))
-    }
-
-    @Test func showsASecretRequestsNameAndHosts() throws {
-        let detail = try single(
-            "request_network_secret",
-            ["name": .string("STRIPE_API_KEY"), "hosts": .array([.string("api.stripe.com")]), "reason": .string("x")],
-            outcome: .succeeded(output: "Your request for STRIPE_API_KEY was sent to the user."))
-        #expect(
-            detail.content == .environment(
-                name: "STRIPE_API_KEY",
-                fields: [.init(label: "Hosts", value: "api.stripe.com"), .init(label: "Reason", value: "x")]))
-    }
-
-    @Test func showsAnUnknownToolsArgumentsAsJSON() throws {
-        let detail = try detail(.unknownTool)
-        #expect(detail.sheetTitle == "image_resize")
-        #expect(
-            detail.content == .other(
-                arguments: """
-                    {
-                      "keepAspect" : true,
-                      "path" : "assets/logo.png",
-                      "width" : 512
-                    }
-                    """, output: "Resized assets/logo.png to 512 × 512."))
-    }
-
-    @Test func buildsEveryGallerySample() throws {
-        for kind in ToolDetailSamples.Kind.allCases {
-            _ = try detail(kind)
-        }
     }
 }

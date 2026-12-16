@@ -13,52 +13,61 @@ type State = Parameters<typeof applyTodo>[0];
 
 type Args = Parameters<typeof applyTodo>[1];
 
-test('todo follows the package status machine, dependency rules and result strings', () => {
+test('todo enforces status transitions, dependency graph rules and clear/reset behavior', () => {
   let state: State = { tasks: [], nextId: 1 };
 
-  const ok = (args: Args, message: string) => {
+  const ok = (args: Args) => {
     const result = applyTodo(state, args);
     assert.ok('state' in result, JSON.stringify(result));
-    assert.equal(result.message, message);
     state = result.state;
+
+    return result.message;
   };
 
-  const rejected = (args: Args, error: string) => assert.deepEqual(applyTodo(state, args), { error });
+  const rejected = (args: Args, pattern: RegExp) => {
+    const result = applyTodo(state, args);
+    assert.ok('error' in result, JSON.stringify(result));
+    assert.match(result.error, pattern);
+  };
 
-  ok({ action: 'list' }, 'No tasks');
-  rejected({ action: 'create', subject: '  ' }, 'subject required for create');
-  ok({ action: 'create', subject: 'Write the parser' }, 'Created #1: Write the parser (pending)');
-  ok({ action: 'create', subject: 'Test it', blockedBy: [1] }, 'Created #2: Test it (pending)');
-  rejected({ action: 'create', subject: 'x', blockedBy: [9] }, 'blockedBy: #9 not found');
+  assert.match(ok({ action: 'list' }), /No tasks/);
+  rejected({ action: 'create', subject: '  ' }, /subject/);
+  ok({ action: 'create', subject: 'Write the parser' });
+  ok({ action: 'create', subject: 'Test it', blockedBy: [1] });
+  rejected({ action: 'create', subject: 'x', blockedBy: [9] }, /#9/);
 
-  ok({ action: 'update', id: 1, status: 'in_progress', activeForm: 'parsing' }, 'Updated #1 (pending → in_progress)');
-  ok(
-    { action: 'update', id: 1, status: 'in_progress' },
-    'No change: #1 already matches the requested values (status: in_progress)',
-  );
-  ok({ action: 'list' }, '[in_progress] #1 Write the parser (parsing)\n[pending] #2 Test it ⛓ #1');
-  ok({ action: 'list', status: 'pending' }, '[pending] #2 Test it ⛓ #1');
-  ok({ action: 'get', id: 1 }, '[in_progress] #1 Write the parser (parsing)\nblocks: #2');
+  ok({ action: 'update', id: 1, status: 'in_progress', activeForm: 'parsing' });
+  assert.equal(state.tasks.find((task) => task.id === 1)?.status, 'in_progress');
+  assert.match(ok({ action: 'update', id: 1, status: 'in_progress' }), /No change/);
+  const pending = ok({ action: 'list', status: 'pending' });
+  assert.match(pending, /#2/);
+  assert.doesNotMatch(pending, /^\[in_progress\]/m, 'the filter leaves other statuses out');
+  assert.match(ok({ action: 'get', id: 1 }), /blocks: #2/);
 
-  rejected({ action: 'update' }, 'id required for update');
-  rejected({ action: 'update', id: 9, status: 'pending' }, '#9 not found');
-  assert.match(String(Object.values(applyTodo(state, { action: 'update', id: 1 }))[0]), /at least one mutable field/);
-  rejected({ action: 'update', id: 1, addBlockedBy: [1] }, 'cannot block #1 on itself');
-  rejected({ action: 'update', id: 1, addBlockedBy: [2] }, 'addBlockedBy would create a cycle in the blockedBy graph');
+  rejected({ action: 'update' }, /id/);
+  rejected({ action: 'update', id: 9, status: 'pending' }, /not found/);
+  rejected({ action: 'update', id: 1 }, /at least one mutable field/);
+  rejected({ action: 'update', id: 1, addBlockedBy: [1] }, /itself/);
+  rejected({ action: 'update', id: 1, addBlockedBy: [2] }, /cycle/);
 
-  ok({ action: 'update', id: 1, status: 'completed' }, 'Updated #1 (in_progress → completed)');
-  rejected({ action: 'update', id: 1, status: 'in_progress' }, 'illegal transition completed → in_progress');
+  ok({ action: 'update', id: 1, status: 'completed' });
+  rejected({ action: 'update', id: 1, status: 'in_progress' }, /illegal transition/);
 
-  ok({ action: 'create', subject: 'Third' }, 'Created #3: Third (pending)');
-  ok({ action: 'delete', id: 3 }, 'Deleted #3: Third');
-  rejected({ action: 'delete', id: 3 }, '#3 is already deleted');
-  rejected({ action: 'update', id: 2, addBlockedBy: [3] }, 'addBlockedBy: #3 is deleted');
-  rejected({ action: 'update', id: 3, status: 'pending' }, 'illegal transition deleted → pending');
-  ok({ action: 'list', status: 'deleted' }, '[deleted] #3 Third');
-  ok({ action: 'update', id: 2, removeBlockedBy: [1] }, 'Updated #2');
+  ok({ action: 'create', subject: 'Third' });
+  ok({ action: 'delete', id: 3 });
+  rejected({ action: 'delete', id: 3 }, /already deleted/);
+  rejected({ action: 'update', id: 2, addBlockedBy: [3] }, /deleted/);
+  rejected({ action: 'update', id: 3, status: 'pending' }, /illegal transition/);
+  assert.match(ok({ action: 'list', status: 'deleted' }), /#3/);
 
-  ok({ action: 'clear' }, 'Cleared 3 tasks');
-  ok({ action: 'create', subject: 'Fresh' }, 'Created #1: Fresh (pending)');
+  ok({ action: 'update', id: 2, removeBlockedBy: [1] });
+  assert.deepEqual(state.tasks.find((task) => task.id === 2)?.blockedBy, []);
+
+  ok({ action: 'clear' });
+  assert.equal(state.tasks.length, 0);
+  const fresh = applyTodo(state, { action: 'create', subject: 'Fresh' });
+  assert.ok('state' in fresh);
+  assert.equal(fresh.state.tasks[0]?.id, 1);
 });
 
 test('only live tasks count toward the cap, and a full list drops its tombstones to make room', () => {

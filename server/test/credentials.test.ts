@@ -27,7 +27,7 @@ const noImages = async () => {
   throw new Error('No attachments in these tests');
 };
 
-test('Worker credentials resolve through real Pi auth without exposing secrets in metadata', async () => {
+test('Worker credentials resolve through Pi auth, reject blank keys and stay read-only', async () => {
   const credentials = secretCredentials(async () => 'test-private-key');
   const models = sessionModels(async () => 'test-private-key', noImages);
 
@@ -35,6 +35,26 @@ test('Worker credentials resolve through real Pi auth without exposing secrets i
   assert.deepEqual(await credentials.list(), [{ providerId: 'anthropic', type: 'api_key' }]);
   assert.equal(await credentials.read('openai'), undefined);
   assert.equal(await models.getAuth('openai'), undefined);
+
+  for (const key of [undefined, '']) {
+    const empty = secretCredentials(async () => key);
+    assert.equal(await empty.read('anthropic'), undefined);
+    assert.deepEqual(await empty.list(), []);
+    assert.equal(await sessionModels(async () => key, noImages).getAuth('anthropic'), undefined);
+  }
+
+  let called = false;
+  await assert.rejects(
+    credentials.modify('anthropic', async () => {
+      called = true;
+
+      return { type: 'api_key', key: 'replacement' };
+    }),
+    /read-only/,
+  );
+  assert.equal(called, false);
+  await assert.rejects(credentials.delete('anthropic'), /read-only/);
+  assert.deepEqual(await credentials.read('anthropic'), { type: 'api_key', key: 'test-private-key' });
 });
 
 test('synchronous provider failures and truncated streams terminate with sanitized errors', async () => {
@@ -65,29 +85,6 @@ test('synchronous provider failures and truncated streams terminate with sanitiz
     assert.equal(response.errorMessage, errorMessage);
     assert.equal(JSON.stringify(response).includes('private-provider-detail'), false);
   }
-});
-
-test('missing or blank keys do not authenticate and the store cannot be mutated', async () => {
-  for (const key of [undefined, '']) {
-    const credentials = secretCredentials(async () => key);
-    assert.equal(await credentials.read('anthropic'), undefined);
-    assert.deepEqual(await credentials.list(), []);
-    assert.equal(await sessionModels(async () => key, noImages).getAuth('anthropic'), undefined);
-  }
-
-  const credentials = secretCredentials(async () => 'private-key');
-  let called = false;
-  await assert.rejects(
-    credentials.modify('anthropic', async () => {
-      called = true;
-
-      return { type: 'api_key', key: 'replacement' };
-    }),
-    /read-only/,
-  );
-  assert.equal(called, false);
-  await assert.rejects(credentials.delete('anthropic'), /read-only/);
-  assert.deepEqual(await credentials.read('anthropic'), { type: 'api_key', key: 'private-key' });
 });
 
 test(

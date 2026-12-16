@@ -32,7 +32,7 @@ private func redraws(_ read: @escaping () -> Void, during change: () async -> Vo
 
 @Suite(.timeLimit(.minutes(1)))
 struct KeptAnswersTests {
-    @Test func whatIsKeptReadsBackTheSame() {
+    @Test func whatIsKeptReadsBackForgetsAndNoopsWithoutAFolder() {
         let folder = KeptFolder()
         let names = SampleState.chats.environments.map(\.name)
         #expect(!names.isEmpty)
@@ -43,13 +43,12 @@ struct KeptAnswersTests {
         // Nothing was kept under this name, and a file that reads as another type is no answer.
         #expect(folder.kept.read(.account, as: GitHubAccount.self) == nil)
         #expect(folder.kept.read(.modelKey, as: [String].self) == nil)
-    }
 
-    @Test func forgettingRemovesEveryAnswer() {
-        let folder = KeptFolder()
-        folder.kept.write(Sample.credential(), as: .modelKey)
         folder.kept.forget()
         #expect(folder.kept.read(.modelKey, as: ModelCredentialStatus.self) == nil)
+
+        KeptAnswers.none.write(Sample.credential(), as: .modelKey)
+        #expect(KeptAnswers.none.read(.modelKey, as: ModelCredentialStatus.self) == nil)
     }
 
     @Test func aWriteAfterForgettingKeepsNothingForTheNextSignIn() {
@@ -63,11 +62,6 @@ struct KeptAnswersTests {
         #expect(next.read(.modelKey, as: ModelCredentialStatus.self) == nil)
         next.write(Sample.credential(.worker), as: .modelKey)
         #expect(next.read(.modelKey, as: ModelCredentialStatus.self) == Sample.credential(.worker))
-    }
-
-    @Test func withNoFolderNothingIsKept() {
-        KeptAnswers.none.write(Sample.credential(), as: .modelKey)
-        #expect(KeptAnswers.none.read(.modelKey, as: ModelCredentialStatus.self) == nil)
     }
 }
 

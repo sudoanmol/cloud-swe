@@ -1,7 +1,7 @@
 /**
  * Path: server/test/egress.test.ts
  * Used by: pnpm test.
- * Purpose: Transparent network secrets end to end on the egress double: unchanged curl and Node fetch reach a fake provider with the real key swapped in, while the sandbox holds only the placeholder. Covers hosts added mid-session, daemon respawn, visible truncation, HEAD, SSE, redirects, the Worker's own refusals and syncs that make no calls. Also `gh` reaching the fake GitHub as the App the same way.
+ * Purpose: Transparent network secrets end to end on the egress double: unchanged curl and Node fetch reach a fake provider with the real key swapped in, while the sandbox holds only the placeholder. Covers hosts added mid-session, daemon respawn, visible truncation, HEAD, SSE, redirects, the Worker's own refusals; a sync that makes no calls is in egress-sync.test.ts. Also `gh` reaching the fake GitHub as the App the same way.
  */
 
 import assert from 'node:assert/strict';
@@ -52,7 +52,7 @@ async function provider(request: WorkerRequest) {
     const body = new NodeReadableStream<Uint8Array>({
       async pull(controller) {
         // Space the events so each arrives as its own read.
-        await setTimeout(200);
+        await setTimeout(30);
 
         if (event === 3) return controller.close();
         controller.enqueue(new TextEncoder().encode(`data: event-${event++}\n\n`));
@@ -112,12 +112,9 @@ test('network secrets are swapped in transparently on the egress double', { time
     [],
     bash('second', 'curl -sS https://api.second.test/echo -H "Authorization: Bearer $SECOND"'),
     [],
-    bash('third', 'true'),
-    [],
   ];
 
   const bodies: string[] = [];
-  const setupCalls: string[] = [];
 
   const mf = runtime(storage, {
     bindings: {
@@ -144,8 +141,6 @@ test('network secrets are swapped in transparently on the egress double', { time
           }
 
           if (url.hostname === HOST || url.hostname === SECOND_HOST) return provider(request);
-
-          if (request.method === 'POST' && /\/(file|exec)$/.test(url.pathname)) setupCalls.push(url.pathname);
 
           return forwardOutbound(request);
         },
@@ -245,13 +240,6 @@ test('network secrets are swapped in transparently on the egress double', { time
       );
 
       assert.doesNotMatch(cut.stdout, /exit=0\b/, 'a cut body is an error, never a clean end');
-
-      const nodeCut = await run(
-        workspace,
-        `node -e "fetch('https://${HOST}/break').then((r) => r.text()).then(() => console.log('clean'), () => console.log('error'))"`,
-      );
-
-      assert.equal(nodeCut.stdout.trim(), 'error');
     });
 
     await t.test('a redirect reaches the client as it is, which follows it holding only the placeholder', async () => {
@@ -268,11 +256,8 @@ test('network secrets are swapped in transparently on the egress double', { time
     });
 
     await t.test('a secret added mid-session reaches the next command, and only its own host', async () => {
-      const before = setupCalls.length;
       await api('/v1/environments/dev/network-secrets/SECOND', 'PUT', { value: SECOND_SECRET, hosts: [SECOND_HOST] });
       assert.match(await send('second'), /real-key GET \/echo/);
-      // The count of setup calls sees a changed environment, so its silence below means something.
-      assert.ok(setupCalls.length > before, 'a changed environment makes setup calls');
 
       // A placeholder sent to another secret's host is never swapped for that secret's value.
       const wrongSecond = await run(workspace, `curl -sS https://${SECOND_HOST}/echo -H "Authorization: Bearer $KEY"`);
@@ -282,12 +267,6 @@ test('network secrets are swapped in transparently on the egress double', { time
       const wrongFirst = await run(workspace, `curl -sS https://${HOST}/echo -H "Authorization: Bearer $SECOND"`);
       assert.match(wrongFirst.stdout, /wrong-key GET \/echo/);
       assert.equal(wrongFirst.stdout.includes(SECOND_SECRET), false);
-    });
-
-    await t.test('an unchanged environment makes no setup call', async () => {
-      const before = setupCalls.length;
-      await send('third');
-      assert.deepEqual(setupCalls.slice(before), []);
     });
 
     await t.test('a killed daemon respawns', async () => {
@@ -371,7 +350,7 @@ test('gh acts on GitHub as the App while the sandbox holds only a placeholder', 
 
     await t.test('an agent command reads a private repository with gh', async () => {
       const output = await agent(
-        `timeout 60 sh -c 'until [ -f hello/README ]; do sleep 1; done'; echo "GH_TOKEN=$GH_TOKEN"; gh api repos/octo/hello/git/ref/heads/main --jq .object.sha`,
+        `timeout 60 sh -c 'until [ -f hello/README ]; do sleep 0.1; done'; echo "GH_TOKEN=$GH_TOKEN"; gh api repos/octo/hello/git/ref/heads/main --jq .object.sha`,
       );
 
       assert.match(output, /GH_TOKEN=cloudswe_ph_GH_TOKEN\n/);

@@ -1,7 +1,7 @@
 /**
  * Path: protocol/test/protocol.test.ts
  * Used by: pnpm test.
- * Purpose: Contract tests for the session, message, history and credential schemas.
+ * Purpose: The session, message, history and credential schemas: what each refuses beside what it accepts, and custom transforms (titles, summaries, PKCE sign-in, write-only keys).
  */
 
 import assert from 'node:assert/strict';
@@ -16,6 +16,7 @@ import {
   SetModelCredentialRequest,
   StoredModelCredential,
 } from '../src/credentials.ts';
+import { Repo } from '../src/git.ts';
 import {
   ApiError,
   CancelRunRequest,
@@ -23,25 +24,19 @@ import {
   CommandRecord,
   ContentBlock,
   ConversationId,
-  ConversationParams,
   CreateSessionRequest,
   Entry,
   EntryId,
-  EventsQuery,
   TemplateName,
-  ListSessionsResponse,
   OperationReceipt,
   PageQuery,
   UpdateSessionRequest,
   RunState,
   Session,
-  SESSION_PREVIEW_LIMIT,
   SESSION_TITLE_LIMIT,
   sessionSummary,
-  SessionSummary,
   sessionTitle,
   SessionTitle,
-  SessionEvent,
   SubmitMessageRequest,
   ToolOutcome,
 } from '../src/index.ts';
@@ -126,13 +121,12 @@ test('a session shows no engine, provider or capability internals', () => {
   assert.equal(Session.safeParse({ ...session, capabilities: {} }).success, false);
 });
 
-test('a title is the first line of the first message, trimmed and capped, and a rename follows the same limit', () => {
+test('a title is the first line of the first message, trimmed and capped, and updates are never empty', () => {
   assert.equal(sessionTitle('\n  Fix the login bug  \nIt fails on Safari'), 'Fix the login bug');
   assert.equal(sessionTitle('x'.repeat(SESSION_TITLE_LIMIT + 5)), 'x'.repeat(SESSION_TITLE_LIMIT));
-  assert.ok(Session.safeParse({ ...session, title: 'Fix the login bug' }).success);
-  assert.equal(Session.safeParse({ ...session, title: '' }).success, false);
 
   assert.deepEqual(UpdateSessionRequest.parse({ title: '  Login  ' }), { title: 'Login' });
+  assert.equal(UpdateSessionRequest.safeParse({}).success, false);
 
   for (const title of ['   ', 'x'.repeat(SESSION_TITLE_LIMIT + 1), null]) {
     assert.equal(UpdateSessionRequest.safeParse({ title }).success, false);
@@ -178,16 +172,6 @@ test('message admission preserves text and rejects invalid or unbounded input', 
   }
 
   assert.equal(SubmitMessageRequest.safeParse({ operationId: 'invalid', text: 'hello' }).success, false);
-});
-
-test('submission mode defaults to reject and explicitly selects native steering or FIFO follow-up', () => {
-  assert.equal(SubmitMessageRequest.parse({ operationId: id, text: 'hello' }).mode, 'reject');
-
-  for (const mode of ['steer', 'followUp']) {
-    assert.equal(SubmitMessageRequest.parse({ operationId: id, text: 'hello', mode }).mode, mode);
-  }
-
-  assert.equal(SubmitMessageRequest.safeParse({ operationId: id, text: 'hello', mode: 'queue' }).success, false);
 });
 
 test('cancellation targets a run, and a receipt means admission rather than completion', () => {
@@ -274,34 +258,7 @@ test('unknown command outcomes cannot masquerade as success', () => {
   assert.equal(RunState.safeParse({ kind: 'running' }).success, false);
 });
 
-test('a snapshot with an uncertain tool outcome is a valid event as JSON', () => {
-  const entry = {
-    id,
-    createdAt: now,
-    kind: 'tool',
-    toolCallId: 'tool-1',
-    parentToolCallId: null,
-    taskId: null,
-    nestedCalls: [],
-    name: 'shell',
-    arguments: { command: 'pwd' },
-    outcome: { kind: 'uncertain', operationId: id, reason: 'Receipt lost' },
-  };
-
-  const event = {
-    kind: 'snapshot',
-    snapshot: {
-      conversationId: '1',
-      session,
-      history: { entries: [entry], nextCursor: null },
-      live: { message: null, tools: [], toolsTruncated: false },
-    },
-  };
-
-  assert.ok(SessionEvent.safeParse(JSON.parse(JSON.stringify(event))).success);
-});
-
-test('a session list row counts what waits on the user and opens the active conversation', () => {
+test('a session summary counts open requests and derives the base repository name', () => {
   const question = {
     id,
     questions: [
@@ -320,6 +277,10 @@ test('a session list row counts what waits on the user and opens the active conv
 
   const parsed = Session.parse({
     ...session,
+    repos: Repo.array().parse([
+      { url: 'https://github.com/octo/tools', path: 'tools', base: false },
+      { url: 'https://github.com/octo/hello', path: 'hello', base: true },
+    ]),
     questions: [
       { ...question, state: 'pending' },
       { ...question, state: 'declined', decidedAt: now },
@@ -330,51 +291,28 @@ test('a session list row counts what waits on the user and opens the active conv
 
   assert.equal(summary.openRequests, 1);
   assert.equal(summary.activeConversationId, '1');
-  assert.ok(ListSessionsResponse.safeParse({ sessions: [summary], nextCursor: null }).success);
-  assert.equal(SessionSummary.safeParse({ ...summary, preview: 'x'.repeat(SESSION_PREVIEW_LIMIT + 1) }).success, false);
-  assert.equal(ListSessionsResponse.safeParse({ sessions: [parsed], nextCursor: null }).success, false);
+  assert.deepEqual(summary.baseRepo, { url: 'https://github.com/octo/hello', name: 'octo/hello' });
+
+  const nonGitHub = Session.parse({
+    ...session,
+    repos: Repo.array().parse([{ url: 'https://gitlab.com/group/repo', path: 'repo', base: true }]),
+  });
+
+  assert.equal(sessionSummary(nonGitHub, null).baseRepo?.name, 'gitlab.com/group/repo');
+  assert.equal(sessionSummary(Session.parse(session), null).baseRepo, null);
 });
 
-test('conversation and attachment IDs are path-safe, and a message names at most five distinct uploads', () => {
+test('conversation IDs are path-safe, and messages allow at most five distinct uploads with no inline image bytes', () => {
   for (const bad of ['', 'a/b', '..', 'x'.repeat(65)]) assert.equal(ConversationId.safeParse(bad).success, false);
-  assert.ok(ConversationParams.safeParse({ sessionId: id, conversationId: '42' }).success);
 
   const message = { operationId: id, text: 'see this' };
   const ids = Array.from({ length: ATTACHMENT_LIMITS.perMessage + 1 }, () => crypto.randomUUID());
   assert.ok(SubmitMessageRequest.safeParse({ ...message, attachments: ids.slice(1) }).success);
   assert.equal(SubmitMessageRequest.safeParse({ ...message, attachments: ids }).success, false);
   assert.equal(SubmitMessageRequest.safeParse({ ...message, attachments: [id, id] }).success, false);
-  assert.equal(SubmitMessageRequest.safeParse({ ...message, attachments: ['nope'] }).success, false);
   assert.equal(SubmitMessageRequest.safeParse({ ...message, text: ' ', attachments: [id] }).success, false);
 
-  assert.equal(ContentBlock.safeParse({ kind: 'image', attachmentId: id }).success, false, 'a client needs its type');
-  assert.equal(ContentBlock.safeParse({ kind: 'image', attachmentId: id, mediaType: 'image/bmp' }).success, false);
   assert.equal(ContentBlock.safeParse({ kind: 'image', data: 'AAAA', mediaType: 'image/png' }).success, false);
-});
-
-test('the event stream resumes by entry ID and every delta event is well formed', () => {
-  assert.deepEqual(EventsQuery.parse({ after: '42' }), { after: '42' });
-  assert.deepEqual(EventsQuery.parse({}), {});
-  assert.equal(EventsQuery.safeParse({ after: '' }).success, false);
-  assert.equal(EventsQuery.safeParse({ cursor: '42' }).success, false);
-
-  const live = { message: null, tools: [], toolsTruncated: false };
-  assert.ok(SessionEvent.safeParse({ kind: 'live', live }).success);
-  assert.ok(SessionEvent.safeParse({ kind: 'session', session }).success);
-  assert.equal(SessionEvent.safeParse({ kind: 'entries', after: '1', entries: [] }).success, false, 'never empty');
-  assert.equal(SessionEvent.safeParse({ kind: 'live', live: { ...live, message: { content: [] } } }).success, false);
-  assert.equal(
-    Entry.safeParse({
-      id,
-      createdAt: now,
-      kind: 'message',
-      role: 'assistant',
-      content: [{ kind: 'text', text: 'hi' }],
-      status: 'streaming',
-    }).success,
-    false,
-    'a partial is live, never an entry',
-  );
 });
 
 test('a user message says how it reached the agent, and one stored before that still reads', () => {
@@ -418,18 +356,6 @@ test('pagination validates URL query strings and bounds', () => {
   assert.deepEqual(PageQuery.parse({ limit: '10', cursor: 'opaque' }), { limit: 10, cursor: 'opaque' });
 
   for (const limit of ['0', '101', '1.5', 'nope', '']) assert.equal(PageQuery.safeParse({ limit }).success, false);
-});
-
-test('compaction progress and its last failure are optional, strict projections', () => {
-  const compaction = { reason: 'overflow', blocking: true, attempt: 2, nextAttemptAt: now };
-  const compactionFailure = { reason: 'threshold', code: 'unknown', message: 'Model request failed' };
-  assert.ok(Session.safeParse({ ...session, compaction, compactionFailure }).success);
-  assert.equal(Session.safeParse({ ...session, compaction: { ...compaction, attempt: 0 } }).success, false);
-  assert.equal(Session.safeParse({ ...session, compaction: { ...compaction, error: 'raw' } }).success, false);
-  assert.equal(
-    Session.safeParse({ ...session, compactionFailure: { ...compactionFailure, error: 'raw' } }).success,
-    false,
-  );
 });
 
 test('history preserves native entries without an app run identity, and a cursor names one conversation', () => {

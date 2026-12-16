@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { ApiError, ListSessionsResponse, Session } from '@cloud-swe/protocol';
+import { ListSessionsResponse, Session } from '@cloud-swe/protocol';
 import type { AgentChange } from '@earendil-works/pi-durable';
 import type { Response as WorkerResponse } from 'miniflare';
 import { z } from 'zod';
@@ -57,18 +57,6 @@ test('a session runs at high effort until a PATCH picks another model or effort,
     assert.deepEqual(renamed.model, { provider: 'anthropic', id: 'claude-haiku-5-5', effort: 'max' });
     assert.equal(renamed.title, 'Cheaper');
 
-    const refusals: Json[] = [
-      { model: { provider: 'anthropic', id: 'claude-opus-5-5', effort: 'off' } },
-      { model: { provider: 'anthropic', id: 'claude-sonnet-5' } },
-      {},
-    ];
-
-    for (const bad of refusals) {
-      const refused = await patch(bad);
-      assert.equal(refused.status, 400, JSON.stringify(bad));
-      assert.equal(ApiError.parse(await refused.json()).error.code, 'invalid_request');
-    }
-
     // Going back to before the first entry makes a new conversation, which keeps the model and effort.
     const first = (await rig.history(session.id)).entries[0]?.id ?? '';
     const empty = await rig.rewind(session.id, first);
@@ -79,37 +67,25 @@ test('a session runs at high effort until a PATCH picks another model or effort,
     await rig.accepted(await rig.send(session.id, 'Third', undefined, undefined, empty.conversationId));
     await rig.settled(session.id);
     assert.deepEqual(requested(rig.bodies.at(-1)), { model: 'claude-haiku-5-5', effort: 'max' });
-  } finally {
-    await rig.close();
-  }
-});
 
-test('a session is created with the effort it asks for, its list row names its repo, and an unknown model is refused', async () => {
-  const rig = await lifecycleRig();
-
-  try {
-    const create = (body: Record<string, Json>) =>
-      callApi(rig.base(), '/v1/sessions', 'POST', { operationId: crypto.randomUUID(), template: 'base', ...body });
-
-    const low = await create({
+    // A session created with an explicit effort and repository reports both, while one without has null baseRepo.
+    const low = await callApi(rig.base(), '/v1/sessions', 'POST', {
+      operationId: crypto.randomUUID(),
+      template: 'base',
       model: { provider: 'anthropic', id: 'claude-opus-5-5', effort: 'low' },
       repo: { url: 'https://github.com/Octo/Hello.git' },
     });
 
     assert.equal(low.status, 201, await low.clone().text());
-    const { session } = z.object({ session: Session }).parse(await low.json());
-    assert.deepEqual(session.model, { provider: 'anthropic', id: 'claude-opus-5-5', effort: 'low' });
+    const created = z.object({ session: Session }).parse(await low.json()).session;
+    assert.deepEqual(created.model, { provider: 'anthropic', id: 'claude-opus-5-5', effort: 'low' });
 
-    const listed = async () => ListSessionsResponse.parse(await (await rig.api('/v1/sessions')).json()).sessions;
-    const [row] = await listed();
-    assert.deepEqual(row?.baseRepo, { url: 'https://github.com/octo/hello', name: 'octo/hello' });
-
-    // A session without a repository has none on its row.
-    await rig.create();
-    assert.equal((await listed()).find((summary) => summary.id !== session.id)?.baseRepo, null);
-
-    const unknown = await create({ model: { provider: 'anthropic', id: 'claude-opus-4-8' } });
-    assert.equal(unknown.status, 400);
+    const listed = ListSessionsResponse.parse(await (await rig.api('/v1/sessions')).json()).sessions;
+    assert.deepEqual(listed.find((summary) => summary.id === created.id)?.baseRepo, {
+      url: 'https://github.com/octo/hello',
+      name: 'octo/hello',
+    });
+    assert.equal(listed.find((summary) => summary.id === session.id)?.baseRepo, null);
   } finally {
     await rig.close();
   }

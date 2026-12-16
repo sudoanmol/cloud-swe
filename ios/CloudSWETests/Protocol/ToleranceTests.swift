@@ -108,6 +108,10 @@ struct ToleranceTests {
         }
         let known = try decode(ApiError.self, #"{ "error": { "code": "sandbox_limit_reached", "message": "Wait." } }"#)
         #expect(known.error.code == .known(.sandboxLimitReached))
+        let unavailable = try decode(ApiError.self, #"{ "error": { "code": "github_unavailable", "message": "Down." } }"#)
+        #expect(unavailable.error.code == .known(.githubUnavailable))
+        let missing = try decode(ApiError.self, #"{ "error": { "code": "github_identity_missing", "message": "Sign in." } }"#)
+        #expect(missing.error.code == .known(.githubIdentityMissing))
     }
 
     @Test func otherUnions() throws {
@@ -127,6 +131,15 @@ struct ToleranceTests {
         #expect(Open<Workspace.State>(rawValue: "running").known == .running)
         #expect(Open<Workspace.State>(rawValue: "asleep").known == nil)
         #expect(Open<ApiErrorCode>(.sessionBusy).rawValue == "session_busy")
+    }
+
+    @Test func randomIdentifiersAreDistinctLowercaseV4UUIDs() {
+        let first = OperationID.random().rawValue
+        let second = OperationID.random().rawValue
+        #expect(first != second)
+        let uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+        #expect(first.wholeMatch(of: uuidPattern) != nil)
+        #expect(second.wholeMatch(of: uuidPattern) != nil)
     }
 }
 

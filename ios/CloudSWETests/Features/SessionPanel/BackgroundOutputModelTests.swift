@@ -44,14 +44,42 @@ struct BackgroundOutputModelTests {
         #expect(model.hasSkippedOutput)
     }
 
-    @Test func anEndedCommandIsNotLive() async {
-        let (state, session, command) = ended()
-        let model = BackgroundOutputModel(
-            session: session.id, commandID: command.id, service: SampleService(state))
-
+    @Test func midStreamOffsetJumpsDuplicateOffsetsAndMultibyteUTF8() async throws {
+        let (state, session, command) = running()
+        let service = SampleService(state)
+        // Start with a multi-byte UTF-8 string ("é" is 2 UTF-8 bytes, "🚀" is 4 UTF-8 bytes -> 6 bytes total).
+        service.update {
+            $0.outputs[command.id] = BackgroundOutput(
+                command: command, live: true, offset: 0, outputBytes: 6, skippedBytes: 0, text: "é🚀")
+        }
+        let model = BackgroundOutputModel(session: session.id, commandID: command.id, service: service)
         await model.load()
-        #expect(!model.isLive)
-        #expect(model.text == "abc")
+        #expect(model.text == "é🚀")
+        #expect(!model.hasSkippedOutput)
+
+        // A stale/duplicate chunk with an offset behind nextOffset (6) must not be appended twice.
+        service.update {
+            $0.outputs[command.id] = BackgroundOutput(
+                command: command, live: true, offset: 2, outputBytes: 6, skippedBytes: 0, text: "🚀")
+        }
+        await model.refresh()
+        #expect(model.text == "é🚀")
+        #expect(!model.hasSkippedOutput)
+        guard case .backgroundOutput(_, _, let firstRefreshQuery) = try #require(service.calls(to: .backgroundOutput).last)
+        else {
+            Issue.record("Expected an output call")
+            return
+        }
+        #expect(firstRefreshQuery.offset == 6, "offset advances by UTF-8 byte count, not Character count")
+
+        // A forward jump past nextOffset marks skipped output and appends the new tail.
+        service.update {
+            $0.outputs[command.id] = BackgroundOutput(
+                command: command, live: true, offset: 20, outputBytes: 24, skippedBytes: 0, text: "tail")
+        }
+        await model.refresh()
+        #expect(model.hasSkippedOutput)
+        #expect(model.text == "é🚀tail")
     }
 
     @Test func aFailedFirstReadCanBeTriedAgain() async {
@@ -167,18 +195,7 @@ struct BackgroundOutputModelTests {
         #expect(service.calls(to: .backgroundOutput).count == 1)
     }
 
-    @Test func followingNeverStartsWhenTheFirstReadFailed() async {
-        let (state, session, command) = running()
-        let (model, service, waits) = following(state, session, command)
-        service.onNext(.backgroundOutput, .fail(.noAnswer))
-
-        await model.load()
-        await model.follow()
-
-        #expect(waits.durations.isEmpty)
-    }
-
-    @Test func followingWorksAfterATryAgainThatSucceeded() async {
+    @Test func followingStartsOnlyAfterALoadOrRetrySucceeds() async {
         let (state, session, command) = running()
         let (model, service, waits) = following(state, session, command)
         waits.during = { _ in

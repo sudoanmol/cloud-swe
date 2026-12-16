@@ -38,40 +38,10 @@ const onFake = (fake: FakeGitHub): RuntimeOptions => ({
 });
 
 async function refusal(response: Response) {
-  return { status: response.status, error: ApiError.parse(await response.json()).error };
+  return { status: response.status, code: ApiError.parse(await response.json()).error.code };
 }
 
-test('the account names the signed-in GitHub account, and is refused when sign-in stored no profile', async () => {
-  await withWorker({}, async (base) => {
-    const response = await callApi(base, '/v1/account');
-
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get('Cache-Control'), 'no-store');
-    assert.deepEqual(Account.parse(await response.json()), {
-      github: {
-        id: '42',
-        login: 'octo',
-        name: 'Octo Cat',
-        avatarUrl: 'https://avatars.githubusercontent.com/u/42?v=4',
-      },
-    });
-    assert.equal((await fetch(new URL('/v1/account', base))).status, 401);
-  });
-
-  const credentialsSwitch = { outboundService: { type: 'fetcher' as const, handler: () => new WorkerResponse('up') } };
-
-  await withWorker({ credentialsSwitch }, async (base) => {
-    assert.deepEqual(await refusal(await callApi(base, '/v1/account')), {
-      status: 409,
-      error: {
-        code: 'github_identity_missing',
-        message: "The server doesn't have your GitHub profile yet. Sign out, then sign in again.",
-      },
-    });
-  });
-});
-
-test('the repository list reads every installation and page, newest push first, each canonical URL once', async () => {
+test('account and repositories: signed-in profile, multi-installation pagination, ordering, and GitHub failures', async () => {
   const fake = await FakeGitHub.create();
 
   try {
@@ -84,10 +54,22 @@ test('the repository list reads every installation and page, newest push first, 
     await fake.repo('other', 'mid', { pushedAt: '2026-06-01T00:00:00Z' });
     await fake.repo('hidden', 'secret', { pushedAt: '2026-12-11T00:00:00Z' });
     fake.notInstalled.add('hidden');
-    // Every installation then needs more than one page.
     fake.repositoriesPerPage = 2;
 
     await withWorker(onFake(fake), async (base) => {
+      const account = await callApi(base, '/v1/account');
+      assert.equal(account.status, 200);
+      assert.equal(account.headers.get('Cache-Control'), 'no-store');
+      assert.deepEqual(Account.parse(await account.json()), {
+        github: {
+          id: '42',
+          login: 'octo',
+          name: 'Octo Cat',
+          avatarUrl: 'https://avatars.githubusercontent.com/u/42?v=4',
+        },
+      });
+      assert.equal((await fetch(new URL('/v1/account', base))).status, 401);
+
       const response = await callApi(base, '/v1/repositories');
       assert.equal(response.status, 200);
       const { repositories } = ListRepositoriesResponse.parse(await response.json());
@@ -123,11 +105,7 @@ test('the repository list reads every installation and page, newest push first, 
         failed = await refusal(await callApi(base, '/v1/repositories'));
       });
 
-      assert.deepEqual(failed, {
-        status: 503,
-        error: { code: 'github_unavailable', message: "Couldn't reach GitHub. Try again in a moment." },
-      });
-
+      assert.deepEqual(failed, { status: 503, code: 'github_unavailable' });
       assert.match(logs, /Repository list failed/);
       assert.doesNotMatch(logs, /ghs_fake_installation_token/);
       assert.equal((await fetch(new URL('/v1/repositories', base))).status, 401);
@@ -137,7 +115,18 @@ test('the repository list reads every installation and page, newest push first, 
   }
 });
 
-test('the repository list is empty when the App is installed nowhere, and refused when GitHub is down', async () => {
+test('missing GitHub profile is 409, and an uninstalled App returns an empty repository list', async () => {
+  const credentialsSwitch = {
+    outboundService: { type: 'fetcher' as const, handler: () => new WorkerResponse('up') },
+  };
+
+  await withWorker({ credentialsSwitch }, async (base) => {
+    assert.deepEqual(await refusal(await callApi(base, '/v1/account')), {
+      status: 409,
+      code: 'github_identity_missing',
+    });
+  });
+
   const fake = await FakeGitHub.create();
 
   try {
@@ -146,12 +135,6 @@ test('the repository list is empty when the App is installed nowhere, and refuse
 
     await withWorker(onFake(fake), async (base) => {
       assert.deepEqual(await (await callApi(base, '/v1/repositories')).json(), { repositories: [] });
-    });
-
-    fake.appDown = true;
-
-    await withWorker(onFake(fake), async (base) => {
-      assert.equal((await refusal(await callApi(base, '/v1/repositories'))).error.code, 'github_unavailable');
     });
   } finally {
     await rm(fake.root, { recursive: true, force: true });

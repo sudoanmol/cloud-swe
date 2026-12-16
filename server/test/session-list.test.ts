@@ -45,8 +45,9 @@ test(
     const stubCalls = async () => StubCalls.parse(await (await fetch(new URL('/test/stub-calls', rig.base()))).json());
 
     try {
+      await rig.api('/v1/environments/dev', {}, 'PUT');
       const a = await rig.create();
-      const b = await rig.create();
+      const b = await rig.create('dev');
       const c = await rig.create();
       assert.deepEqual(
         (await list()).map(({ id }) => id),
@@ -84,15 +85,27 @@ test(
       assert.ok(finished.updatedAt > running.createdAt);
       rig.setAnswer(undefined);
 
-      // A question the agent asks counts as an open request until it is answered.
-      const ask = { id: crypto.randomUUID(), name: 'ask_user_question', arguments: { questions: [question] } };
+      // Open questions and secret requests both count toward openRequests and match sessionSummary().
+      const ask: Call = { id: crypto.randomUUID(), name: 'ask_user_question', arguments: { questions: [question] } };
+
+      const askSecret: Call = {
+        id: crypto.randomUUID(),
+        name: 'request_network_secret',
+        arguments: { name: 'KEY', hosts: ['api.example.test'], reason: 'For the API' },
+      };
+
       await rig.accepted(await rig.send(b.id, 'Pick a cache', undefined, ask));
       await until(b.id, (summary) => summary.openRequests === 1 && summary.run.kind === 'completed');
-      const [asked] = (await rig.session(b.id)).questions;
+      await rig.accepted(await rig.send(b.id, 'Need key', undefined, askSecret));
+      const bothOpen = await until(b.id, (summary) => summary.openRequests === 2 && summary.run.kind === 'completed');
+      const fullB = await rig.session(b.id);
+      assert.deepEqual(bothOpen, sessionSummary(fullB, bothOpen.preview));
+
+      const [asked] = fullB.questions;
       assert.ok(asked);
       const answered = await rig.api(`/v1/sessions/${b.id}/questions/${asked.id}`, { decline: true });
       assert.equal(answered.status, 200, await answered.clone().text());
-      await until(b.id, (summary) => summary.openRequests === 0);
+      await until(b.id, (summary) => summary.openRequests === 1);
 
       // A rename moves the title, not the order: activity is the newest message.
       const order = (await list()).map(({ id }) => id);

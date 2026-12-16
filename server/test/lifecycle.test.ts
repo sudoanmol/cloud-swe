@@ -1,7 +1,7 @@
 /**
  * Path: server/test/lifecycle.test.ts
  * Used by: pnpm test.
- * Purpose: The sandbox lifecycle end to end: keep-alive, stop, resume and replacement. The cap and the delete sweep are in sandbox-cap.test.ts.
+ * Purpose: The sandbox lifecycle end to end: keep-alive, stop, resume and replacement. The cap is in sandbox-cap.test.ts and the delete sweep in sandbox-sweep.test.ts.
  */
 
 import assert from 'node:assert/strict';
@@ -49,7 +49,7 @@ test(
         return new Response('boom', { status: 503 });
       });
 
-      await rig.accepted(await rig.send(session.id, 'run', undefined, rig.bash('sleep 6; printf alive')));
+      await rig.accepted(await rig.send(session.id, 'run', undefined, rig.bash('sleep 4; printf alive')));
       assert.equal((await rig.settled(session.id)).run.kind, 'completed');
       assert.match(toolResults(rig.bodies.at(-1) ?? '').at(-1)?.output ?? '', /alive/);
 
@@ -58,7 +58,7 @@ test(
 
       const resumes = await ttls(/\/resume$/);
       assert.ok(
-        resumes.length >= 4 && resumes.every((ttl) => ttl === workspaceSettings(KEEPALIVE).ttlSeconds),
+        resumes.length >= 3 && resumes.every((ttl) => ttl === workspaceSettings(KEEPALIVE).ttlSeconds),
         'resumed every second while active',
       );
 
@@ -71,7 +71,7 @@ test(
       assert.deepEqual(list.slice(-2), [IDLE_TTL, IDLE_TTL]);
 
       // A quiet period: the keep-alive job must not renew again.
-      await setTimeout(3000);
+      await setTimeout(1500);
       assert.equal((await ttls(/\/ttl$/)).length, list.length, 'the job stops once the deadline is set');
       assert.equal((await ttls(/\/resume$/)).length, resumes.length, 'and resumes nothing after the run');
       assert.equal(
@@ -173,7 +173,7 @@ test(
   'a deleted sandbox is replaced once, the model gets one notice that clients never see, and retries do not provision twice',
   { timeout: 90_000 },
   async () => {
-    const rig = await lifecycleRig({ SANDBOX_DELETE_AFTER_DAYS: '0.0001' });
+    const rig = await lifecycleRig({ SANDBOX_DELETE_AFTER_DAYS: '0.0000579' });
 
     try {
       const session = await rig.create();

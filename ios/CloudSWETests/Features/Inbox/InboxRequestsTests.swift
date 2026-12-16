@@ -30,13 +30,15 @@ struct InboxRequestsTests {
         return (service, list, InboxRequests(service: service, sessions: list, sleep: { _ in }))
     }
 
-    @Test func listsEveryOpenRequestNewestFirst() async {
+    @Test func listsEveryOpenRequestNewestFirstExcludingDecided() async {
         let older = question(1, age: 30)
         let newer = question(2, age: 3)
+        let decided = Sample.question(
+            id: QuestionID(Sample.uuid(520)), state: .declined(decidedAt: Sample.now))
         let secret = Sample.secretRequest(createdAt: Sample.ago(minutes: 10))
         let (_, _, inbox) = make([
             chat("Quiet chat", minutesAgo: 1),
-            chat("Asks", minutesAgo: 2, questions: [older, newer]),
+            chat("Asks", minutesAgo: 2, questions: [older, newer, decided]),
             chat("Needs a key", minutesAgo: 3, secretRequests: [secret]),
         ])
 
@@ -58,26 +60,6 @@ struct InboxRequestsTests {
         #expect(service.calls(to: .sessions).count == 3, "three pages of two chats")
         // Only the chat that has something open is read.
         #expect(service.calls(to: .session).count == 1)
-    }
-
-    @Test func answeredAndDecidedRequestsAreNotCards() async {
-        let open = question(1)
-        let answered = Sample.question(
-            id: QuestionID(Sample.uuid(520)), state: .declined(decidedAt: Sample.now))
-        let (_, _, inbox) = make([chat("Mixed", minutesAgo: 1, questions: [open, answered])])
-
-        await inbox.refresh()
-
-        #expect(inbox.items.map(\.id) == [open.id.rawValue])
-    }
-
-    @Test func noOpenRequestsIsAnEmptyLoadedList() async {
-        let (_, _, inbox) = make([chat("Quiet", minutesAgo: 1)])
-
-        await inbox.refresh()
-
-        #expect(inbox.state == .loaded([]))
-        #expect(inbox.count == 0)
     }
 
     @Test func aFailedFirstRefreshFailsAndTheNextOneRecovers() async {
@@ -121,7 +103,7 @@ struct InboxRequestsTests {
         #expect(inbox.state == .failed(.noAnswer))
     }
 
-    @Test func anOpenChatsNewQuestionCountsAtOnce() async {
+    @Test func anOpenChatsQuestionUpdatesInboxAndRowCountAtOnce() async {
         let (_, list, inbox) = make([chat("Working", minutesAgo: 1)])
         await list.chats.refresh()
         await inbox.refresh()
@@ -133,16 +115,9 @@ struct InboxRequestsTests {
         #expect(inbox.items.map(\.id) == [fresh.id.rawValue])
         #expect(inbox.count == 1)
         #expect(list.chats.rows[0].openRequests == 1, "the chat list's row counts it too")
-    }
 
-    @Test func anOpenChatsAnsweredQuestionLeavesAtOnce() async {
-        let asked = question(1)
-        let (_, list, inbox) = make([chat("Asks", minutesAgo: 1, questions: [asked])])
-        await list.chats.refresh()
-        await inbox.refresh()
-        #expect(inbox.count == 1)
-
-        let decided = Question(id: asked.id, questions: asked.questions, createdAt: asked.createdAt, state: .declined(decidedAt: Sample.now))
+        let decided = Question(
+            id: fresh.id, questions: fresh.questions, createdAt: fresh.createdAt, state: .declined(decidedAt: Sample.now))
         inbox.note(session: list.chats.rows[0].id, questions: [decided], secretRequests: [])
 
         #expect(inbox.count == 0)
@@ -253,36 +228,32 @@ struct InboxRequestsTests {
         #expect(list.chats.rows.first { $0.id == session.id }?.openRequests == 1)
     }
 
-    @Test func answeringFromTheChatsModelSettlesTheInbox() async throws {
+    @Test func answeringOrDecliningFromTheChatsModelSettlesTheInbox() async throws {
         let asked = question(1)
-        let session = chat("Asks", minutesAgo: 1, questions: [asked])
+        let secret = Sample.secretRequest()
+        let session = chat("Asks", minutesAgo: 1, questions: [asked], secretRequests: [secret])
         let (service, list, inbox) = make([session])
         await list.chats.refresh()
         await inbox.refresh()
-        #expect(inbox.count == 1)
+        #expect(inbox.count == 2)
 
         let model = inbox.model(for: session.id)
         model.updateQuestionDraft(for: asked) { $0.toggleOption(0, for: asked.questions[0], at: 0) }
-        let task = try #require(model.submitQuestion(asked))
-        await task.value
+        let answerTask = try #require(model.submitQuestion(asked))
+        await answerTask.value
 
-        #expect(inbox.count == 0)
+        #expect(inbox.count == 1)
         #expect(service.calls(to: .answerQuestion).count == 1)
         #expect(inbox.model(for: session.id) === model, "one model per chat")
-    }
 
-    @Test func declineFromTheInboxGoesThroughTheSameModel() async throws {
-        let secret = Sample.secretRequest()
-        let session = chat("Needs a key", minutesAgo: 1, secretRequests: [secret])
-        let (service, list, inbox) = make([session])
-        await list.chats.refresh()
-        await inbox.refresh()
-
-        let task = try #require(inbox.model(for: session.id).declineSecret(secret))
-        await task.value
+        let declineTask = try #require(model.declineSecret(secret))
+        await declineTask.value
 
         #expect(inbox.count == 0)
-        #expect(service.calls(to: .answerSecretRequest) == [.answerSecretRequest(secret.id, session.id, hosts: nil, valueLength: 0)])
+        #expect(
+            service.calls(to: .answerSecretRequest) == [
+                .answerSecretRequest(secret.id, session.id, hosts: nil, valueLength: 0)
+            ])
     }
 }
 

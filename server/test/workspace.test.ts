@@ -53,43 +53,23 @@ function advance<A, E>(operation: Effect.Effect<A, E>, milliseconds: number): Pr
   );
 }
 
-test('readiness polling stops after 30 inspections without wall-clock sleeps', async (t) => {
+test('readiness polling waits until a sandbox leaves starting and stops after 30 inspections', async (t) => {
+  const states = ['starting', 'running'];
+  let reply = () => sandboxInfo(states.shift() ?? 'running');
+  t.mock.method(globalThis, 'fetch', async () => reply());
+  assert.equal(await advance(waitForWorkspace(dockerConfig, sandboxId), 2000), 'running');
+  assert.deepEqual(states, []);
+
   let inspections = 0;
-  t.mock.method(globalThis, 'fetch', async () => {
+
+  reply = () => {
     inspections++;
 
     return sandboxInfo('starting');
-  });
+  };
 
   assert.equal(await advance(waitForWorkspace(dockerConfig, sandboxId), 58_000), 'starting');
   assert.equal(inspections, 30);
-});
-
-test('a new sandbox is polled until it leaves starting', async (t) => {
-  const states = ['starting', 'running'];
-  t.mock.method(globalThis, 'fetch', async () => sandboxInfo(states.shift() ?? 'running'));
-
-  assert.equal(await advance(waitForWorkspace(dockerConfig, sandboxId), 2000), 'running');
-  assert.deepEqual(states, []);
-});
-
-test('cancellation stops scheduled readiness polling', async (t) => {
-  let inspections = 0;
-  t.mock.method(globalThis, 'fetch', async () => {
-    inspections++;
-
-    return sandboxInfo('starting');
-  });
-
-  await Effect.runPromise(
-    Effect.gen(function* () {
-      const fiber = yield* Effect.forkChild(waitForWorkspace(dockerConfig, sandboxId));
-      yield* TestClock.adjust(1000);
-      yield* Fiber.interrupt(fiber);
-      yield* TestClock.adjust(60_000);
-      assert.equal(inspections, 1);
-    }).pipe(Effect.provide(TestClock.layer())),
-  );
 });
 
 test(

@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 import Testing
 
 @testable import CloudSWE
@@ -7,17 +6,6 @@ import Testing
 /// A clock a test moves by hand, for stores that date what they hold.
 final class TestClock {
     var date = Sample.now
-}
-
-/// Keeps what a `.delay` asked to sleep, so no test waits on real time.
-nonisolated final class SleepRecorder: Sendable {
-    private let asked = Mutex<[Duration]>([])
-
-    var durations: [Duration] { asked.withLock { $0 } }
-
-    func sleep(_ duration: Duration) {
-        asked.withLock { $0.append(duration) }
-    }
 }
 
 extension SampleService {
@@ -28,11 +16,6 @@ extension SampleService {
     func chat(_ title: String) throws -> Session {
         let row = try #require(state.summaries.first { $0.title == title })
         return try state.session(row.id)
-    }
-
-    func conversation(_ title: String) throws -> ConversationRef {
-        let session = try chat(title)
-        return ConversationRef(session: session.id, conversation: session.activeConversationId)
     }
 }
 

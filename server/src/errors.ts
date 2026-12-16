@@ -10,7 +10,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 
 type ErrorParams = Record<string, string | number>;
 
-export const API_ERRORS = {
+const API_ERRORS = {
   unauthorized: { status: 401, message: 'You are not signed in. Check your access token and try again.' },
   api_not_configured: {
     status: 503,

@@ -28,7 +28,6 @@ async function orphanedCommand() {
   }, FAST);
 
   const active = await session.send('printf started; sleep 30; printf must-not-survive');
-
   const found = await waitFor(async () => identity);
   // The command runs in the sandbox before its writes fail.
   await waitFor(() => commandProgress(found));

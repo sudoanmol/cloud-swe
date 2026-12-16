@@ -41,17 +41,14 @@ struct ConversationStoreTests {
 
     // MARK: Rule 4: about 30 seconds without any event means the connection is dead
 
-    @Test func twentyNineSecondsOfSilenceDoNothing() async throws {
+    @Test func thirtySecondsOfSilenceCloseAndReopenTheStream() async throws {
         let store = try await liveStore()
         clock.advance(by: .seconds(29))
         await settle()
         #expect(feed.opened.count == 1)
         #expect(store.connection == .live)
-    }
 
-    @Test func thirtySecondsOfSilenceCloseAndReopenTheStream() async throws {
-        let store = try await liveStore()
-        clock.advance(by: .seconds(30))
+        clock.advance(by: .seconds(1))
         try await eventually { feed.opened.count == 2 }
         try await eventually { feed.wasCancelled(0) }
         #expect(feed.opened[1].resume == .lastEventID("5"))
@@ -132,11 +129,14 @@ struct ConversationStoreTests {
         let store = try await liveStore()
         feed.send(.entries(after: "5", [try S.tool("6", try S.uncertain())]))
         try await eventually { store.entries.count == 4 }
+        store.reconnect()
+        #expect(feed.opened.last?.resume == .fresh)
+
         feed.fail(ServiceError.noAnswer)
         try await eventually { clock.waits == [.seconds(1)] }
         clock.advance(by: .seconds(1))
-        try await eventually { feed.opened.count == 2 }
-        #expect(feed.opened[1].resume == .fresh)
+        try await eventually { feed.opened.count == 3 }
+        #expect(feed.opened[2].resume == .fresh)
     }
 
     // MARK: Rule 10
@@ -201,6 +201,16 @@ struct ConversationStoreTests {
         await load.value
         #expect(store.entries.count == 3)
         #expect(store.canLoadOlder)
+    }
+
+    @Test func loadOlderSignedOutStopsTheStore() async throws {
+        let store = try await liveStore()
+        let load = Task { await store.loadOlder() }
+        try await eventually { feed.historyAsked.count == 1 }
+        feed.answerHistory(.failure(ServiceError.signedOut))
+        await load.value
+        #expect(store.connection == .signedOut)
+        try await eventually { feed.wasCancelled(0) && clock.sleeping == 0 }
     }
 
     /// The transcript's spinner asks from a task SwiftUI replaces when the connection changes. The task it cancels
@@ -287,16 +297,13 @@ struct ConversationStoreTests {
         try await eventually { store.connection == .live }
     }
 
-    @Test func reconnectTakesASnapshotWhileAnUncertainToolIsHeld() async throws {
+    @Test func reconnectAndForegroundGuardsRespectState() async throws {
         let store = try await liveStore()
-        feed.send(.entries(after: "5", [try S.tool("6", try S.uncertain())]))
-        try await eventually { store.entries.count == 4 }
-        store.reconnect()
-        #expect(feed.opened.last?.resume == .fresh)
-    }
+        store.foregrounded()
+        await settle()
+        #expect(feed.opened.count == 1)
+        #expect(store.connection == .live)
 
-    @Test func reconnectDoesNothingWhileStopped() async throws {
-        let store = try await liveStore()
         store.stop()
         store.reconnect()
         store.foregrounded()
@@ -323,14 +330,6 @@ struct ConversationStoreTests {
         try await eventually { clock.waits == [.seconds(30)] }
     }
 
-    @Test func comingBackToTheForegroundLeavesALiveStreamAlone() async throws {
-        let store = try await liveStore()
-        store.foregrounded()
-        await settle()
-        #expect(feed.opened.count == 1)
-        #expect(store.connection == .live)
-    }
-
     @Test func aRefusalStopsTheStoreUntilStartedAgain() async throws {
         let store = try await liveStore()
         let message = "That conversation doesn't exist in this session."
@@ -346,9 +345,10 @@ struct ConversationStoreTests {
         #expect(feed.opened[1].resume == .lastEventID("5"))
     }
 
-    @Test func aServerErrorIsRetriedNotRefused() async throws {
+    @Test(arguments: [408, 429, 500])
+    func transientHttpErrorsAreRetriedNotRefused(status: Int) async throws {
         let store = try await liveStore()
-        feed.fail(ServiceError.api(code: .known(.internalError), message: "Something went wrong.", status: 500))
+        feed.fail(ServiceError.api(code: .known(.internalError), message: "Try again.", status: status))
         try await eventually { clock.waits == [.seconds(1)] }
         #expect(store.connection == .reconnecting)
     }

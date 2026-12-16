@@ -36,6 +36,28 @@ import Testing
         #expect(later.isUnread(Sample.summary(id: "other", updatedAt: start.addingTimeInterval(30))))
     }
 
+    @Test func markReadIsMonotonicAndResetClearsPersistedState() {
+        let store = defaults()
+        let state = ReadState(defaults: store, now: start)
+        let chat = Sample.summary(id: "c1", updatedAt: start.addingTimeInterval(120))
+        state.markRead(chat)
+        // An older timestamp must not roll back the read marker.
+        state.markRead(chat.id, updatedAt: start.addingTimeInterval(60))
+        #expect(!state.isUnread(chat))
+
+        // Never opened, and changed after the first launch: unread until a reset moves the baseline.
+        let unopened = Sample.summary(id: "c2", updatedAt: start.addingTimeInterval(60))
+        #expect(state.isUnread(unopened))
+        #expect(store.dictionary(forKey: "readState.seen") != nil)
+
+        state.reset()
+        #expect(store.dictionary(forKey: "readState.seen") == nil)
+        // After reset, a new launch gets a fresh baseline at its own `now`.
+        let next = ReadState(defaults: store, now: start.addingTimeInterval(300))
+        #expect(!next.isUnread(chat))
+        #expect(!next.isUnread(unopened))
+    }
+
     @Test func aChatReadUpToTheBaselineIsNotWrittenDown() {
         let store = defaults()
         let state = ReadState(defaults: store, now: start)

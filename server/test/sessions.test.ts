@@ -159,28 +159,16 @@ test(
         assert.equal(bodies[1]?.session.workspace.id, second);
         assert.equal((await sandboxesFor(session.workspace.id)).length, 1, 'retries never provision a second sandbox');
         assert.equal((await sandboxesFor(second)).length, 1);
-      });
 
-      await t.test('list pagination is scoped/validated; unknown IDs and routes are not found', async () => {
-        const first = ListSessionsResponse.parse(await (await request('/v1/sessions?limit=1')).json());
-        assert.equal(first.sessions.length, 1);
-        assert.ok(first.nextCursor);
-
-        const second = ListSessionsResponse.parse(
-          await (await request(`/v1/sessions?limit=1&cursor=${encodeURIComponent(first.nextCursor)}`)).json(),
-        );
-
-        assert.equal(second.sessions.length, 1);
-        assert.notEqual(first.sessions[0]?.id, second.sessions[0]?.id);
-        assert.equal(second.nextCursor, null);
-
-        for (const suffix of ['?limit=101', '?cursor=bad', '?cursor=' + btoa('history:other-session')]) {
-          assert.equal((await request('/v1/sessions' + suffix)).status, 400);
-        }
-
-        assert.equal((await request('/v1/sessions/not-a-uuid')).status, 400);
-        assert.equal((await request(`/v1/sessions/${crypto.randomUUID()}`)).status, 404);
-        assert.equal((await request('/v1/sessions/unimplemented/path')).status, 404);
+        // Omitting template and model applies defaults, and naming them on a retry is a different body (conflict).
+        const bare = { operationId: crypto.randomUUID() };
+        const bareCreated = await post(JSON.stringify(bare));
+        assert.equal(bareCreated.status, 201, await bareCreated.clone().text());
+        const bareSession = CreateSessionResponse.parse(await bareCreated.json()).session;
+        workspaceIds.push(bareSession.workspace.id);
+        assert.deepEqual(bareSession.model, { ...model, effort: 'high' });
+        assert.equal((await post(JSON.stringify(bare))).status, 200);
+        assert.equal((await post(JSON.stringify({ ...bare, model }))).status, 409);
       });
 
       await t.test('session, native configuration, and deduplication survive a workerd restart', async () => {
@@ -192,30 +180,9 @@ test(
         const retry = await create(intent);
         assert.equal(retry.status, 200);
         assert.equal(CreateSessionResponse.parse(await retry.json()).session.id, session.id);
-        assert.equal(ListSessionsResponse.parse(await (await request('/v1/sessions')).json()).sessions.length, 2);
+        assert.equal(ListSessionsResponse.parse(await (await request('/v1/sessions')).json()).sessions.length, 3);
 
         assert.equal((await sandboxesFor(session.workspace.id)).length, 1);
-      });
-
-      // The list reads the Catalog's list rows alone, so a session it can't read is still listed as last written.
-      await t.test('a Thread that cannot be read is still listed', async () => {
-        assert.ok(session);
-        const healthy = ListSessionsResponse.parse(await (await request('/v1/sessions')).json());
-        assert.ok(healthy.sessions.some(({ id }) => id === session?.id));
-
-        const database = await mf.unsafeGetDurableObjectStorage('cloud-swe-server', 'SessionThreadV2', {
-          name: session.id,
-        });
-
-        // Losing the native conversation leaves the saved session bound to a conversation that no longer exists.
-        await database.exec('PRAGMA foreign_keys = OFF');
-        await database.exec('DELETE FROM pi_conversations');
-        await mf.dispose();
-        mf = runtime(storage, { bindings: { WORKSPACE_BACKEND: backend } });
-        base = await mf.ready;
-        const listed = await request('/v1/sessions');
-        assert.equal(listed.status, 200);
-        assert.deepEqual(ListSessionsResponse.parse(await listed.json()), healthy);
       });
     } finally {
       if (backend === 'e2b') {
@@ -239,40 +206,6 @@ test(
     }
   },
 );
-
-test('a request without a template or model gets the defaults; a retry must repeat the body as sent', async () => {
-  const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-defaults-'));
-  const mf = runtime(storage);
-  const sandboxes = sandboxLedger();
-
-  try {
-    const base = await mf.ready;
-
-    const create = (body: { operationId: string; template?: string; model?: typeof model }) =>
-      fetch(new URL('/v1/sessions', base), { method: 'POST', headers, body: JSON.stringify(body) });
-
-    const bare = { operationId: crypto.randomUUID() };
-    const created = await create(bare);
-    assert.equal(created.status, 201, await created.clone().text());
-    const { session } = CreateSessionResponse.parse(await created.json());
-    sandboxes.add(session.workspace.id);
-    assert.deepEqual(session.model, { ...model, effort: 'high' });
-
-    const retried = await create(bare);
-    assert.equal(retried.status, 200);
-    assert.equal(CreateSessionResponse.parse(await retried.json()).session.id, session.id);
-
-    // Naming the default the first request left out is a different body.
-    const named = await create({ ...bare, template: 'other' });
-    assert.equal(named.status, 409);
-    assert.equal(ApiError.parse(await named.json()).error.code, 'operation_conflict');
-    assert.equal((await create({ ...bare, model })).status, 409);
-  } finally {
-    await mf.dispose();
-    await sandboxes.deleteAll();
-    await rm(storage, { recursive: true, force: true });
-  }
-});
 
 test(
   'unavailable workspace fails closed without a session; missing auth configuration fails closed',

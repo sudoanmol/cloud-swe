@@ -60,6 +60,11 @@ test(
       await send('printf once >> launches.txt; sleep 0.3; cat launches.txt');
       assert.equal((await settled()).run.kind, 'completed');
       assert.equal(dispatches().length, 1, 'a missing dispatch receipt never redispatches the shell');
+      assert.doesNotMatch(
+        DockerCommand.parse(JSON.parse(rig.requests('POST', /\/commands$/)[0]?.body ?? '{}')).command,
+        /"timeoutSeconds"/,
+        'no default timeout',
+      );
       assert.match(lastOutput(), /once/);
 
       await send('printf restart-once >> restart.txt; printf before-restart; sleep 2; cat restart.txt');
@@ -197,42 +202,12 @@ test(
       const started = Date.now();
       const cancelled = await session.post('/cancel', { operationId: crypto.randomUUID(), runId: active.runId });
       assert.equal(cancelled.status, 202, await cancelled.clone().text());
-      assert.ok(Date.now() - started < 4_000, 'cancellation does not wait out the watch limit');
+      assert.ok(Date.now() - started < 3_000, 'cancellation does not wait out the watch limit');
       assert.equal((await session.settled()).run.kind, 'cancelled');
 
       await session.send('printf successor');
       assert.equal((await session.settled()).run.kind, 'completed');
       assert.match(session.lastResult()?.output ?? '', /successor/);
-    } finally {
-      await session.close();
-    }
-  },
-);
-
-test(
-  'a background process holding stdout does not block completion; a command without a timeout gets none',
-  { timeout: 30_000 },
-  async () => {
-    let dispatched = '';
-
-    const session = await commandSession(({ path, body }) => {
-      if (path.endsWith('/commands')) dispatched = body;
-
-      return undefined;
-    });
-
-    try {
-      const started = Date.now();
-      await session.send('sleep 25 & printf started');
-      assert.equal((await session.settled()).run.kind, 'completed');
-      assert.ok(Date.now() - started < 10_000, 'completion follows the shell, not its background child');
-      assert.equal(session.lastResult()?.isError, false);
-      assert.match(session.lastResult()?.output ?? '', /started/);
-      assert.doesNotMatch(
-        DockerCommand.parse(JSON.parse(dispatched)).command,
-        /"timeoutSeconds"/,
-        'no default timeout',
-      );
     } finally {
       await session.close();
     }

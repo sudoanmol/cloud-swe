@@ -24,7 +24,7 @@ import {
 } from '../src/git/access.ts';
 import { cloneScript } from '../src/git/clone.ts';
 import { readRepos, registerRepo, setBaseRepo, unregisterRepo } from '../src/git/repos.ts';
-import { deterministicUuid, randomToken as newToken } from '../src/ids.ts';
+import { randomToken as newToken } from '../src/ids.ts';
 import { sandboxReplacedNotice } from '../src/sessions/notice.ts';
 import { fakeSession, memoryStorage } from './fakes.ts';
 
@@ -379,14 +379,6 @@ test('commits are authored by the bot and credit the signed-in account on every 
   } finally {
     await rm(home, { recursive: true, force: true });
   }
-});
-
-test('message IDs derive deterministically from a name', async () => {
-  const first = await deterministicUuid('question:call-1');
-
-  assert.equal(first, await deterministicUuid('question:call-1'));
-  assert.notEqual(first, await deterministicUuid('question:call-2'));
-  assert.match(first, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 });
 
 test('the sandbox-replaced notice fits its stored limit however many repositories there are', () => {

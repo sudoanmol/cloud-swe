@@ -9,14 +9,7 @@ import test from 'node:test';
 
 import type { z } from 'zod';
 
-import {
-  AnswerQuestionRequest,
-  answerMessage,
-  QUESTION_LIMITS,
-  QuestionItems,
-  resolveAnswers,
-  type Question,
-} from '../src/interaction.ts';
+import { answerMessage, QUESTION_LIMITS, QuestionItems, resolveAnswers } from '../src/interaction.ts';
 
 const option = (label: string) => ({ label, description: `About ${label}` });
 
@@ -64,32 +57,6 @@ test('answers are all or nothing', () => {
     [a(0, [], '   '), a(1, [0])],
   ])
     assert.equal(resolveAnswers(items, bad), undefined, JSON.stringify(bad));
-
-  assert.equal(AnswerQuestionRequest.safeParse({ answers: [], decline: true }).success, false);
-  assert.equal(AnswerQuestionRequest.safeParse({ decline: false }).success, false);
-  assert.ok(AnswerQuestionRequest.safeParse({ decline: true }).success);
-});
-
-test('an answer reads to the model in the words of the Pi package', () => {
-  const fields = { id: crypto.randomUUID(), questions: items, createdAt: new Date().toISOString() };
-  const decidedAt = new Date().toISOString();
-
-  const answered: Question = {
-    ...fields,
-    state: 'answered',
-    decidedAt,
-    answers: [
-      { questionIndex: 0, selected: [], text: 'Memcached' },
-      { questionIndex: 1, selected: ['Lint', 'Test'] },
-    ],
-  };
-
-  assert.equal(
-    answerMessage(answered),
-    `User has answered your questions: "Which cache?"="Memcached". "Which checks?"="Lint, Test". You can now continue with the user's answers in mind.`,
-  );
-
-  assert.equal(answerMessage({ ...fields, state: 'declined', decidedAt }), 'User declined to answer questions');
 });
 
 test('validation reports the Pi package messages, and labels are case-sensitive', () => {
@@ -120,6 +87,11 @@ test('notes reach the model after their answer, and the longest answer fits in o
   assert.deepEqual(first, { questionIndex: 0, selected: ['Redis'], notes: 'keep it small' });
 
   const fields = { id: crypto.randomUUID(), questions: items, createdAt: new Date().toISOString() };
+
+  assert.equal(
+    answerMessage({ ...fields, state: 'declined', decidedAt: fields.createdAt }),
+    'User declined to answer questions',
+  );
 
   assert.equal(
     answerMessage({

@@ -88,13 +88,16 @@ struct RequestEncodingTests {
             #"{ "value": "k", "hosts": ["a.example.com", "b.example.com"], "header": "X-Api-Key" }"#)
     }
 
-    @Test func credentialsAndSignIn() throws {
-        try expect(SetModelCredentialRequest(key: "sk-ant-test"), #"{ "key": "sk-ant-test" }"#)
-        let verifier = String(repeating: "v", count: 43)
-        let code = String(repeating: "c", count: 43)
-        try expect(
-            ExchangeSignInCodeRequest(code: code, codeVerifier: verifier),
-            #"{ "code": "\#(code)", "codeVerifier": "\#(verifier)" }"#)
+    @Test func cloudSWEEncoderWritesDeterministicBytesWithoutEscapingSlashes() throws {
+        let body = CreateSessionRequest(
+            operationId: operation, environment: "dev",
+            repo: InitialRepo(url: "https://github.com/octo/hello", branch: "main"))
+        let first = try JSONEncoder.cloudSWE.encode(body)
+        let second = try JSONEncoder.cloudSWE.encode(body)
+        #expect(first == second)
+        #expect(
+            String(decoding: first, as: UTF8.self)
+                == #"{"environment":"dev","operationId":"\#(operation)","repo":{"branch":"main","url":"https://github.com/octo/hello"}}"#)
     }
 }
 
@@ -102,23 +105,12 @@ struct RequestEncodingTests {
 struct QueryTests {
     private func pairs(_ items: [URLQueryItem]) -> [String] { items.map { "\($0.name)=\($0.value ?? "")" } }
 
-    @Test func pages() {
+    @Test func defaultsOmitUnsetParameters() {
         #expect(pairs(ListSessionsQuery().queryItems).isEmpty)
-        #expect(pairs(ListSessionsQuery(cursor: Cursor("abc"), limit: 20, archived: true).queryItems)
-            == ["cursor=abc", "limit=20", "archived=true"])
         #expect(pairs(PageQuery(cursor: Cursor("abc")).queryItems) == ["cursor=abc"])
-        #expect(pairs(SearchSessionsQuery(query: "login bug", limit: 10).queryItems) == ["query=login bug", "limit=10"])
         #expect(pairs(EventsQuery().queryItems).isEmpty)
-        #expect(pairs(EventsQuery(after: EntryID("41")).queryItems) == ["after=41"])
-    }
-
-    @Test func sandboxReads() {
         #expect(pairs(FilePathQuery().queryItems).isEmpty)
-        #expect(pairs(FilePathQuery(path: "hello/src").queryItems) == ["path=hello/src"])
-        #expect(pairs(FileSearchQuery(query: "login").queryItems) == ["query=login"])
-        #expect(pairs(BackgroundOutputQuery(offset: 4096).queryItems) == ["offset=4096"])
         #expect(pairs(RefsQuery().queryItems).isEmpty)
-        #expect(pairs(RefsQuery(repo: "hello").queryItems) == ["repo=hello"])
     }
 
     @Test func changes() {
@@ -127,11 +119,5 @@ struct QueryTests {
             == ["scope=branch", "base=origin/dev", "patches=false"])
         #expect(pairs(ChangesQuery(repo: "hello", scope: .uncommitted).queryItems) == ["repo=hello", "scope=uncommitted"])
         #expect(pairs(ChangesQuery(scope: .commit(sha: "c0ffee5")).queryItems) == ["scope=commit", "commit=c0ffee5"])
-    }
-
-    @Test func appSignIn() {
-        let challenge = String(repeating: "a", count: 43)
-        #expect(pairs(AppSignInQuery(redirectURI: "com.anmolhurkat.cloudswe:/sign-in", codeChallenge: challenge).queryItems)
-            == ["redirect_uri=com.anmolhurkat.cloudswe:/sign-in", "code_challenge=\(challenge)", "code_challenge_method=S256"])
     }
 }

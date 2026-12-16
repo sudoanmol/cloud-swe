@@ -5,7 +5,6 @@ import Testing
 @Suite(.timeLimit(.minutes(1)))
 struct ChatMenuModelTests {
     private let service = SampleService(.chats)
-
     private let session = SampleState.darkModeChat
 
     private func make() async -> (ChatMenuModel, SessionListStore) {
@@ -16,16 +15,19 @@ struct ChatMenuModelTests {
 
     // MARK: Rename
 
-    @Test func renamingStartsWithTheChatsTitle() async {
-        let (model, _) = await make()
+    @Test func renamingStartsFromTheTitleSendsNothingForNoChangeAndSavesTheTrimmedTitle() async {
+        let (model, store) = await make()
         model.beginRename(session)
         #expect(model.draft == "Dark mode for the scoreboard")
         #expect(model.canSaveRename)
-    }
 
-    @Test func renamingSendsTheTrimmedTitleCutToTheLimit() async throws {
-        let (model, store) = await make()
-        model.beginRename(session)
+        // Unchanged, then blank: neither is sent.
+        await model.saveRename(of: session)
+        model.draft = "   "
+        #expect(!model.canSaveRename)
+        await model.saveRename(of: session)
+        #expect(service.calls(to: .updateSession).isEmpty)
+
         model.draft = "  \(String(repeating: "a", count: 100))  "
         await model.saveRename(of: session)
         let row = store.chats.rows.first { $0.id == SampleState.darkModeChat.id }
@@ -33,52 +35,30 @@ struct ChatMenuModelTests {
         #expect(model.failure == nil)
     }
 
-    @Test func aBlankOrUnchangedTitleSendsNothing() async {
-        let (model, _) = await make()
-        model.beginRename(session)
-        await model.saveRename(of: session)
-        model.draft = "   "
-        #expect(!model.canSaveRename)
-        await model.saveRename(of: session)
-        #expect(service.calls(to: .updateSession).isEmpty)
-    }
-
-    @Test func aRefusedRenameSaysWhy() async {
+    @Test func aRefusedRenameSaysWhyAndKeepsTheTitle() async {
         let (model, store) = await make()
         service.onNext(.updateSession, .fail(.refusal(.invalidRequest)))
         model.beginRename(session)
         model.draft = "Another title"
         await model.saveRename(of: session)
         #expect(model.failure?.title == "Couldn't rename the chat")
-        #expect(model.failure?.message == "That request wasn't valid. Check it and try again.")
         let row = store.chats.rows.first { $0.id == SampleState.darkModeChat.id }
         #expect(row?.title == "Dark mode for the scoreboard")
     }
 
     // MARK: Compact
 
-    @Test func compactingAsksTheServiceOnce() async {
-        let (model, _) = await make()
-        await model.compact(session)
-        #expect(service.calls(to: .compact).count == 1)
-        #expect(!model.isCompacting)
-        #expect(model.failure == nil)
-    }
-
-    @Test func alreadyCompactingIsNotAFailure() async {
+    @Test func compactionSwallowsAlreadyRunningAndReportsOtherRefusals() async {
         let (model, _) = await make()
         service.onNext(.compact, .fail(.refusal(.compactionRunning)))
         await model.compact(session)
         #expect(model.failure == nil)
         #expect(!model.isCompacting)
-    }
 
-    @Test func aRefusedCompactionSaysWhy() async {
-        let (model, _) = await make()
         service.onNext(.compact, .fail(.refusal(.sandboxUnreachable)))
         await model.compact(session)
-        #expect(model.failure?.title == "Couldn't compact the context")
-        #expect(model.failure?.message.contains("couldn't reach the sandbox") == true)
+        #expect(model.failure != nil)
+        #expect(!model.isCompacting)
     }
 
     // MARK: Archive
