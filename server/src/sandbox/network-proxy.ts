@@ -232,15 +232,18 @@ export function networkProxyRoutes(app: Hono<{ Bindings: Env }>) {
     const url = new URL(request.url);
     const [, sessionId, host, path] = PATH.exec(url.pathname) ?? [];
 
-    // GitHub's API hosts are the platform's own route; a network secret may never name them, so `Hostname` refuses them.
-    if (!sessionId || !host || !(GITHUB_API_HOSTS.includes(host) || Hostname.safeParse(host).success))
-      return text(404, 'Not found');
     const websocket = request.headers.get('upgrade')?.toLowerCase() === 'websocket';
     const nonce = request.headers.get(NONCE_HEADER) ?? '';
+    // A refusal on the HTTP path is trailed whenever the request sent a valid nonce, so the sandbox's client reads its
+    // reason. Without one the daemon has nothing to check a trailer against, and drops the connection.
+    const trailed = !websocket && NONCE.test(nonce);
+    const refuse = trailed ? refusal(nonce) : text;
 
-    if (!websocket && !NONCE.test(nonce)) return text(400, 'Missing or invalid nonce');
-    // From here on, a refusal on the HTTP path is trailed so the sandbox's client reads its reason.
-    const refuse = websocket ? text : refusal(nonce);
+    // GitHub's API hosts are the platform's own route; a network secret may never name them, so `Hostname` refuses them.
+    if (!sessionId || !host || !(GITHUB_API_HOSTS.includes(host) || Hostname.safeParse(host).success))
+      return refuse(404, 'Not found');
+
+    if (!websocket && !trailed) return text(400, 'Missing or invalid nonce');
     const token = request.headers.get(TOKEN_HEADER);
 
     if (!token) return refuse(401, 'Missing network token');

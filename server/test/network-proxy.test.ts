@@ -351,8 +351,16 @@ test('the /net route swaps network secrets for approved hosts only', { timeout: 
       const tokenless = await raw(base, net('/echo'), { 'x-cloud-swe-nonce': nonce });
       assert.equal(tokenless.status, 401);
       assert.equal(trailed(tokenless.body), 'Missing network token\n');
-      assert.equal((await raw(base, `/net/${session.id}/127.0.0.1/echo`, routing)).status, 404);
-      assert.equal((await raw(base, `/net/not-a-session/${HOST}/echo`, routing)).status, 404);
+
+      // A path the route doesn't know is refused with its reason too, since the request carried a nonce.
+      for (const path of [`/net/${session.id}/127.0.0.1/echo`, `/net/not-a-session/${HOST}/echo`]) {
+        const unknown = await raw(base, path, routing);
+        assert.equal(unknown.status, 404);
+        assert.equal(trailed(unknown.body), 'Not found\n');
+      }
+
+      const bare = await raw(base, `/net/not-a-session/${HOST}/echo`, {});
+      assert.deepEqual([bare.status, bare.body.toString()], [404, 'Not found\n'], 'and untrailed without one');
       assert.equal((await raw(base, `/net/${crypto.randomUUID()}/${HOST}/echo`, routing)).status, 401);
     });
 
