@@ -270,6 +270,43 @@ struct BackgroundOutputModelTests {
         #expect(model.text.hasSuffix("the end"))
     }
 
+    @Test func aLineAsLongAsTheLogStaysWhenItsNewlineArrives() async throws {
+        let (state, session, command) = running()
+        let line = String(repeating: "a", count: BackgroundOutputModel.keptBytes)
+        var long = state
+        long.outputs[command.id] = Sample.backgroundOutput(line, command: command)
+        let service = SampleService(long)
+        let model = BackgroundOutputModel(session: session.id, commandID: command.id, service: service)
+        await model.load()
+        #expect(model.text == line)
+
+        service.update { $0.outputs[command.id] = Sample.backgroundOutput(line + "\n", command: command) }
+        await model.refresh()
+        #expect(model.isTrimmed)
+        #expect(model.text.utf8.count == BackgroundOutputModel.keptBytes, "only the one byte over the limit went")
+        #expect(model.text.hasSuffix("aaa\n"))
+    }
+
+    @Test func aCutLandsBetweenCharactersAndTheCountStaysRight() async throws {
+        let (state, session, command) = running()
+        // One byte over the limit, in two-byte letters: the cut would land in the middle of the first one.
+        let first = String(repeating: "é", count: BackgroundOutputModel.keptBytes / 2) + "x"
+        var long = state
+        long.outputs[command.id] = Sample.backgroundOutput(first, command: command)
+        let service = SampleService(long)
+        let model = BackgroundOutputModel(session: session.id, commandID: command.id, service: service)
+        await model.load()
+        #expect(!model.text.unicodeScalars.contains("\u{FFFD}"))
+        #expect(model.text.utf8.count == BackgroundOutputModel.keptBytes - 1, "the whole letter went, not half of it")
+        #expect(model.text.hasSuffix("éx"))
+
+        service.update { $0.outputs[command.id] = Sample.backgroundOutput(first + "yy", command: command) }
+        await model.refresh()
+        #expect(!model.text.unicodeScalars.contains("\u{FFFD}"))
+        #expect(model.text.utf8.count == BackgroundOutputModel.keptBytes - 1)
+        #expect(model.text.hasSuffix("éxyy"))
+    }
+
     @Test func followingStopsWhenTheServerNoLongerKnowsTheCommand() async {
         let (state, session, command) = running()
         let (model, service, waits) = following(state, session, command)

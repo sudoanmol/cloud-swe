@@ -149,24 +149,35 @@ final class BackgroundOutputModel {
         chunks = held
     }
 
+    /// Drops the oldest output past `keptBytes` and no more: whole chunks, then whole lines, then the front of a line
+    /// too long to keep whole. A line is never dropped when cutting its front is enough, so one long line followed by
+    /// a newline stays on screen.
     private func trim(_ held: inout [BackgroundOutputChunk]) {
         guard heldBytes > Self.keptBytes else { return }
         isTrimmed = true
-        while heldBytes > Self.keptBytes, held.count > 1 {
-            heldBytes -= held.removeFirst().bytes
+        var excess = heldBytes - Self.keptBytes
+        func drop(_ bytes: Int, from chunk: inout BackgroundOutputChunk) {
+            chunk.bytes -= bytes
+            heldBytes -= bytes
+            excess -= bytes
         }
-        // One chunk is left: its oldest lines go, then the front of a line too long to keep whole.
-        while heldBytes > Self.keptBytes, held[0].lines.count > 1 {
-            let line = held[0].lines.removeFirst()
-            held[0].bytes -= line.utf8.count + 1
-            heldBytes -= line.utf8.count + 1
+        while held.count > 1, held[0].bytes <= excess {
+            let bytes = held.removeFirst().bytes
+            heldBytes -= bytes
+            excess -= bytes
         }
-        if heldBytes > Self.keptBytes {
-            let excess = heldBytes - Self.keptBytes
-            held[0].lines[0] = String(decoding: held[0].lines[0].utf8.dropFirst(excess), as: UTF8.self)
-            held[0].bytes -= excess
-            heldBytes -= excess
+        // A line's newline goes with it.
+        while held[0].lines.count > 1, held[0].lines[0].utf8.count + 1 <= excess {
+            drop(held[0].lines.removeFirst().utf8.count + 1, from: &held[0])
         }
+        guard excess > 0 else { return }
+        // The cut moves on to the start of a character, so no half of one is left to draw as a replacement mark.
+        let line = held[0].lines[0].utf8
+        var cut = line.index(line.startIndex, offsetBy: excess, limitedBy: line.endIndex) ?? line.endIndex
+        while cut < line.endIndex, UTF8.isContinuation(line[cut]) { line.formIndex(after: &cut) }
+        let dropped = line.distance(from: line.startIndex, to: cut)
+        held[0].lines[0] = String(Substring(line[cut...]))
+        drop(dropped, from: &held[0])
     }
 
     private func newChunk(lines: [String] = [""]) -> BackgroundOutputChunk {
