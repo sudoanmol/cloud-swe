@@ -11,7 +11,7 @@ import { randomToken, sha256 } from '../ids.ts';
 import { sandboxCapability } from '../sandbox/egress.ts';
 import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
 import { platformPath, readRemoteFile, sandboxRoot, writeRemoteFile } from '../sandbox/remote.ts';
-import { type KvDeleter, type KvReader, type KvWriter, readParsed } from '../storage.ts';
+import type { KvReader, KvTransactions } from '../storage.ts';
 import { readSession, requireSession } from '../thread-store.ts';
 import { readRepos } from './repos.ts';
 
@@ -21,8 +21,9 @@ const REFRESH_MARGIN_MS = 20 * 60 * 1000;
 
 const KEY = 'gitAccess';
 
+// A regenerable capability: an unreadable row counts as none and is replaced.
 async function readAccess(storage: KvReader) {
-  return readParsed(storage, KEY, GitAccess);
+  return GitAccess.safeParse(await storage.get(KEY)).data;
 }
 
 /** The stored tokens, only when they were written into the sandbox `workspaceId`. */
@@ -33,24 +34,57 @@ async function accessFor(storage: KvReader, workspaceId: string) {
 }
 
 /**
- * Rotates the session's capability for the sandbox `workspaceId`. Every older token of that sandbox lasts until its own
- * expiry, for Git commands already running (a clone can outlive several rotations); only the newest GIT_TOKEN_LIMIT are
- * kept. A replaced sandbox's tokens are dropped.
+ * Changes the tokens of the sandbox `workspaceId` in one transaction, so two rotations at once each change the row the
+ * other left. Anything awaited outside storage, such as a hash, is done before this is called.
  */
-export async function storeToken(storage: KvReader & KvWriter, workspaceId: string, token: string): Promise<void> {
-  const kept = (await accessFor(storage, workspaceId))?.tokens ?? [];
-  const unexpired = kept.filter((known) => known.expiresAt > Date.now());
-  const tokens = [...unexpired, { hash: await sha256(token), expiresAt: Date.now() + TTL_MS }].slice(-GIT_TOKEN_LIMIT);
+async function changeTokens(
+  storage: KvTransactions,
+  workspaceId: string,
+  change: (tokens: GitAccess['tokens']) => GitAccess['tokens'],
+): Promise<void> {
+  await storage.transaction(async (tx) => {
+    const tokens = change((await accessFor(tx, workspaceId))?.tokens ?? []);
 
-  await storage.put(KEY, GitAccess.parse({ workspaceId, tokens }));
+    if (tokens.length === 0) await tx.delete(KEY);
+    else await tx.put(KEY, GitAccess.parse({ workspaceId, tokens }));
+  });
 }
 
 /**
- * Whether the sandbox `workspaceId` needs a new token: it has none, or its newest is close enough to expiry that a long
- * Git command could outlive it.
+ * Stages a new token for the sandbox `workspaceId`, valid at once and not yet its installed one. Every older token of
+ * that sandbox lasts until its own expiry, for Git commands already running (a clone can outlive several rotations);
+ * only the newest GIT_TOKEN_LIMIT are kept. A replaced sandbox's tokens are dropped.
+ */
+export async function stageToken(storage: KvTransactions, workspaceId: string, token: string): Promise<void> {
+  const staged = { hash: await sha256(token), expiresAt: Date.now() + TTL_MS, installed: false };
+
+  await changeTokens(storage, workspaceId, (tokens) =>
+    [...tokens.filter((known) => known.expiresAt > Date.now()), staged].slice(-GIT_TOKEN_LIMIT),
+  );
+}
+
+/** Records that the sandbox's git config holds `token`. */
+export async function confirmToken(storage: KvTransactions, workspaceId: string, token: string): Promise<void> {
+  const hash = await sha256(token);
+
+  await changeTokens(storage, workspaceId, (tokens) =>
+    tokens.map((known) => (known.hash === hash ? { ...known, installed: true } : known)),
+  );
+}
+
+/** Drops a token whose config write failed, and no other: a rotation that succeeded meanwhile keeps its own. */
+async function revokeToken(storage: KvTransactions, workspaceId: string, token: string): Promise<void> {
+  const hash = await sha256(token);
+
+  await changeTokens(storage, workspaceId, (tokens) => tokens.filter((known) => known.hash !== hash));
+}
+
+/**
+ * Whether the sandbox `workspaceId` needs a new token: its config holds none, or the newest it holds is close enough to
+ * expiry that a long Git command could outlive it. A token staged by a rotation that never finished doesn't count.
  */
 export async function tokenExpiring(storage: KvReader, workspaceId: string): Promise<boolean> {
-  const newest = (await accessFor(storage, workspaceId))?.tokens.at(-1);
+  const newest = (await accessFor(storage, workspaceId))?.tokens.findLast((known) => known.installed);
 
   return !newest || newest.expiresAt - Date.now() < REFRESH_MARGIN_MS;
 }
@@ -99,29 +133,17 @@ export async function gitCapability(
 
 const gitConfigPath = (root: string) => platformPath(root, 'git.config');
 
-async function revokeToken(
-  storage: KvReader & KvWriter & KvDeleter,
-  workspaceId: string,
-  token: string,
-): Promise<void> {
-  const access = await accessFor(storage, workspaceId);
-
-  if (!access) return;
-  const hash = await sha256(token);
-  const tokens = access.tokens.filter((known) => known.hash !== hash);
-
-  if (tokens.length === 0) await storage.delete(KEY);
-  else await storage.put(KEY, GitAccess.parse({ workspaceId, tokens }));
-}
-
-/** Mints a new token, stores its hash before the sandbox can read it, and writes the sandbox git config. */
+/**
+ * Mints a new token and writes the sandbox git config. The hash is stored before the write, so a Git command that reads
+ * the new config is never refused, and the token counts as the sandbox's own only after the write is known to have
+ * landed: a restart in between leaves a token `tokenExpiring` ignores, so the next refresh rotates again.
+ */
 async function rotate(host: ToolHost, workspace: WorkspaceRecord, root: string): Promise<void> {
   const url = publicUrl(host.env);
 
   if (!url) throw new Error('PUBLIC_URL is not configured');
   const token = randomToken();
-  // Store before writing so a concurrent Git command reading the new config never gets 401 before the hash lands.
-  await storeToken(host.storage, workspace.id, token);
+  await stageToken(host.storage, workspace.id, token);
 
   try {
     await writeRemoteFile(
@@ -132,10 +154,12 @@ async function rotate(host: ToolHost, workspace: WorkspaceRecord, root: string):
       AbortSignal.timeout(10_000),
     );
   } catch (error) {
-    // Drop the unwritten token so the next clone or keep-alive tick tries again instead of treating it as fresh.
+    // Failed rotations must not push working tokens out of the bounded list.
     await revokeToken(host.storage, workspace.id, token).catch(() => undefined);
     throw error;
   }
+
+  await confirmToken(host.storage, workspace.id, token);
 }
 
 /**

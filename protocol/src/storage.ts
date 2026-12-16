@@ -219,7 +219,13 @@ export const HistoryPosition = z.strictObject({
 export type HistoryPosition = z.infer<typeof HistoryPosition>;
 
 // Only the SHA-256 of the per-session Git capability token is stored.
-const GitToken = z.object({ hash: z.string().regex(/^[0-9a-f]{64}$/), expiresAt: z.number().nonnegative() });
+// `installed` turns true once the sandbox's git config is known to hold the token. Until then the token is valid, since
+// the write may have landed, but it never counts as the sandbox's current one.
+const GitToken = z.object({
+  hash: z.string().regex(/^[0-9a-f]{64}$/),
+  expiresAt: z.number().nonnegative(),
+  installed: z.boolean(),
+});
 
 // Every unexpired token stays valid, newest last, so a Git command that started under any of them can finish. Bounded.
 export const GIT_TOKEN_LIMIT = 16;
