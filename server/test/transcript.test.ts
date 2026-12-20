@@ -1,6 +1,6 @@
 /**
  * Path: server/test/transcript.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: History pagination (including tool arguments on older pages), stable IDs, cross-session cursor isolation and snapshot SSE survive reconnect and restart.
  */
 

@@ -1,6 +1,6 @@
 /**
  * Path: server/test/deletion-teardown.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: A deletion's claim and teardown, without a Worker: the claim removes the session row, and the teardown still stops the claimed conversation's run and closes Pi before it empties the Thread.
  */
 

@@ -1,6 +1,6 @@
 /**
  * Path: protocol/test/environments.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Security validation contracts for secret names, host allowlists, header tokens, control characters and write-only client views.
  */
 

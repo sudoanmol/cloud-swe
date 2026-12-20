@@ -1,6 +1,6 @@
 /**
  * Path: server/test/two-clients.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Two clients on one session see each other's messages, queued input, tool activity and renames sooner than the heartbeat, and both rebuild the server's snapshot.
  */
 

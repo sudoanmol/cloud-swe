@@ -1,6 +1,6 @@
 /**
  * Path: server/test/auth.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Only the allowed GitHub account can sign in and reach the API, from a browser or from the app with PKCE.
  */
 

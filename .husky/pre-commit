@@ -2,4 +2,4 @@ command -v gitleaks >/dev/null || { echo "gitleaks is required: brew install git
 gitleaks git --pre-commit --staged --redact --no-banner --log-level warn
 bun fmt --no-script --staged
 bun lint --no-script --staged --fix
-pnpm -s lint
+bun run --silent lint

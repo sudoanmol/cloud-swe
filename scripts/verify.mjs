@@ -1,6 +1,6 @@
 /**
  * Path: scripts/verify.mjs
- * Used by: package.json (pnpm verify).
+ * Used by: package.json (bun run verify).
  * Purpose: Model-checks every TLA+ configuration in specs/ with everystate. `Model.cfg` must pass. `Model.Switch.cfg` brings one bug or assumption back and lists only what that should break, so its failure is the intended one and shows the check can fail.
  */
 
@@ -25,13 +25,15 @@ function report(stdout) {
   }
 }
 
-for (const config of readdirSync('specs').filter((name) => name.endsWith('.cfg'))) {
+for (const config of readdirSync('specs')
+  .filter((name) => name.endsWith('.cfg'))
+  .toSorted()) {
   const [model, ...rest] = config.split('.');
   const mustFail = rest.length > 1;
 
   const { status, stdout, error } = spawnSync(
-    'everystate',
-    ['-json', '-workers', 'auto', '-config', config, `${model}.tla`],
+    'bun',
+    ['x', '--bun', 'everystate', '-json', '-workers', 'auto', '-config', config, `${model}.tla`],
     {
       cwd: 'specs',
       encoding: 'utf8',

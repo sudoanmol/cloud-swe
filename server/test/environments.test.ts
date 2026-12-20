@@ -1,6 +1,6 @@
 /**
  * Path: server/test/environments.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Account environments: storage limits, /v1/environments CRUD, conflicts, invalid values and hosts, DO row size, session binding, and that no response ever carries a network value or placeholder.
  */
 

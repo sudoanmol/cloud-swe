@@ -1,6 +1,6 @@
 /**
  * Path: server/test/sandbox-cap.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: The running-sandbox cap and TLA+ SandboxCap counterexample replays: what counts toward MAX_SANDBOXES at creation, resume, keep-alive and sweep races.
  */
 

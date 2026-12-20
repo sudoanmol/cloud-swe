@@ -1,7 +1,7 @@
 /**
  * Path: server/test/github-live.test.ts
- * Used by: pnpm test.
- * Purpose: Clones and pushes on real GitHub through the Worker's proxy, then opens, comments on and merges a pull request with `gh`, on the scratch repository; runs only with pnpm test --github, removes what it creates and reports how many requests GitHub answered with 429. With --e2b too, the sandbox is a real E2B one that reaches the Worker through a quick tunnel.
+ * Used by: bun run test.
+ * Purpose: Clones and pushes on real GitHub through the Worker's proxy, then opens, comments on and merges a pull request with `gh`, on the scratch repository; runs only with bun run test --github, removes what it creates and reports how many requests GitHub answered with 429. With --e2b too, the sandbox is a real E2B one that reaches the Worker through a quick tunnel.
  */
 
 import assert from 'node:assert/strict';

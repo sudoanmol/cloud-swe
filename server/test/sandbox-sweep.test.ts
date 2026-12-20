@@ -1,6 +1,6 @@
 /**
  * Path: server/test/sandbox-sweep.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: The Catalog's idle and orphan sandbox delete sweeps: re-reading current state mid-sweep, orphan Catalog isolation and retries, list-failure fail-safe, and in-flight create protection.
  */
 

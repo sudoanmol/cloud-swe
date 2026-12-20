@@ -6,7 +6,7 @@ description: "Model-check a design with TLA+ and everystate (no Java needed): wr
 # Formal verification with everystate
 
 In this repo: specs live in `specs/` at the root, one `.tla` per state machine with its `.cfg` files, and
-`pnpm verify` runs the checker there. `specs/SandboxCap.tla` is the worked example on our own code. This skill is
+`bun run verify` runs the checker there. `specs/SandboxCap.tla` is the worked example on our own code. This skill is
 copied from [mattzcarey/everystate](https://github.com/mattzcarey/everystate) (`skills/formal-verification`, 0.4.3).
 
 A test checks the cases someone thought to write. A model checker checks every order of steps in a
@@ -23,9 +23,9 @@ against the model" below).
 `everystate` is a TLA+ model checker with TLC's command line, output and exit codes, as one binary.
 
 ```sh
-pnpm exec everystate Spec.tla                       # reads Spec.cfg next to it
-pnpm exec everystate -config Other.cfg Spec.tla     # another configuration of the same spec
-pnpm exec everystate -json Spec.tla                 # one JSON object on the last line of stdout
+bun x everystate Spec.tla                       # reads Spec.cfg next to it
+bun x everystate -config Other.cfg Spec.tla     # another configuration of the same spec
+bun x everystate -json Spec.tla                 # one JSON object on the last line of stdout
 ```
 
 | Exit | Meaning |
@@ -82,8 +82,8 @@ server remembers the request key.
 
 ```sh
 cd example
-pnpm exec everystate Charge.tla                           # Idempotent = TRUE: exit 0, 29 distinct states
-pnpm exec everystate -config ChargeBroken.cfg Charge.tla  # Idempotent = FALSE: exit 12
+bun x everystate Charge.tla                           # Idempotent = TRUE: exit 0, 29 distinct states
+bun x everystate -config ChargeBroken.cfg Charge.tla  # Idempotent = FALSE: exit 12
 ```
 
 The broken configuration fails with this trace, which reads: the client sends, times out and sends
@@ -111,7 +111,7 @@ recording is a behaviour the spec allows. If it is not, the code took a step the
 a bug in the code, or a model that does not describe it.
 
 ```sh
-pnpm exec everystate conform -trace run.jsonl Spec.tla    # reads Spec.cfg, as for model checking
+bun x everystate conform -trace run.jsonl Spec.tla    # reads Spec.cfg, as for model checking
 ```
 
 **Record.** Log one JSON line per step of the model, at the place in the code where the step takes
@@ -172,8 +172,8 @@ retry; `example/charge-double.jsonl` is a run where the server charged again on 
 
 ```sh
 cd example
-pnpm exec everystate conform -trace charge-ok.jsonl Charge.tla       # exit 0
-pnpm exec everystate conform -trace charge-double.jsonl Charge.tla   # exit 20
+bun x everystate conform -trace charge-ok.jsonl Charge.tla       # exit 0
+bun x everystate conform -trace charge-double.jsonl Charge.tla   # exit 20
 ```
 
 ```
@@ -202,7 +202,7 @@ the code made it 2. Here the code is wrong. Against the model of a server that f
 same run is allowed and breaks the promise instead:
 
 ```sh
-pnpm exec everystate conform -trace charge-double.jsonl -config ChargeBroken.cfg Charge.tla   # exit 12
+bun x everystate conform -trace charge-double.jsonl -config ChargeBroken.cfg Charge.tla   # exit 12
 ```
 
 ```

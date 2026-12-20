@@ -1,6 +1,6 @@
 /**
  * Path: server/test/ended-run.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Once nothing runs, the session and its list row report the run of the message Pi placed last, as it ended: not a message taken back while it waited, not one left waiting behind a run that failed, and not a steer that ran before an earlier follow-up.
  */
 

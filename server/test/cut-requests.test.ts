@@ -1,6 +1,6 @@
 /**
  * Path: server/test/cut-requests.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: A rewind removes the questions and secret requests still waiting that were filed in the part it cuts, sends no outcome they still owe, and leaves those filed above the cut as they were; a request being decided or delivered counts as work, which refuses a rewind.
  */
 

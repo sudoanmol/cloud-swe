@@ -1,6 +1,6 @@
 /**
  * Path: server/test/network-proxy.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: The /net route against a fake provider: the swap in the named header only, the token, sandbox state and host checks, stripped headers, redirects relayed but never followed, redaction, the end-of-body trailer on replies and the Worker's own refusals, no retries, WebSockets, refusal while the sandbox is paused, and revocation when it is deleted or replaced.
  */
 

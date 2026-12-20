@@ -1,6 +1,6 @@
 /**
  * Path: ios/web/build.ts
- * Used by: none; run by `pnpm build` in ios/web.
+ * Used by: none; run by `bun run build` in ios/web.
  * Purpose: Bundles the code viewer page into ios/CloudSWE/CodeViewer/CodeViewer.bundle, which the app ships as is.
  */
 

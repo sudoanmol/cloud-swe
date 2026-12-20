@@ -1,6 +1,6 @@
 /**
  * Path: server/test/secret-answer-race.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: A secret request's outcome is delivered once: the first answer wins even while its Credentials call is in flight, and a delivered outcome is marked so nothing re-sends it.
  */
 

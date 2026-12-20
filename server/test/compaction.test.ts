@@ -1,6 +1,6 @@
 /**
  * Path: server/test/compaction.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Pi compaction at the threshold, on overflow, on failure, across a restart, by hand, and interaction with rewind.
  */
 

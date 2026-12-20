@@ -1,6 +1,6 @@
 /**
  * Path: server/test/git-clone-access.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: git_clone keeps a fresh token, reports only a Git access failure as unavailable, takes back the registration of a clone that never ran, reattaches to its command on a replay without preparing Git access again, and the keep-alive replaces a token during a long run.
  */
 

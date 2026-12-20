@@ -1,6 +1,6 @@
 /**
  * Path: server/test/web.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: The web tools: Firecrawl requests, URL safety, fixed failure messages, and saving a cut output whole in the sandbox.
  */
 

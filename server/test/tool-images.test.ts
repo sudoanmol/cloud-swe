@@ -1,6 +1,6 @@
 /**
  * Path: server/test/tool-images.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Every image a tool returns (`read`, a code-mode script's `image()`, a nested call) is stored in R2 under the session's prefix as an attachment: the model gets its URL, or a note for one it would refuse, the app gets `{ attachmentId, mediaType }` and its exact bytes, and no base64, key or bucket address reaches a response, log or Pi record.
  */
 

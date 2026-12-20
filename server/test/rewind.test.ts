@@ -1,6 +1,6 @@
 /**
  * Path: server/test/rewind.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Going back in a conversation over the public route: conversation addressing, unknown IDs, inactive-conversation isolation and cursor checks, what the fork holds (its messages' sent marks included) and what the model sees, cuts inside a tool round, retries and conflicts, refusals while not idle, the files-kept note, cut requests, and restarts.
  */
 

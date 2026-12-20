@@ -1,6 +1,6 @@
 /**
  * Path: server/test/environment-delivery.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Environment variables reach agent commands through the env file: edits apply to the next command only, the file is rewritten only on change, a replay doesn't sync, and the agent's own edits are replay-safe.
  */
 

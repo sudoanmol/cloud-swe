@@ -1,6 +1,6 @@
 /**
  * Path: server/test/event-frames.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: A burst of Pi publications coalesces into fewer SSE frames, ending on the final state.
  */
 

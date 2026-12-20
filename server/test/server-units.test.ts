@@ -1,6 +1,6 @@
 /**
  * Path: server/test/server-units.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Fast unit tests for core server primitives: singleFlight coalescing, sameRequest equality, name-derived message IDs, and follow-up delivery (one ID across retries), cut-request handling, visibility caps and in-flight tracking.
  */
 

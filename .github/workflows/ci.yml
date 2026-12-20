@@ -18,30 +18,25 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-          cache: pnpm
-      # Lint, typecheck and format run on Bun's built-in tools; pnpm still installs packages.
+      # Every check here runs on Bun, so this job has no Node.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      - run: pnpm install --frozen-lockfile
-      # The code viewer in ios/web is its own pnpm project; lint and typecheck need its types.
-      - run: pnpm install --frozen-lockfile --dir ios/web
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm fmt:check
-      - run: pnpm knip
+      - run: bun install --frozen-lockfile
+      # The code viewer in ios/web is its own project; lint and typecheck need its types.
+      - run: bun install --frozen-lockfile --cwd ios/web
+      - run: bun run lint
+      - run: bun run typecheck
+      - run: bun run fmt:check
+      - run: bun run knip
       # The TLA+ models in specs/.
-      - run: pnpm verify
+      - run: bun run verify
       # Fail any PR that edits a modelled file without also re-confirming its TLA+ model.
       - name: Check TLA+ models for code drift
         if: github.event_name == 'pull_request'
         run: |
           git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.sha }}"
-          node scripts/verify-drift.mjs "${{ github.event.pull_request.base.sha }}"
+          bun scripts/verify-drift.mjs "${{ github.event.pull_request.base.sha }}"
 
   leaks:
     runs-on: ubuntu-latest
@@ -75,8 +70,11 @@ jobs:
         with:
           cleanup: false
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
       # Protocol and server tests, inside Docker. Typecheck runs in checks, beside them.
-      - run: node scripts/test.mjs
+      - run: bun scripts/test.mjs
         env:
           COMPOSE_FILE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 && 'compose.yaml:compose.ci.yaml:compose.ci-cache-write.yaml' || 'compose.yaml:compose.ci.yaml' }}
           TEST_SHARD: ${{ matrix.shard }}/2
@@ -90,13 +88,15 @@ jobs:
     concurrency: deploy
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      # Wrangler runs on Node.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter server run deploy
+      - run: bun install --frozen-lockfile
+      - run: bun run --cwd server deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

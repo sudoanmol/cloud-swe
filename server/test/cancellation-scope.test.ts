@@ -1,6 +1,6 @@
 /**
  * Path: server/test/cancellation-scope.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Which pending inputs a cancellation takes with it.
  */
 

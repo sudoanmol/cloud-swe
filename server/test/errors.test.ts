@@ -1,6 +1,6 @@
 /**
  * Path: server/test/errors.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Every API error code answers with an error status and a complete, valid message; a logged fault carries its error class and session, never its raw error message.
  */
 

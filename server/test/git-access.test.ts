@@ -1,6 +1,6 @@
 /**
  * Path: server/test/git-access.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Capability tokens and their rotation (two at once, a failed config write, a restart in between), the repo inventory, the sandbox git config, clone scripts and commit identity, without a running Worker.
  */
 

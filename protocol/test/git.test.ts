@@ -1,6 +1,6 @@
 /**
  * Path: protocol/test/git.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Security and canonicalization tests for repository URLs, default checkout directories, checkout paths and branches.
  */
 

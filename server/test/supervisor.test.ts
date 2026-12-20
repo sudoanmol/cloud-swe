@@ -1,6 +1,6 @@
 /**
  * Path: server/test/supervisor.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Runs the real command supervisor script locally (exit, timeout, signals and output counts), and checks the rules that turn its progress into Pi's output, spill path and verdicts, and that a finished command's replay reads back the report it ended with.
  */
 

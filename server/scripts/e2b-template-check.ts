@@ -1,6 +1,6 @@
 /**
  * Path: server/scripts/e2b-template-check.ts
- * Used by: server/package.json (pnpm --filter server e2b:template:check).
+ * Used by: server/package.json (bun run --cwd server e2b:template:check).
  * Purpose: Starts one billed sandbox from the `cloud-swe` template, uses every installed tool the way an agent command would, prints a line per tool and deletes the sandbox. Run it after rebuilding the template.
  */
 

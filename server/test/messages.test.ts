@@ -1,6 +1,6 @@
 /**
  * Path: server/test/messages.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Durable message admission, retries, run state and sanitized provider failure over HTTP, the tools a session offers the model, the session title and its usage.
  */
 

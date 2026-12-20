@@ -1,6 +1,6 @@
 /**
  * Path: server/test/background-recovery.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Background command failure and recovery on the Docker sandbox: unconfirmed dispatch, Worker restart tracking, long pause vs killed supervisor silence, and deleted sandbox notice.
  */
 

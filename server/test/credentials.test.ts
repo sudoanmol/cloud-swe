@@ -1,6 +1,6 @@
 /**
  * Path: server/test/credentials.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Model credentials: sanitized provider failures, live key rotation and deletion, and a credentials outage during submission.
  */
 

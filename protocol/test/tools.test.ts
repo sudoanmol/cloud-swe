@@ -1,6 +1,6 @@
 /**
  * Path: protocol/test/tools.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Contract tests for command transport, command records and tool projection.
  */
 

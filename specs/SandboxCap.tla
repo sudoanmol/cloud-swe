@@ -28,9 +28,9 @@
   SandboxCallResumes is true of E2B and not fixed: there the cap can still be passed by one for
   each sandbox that pauses under a run's own call, under an app read of background output that
   found it running a moment before, or between client activity's wake and its read. Each switch
-  has a .cfg that sets it alone, which `pnpm verify` expects to fail, so the check is known to bite.
+  has a .cfg that sets it alone, which `bun run verify` expects to fail, so the check is known to bite.
 
-  Run it: pnpm verify
+  Run it: bun run verify
   SandboxCap.cfg takes about half a minute with two boxes (12 million states). Three boxes with
   Max = 2 take far longer; run them by hand.
 

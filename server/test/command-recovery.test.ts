@@ -1,6 +1,6 @@
 /**
  * Path: server/test/command-recovery.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Shell receipts survive lost responses and a restart; a command that is lost or killed reaches an end state and frees the session. Outages, orphans and deleted sandboxes are in command-outage.test.ts.
  */
 

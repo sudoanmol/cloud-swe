@@ -21,5 +21,5 @@ Check the diff against the branch's base (`main` unless the user names another) 
 
 - Keep behavior unchanged unless fixing a clear bug.
 - Prefer minimal, focused edits over broad rewrites.
-- Run `pnpm lint` and `pnpm typecheck` after editing; the anti-slop lint rules catch more of the same.
+- Run `bun run lint` and `bun run typecheck` after editing; the anti-slop lint rules catch more of the same.
 - Keep the final summary concise (1-3 sentences).

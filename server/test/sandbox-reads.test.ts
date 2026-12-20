@@ -1,6 +1,6 @@
 /**
  * Path: server/test/sandbox-reads.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: The app's read-only looks into a running sandbox: listing, searching and reading files inside the workspace only, and a cloned repository's changes and refs for each scope, whatever diff prefixes the repository sets, without touching the checkout, waking a sleeping sandbox first.
  */
 

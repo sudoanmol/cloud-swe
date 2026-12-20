@@ -1,7 +1,7 @@
 /**
  * Path: server/test/e2b-live.test.ts
- * Used by: pnpm test.
- * Purpose: Exercises the real E2B adapter and its lifecycle, the network token's refusal while a real sandbox is paused, and a background command across pauses and a stop while paused; runs only with pnpm test --e2b, and is billed.
+ * Used by: bun run test.
+ * Purpose: Exercises the real E2B adapter and its lifecycle, the network token's refusal while a real sandbox is paused, and a background command across pauses and a stop while paused; runs only with bun run test --e2b, and is billed.
  */
 
 import assert from 'node:assert/strict';
@@ -86,7 +86,7 @@ test(
   'the real E2B adapter and template pass the shared checks, and keep working through a pause',
   { skip: !live, timeout: 300_000 },
   async () => {
-    // The real template, built by pnpm --filter server e2b:template.
+    // The real template, built by bun run --cwd server e2b:template.
     const creation = creationFor('cloud-swe');
     const sandboxId = await run(provisionWorkspace(env, creation, catalogId));
 

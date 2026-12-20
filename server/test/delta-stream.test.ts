@@ -1,6 +1,6 @@
 /**
  * Path: server/test/delta-stream.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Over a real SSE connection, the stream sends a snapshot and then only changes that rebuild it, resumes by entry ID, resets with a snapshot, follows a rewind to the new conversation, and reads sandbox state only on the heartbeat.
  */
 

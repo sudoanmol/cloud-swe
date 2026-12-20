@@ -31,7 +31,7 @@ export interface Env {
   // The sign-in token relay off Cloudflare (server/relay/github-token.ts): its https base URL and its key.
   GITHUB_TOKEN_RELAY_URL?: string;
   GITHUB_TOKEN_RELAY_KEY?: string;
-  // `docker` is the test double inside `pnpm test`; everything else runs on E2B.
+  // `docker` is the test double inside `bun run test`; everything else runs on E2B.
   WORKSPACE_BACKEND: 'docker' | 'e2b';
   // Comma-separated E2B template names sessions may request.
   WORKSPACE_TEMPLATES: string;

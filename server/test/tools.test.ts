@@ -1,6 +1,6 @@
 /**
  * Path: server/test/tools.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Native Pi read, write, edit and parallel bash use the session sandbox.
  */
 

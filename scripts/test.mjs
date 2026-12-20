@@ -1,6 +1,6 @@
 /**
  * Path: scripts/test.mjs
- * Used by: package.json (pnpm test).
+ * Used by: package.json (bun run test).
  * Purpose: Runs the test suite in Docker Compose; each flag swaps one double for the real service (--e2b: billed E2B sandboxes, --github: real GitHub on the scratch repository, --anthropic: the billed real model), and flags compose. Refuses to start while another checkout's run is up.
  */
 
@@ -17,7 +17,7 @@ const FLAGS = {
 const flags = new Set(process.argv.slice(2));
 
 if ([...flags].some((flag) => !Object.hasOwn(FLAGS, flag))) {
-  throw new Error('Usage: pnpm test [--e2b] [--github] [--anthropic]');
+  throw new Error('Usage: bun run test [--e2b] [--github] [--anthropic]');
 }
 
 const env = { ...process.env, WORKSPACE_BACKEND: 'docker', GITHUB_BACKEND: 'fake', MODEL_BACKEND: 'scripted' };
@@ -50,7 +50,7 @@ const others = new Set(
 );
 
 if (others.size > 0)
-  throw new Error(`Another checkout is running pnpm test (${[...others].join(', ')}); wait for it to finish.`);
+  throw new Error(`Another checkout is running bun run test (${[...others].join(', ')}); wait for it to finish.`);
 
 try {
   // Built first, by name: the other services run this image, and Compose would try to pull it before building it.

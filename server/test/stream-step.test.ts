@@ -1,6 +1,6 @@
 /**
  * Path: server/test/stream-step.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: How the event stream turns one frame of conversation state into events: deltas, resets and re-sent entries.
  */
 

@@ -1,6 +1,6 @@
 /**
  * Path: server/test/catalog-store.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: The provisioning marker's one-day hold on a cap slot, and the session lists' rows: newest activity first, archived rows in their own list by newest archive time, each paged by order key and moved atomically when a session's summary changes, a row that no longer parses left out without breaking the list, and a deleted session's tombstone refusing every write that could bring it back.
  */
 

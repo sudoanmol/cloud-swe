@@ -1,6 +1,6 @@
 /**
  * Path: server/test/message-records.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Without a Worker: a message Pi refuses as busy hands its images back to the unsent uploads on the first attempt and on a retry, and a session's activity time reads past any number of model-only records.
  */
 

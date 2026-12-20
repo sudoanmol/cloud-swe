@@ -1,6 +1,6 @@
 /**
  * Path: server/test/codemode.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Durable codemode: sequential and parallel tools, isolation, interruption and budgets.
  */
 

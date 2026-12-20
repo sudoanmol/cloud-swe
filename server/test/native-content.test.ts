@@ -1,6 +1,6 @@
 /**
  * Path: server/test/native-content.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Pi content the server doesn't recognise never fails a view.
  */
 

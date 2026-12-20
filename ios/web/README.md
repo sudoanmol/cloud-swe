@@ -9,12 +9,12 @@ Rebuild it after changing anything here:
 
 ```sh
 cd ios/web
-pnpm install --frozen-lockfile
-pnpm build       # writes ../CloudSWE/CodeViewer/CodeViewer.bundle
-pnpm typecheck
+bun install --frozen-lockfile
+bun run build       # writes ../CloudSWE/CodeViewer/CodeViewer.bundle
+bun run typecheck
 ```
 
-This folder is its own pnpm project, outside the repository's workspace. Versions are pinned exactly.
+This folder is its own project, outside the repository's workspace, with its own `bun.lock` and `bunfig.toml`. Versions are pinned exactly.
 
 ## What the page takes
 

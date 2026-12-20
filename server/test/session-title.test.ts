@@ -1,6 +1,6 @@
 /**
  * Path: server/test/session-title.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: A session's title from the title model: the provisional first-line title, the model's title reaching the snapshot, the event stream and the list, a rename winning over a late answer, a failed or hung request keeping the provisional title and the next message trying again, the base repository named in the request, no request once titled, nothing secret printed, and how an answer is cleaned and a request built without splitting an emoji.
  */
 

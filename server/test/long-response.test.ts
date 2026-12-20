@@ -1,6 +1,6 @@
 /**
  * Path: server/test/long-response.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Slow, very large and interrupted model generations complete.
  */
 

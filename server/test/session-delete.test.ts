@@ -1,6 +1,6 @@
 /**
  * Path: server/test/session-delete.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: An archived session is deleted by the Catalog's alarm once its retention passes: every route answers 404, its Thread holds nothing, its R2 files and sandbox (running, paused or already gone) are deleted, a run in progress stops, a replayed create can't bring it back, and failed steps and a restart mid-delete still finish.
  */
 

@@ -1,0 +1,5 @@
+[install]
+# The same layout as pnpm's: a package can only import what it declares.
+linker = "isolated"
+# Skip versions published in the last 7 days.
+minimumReleaseAge = 604800

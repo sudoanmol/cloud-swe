@@ -1,6 +1,6 @@
 /**
  * Path: server/test/model-errors.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Fixed failure messages keep Pi retry and overflow verdicts, and real generations never save provider text.
  */
 

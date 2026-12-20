@@ -1,6 +1,6 @@
 /**
  * Path: server/test/egress.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Transparent network secrets end to end on the egress double: unchanged curl and Node fetch reach a fake provider with the real key swapped in, while the sandbox holds only the placeholder. Covers hosts added mid-session, daemon respawn, visible truncation, HEAD, SSE, redirects, the Worker's own refusals; a sync that makes no calls is in egress-sync.test.ts. Also `gh` reaching the fake GitHub as the App the same way.
  */
 
@@ -23,7 +23,7 @@ import { toolResults } from './provider-request.ts';
 import { type Call, callApi, type Json, model, waitFor } from './rig.ts';
 import { cutResponse, forwardOutbound, runtime } from './runtime.ts';
 
-// pnpm test always starts the egress double; a missing URL is a broken setup, not a reason to skip.
+// bun run test always starts the egress double; a missing URL is a broken setup, not a reason to skip.
 const SANDBOX = process.env.EGRESS_SANDBOX_URL ?? '';
 
 if (!SANDBOX) throw new Error('EGRESS_SANDBOX_URL is required');

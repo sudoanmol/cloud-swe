@@ -1,6 +1,6 @@
 /**
  * Path: server/test/session-search.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Searching every session by title, base repository and preview: which rows match and where, snippets, the order and pages across both lists, and that a search asks no session and never finds a deleted one.
  */
 
