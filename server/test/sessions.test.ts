@@ -31,6 +31,10 @@ if (backend !== 'docker' && backend !== 'e2b') throw new Error('Invalid WORKSPAC
 
 if (backend === 'e2b' && !process.env.E2B_API_KEY) throw new Error('E2B mode requires E2B_API_KEY');
 
+// The runtime's default template, `other`, exists only on the Docker double: E2B refuses a session that omits its
+// template unless the default is a real one.
+const bindings = { WORKSPACE_BACKEND: backend, ...(backend === 'e2b' && { WORKSPACE_TEMPLATES: template }) };
+
 /** The backend's own sandboxes for an app workspace, found the way the server finds lost ones. */
 async function sandboxesFor(workspaceId: string): Promise<string[]> {
   if (backend === 'docker') {
@@ -61,7 +65,7 @@ test(
   { timeout: 90_000 },
   async (t) => {
     const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-'));
-    let mf = runtime(storage, { bindings: { WORKSPACE_BACKEND: backend } });
+    let mf = runtime(storage, { bindings });
     let base: URL;
 
     async function request(path: string, options: RequestInit = {}) {
@@ -174,7 +178,7 @@ test(
       await t.test('session, native configuration, and deduplication survive a workerd restart', async () => {
         assert.ok(session);
         await mf.dispose();
-        mf = runtime(storage, { bindings: { WORKSPACE_BACKEND: backend } });
+        mf = runtime(storage, { bindings });
         base = await mf.ready;
         assert.deepEqual(Session.parse(await (await request(`/v1/sessions/${session.id}`)).json()), session);
         const retry = await create(intent);
