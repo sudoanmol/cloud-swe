@@ -32,8 +32,12 @@ const template = Template()
     user: 'user',
   })
   .runCmd('curl -fsSL https://get.docker.com | sh && usermod -aG docker user')
+  // `setEnvs` reaches the build's commands only, not a running sandbox's (found live, 2026-12-19): without the
+  // profile line Playwright looks in ~/.cache and says Chromium isn't installed.
   .setEnvs({ PLAYWRIGHT_BROWSERS_PATH: '/opt/playwright' })
-  .runCmd('npx -y playwright@latest install --with-deps chromium && chmod -R a+rX /opt/playwright')
+  .runCmd(
+    `npx -y playwright@latest install --with-deps chromium && chmod -R a+rX /opt/playwright && echo 'export PLAYWRIGHT_BROWSERS_PATH=/opt/playwright' > /etc/profile.d/playwright.sh`,
+  )
   // E2B's image has no certificate at the path Postgres expects, so it won't start with SSL on (found live).
   .runCmd(
     `sed -i "s/^ssl = on/ssl = off/" /etc/postgresql/*/main/postgresql.conf; systemctl disable postgresql redis-server docker 2>/dev/null; true`,
