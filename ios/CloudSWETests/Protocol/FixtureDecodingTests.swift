@@ -26,6 +26,8 @@ struct FixtureDecodingTests {
         "ContentBlock.text": ContentBlock.self,
         "ContentBlock.tool_call": ContentBlock.self,
         "CreateSessionResponse": CreateSessionResponse.self,
+        "Device.live": Device.self,
+        "Device.off": Device.self,
         "DirectoryListing": DirectoryListing.self,
         "Entry.message": Entry.self,
         "Entry.native": Entry.self,

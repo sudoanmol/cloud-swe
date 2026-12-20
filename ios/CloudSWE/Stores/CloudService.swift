@@ -95,6 +95,9 @@ nonisolated protocol CloudService: ConversationFeed {
     func changes(in session: SessionID, _ query: ChangesQuery) async throws -> Changes
     func gitRefs(in session: SessionID, _ query: RefsQuery) async throws -> GitRefs
 
+    // The cloud device the agent drives. Asks the device's provider, never the sandbox, so it wakes nothing.
+    func device(of session: SessionID) async throws -> Device
+
     // Images. `original: false` is the copy the model reads; `true` is the full-size one.
     func uploadAttachment(
         _ id: AttachmentID, in session: SessionID, data: Data, mediaType: ImageMediaType, original: Bool

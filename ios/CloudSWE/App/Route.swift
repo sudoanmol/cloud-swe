@@ -13,6 +13,8 @@ nonisolated enum Route: Hashable, Sendable {
     case commandOutput(SessionID, EntryID)
     case backgroundCommands(SessionID)
     case backgroundOutput(SessionID, commandID: String)
+    /// The chat's cloud device, live.
+    case device(SessionID)
     case changes(SessionID)
     /// The sandbox tree at a folder. Nil is the workspace root.
     case files(SessionID, path: String?)

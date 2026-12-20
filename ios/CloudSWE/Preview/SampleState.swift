@@ -27,6 +27,8 @@ nonisolated struct SampleState: Sendable {
     var files: [String: FileContent] = [:]
     var changes: Changes?
     var refs: GitRefs?
+    /// What every chat's device read answers.
+    var device: Device = .off
     /// A background command's output from byte `offset`.
     var outputs: [BackgroundCommandID: BackgroundOutput] = [:]
     var attachments: [SampleAttachmentKey: AttachmentBytes] = [:]

@@ -64,6 +64,18 @@ struct ToleranceTests {
         }
     }
 
+    @Test func device() throws {
+        try roundTrip(Device.self, #"{ "state": "starting", "etaSeconds": 8 }"#) {
+            if case .unknown(let variant) = $0 { isUnknown(variant, "starting") } else { false }
+        }
+        // A way to play the stream this app doesn't have keeps the device live, with a stream it can't play.
+        let text = #"{ "state": "live", "model": null, "stream": { "protocol": "hls", "url": "https://a.test/x.m3u8" } }"#
+        try roundTrip(Device.self, text) {
+            guard case .live(let live) = $0, case .unknown(let variant) = live.stream else { return false }
+            return isUnknown(variant, "hls")
+        }
+    }
+
     @Test func sessionEvent() throws {
         try roundTrip(SessionEvent.self, #"{ "kind": "typing", "who": "agent" }"#) {
             if case .unknown(let variant) = $0 { isUnknown(variant, "typing") } else { false }

@@ -1,9 +1,9 @@
 import Foundation
 import Observation
 
-/// The one read the session panel does for itself: the changes summary on its Changes row. It runs once, when the
-/// panel opens, and only while the sandbox is running: a read wakes a sleeping sandbox and costs money. The totals
-/// last read for the chat show at once meanwhile, and stay if the read fails.
+/// The two reads the session panel does for itself, once, when it opens. The changes summary on its Changes row is
+/// read only while the sandbox is running: a read wakes a sleeping sandbox and costs money. The totals last read for
+/// the chat show at once meanwhile, and stay if the read fails. The Device row's read wakes nothing.
 @Observable
 final class SessionPanelModel {
     enum ChangesSummary: Equatable {
@@ -18,6 +18,9 @@ final class SessionPanelModel {
     }
 
     private(set) var changes: ChangesSummary
+    /// Whether the chat's cloud device is up. It starts as the panel last saw it and is read on every opening: the
+    /// read asks the device's provider and never wakes the sandbox. A failed read leaves it as it was.
+    private(set) var deviceIsLive: Bool
 
     private let session: SessionID
     private let service: any CloudService
@@ -34,11 +37,24 @@ final class SessionPanelModel {
             session.repos.isEmpty ? .noRepository
             : !reads ? .asleep
             : kept.totals[session.id].map(ChangesSummary.loaded) ?? .loading
+        deviceIsLive = kept.liveDevices.contains(session.id)
     }
 
     func load() async {
         guard !didLoad else { return }
         didLoad = true
+        async let device: Void = loadDevice()
+        await loadChanges()
+        await device
+    }
+
+    private func loadDevice() async {
+        guard let device = try? await service.device(of: session) else { return }
+        deviceIsLive = device.isLive
+        if device.isLive { kept.liveDevices.insert(session) } else { kept.liveDevices.remove(session) }
+    }
+
+    private func loadChanges() async {
         guard reads else { return }
         do {
             let answer = try await service.changes(in: session, ChangesQuery(patches: false))
@@ -52,9 +68,11 @@ final class SessionPanelModel {
     }
 }
 
-/// The change totals last read for each chat, held for as long as the app runs, so the panel opens with them.
+/// What the panel last read for each chat, held for as long as the app runs, so the panel opens with it.
 final class KeptChangeTotals {
     static let shared = KeptChangeTotals()
 
     var totals: [SessionID: Changes.Totals] = [:]
+    /// The chats whose device was live at the last look.
+    var liveDevices: Set<SessionID> = []
 }

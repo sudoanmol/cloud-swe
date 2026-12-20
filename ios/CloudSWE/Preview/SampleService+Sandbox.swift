@@ -162,6 +162,13 @@ nonisolated extension SampleService {
         }
     }
 
+    func device(of session: SessionID) async throws -> Device {
+        try await answer(.device(session)) { box in
+            _ = try box.state.session(session)
+            return box.state.device
+        }
+    }
+
     // MARK: Images
 
     func uploadAttachment(

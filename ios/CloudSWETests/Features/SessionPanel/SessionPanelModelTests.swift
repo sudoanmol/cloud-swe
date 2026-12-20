@@ -78,6 +78,43 @@ struct SessionPanelModelTests {
         #expect(offline.changes == .loaded(after))
     }
 
+    @Test func theDeviceIsReadOnEveryOpeningEvenWhileTheSandboxSleeps() async {
+        var state = SampleState.chats
+        state.device = Self.liveDevice
+        let service = SampleService(state)
+        let kept = KeptChangeTotals()
+        let model = SessionPanelModel(session: SampleState.darkModeChat, service: service, kept: kept)
+
+        #expect(model.deviceIsLive == false)
+        await model.load()
+        #expect(model.deviceIsLive)
+        #expect(service.calls(to: .device) == [.device(SampleState.darkModeChat.id)])
+        // The sandbox is asleep, and the device read is no reason to wake it.
+        #expect(service.calls(to: .changes).isEmpty)
+
+        // The next opening starts from what the last one saw, and asks again.
+        service.update { $0.device = .off }
+        let next = SessionPanelModel(session: SampleState.darkModeChat, service: service, kept: kept)
+        #expect(next.deviceIsLive)
+        await next.load()
+        #expect(next.deviceIsLive == false)
+        #expect(service.calls(to: .device).count == 2)
+    }
+
+    @Test func aFailedDeviceReadLeavesTheRowAsItWas() async {
+        let service = SampleService(.chats)
+        let kept = KeptChangeTotals()
+        kept.liveDevices = [SampleState.darkModeChat.id]
+        service.onEvery(.device, .fail(.noAnswer))
+        let model = SessionPanelModel(session: SampleState.darkModeChat, service: service, kept: kept)
+
+        await model.load()
+        #expect(model.deviceIsLive)
+    }
+
+    private static let liveDevice = Device.live(
+        .init(stream: .whep(URL(string: "https://stream.example.test/play/1")!), model: "iPhone 17 Pro"))
+
     private func running() -> (SampleState, Session) {
         var state = SampleState.chats
         state.changes = Sample.changes()

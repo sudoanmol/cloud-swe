@@ -12,7 +12,7 @@ nonisolated extension Route {
     /// The chat's detail screens slide up over it, so the chat stays where it was underneath.
     var opensAsSheet: Bool {
         switch self {
-        case .commandOutput, .backgroundCommands, .backgroundOutput: true
+        case .commandOutput, .backgroundCommands, .backgroundOutput, .device: true
         case .chat, .startingChat, .apiKey, .environment, .changes, .files, .fileView: false
         }
     }

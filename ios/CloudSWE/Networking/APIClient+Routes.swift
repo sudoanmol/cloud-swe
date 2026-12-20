@@ -113,6 +113,10 @@ nonisolated extension APIClient {
         try await send(Call(.get, Self.sessionPath(session, "changes", "refs"), query: query.queryItems))
     }
 
+    func device(of session: SessionID) async throws -> Device {
+        try await send(Call(.get, Self.sessionPath(session, "device")))
+    }
+
     // MARK: Images
 
     private static func attachmentPath(_ id: AttachmentID, in session: SessionID, original: Bool) -> [String] {

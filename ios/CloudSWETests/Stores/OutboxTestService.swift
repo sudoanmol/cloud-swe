@@ -202,6 +202,7 @@ actor OutboxTestService: CloudService {
     func fileContent(in session: SessionID, _ query: FilePathQuery) async throws -> FileContent { fatalError("Unused in Outbox") }
     func changes(in session: SessionID, _ query: ChangesQuery) async throws -> Changes { fatalError("Unused in Outbox") }
     func gitRefs(in session: SessionID, _ query: RefsQuery) async throws -> GitRefs { fatalError("Unused in Outbox") }
+    func device(of session: SessionID) async throws -> Device { fatalError("Unused in Outbox") }
     func attachment(_ id: AttachmentID, in session: SessionID, original: Bool) async throws -> AttachmentBytes { fatalError("Unused in Outbox") }
     func environments() async throws -> ListEnvironmentsResponse { fatalError("Unused in Outbox") }
     func putEnvironment(_ name: String) async throws -> EnvironmentView { fatalError("Unused in Outbox") }

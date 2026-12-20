@@ -159,6 +159,9 @@ nonisolated private let routeCases: [RouteCase] = [
     RouteCase(name: "refs", method: "GET", target: "\(routes)/changes/refs?repo=web", reply: .fixture("GitRefs.json")) {
         try await $0.gitRefs(in: sid, RefsQuery(repo: "web")) == fixture("GitRefs.json")
     },
+    RouteCase(name: "device", method: "GET", target: "\(routes)/device", reply: .fixture("Device.live.json")) {
+        try await $0.device(of: sid) == fixture("Device.live.json")
+    },
 
     // Images
     RouteCase(

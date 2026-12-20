@@ -61,6 +61,7 @@ nonisolated enum ApiErrorCode: String, Hashable, Sendable, Codable, CaseIterable
     case sandboxNotConfigured = "sandbox_not_configured"
     case sandboxCreationUnconfirmed = "sandbox_creation_unconfirmed"
     case sandboxRefused = "sandbox_refused"
+    case deviceUnreachable = "device_unreachable"
     case modelUnavailable = "model_unavailable"
     case messageUnconfirmed = "message_unconfirmed"
     case cancelUnconfirmed = "cancel_unconfirmed"

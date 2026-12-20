@@ -7,7 +7,7 @@ nonisolated enum SampleRoute: Hashable, Sendable, CaseIterable {
     case createSession, sessions, searchSessions, session, updateSession, archiveSession, unarchiveSession
     case submitMessage, cancelRun, compact, rewind, history, events
     case answerQuestion, answerSecretRequest, backgroundOutput, stopBackgroundCommand
-    case files, searchFiles, fileContent, changes, gitRefs, uploadAttachment, attachment
+    case files, searchFiles, fileContent, changes, gitRefs, device, uploadAttachment, attachment
     case environments, putEnvironment, deleteEnvironment
     case setVariable, deleteVariable, setNetworkSecret, deleteNetworkSecret
     case account, repositories
@@ -39,6 +39,7 @@ nonisolated enum SampleCall: Hashable, Sendable {
     case fileContent(SessionID, FilePathQuery)
     case changes(SessionID, ChangesQuery)
     case gitRefs(SessionID, RefsQuery)
+    case device(SessionID)
     case uploadAttachment(AttachmentID, SessionID, bytes: Int, mediaType: ImageMediaType, original: Bool)
     case attachment(AttachmentID, SessionID, original: Bool)
     case environments
@@ -78,6 +79,7 @@ nonisolated enum SampleCall: Hashable, Sendable {
         case .fileContent: .fileContent
         case .changes: .changes
         case .gitRefs: .gitRefs
+        case .device: .device
         case .uploadAttachment: .uploadAttachment
         case .attachment: .attachment
         case .environments: .environments

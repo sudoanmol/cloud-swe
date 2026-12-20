@@ -32,6 +32,7 @@ struct SessionPanelSheet: View {
             changesRow
             filesRow
             backgroundRow
+            deviceRow
 
             Rectangle()
                 .fill(DSColor.separatorSubtle)
@@ -112,6 +113,25 @@ struct SessionPanelSheet: View {
             action: { open(.backgroundCommands(session.id)) }
         ) {
             backgroundValue
+        }
+    }
+
+    /// The cloud device the agent drives. Only a live one opens: there is nothing to watch otherwise.
+    private var deviceRow: some View {
+        SessionPanelRow(
+            "Device", systemImage: "iphone", showsChevron: model.deviceIsLive,
+            accessibilityHint: "Shows the device's screen, live",
+            action: model.deviceIsLive ? { open(.device(session.id)) } : nil
+        ) {
+            HStack(spacing: DSSpacing.xs) {
+                if model.deviceIsLive, !dynamicTypeSize.isAccessibilitySize {
+                    DSStatusDot(tone: .success, size: .small)
+                        .accessibilityHidden(true)
+                }
+                Text(model.deviceIsLive ? DeviceText.live : DeviceText.off)
+                    .font(DSType.detail)
+                    .foregroundStyle(DSColor.textSecondary)
+            }
         }
     }
 

@@ -10,7 +10,7 @@ extension GalleryCatalog {
 
 private enum SessionPanelGallery {
     static var entries: [GalleryEntry] {
-        panel + commands + output
+        panel + commands + output + device
     }
 
     // MARK: Session panel
@@ -28,6 +28,11 @@ private enum SessionPanelGallery {
             GalleryEntry("session-panel", state: "loading", title: "Session panel — loading") {
                 loadingPanel()
             },
+            GalleryEntry("session-panel", state: "device-live", title: "Session panel — device live") {
+                PanelPreview(
+                    session: SampleState.darkModeChat.changing { $0.workspace = Workspace(id: $0.workspace.id, state: Open(.running)) },
+                    service: SampleService(liveBoard))
+            },
         ]
     }
 
@@ -44,6 +49,49 @@ private enum SessionPanelGallery {
                     service: SampleService(.chats))
             },
         ]
+    }
+
+    // MARK: Device. `live` plays a real stream, whose address the launch names: `-device-stream <whep address>`.
+
+    private static var device: [GalleryEntry] {
+        [
+            GalleryEntry("device", title: "Device — not live") {
+                DevicePreview(service: SampleService(.chats))
+            },
+            GalleryEntry("device", state: "loading", title: "Device — checking") {
+                DevicePreview(service: holding(.device))
+            },
+            GalleryEntry("device", state: "unavailable", title: "Device — couldn't show") {
+                DevicePreview(service: failing(.device))
+            },
+            GalleryEntry("device", state: "live", title: "Device — live (-device-stream)") {
+                DevicePreview(service: SampleService(liveBoard), endsAfterFirstRead: true)
+            },
+        ]
+    }
+
+    private static var liveBoard: SampleState {
+        var state = boardState(.running)
+        state.device = liveDevice
+        return state
+    }
+
+    private static var liveDevice: Device {
+        let named = UserDefaults.standard.string(forKey: "device-stream").flatMap(URL.init(string:))
+        let stream = named ?? URL(string: "https://stream.example.test/play/1")!
+        return .live(.init(stream: .whep(stream), model: "iPhone 17 Pro"))
+    }
+
+    private static func holding(_ route: SampleRoute) -> SampleService {
+        let service = SampleService(.chats)
+        _ = service.holdNext(route)
+        return service
+    }
+
+    private static func failing(_ route: SampleRoute) -> SampleService {
+        let service = SampleService(.chats)
+        service.onEvery(route, .fail(.noAnswer))
+        return service
     }
 
     // MARK: Command output, opened from the list
@@ -124,6 +172,31 @@ private struct CommandsPreview: View {
                 BackgroundCommandsScreen(session: session, service: service, now: { Sample.now })
                     .presentationBackground(DSColor.background)
                     .presentationCornerRadius(DSRadius.sheet)
+            }
+    }
+}
+
+/// The Device sheet over a plain background, as the app shell presents it.
+private struct DevicePreview: View {
+    let service: SampleService
+    /// The live entry: the device is live for the sheet's first read and off after it, as a real one is once its
+    /// stream ends, so stopping the device named by `-device-stream` shows the sheet going back to "Not live".
+    var endsAfterFirstRead = false
+
+    var body: some View {
+        DSColor.background
+            .ignoresSafeArea()
+            .sheet(isPresented: .constant(true)) {
+                DeviceScreen(session: SampleState.darkModeChat.id, service: service)
+                    .presentationBackground(DSColor.background)
+                    .presentationCornerRadius(DSRadius.sheet)
+            }
+            .task {
+                guard endsAfterFirstRead else { return }
+                while service.calls(to: .device).isEmpty {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                service.update { $0.device = .off }
             }
     }
 }

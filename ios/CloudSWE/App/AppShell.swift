@@ -101,6 +101,8 @@ struct AppShell: View {
             }
         case .route(.backgroundOutput(let id, let command)):
             BackgroundOutputScreen(sessionID: id, commandID: command, service: app.service)
+        case .route(.device(let id)):
+            DeviceScreen(session: id, service: app.service)
         case .sheet(.sessionPanel), .route:
             // The panel is the card below, and other routes are pushed.
             EmptyView()
@@ -148,7 +150,7 @@ private struct RouteScreen: View {
                 ChangesScreen(session: session, service: app.service)
                     .toolbarVisibility(.hidden, for: .tabBar)
             }
-        case .commandOutput, .backgroundCommands, .backgroundOutput:
+        case .commandOutput, .backgroundCommands, .backgroundOutput, .device:
             // These open as sheets (`Route.opensAsSheet`), so nothing pushes them.
             EmptyView()
         }
