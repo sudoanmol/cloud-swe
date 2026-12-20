@@ -152,7 +152,11 @@ struct ToolDetailTests {
         #expect(lines == 40...53)
         #expect(workspace == "cloud-swe/server/src/git/proxy.ts")
         #expect(ranged.copyText == ToolDetailSamples.proxyLines, "Copy takes a file's text, not its path")
-        #expect(ToolDetailViewer(ranged.content) != nil)
+        #expect(ranged.viewer != nil)
+
+        let image = try detail(command: .imageRead)
+        #expect(image.images.count == 1)
+        #expect(image.viewer == nil, "a read that returned an image shows the image, not its empty text in the viewer")
 
         let whole = try single("read", ["path": .string("a.ts")], outcome: .succeeded(output: "x\ny"))
         guard case .read(_, _, let wholeLines, _) = whole.content else {

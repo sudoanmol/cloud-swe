@@ -92,7 +92,7 @@ private struct ToolDetailSheetContent: View, Equatable {
     var body: some View {
         VStack(spacing: 0) {
             header
-            if let viewer = ToolDetailViewer(detail.content) {
+            if let viewer = detail.viewer {
                 VStack(alignment: .leading, spacing: 0) {
                     facts
                         .padding(.horizontal, DSSpacing.screenMargin)
@@ -333,6 +333,12 @@ struct ToolDetailActions {
 }
 
 /// A step whose content is a file or a diff, drawn by the code viewer.
+nonisolated extension ToolDetail {
+    /// The code viewer this step opens in. A step that returned images has none: an image read's text is empty, and
+    /// the viewer would show that empty file in place of the image.
+    var viewer: ToolDetailViewer? { images.isEmpty ? ToolDetailViewer(content) : nil }
+}
+
 nonisolated enum ToolDetailViewer: Hashable, Sendable {
     case file(path: String, text: String, label: String)
     case diff(CodeDiffFile)

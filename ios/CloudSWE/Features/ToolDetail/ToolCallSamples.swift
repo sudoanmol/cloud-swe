@@ -10,7 +10,7 @@ nonisolated enum ToolCallSamples {
     // MARK: Command output
 
     enum CommandKind {
-        case standard, failed, running, images
+        case standard, failed, running, images, imageRead
     }
 
     struct CommandSample {
@@ -104,6 +104,16 @@ nonisolated enum ToolCallSamples {
                         outcome: .succeeded(output: "Wrote scoreboard-latte.png and scoreboard-mocha.png."),
                         structuredOutput: exitCode(0), images: [latte, mocha]),
                 ], entry: id, attachments: data)
+        case .imageRead:
+            // What the server sends for a read of an image: the image, and empty text.
+            let shot = ImageRef(attachmentId: AttachmentID(Sample.uuid(302)), mediaType: Open(.png))
+            let arguments: [String: JSONValue] = ["path": .string("/tmp/scoreboard.png")]
+            return CommandSample(
+                session: session,
+                entries: [
+                    calls(call, at: now.addingTimeInterval(-2.4), [(ToolCallID("toolu_cmd"), "read", arguments)]),
+                    tool(id, at: now, "read", arguments, outcome: .succeeded(output: ""), images: [shot]),
+                ], entry: id, attachments: [(shot, screenshot(.light) ?? Data())])
         }
     }
 

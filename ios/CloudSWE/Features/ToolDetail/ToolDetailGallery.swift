@@ -23,6 +23,9 @@ private enum ToolDetailGallery {
             GalleryEntry("command-output", state: "images", title: "Command output") {
                 CommandSheet(.images)
             },
+            GalleryEntry("command-output", state: "read-image", title: "Command output") {
+                CommandSheet(.imageRead)
+            },
         ]
             + ToolDetailSamples.Kind.allCases.map { kind in
                 GalleryEntry("command-output", state: kind.state, title: "Command output") {
