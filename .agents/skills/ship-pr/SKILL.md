@@ -37,7 +37,7 @@ Follow the build order: protocol (`protocol/`) and its tests first, then the bac
 
 Update the docs in the same change: record each decision in `docs/architecture.md` Decisions with a date, and update status rows in `docs/architecture.md` and `docs/mvp.md` when implementation lands.
 
-Commit as you go, one logical chunk at a time: a protocol change with its tests, a backend behavior with its tests, a route. Each commit should pass the checks for what it touches, so it can be reviewed and reverted on its own. Use the `commit` skill's format (`<type>(<scope>): <summary>`, no attributions). Don't save everything for one commit at the end, and don't commit broken intermediate states. The pre-commit hook runs gitleaks, lint-staged and `pnpm lint`; fix what it reports rather than skipping it.
+Commit as you go, one logical chunk at a time: a protocol change with its tests, a backend behavior with its tests, a route. Each commit should pass the checks for what it touches, so it can be reviewed and reverted on its own. Use the `commit` skill's format (`<type>(<scope>): <summary>`, no attributions). Don't save everything for one commit at the end, and don't commit broken intermediate states. The pre-commit hook runs gitleaks, `bun fmt` and `bun lint` on staged files, and `pnpm lint`; fix what it reports rather than skipping it.
 
 ## 4. Verify
 
