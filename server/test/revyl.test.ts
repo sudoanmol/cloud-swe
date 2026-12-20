@@ -1,7 +1,7 @@
 /**
  * Path: server/test/revyl.test.ts
  * Used by: bun run test.
- * Purpose: The real Revyl CLI, run as an agent command on its own egress double, reaches a stand-in for backend.revyl.ai with the network secret's real key while the sandbox holds only the placeholder.
+ * Purpose: The real Revyl CLI, run as an agent command on its own egress double, reaches a stand-in for backend.revyl.ai with the network secret's real key while the sandbox holds only the placeholder; and the Revyl prompt section appears only when the session's environment holds REVYL_API_KEY.
  */
 
 import assert from 'node:assert/strict';
@@ -14,6 +14,7 @@ import { CreateSessionResponse, OperationReceipt, Session } from '@cloud-swe/pro
 import { type Request as WorkerRequest, Response as WorkerResponse } from 'miniflare';
 
 import { DockerExecResult } from '../src/workspaces/docker.ts';
+import { lifecycleRig } from './lifecycle-rig.ts';
 import { answerTitle, modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
 import { type Call, callApi, type Json, model, waitFor } from './rig.ts';
@@ -28,6 +29,7 @@ const SECRET = 'revyl-swap-test-real-value';
 const WRONG = 'revyl-swap-test-wrong-value';
 const HOST = 'backend.revyl.ai';
 const PORT = 8813;
+const SECTION = '# Checking iOS work on Revyl';
 
 // The 200 answer of GET /api/v1/entity/users/get_user_uuid: every field of `AuthInfo` in the CLI's openapi.json
 // (v0.3.80), with invented values. The CLI reads user_id, org_id, org_name, email and concurrency_limit.
@@ -213,6 +215,10 @@ test(
         assert.equal(output.includes(WRONG), false);
       });
 
+      await t.test('the Revyl section is in the prompt when the key is a network secret', () => {
+        assert.ok(bodies[0]?.includes(SECTION));
+      });
+
       await t.test('no file in the sandbox holds the real key, though the placeholder is there to find', async () => {
         const read = `node -p 'require(process.env.HOME + "/.cloud-swe/env.json").REVYL_API_KEY'`;
         const placeholder = (await run(box, read)).stdout.trim();
@@ -237,6 +243,41 @@ test(
           method: 'DELETE',
           headers: { Authorization: `Bearer ${process.env.DOCKER_SANDBOX_TOKEN}` },
         }).catch(() => undefined);
+    }
+  },
+);
+
+test(
+  'the Revyl section is in the prompt only when the environment holds REVYL_API_KEY',
+  { timeout: 120_000 },
+  async () => {
+    const rig = await lifecycleRig();
+
+    try {
+      await rig.api('/v1/environments/plain', {}, 'PUT');
+      await rig.api('/v1/environments/plain/variables/FOO', { value: 'one' }, 'PUT');
+      await rig.api('/v1/environments/ios', {}, 'PUT');
+      await rig.api('/v1/environments/ios/variables/REVYL_API_KEY', { value: 'a-dev-key' }, 'PUT');
+
+      /** The system prompt of a session's first model request. */
+      const prompt = async (environment: string) => {
+        const session = await rig.create(environment);
+        const before = rig.bodies.length;
+        await rig.accepted(await rig.send(session.id, 'hello'));
+        await rig.settled(session.id);
+
+        return rig.bodies[before] ?? '';
+      };
+
+      const plain = await prompt('plain');
+      assert.match(plain, /Normal variables: `FOO`/);
+      assert.equal(plain.includes(SECTION), false);
+
+      const ios = await prompt('ios');
+      assert.ok(ios.includes(SECTION));
+      assert.ok(ios.includes('revyl device stop -s <session_id>'));
+    } finally {
+      await rig.close();
     }
   },
 );
