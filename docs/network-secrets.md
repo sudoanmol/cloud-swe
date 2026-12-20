@@ -91,7 +91,7 @@ OPENAI_API_KEY=cloudswe_ph_OPENAI_API_KEY_3f9a…
 
 ## Step 1: setting up the sandbox (once)
 
-The first time a session with network secrets runs a command, the Worker installs the daemon. When the GitHub App is configured, that's every session, because `gh` uses it too (see [GitHub's API](#githubs-api)). `apply()` in `server/src/sandbox/egress.ts` writes two files into the sandbox as root (the daemon and a setup script) and runs the script. The script is `SETUP_SCRIPT` in `server/src/sandbox/egress-daemon.ts`. It does four things.
+The first time a session with network secrets runs a command, the Worker installs the daemon. When the GitHub App is configured, that's every session, because `gh` uses it too (see [GitHub's API](#githubs-api)). `apply()` in `server/src/sandbox/egress.ts` writes two files into the sandbox as root (the daemon and a setup script) and runs the script. The script is `SETUP_SCRIPT` in `server/src/sandbox/egress-daemon.ts`. It does five things.
 
 **It makes a CA just for this sandbox.** It runs `openssl` to create `ca.key` (the private signing key) and `ca.crt` (the public certificate) in `/etc/cloud-swe`, which only root can read. Every sandbox gets its own CA, so one sandbox's CA means nothing in another.
 
@@ -108,6 +108,8 @@ The first time a session with network secrets runs a command, the Worker install
 | `DENO_CERT`           | Deno                        | our CA                                       |
 
 The Python ones point at the whole system list, not just our CA. If they pointed at our CA alone, every other HTTPS site would stop working for Python.
+
+**It covers Chromium, which reads neither.** On Linux, Chromium trusts only an NSS database in the user's home folder (`~/.local/share/pki/nssdb`, or `~/.pki/nssdb` when that exists). That covers every way the sandbox runs it: agent-browser, Playwright's default headless shell and its full Chromium, all checked on Playwright's Chromium 161. Without this step, a page in the sandbox's browser that calls a secret's host, such as a Stripe card form calling `api.stripe.com` or a star count from `api.github.com`, gets `ERR_CERT_AUTHORITY_INVALID`. The setup runs as root and can't know which home folder a command gets, so the same profile file holds a few lines that every agent command's login shell runs. The first time, they add the CA to that user's database with `certutil` and keep a copy of the CA beside it. Later shells only compare the copy with the CA, about 3 ms. They skip quietly when `certutil` is missing, as in a sandbox from an older template, and when the database has a password the CA can't be added, so Chromium there still refuses the certificate.
 
 **It starts the daemon and keeps it running.** The daemon runs inside a loop: `while :; do node egress.mjs; sleep 1; done`. If it ever crashes, it's back a second later.
 
@@ -312,5 +314,6 @@ In the order a request travels:
 To watch it work:
 
 - [`server/test/egress.test.ts`](../server/test/egress.test.ts) runs the real daemon in a Docker container against a fake API. It's the best file to step through. Its last test runs `gh` against the fake GitHub.
+- [`server/test/browser.test.ts`](../server/test/browser.test.ts) opens a page in the sandbox's browser that calls a secret's host from another origin, preflight included, and checks that a browser with an empty trust database is refused.
 - [`server/test/network-proxy.test.ts`](../server/test/network-proxy.test.ts) covers the `/net` route: the token checks, the swap, redirects, redacted headers, the trailer and WebSockets.
 - The `network-secrets` stage of the hand-run end-to-end script ran the whole thing on a real E2B sandbox with curl, Node, Python and the OpenAI SDK on 2026-11-02. The script is in Git history before 2026-11-16.

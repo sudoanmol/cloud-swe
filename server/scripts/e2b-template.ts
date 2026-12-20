@@ -44,6 +44,12 @@ const template = Template()
   .runCmd(
     `npx -y playwright@latest install --with-deps chromium && chmod -R a+rX /opt/playwright && echo 'export PLAYWRIGHT_BROWSERS_PATH=/opt/playwright' > /etc/profile.d/playwright.sh`,
   )
+  // agent-browser, so the agent can check a page it changed. It drives the Chromium above through a stable path rather
+  // than downloading a second one. --no-sandbox as Playwright launches it: the VM is the boundary. certutil lets each
+  // login shell add the sandbox CA to Chromium's NSS database (egress-daemon.ts).
+  .runCmd(
+    `apt-get install -y -qq libnss3-tools && npm i -g agent-browser@latest && agent-browser --version && ln -sf "$(find /opt/playwright -path '*/chromium-*/chrome-linux*/chrome' -type f | head -1)" /usr/local/bin/chromium && test -x /usr/local/bin/chromium && printf 'export AGENT_BROWSER_EXECUTABLE_PATH=/usr/local/bin/chromium\\nexport AGENT_BROWSER_ARGS=--no-sandbox\\n' > /etc/profile.d/agent-browser.sh`,
+  )
   // E2B's image has no certificate at the path Postgres expects, so it won't start with SSL on (found live).
   .runCmd(
     `sed -i "s/^ssl = on/ssl = off/" /etc/postgresql/*/main/postgresql.conf; systemctl disable postgresql redis-server docker 2>/dev/null; true`,

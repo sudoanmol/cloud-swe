@@ -4,6 +4,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
   && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
   && apt-get update && apt-get install -y --no-install-recommends gh && rm -rf /var/lib/apt/lists/*
+# agent-browser on Playwright's Chromium, as the E2B template installs them, for the browser tests. Smaller than the
+# template's: no headless shell (agent-browser runs the full Chromium headless), and only Chromium's own libraries from
+# Playwright's list plus one font, without its Xvfb and CJK fonts. certutil is for the sandbox CA (egress-daemon.ts).
+RUN apt-get update && apt-get install -y --no-install-recommends libasound2 libatk-bridge2.0-0 libatk1.0-0 \
+    libatspi2.0-0 libcairo2 libcups2 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 \
+    libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 fonts-liberation \
+    libnss3-tools \
+  && PLAYWRIGHT_BROWSERS_PATH=/opt/playwright npx -y playwright@1.66.1 install --no-shell chromium \
+  && npm i -g agent-browser@0.45.1 && agent-browser --version \
+  && ln -s "$(find /opt/playwright -path '*/chromium-*/chrome-linux*/chrome' -type f | head -1)" /usr/local/bin/chromium \
+  && test -x /usr/local/bin/chromium \
+  && printf 'export AGENT_BROWSER_EXECUTABLE_PATH=/usr/local/bin/chromium\nexport AGENT_BROWSER_ARGS=--no-sandbox\n' > /etc/profile.d/agent-browser.sh \
+  && rm -rf /var/lib/apt/lists/* /root/.npm /root/.cache
 # Bun installs packages and runs the scripts; Node stays as the base, for the server tests and the sandbox double.
 COPY --from=oven/bun:1.5.0-debian@sha256:5093ee12bc622d7a9bff71ead39a6f248e68d4161646ed6a208daa9464464709 /usr/local/bin/bun /usr/local/bin/bun
 # For the quick tunnel of bun run test --e2b --github.
