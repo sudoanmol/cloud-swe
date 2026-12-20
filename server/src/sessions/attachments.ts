@@ -1,17 +1,16 @@
 /**
  * Path: server/src/sessions/attachments.ts
- * Used by: server/src/sessions/{file-deletes,messages,models,routes,sent,thread,tool-images,transcript}.ts.
+ * Used by: server/src/sessions/{messages,models,routes,sent,summary,thread,tool-images,transcript}.ts.
  * Purpose: A session's image attachments: two files each in R2 (the model copy and the optional original), small rows in the Thread that name them, a message's or a tool's images as placeholders, and the swap of placeholders for the model copies' public bucket addresses, or a note when the model would refuse one, in each model request.
  */
 
 import { Buffer } from 'node:buffer';
 
-import type { ContentBlock } from '@cloud-swe/protocol';
+import type { ContentBlock, FollowUpOrigin } from '@cloud-swe/protocol';
 import { Attachment, type ImageMediaType } from '@cloud-swe/protocol/attachments';
 import { NativeUserMessage } from '@cloud-swe/protocol/native';
 import {
   StoredAttachment,
-  StoredFileDeletes,
   type StoredImageFile,
   StoredUploads,
   UNSENT_UPLOAD_LIMIT,
@@ -22,21 +21,9 @@ import { z } from 'zod';
 
 import type { Env } from '../env.ts';
 import { apiError, failure, respond, type Result, success } from '../errors.ts';
-import { type KvReader, type KvWriter, readParsed } from '../storage.ts';
+import { type KvReader, readParsed } from '../storage.ts';
 import { requireSession } from '../thread-store.ts';
-
-// The Thread's outbox of attachment files owed an R2 delete; file-deletes.ts retries it.
-export const OUTBOX = 'pending-file-deletes';
-
-export const owedKeys = async (storage: KvReader) => (await readParsed(storage, OUTBOX, StoredFileDeletes))?.keys ?? [];
-
-/** Adds files to the outbox, in the transaction that drops the row naming them. */
-async function oweDeletes(tx: KvReader & KvWriter, keys: readonly string[]): Promise<void> {
-  if (keys.length === 0) return;
-  const owed = await owedKeys(tx);
-
-  await tx.put(OUTBOX, StoredFileDeletes.parse({ keys: [...new Set([...owed, ...keys])] }));
-}
+import { oweDeletes, withArmedDeletes } from './file-outbox.ts';
 
 // Not `pi.*`: an application kind. A message the person sent is placed as it, with data naming the request that sent it
 // and each image's attachment; so is a message of the server's that has images, which it never sends.
@@ -255,22 +242,20 @@ export async function storeToolImage(host: AttachmentHost, bytes: Uint8Array, me
   return Buffer.from(TOOL_MARKER + attachmentId).toString('base64');
 }
 
-/**
- * Records a file just stored in R2, or answers a retry: the same type and bytes under the ID are the same upload
- * (200), others a conflict, and either way the new copy is deleted. A new attachment past UNSENT_UPLOAD_LIMIT removes
- * the oldest unsent one with its files, so an abandoned draft never blocks a new upload. Files to delete go into the
- * outbox with the row change, and `settleDeletes` deletes them from R2, retrying until R2 confirms.
- */
+/** Records a file just stored in R2; arms the delete job before any outbox write so a crash cannot strand keys. */
 export async function recordUpload(
   host: AttachmentHost,
-  settleDeletes: () => Promise<void>,
+  fileCleanup: { arm: () => Promise<void>; settle: () => Promise<void> },
   id: string,
   file: AttachmentFile,
   stored: StoredImageFile,
 ): Promise<Response> {
-  const { existing, removed } = await host.storage.transaction(async (tx) => {
+  const { existing, removed } = await withArmedDeletes(host.storage, fileCleanup.arm, async (tx, armed) => {
     const saved = await readParsed(tx, attachmentKey(id), StoredAttachment);
     const kept = saved?.[file];
+    const waiting = kept || saved ? [] : await waitingIds(tx);
+
+    if ((kept !== undefined || (!saved && waiting.length >= UNSENT_UPLOAD_LIMIT)) && !armed) return undefined;
 
     if (kept) {
       await oweDeletes(tx, [stored.key]);
@@ -278,22 +263,14 @@ export async function recordUpload(
       return { existing: kept, removed: true };
     }
 
-    const keys = saved ? [] : await keepUnsent(tx, [...(await waitingIds(tx)), id]);
-
-    await tx.put(
-      attachmentKey(id),
-      StoredAttachment.parse({
-        ...saved,
-        sent: saved?.sent ?? false,
-        withheld: saved?.withheld ?? null,
-        [file]: stored,
-      }),
-    );
+    const keys = saved ? [] : await keepUnsent(tx, [...waiting, id]);
+    const next = { ...saved, sent: saved?.sent ?? false, withheld: saved?.withheld ?? null, [file]: stored };
+    await tx.put(attachmentKey(id), StoredAttachment.parse(next));
 
     return { existing: undefined, removed: keys.length > 0 };
   });
 
-  if (removed) await settleDeletes();
+  if (removed) await fileCleanup.settle();
 
   if (!existing)
     return respond(success(Attachment.parse({ id, mediaType: stored.mediaType, bytes: stored.bytes })), 201);
@@ -407,13 +384,12 @@ export async function linkImages(
 export async function messageInput(
   host: { storage: DurableObjectStorage },
   request: { operationId: string; text: string; attachments?: readonly string[] | undefined },
-  person: boolean,
+  followUp?: FollowUpOrigin,
 ): Promise<{ content: string | (TextContent | ImageContent)[]; entry?: InputEntry; marked: string[] } | undefined> {
   const { text, attachments = [] } = request;
-  const operationId = person ? request.operationId : undefined;
+  const operationId = followUp ? undefined : request.operationId;
 
-  if (attachments.length === 0)
-    return { content: text, entry: operationId === undefined ? undefined : userEntry(operationId, []), marked: [] };
+  if (attachments.length === 0) return { content: text, entry: userEntry(operationId, [], followUp), marked: [] };
 
   const images = await host.storage.transaction(async (tx) => {
     const found: { id: string; mediaType: MediaType; saved: StoredAttachment }[] = [];
@@ -451,49 +427,58 @@ export async function messageInput(
     entry: userEntry(
       operationId,
       images.map(({ id, mediaType }) => ({ id, mediaType })),
+      followUp,
     ),
     marked: images.filter(({ saved }) => !saved.sent).map(({ id }) => id),
   };
 }
 
-/**
- * Undoes `messageInput`'s marks for a message Pi refused: the attachments it marked go back to the unsent uploads, as
- * the newest, so the bound can evict them again. No other message names them, since they were unsent until this one.
- * Uploads that arrived meanwhile may push the oldest past the bound, whose files go into the outbox.
- */
-export async function unmarkSent(storage: DurableObjectStorage, marked: readonly string[]): Promise<void> {
+/** Undoes `messageInput`'s marks for a refused message, arming the delete job before any eviction commits. */
+export async function unmarkSent(
+  storage: DurableObjectStorage,
+  marked: readonly string[],
+  armDeletes?: () => Promise<void>,
+): Promise<void> {
   if (marked.length === 0) return;
 
-  await storage.transaction(async (tx) => {
-    const unsent: string[] = [];
+  await withArmedDeletes(storage, armDeletes, async (tx, armed) => {
+    const unsent: { id: string; saved: StoredAttachment }[] = [];
 
     for (const id of marked) {
       const saved = await readParsed(tx, attachmentKey(id), StoredAttachment);
 
-      if (saved?.sent) {
-        await tx.put(attachmentKey(id), StoredAttachment.parse({ ...saved, sent: false }));
-        unsent.push(id);
-      }
+      if (saved?.sent) unsent.push({ id, saved });
     }
 
-    await keepUnsent(tx, [...(await waitingIds(tx)).filter((id) => !unsent.includes(id)), ...unsent]);
+    const ids = unsent.map(({ id }) => id);
+    const nextIds = [...(await waitingIds(tx)).filter((id) => !ids.includes(id)), ...ids];
+
+    if (nextIds.length > UNSENT_UPLOAD_LIMIT && !armed) return undefined;
+
+    for (const { id, saved } of unsent)
+      await tx.put(attachmentKey(id), StoredAttachment.parse({ ...saved, sent: false }));
+
+    await keepUnsent(tx, nextIds);
+
+    return true;
   });
 }
 
 const userEntry = (
   operationId: string | undefined,
   attachments: z.input<typeof NativeUserMessage>['attachments'],
+  followUp?: FollowUpOrigin,
 ): InputEntry => ({
   kind: USER_MESSAGE_KIND,
-  // Pi drops an undefined `operationId` when it copies the entry's data.
-  data: NativeUserMessage.parse({ operationId, attachments }),
+  data: NativeUserMessage.parse({ operationId, attachments, followUp }),
 });
 
-/** A user message's images as content blocks that name their attachments. */
-export function imageBlocks(record: EntryRecord): ContentBlock[] {
-  const named = record.kind === USER_MESSAGE_KIND ? NativeUserMessage.safeParse(record.data) : undefined;
+const parseUserData = (record: EntryRecord) =>
+  record.kind === USER_MESSAGE_KIND ? NativeUserMessage.safeParse(record.data).data : undefined;
 
-  return named?.success
-    ? named.data.attachments.map(({ id, mediaType }) => ({ kind: 'image', attachmentId: id, mediaType }))
-    : [];
-}
+/** A user message's images as content blocks that name their attachments. */
+export const imageBlocks = (record: EntryRecord): ContentBlock[] =>
+  parseUserData(record)?.attachments.map(({ id, mediaType }) => ({ kind: 'image', attachmentId: id, mediaType })) ?? [];
+
+/** Structured origin of a server-written follow-up entry, or undefined for ordinary user messages. */
+export const followUpOrigin = (record: EntryRecord): FollowUpOrigin | undefined => parseUserData(record)?.followUp;

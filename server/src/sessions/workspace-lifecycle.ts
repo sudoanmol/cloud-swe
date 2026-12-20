@@ -66,7 +66,7 @@ export class WorkspaceLifecycle {
     this.env = env;
   }
 
-  /** Applies a change to one stored entry atomically. A deleted entry never comes back. */
+  /** Applies a change to one stored entry atomically. Deleting and deleted entries never come back. */
   private async patch(id: string, change: (entry: WorkspaceEntry) => WorkspaceEntry): Promise<void> {
     await this.storage.transaction(async (tx) => {
       const current = await readWorkspace(tx, id);
@@ -75,7 +75,11 @@ export class WorkspaceLifecycle {
 
       const next = change(current);
 
-      if (current.state !== 'deleted' || next.state === 'deleted') await writeWorkspace(tx, next);
+      if (current.state === 'deleted' && next.state !== 'deleted') return;
+
+      if (current.state === 'deleting' && next.state !== 'deleting' && next.state !== 'deleted') return;
+
+      await writeWorkspace(tx, next);
     });
   }
 
@@ -94,7 +98,7 @@ export class WorkspaceLifecycle {
 
       if (!current) throw new Error('Workspace not found');
 
-      if (current.state === 'deleted') return 'expired';
+      if (current.state === 'deleting' || current.state === 'deleted') return 'expired';
 
       if (current.state === 'stopped' && (await atCapacity(tx, this.env, id))) return 'limit';
       await writeWorkspace(tx, { ...current, state: 'running', lastActiveAt: new Date().toISOString() });
@@ -174,7 +178,7 @@ export class WorkspaceLifecycle {
 
   /** The state clients see. `fresh` skips the short-lived cache. */
   async state(entry: WorkspaceEntry, fresh: boolean): Promise<State> {
-    if (entry.state === 'deleted') return 'deleted';
+    if (entry.state === 'deleting' || entry.state === 'deleted') return 'deleted';
 
     if (this.waking.has(entry.id)) return 'starting';
     const hit = this.checked.get(entry.id);
@@ -227,7 +231,7 @@ export class WorkspaceLifecycle {
   }
 
   private async startResume(entry: WorkspaceEntry): Promise<ResumeResult> {
-    if (entry.state === 'deleted') return { ok: false, reason: 'expired' };
+    if (entry.state === 'deleting' || entry.state === 'deleted') return { ok: false, reason: 'expired' };
     const live = await this.inspect(entry);
 
     if (live === 'deleted') return { ok: false, reason: 'expired' };
@@ -290,7 +294,7 @@ export class WorkspaceLifecycle {
 
   /** A new, empty sandbox for a session whose sandbox was deleted. Retried messages share one replacement. */
   async replace(old: WorkspaceEntry): Promise<Replacement> {
-    if (old.state !== 'deleted') throw new Error('Workspace is not deleted');
+    if (old.state !== 'deleting' && old.state !== 'deleted') throw new Error('Workspace is not deleted');
 
     return this.replacing.run(old.id, async () => {
       const admitted = await this.admit(() => admitReplacement(this.storage, this.env, old.sessionId, old.id));
@@ -320,7 +324,7 @@ export class WorkspaceLifecycle {
    * cap; a full cap is a failure, and the next tick tries again.
    */
   async keepAlive(entry: WorkspaceEntry, mode: 'active' | 'finished'): Promise<State> {
-    if (entry.state === 'deleted') return 'deleted';
+    if (entry.state === 'deleting' || entry.state === 'deleted') return 'deleted';
     const active = mode === 'active';
 
     if (active && entry.state === 'stopped') {
@@ -359,7 +363,7 @@ export class WorkspaceLifecycle {
     await failure(renewWorkspace(this.env, entry.sandboxId, workspaceSettings(this.env).idleTtlSeconds));
   }
 
-  /** The alarm's sweep: delete sandboxes idle past the limit or delete-pending, then orphans. Returns when it is next due. */
+  /** The alarm's sweep: delete sandboxes idle past the limit or already `deleting`, then orphans. Returns when it is next due. */
   async sweep(): Promise<number> {
     const { deleteAfterMs } = workspaceSettings(this.env);
     let next = Infinity;
@@ -368,20 +372,20 @@ export class WorkspaceLifecycle {
       // Each delete takes a while, so an entry from the list may have seen activity since. Decide on its current state.
       const entry = await readWorkspace(this.storage, id);
 
-      if (!entry || (entry.state === 'deleted' && !entry.deletePending)) continue;
+      if (!entry || entry.state === 'deleted') continue;
       const due = Date.parse(entry.lastActiveAt) + deleteAfterMs;
 
-      if (due > Date.now() && !entry.deletePending) {
+      if (due > Date.now() && entry.state !== 'deleting') {
         next = Math.min(next, due);
         continue;
       }
 
       // Claimed first, so no message can resume or touch a sandbox that this call is about to delete.
-      await this.patch(entry.id, (e) => ({ ...e, state: 'deleted', deletePending: true }));
+      await this.setState(entry.id, 'deleting');
       const failed = await failure(deleteWorkspace(this.env, entry.sandboxId));
 
       if (failed) next = Math.min(next, Date.now() + DELETE_RETRY_MS);
-      else await this.patch(entry.id, ({ deletePending: _done, ...e }) => e);
+      else await this.setState(entry.id, 'deleted');
     }
 
     return Math.min(next, await this.sweepOrphans(deleteAfterMs));

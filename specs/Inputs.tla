@@ -63,7 +63,11 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-15: a cancel names a run ID, and admitCancellation finds its target
+  Last confirmed against the code on 2026-12-20: replaced `currentMessage` pointer with `unresolvedMessage`
+  (cleared on acceptMessage and withdrawMessage), matching `Uncertain` here directly; split RunState `uncertain`
+  with `cause: 'admission' | 'command'` so admitCancellation checks `cause === 'command'` instead of probing
+  Pi; and replaced `MessageOperation.system` with structured `followUp`. No step, order or guard in this model
+  changed. Earlier (2026-12-15): a cancel names a run ID, and admitCancellation finds its target
   among the pending inputs. A target Pi placed, or the earlier run, takes every pending input with it (CancelAdmit); a
   waiting target is withdrawn alone (CancelQueued, cancellationScope); a run that failed is no target, so its cancel
   is refused as run_not_active and the inputs behind it stay. Until this date CancelAdmit froze every pending input

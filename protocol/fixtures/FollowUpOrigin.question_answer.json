@@ -1,0 +1,10 @@
+{
+  "kind": "question_answer",
+  "questionId": "7c8d9e0f-1a2b-4c3d-8e5f-6a7b8c9d0e1f",
+  "pairs": [
+    {
+      "question": "Which cache should the service use?",
+      "answer": "LRU"
+    }
+  ]
+}

@@ -107,7 +107,7 @@ export async function adoptWorkspace(storage: DurableObjectStorage, workspace: W
   const orphaned = await storage.transaction(async (tx) => {
     const deleted = await isDeleted(tx, workspace.sessionId);
 
-    await writeWorkspace(tx, deleted ? { ...workspace, state: 'deleted', deletePending: true } : workspace);
+    await writeWorkspace(tx, deleted ? { ...workspace, state: 'deleting' } : workspace);
     await tx.delete(provisioningKey(workspace.id));
 
     return deleted;

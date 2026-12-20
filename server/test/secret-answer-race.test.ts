@@ -92,8 +92,9 @@ test('an answer racing an in-flight Credentials call returns the first decision,
   assert.equal(provided.state, 'provided');
   assert.equal(declined.state, 'provided', 'the later decline returns the first decision');
   assert.equal(keyWasStored, true);
-  assert.equal(stored().request.state, 'provided');
-  assert.deepEqual(stored().request.confirmedHosts, request.hosts);
+  const saved = stored().request;
+  assert.equal(saved.state, 'provided');
+  assert.deepEqual(saved.confirmedHosts, request.hosts);
   assert.equal(stored().delivered, true);
   assert.equal(admitted.size, 1);
   assert.equal(attempts.length, 1);

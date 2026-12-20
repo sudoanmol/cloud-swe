@@ -16,12 +16,12 @@ import { timingSettings } from '../workspaces/settings.ts';
 import { endBackgroundOfDeletedSandbox } from './background.ts';
 import {
   commandOperations,
+  isBlockingRecord,
   isOpen,
   markLost,
   markUncertain,
   pollCommand,
   requestInterruption,
-  deletedReason,
   stoppingLimits,
   unresolvedReason,
   writeCancelMarker,
@@ -75,9 +75,7 @@ async function commandBlocker(host: ToolHost) {
   if (operations.length === 0) return undefined;
   const owned = await liveTaskIds(host);
 
-  return operations.find(
-    (op) => op.record.kind === 'uncertain' || op.record.cancelRequested || !owned.includes(op.nativeTaskId),
-  );
+  return operations.find((op) => isBlockingRecord(op.record) || !owned.includes(op.nativeTaskId));
 }
 
 export async function hasUnresolvedCommands(host: ToolHost): Promise<boolean> {
@@ -106,7 +104,7 @@ async function reconcileCommands(host: ToolHost): Promise<void> {
  * truthfully. Returns whether a background command ended, which no Pi commit reports.
  */
 export async function endCommandsOfDeletedSandbox(host: ToolHost): Promise<boolean> {
-  await Promise.all((await commandOperations(host)).map((op) => markLost(host, op, deletedReason)));
+  await Promise.all((await commandOperations(host)).map((op) => markLost(host, op, 'sandbox_deleted')));
 
   return endBackgroundOfDeletedSandbox(host);
 }
@@ -126,6 +124,7 @@ export async function commandRunState(host: ToolHost): Promise<Session['run'] | 
 
   return {
     kind: 'uncertain',
+    cause: 'command',
     runId: operation.runId,
     operationId: operation.messageOperationId,
     reason: unresolvedReason,

@@ -11,7 +11,9 @@ import type { SubmitMessageRequest } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { followUps, RECENT, requestsWorking, tracked } from '../src/follow-ups.ts';
+import { readRepos, registerRepo, unregisterRepo } from '../src/git/repos.ts';
 import { deterministicUuid } from '../src/ids.ts';
+import { oweDeletes, owedKeys, withArmedDeletes } from '../src/sessions/file-outbox.ts';
 import { sameRequest, singleFlight } from '../src/sessions/idempotency.ts';
 import { memoryStorage } from './fakes.ts';
 
@@ -84,7 +86,14 @@ test('followUps: dropCut, delivery retry, mid-flight mutation guard, visible cap
     item: (stored) => stored.item,
     isOpen: (item) => item.state === 'pending',
     outcome: (item) =>
-      item.state === 'answered' ? { key: `ans:${item.id}`, mode: 'followUp', text: item.note ?? 'ok' } : undefined,
+      item.state === 'answered'
+        ? {
+            key: `ans:${item.id}`,
+            mode: 'followUp',
+            text: item.note ?? 'ok',
+            followUp: { kind: 'question_answer', questionId: crypto.randomUUID(), pairs: [] },
+          }
+        : undefined,
   });
 
   const storage = memoryStorage();
@@ -206,4 +215,50 @@ test('message IDs derive deterministically from a name', async () => {
   assert.equal(first, await deterministicUuid('question:call-1'));
   assert.notEqual(first, await deterministicUuid('question:call-2'));
   assert.match(first, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+});
+
+test('unregisterRepo promotes the first remaining repo to base when the base repo is removed', async () => {
+  const storage = memoryStorage();
+  await registerRepo(storage, 'https://github.com/octo/first', 'first');
+  await registerRepo(storage, 'https://github.com/octo/second', 'second');
+
+  assert.deepEqual(
+    (await readRepos(storage)).map(({ path, base }) => ({ path, base })),
+    [
+      { path: 'first', base: true },
+      { path: 'second', base: false },
+    ],
+  );
+
+  await unregisterRepo(storage, 'https://github.com/octo/first');
+  assert.deepEqual(
+    (await readRepos(storage)).map(({ path, base }) => ({ path, base })),
+    [{ path: 'second', base: true }],
+  );
+
+  await unregisterRepo(storage, 'https://github.com/octo/second');
+  assert.deepEqual(await readRepos(storage), []);
+});
+
+test('withArmedDeletes arms the retry job before any outbox write commits', async () => {
+  const storage = memoryStorage();
+  const events: string[] = [];
+
+  await withArmedDeletes(
+    storage,
+    async () => {
+      assert.deepEqual(await owedKeys(storage), [], 'outbox is empty when arming runs');
+      events.push('armed');
+    },
+    async (tx, armed) => {
+      if (!armed) return undefined;
+      await oweDeletes(tx, ['session/evicted.png']);
+      events.push('committed');
+
+      return true;
+    },
+  );
+
+  assert.deepEqual(events, ['armed', 'committed']);
+  assert.deepEqual(await owedKeys(storage), ['session/evicted.png']);
 });

@@ -4,14 +4,13 @@
  * Purpose: Brings the sandbox in line with the session's environment before each fresh agent command (the env file the supervisor reads, and the egress daemon's config), rotates the network capability token as the Git token is rotated, and decides whether a token may use the proxy. Makes no sandbox call when nothing changed.
  */
 
-import type { WorkspaceRecord } from '@cloud-swe/protocol/storage';
+import { NET_TOKEN_LIMIT, NetworkAccess, SandboxSync, type WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import type { ToolExecutionApi } from '@earendil-works/pi-durable';
-import { z } from 'zod';
 
 import { catalogStub, credentialsStub, type Env, publicUrl } from '../env.ts';
 import { randomToken, sameSecret, sha256 } from '../ids.ts';
 import { quote } from '../shell.ts';
-import { type KvReader, type KvWriter, readParsed } from '../storage.ts';
+import { type KvReader, type KvTransactions, readParsed } from '../storage.ts';
 import { requireSession } from '../thread-store.ts';
 import {
   EGRESS_DAEMON,
@@ -27,30 +26,6 @@ import { platformPath, runRemoteCommand, sandboxRoot, writeRemoteFile } from './
 const SYNC_KEY = 'sandboxSync';
 
 const ACCESS_KEY = 'netAccess';
-
-const Hash = z.string().regex(/^[0-9a-f]{64}$/);
-
-// What was last applied to which sandbox. A replaced sandbox has another workspace ID, so it is synced afresh.
-// `setupVersion` is set once the egress daemon is installed there.
-const SandboxSync = z.strictObject({
-  workspaceId: z.uuid(),
-  hash: Hash,
-  root: z.string(),
-  setupVersion: z.string().optional(),
-});
-
-type SandboxSync = z.infer<typeof SandboxSync>;
-
-// The capability the daemon sends to /net, bound to one sandbox; replacing it revokes them all. Rotated like the Git
-// token (git/access.ts): 1 h each, a new one once the newest is within 20 min of expiry, and every older unexpired one
-// stays valid, newest last. The daemon reads the token per request, so only requests already in flight hold an old one.
-// Stored as is, unlike the Git token's hash: the daemon config is rewritten whenever the environment changes.
-const NetworkAccess = z.strictObject({
-  workspaceId: z.uuid(),
-  tokens: z.array(z.strictObject({ token: Hash, expiresAt: z.number() })).min(1),
-});
-
-type NetworkAccess = z.infer<typeof NetworkAccess>;
 
 const TTL_MS = 60 * 60 * 1000;
 
@@ -75,21 +50,41 @@ async function readAccess(storage: KvReader): Promise<NetworkAccess | undefined>
   return NetworkAccess.safeParse(await storage.get(ACCESS_KEY)).data;
 }
 
-const expiring = (access: NetworkAccess) => (access.tokens.at(-1)?.expiresAt ?? 0) - Date.now() < REFRESH_MARGIN_MS;
+const expiring = (access: NetworkAccess) => {
+  const newest = access.tokens.findLast((known) => known.installed);
 
-/** The token the daemon config should carry: the newest, or a new one once it nears expiry. */
-async function networkToken(storage: KvReader & KvWriter, workspaceId: string): Promise<string> {
-  const stored = await readAccess(storage);
-  const own = stored?.workspaceId === workspaceId ? stored : undefined;
-  const newest = own?.tokens.at(-1);
+  return !newest || newest.expiresAt - Date.now() < REFRESH_MARGIN_MS;
+};
 
-  if (own && newest && !expiring(own)) return newest.token;
-  const token = randomToken();
-  const unexpired = (own?.tokens ?? []).filter((known) => known.expiresAt > Date.now());
-  const tokens = [...unexpired, { token, expiresAt: Date.now() + TTL_MS }];
-  await storage.put(ACCESS_KEY, NetworkAccess.parse({ workspaceId, tokens }));
+/**
+ * The token the daemon config should carry: the newest installed one if not near expiry, otherwise a freshly staged
+ * token (`installed: false`). Confirmed only once the daemon acknowledges the config holding it.
+ */
+async function stageNetworkToken(storage: KvTransactions, workspaceId: string): Promise<string> {
+  return storage.transaction(async (tx) => {
+    const stored = await readAccess(tx);
+    const own = stored?.workspaceId === workspaceId ? stored : undefined;
+    const newest = own?.tokens.findLast((known) => known.installed);
 
-  return token;
+    if (own && newest && newest.expiresAt - Date.now() >= REFRESH_MARGIN_MS) return newest.token;
+    const token = randomToken();
+    const unexpired = (own?.tokens ?? []).filter((known) => known.expiresAt > Date.now());
+    const tokens = [...unexpired, { token, expiresAt: Date.now() + TTL_MS, installed: false }].slice(-NET_TOKEN_LIMIT);
+    await tx.put(ACCESS_KEY, NetworkAccess.parse({ workspaceId, tokens }));
+
+    return token;
+  });
+}
+
+/** Records that the sandbox's egress daemon has acknowledged the config carrying `token`. */
+async function confirmNetworkToken(storage: KvTransactions, workspaceId: string, token: string): Promise<void> {
+  await storage.transaction(async (tx) => {
+    const stored = await readAccess(tx);
+
+    if (stored?.workspaceId !== workspaceId) return;
+    const tokens = stored.tokens.map((known) => (known.token === token ? { ...known, installed: true } : known));
+    await tx.put(ACCESS_KEY, NetworkAccess.parse({ workspaceId, tokens }));
+  });
 }
 
 type Next = { envFile: Record<string, string>; egress: Omit<EgressConfig, 'hash'> | undefined; hash: string };
@@ -116,7 +111,7 @@ async function desired(host: ToolHost, workspace: WorkspaceRecord, known: Sandbo
 
   // Key order is part of the hash that synced sandboxes are stored with.
   const egress = egressOn
-    ? { workerUrl, sessionId: session.id, token: await networkToken(host.storage, workspace.id), hosts }
+    ? { workerUrl, sessionId: session.id, token: await stageNetworkToken(host.storage, workspace.id), hosts }
     : undefined;
 
   return {
@@ -182,6 +177,7 @@ async function syncOnce(host: ToolHost, workspace: WorkspaceRecord, api: ToolExe
     const root = known?.root ?? (await sandboxRoot(host.env, workspace));
 
     if (await apply(host, workspace, root, next, known?.setupVersion !== SETUP_VERSION)) {
+      if (next.egress) await confirmNetworkToken(host.storage, workspace.id, next.egress.token);
       const setupVersion = next.egress ? SETUP_VERSION : known?.setupVersion;
       const sync = SandboxSync.parse({ workspaceId: workspace.id, hash: next.hash, root, setupVersion });
       await host.storage.put(SYNC_KEY, sync);

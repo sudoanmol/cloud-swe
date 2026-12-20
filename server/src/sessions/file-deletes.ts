@@ -10,7 +10,7 @@ import { z } from 'zod';
 import type { Env } from '../env.ts';
 import { logFault } from '../errors.ts';
 import { PollingJob } from '../polling-job.ts';
-import { OUTBOX, owedKeys } from './attachments.ts';
+import { OUTBOX, owedKeys } from './file-outbox.ts';
 
 // R2 deletes at most this many keys in one call.
 const R2_DELETE_LIMIT = 1000;
@@ -48,17 +48,20 @@ export function fileCleanupJob(host: () => FileDeleteHost) {
     everyMs: () => Interval.parse(host().env.FILE_CLEANUP_INTERVAL_SECONDS) * 1000,
   });
 
+  /** Arms the retry job before an outbox write commits, so a crash right after still deletes the owed files. */
+  const arm = () => job.watch();
+
   /**
    * Deletes what the outbox holds now. The job is armed first, so a failed delete, or a crash between the row change
    * and R2, is retried; when this one succeeds, the job's first run finds nothing and ends.
    */
   const settle = async () => {
-    await job.watch();
+    await arm();
     // The error says nothing about the keys; logFault keeps only its name.
     await deleteOwed(host()).catch((error) => {
       if (error instanceof Error) logFault('Attachment file delete failed', error);
     });
   };
 
-  return { job, settle };
+  return { job, arm, settle };
 }

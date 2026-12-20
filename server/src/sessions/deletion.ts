@@ -167,12 +167,12 @@ async function deletePrefix(bucket: R2Bucket, prefix: string): Promise<void> {
   }
 }
 
-/** Hands the session's sandboxes to the sweep, which deletes delete-pending entries on this same alarm. */
+/** Hands the session's sandboxes to the sweep, which deletes `deleting` entries on this same alarm. */
 async function claimWorkspaces(storage: DurableObjectStorage, sessionId: string): Promise<void> {
   await storage.transaction(async (tx) => {
     for (const entry of await listWorkspaces(tx)) {
-      if (entry.sessionId === sessionId && entry.state !== 'deleted')
-        await writeWorkspace(tx, { ...entry, state: 'deleted', deletePending: true });
+      if (entry.sessionId === sessionId && entry.state !== 'deleting' && entry.state !== 'deleted')
+        await writeWorkspace(tx, { ...entry, state: 'deleting' });
     }
   });
 }
@@ -201,7 +201,7 @@ async function advance(storage: DurableObjectStorage, env: Env, deletion: Stored
   const workspaces = await listWorkspaces(storage);
 
   // A sandbox delete the sweep couldn't finish is tried again on the next wake.
-  if (workspaces.some((entry) => entry.sessionId === deletion.sessionId && entry.deletePending))
+  if (workspaces.some((entry) => entry.sessionId === deletion.sessionId && entry.state === 'deleting'))
     return Date.now() + retryMs;
 
   await writeDeletion(storage, { ...deletion, tornDownAt, completedAt: new Date().toISOString() });

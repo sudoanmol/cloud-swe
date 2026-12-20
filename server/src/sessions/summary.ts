@@ -15,6 +15,7 @@ import { logFault } from '../errors.ts';
 import { PollingJob } from '../polling-job.ts';
 import type { ToolHost } from '../sandbox/host.ts';
 import { readSession } from '../thread-store.ts';
+import { followUpOrigin } from './attachments.ts';
 import { isModelOnly } from './notice.ts';
 import { requireConversation } from './pi.ts';
 import { listProjection } from './projection.ts';
@@ -29,7 +30,8 @@ export const storedSummary = ({ id, ...summary }: SessionSummary): StoredSession
 function messageText(record: EntryRecord): string | undefined {
   const message = record.model?.length === 1 ? record.model[0] : undefined;
 
-  if (isModelOnly(record) || (message?.role !== 'user' && message?.role !== 'assistant')) return undefined;
+  if (isModelOnly(record) || followUpOrigin(record) || (message?.role !== 'user' && message?.role !== 'assistant'))
+    return undefined;
 
   const text = NativeContent.parse(message.content)
     .flatMap((block) => (block.kind === 'text' ? [block.text] : []))

@@ -52,7 +52,7 @@ test('remote progress and persisted intent retain identity, bounded output and c
       record: {
         kind: 'prepared',
         identity,
-        cancelRequested: false,
+        stop: null,
         heartbeat: 0,
         lastSeenAt: 0,
         output: '',
@@ -69,13 +69,15 @@ test('remote progress and persisted intent retain identity, bounded output and c
 
 test('terminal commands cannot carry a cancellation request or liveness', () => {
   const output = { output: '', outputBytes: 0 };
+  const endedAt = '2026-12-20T00:00:00.000Z';
 
   for (const terminal of [
-    { kind: 'exited', exitCode: 0, termination: 'exit', ...output },
-    { kind: 'lost', reason: 'Supervisor stopped', ...output },
+    { kind: 'exited', exitCode: 0, termination: 'exit', stoppedBy: null, endedAt, ...output },
+    { kind: 'lost', cause: 'silent', reason: 'Supervisor stopped', endedAt, ...output },
+    { kind: 'not_started', reason: 'Cancelled before dispatch', endedAt },
   ]) {
     assert.ok(CommandRecord.safeParse({ ...terminal, identity }).success);
-    assert.equal(CommandRecord.safeParse({ ...terminal, identity, cancelRequested: true }).success, false);
+    assert.equal(CommandRecord.safeParse({ ...terminal, identity, stop: 'user' }).success, false);
     assert.equal(CommandRecord.safeParse({ ...terminal, identity, heartbeat: 1 }).success, false);
   }
 });

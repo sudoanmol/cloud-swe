@@ -15,6 +15,7 @@ import {
   stopBackground,
 } from '../sandbox/background.ts';
 import { endCommandsOfDeletedSandbox } from '../sandbox/command-lifecycle.ts';
+import { isOpenRecord } from '../sandbox/command-records.ts';
 import { runningWorkspace, type ToolHost } from '../sandbox/host.ts';
 import { outputSlice } from '../sandbox/output-slice.ts';
 
@@ -66,7 +67,7 @@ async function stop(host: ToolHost, commandId: string, changed: () => void) {
 
   if (!row) return failure('background_command_not_found');
 
-  if (row.endedAt !== null) return success(backgroundCommandView(row));
+  if (!isOpenRecord(row.record)) return success(backgroundCommandView(row));
   const { state, workspace } = await runningWorkspace(host);
 
   if (state === 'deleted') {

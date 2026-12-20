@@ -112,7 +112,8 @@ export class Catalog extends DurableObject<Env> {
   async workspaceBinding(sessionId: string, workspaceId: string): Promise<WorkspaceRecord> {
     const workspace = await this.ownedWorkspace(sessionId, workspaceId);
 
-    if (workspace.state === 'deleted') throw new Error('The session workspace was deleted or its saved disk expired');
+    if (workspace.state === 'deleting' || workspace.state === 'deleted')
+      throw new Error('The session workspace was deleted or its saved disk expired');
 
     // The provider may pause a sandbox mid-run between keep-alive ticks. Its tools resume it, within the cap.
     if (workspace.state === 'stopped') {

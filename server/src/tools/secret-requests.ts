@@ -4,8 +4,10 @@
  * Purpose: request_network_secret: files a durable request for a network secret and returns at once. The user's answer sends the value straight to the environment; only the outcome, by name and hosts, reaches the agent as a steering message.
  */
 
+import type { FollowUpOrigin } from '@cloud-swe/protocol';
 import {
   type AnswerSecretRequest,
+  type DecidedSecretRequest,
   ENVIRONMENT_LIMITS,
   HeaderName,
   SECRET_REQUEST_LIMITS,
@@ -29,6 +31,16 @@ import { text } from '../tool-result.ts';
 // With the 20 decided requests that stay visible, open ones fit Session.secretRequests.
 const MAX_OPEN = 20;
 
+function secretOrigin(request: DecidedSecretRequest): FollowUpOrigin {
+  return {
+    kind: 'secret_outcome',
+    requestId: request.id,
+    name: request.name,
+    outcome:
+      request.state === 'provided' ? { state: 'provided', hosts: request.confirmedHosts } : { state: 'declined' },
+  };
+}
+
 const requests = followUps({
   prefix: 'secretRequest:',
   schema: StoredSecretRequest,
@@ -37,7 +49,12 @@ const requests = followUps({
   outcome: (request) =>
     request.state === 'pending'
       ? undefined
-      : { key: 'secret-request-answer:' + request.id, mode: 'steer', text: secretRequestMessage(request) },
+      : {
+          key: 'secret-request-answer:' + request.id,
+          mode: 'steer',
+          text: secretRequestMessage(request),
+          followUp: secretOrigin(request),
+        },
 });
 
 const DESCRIPTION = `Ask the user for a network secret: an API key that the platform keeps outside the sandbox and adds to requests for the hosts it is allowed for. Use it when a task needs a key that this session's environment doesn't have.

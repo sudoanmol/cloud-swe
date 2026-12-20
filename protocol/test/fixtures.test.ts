@@ -23,6 +23,7 @@ import {
   ContentBlock,
   CreateSessionResponse,
   Entry,
+  FollowUpOrigin,
   HistoryResponse,
   ListSessionsResponse,
   OperationReceipt,
@@ -61,7 +62,7 @@ const runStates = {
   cancelled: { kind: 'cancelled', runId },
   retrying: { kind: 'retrying', runId, code: 'overloaded', message: 'The model is overloaded.', nextAttemptAt: later },
   failed: { kind: 'failed', runId, code: 'rate_limited', message: 'The model is rate limited.' },
-  uncertain: { kind: 'uncertain', runId, operationId, reason: 'The sandbox stopped answering.' },
+  uncertain: { kind: 'uncertain', cause: 'command', runId, operationId, reason: 'The sandbox stopped answering.' },
 };
 
 const toolOutcomes = {
@@ -126,15 +127,34 @@ const questions = {
   declined: { ...question, state: 'declined', decidedAt: later },
 };
 
-const secretRequest = {
+const secretRequestBase = {
   id: '8d9e0f1a-2b3c-4d4e-9f6a-7b8c9d0e1f2a',
   environment: 'dev',
   name: 'OPENAI_API_KEY',
   hosts: ['api.openai.com'],
   header: 'Authorization',
   reason: 'To call the model in the integration tests',
-  state: 'pending',
   createdAt: at,
+};
+
+const secretRequests = {
+  pending: { ...secretRequestBase, state: 'pending' },
+  provided: { ...secretRequestBase, state: 'provided', confirmedHosts: ['api.openai.com'], decidedAt: later },
+  declined: { ...secretRequestBase, state: 'declined', decidedAt: later },
+};
+
+const followUpOrigins = {
+  question_answer: {
+    kind: 'question_answer',
+    questionId: question.id,
+    pairs: [{ question: 'Which cache should the service use?', answer: 'LRU' }],
+  },
+  secret_outcome: {
+    kind: 'secret_outcome',
+    requestId: secretRequestBase.id,
+    name: 'OPENAI_API_KEY',
+    outcome: { state: 'provided', hosts: ['api.openai.com'] },
+  },
 };
 
 const credentialStatuses = {
@@ -154,7 +174,7 @@ const background = {
 };
 
 const backgroundCommands = {
-  starting: { ...background, checkedAt: null, state: 'starting' },
+  starting: { ...background, checkedAt: null, state: 'starting', stopping: false },
   running: { ...background, state: 'running', stopping: false },
   exited: {
     ...background,
@@ -187,7 +207,7 @@ const session = Session.parse({
   ],
   repos: [{ url: 'https://github.com/octo/hello', path: 'hello', base: true }],
   questions: [questions.pending],
-  secretRequests: [secretRequest],
+  secretRequests: [secretRequests.pending],
   todos: [
     {
       id: 1,
@@ -386,7 +406,8 @@ const FIXTURES = new Map<string, Sample>([
       },
     ],
   ],
-  ['SecretRequest', [SecretRequest, secretRequest]],
+  ...variants('SecretRequest', SecretRequest, secretRequests),
+  ...variants('FollowUpOrigin', FollowUpOrigin, followUpOrigins),
   [
     'EnvironmentView',
     [
@@ -494,8 +515,10 @@ test('every variant of every client-facing union has a fixture', () => {
     ContentBlock,
     ToolOutcome,
     Entry,
+    FollowUpOrigin,
     SessionEvent,
     Question,
+    SecretRequest,
     ModelCredentialStatus,
     BackgroundCommand,
     FileContent,

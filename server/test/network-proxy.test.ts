@@ -86,8 +86,8 @@ test('network authorization: an unexpired token, and a sandbox that is running w
       {
         workspaceId,
         tokens: [
-          { token: older, expiresAt: Date.now() - 1 },
-          { token, expiresAt: Date.now() + 3_600_000 },
+          { token: older, expiresAt: Date.now() - 1, installed: true },
+          { token, expiresAt: Date.now() + 3_600_000, installed: true },
         ],
       },
     ],

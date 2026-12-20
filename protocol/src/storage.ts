@@ -12,6 +12,7 @@ import { BranchName, Repo } from './git.ts';
 import {
   AttachmentId,
   CommandRecord,
+  FollowUpOrigin,
   OperationId,
   PENDING_INPUTS_LIMIT,
   RunId,
@@ -87,14 +88,13 @@ export const WorkspaceRecord = z.strictObject({
 export type WorkspaceRecord = z.infer<typeof WorkspaceRecord>;
 
 // The catalog's stored entry: the binding plus what it last observed. `running` counts toward MAX_SANDBOXES.
+// `deleting` is claimed before the provider delete, so a message arriving meanwhile gets a replacement and the sweep retries until the provider confirms `deleted`.
 export const WorkspaceEntry = z.object({
   id: WorkspaceId,
   sessionId: SessionId,
   provider: WorkspaceProvider,
   sandboxId: z.string().min(1).max(128),
-  state: z.enum(['running', 'stopped', 'deleted']),
-  // Marked `deleted` before the provider call, so a message arriving meanwhile gets a replacement. Set until the provider confirms.
-  deletePending: z.boolean().optional(),
+  state: z.enum(['running', 'stopped', 'deleting', 'deleted']),
   lastActiveAt: Timestamp,
 });
 
@@ -124,8 +124,8 @@ export const MessageOperation = z.object({
   // `request`, so operation identity and receipts stay based on what the client sent.
   notice: z.string().min(1).max(NOTICE_LIMIT).optional(),
   // Written by the server (a question answer or a secret request's outcome), not typed by the user, so a cancellation
-  // never hands it back to the editor.
-  system: z.literal(true).optional(),
+  // never hands it back to the editor and the transcript projects its structured origin directly.
+  followUp: FollowUpOrigin.optional(),
   // The attachments this message first marked sent. Kept with the intent, since a retry finds them marked already and
   // could not tell they are its own: a refusal on any attempt hands exactly these back to the unsent uploads.
   marked: Attachments,
@@ -238,8 +238,45 @@ export const GitAccess = z.object({ workspaceId: WorkspaceId, tokens: z.array(Gi
 
 export type GitAccess = z.infer<typeof GitAccess>;
 
-// One element of the session's repository list, which is stored as an array under one key.
-export const StoredRepo = z.object({ url: z.string(), path: z.string(), base: z.boolean() });
+// What was last applied to which sandbox (key `sandboxSync`). `setupVersion` is set once the egress daemon is installed.
+export const SandboxSync = z.strictObject({
+  workspaceId: WorkspaceId,
+  hash: z.string().regex(/^[0-9a-f]{64}$/),
+  root: z.string(),
+  setupVersion: z.string().optional(),
+});
+
+export type SandboxSync = z.infer<typeof SandboxSync>;
+
+// Network capability token (key `netAccess`): stored in full so the daemon config can be rewritten on environment
+// changes; `installed` turns true once the daemon confirms the config holding it.
+const NetworkToken = z.strictObject({
+  token: z.string().regex(/^[0-9a-f]{64}$/),
+  expiresAt: z.number().nonnegative(),
+  installed: z.boolean(),
+});
+
+export const NET_TOKEN_LIMIT = 16;
+
+export const NetworkAccess = z.strictObject({
+  workspaceId: WorkspaceId,
+  tokens: z.array(NetworkToken).min(1).max(NET_TOKEN_LIMIT),
+});
+
+export type NetworkAccess = z.infer<typeof NetworkAccess>;
+
+// The session's registered repositories and its single base pointer (key `repos`): non-empty iff `baseUrl` names one.
+const StoredRepoEntry = z.object({ url: z.string(), path: z.string() });
+
+export const StoredRepos = z
+  .object({ repos: z.array(StoredRepoEntry).max(50), baseUrl: z.string().nullable() })
+  .refine((value) =>
+    value.repos.length === 0 ? value.baseUrl === null : value.repos.some((repo) => repo.url === value.baseUrl),
+  );
+
+export type StoredRepos = z.infer<typeof StoredRepos>;
+
+export const StoredRepo = StoredRepoEntry.extend({ base: z.boolean() });
 
 export type StoredRepo = z.infer<typeof StoredRepo>;
 
@@ -286,19 +323,27 @@ export const StoredQuestion = z.object({
 
 export type StoredQuestion = z.infer<typeof StoredQuestion>;
 
+const secretRequestFields = {
+  id: z.uuid(),
+  environment: EnvironmentName,
+  name: SecretName,
+  hosts: z.array(z.string()),
+  header: z.string(),
+  reason: z.string(),
+  createdAt: Timestamp,
+};
+
 export const StoredSecretRequest = z.object({
-  request: z.object({
-    id: z.uuid(),
-    environment: EnvironmentName,
-    name: SecretName,
-    hosts: z.array(z.string()),
-    header: z.string(),
-    reason: z.string(),
-    state: z.enum(['pending', 'provided', 'declined']),
-    confirmedHosts: z.array(z.string()).optional(),
-    createdAt: Timestamp,
-    decidedAt: Timestamp.optional(),
-  }),
+  request: z.discriminatedUnion('state', [
+    z.object({ ...secretRequestFields, state: z.literal('pending') }),
+    z.object({
+      ...secretRequestFields,
+      state: z.literal('provided'),
+      confirmedHosts: z.array(z.string()),
+      decidedAt: Timestamp,
+    }),
+    z.object({ ...secretRequestFields, state: z.literal('declined'), decidedAt: Timestamp }),
+  ]),
   delivered: z.boolean(),
   afterEntry,
 });
@@ -348,9 +393,7 @@ export const StoredBackgroundCommand = z.object({
   conversationId: z.string(),
   startedAt: Timestamp,
   record: CommandRecord,
-  stoppedBy: z.enum(['agent', 'user']).nullable(),
   checkedAt: Timestamp.nullable(),
-  endedAt: Timestamp.nullable(),
 });
 
 export type StoredBackgroundCommand = z.infer<typeof StoredBackgroundCommand>;

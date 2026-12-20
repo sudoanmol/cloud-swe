@@ -4,7 +4,7 @@
  * Purpose: ask_user_question: files durable questions and returns at once, then delivers the user's answer as one steering message.
  */
 
-import { FOLLOW_UP_LIMIT } from '@cloud-swe/protocol';
+import { FOLLOW_UP_LIMIT, type FollowUpOrigin } from '@cloud-swe/protocol';
 import {
   type AnswerQuestionRequest,
   answerMessage,
@@ -27,6 +27,22 @@ import { text } from '../tool-result.ts';
 // Open questions plus the answered ones that stay visible must fit Session.questions.
 const MAX_OPEN = FOLLOW_UP_LIMIT - RECENT;
 
+function answerOrigin(question: Exclude<Question, { state: 'pending' }>): FollowUpOrigin {
+  const pairs =
+    question.state === 'declined'
+      ? []
+      : question.answers.flatMap((resolved) => {
+          const item = question.questions[resolved.questionIndex];
+
+          if (!item) return [];
+          const answer = [...resolved.selected, ...(resolved.text ? [resolved.text] : [])].join(', ');
+
+          return [{ question: item.question, answer }];
+        });
+
+  return { kind: 'question_answer', questionId: question.id, pairs };
+}
+
 const questions = followUps({
   prefix: 'question:',
   schema: StoredQuestion,
@@ -36,7 +52,12 @@ const questions = followUps({
     question.state === 'pending'
       ? undefined
       : // Reaches an agent that is still working at its next tool boundary, and starts a run if it has stopped.
-        { key: 'question-answer:' + question.id, mode: 'steer', text: answerMessage(question) },
+        {
+          key: 'question-answer:' + question.id,
+          mode: 'steer',
+          text: answerMessage(question),
+          followUp: answerOrigin(question),
+        },
 });
 
 const DESCRIPTION = `Ask the user one or more structured questions. Use when you need to:

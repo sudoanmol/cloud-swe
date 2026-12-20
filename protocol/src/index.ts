@@ -29,7 +29,7 @@ import {
   Timestamp,
   WorkspaceId,
 } from './primitives.ts';
-import { Entry, HISTORY_PAGE_LIMIT, HistoryResponse, LiveState } from './transcript.ts';
+import { Entry, FollowUpOrigin, HISTORY_PAGE_LIMIT, HistoryResponse, LiveState } from './transcript.ts';
 
 export * from './commands.ts';
 
@@ -165,6 +165,7 @@ export const RunState = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('failed'), runId: RunId, code: RunFailureCode, message: z.string().min(1) }),
   z.strictObject({
     kind: z.literal('uncertain'),
+    cause: z.enum(['admission', 'command']),
     runId: RunId,
     operationId: OperationId,
     reason: z.string().min(1),
@@ -231,17 +232,14 @@ export const Session = z.strictObject({
   id: SessionId,
   // Null until the first user message, then its first line until a model's title or a rename (which wins) replaces it.
   title: SessionTitle.nullable(),
-  // The conversation messages go to. It changes when the user goes back (rewind); a client then moves to the new
-  // conversation's routes and stream.
+  // The active conversation; changes on rewind so clients move to the new conversation's routes and stream.
   activeConversationId: ConversationId,
-  // The model and effort the next model request uses. A change applies from then on, also within a running turn.
   model: z.strictObject({
     provider: z.string().min(1).max(128),
     id: z.string().min(1).max(256),
     effort: ThinkingEffort,
   }),
   workspace: Workspace,
-  // The account environment whose secrets the sandbox gets; null is the empty default.
   environment: EnvironmentName.nullable().default(null),
   run: RunState,
   compaction: CompactionState.nullable().default(null),
@@ -253,29 +251,23 @@ export const Session = z.strictObject({
         runId: RunId,
         mode: MessageMode,
         status: z.enum(['queued', 'running', 'parked']),
-        // What was sent, so every client can show a message before it enters the transcript.
         text: MessageText,
         attachments: MessageAttachments.default([]),
+        followUp: FollowUpOrigin.optional(),
       }),
     )
     .max(PENDING_INPUTS_LIMIT)
     .default([]),
-  // Registered repositories; registration is the authorization to fetch them. At most one is the base.
   repos: z.array(Repo).max(50).default([]),
-  // Open questions to the user plus the most recent answered ones.
   questions: z.array(Question).max(FOLLOW_UP_LIMIT).default([]),
-  // Open requests for network secrets plus the most recent decided ones. Never a value.
   secretRequests: z.array(SecretRequest).max(FOLLOW_UP_LIMIT).default([]),
-  // The agent's task list, as of the conversation's current point.
   todos: z.array(Todo).max(TODO_LIMITS.tasks).default([]),
-  // The agent's running background commands plus the most recent ended ones, newest first.
   backgroundCommands: z
     .array(BackgroundCommand)
     .max(BACKGROUND_LIMITS.running + BACKGROUND_LIMITS.ended)
     .default([]),
   usage: SessionUsage,
-  // Set while the session is archived: it leaves the main list, and is deleted for good ARCHIVE_RETENTION_DAYS later.
-  // Sending it a message unarchives it.
+  // Set while archived; sending a message unarchives it, otherwise deleted ARCHIVE_RETENTION_DAYS later.
   archivedAt: Timestamp.nullable().default(null),
   createdAt: Timestamp,
   updatedAt: Timestamp,

@@ -20,10 +20,13 @@ import {
   advance,
   isOpenRecord,
   judge,
+  markLostRecord,
+  markNotStartedRecord,
   type OpenRecord,
+  prepareRecord,
   type ProgressLimits,
   readProgress,
-  silentReason,
+  requestStopRecord,
   stoppingLimits,
   watchingLimits,
   writeCancelMarker,
@@ -40,12 +43,6 @@ type OpenRow = Row & { record: OpenRecord };
 const PREFIX = 'background:';
 
 const key = (id: string) => PREFIX + id;
-
-const deletedSandboxReason = 'The sandbox was deleted, which ended this command; it was not restarted';
-
-const unconfirmedReason = "Its start couldn't be confirmed, so it may not have run; it was not retried";
-
-const notStartedReason = 'Cancelled before it started';
 
 /** Reads until the supervisor reports past `from`, or `backgroundConfirmMs` pass; undefined if it never does. */
 async function nextBeat(
@@ -89,14 +86,13 @@ const preview = (command: string) =>
 export function backgroundCommandView(row: Row): BackgroundCommand {
   const { id, cwd, conversationId, startedAt, checkedAt, record } = row;
   const common = { id, command: preview(row.command), cwd, conversationId, startedAt, checkedAt };
-  const endedAt = row.endedAt ?? checkedAt ?? startedAt;
 
   switch (record.kind) {
     case 'prepared':
-      return BackgroundCommand.parse({ ...common, state: 'starting' });
+      return BackgroundCommand.parse({ ...common, state: 'starting', stopping: record.stop !== null });
     case 'running':
     case 'uncertain':
-      return BackgroundCommand.parse({ ...common, state: 'running', stopping: record.cancelRequested });
+      return BackgroundCommand.parse({ ...common, state: 'running', stopping: record.stop !== null });
     case 'exited': {
       const stopped = record.termination === 'cancelled';
 
@@ -105,14 +101,14 @@ export function backgroundCommandView(row: Row): BackgroundCommand {
         state: 'exited',
         exitCode: record.exitCode,
         termination: stopped ? 'stopped' : record.termination,
-        stoppedBy: stopped ? row.stoppedBy : null,
-        endedAt,
+        stoppedBy: stopped && record.stoppedBy !== 'system' ? record.stoppedBy : null,
+        endedAt: record.endedAt,
       });
     }
 
     case 'lost':
     case 'not_started':
-      return BackgroundCommand.parse({ ...common, state: 'lost', reason: record.reason, endedAt });
+      return BackgroundCommand.parse({ ...common, state: 'lost', reason: record.reason, endedAt: record.endedAt });
   }
 }
 
@@ -121,7 +117,7 @@ export const backgroundOfDeletedSandbox = async (storage: KvLister, workspaceId:
   (await listBackground(storage)).filter(
     (row) =>
       row.record.identity.workspaceId === workspaceId &&
-      (isOpenRow(row) || (row.record.kind === 'lost' && row.record.reason === deletedSandboxReason)),
+      (isOpenRow(row) || (row.record.kind === 'lost' && row.record.cause === 'sandbox_deleted')),
   );
 
 const listOpenBackground = async (storage: KvLister): Promise<OpenRow[]> =>
@@ -134,7 +130,8 @@ export async function backgroundProjection(storage: KvLister): Promise<Backgroun
 /** Keeps the newest ended commands, so the list `Session` carries stays bounded. */
 async function prune(tx: DurableObjectTransaction) {
   const ended = (await listBackground(tx)).filter((row) => !isOpenRow(row));
-  const byEnd = ended.toSorted((a, b) => (b.endedAt ?? '').localeCompare(a.endedAt ?? '') || b.id.localeCompare(a.id));
+  const endedAt = (row: Row) => ('endedAt' in row.record ? row.record.endedAt : '');
+  const byEnd = ended.toSorted((a, b) => endedAt(b).localeCompare(endedAt(a)) || b.id.localeCompare(a.id));
 
   for (const row of byEnd.slice(BACKGROUND_LIMITS.ended)) await tx.delete(key(row.id));
 }
@@ -154,11 +151,10 @@ async function update(host: ToolHost, id: string, change: (current: OpenRow) => 
   });
 }
 
-const lost = (current: OpenRow, reason: string, now: number): Row => {
-  const { identity, output, outputBytes } = current.record;
-
-  return { ...current, record: { kind: 'lost', identity, output, outputBytes, reason }, endedAt: iso(now) };
-};
+const lost = (current: OpenRow, cause: 'sandbox_deleted' | 'silent' | 'unconfirmed', now: number): Row => ({
+  ...current,
+  record: markLostRecord(current.record, cause, now),
+});
 
 export type StartResult =
   | { kind: 'started' | 'replayed'; row: Row }
@@ -204,18 +200,8 @@ export async function startBackground(
     cwd: input.cwd,
     conversationId: String(api.conversationId),
     startedAt: iso(now),
-    record: {
-      kind: 'prepared',
-      identity: { workspaceId: workspace.id, operationId: id },
-      cancelRequested: false,
-      heartbeat: 0,
-      lastSeenAt: now,
-      output: '',
-      outputBytes: 0,
-    },
-    stoppedBy: null,
+    record: prepareRecord({ workspaceId: workspace.id, operationId: id }, now),
     checkedAt: null,
-    endedAt: null,
   });
 
   // Counted and saved in one transaction, so parallel starts can't pass the limit together.
@@ -233,8 +219,7 @@ export async function startBackground(
   if (signal?.aborted) {
     const ended = await update(host, id, (current) => ({
       ...current,
-      record: { kind: 'not_started', identity: current.record.identity, reason: notStartedReason },
-      endedAt: iso(Date.now()),
+      record: markNotStartedRecord(current.record, Date.now()),
     }));
 
     return { kind: 'not_started', row: ended ?? row };
@@ -286,13 +271,13 @@ async function refreshBackground(
     const state = await catalogStub(host.env).workspaceState(workspace.sessionId, workspace.id, true);
 
     if (state !== 'deleted') throw error;
-    const ended = await update(host, id, (current) => lost(current, deletedSandboxReason, Date.now()));
+    const ended = await update(host, id, (current) => lost(current, 'sandbox_deleted', Date.now()));
 
     return { row: ended, progress: null, changed: true };
   }
 
   // A stop asked for while the sandbox slept, or whose marker didn't arrive, is sent again until the command ends.
-  if (row.record.cancelRequested && progress?.kind !== 'exited')
+  if (row.record.stop !== null && progress?.kind !== 'exited')
     await writeCancelMarker(host, workspace, row.record.identity);
 
   let now = Date.now();
@@ -318,7 +303,7 @@ async function refreshBackground(
       const state = await catalogStub(host.env).workspaceState(workspace.sessionId, workspace.id, true);
 
       if (state === 'deleted') {
-        const ended = await update(host, id, (current) => lost(current, deletedSandboxReason, Date.now()));
+        const ended = await update(host, id, (current) => lost(current, 'sandbox_deleted', Date.now()));
 
         return { row: ended, progress: null, changed: true };
       }
@@ -336,7 +321,7 @@ async function refreshBackground(
       case 'waiting':
         return checked;
       case 'silent':
-        return lost(checked, current.record.kind === 'prepared' ? unconfirmedReason : silentReason, now);
+        return lost(checked, current.record.kind === 'prepared' ? 'unconfirmed' : 'silent', now);
       case 'advanced': {
         const { progress: seen } = verdict;
 
@@ -345,7 +330,7 @@ async function refreshBackground(
           return checked;
         const record = advance(current.record, seen, now);
 
-        return { ...checked, record, endedAt: isOpenRecord(record) ? null : iso(now) };
+        return { ...checked, record };
       }
     }
   });
@@ -429,11 +414,7 @@ export async function refreshOpenBackground(host: ToolHost, workspace: Workspace
  * stop asked for while the sandbox sleeps happens at the first look after it wakes.
  */
 export const requestStop = (host: ToolHost, id: string, by: 'agent' | 'user') =>
-  update(host, id, (current) => ({
-    ...current,
-    stoppedBy: current.stoppedBy ?? by,
-    record: { ...current.record, cancelRequested: true },
-  }));
+  update(host, id, (current) => ({ ...current, record: requestStopRecord(current.record, by) }));
 
 /**
  * Stops a command now: marks the stop, writes its cancel marker, and waits up to 8 seconds for the supervisor to
@@ -468,7 +449,7 @@ export async function endBackgroundOfDeletedSandbox(host: ToolHost): Promise<boo
   const open = await listOpenBackground(host.storage);
   const now = Date.now();
 
-  await Promise.all(open.map((row) => update(host, row.id, (current) => lost(current, deletedSandboxReason, now))));
+  await Promise.all(open.map((row) => update(host, row.id, (current) => lost(current, 'sandbox_deleted', now))));
 
   return open.length > 0;
 }

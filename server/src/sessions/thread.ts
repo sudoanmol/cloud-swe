@@ -9,6 +9,7 @@ import {
   type CancelRunRequest,
   type CancelRunResponse,
   type CompactRequest,
+  type FollowUpOrigin,
   type ModelChoice,
   type OperationReceipt,
   type PageQuery,
@@ -49,6 +50,7 @@ import { rewind } from './conversations.ts';
 import { claimDeletion, refusedIfGone, teardownThread, whileHeld } from './deletion.ts';
 import { events } from './events.ts';
 import { fileCleanupJob } from './file-deletes.ts';
+import { owedKeys } from './file-outbox.ts';
 import { keepAliveJob } from './keep-alive.ts';
 import { messageReceipt, operationTaken, resolveUnresolvedMessage, submitMessage } from './messages.ts';
 import { modelAvailable, sessionModels } from './models.ts';
@@ -123,7 +125,7 @@ export class SessionThread extends DurableObject<Env> {
 
   private readonly followUps: FollowUpHost = {
     storage: this.ctx.storage,
-    deliver: (request) => this.deliverFollowUp(request),
+    deliver: (request, followUp) => this.deliverFollowUp(request, followUp),
     armDelivery: () => this.delivery.watch(),
     changed: () => this.publish(),
   };
@@ -194,11 +196,11 @@ export class SessionThread extends DurableObject<Env> {
     return respond((await this.open()) ?? (await this.admit(conversationId, request).catch(refused)), 202);
   }
 
-  /** `system` marks a message the server wrote rather than the user. Private, so no RPC caller can set it. */
+  /** `followUp` marks a message the server wrote rather than the user. Private, so no RPC caller can set it. */
   private async admit(
     conversationId: string,
     request: SubmitMessageRequest,
-    system?: true,
+    followUp?: FollowUpOrigin,
   ): Promise<Result<OperationReceipt>> {
     await this.lifecycle.start();
     const found = await this.conversation(conversationId);
@@ -227,30 +229,23 @@ export class SessionThread extends DurableObject<Env> {
     await reconcileWithin(this.host, RECONCILE_BEFORE_ADMISSION_MS);
     const workspace = await this.workspaceState();
 
-    // Armed before admission, so a crash right after it still leaves the recovered run with a keep-alive. If the
-    // message is refused, the job's first tick finds no run and ends.
+    // Armed before admission so a crash leaves the recovered run with a keep-alive.
     await this.keepAlive.watch();
+    const messageHost = { ...this.host, armFileDeletes: this.fileCleanup.arm };
 
     const result = await whileHeld(this.ctx, async () => {
-      await resolveUnresolvedMessage(this.host, conversationId, modelReady, request.operationId);
+      await resolveUnresolvedMessage(messageHost, conversationId, modelReady, request.operationId);
+      const projection = await sessionProjection(this.host, workspace);
 
-      return submitMessage(
-        this.host,
-        await sessionProjection(this.host, workspace),
-        conversationId,
-        request,
-        modelReady,
-        system,
-      );
+      return submitMessage(messageHost, projection, conversationId, request, modelReady, followUp);
     });
 
     this.publish();
 
-    // A message Pi refused as busy may have put attachments back past the unsent bound, owing their files a delete.
-    if (!result.ok && result.code === 'session_busy') this.ctx.waitUntil(this.fileCleanup.settle());
+    if ((await owedKeys(this.ctx.storage)).length > 0) this.ctx.waitUntil(this.fileCleanup.settle());
 
     // Each new user message tries once while the title is provisional, beside the run and never in its way.
-    if (result.ok && !system && !retry) this.ctx.waitUntil(writeTitle(this.titleHost));
+    if (result.ok && !followUp && !retry) this.ctx.waitUntil(writeTitle(this.titleHost));
 
     return result;
   }
@@ -388,14 +383,14 @@ export class SessionThread extends DurableObject<Env> {
    * It goes to the active conversation, the only one that runs; a retry goes where its admission began, so it is never
    * lost to a conflict or delivered twice.
    */
-  private async deliverFollowUp(request: SubmitMessageRequest): Promise<boolean> {
+  private async deliverFollowUp(request: SubmitMessageRequest, followUp: FollowUpOrigin): Promise<boolean> {
     const admitted = await readMessage(this.ctx.storage, request.operationId);
 
     const conversationId =
       admitted?.receipt.conversationId ?? (await requireSession(this.ctx.storage)).runtime.conversationId;
 
     // The same path as a client message: a stopped sandbox resumes and the keep-alive starts.
-    return (await this.admit(conversationId, request, true)).ok;
+    return (await this.admit(conversationId, request, followUp)).ok;
   }
 
   /** Private RPC for the Git proxy: whether this capability token may reach GitHub now. */
@@ -425,7 +420,7 @@ export class SessionThread extends DurableObject<Env> {
   async recordUpload(id: string, file: AttachmentFile, stored: StoredImageFile): Promise<Response> {
     const absent = await this.open();
 
-    if (!absent) return recordUpload(this.host, this.fileCleanup.settle, id, file, stored);
+    if (!absent) return recordUpload(this.host, this.fileCleanup, id, file, stored);
     await this.env.ATTACHMENTS.delete(stored.key);
 
     return respond(absent);

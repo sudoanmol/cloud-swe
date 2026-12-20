@@ -117,15 +117,15 @@ const signedInEntry = `
 
     // Test-only: records a checkout the agent made itself as the session's base repository, as a clone would.
     async registerTestRepo({ url, path }) {
-      await this.ctx.storage.put('repos', [{ url, path, base: true }]);
+      await this.ctx.storage.put('repos', { repos: [{ url, path }], baseUrl: url });
     }
 
     // Test-only: seeds a prepared message intent without submitting it to Pi, simulating a crash between the two writes.
     async seedPreparedMessage(operation) {
       await this.ctx.storage.transaction(async (tx) => {
         await tx.put('message:' + operation.request.operationId, operation);
-        const existing = (await tx.get('currentMessage'))?.conversations ?? {};
-        await tx.put('currentMessage', {
+        const existing = (await tx.get('unresolvedMessage'))?.conversations ?? {};
+        await tx.put('unresolvedMessage', {
           conversations: { ...existing, [operation.receipt.conversationId]: operation.request.operationId },
         });
       });

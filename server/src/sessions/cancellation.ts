@@ -20,7 +20,7 @@ import {
   writeCancellation,
 } from '../thread-store.ts';
 import { sameRequest } from './idempotency.ts';
-import { type MessageHost, nativeMessage, pendingMessages } from './messages.ts';
+import { type MessageHost, pendingMessages } from './messages.ts';
 import { writeNotice } from './notice.ts';
 import { requireConversation } from './pi.ts';
 
@@ -73,13 +73,16 @@ export async function admitCancellation(
   const pending = await pendingMessages(host, conversationId);
   let target = pending.find(({ operation }) => operation.receipt.runId === request.runId);
 
-  if (!target && session.run.kind === 'uncertain' && session.run.runId === request.runId) {
+  if (
+    !target &&
+    session.run.kind === 'uncertain' &&
+    session.run.cause === 'command' &&
+    session.run.runId === request.runId
+  ) {
     const operation = await readMessage(storage, session.run.operationId);
 
     // A settled native input may still own uncertain remote work. Never cancel unconfirmed admission.
-    if (operation && (await nativeMessage(host, operation))) {
-      target = { operation, status: 'running' };
-    }
+    if (operation) target = { operation, status: 'running' };
   }
 
   if (!target) return failure('run_not_active');
@@ -90,7 +93,7 @@ export async function admitCancellation(
   const operation = CancelOperation.parse({
     request,
     messageOperationIds: scope.map(({ operation }) => operation.request.operationId),
-    withdrawnSystemIds: queued.filter(({ system }) => system).map(({ request }) => request.operationId),
+    withdrawnSystemIds: queued.filter(({ followUp }) => followUp).map(({ request }) => request.operationId),
     receipt: {
       operationId: request.operationId,
       sessionId: session.id,
@@ -98,7 +101,7 @@ export async function admitCancellation(
       runId: request.runId,
       // Only what the user typed goes back to the editor; an answer or a request's outcome is not theirs to resend.
       restoredMessages: queued
-        .filter(({ system }) => !system)
+        .filter(({ followUp }) => !followUp)
         .map((operation) => ({
           operationId: operation.request.operationId,
           mode: operation.request.mode,

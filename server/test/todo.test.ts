@@ -57,7 +57,7 @@ test('todo enforces status transitions, dependency graph rules and clear/reset b
   ok({ action: 'delete', id: 3 });
   rejected({ action: 'delete', id: 3 }, /already deleted/);
   rejected({ action: 'update', id: 2, addBlockedBy: [3] }, /deleted/);
-  rejected({ action: 'update', id: 3, status: 'pending' }, /illegal transition/);
+  rejected({ action: 'update', id: 3, status: 'pending' }, /already deleted/);
   assert.match(ok({ action: 'list', status: 'deleted' }), /#3/);
 
   ok({ action: 'update', id: 2, removeBlockedBy: [1] });
@@ -95,4 +95,18 @@ test('only live tasks count toward the cap, and a full list drops its tombstones
   );
   assert.deepEqual(state.tasks.find((task) => task.id === 2)?.blockedBy, [], 'no reference to the dropped task');
   assert.equal(state.tasks.at(-1)?.id, 101, 'IDs are never reused');
+});
+
+test('updating a deleted task is refused', () => {
+  const created = applyTodo({ tasks: [], nextId: 1 }, { action: 'create', subject: 'Gone' });
+  assert.ok('state' in created);
+  const deleted = applyTodo(created.state, { action: 'delete', id: 1 });
+  assert.ok('state' in deleted);
+
+  assert.deepEqual(applyTodo(deleted.state, { action: 'update', id: 1, subject: 'Edited' }), {
+    error: '#1 is already deleted',
+  });
+  assert.deepEqual(applyTodo(deleted.state, { action: 'update', id: 1, status: 'deleted' }), {
+    error: '#1 is already deleted',
+  });
 });

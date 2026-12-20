@@ -1,7 +1,7 @@
 /**
  * Path: server/src/thread-store.ts
  * Used by: server/src/git/access.ts, server/src/prompts/index.ts, server/src/sandbox/{background,commands,egress,host}.ts, server/src/sessions/{attachments,cancellation,conversations,deletion,keep-alive,messages,projection,sandbox-reads,setup,summary,thread,title,workspace-ready}.ts, server/src/tools/{environment,secret-requests}.ts.
- * Purpose: The Thread DO's session, message-intent and cancellation storage keys and their parsing, in one place, with each conversation's current-message and current-cancellation pointers.
+ * Purpose: The Thread DO's session, message-intent and cancellation storage keys and their parsing, in one place, with each conversation's unresolved-message and current-cancellation pointers.
  */
 
 import { SessionTitle, sessionTitle } from '@cloud-swe/protocol';
@@ -70,7 +70,7 @@ async function writeMessage(storage: Writer, operation: MessageOperation) {
   await storage.put(`message:${operation.request.operationId}`, MessageOperation.parse(operation));
 }
 
-type Pointer = 'currentMessage' | 'currentCancellation';
+type Pointer = 'unresolvedMessage' | 'currentCancellation';
 
 async function readPointers(storage: Reader, key: Pointer): Promise<ConversationPointers['conversations']> {
   return (await readParsed(storage, key, ConversationPointers))?.conversations ?? {};
@@ -84,9 +84,16 @@ async function writePointer(tx: Reader & Writer, key: Pointer, conversationId: s
   await tx.put(key, ConversationPointers.parse({ conversations }));
 }
 
-/** The conversation's newest admitted message. */
-export async function currentMessageId(storage: Reader, conversationId: string): Promise<string | undefined> {
-  return (await readPointers(storage, 'currentMessage'))[conversationId];
+/** Clears `key` for `conversationId` only when it currently points at `id`. */
+async function clearPointerIf(tx: Reader & Writer, key: Pointer, conversationId: string, id: string) {
+  const current = (await readPointers(tx, key))[conversationId];
+
+  if (current === id) await writePointer(tx, key, conversationId, undefined);
+}
+
+/** The conversation's prepared message whose Pi admission is not yet confirmed, if any. */
+export async function unresolvedMessageId(storage: Reader, conversationId: string): Promise<string | undefined> {
+  return (await readPointers(storage, 'unresolvedMessage'))[conversationId];
 }
 
 /** A notice for the next admitted message, set when the session's sandbox is replaced. */
@@ -102,7 +109,7 @@ export async function readNotice(storage: Reader): Promise<string | undefined> {
 export async function admitMessage(storage: Pick<DurableObjectStorage, 'transaction'>, operation: MessageOperation) {
   await storage.transaction(async (tx) => {
     await writeMessage(tx, operation);
-    await writePointer(tx, 'currentMessage', operation.receipt.conversationId, operation.request.operationId);
+    await writePointer(tx, 'unresolvedMessage', operation.receipt.conversationId, operation.request.operationId);
 
     if (operation.notice) await tx.delete('pendingNotice');
     const session = await requireSession(tx);
@@ -134,8 +141,9 @@ export async function rebindWorkspace(
 export async function acceptMessage(storage: Pick<DurableObjectStorage, 'transaction'>, operation: MessageOperation) {
   await storage.transaction(async (tx) => {
     await writeMessage(tx, { ...operation, state: 'accepted' });
+    await clearPointerIf(tx, 'unresolvedMessage', operation.receipt.conversationId, operation.request.operationId);
 
-    if (operation.system) return;
+    if (operation.followUp) return;
     const session = await requireSession(tx);
 
     if (session.title !== null) return;
@@ -160,17 +168,13 @@ export async function nameSession(storage: Pick<DurableObjectStorage, 'transacti
   });
 }
 
-/** Undo a refused admission atomically, restoring its conversation's previous current-message pointer. */
-export async function withdrawMessage(
-  storage: Pick<DurableObjectStorage, 'transaction'>,
-  operation: MessageOperation,
-  previous: string | undefined,
-) {
+/** Undo a refused admission atomically, clearing the unresolved-message pointer if it points here. */
+export async function withdrawMessage(storage: Pick<DurableObjectStorage, 'transaction'>, operation: MessageOperation) {
   const id = operation.request.operationId;
 
   await storage.transaction(async (tx) => {
     await tx.delete(`message:${id}`);
-    await writePointer(tx, 'currentMessage', operation.receipt.conversationId, previous === id ? undefined : previous);
+    await clearPointerIf(tx, 'unresolvedMessage', operation.receipt.conversationId, id);
   });
 }
 

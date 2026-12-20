@@ -4,7 +4,7 @@
  * Purpose: Requests a person decides later (questions, secret requests): their records in Thread storage, the list clients see, and the delivery of each outcome to the agent as one message.
  */
 
-import { FOLLOW_UP_LIMIT, SubmitMessageRequest } from '@cloud-swe/protocol';
+import { FOLLOW_UP_LIMIT, type FollowUpOrigin, SubmitMessageRequest } from '@cloud-swe/protocol';
 import type { Context } from '@earendil-works/chord/context';
 import type { ToolExecutionApi } from '@earendil-works/pi-durable';
 import type { z } from 'zod';
@@ -16,7 +16,7 @@ import { type KvDeleter, type KvLister, type KvReader, type KvWriter, listParsed
 export type FollowUpHost = {
   storage: KvReader & KvWriter & KvLister;
   // Whether the session admitted the message. Admission is idempotent on the operation ID.
-  deliver: (request: SubmitMessageRequest) => Promise<boolean>;
+  deliver: (request: SubmitMessageRequest, followUp: FollowUpOrigin) => Promise<boolean>;
   // Makes sure the durable delivery job will retry whatever a decision leaves undelivered.
   armDelivery: () => Promise<void>;
   // Tells connected clients the session's requests changed; Pi doesn't publish them.
@@ -55,7 +55,7 @@ export async function tracked<T>(storage: FollowUpHost['storage'], work: () => P
 export const requestsWorking = (storage: FollowUpHost['storage']) => (working.get(storage) ?? 0) > 0;
 
 /** The message an item's current state owes the agent. `key` names that outcome, so admitting it twice is harmless. */
-type Outcome = { key: string; mode: SubmitMessageRequest['mode']; text: string };
+type Outcome = { key: string; mode: SubmitMessageRequest['mode']; text: string; followUp: FollowUpOrigin };
 
 // This many of the newest items that are no longer open stay visible, so clients can render outcomes.
 export const RECENT = 20;
@@ -108,6 +108,7 @@ export function followUps<
           mode: outcome.mode,
           text: outcome.text,
         }),
+        outcome.followUp,
       )
       .catch((error) => {
         if (error instanceof Error) logFault('Follow-up delivery failed', error);

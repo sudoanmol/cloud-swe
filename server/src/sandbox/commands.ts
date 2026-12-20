@@ -25,6 +25,7 @@ import {
   markNotStarted,
   markUncertain,
   pollCommand,
+  prepareRecord,
   readCommand,
   saveCommand,
   unresolvedReason,
@@ -67,18 +68,7 @@ async function prepare(
   const envPath = await syncSandbox(host, workspace, api);
 
   const operation = CommandOperation.parse({
-    record: {
-      kind: 'prepared',
-      identity: {
-        workspaceId: workspace.id,
-        operationId: crypto.randomUUID(),
-      },
-      cancelRequested: false,
-      heartbeat: 0,
-      lastSeenAt: Date.now(),
-      output: '',
-      outputBytes: 0,
-    },
+    record: prepareRecord({ workspaceId: workspace.id, operationId: crypto.randomUUID() }, Date.now()),
     nativeTaskId: api.taskId,
     toolCallId: api.callId,
     parentToolCallId: binding.parentToolCallId,

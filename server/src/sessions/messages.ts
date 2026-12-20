@@ -6,6 +6,7 @@
 
 import {
   CancelRunResponse,
+  type FollowUpOrigin,
   OperationReceipt,
   PENDING_INPUTS_LIMIT,
   type Session,
@@ -22,12 +23,12 @@ import {
   acceptMessage,
   admitMessage,
   currentCancellation,
-  currentMessageId,
   hasCancellation,
   hasRewind,
   readCancellation,
   readMessage,
   readNotice,
+  unresolvedMessageId,
   withdrawMessage,
 } from '../thread-store.ts';
 import { messageInput, unmarkSent } from './attachments.ts';
@@ -36,10 +37,14 @@ import { sameRequest } from './idempotency.ts';
 import { isNotice, writeNotice } from './notice.ts';
 import { requireConversation } from './pi.ts';
 
-export type MessageHost = { storage: DurableObjectStorage; harness: PiHarness };
+export type MessageHost = {
+  storage: DurableObjectStorage;
+  harness: PiHarness;
+  armFileDeletes?: () => Promise<void>;
+};
 
 /** Pi's submission for a message, looked up in the conversation its receipt names. */
-export async function nativeMessage(host: MessageHost, operation: MessageOperation) {
+async function nativeMessage(host: MessageHost, operation: MessageOperation) {
   const conversation = await requireConversation(host.harness, operation.receipt.conversationId);
 
   return (await host.harness.storage()).submissionByRequest(conversation.id, operation.request.operationId, BG);
@@ -119,12 +124,11 @@ export async function messageState(
   host: MessageHost,
   conversationId: string,
 ): Promise<Pick<Session, 'run' | 'pending'>> {
-  // A retry withdrawn as busy can clear the pointer; the run that ended before it still stands.
-  const current = await currentMessageId(host.storage, conversationId);
-  const last = current === undefined ? undefined : await readMessage(host.storage, current);
+  const unresolvedId = await unresolvedMessageId(host.storage, conversationId);
+  const unresolved = unresolvedId === undefined ? undefined : await readMessage(host.storage, unresolvedId);
 
-  if (current !== undefined && !last) throw new Error('Missing current message intent');
-  const native = last && (await nativeMessage(host, last));
+  if (unresolvedId !== undefined && !unresolved) throw new Error('Missing unresolved message intent');
+  const native = unresolved && (await nativeMessage(host, unresolved));
   const messages = await pendingMessages(host, conversationId);
 
   const pending = messages.map(({ operation, status }) => ({
@@ -134,14 +138,16 @@ export async function messageState(
     status,
     text: operation.request.text,
     attachments: operation.request.attachments ?? [],
+    ...(operation.followUp ? { followUp: operation.followUp } : undefined),
   }));
 
-  if (last && !native)
+  if (unresolved && !native)
     return {
       run: {
         kind: 'uncertain',
-        runId: last.receipt.runId,
-        operationId: last.request.operationId,
+        cause: 'admission',
+        runId: unresolved.receipt.runId,
+        operationId: unresolved.request.operationId,
         reason: 'Message admission is unresolved; retry the original operation',
       },
       pending,
@@ -234,9 +240,9 @@ type MessageInput = NonNullable<Awaited<ReturnType<typeof messageInput>>>;
  * Takes back a prepared message Pi never placed. Its images wait as unsent uploads again instead of staying for the
  * session's life. They are unmarked first: a crash in between leaves the intent, whose next attempt marks them again.
  */
-async function refuseMessage(storage: DurableObjectStorage, operation: MessageOperation, previous: string | undefined) {
-  await unmarkSent(storage, operation.marked ?? []);
-  await withdrawMessage(storage, operation, previous);
+async function refuseMessage(host: MessageHost, operation: MessageOperation) {
+  await unmarkSent(host.storage, operation.marked ?? [], host.armFileDeletes);
+  await withdrawMessage(host.storage, operation);
 }
 
 /**
@@ -247,14 +253,13 @@ async function dispatchPrepared(
   host: MessageHost,
   conversationId: string,
   operation: MessageOperation,
-  previousMessage: string | undefined,
   built?: MessageInput,
 ): Promise<Result<OperationReceipt>> {
-  const input = built ?? (await messageInput(host, operation.request, !operation.system));
+  const input = built ?? (await messageInput(host, operation.request, operation.followUp));
 
   if (!input) {
     // An admitted message whose upload is gone since must not stay unresolved and hold the session.
-    await refuseMessage(host.storage, operation, previousMessage);
+    await refuseMessage(host, operation);
 
     return failure('attachment_not_found');
   }
@@ -272,7 +277,7 @@ async function dispatchPrepared(
     });
   } catch (error) {
     if (error instanceof ConversationBusy) {
-      await refuseMessage(host.storage, operation, previousMessage);
+      await refuseMessage(host, operation);
 
       return failure('session_busy');
     }
@@ -297,7 +302,7 @@ export async function resolveUnresolvedMessage(
   modelReady: boolean,
   skipOperationId?: string,
 ): Promise<void> {
-  const current = await currentMessageId(host.storage, conversationId);
+  const current = await unresolvedMessageId(host.storage, conversationId);
 
   if (current === undefined || current === skipOperationId) return;
   const operation = await readMessage(host.storage, current);
@@ -311,8 +316,7 @@ export async function resolveUnresolvedMessage(
   }
 
   if (!modelReady) return;
-  const previous = (await pendingMessages(host, conversationId)).at(-1)?.operation.request.operationId;
-  await dispatchPrepared(host, conversationId, operation, previous);
+  await dispatchPrepared(host, conversationId, operation);
 }
 
 /** The conflict for a message whose operation ID a cancellation or rewind already took: a storage read only. */
@@ -332,12 +336,11 @@ export async function submitMessage(
   conversationId: string,
   request: SubmitMessageRequest,
   modelReady: boolean,
-  system?: true,
+  followUp?: FollowUpOrigin,
 ): Promise<Result<OperationReceipt>> {
   const taken = await operationTaken(host.storage, request.operationId);
 
   if (taken) return taken;
-  const previousMessage = await currentMessageId(host.storage, conversationId);
   let operation = await readMessage(host.storage, request.operationId);
 
   if (operation) {
@@ -348,8 +351,10 @@ export async function submitMessage(
       return failure('operation_conflict');
     }
 
+    if (operation.state === 'accepted') return success(OperationReceipt.parse(operation.receipt));
+
     // A crash may leave the application receipt pending after Pi already admitted it.
-    if (operation.state === 'accepted' || (await nativeMessage(host, operation))) {
+    if (await nativeMessage(host, operation)) {
       await acceptMessage(host.storage, operation);
 
       return success(OperationReceipt.parse(operation.receipt));
@@ -367,7 +372,7 @@ export async function submitMessage(
     if (refused) return refused;
 
     // Built before the intent is written, so a message whose upload is missing leaves no intent behind.
-    input = await messageInput(host, request, !system);
+    input = await messageInput(host, request, followUp);
 
     if (!input) return failure('attachment_not_found');
 
@@ -384,13 +389,13 @@ export async function submitMessage(
       },
       state: 'prepared',
       notice: await readNotice(host.storage),
-      system,
+      followUp,
       marked: input.marked,
     });
     await admitMessage(host.storage, operation);
   }
 
-  return dispatchPrepared(host, conversationId, operation, previousMessage, input);
+  return dispatchPrepared(host, conversationId, operation, input);
 }
 
 /** The receipt of a message or cancellation in any conversation of the session. */

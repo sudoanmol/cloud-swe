@@ -128,7 +128,7 @@ test("a deleted session's tombstone unlists it and refuses every write that coul
   });
 
   await adoptWorkspace(storage, replacement);
-  assert.deepEqual(await readWorkspace(storage, id(8)), { ...replacement, state: 'deleted', deletePending: true });
+  assert.deepEqual(await readWorkspace(storage, id(8)), { ...replacement, state: 'deleting' });
   const alarm = fake.alarm();
   assert.ok(alarm !== null && alarm <= Date.now());
 

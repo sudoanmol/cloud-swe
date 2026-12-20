@@ -35,7 +35,8 @@ import type { ConversationView, Cursor, EntryRecord } from '@earendil-works/pi-d
 import type { PiHarness } from 'agents/harness/pi';
 
 import { failure, type Result, success } from '../errors.ts';
-import { imageBlocks } from './attachments.ts';
+import { isBlockingRecord } from '../sandbox/command-records.ts';
+import { followUpOrigin, imageBlocks } from './attachments.ts';
 import { isModelOnly, NOTICE_KIND } from './notice.ts';
 import { requireConversation } from './pi.ts';
 import { sentMessages } from './sent.ts';
@@ -64,7 +65,7 @@ function toolArguments(records: readonly EntryRecord[]) {
 }
 
 function remoteOutcome(command: OpenCommandOperation | undefined): ToolActivity['outcome'] | undefined {
-  if (!command || (command.record.kind !== 'uncertain' && !command.record.cancelRequested)) return undefined;
+  if (!command || !isBlockingRecord(command.record)) return undefined;
 
   return {
     kind: 'uncertain',
@@ -293,6 +294,7 @@ function projectRecord(
       content,
       status: message.role === 'assistant' && message.stopReason === 'aborted' ? 'interrupted' : 'committed',
       sent: message.role === 'user' ? sent.get(Number(record.id)) : undefined,
+      followUp: message.role === 'user' ? followUpOrigin(record) : undefined,
     });
   }
 

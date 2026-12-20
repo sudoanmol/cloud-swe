@@ -188,6 +188,29 @@ test('an unreadable network-access row grants nothing and is replaced on the nex
   assert.ok(await rig.authorized(configs[0] ?? ''));
 });
 
+test('a failed rotation leaves the new token unconfirmed so the next refresh retries it', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const minutes = (count: number) => t.mock.timers.tick(count * 60_000);
+  let fail = false;
+  const configs: string[] = [];
+  stubSandbox(t, configs, () => fail);
+  const rig = syncRig(['api.example.test']);
+
+  await rig.sync();
+  assert.equal(configs.length, 1);
+
+  // Near expiry, rotation fails to apply: the staged token is not confirmed, so the next refresh tries again.
+  minutes(41);
+  fail = true;
+  await rig.refresh();
+  assert.equal(configs.length, 2);
+
+  fail = false;
+  await rig.refresh();
+  assert.equal(configs.length, 3);
+  assert.ok(await rig.authorized(configs[2] ?? ''));
+});
+
 test('the shipped daemon and setup script keep their SETUP_VERSION', () => {
   // A new value re-runs the root setup in every sandbox on its next command. Update the pin only when that is the intent.
   assert.equal(SETUP_VERSION, '7e4c9809fa7e508b');

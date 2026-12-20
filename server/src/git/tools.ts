@@ -71,6 +71,7 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
       const release = (failed: boolean) =>
         host.storage.transaction(async (tx) => {
           if (failed && ours) await unregisterRepo(tx, url.data);
+          else if (!failed && !ours) await registerRepo(tx, url.data, path.data);
           await tx.delete(added);
         });
 

@@ -34,12 +34,14 @@
   SandboxCap.cfg takes about half a minute with two boxes (12 million states). Three boxes with
   Max = 2 take far longer; run them by hand.
 
-  Last confirmed against the code on 2026-12-14. No change to create.ts, workspace-lifecycle.ts or
-  catalog-store.ts since 2026-12-03; two steps were made to match the code: ResumeApply checks the
-  cap for a resume that read the box stopped only when its entry is stored stopped, as takeSlot()
-  does (it was stricter), and RenewSend also covers the final keep-alive tick, which renews an entry
-  stored stopped. Earlier (2026-12-03): client activity wakes a stopped sandbox through resume(),
-  under the cap, reads, then renews its deadline (RenewSend, RenewLands).
+  Last confirmed against the code on 2026-12-20. Folded `deletePending` into `stored` as `"deleting"`:
+  `WorkspaceEntry.state` now distinguishes `"deleting"` (claimed by the sweep or deletion, provider
+  delete in flight/retrying) from `"deleted"` (confirmed gone), and `Put` enforces monotone terminal
+  states (`deleting` only advances to `deleted`; `deleted` never changes). Earlier (2026-12-14):
+  ResumeApply checks the cap for a resume that read the box stopped only when its entry is stored
+  stopped, as takeSlot() does, and RenewSend also covers the final keep-alive tick. Earlier
+  (2026-12-03): client activity wakes a stopped sandbox through resume(), under the cap, reads, then
+  renews its deadline (RenewSend, RenewLands).
 *)
 EXTENDS Naturals, FiniteSets
 
@@ -57,7 +59,7 @@ CONSTANTS
 
 VARIABLES
   live,    \* the provider's truth: none, running, stopped (paused), deleted
-  stored,  \* the Catalog's workspace entry: absent, running, stopped, deleted
+  stored,  \* the Catalog's workspace entry: absent, running, stopped, deleting, deleted
   marker,  \* the provisioning marker: none, held, expired (the key is there but no longer counts)
   create,  \* where a creation is: idle, calling, landed, lost, done
   resume,  \* where a resume is: idle, inspect, read, room, roomRunning, await, failInspect, failRead
@@ -80,8 +82,10 @@ CountedIn(st, b) == st[b] = "running" \/ marker[b] = "held"
 FullIn(st, except) == Cardinality({b \in Boxes \ except : CountedIn(st, b)}) >= Max
 Full(except) == FullIn(stored, except)
 
-\* WorkspaceLifecycle.patch(): a deleted entry never comes back.
-Put(st, b, s) == IF st[b] = "deleted" THEN st ELSE [st EXCEPT ![b] = s]
+\* WorkspaceLifecycle.patch(): deleting only moves to deleted; a deleted entry never comes back.
+Gone(s) == s \in {"deleting", "deleted"}
+Put(st, b, s) ==
+  IF st[b] = "deleted" \/ (st[b] = "deleting" /\ ~Gone(s)) THEN st ELSE [st EXCEPT ![b] = s]
 
 \* takeSlot(): a stopped entry gave its slot up, so it counts again only while the cap has room.
 NoSlot(st, b) == st[b] = "stopped" /\ FullIn(st, {b}) /\ ~ResumeCountsUnchecked
@@ -244,7 +248,7 @@ ResumeRead(b) ==
 
 \* claim() took the slot; now the provider resume call. A claimed entry is not resumed: wake() gives up.
 SendResume(st, b) ==
-  IF st[b] = "deleted" /\ ~SweptResumeGoesOn
+  IF Gone(st[b]) /\ ~SweptResumeGoesOn
     THEN /\ stored' = st
          /\ resume' = [resume EXCEPT ![b] = "idle"]
          /\ UNCHANGED <<renew, req, pseen>>
@@ -396,7 +400,7 @@ RenewLands(b) ==
   /\ renew' = [renew EXCEPT ![b] = "idle"]
   /\ UNCHANGED <<stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
----- \* sweep(): claims the entry as deleted, then deletes at the provider
+---- \* sweep(): claims the entry as deleting, then deletes at the provider and confirms deleted
 
 \* A sandbox idle past the limit has long since paused, and nothing has marked it active lately.
 SweepClaim(b) ==
@@ -405,15 +409,16 @@ SweepClaim(b) ==
   /\ live[b] # "running"
   /\ resume[b] \notin {"await", "failInspect", "failRead"}
   /\ keep[b] = "idle"
-  /\ stored' = [stored EXCEPT ![b] = "deleted"]
+  /\ stored' = [stored EXCEPT ![b] = "deleting"]
   /\ sweep' = [sweep EXCEPT ![b] = "deleting"]
   /\ UNCHANGED <<renew, live, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen>>
 
 SweepLands(b) ==
   /\ sweep[b] = "deleting"
   /\ live' = [live EXCEPT ![b] = "deleted"]
+  /\ stored' = [stored EXCEPT ![b] = "deleted"]
   /\ sweep' = [sweep EXCEPT ![b] = "idle"]
-  /\ UNCHANGED <<renew, stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen>>
+  /\ UNCHANGED <<renew, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen>>
 
 ----
 
@@ -436,7 +441,7 @@ Seen == {"none", "running", "stopped", "stoppedStale", "deleted"}
 
 TypeOK ==
   /\ live \in [Boxes -> {"none", "running", "stopped", "deleted"}]
-  /\ stored \in [Boxes -> {"absent", "running", "stopped", "deleted"}]
+  /\ stored \in [Boxes -> {"absent", "running", "stopped", "deleting", "deleted"}]
   /\ marker \in [Boxes -> {"none", "held", "expired"}]
   /\ create \in [Boxes -> {"idle", "calling", "landed", "lost", "done"}]
   /\ resume \in
@@ -454,6 +459,7 @@ TypeOK ==
 \* The promise.
 CapHolds == Cardinality({b \in Boxes : live[b] = "running"}) <= Max
 
-\* "A deleted entry never comes back."
-DeletedStays == [][\A b \in Boxes : stored[b] = "deleted" => stored'[b] = "deleted"]_vars
+\* "Deleting and deleted entries never come back."
+DeletedStays ==
+  [][\A b \in Boxes : (stored[b] = "deleted" => stored'[b] = "deleted") /\ (Gone(stored[b]) => Gone(stored'[b]))]_vars
 ====

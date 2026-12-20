@@ -1,10 +1,16 @@
 /**
  * Path: server/src/sandbox/command-records.ts
- * Used by: server/src/git/tools.ts, server/src/sandbox/{background,command-lifecycle,commands}.ts, server/src/sessions/{keep-alive,projection}.ts, server/src/tools/{background,registry}.ts.
+ * Used by: server/src/git/tools.ts, server/src/sandbox/{background,command-lifecycle,commands}.ts, server/src/sessions/{background,keep-alive,projection,transcript}.ts, server/src/tools/{background,registry}.ts.
  * Purpose: The durable command record and its state machine: storage, cancel markers and the poll that ends every command.
  */
 
-import { type CommandRecord, OpenCommandRecord } from '@cloud-swe/protocol';
+import {
+  CommandIdentity,
+  type CommandLostCause,
+  type CommandRecord,
+  type CommandStopBy,
+  OpenCommandRecord,
+} from '@cloud-swe/protocol';
 import type { WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import { CommandOperation, type OpenCommandOperation, ShellProgress } from '@cloud-swe/protocol/tools';
 import { FileError } from '@earendil-works/pi-durable/env';
@@ -47,6 +53,50 @@ const OPEN_KINDS: ReadonlySet<string> = new Set(OpenCommandRecord.options.map((o
 export type OpenRecord = OpenCommandOperation['record'];
 
 export const isOpenRecord = (record: CommandRecord): record is OpenRecord => OPEN_KINDS.has(record.kind);
+
+/** Whether an open command blocks new work: its outcome is uncertain or a stop was requested. */
+export const isBlockingRecord = (record: OpenRecord): boolean => record.kind === 'uncertain' || record.stop !== null;
+
+const iso = (ms: number) => new Date(ms).toISOString();
+
+const LOST_REASONS: Record<CommandLostCause, string> = {
+  sandbox_deleted:
+    'The sandbox was deleted while the command was running, which ended it; it may have partially run and was not retried',
+  silent: 'Remote command stopped reporting; it may have partially run and was not retried',
+  unconfirmed: "Its start couldn't be confirmed, so it may not have run; it was not retried",
+};
+
+const NOT_STARTED_REASON = 'Cancelled before dispatch';
+
+export function prepareRecord(identity: { workspaceId: string; operationId: string }, now: number): OpenRecord {
+  return {
+    kind: 'prepared',
+    identity: CommandIdentity.parse(identity),
+    stop: null,
+    heartbeat: 0,
+    lastSeenAt: now,
+    output: '',
+    outputBytes: 0,
+  };
+}
+
+export function requestStopRecord(record: OpenRecord, by: CommandStopBy): OpenRecord {
+  return { ...record, stop: record.stop ?? by };
+}
+
+function markUncertainRecord(record: OpenRecord): OpenRecord {
+  return { ...record, kind: 'uncertain', reason: unresolvedReason };
+}
+
+export function markLostRecord(record: OpenRecord, cause: CommandLostCause, now: number): CommandRecord {
+  const { identity, output, outputBytes } = record;
+
+  return { kind: 'lost', identity, output, outputBytes, cause, reason: LOST_REASONS[cause], endedAt: iso(now) };
+}
+
+export function markNotStartedRecord(record: OpenRecord, now: number): CommandRecord {
+  return { kind: 'not_started', identity: record.identity, reason: NOT_STARTED_REASON, endedAt: iso(now) };
+}
 
 export function isOpen(operation: CommandOperation): operation is OpenCommandOperation {
   return isOpenRecord(operation.record);
@@ -105,36 +155,30 @@ async function updateOpen(
 export function markUncertain(host: ToolHost, operation: CommandOperation) {
   return updateOpen(host, operation.nativeTaskId, (current) => ({
     ...current,
-    record: { ...current.record, kind: 'uncertain', reason: unresolvedReason },
+    record: markUncertainRecord(current.record),
   }));
 }
 
-export const deletedReason =
-  'The sandbox was deleted while the command was running, which ended it; it may have partially run and was not retried';
-
-export const silentReason = 'Remote command stopped reporting; it may have partially run and was not retried';
-
 /** The command's process is known to be gone, so it ends here instead of staying open and unresolved. */
-export function markLost(host: ToolHost, operation: CommandOperation, reason: string) {
-  return updateOpen(host, operation.nativeTaskId, (current) => {
-    const { identity, output, outputBytes } = current.record;
-
-    return { ...current, record: { kind: 'lost', identity, output, outputBytes, reason } };
-  });
+export function markLost(host: ToolHost, operation: CommandOperation, cause: CommandLostCause) {
+  return updateOpen(host, operation.nativeTaskId, (current) => ({
+    ...current,
+    record: markLostRecord(current.record, cause, Date.now()),
+  }));
 }
 
 /** Only an open record becomes not started: a cancel that already marked it lost keeps its end. */
 export async function markNotStarted(host: ToolHost, operation: CommandOperation) {
   await updateOpen(host, operation.nativeTaskId, (current) => ({
     ...current,
-    record: { kind: 'not_started', identity: current.record.identity, reason: 'Cancelled before dispatch' },
+    record: markNotStartedRecord(current.record, Date.now()),
   }));
 }
 
-export function requestInterruption(host: ToolHost, operation: CommandOperation) {
+export function requestInterruption(host: ToolHost, operation: CommandOperation, by: CommandStopBy = 'system') {
   return updateOpen(host, operation.nativeTaskId, (current) => ({
     ...current,
-    record: { ...current.record, cancelRequested: true },
+    record: requestStopRecord(current.record, by),
   }));
 }
 
@@ -232,12 +276,20 @@ function utf8Tail(text: string, limit: number) {
 
 /** The record after the supervisor reported progress: running with a newer heartbeat, or exited. */
 export function advance(record: OpenRecord, progress: ShellProgress, now: number): CommandRecord {
-  const { identity, cancelRequested } = record;
+  const { identity, stop } = record;
   const retained = { output: utf8Tail(progress.output, 8192), outputBytes: progress.outputBytes };
 
   return progress.kind === 'exited'
-    ? { ...retained, kind: 'exited', identity, exitCode: progress.exitCode, termination: progress.termination }
-    : { ...retained, kind: 'running', identity, cancelRequested, heartbeat: progress.heartbeat, lastSeenAt: now };
+    ? {
+        ...retained,
+        kind: 'exited',
+        identity,
+        exitCode: progress.exitCode,
+        termination: progress.termination,
+        stoppedBy: progress.termination === 'cancelled' ? (stop ?? 'system') : null,
+        endedAt: iso(now),
+      }
+    : { ...retained, kind: 'running', identity, stop, heartbeat: progress.heartbeat, lastSeenAt: now };
 }
 
 async function reconcileCommand(
@@ -261,7 +313,7 @@ async function reconcileCommand(
 
     if (state !== 'deleted') throw error;
 
-    return { operation: await markLost(host, operation, deletedReason), progress: null };
+    return { operation: await markLost(host, operation, 'sandbox_deleted'), progress: null };
   }
 
   const verdict = judge(operation.record, progress, limits, Date.now(), reachedAt);
@@ -272,12 +324,12 @@ async function reconcileCommand(
     case 'silent':
       // A deleted sandbox answers a read like a missing file, so ask before calling the command silent.
       if (progress === null && (await sandboxDeleted(host, workspace)))
-        return { operation: await markLost(host, operation, deletedReason), progress };
+        return { operation: await markLost(host, operation, 'sandbox_deleted'), progress };
 
       // Before giving up, stop a supervisor that is merely slow or has not started yet.
       await writeCancelMarker(host, workspace, operation.record.identity);
 
-      return { operation: await markLost(host, operation, silentReason), progress };
+      return { operation: await markLost(host, operation, 'silent'), progress };
     case 'advanced':
       return {
         operation: await updateOpen(host, operation.nativeTaskId, async (current, tx) => {

@@ -10,7 +10,7 @@ import test from 'node:test';
 import { CancelRunResponse, type CommandIdentity } from '@cloud-swe/protocol';
 import { CommandOperation } from '@cloud-swe/protocol/tools';
 
-import { markLost, markNotStarted, readCommand, saveCommand, silentReason } from '../src/sandbox/command-records.ts';
+import { markLost, markNotStarted, readCommand, saveCommand } from '../src/sandbox/command-records.ts';
 import { commandSession, lifecycleRig } from './lifecycle-rig.ts';
 import { toolResults } from './provider-request.ts';
 import { type Call, commandIdentity, commandProgress, sandboxFile, waitFor } from './rig.ts';
@@ -238,7 +238,7 @@ test('a cancel that already marked a command lost keeps that end when its abort 
       record: {
         kind: 'prepared',
         identity,
-        cancelRequested: false,
+        stop: null,
         heartbeat: 0,
         lastSeenAt: 0,
         output: '',
@@ -260,7 +260,7 @@ test('a cancel that already marked a command lost keeps that end when its abort 
   // A cancel's interruption ran between the save and the abort check: it marked the record lost first.
   const raced = prepared(2);
   await saveCommand(host, raced);
-  await markLost(host, raced, silentReason);
+  await markLost(host, raced, 'silent');
   await markNotStarted(host, raced);
   assert.equal((await readCommand(storage, 2))?.record.kind, 'lost');
 });

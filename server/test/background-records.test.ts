@@ -20,7 +20,7 @@ import { outputSlice } from '../src/sandbox/output-slice.ts';
 const id = '9e0f1a2b-3c4d-4e5f-8a7b-8c9d0e1f2a3b';
 const identity = { workspaceId: '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f', operationId: id };
 const output = { output: 'ready', outputBytes: 5 };
-const open = { identity, cancelRequested: false, heartbeat: 3, lastSeenAt: 1, ...output };
+const open = { identity, stop: null, heartbeat: 3, lastSeenAt: 1, ...output };
 const endedAt = '2026-11-20T10:02:00.000Z';
 
 const view = (record: z.input<typeof CommandRecord>, extra: Partial<z.input<typeof StoredBackgroundCommand>> = {}) =>
@@ -32,27 +32,35 @@ const view = (record: z.input<typeof CommandRecord>, extra: Partial<z.input<type
       conversationId: '1',
       startedAt: '2026-11-20T10:00:00.000Z',
       record,
-      stoppedBy: null,
       checkedAt: '2026-11-20T10:01:00.000Z',
-      endedAt: null,
       ...extra,
     }),
   );
 
 test('every stored state has its public state', () => {
-  assert.equal(view({ ...open, kind: 'prepared' }).state, 'starting');
+  const starting = [null, 'user' as const].map((stop) => view({ ...open, kind: 'prepared', stop }));
 
-  const stopping = [false, true].map((cancelRequested) => view({ ...open, kind: 'running', cancelRequested }));
+  assert.deepEqual(
+    starting.map((command) => command.state === 'starting' && command.stopping),
+    [false, true],
+  );
+
+  const stopping = [null, 'user' as const].map((stop) => view({ ...open, kind: 'running', stop }));
 
   assert.deepEqual(
     stopping.map((command) => command.state === 'running' && command.stopping),
     [false, true],
   );
 
-  const stopped = view(
-    { ...output, kind: 'exited', identity, exitCode: 143, termination: 'cancelled' },
-    { stoppedBy: 'user', endedAt },
-  );
+  const stopped = view({
+    ...output,
+    kind: 'exited',
+    identity,
+    exitCode: 143,
+    termination: 'cancelled',
+    stoppedBy: 'user',
+    endedAt,
+  });
 
   assert.deepEqual(stopped.state === 'exited' && [stopped.termination, stopped.stoppedBy, stopped.endedAt], [
     'stopped',
@@ -61,18 +69,23 @@ test('every stored state has its public state', () => {
   ]);
 
   // Who asked for a stop means nothing for a command that exited by itself first.
-  const exited = view(
-    { ...output, kind: 'exited', identity, exitCode: 0, termination: 'exit' },
-    { stoppedBy: 'agent', endedAt },
-  );
+  const exited = view({
+    ...output,
+    kind: 'exited',
+    identity,
+    exitCode: 0,
+    termination: 'exit',
+    stoppedBy: null,
+    endedAt,
+  });
 
   assert.deepEqual(exited.state === 'exited' && [exited.termination, exited.stoppedBy], ['exit', null]);
 
   for (const record of [
-    { ...output, kind: 'lost', identity, reason: 'gone' },
-    { kind: 'not_started', identity, reason: 'gone' },
+    { ...output, kind: 'lost', identity, cause: 'silent', reason: 'gone', endedAt },
+    { kind: 'not_started', identity, reason: 'gone', endedAt },
   ] as const) {
-    const lost = view(record, { endedAt });
+    const lost = view(record);
 
     assert.deepEqual(lost.state === 'lost' && [lost.reason, lost.endedAt], ['gone', endedAt]);
   }

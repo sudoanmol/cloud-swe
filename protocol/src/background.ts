@@ -39,8 +39,8 @@ const common = {
  * its commands, so one stays `running` while the sandbox is `stopped`.
  */
 export const BackgroundCommand = z.discriminatedUnion('state', [
-  // Saved, and not yet seen running in the sandbox.
-  z.strictObject({ ...common, state: z.literal('starting') }),
+  // Saved, and not yet seen running in the sandbox. `stopping`: a stop was asked for before it started.
+  z.strictObject({ ...common, state: z.literal('starting'), stopping: z.boolean() }),
   // `stopping`: a stop was asked for and isn't confirmed yet. One asked for while the sandbox sleeps waits for its next wake-up.
   z.strictObject({ ...common, state: z.literal('running'), stopping: z.boolean() }),
   z.strictObject({

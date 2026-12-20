@@ -7,6 +7,7 @@
 import { z } from 'zod';
 
 import { ImageMediaType } from './attachments.ts';
+import { SecretHosts, SecretName } from './environments.ts';
 import { AttachmentId, Cursor, EntryId, OperationId, Timestamp, ToolCallId, ToolName } from './primitives.ts';
 
 export const ContentBlock = z.discriminatedUnion('kind', [
@@ -77,6 +78,28 @@ export const SentMessage = z.strictObject({ operationId: OperationId, steered: z
 
 export type SentMessage = z.infer<typeof SentMessage>;
 
+// Structured identity of a user-role message written by the server for a decided question or secret request, so clients
+// render and split turns from data rather than matching model-facing prose.
+export const FollowUpOrigin = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('question_answer'),
+    questionId: z.uuid(),
+    // Empty when the user declined the question.
+    pairs: z.array(z.strictObject({ question: z.string(), answer: z.string() })),
+  }),
+  z.strictObject({
+    kind: z.literal('secret_outcome'),
+    requestId: z.uuid(),
+    name: SecretName,
+    outcome: z.discriminatedUnion('state', [
+      z.strictObject({ state: z.literal('provided'), hosts: SecretHosts }),
+      z.strictObject({ state: z.literal('declined') }),
+    ]),
+  }),
+]);
+
+export type FollowUpOrigin = z.infer<typeof FollowUpOrigin>;
+
 const entryFields = { id: EntryId, createdAt: Timestamp, native: z.json().optional() };
 
 // A committed transcript entry. Its ID is stable, but its projection is not: a tool entry's outcome can change (an
@@ -90,6 +113,7 @@ export const Entry = z.discriminatedUnion('kind', [
     content: z.array(ContentBlock).min(1),
     status: z.enum(['committed', 'interrupted']),
     sent: SentMessage.optional(),
+    followUp: FollowUpOrigin.optional(),
   }),
   z.strictObject({
     ...entryFields,

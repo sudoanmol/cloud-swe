@@ -37,11 +37,13 @@
 
   Each switch has a .cfg that sets it alone and must fail. Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-15: reconcileCommand() now keeps the supervisor's whole
-  last report beside the exited record, in the same transaction as before, and a replay reads that
-  back; no step, order or guard changed. background.ts lost only its output slicing, to a file of its
-  own. Earlier (2026-12-14): markNotStarted() now goes through updateOpen(), so the abort is a step
-  of its own after the save, and a cancel that ended the record first wins.
+  Last confirmed against the code on 2026-12-20: unified pure `CommandRecord` transitions into
+  command-records.ts (`prepareRecord`, `requestStopRecord`, `markUncertainRecord`, `markLostRecord`,
+  `markNotStartedRecord`), replaced `cancelRequested` + top-level `stoppedBy`/`endedAt` with
+  `record.stop` and typed `lost.cause` + `endedAt` on ended variants, and emitted `cause: 'command'`
+  in commandRunState(). No step, order or guard changed. Earlier (2026-12-15): reconcileCommand()
+  keeps the supervisor's whole last report beside the exited record. Earlier (2026-12-14):
+  markNotStarted() goes through updateOpen().
 *)
 EXTENDS Naturals
 
@@ -54,7 +56,7 @@ CONSTANTS
 
 VARIABLES
   rec,        \* the durable record: none, prepared, running, uncertain, exited, lost, notStarted
-  cancelReq,  \* record.cancelRequested
+  cancelReq,  \* record.stop # null
   live,       \* Pi still counts the tool call as running, so the command is not an orphan
   tool,       \* the tool call's own run: none, preparing, aborting, polling, marking, marked, returned
   tseen,      \* what the tool's poll last read: none, missing, running, exited

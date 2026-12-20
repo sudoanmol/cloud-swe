@@ -206,9 +206,9 @@ export function applyTodo(state: TodoState, args: Action): Applied {
     };
   }
 
-  if (args.action === 'update') return update(state, args, task);
-
   if (task.status === 'deleted') return { error: `#${task.id} is already deleted` };
+
+  if (args.action === 'update') return update(state, args, task);
 
   return {
     state: {

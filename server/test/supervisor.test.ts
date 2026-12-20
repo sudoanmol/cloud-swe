@@ -120,7 +120,7 @@ test("a prepared command's first progress advances it, even a heartbeat 0 read l
   const record: OpenRecord & Extract<CommandRecord, { kind: 'prepared' }> = {
     kind: 'prepared',
     identity,
-    cancelRequested: false,
+    stop: null,
     heartbeat: 0,
     lastSeenAt: 0,
     output: '',
@@ -173,7 +173,7 @@ test('a finished command replayed after a restart hands Pi the report it ended w
     record: {
       kind: 'running',
       identity,
-      cancelRequested: false,
+      stop: null,
       heartbeat: 1,
       lastSeenAt: Date.now(),
       output: '',
