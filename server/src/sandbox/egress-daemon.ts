@@ -49,6 +49,24 @@ export const TRUST_ENV = {
   DENO_CERT: CA_CERT,
 } as const satisfies Record<(typeof TRUST_VARS)[number], string>;
 
+// Chromium on Linux trusts only the NSS database in $HOME, not the system store. Each login shell, which every agent
+// command runs in, adds the CA to it once: the setup runs as root and can't know which $HOME a command gets. Since
+// M146 Chromium reads ~/.local/share/pki/nssdb, or ~/.pki/nssdb when that exists. The copy beside it marks the CA as
+// added, so later shells only compare files. `-f /dev/null` and `timeout`: certutil asks for a missing password in an
+// endless loop. A template without certutil skips this.
+const NSS_TRUST = String.raw`
+if command -v certutil >/dev/null 2>&1; then
+  for cloud_swe_db in "$HOME/.local/share/pki/nssdb" "$HOME/.pki/nssdb"; do
+    case $cloud_swe_db in */.pki/nssdb) [ -d "$cloud_swe_db" ] || continue ;; esac
+    cmp -s ${CA_CERT} "$cloud_swe_db/cloud-swe-ca.crt" 2>/dev/null && continue
+    mkdir -p "$cloud_swe_db" 2>/dev/null &&
+      timeout 10 certutil -d "sql:$cloud_swe_db" -A -t C,, -n 'cloud-swe sandbox CA' -f /dev/null -i ${CA_CERT} \
+        </dev/null >/dev/null 2>&1 &&
+      cp ${CA_CERT} "$cloud_swe_db/cloud-swe-ca.crt" 2>/dev/null
+  done
+  unset cloud_swe_db
+fi`;
+
 // Root, on loopback :443. Holds no secret: the Worker swaps the placeholder in. No template literals, so it can live in
 // this one. A fault ends the process, and the setup's respawn loop starts it again.
 export const EGRESS_DAEMON = String.raw`
@@ -223,8 +241,8 @@ fs.writeFileSync(DIR + '/daemon.pid', String(process.pid));
 log('egress daemon listening');
 `;
 
-// Root. Run when the sandbox's setup version differs: CA (kept if present), system trust, profile vars, and the daemon
-// under a respawn loop, replacing an older loop.
+// Root. Run when the sandbox's setup version differs: CA (kept if present), system trust, the profile's vars and
+// Chromium trust, and the daemon under a respawn loop, replacing an older loop.
 export const SETUP_SCRIPT = String.raw`
 set -eu
 D=${EGRESS_PATHS.dir}
@@ -244,6 +262,7 @@ cat > /etc/profile.d/cloud-swe.sh <<'PROFILE'
 ${Object.entries(TRUST_ENV)
   .map(([name, value]) => `export ${name}=${value}`)
   .join('\n')}
+${NSS_TRUST}
 PROFILE
 for pidfile in "$D/loop.pid" "$D/daemon.pid"; do
   if [ -f "$pidfile" ]; then kill "$(cat "$pidfile")" 2>/dev/null || true; rm -f "$pidfile"; fi

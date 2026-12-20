@@ -190,5 +190,5 @@ test('an unreadable network-access row grants nothing and is replaced on the nex
 
 test('the shipped daemon and setup script keep their SETUP_VERSION', () => {
   // A new value re-runs the root setup in every sandbox on its next command. Update the pin only when that is the intent.
-  assert.equal(SETUP_VERSION, '7e4c9809fa7e508b');
+  assert.equal(SETUP_VERSION, '29de991e5652a95d');
 });
