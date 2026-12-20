@@ -13,6 +13,7 @@ struct TranscriptRowsTests {
         var session = Sample.session(run: .completed("run-1"))
         var steers: [TranscriptSteer] = []
         var expanded: Set<String> = []
+        var streamed: [EntryID: Date] = [:]
         var nextID = 1_000
 
         mutating func id() -> EntryID {
@@ -23,7 +24,8 @@ struct TranscriptRowsTests {
         func date(_ id: EntryID) -> Date { SampleStress.start.addingTimeInterval(Double(id.rawValue) ?? 0) }
 
         func rows(from rows: TranscriptRows) -> [TranscriptRow] {
-            rows.rows(entries: entries, live: live, session: session, steers: steers, expanded: expanded)
+            rows.rows(
+                entries: entries, live: live, session: session, steers: steers, expanded: expanded, streamed: streamed)
         }
     }
 
@@ -44,7 +46,7 @@ struct TranscriptRowsTests {
     /// One change a chat can see: an entry landing, an outcome changing, the live layer moving, the run changing,
     /// a row opened, an older page, a rewind, a steer.
     private static func step(_ chat: inout Chat, _ dice: inout Dice, _ kept: [TranscriptRow]) {
-        switch Int.random(in: 0..<20, using: &dice) {
+        switch Int.random(in: 0..<21, using: &dice) {
         case 0:
             let id = chat.id()
             chat.entries.append(Sample.user("Prompt \(id.rawValue)", id: id, at: chat.date(id)))
@@ -76,7 +78,15 @@ struct TranscriptRowsTests {
                 tool.name, outcome: outcomes.randomElement(using: &dice) ?? .pending, id: chat.entries[index].id,
                 at: chat.entries[index].createdAt)
         case 10:
-            chat.live = Sample.live("Streaming \(Int.random(in: 0..<50, using: &dice))", tools: [])
+            // A message keeps the time it started while it streams, as the server's does.
+            let start = chat.live.message?.createdAt ?? chat.date(EntryID(String(chat.nextID + 1)))
+            chat.live = Sample.live("Streaming \(Int.random(in: 0..<50, using: &dice))", tools: [], at: start)
+        case 19:
+            // The streaming message commits: its entry lands under the same start time, marked as streamed.
+            guard let message = chat.live.message else { return }
+            let id = chat.id()
+            chat.entries.append(Sample.assistant("Streamed \(id.rawValue)", id: id, at: message.createdAt))
+            chat.streamed[id] = message.createdAt
         case 11:
             chat.live = LiveState(
                 message: .init(createdAt: SampleStress.start, content: [.reasoning("**Live** thought.")]),

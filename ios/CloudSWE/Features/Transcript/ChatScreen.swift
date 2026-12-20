@@ -147,7 +147,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     private var rows: [TranscriptRow] {
         kept.rows(
             entries: store.entries, live: store.live, session: store.session, steers: steering.steers,
-            expanded: expanded)
+            expanded: expanded, streamed: store.streamed)
     }
 
     private var transcript: some View {
