@@ -11,7 +11,7 @@ const template = Template()
   .setUser('root')
   .runCmd(
     // The git-core PPA has Git 2.54+, whose config-defined hooks keep the co-author line in repos that use husky.
-    'apt-get update -qq && apt-get install -y -qq software-properties-common && add-apt-repository -y ppa:git-core/ppa && apt-get update -qq && apt-get install -y -qq git curl ca-certificates build-essential python3 python3-pip unzip jq ripgrep postgresql redis-server',
+    'apt-get update -qq && apt-get install -y -qq software-properties-common && add-apt-repository -y ppa:git-core/ppa && apt-get update -qq && apt-get install -y -qq git curl ca-certificates build-essential python3 python3-pip unzip jq ripgrep postgresql redis-server default-jdk-headless',
   )
   // The GitHub CLI, from its own apt repository: sessions use `gh` for everything on GitHub.
   .runCmd(
@@ -20,6 +20,17 @@ const template = Template()
   .runCmd(
     'curl -fsSL https://deb.nodesource.com/setup_24.x | bash - && apt-get install -y -qq nodejs && npm i -g pnpm@11.22.0',
   )
+  // uv and Bun, each one binary in /usr/local/bin, so every user has them without a shell profile.
+  .runCmd('curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL=/usr/local/bin sh')
+  .runCmd('curl -fsSL https://bun.com/install | env BUN_INSTALL=/usr/local bash')
+  // The newest Go, where its own instructions put it. Commands run in a login shell, which reads /etc/profile.d.
+  .runCmd(
+    `curl -fsSL "https://go.dev/dl/$(curl -fsSL 'https://go.dev/VERSION?m=text' | head -1).linux-amd64.tar.gz" | tar -C /usr/local -xz && echo 'export PATH="$PATH:/usr/local/go/bin:$HOME/go/bin"' > /etc/profile.d/go.sh`,
+  )
+  // Rust belongs to the user who runs commands, so `cargo install` and the registry cache can write to it.
+  .runCmd('curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --component rustfmt,clippy', {
+    user: 'user',
+  })
   .runCmd('curl -fsSL https://get.docker.com | sh && usermod -aG docker user')
   .setEnvs({ PLAYWRIGHT_BROWSERS_PATH: '/opt/playwright' })
   .runCmd('npx -y playwright@latest install --with-deps chromium && chmod -R a+rX /opt/playwright')

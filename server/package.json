@@ -8,6 +8,7 @@
     "test": "node ../scripts/server-test.mjs",
     "deploy": "wrangler deploy -c wrangler.codemode.jsonc --minify && wrangler deploy --minify",
     "e2b:template": "node --experimental-strip-types --env-file=../.env scripts/e2b-template.ts",
+    "e2b:template:check": "node --experimental-strip-types --env-file=../.env scripts/e2b-template-check.ts",
     "cf-typegen": "wrangler types --env-interface CloudflareBindings"
   },
   "dependencies": {

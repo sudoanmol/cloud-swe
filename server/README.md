@@ -65,6 +65,7 @@ Integration tests cover unauthorized and malformed requests, body limits, model/
 
 ```bash
 pnpm --filter server e2b:template # once per account, and after changing the recipe
+pnpm --filter server e2b:template:check # one billed sandbox: uses every tool the recipe installs
 pnpm test --e2b
 ```
 
