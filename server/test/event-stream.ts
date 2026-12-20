@@ -110,6 +110,10 @@ export async function sessionEvents(
   /** The client's state after the next event. */
   const next = async () => (await read()).state;
 
+  // One read at a time: a wait that stops waiting leaves its read pending, and the next wait takes it over.
+  let reading: Promise<Received> | undefined;
+  const take = () => (reading ??= read().finally(() => (reading = undefined)));
+
   /** The next event, failing once `deadline` (a `Date.now()` time) passes, so a wait never outlasts its test's bound. */
   const readBefore = async (deadline: number, waitingFor = 'the next event'): Promise<Received> => {
     const remaining = deadline - Date.now();
@@ -119,7 +123,7 @@ export async function sessionEvents(
 
     try {
       return await Promise.race([
-        read(),
+        take(),
         sleep(remaining, undefined, { signal: timer.signal }).then((): never => {
           throw new Error(`SSE stream did not send ${waitingFor} in time`);
         }),
@@ -140,6 +144,38 @@ export async function sessionEvents(
     }
   };
 
+  /**
+   * Reads events until the client's state matches, while `reached` waits, by its own deadline, for the server to get
+   * there. The limit counts from when it has, so slow work under load is never taken for a missing push, and a push the
+   * server forgot still fails before the next heartbeat.
+   */
+  const untilReached = async (
+    matches: (snapshot: Snapshot) => boolean,
+    reached: Promise<unknown>,
+    limitMs = 10_000,
+  ) => {
+    // Settles either way, so a server wait that fails after the stream matched is never an unhandled rejection.
+    const there = reached.then(
+      () => ({ failed: false as const }),
+      (cause: unknown) => ({ failed: true as const, cause }),
+    );
+
+    for (;;) {
+      const arrived = await Promise.race([take(), there]);
+
+      if (!('failed' in arrived)) {
+        if (matches(arrived.state)) return arrived.state;
+        continue;
+      }
+
+      if (arrived.failed) throw arrived.cause;
+      break;
+    }
+
+    // The read the server's answer overtook may already have brought the match.
+    return state !== undefined && matches(state) ? state : until(matches, limitMs);
+  };
+
   /** Reads events until the client's state equals the server's own snapshot, failing after `limitMs`. */
   const converge = async (server: () => Promise<Snapshot>, limitMs = 10_000) => {
     const deadline = Date.now() + limitMs;
@@ -157,6 +193,7 @@ export async function sessionEvents(
     next,
     readBefore,
     until,
+    untilReached,
     converge,
     received,
     held: (): Held => ({ snapshot: state, lastId }),
