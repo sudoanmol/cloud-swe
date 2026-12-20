@@ -4,7 +4,12 @@
   "ignoreBinaries": ["gitleaks", "cloudflared"],
   "workspaces": {
     ".": {
-      "entry": ["scripts/*.mjs", "tools/oxlint/cloud-swe/index.ts", "tools/oxlint/cloud-swe/*.test.ts"]
+      "entry": [
+        "scripts/*.mjs",
+        "tools/oxlint/cloud-swe/index.ts",
+        "tools/oxlint/cloud-swe/*.test.ts",
+        "specs/ts/*.tla.ts"
+      ]
     },
     "protocol": {
       "entry": ["test/*.test.ts"]
