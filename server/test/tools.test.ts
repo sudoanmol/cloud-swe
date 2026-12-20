@@ -1,7 +1,7 @@
 /**
  * Path: server/test/tools.test.ts
  * Used by: bun run test.
- * Purpose: Native Pi read, write, edit and parallel bash use the session sandbox.
+ * Purpose: Native Pi read, write, edit and parallel bash use the session sandbox, and a read sent beside the command that writes its file says the file is missing.
  */
 
 import assert from 'node:assert/strict';
@@ -77,6 +77,39 @@ test('native Pi read/write/edit and parallel bash calls use the session sandbox'
     assert.ok(history.includes('write1'));
     assert.ok(history.includes('bash2'));
     assert.ok(bodies.every((body) => body.includes('"name":"read"') && body.includes('"name":"bash"')));
+  } finally {
+    await rig.close();
+  }
+});
+
+// What a real chat did on 2026-12-20: one answer held the screenshot command and the read of its file. Calls in one
+// answer run together, so the read came first and was told "Sandbox request failed", which reads as a broken sandbox.
+test('a read sent with the command that writes its file says the file is not found, and passes in the next answer', async () => {
+  const rig = await lifecycleRig();
+
+  const calls: Call[][] = [
+    [
+      { id: 'late', name: 'bash', arguments: { command: 'sleep 1; printf made > late.txt' } },
+      { id: 'early', name: 'read', arguments: { path: 'late.txt' } },
+    ],
+    [{ id: 'after', name: 'read', arguments: { path: 'late.txt' } }],
+  ];
+
+  rig.setAnswer(() => modelAnswer(model.id, calls.shift() ?? []));
+
+  try {
+    const session = await rig.create();
+    await rig.accepted(await rig.send(session.id, 'Read a file as it is written'));
+    const current = await rig.settled(session.id);
+
+    assert.equal(current.run.kind, 'completed', JSON.stringify(current.run));
+    const early = toolResults(rig.bodies[1] ?? '').find((result) => result.callId === 'early');
+    assert.equal(early?.isError, true, JSON.stringify(early));
+    assert.match(early?.output ?? '', /File not found: .*late\.txt/);
+    assert.doesNotMatch(early?.output ?? '', /Sandbox request failed/);
+    const after = toolResults(rig.bodies[2] ?? '').find((result) => result.callId === 'after');
+    assert.equal(after?.isError, false, JSON.stringify(after));
+    assert.match(after?.output ?? '', /made/);
   } finally {
     await rig.close();
   }

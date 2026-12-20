@@ -15,7 +15,7 @@ When you change something a person sees in a browser, check it in the sandbox's 
 
 1. Start the dev server with `bash_background`.
 2. `agent-browser open <url>`, then `agent-browser snapshot` to read the page as text. Start there, because it is cheap. `agent-browser snapshot -i` lists the controls with refs such as `@e1`, for `agent-browser click @e1` or `agent-browser fill @e2 "text"`.
-3. When layout or pixels matter, `agent-browser screenshot page.png` and open the file with `read`.
+3. When layout or pixels matter, `agent-browser screenshot page.png`, then open the file with `read` in your next step, once the command has finished.
 4. `agent-browser close` when you are done. `agent-browser --help` lists every command.
 
 In your final message, say what you checked in the browser and what you saw.

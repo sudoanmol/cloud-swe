@@ -82,8 +82,26 @@ class SandboxEnvironment implements ExecutionEnv {
     return unsupported();
   }
 
+  /**
+   * A read of one path. A missing file says so with its path: the provider's own words never reach the model, and
+   * "Sandbox request failed" read as a broken sandbox when the file was only not written yet.
+   */
+  private async reading<T>(
+    path: string,
+    context: Context,
+    body: (signal: AbortSignal) => Promise<T>,
+  ): Promise<Result<T, FileError>> {
+    const result = await this.request(context, body);
+
+    if (result.ok || result.error.code !== 'not_found') return result;
+
+    return err(new FileError('not_found', `File not found: ${path}`, path));
+  }
+
   fileInfo(path: string, context: Context) {
-    return this.request<FileInfo>(context, (signal) => remoteFileInfo(this.#bindings, this.#workspace, path, signal));
+    return this.reading<FileInfo>(path, context, (signal) =>
+      remoteFileInfo(this.#bindings, this.#workspace, path, signal),
+    );
   }
 
   async exists(path: string, context: Context) {
@@ -95,13 +113,13 @@ class SandboxEnvironment implements ExecutionEnv {
   }
 
   readTextFile(path: string, context: Context) {
-    return this.request(context, async (signal) =>
+    return this.reading(path, context, async (signal) =>
       new TextDecoder().decode(await readRemoteBytes(this.#bindings, this.#workspace, path, signal)),
     );
   }
 
   async readBinaryFile(path: string, context: Context) {
-    return this.request(context, (signal) => readRemoteBytes(this.#bindings, this.#workspace, path, signal));
+    return this.reading(path, context, (signal) => readRemoteBytes(this.#bindings, this.#workspace, path, signal));
   }
 
   async openBinaryReader(
