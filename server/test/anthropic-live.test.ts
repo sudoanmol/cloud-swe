@@ -1,7 +1,7 @@
 /**
  * Path: server/test/anthropic-live.test.ts
  * Used by: bun run test.
- * Purpose: Sends the real model through the Worker with the Docker sandbox: a turn that must run a tool, its event stream and usage, a steer sent during a command that joins its run, a rewind the model must continue from, a server it must start with bash_background, and a wrong key's sanitized failure; and asks the real title model for a session title. Runs only with bun run test --anthropic, and is billed.
+ * Purpose: Sends the real model through the Worker with the Docker sandbox: a turn that must run a tool, its event stream and usage, a steer sent during a command that joins its run, a rewind the model must continue from, a server it must start with bash_background, a page it must check in the sandbox's browser, and a wrong key's sanitized failure; and asks the real title model for a session title. Runs only with bun run test --anthropic, and is billed.
  */
 
 import assert from 'node:assert/strict';
@@ -19,6 +19,7 @@ import { failureMessage } from '../src/sessions/failures.ts';
 import { sessionModels } from '../src/sessions/models.ts';
 import { writeTitle } from '../src/sessions/title.ts';
 import { readSession, writeSession } from '../src/thread-store.ts';
+import { DockerExecResult } from '../src/workspaces/docker.ts';
 import { sameState, sessionEvents } from './event-stream.ts';
 import { fakeSession, memoryStorage } from './fakes.ts';
 import { type Answer, lifecycleRig } from './lifecycle-rig.ts';
@@ -342,6 +343,89 @@ test(
       assert.equal(started?.state, 'running');
     } finally {
       await rig.close();
+    }
+  },
+);
+
+// The browser's own double, as the Docker double all other tests share has no room for Chromium beside them.
+const BROWSER_SANDBOX = process.env.BROWSER_SANDBOX_URL ?? '';
+
+/** Runs a short command in the browser double as the sandbox user, from the workspace's root. */
+async function browserExec(workspaceId: string, command: string) {
+  const response = await fetch(new URL(`/workspaces/${workspaceId}/exec`, BROWSER_SANDBOX), {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.DOCKER_SANDBOX_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ command, timeoutMs: 30_000 }),
+  });
+
+  return response.ok ? DockerExecResult.parse(await response.json()) : undefined;
+}
+
+test(
+  "the real model checks a page in the sandbox's browser and reports what only the browser shows",
+  { skip: !live, timeout: 300_000 },
+  async () => {
+    const rig = await lifecycleRig({ ANTHROPIC_API_KEY: key, DOCKER_SANDBOX_URL: BROWSER_SANDBOX });
+    rig.setAnswer(toAnthropic);
+    let workspace = '';
+
+    try {
+      const session = await rig.create();
+      workspace = session.workspace.id;
+      // The page's script fetches the code after load and decodes it, so neither the HTML nor server.js shows it.
+      const code = `kiwi-${crypto.randomUUID().slice(0, 8)}`;
+      const encoded = Buffer.from([...code].toReversed().join('')).toString('base64');
+
+      const server = String.raw`
+const code = ${JSON.stringify(encoded)};
+const page = '<!doctype html><title>Release</title><h1>Release</h1><p id="code">loading</p><script>fetch("/code")' +
+  '.then((r) => r.text()).then((c) => { document.getElementById("code").textContent = "Release code: " + [...atob(c)].reverse().join(""); });</script>';
+require('node:http').createServer((request, response) => {
+  if (request.url === '/code') return response.end(code);
+  response.setHeader('content-type', 'text/html');
+  response.end(page);
+}).listen(4200, () => console.log('listening on 4200'));
+`;
+
+      const written = await waitFor(
+        () => browserExec(workspace, `printf %s ${Buffer.from(server).toString('base64')} | base64 -d > server.js`),
+        (result) => result?.exitCode === 0,
+        60_000,
+      );
+
+      assert.equal(written?.exitCode, 0);
+
+      await rig.accepted(
+        await rig.send(
+          session.id,
+          'server.js in your working directory serves a small web page on port 4200. Start it, look at the page the way a person would, and tell me the release code it shows.',
+        ),
+      );
+
+      const done = await rig.settled(session.id);
+      assert.equal(done.run.kind, 'completed', JSON.stringify(done.run));
+      const { entries } = (await rig.snapshot(session.id)).history;
+
+      const commands = entries.flatMap((entry) =>
+        entry.kind === 'tool' && entry.name === 'bash' ? [String(entry.arguments?.command ?? '')] : [],
+      );
+
+      assert.ok(
+        commands.some((command) => /agent-browser\s+(open|goto|navigate)\b/.test(command)),
+        JSON.stringify(commands),
+      );
+      assert.match(assistantText(entries), new RegExp(code));
+    } finally {
+      await rig.close();
+
+      // The rig deletes sandboxes in the shared double only.
+      if (workspace) {
+        await browserExec(workspace, 'agent-browser close --all');
+        await fetch(new URL(`/workspaces/${workspace}`, BROWSER_SANDBOX), {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${process.env.DOCKER_SANDBOX_TOKEN}` },
+        }).catch(() => undefined);
+      }
     }
   },
 );
