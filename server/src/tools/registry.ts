@@ -18,6 +18,7 @@ import {
 
 import { repoTools } from '../git/tools.ts';
 import { promptSections, toolDescriptions } from '../prompts/index.ts';
+import { projectContextSection } from '../prompts/project-context.ts';
 import { assertResolvedCommands, interruptCommand } from '../sandbox/command-lifecycle.ts';
 import { commandOperations } from '../sandbox/command-records.ts';
 import { executeCommand } from '../sandbox/commands.ts';
@@ -127,6 +128,10 @@ export function toolRegistry(host: ToolHost, images: ImageStore) {
 
   // No base64 image reaches Pi's storage: each is stored as an attachment first.
   registry.install(imageHooks(images));
+
+  // Last, because this section comes and goes with a repository's files: Pi appends a new last section in place, but
+  // one that appears before others makes it send every section again.
+  registry.install({ name: 'project-context', sections: [projectContextSection(host)] });
 
   return registry;
 }

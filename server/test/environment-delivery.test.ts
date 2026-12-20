@@ -51,10 +51,14 @@ test('environment variables reach agent commands', { timeout: 120_000 }, async (
     [],
   ];
 
+  // Every model request reads the context files with one command of its own (prompts/project-context.ts).
+  const setupCall = ({ path, body }: { path: string; body: string }) =>
+    path.endsWith('/exec') && !body.includes('AGENTS.override.md');
+
   let delaySync = false;
   rig.setAnswer(() => modelAnswer(model.id, calls.shift() ?? []));
-  rig.setIntercept(async ({ path }) => {
-    if (delaySync && path.endsWith('/exec')) {
+  rig.setIntercept(async (request) => {
+    if (delaySync && setupCall(request)) {
       delaySync = false;
       // Longer than COMMAND_SILENCE_MS (2.5 s) so it proves a slow sync does not count against the fresh command.
       await setTimeout(3_200);
@@ -135,7 +139,7 @@ test('environment variables reach agent commands', { timeout: 120_000 }, async (
     assert.match(lastOutput(), /E=three/);
     assert.equal(envWrites().length, 4);
     assert.deepEqual(
-      rig.log.slice(before).filter((call) => route(call.path) === 'exec'),
+      rig.log.slice(before).filter((call) => setupCall(call)),
       [],
       'an unchanged environment makes no setup call',
     );
