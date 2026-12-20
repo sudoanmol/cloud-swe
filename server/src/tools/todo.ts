@@ -206,9 +206,10 @@ export function applyTodo(state: TodoState, args: Action): Applied {
     };
   }
 
-  if (args.action === 'update') return update(state, args, task);
-
+  // A tombstone only keeps old references resolving: neither update nor delete may change it.
   if (task.status === 'deleted') return { error: `#${task.id} is already deleted` };
+
+  if (args.action === 'update') return update(state, args, task);
 
   return {
     state: {

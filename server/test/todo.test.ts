@@ -57,7 +57,9 @@ test('todo enforces status transitions, dependency graph rules and clear/reset b
   ok({ action: 'delete', id: 3 });
   rejected({ action: 'delete', id: 3 }, /already deleted/);
   rejected({ action: 'update', id: 2, addBlockedBy: [3] }, /deleted/);
-  rejected({ action: 'update', id: 3, status: 'pending' }, /illegal transition/);
+  rejected({ action: 'update', id: 3, status: 'pending' }, /already deleted/);
+  rejected({ action: 'update', id: 3, subject: 'Renamed' }, /already deleted/);
+  rejected({ action: 'update', id: 3, addBlockedBy: [1] }, /already deleted/);
   assert.match(ok({ action: 'list', status: 'deleted' }), /#3/);
 
   ok({ action: 'update', id: 2, removeBlockedBy: [1] });
