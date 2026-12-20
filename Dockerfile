@@ -8,6 +8,18 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o 
 COPY --from=oven/bun:1.5.0-debian@sha256:5093ee12bc622d7a9bff71ead39a6f248e68d4161646ed6a208daa9464464709 /usr/local/bin/bun /usr/local/bin/bun
 # For the quick tunnel of bun run test --e2b --github.
 COPY --from=cloudflare/cloudflared:2026.11.0@sha256:b94b96edf2c9c4360f8879c8580cfaa99077f19c849ec595ca2f711b27d4f344 /usr/local/bin/cloudflared /usr/local/bin/cloudflared
+# The Revyl CLI at the E2B template's version, checked against its release checksums, for server/test/revyl.test.ts.
+# The profile line quiets it as the template does: no update check, no telemetry helper.
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+    amd64) sum=0429675290294aa90e723b9256cf8a00a9f4dcab4ebf673affcd5e6a17f0617b ;; \
+    arm64) sum=1929371c6ee973a881e1a6b94c6e10dabe38d642c77c211874b22746a7659feb ;; \
+    *) echo "no Revyl CLI for $TARGETARCH" >&2; exit 1 ;; \
+  esac \
+  && curl -fsSL -o /usr/local/bin/revyl "https://github.com/RevylAI/revyl-cli/releases/download/v0.3.80/revyl-linux-$TARGETARCH" \
+  && echo "$sum  /usr/local/bin/revyl" | sha256sum -c - \
+  && chmod 755 /usr/local/bin/revyl \
+  && echo 'export REVYL_NO_UPDATE_NOTIFIER=1 REVYL_TELEMETRY_DISABLED=1' > /etc/profile.d/revyl.sh
 WORKDIR /app
 COPY package.json bun.lock bunfig.toml ./
 COPY server/package.json ./server/package.json

@@ -23,6 +23,12 @@ const template = Template()
   // uv and Bun, each one binary in /usr/local/bin, so every user has them without a shell profile.
   .runCmd('curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL=/usr/local/bin sh')
   .runCmd('curl -fsSL https://bun.com/install | env BUN_INSTALL=/usr/local bash')
+  // The Revyl CLI, for checking iOS work on a cloud simulator, pinned to the version `server/src/prompts/revyl.md` was
+  // checked against; its installer verifies the release checksum. The profile line turns off its daily update check
+  // against github.com and its telemetry helper, a background process that outlives each command.
+  .runCmd(
+    `curl -fsSL https://revyl.com/install.sh | env REVYL_VERSION=v0.3.80 REVYL_INSTALL_DIR=/usr/local/bin REVYL_NO_MODIFY_PATH=1 sh && echo 'export REVYL_NO_UPDATE_NOTIFIER=1 REVYL_TELEMETRY_DISABLED=1' > /etc/profile.d/revyl.sh`,
+  )
   // The newest Go, where its own instructions put it. Commands run in a login shell, which reads /etc/profile.d.
   .runCmd(
     `curl -fsSL "https://go.dev/dl/$(curl -fsSL 'https://go.dev/VERSION?m=text' | head -1).linux-amd64.tar.gz" | tar -C /usr/local -xz && echo 'export PATH="$PATH:/usr/local/go/bin:$HOME/go/bin"' > /etc/profile.d/go.sh`,

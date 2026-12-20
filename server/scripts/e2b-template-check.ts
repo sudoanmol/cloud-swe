@@ -34,6 +34,7 @@ check postgres psql --version
 check redis redis-server --version
 check ripgrep sh -c 'rg --version | head -1'
 check jq jq --version
+check revyl sh -c 'test "$REVYL_NO_UPDATE_NOTIFIER$REVYL_TELEMETRY_DISABLED" = 11 && revyl version'
 check chromium sh -c 'ls "$PLAYWRIGHT_BROWSERS_PATH" | grep -m1 chromium'
 check disk-free sh -c 'df -BM --output=avail / | tail -1'
 exit $fail
