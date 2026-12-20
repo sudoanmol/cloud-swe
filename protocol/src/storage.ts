@@ -57,6 +57,12 @@ export const StoredSession = z.object({
 
 export type StoredSession = z.infer<typeof StoredSession>;
 
+/**
+ * The Revyl device session the session's sandbox asked Revyl about last, noted by the network proxy from the request's
+ * path. It may have ended since: the device read asks Revyl and removes the note once it has.
+ */
+export const StoredDevice = z.strictObject({ revylSession: z.uuid() });
+
 export const SessionCreation = z.object({
   // What the client sent, so a retry with another body under the same operation ID is told apart.
   request: z.object({

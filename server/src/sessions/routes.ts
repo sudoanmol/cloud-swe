@@ -279,6 +279,12 @@ export function sessionRoutes(app: App): void {
   sandboxRoute('changes', ChangesQuery, (query) => ({ kind: 'changes', query }));
   sandboxRoute('changes/refs', RefsQuery, ({ repo }) => ({ kind: 'refs', repo }));
 
+  // The cloud device the agent drives. Asks the device's provider, not the sandbox, so it wakes nothing.
+  app.get(
+    '/v1/sessions/:sessionId/device',
+    threadRoute(SessionParams, (thread) => thread.device()),
+  );
+
   // A receipt of any conversation of the session; the receipt names which.
   app.get(
     '/v1/sessions/:sessionId/operations/:operationId',

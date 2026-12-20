@@ -1,6 +1,6 @@
 /**
  * Path: server/src/errors.ts
- * Used by: server/src/{account,auth,credentials,environments,follow-ups,index,polling-job}.ts, server/src/git/{changes,proxy}.ts, server/src/sandbox/files.ts, server/src/sessions/{attachments,background,cancellation,catalog,compaction,conversations,create,deletion,events,file-deletes,messages,routes,sandbox-reads,summary,thread,title,tool-images,transcript,workspace-lifecycle,workspace-ready}.ts, server/src/tools/{environment,questions,secret-requests}.ts, server/src/workspaces/settings.ts.
+ * Used by: server/src/{account,auth,credentials,environments,follow-ups,index,polling-job}.ts, server/src/git/{changes,proxy}.ts, server/src/sandbox/{device,files}.ts, server/src/sessions/{attachments,background,cancellation,catalog,compaction,conversations,create,deletion,events,file-deletes,messages,routes,sandbox-reads,summary,thread,title,tool-images,transcript,workspace-lifecycle,workspace-ready}.ts, server/src/tools/{environment,questions,secret-requests}.ts, server/src/workspaces/settings.ts.
  * Purpose: The only place API errors are defined: wire code (the key), HTTP status and the message a client shows a person. Add API errors here and nowhere else. Also the Result domain code returns instead of a response, and the rendering of both as responses.
  */
 
@@ -139,6 +139,7 @@ const API_ERRORS = {
     message:
       'The sandbox service declined to create a sandbox. Check your sandbox account and settings, then try again.',
   },
+  device_unreachable: { status: 503, message: "We couldn't check the device. Try again in a moment." },
   model_unavailable: {
     status: 503,
     message: 'No model is ready to use. Add your model API key in settings, then try again.',

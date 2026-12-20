@@ -1,0 +1,8 @@
+{
+  "state": "live",
+  "stream": {
+    "protocol": "whep",
+    "url": "https://stream.example.test/play/35a0bab7c2fa422d"
+  },
+  "model": "iPhone 17 Pro"
+}

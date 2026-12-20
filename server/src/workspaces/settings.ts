@@ -1,6 +1,6 @@
 /**
  * Path: server/src/workspaces/settings.ts
- * Used by: server/src/auth.ts, server/src/git/proxy.ts, server/src/sandbox/{background,command-lifecycle,command-records}.ts, server/src/sessions/{create,keep-alive,sandbox-reads,thread,title,workspace-lifecycle,workspace-ready}.ts, server/src/workspaces/e2b.ts.
+ * Used by: server/src/auth.ts, server/src/git/proxy.ts, server/src/sandbox/{background,command-lifecycle,command-records,device}.ts, server/src/sessions/{create,keep-alive,sandbox-reads,thread,title,workspace-lifecycle,workspace-ready}.ts, server/src/workspaces/e2b.ts.
  * Purpose: The optional lifecycle and timing numbers from the environment, parsed once with their production defaults.
  */
 
@@ -72,6 +72,7 @@ const Timing = z.object({
   DELIVERY_INTERVAL_MS: positiveMs(15_000),
   SSE_HEARTBEAT_MS: positiveMs(15_000),
   TITLE_TIMEOUT_MS: positiveMs(30_000),
+  DEVICE_READ_MS: positiveMs(5_000),
 });
 
 export type TimingEnv = Pick<Env, keyof z.input<typeof Timing>>;
@@ -93,6 +94,8 @@ export function timingSettings(env: TimingEnv) {
     sseHeartbeatMs: settings.SSE_HEARTBEAT_MS,
     // How long a session waits for a model's title before it keeps the provisional one.
     titleTimeoutMs: settings.TITLE_TIMEOUT_MS,
+    // How long the app's device read waits for the device's provider.
+    deviceReadMs: settings.DEVICE_READ_MS,
   };
 }
 

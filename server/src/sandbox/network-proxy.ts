@@ -1,13 +1,14 @@
 /**
  * Path: server/src/sandbox/network-proxy.ts
  * Used by: server/src/index.ts.
- * Purpose: The /net route the egress daemon forwards to: checks the session's network capability and the host, swaps each placeholder for its network secret in the named header (or, on GitHub's API hosts, for the GitHub App's token), relays the reply with the value redacted from its headers, and appends the end-of-body trailer. Mounted before bearer auth, like the Git proxy.
+ * Purpose: The /net route the egress daemon forwards to: checks the session's network capability and the host, swaps each placeholder for its network secret in the named header (or, on GitHub's API hosts, for the GitHub App's token), relays the reply with the value redacted from its headers, appends the end-of-body trailer, and tells the Thread which Revyl device a request named. Mounted before bearer auth, like the Git proxy.
  */
 
 import { Hostname } from '@cloud-swe/protocol/environments';
 import type { Hono } from 'hono';
 
 import { credentialsStub, type Env, threadStub } from '../env.ts';
+import { deviceSeen } from './device.ts';
 import { NONCE_BYTES, NONCE_HEADER, TOKEN_HEADER, TRAILER_BYTES } from './egress-daemon.ts';
 import { GITHUB_API_HOSTS, GITHUB_PLACEHOLDER } from './egress.ts';
 
@@ -253,6 +254,16 @@ export function networkProxyRoutes(app: Hono<{ Bindings: Env }>) {
     const target = `https://${host}${path ?? '/'}${url.search}`;
     const headers = upstreamHeaders(request, swaps, websocket);
 
-    return websocket ? forwardWebSocket(target, headers, swaps) : forwardHttp(request, target, headers, swaps, nonce);
+    if (websocket) return forwardWebSocket(target, headers, swaps);
+    const reply = await forwardHttp(request, target, headers, swaps, nonce);
+    const device = deviceSeen(host, request.method, path ?? '/', reply.status);
+
+    // The Device panel's only source. A note that fails is lost until the CLI's next action; the request is not.
+    if (device)
+      await threadStub(c.env, sessionId)
+        .noteDevice(device)
+        .catch(() => undefined);
+
+    return reply;
   });
 }

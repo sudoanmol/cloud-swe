@@ -8,6 +8,7 @@ import type { Session, SessionSummarySource } from '@cloud-swe/protocol';
 import { repoView, sessionView } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 
+import { catalogStub } from '../env.ts';
 import { readRepos } from '../git/repos.ts';
 import { backgroundProjection } from '../sandbox/background.ts';
 import { commandRunState } from '../sandbox/command-lifecycle.ts';
@@ -54,6 +55,15 @@ async function sessionCore(host: ToolHost) {
       run: remote ?? native.run,
     },
   };
+}
+
+/** The one thing the session projection needs from outside the Thread, resolved before any admission gate. */
+export async function workspaceState(host: Pick<ToolHost, 'env' | 'storage'>): Promise<Session['workspace']['state']> {
+  const saved = await requireSession(host.storage);
+
+  return catalogStub(host.env)
+    .workspaceState(saved.id, saved.workspace.id)
+    .catch((): Session['workspace']['state'] => 'unreachable');
 }
 
 /** Local storage and Pi reads only, so it is safe inside the admission gate. */

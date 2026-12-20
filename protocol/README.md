@@ -40,6 +40,7 @@ Conversation routes sit under `/v1/sessions/:sessionId/conversations/:conversati
 | GET         | `/v1/sessions/:sessionId/files/content`              | `FilePathQuery`                                                | `FileContent`, 200                                          | Yes   |
 | GET         | `/v1/sessions/:sessionId/changes`                    | `ChangesQuery`                                                 | `Changes`, 200                                              | Yes   |
 | GET         | `/v1/sessions/:sessionId/changes/refs`               | `RefsQuery`                                                    | `GitRefs`, 200                                              | Yes   |
+| GET         | `/v1/sessions/:sessionId/device`                     | `SessionParams`                                                | `Device`, 200                                               | Yes   |
 | PUT         | `/v1/sessions/:sessionId/attachments/:attachmentId`  | model copy's bytes, `Content-Type` an `ImageMediaType`         | `Attachment`, 201 (200 on retry)                            | Yes   |
 | GET         | `/v1/sessions/:sessionId/attachments/:attachmentId`  | `AttachmentParams`                                             | the bytes, 200, with their `Content-Type`                   | Yes   |
 | PUT         | `…/attachments/:attachmentId/original`               | original's bytes, `Content-Type` an `ImageMediaType`           | `Attachment`, 201 (200 on retry)                            | Yes   |

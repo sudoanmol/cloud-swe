@@ -115,6 +115,8 @@ export const ApiErrorCode = z.enum([
   'sandbox_creation_unconfirmed',
   // The sandbox service definitively refused to create a sandbox; nothing was created.
   'sandbox_refused',
+  // The device's provider could not be asked, or answered something unreadable. Nothing is known about the device.
+  'device_unreachable',
   'model_unavailable',
   'message_unconfirmed',
   'cancel_unconfirmed',
@@ -406,12 +408,10 @@ export const CancelRunResponse = OperationReceipt.extend({
     .default([]),
 });
 
-// Going back: the entry `before` names and every entry after it leave the conversation, which continues from just
-// above it. The session's files and Git state are untouched.
+// Going back: the entry `before` names and every later entry leave the conversation. Files and Git are untouched.
 export const RewindRequest = z.strictObject({ operationId: OperationId, before: EntryId });
 
-// `conversationId` is the conversation that is active now: the session's `activeConversationId` from here on. The
-// one the request named takes no more messages.
+// `conversationId` is the session's `activeConversationId` from here on; the one named takes no more messages.
 export const RewindReceipt = z.strictObject({
   operationId: OperationId,
   sessionId: SessionId,

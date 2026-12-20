@@ -25,7 +25,7 @@ import { PiHarness } from 'agents/harness/pi';
 import { Lifecycle } from 'agents/lifecycle';
 import { DurableObject } from 'cloudflare:workers';
 
-import { catalogStub, credentialsStub, type Env } from '../env.ts';
+import { credentialsStub, type Env } from '../env.ts';
 import { type ApiFailure, failure, respond, type Result, success } from '../errors.ts';
 import type { FollowUpHost } from '../follow-ups.ts';
 import { gitCapability, refreshGitAccessIfNeeded } from '../git/access.ts';
@@ -33,6 +33,7 @@ import { readRepos } from '../git/repos.ts';
 import { PollingJob } from '../polling-job.ts';
 import { titlePrompt } from '../prompts/index.ts';
 import { commandReconciler, interruptCommands, reconcileWithin } from '../sandbox/command-lifecycle.ts';
+import { noteDevice, readDevice } from '../sandbox/device.ts';
 import { networkAuthorization } from '../sandbox/egress.ts';
 import { environment } from '../sandbox/environment.ts';
 import type { ToolHost } from '../sandbox/host.ts';
@@ -53,7 +54,7 @@ import { keepAliveJob } from './keep-alive.ts';
 import { messageReceipt, operationTaken, resolveUnresolvedMessage, submitMessage } from './messages.ts';
 import { modelAvailable, sessionModels } from './models.ts';
 import { openConversation } from './pi.ts';
-import { conversationCommands, sessionProjection } from './projection.ts';
+import { conversationCommands, sessionProjection, workspaceState } from './projection.ts';
 import { type SandboxRead, sandboxRead } from './sandbox-reads.ts';
 import { changeModel, setUpSession } from './setup.ts';
 import { movesSummary, summaryWriter } from './summary.ts';
@@ -173,9 +174,7 @@ export class SessionThread extends DurableObject<Env> {
 
   /** A request its route refused. An unknown session's 404 still comes first, and Pi isn't started either way. */
   async refuse(code: ApiErrorCode): Promise<Response> {
-    const known = (await readSession(this.ctx.storage)) !== undefined;
-
-    return respond(failure(known ? code : 'session_not_found'));
+    return respond(failure((await this.exists()) ? code : 'session_not_found'));
   }
 
   async initialize(creation: SessionCreation): Promise<Session> {
@@ -225,7 +224,7 @@ export class SessionThread extends DurableObject<Env> {
     }
 
     await reconcileWithin(this.host, RECONCILE_BEFORE_ADMISSION_MS);
-    const workspace = await this.workspaceState();
+    const workspace = await workspaceState(this.host);
 
     // Armed before admission, so a crash right after it still leaves the recovered run with a keep-alive. If the
     // message is refused, the job's first tick finds no run and ends.
@@ -277,7 +276,7 @@ export class SessionThread extends DurableObject<Env> {
     const found = await this.conversation(conversationId);
 
     if (!found.ok) return found;
-    const workspace = await this.workspaceState();
+    const workspace = await workspaceState(this.host);
 
     const admitted = await whileHeld(this.ctx, async () =>
       admitCancellation(this.host, await sessionProjection(this.host, workspace), conversationId, request),
@@ -319,7 +318,7 @@ export class SessionThread extends DurableObject<Env> {
     const watch = await found.value.watch(BG);
 
     try {
-      return Response.json((await this.state(conversationId, watch.value, await this.workspaceState())).snapshot());
+      return Response.json((await this.state(conversationId, watch.value, await workspaceState(this.host))).snapshot());
     } finally {
       await watch.stop();
     }
@@ -334,7 +333,7 @@ export class SessionThread extends DurableObject<Env> {
     const source = {
       read: (view: ConversationView, workspace: Session['workspace']['state']) =>
         this.state(conversationId, view, workspace),
-      workspace: () => this.workspaceState(),
+      workspace: () => workspaceState(this.host),
     };
 
     return events(found.value, source, this.streams, after, timingSettings(this.env).sseHeartbeatMs);
@@ -361,7 +360,7 @@ export class SessionThread extends DurableObject<Env> {
     const found = (await this.open()) ?? (await this.conversation(conversationId));
 
     if (!found.ok) return respond(found);
-    const workspace = await this.workspaceState();
+    const workspace = await workspaceState(this.host);
     const cut = async () => rewind(this.host, await sessionProjection(this.host, workspace), conversationId, request);
     const result = await whileHeld(this.ctx, cut);
     this.publish();
@@ -416,6 +415,16 @@ export class SessionThread extends DurableObject<Env> {
     return { ...authorization, baseRepo: base?.url ?? null };
   }
 
+  /** Private RPC for the network proxy: the Revyl device session a request it forwarded for this session named. */
+  noteDevice(revylSession: string): Promise<void> {
+    return noteDevice(this.ctx.storage, revylSession);
+  }
+
+  /** The app's Device panel: the device the agent drives, asked of its provider now. Never wakes the sandbox. */
+  async device(): Promise<Response> {
+    return respond((await this.open()) ?? (await readDevice(this.host)));
+  }
+
   /** Whether this Thread holds a session, without starting Pi: an upload checks it before writing to R2. */
   async exists(): Promise<boolean> {
     return (await readSession(this.ctx.storage)) !== undefined;
@@ -455,7 +464,7 @@ export class SessionThread extends DurableObject<Env> {
   private async getSession(): Promise<Session> {
     await this.lifecycle.start();
 
-    return sessionProjection(this.host, await this.workspaceState());
+    return sessionProjection(this.host, await workspaceState(this.host));
   }
 
   /** Renames, archives or unarchives the session, or picks its model; repeating a change changes nothing. */
@@ -487,14 +496,5 @@ export class SessionThread extends DurableObject<Env> {
   /** Private RPC for the Catalog's deletion: stops any run and empties this Thread for good. */
   async teardown(): Promise<void> {
     await teardownThread({ storage: this.ctx.storage, harness: this.harness, lifecycle: this.lifecycle });
-  }
-
-  /** The one thing the session projection needs from outside this Thread, resolved before any admission gate. */
-  private async workspaceState(): Promise<Session['workspace']['state']> {
-    const saved = await requireSession(this.ctx.storage);
-
-    return catalogStub(this.env)
-      .workspaceState(saved.id, saved.workspace.id)
-      .catch((): Session['workspace']['state'] => 'unreachable');
   }
 }

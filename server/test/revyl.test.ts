@@ -1,7 +1,7 @@
 /**
  * Path: server/test/revyl.test.ts
  * Used by: bun run test.
- * Purpose: The real Revyl CLI, run as an agent command on its own egress double, reaches a stand-in for backend.revyl.ai with the network secret's real key while the sandbox holds only the placeholder; and the Revyl prompt section appears only when the session's environment holds REVYL_API_KEY.
+ * Purpose: The real Revyl CLI, run as an agent command on its own egress double, reaches a stand-in for backend.revyl.ai with the network secret's real key while the sandbox holds only the placeholder; the device read finds the device session the sandbox asked Revyl about and reports it live, off or unreachable; and the Revyl prompt section appears only when the session's environment holds REVYL_API_KEY.
  */
 
 import assert from 'node:assert/strict';
@@ -10,7 +10,8 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { CreateSessionResponse, OperationReceipt, Session } from '@cloud-swe/protocol';
+import { ApiError, CreateSessionResponse, OperationReceipt, Session } from '@cloud-swe/protocol';
+import { Device } from '@cloud-swe/protocol/device';
 import { type Request as WorkerRequest, Response as WorkerResponse } from 'miniflare';
 
 import { DockerExecResult } from '../src/workspaces/docker.ts';
@@ -51,8 +52,32 @@ const AUTH_INFO = {
 
 type Seen = { method: string; path: string; authorization: string | null; userAgent: string | null };
 
+const DEVICE = '0d5f4c0e-8a53-4f1e-9d2b-6c1a7e3f9b21';
+const OTHER_DEVICE = '7b1e2a90-3c4d-4e5f-8a6b-9c0d1e2f3a4b';
+const DEVICE_PATH = `/api/v1/execution/device-sessions/${DEVICE}`;
+const WHEP = 'https://revyl-realtime-bridge.revyl.workers.dev/play/35a0bab7c2fa422d';
+
+// The fields the server reads from GET /api/v1/execution/device-sessions/:id, with the values a real session gave on
+// 2026-12-20 (CLI v0.3.80). An ended session still carries its `whep_url`, so the status alone says it is over.
+const DEVICE_DETAIL = {
+  id: DEVICE,
+  status: 'running',
+  viewer_kind: 'whep',
+  platform: 'ios',
+  device_model: 'iPhone 18 Pro Max',
+  os_version: 'iOS 27.0',
+  screen_width: 440,
+  screen_height: 956,
+  whep_url: WHEP,
+};
+
+/** What the stand-in answers for the device session, set by each device check. */
+type DeviceAnswer = { status: number; body: Json; waitMs: number };
+
+const device: DeviceAnswer = { status: 200, body: DEVICE_DETAIL, waitMs: 0 };
+
 /** Stands in for Revyl's backend: the key check behind `revyl auth status`, and FastAPI's 404 for anything else. */
-function backend(request: WorkerRequest, seen: Seen[]) {
+async function backend(request: WorkerRequest, seen: Seen[]) {
   const url = new URL(request.url);
   const authorization = request.headers.get('authorization');
   seen.push({
@@ -64,6 +89,13 @@ function backend(request: WorkerRequest, seen: Seen[]) {
 
   const json = (status: number, body: Json) =>
     new WorkerResponse(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+  if (request.method === 'GET' && url.pathname === DEVICE_PATH) {
+    if (authorization !== `Bearer ${SECRET}`) return json(401, { detail: 'Invalid API key' });
+    await new Promise((resolve) => setTimeout(resolve, device.waitMs));
+
+    return json(device.status, device.body);
+  }
 
   if (request.method !== 'GET' || url.pathname !== '/api/v1/entity/users/get_user_uuid')
     return json(404, { detail: 'Not Found' });
@@ -111,6 +143,7 @@ test(
         PUBLIC_URL: `http://${hostname()}:${PORT}`,
         DOCKER_SANDBOX_URL: SANDBOX,
         DOCKER_SANDBOX_ROOT: '1',
+        DEVICE_READ_MS: '1500',
       },
       dev: {
         outboundService: {
@@ -217,6 +250,117 @@ test(
 
       await t.test('the Revyl section is in the prompt when the key is a network secret', () => {
         assert.ok(bodies[0]?.includes(SECTION));
+      });
+
+      const deviceRead = () => api(`/v1/sessions/${session.id}/device`);
+      const asked = () => seen.filter(({ path }) => path === DEVICE_PATH).length;
+
+      /** The sandbox asks Revyl about a device session, as the CLI does when it starts one and before each action. */
+      const sandboxAsks = (id: string) =>
+        agent(
+          `curl -s -o /dev/null -w 'status=%{http_code}' -H "Authorization: Bearer $REVYL_API_KEY" https://${HOST}/api/v1/execution/device-sessions/${id}`,
+        );
+
+      await t.test('with no device seen, the device read is off and asks Revyl nothing', async () => {
+        const before = seen.length;
+        const read = await deviceRead();
+
+        assert.equal(read.status, 200);
+        assert.deepEqual(await read.json(), { state: 'off' });
+        assert.equal(seen.length, before);
+      });
+
+      await t.test('a device the sandbox asked Revyl about is live, read with the real key', async () => {
+        await api('/v1/environments/dev/network-secrets/REVYL_API_KEY', 'PUT', { value: SECRET, hosts: [HOST] });
+        assert.match(await sandboxAsks(DEVICE), /status=200/);
+
+        const read = await deviceRead();
+        const text = await read.text();
+
+        assert.equal(read.status, 200, text);
+        assert.deepEqual(JSON.parse(text), {
+          state: 'live',
+          stream: { protocol: 'whep', url: WHEP },
+          model: 'iPhone 18 Pro Max',
+        });
+        assert.equal(text.includes(SECRET), false);
+        // The Worker's own request, not the sandbox's: the last one Revyl saw carries the key and no CLI user agent.
+        assert.equal(seen.at(-1)?.path, DEVICE_PATH);
+        assert.equal(seen.at(-1)?.authorization, `Bearer ${SECRET}`);
+        assert.doesNotMatch(seen.at(-1)?.userAgent ?? '', /revyl-cli/);
+      });
+
+      await t.test('a session Revyl refused to describe is not noted over the live one', async () => {
+        assert.match(await sandboxAsks(OTHER_DEVICE), /status=404/);
+        const before = asked();
+
+        assert.equal(Device.parse(await (await deviceRead()).json()).state, 'live');
+        assert.equal(asked(), before + 1);
+      });
+
+      await t.test('a device still starting is off and stays noted', async () => {
+        device.body = { ...DEVICE_DETAIL, status: 'starting', whep_url: null };
+        assert.deepEqual(await (await deviceRead()).json(), { state: 'off' });
+
+        device.body = DEVICE_DETAIL;
+        assert.equal(Device.parse(await (await deviceRead()).json()).state, 'live');
+      });
+
+      await t.test("a Revyl that fails or hangs is device_unreachable, with none of Revyl's words", async () => {
+        device.status = 500;
+        device.body = { detail: 'upstream-only words' };
+        const failed = await deviceRead();
+        const text = await failed.text();
+
+        assert.equal(failed.status, 503, text);
+        assert.equal(ApiError.parse(JSON.parse(text)).error.code, 'device_unreachable');
+        assert.equal(text.includes('upstream-only'), false);
+
+        device.status = 200;
+        device.body = DEVICE_DETAIL;
+        device.waitMs = 4000;
+        const started = Date.now();
+        const hung = await deviceRead();
+
+        assert.equal(hung.status, 503);
+        assert.equal(ApiError.parse(await hung.json()).error.code, 'device_unreachable');
+        // The read's own limit (1.5 s here), not the stand-in's 4 s.
+        assert.ok(Date.now() - started < 3500, `took ${Date.now() - started} ms`);
+
+        // Neither failure dropped the note.
+        device.waitMs = 0;
+        assert.equal(Device.parse(await (await deviceRead()).json()).state, 'live');
+      });
+
+      await t.test('an ended device is off and forgotten, so Revyl is not asked again', async () => {
+        // As Revyl answers after a stop: the status says it is over, and the stream address is still there.
+        device.body = { ...DEVICE_DETAIL, status: 'completed' };
+        assert.deepEqual(await (await deviceRead()).json(), { state: 'off' });
+
+        device.body = DEVICE_DETAIL;
+        const before = asked();
+
+        assert.deepEqual(await (await deviceRead()).json(), { state: 'off' });
+        assert.equal(asked(), before);
+      });
+
+      await t.test('with the key removed, the device read is off and sends Revyl nothing', async () => {
+        assert.match(await sandboxAsks(DEVICE), /status=200/);
+        assert.equal(Device.parse(await (await deviceRead()).json()).state, 'live');
+
+        await api('/v1/environments/dev/network-secrets/REVYL_API_KEY', 'DELETE');
+        const before = seen.length;
+
+        assert.deepEqual(await (await deviceRead()).json(), { state: 'off' });
+        assert.equal(seen.length, before);
+        await api('/v1/environments/dev/network-secrets/REVYL_API_KEY', 'PUT', { value: WRONG, hosts: [HOST] });
+      });
+
+      await t.test('the device read of an unknown session is a 404', async () => {
+        const read = await api(`/v1/sessions/${crypto.randomUUID()}/device`);
+
+        assert.equal(read.status, 404);
+        assert.equal(ApiError.parse(await read.json()).error.code, 'session_not_found');
       });
 
       await t.test('no file in the sandbox holds the real key, though the placeholder is there to find', async () => {

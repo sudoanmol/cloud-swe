@@ -15,6 +15,7 @@ import { Attachment } from '../src/attachments.ts';
 import { BackgroundCommand, BackgroundOutput } from '../src/background.ts';
 import { Changes, GitRefs } from '../src/changes.ts';
 import { AuthToken, ModelCredentialStatus } from '../src/credentials.ts';
+import { Device } from '../src/device.ts';
 import { EnvironmentView, ListEnvironmentsResponse, SecretRequest } from '../src/environments.ts';
 import { DirectoryListing, FileContent, FileSearchResult } from '../src/files.ts';
 import {
@@ -463,6 +464,14 @@ const FIXTURES = new Map<string, Sample>([
     ],
   ],
   ...variants('FileContent', FileContent, fileContents),
+  ...variants('Device', Device, {
+    off: { state: 'off' },
+    live: {
+      state: 'live',
+      stream: { protocol: 'whep', url: 'https://stream.example.test/play/35a0bab7c2fa422d' },
+      model: 'iPhone 17 Pro',
+    },
+  }),
   ...variants('RunState', RunState, runStates),
   ...variants('ContentBlock', ContentBlock, {
     text,
