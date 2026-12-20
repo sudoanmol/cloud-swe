@@ -1,6 +1,6 @@
 /**
  * Path: server/test/model-choice.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: A session's model and thinking effort: the default at creation, a change between messages through PATCH, and what Pi then sends to Anthropic.
  */
 

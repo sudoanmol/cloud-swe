@@ -1,6 +1,6 @@
 /**
  * Path: server/test/interaction.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: ask_user_question returns at once and its answer reaches the agent, across a restart, a stopped sandbox, a refused delivery and a cancellation; todos follow the conversation.
  */
 

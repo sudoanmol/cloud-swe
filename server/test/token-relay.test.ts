@@ -1,6 +1,6 @@
 /**
  * Path: server/test/token-relay.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: The sign-in token relay passes only a keyed code exchange to GitHub, unchanged both ways, and logs no secret.
  */
 

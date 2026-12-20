@@ -1,7 +1,7 @@
 /**
  * Path: server/test/anthropic-live.test.ts
- * Used by: pnpm test.
- * Purpose: Sends the real model through the Worker with the Docker sandbox: a turn that must run a tool, its event stream and usage, a steer sent during a command that joins its run, a rewind the model must continue from, a server it must start with bash_background, and a wrong key's sanitized failure; and asks the real title model for a session title. Runs only with pnpm test --anthropic, and is billed.
+ * Used by: bun run test.
+ * Purpose: Sends the real model through the Worker with the Docker sandbox: a turn that must run a tool, its event stream and usage, a steer sent during a command that joins its run, a rewind the model must continue from, a server it must start with bash_background, and a wrong key's sanitized failure; and asks the real title model for a session title. Runs only with bun run test --anthropic, and is billed.
  */
 
 import assert from 'node:assert/strict';
@@ -25,7 +25,7 @@ import { type Answer, lifecycleRig } from './lifecycle-rig.ts';
 import { headers, runEnded, sandboxRun, storedText, waitFor } from './rig.ts';
 import { forwardOutbound } from './runtime.ts';
 
-// Billed at cents a run: runs only with MODEL_BACKEND=anthropic, which pnpm test --anthropic sets.
+// Billed at cents a run: runs only with MODEL_BACKEND=anthropic, which bun run test --anthropic sets.
 const live = process.env.MODEL_BACKEND === 'anthropic';
 const key = process.env.ANTHROPIC_API_KEY ?? '';
 

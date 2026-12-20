@@ -1,6 +1,6 @@
 /**
  * Path: server/test/controls.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Steering, follow-ups and run-targeted cancellation survive retries and restart.
  */
 

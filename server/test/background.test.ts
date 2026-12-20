@@ -1,6 +1,6 @@
 /**
  * Path: server/test/background.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Background commands on the Docker sandbox: they outlive their run, are refreshed only when something looks, read in byte slices, stop with their process group and respect the limit. Failure and recovery cases live in background-recovery.test.ts.
  */
 

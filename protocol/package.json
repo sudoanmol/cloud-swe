@@ -20,9 +20,9 @@
     "./account": "./src/account.ts"
   },
   "scripts": {
-    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "test": "bun test ./test",
     "typecheck": "bun check",
-    "fixtures": "UPDATE_FIXTURES=1 node --experimental-strip-types --test test/fixtures.test.ts"
+    "fixtures": "UPDATE_FIXTURES=1 bun test ./test/fixtures.test.ts"
   },
   "dependencies": {
     "zod": "^4.0.0"

@@ -1,6 +1,6 @@
 /**
  * Path: server/test/sent-marks.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Pure unit coverage of sentMessages() plus one end-to-end check that Pi stamps steered vs new-turn marks across restart and history pagination, and that a steer whose tool round a compaction summarized away still reads steered.
  */
 

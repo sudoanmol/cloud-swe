@@ -1,6 +1,6 @@
 /**
  * Path: server/test/archive.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Archiving and unarchiving a session: both idempotent, seen by live clients, moving its row between the main list and the archived one, each paged by its own cursors; a new message unarchives it, a retried old one doesn't.
  */
 

@@ -1,6 +1,6 @@
 /**
  * Path: server/test/queue-full.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: A full input queue is refused as input_queue_full, not as a settling session, and a cancel withdraws all of it.
  */
 

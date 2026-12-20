@@ -1,6 +1,6 @@
 /**
  * Path: server/test/egress-sync.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: syncSandbox without a sandbox: parallel syncs of one workspace apply once, an unchanged hash makes no calls, a failed apply warns and retries on the next sync, and the network token rotates into the daemon config like the Git token, and the shipped daemon text keeps its SETUP_VERSION.
  */
 

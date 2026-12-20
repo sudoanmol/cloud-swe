@@ -61,7 +61,7 @@
   finds its receipt. This model has no model step and could not see that; messages.test.ts
   replays it.
 
-  Run it: pnpm verify
+  Run it: bun run verify
 
   Last confirmed against the code on 2026-12-15: a cancel names a run ID, and admitCancellation finds its target
   among the pending inputs. A target Pi placed, or the earlier run, takes every pending input with it (CancelAdmit); a

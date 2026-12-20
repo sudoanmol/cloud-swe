@@ -1,6 +1,6 @@
 /**
  * Path: server/test/secret-requests.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: request_network_secret: the user's value goes to the environment and never into Thread storage, Pi records or SSE; the outcome reaches the agent; the next command gets the placeholder and the proxy swaps it; a cancellation withdraws a queued outcome.
  */
 

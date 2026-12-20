@@ -15,7 +15,7 @@ const template = 'base';
 
 /**
  * The signed-in test account's bearer token, which the test entry registers. Random for each test process, so a Worker a
- * tunnel exposes (pnpm test --e2b --github) accepts no token written in this repository.
+ * tunnel exposes (bun run test --e2b --github) accepts no token written in this repository.
  */
 export const token = randomBytes(32).toString('hex');
 

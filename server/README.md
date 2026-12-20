@@ -52,7 +52,7 @@ Transparent: code in the sandbox uses a placeholder key unchanged, and the Worke
 From the repository root:
 
 ```sh
-pnpm test
+bun run test
 ```
 
 The command builds Linux images, starts a separate non-root Docker workspace service, and runs all contract tests, TypeScript checks, Worker bundling, and HTTP integration tests inside Docker. Actual workerd/Miniflare executes the Hono Worker and SQLite Durable Objects. PiHarness is not mocked; integration tests inspect `pi_conversations` directly before and after restart. E2B mapping tests replace only the SDK's entry points (not live E2B); Docker adapter tests hit the separate running sandbox. No host workspace mount or Docker socket is given to the sandbox. It stands in for E2B: `PUT /workspaces/:id` creates one isolated directory per app workspace, idempotently, `GET /workspaces/:id` inspects it, and its pause freezes running commands until a resume continues them. A second service, `egress-sandbox`, runs the same double as root with user work as uid 1000, so `egress.test.ts` can run the egress daemon end to end against a fake provider.
@@ -64,8 +64,8 @@ Integration tests cover unauthorized and malformed requests, body limits, model/
 ### Opt in to E2B
 
 ```bash
-pnpm --filter server e2b:template # once per account, and after changing the recipe
-pnpm test --e2b
+bun run --cwd server e2b:template # once per account, and after changing the recipe
+bun run test --e2b
 ```
 
 All tests still execute inside Docker, and those written for E2B provision real sandboxes: `server/test/e2b-live.test.ts`, and the creation paths in `server/test/sessions.test.ts`. **This bills sandbox time**, at cents a run. They delete every sandbox they created, found by its `cloudSweWorkspace` metadata. The flag fails before starting if `E2B_API_KEY` is absent. The model is scripted, so there are no paid model calls.
@@ -73,7 +73,7 @@ All tests still execute inside Docker, and those written for E2B provision real 
 ### Opt in to real GitHub
 
 ```bash
-node --env-file=.env scripts/test.mjs --github # from the repository root
+bun --env-file=.env scripts/test.mjs --github # from the repository root
 ```
 
 `server/test/github-live.test.ts` runs the Worker with the Docker sandbox and a scripted model, but its GitHub requests reach github.com with the real GitHub App: a session clones the public scratch repository `sudoanmol/cloud-swe-e2e` through the Git proxy and the agent pushes a branch. Then, with `gh`, it opens a pull request into a branch of the run's own, comments on it and merges it, and deletes a branch with `git push --delete`; `main` never moves. In Docker mode the sandbox is the second egress double, `github-sandbox` (`GITHUB_SANDBOX_URL`), because `gh` needs the egress daemon and must not share one with `egress.test.ts`. The test reads each outcome back through the GitHub API with an installation token from `appInstallations` and `mintInstallationToken`, then deletes its branches, even on failure, which also closes a PR left open. It is free and writes only to that repository. The flag fails before starting if `GITHUB_APP_CLIENT_ID` or `GITHUB_APP_PRIVATE_KEY` is absent; without it neither reaches the tests. Flags compose. With `--e2b --github` the sandbox is a real E2B one, which is billed: the test starts a cloudflared quick tunnel (pinned in the test image) inside the test container, uses its `trycloudflare.com` hostname as the Worker's `PUBLIC_URL`, and kills it when the test ends. It also checks the co-author trailer, which the Docker double's `noexec` workspace skips. While the tunnel is up the Worker is reachable from the internet, so the test account's bearer token is random for each test process, and a request without it gets 401. Quick tunnels get a new hostname each run, allow 200 requests in flight, carry no server-sent events and have no uptime guarantee. Every other Git test keeps the fake GitHub in every mode.
@@ -89,7 +89,7 @@ Register one at <https://github.com/settings/apps/new>, then install it on the r
 
 ## Running/deploying the API
 
-Use `pnpm dev` for Wrangler or `pnpm --filter server deploy` for deployment. Configure the following bindings in the root `.env` locally (copy `.env.example`; `pnpm dev` loads it with `--env-file`) and Wrangler secrets/configuration in production (nothing defaults to a development secret):
+Use `bun run dev` for Wrangler or `bun run --cwd server deploy` for deployment. Configure the following bindings in the root `.env` locally (copy `.env.example`; `bun run dev` loads it with `--env-file`) and Wrangler secrets/configuration in production (nothing defaults to a development secret):
 
 | Binding                                            | Meaning                                                                                                                           |
 | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -100,7 +100,7 @@ Use `pnpm dev` for Wrangler or `pnpm --filter server deploy` for deployment. Con
 | `GITHUB_TOKEN_RELAY_URL`, `GITHUB_TOKEN_RELAY_KEY` | The sign-in token relay's https base URL and key (`relay/github-token.ts`); sign-in's code exchange with GitHub goes through it   |
 | `PUBLIC_URL`                                       | This Worker's base URL, for the sign-in callback, the Git proxy and `/net`                                                        |
 | `WORKSPACE_TEMPLATES`                              | Comma-separated E2B template names sessions may request                                                                           |
-| `WORKSPACE_BACKEND`                                | `e2b`; `docker` only inside `pnpm test` (explicit, no silent fallback)                                                            |
+| `WORKSPACE_BACKEND`                                | `e2b`; `docker` only inside `bun run test` (explicit, no silent fallback)                                                         |
 | `MODEL_ID`                                         | The default model; must be one of `MODEL_IDS` (`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`)                        |
 | `ATTACHMENTS`, `ATTACHMENTS_PUBLIC_URL`            | The public image bucket and its base URL, both set in `wrangler.jsonc`                                                            |
 | `DOCKER_SANDBOX_URL`, `DOCKER_SANDBOX_TOKEN`       | Docker provisioning test double, reachable from the Worker                                                                        |

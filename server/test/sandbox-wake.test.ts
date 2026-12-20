@@ -1,6 +1,6 @@
 /**
  * Path: server/test/sandbox-wake.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Client activity: a files or changes read wakes a sleeping sandbox under the cap without starting a run, sets its deadline to the idle TTL each time, refuses a full cap or a deleted sandbox plainly, and a renew that lands on a sandbox paused since its wake leaves it asleep.
  */
 

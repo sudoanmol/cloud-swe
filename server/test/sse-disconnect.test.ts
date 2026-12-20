@@ -1,6 +1,6 @@
 /**
  * Path: server/test/sse-disconnect.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: A client that drops its event stream, idle or while a run streams, makes the Worker print nothing.
  */
 

@@ -1,6 +1,6 @@
 /**
  * Path: server/test/sessions.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Real HTTP through the Worker, Catalog, Thread and Pi: creation, retries, listing and fail-closed configuration.
  */
 

@@ -1,20 +1,24 @@
 {
   "name": "cloud-swe",
   "private": true,
+  "workspaces": [
+    "server",
+    "protocol"
+  ],
   "type": "module",
   "scripts": {
-    "dev": "pnpm --filter server dev",
-    "test": "node scripts/test.mjs",
-    "test:inside": "node --experimental-strip-types --test tools/oxlint/cloud-swe/*.test.ts && pnpm --filter @cloud-swe/protocol test && pnpm --filter server build:test && pnpm --filter server test",
-    "typecheck": "pnpm -r typecheck && bun check -p tools && pnpm --dir ios/web typecheck",
+    "dev": "bun run --cwd server dev",
+    "test": "bun scripts/test.mjs",
+    "test:inside": "bun test ./tools/oxlint/cloud-swe && bun run --cwd protocol test && bun run --cwd server build:test && bun run --cwd server test",
+    "typecheck": "bun run --cwd protocol typecheck && bun run --cwd server typecheck && bun check -p tools && bun run --cwd ios/web typecheck",
     "fmt": "bun fmt",
     "fmt:check": "bun fmt --check",
     "lint": "bun lint --type-aware",
     "lint:fix": "bun lint --type-aware --fix",
-    "knip": "knip",
+    "knip": "bun x --bun knip",
     "leaks": "gitleaks git --redact --no-banner --log-level warn",
-    "verify": "node scripts/verify-drift.mjs && node scripts/verify.mjs",
-    "prepare": "husky"
+    "verify": "bun scripts/verify-drift.mjs && bun scripts/verify.mjs",
+    "prepare": "bun x --bun husky"
   },
   "devDependencies": {
     "@oxlint/plugins": "1.90.0",
@@ -25,5 +29,8 @@
     "typescript": "^5.9.3",
     "zod": "^4.6.7"
   },
-  "packageManager": "pnpm@11.22.0"
+  "trustedDependencies": [
+    "esbuild",
+    "workerd"
+  ]
 }

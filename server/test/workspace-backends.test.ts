@@ -1,6 +1,6 @@
 /**
  * Path: server/test/workspace-backends.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Docker response schemas, and how E2B responses map to tool and lifecycle results.
  */
 

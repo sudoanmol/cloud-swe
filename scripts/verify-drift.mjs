@@ -1,6 +1,6 @@
 /**
  * Path: scripts/verify-drift.mjs
- * Used by: package.json (pnpm verify), .github/workflows/ci.yml.
+ * Used by: package.json (bun run verify), .github/workflows/ci.yml.
  * Purpose: Checks that every file named in a TLA+ model's "Code it stands for:" list exists, and when given a base ref fails if a modelled source file changed without its spec changing too.
  */
 

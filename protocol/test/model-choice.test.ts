@@ -1,6 +1,6 @@
 /**
  * Path: protocol/test/model-choice.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: The model and effort a client may choose, and the ones it may not.
  */
 

@@ -1,6 +1,6 @@
 /**
  * Path: server/test/workspace.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: The workspace backend contract through the Docker double: provisioning, listing, readiness polling, and lifecycle settings.
  */
 

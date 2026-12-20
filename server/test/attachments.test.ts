@@ -1,6 +1,6 @@
 /**
  * Path: server/test/attachments.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Image attachments over HTTP: upload statuses, retries and conflicts for both files, the pixel check, the unsent-upload bound, R2 deletes of evicted and duplicate files retried until R2 recovers, a message whose images reach the model as public bucket addresses holding their exact bytes, every client seeing image blocks, downloads byte for byte, and no image bytes or URL in any response or stored row.
  */
 

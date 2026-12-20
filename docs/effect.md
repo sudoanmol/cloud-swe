@@ -6,7 +6,7 @@ Effect is a useful candidate for application-side asynchronous orchestration, no
 
 ## Implemented trial
 
-- `server/package.json` pins `effect@4.1.0`. Its exact version is excluded from pnpm's minimum release-age gate because it was released on the evaluation date.
+- `server/package.json` pins `effect@4.1.0`. Its exact version is excluded from the minimum release-age gate in `bunfig.toml` because it was released on the evaluation date.
 - Workspace functions now return lazy `Effect` values with a `WorkspaceError` failure channel with six reasons: `configuration`, `unavailable`, `invalid_response`, `uncertain`, `expired` and `refused`. Existing async SDK/fetch adapters stay ordinary Promise functions and observe the abort signal supplied by Effect.
 - `Effect.repeat` replaces readiness polling: at most 30 inspections, two seconds apart. Effect enforces 30-second create, resume, delete and list timeouts, five-second inspection and recovery-lookup timeouts, and a one-minute readiness deadline. A timed-out create may still have happened remotely; retries retain the original operation ID.
 - The session-creation boundary uses `Effect.runPromise`, converts expected failures to the existing sanitized 503 response, and preserves intent/mapping persistence. Unexpected Effect defects are not swallowed by that expected-error handler. No HTTP contract or stored-record shape changed.
@@ -29,7 +29,7 @@ Compared with Git baseline `91f9eae397b3e0049f53f47152125f1799a67465`, including
 
 **No line-count reduction.** Two handwritten loops and two broad async catch blocks disappeared, but typed failures, adapter signal plumbing and stronger validation/deadlines made the production code slightly larger. The gain is composable, cancellation-aware policy and deterministic failure tests, not fewer lines or automatic durability. Bundle measurements use the same Docker `build:test` command before/after; no CPU/startup benchmark was performed.
 
-Checks passed: the full Docker suite (`pnpm test`, including protocol tests, typechecks, Worker bundling and Miniflare integration), lint, knip and formatting on changed files. Repository-wide `pnpm fmt:check` still flags four files unchanged from the baseline: `protocol/SOURCE-VERIFICATION.md`, `protocol/tsconfig.json`, `server/tsconfig.json` and `server/wrangler.jsonc`; unrelated formatting was left alone. No live sandbox or paid model calls were used.
+Checks passed: the full Docker suite (`bun run test`, including protocol tests, typechecks, Worker bundling and Miniflare integration), lint, knip and formatting on changed files. Repository-wide `bun run fmt:check` still flags four files unchanged from the baseline: `protocol/SOURCE-VERIFICATION.md`, `protocol/tsconfig.json`, `server/tsconfig.json` and `server/wrangler.jsonc`; unrelated formatting was left alone. No live sandbox or paid model calls were used.
 
 ## Where to look for Effect code
 

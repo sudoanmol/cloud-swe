@@ -1,6 +1,6 @@
 /**
  * Path: server/test/background-records.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: A background command's public view for every stored state, the command preview cut, and the byte and line slicing behind output reads.
  */
 

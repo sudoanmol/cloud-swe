@@ -1,6 +1,6 @@
 /**
  * Path: protocol/test/sandbox-reads.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: The inputs of the file and changes reads: paths that stay inside the workspace, search queries, and change scopes whose refs can never be read as options.
  */
 

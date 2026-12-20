@@ -1,6 +1,6 @@
 /**
  * Path: server/test/withdraw-input.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: A user can take back a waiting queued message without stopping the run, while cancelling a steer the model already took stops the run and restores nothing.
  */
 

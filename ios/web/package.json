@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node build.ts",
+    "build": "bun build.ts",
     "typecheck": "bun check"
   },
   "dependencies": {
@@ -16,5 +16,7 @@
     "esbuild": "0.28.2",
     "typescript": "5.9.3"
   },
-  "packageManager": "pnpm@11.22.0"
+  "trustedDependencies": [
+    "esbuild"
+  ]
 }

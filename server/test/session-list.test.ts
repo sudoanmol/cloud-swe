@@ -1,6 +1,6 @@
 /**
  * Path: server/test/session-list.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: The session list follows each session's own changes (activity order, title, preview, run state, open requests) with no client connected and without asking any session; session routes go straight to the session, which answers 404 for an unknown ID without storing anything; sign-in and the body limit still guard every session route.
  */
 

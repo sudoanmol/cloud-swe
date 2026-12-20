@@ -1,6 +1,6 @@
 /**
  * Path: server/test/git-proxy.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: A real git client clones, fetches and pushes through the proxy, which adds the installation token and forwards every push.
  */
 

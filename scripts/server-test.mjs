@@ -1,6 +1,6 @@
 /**
  * Path: scripts/server-test.mjs
- * Used by: server/package.json (pnpm --filter server test).
+ * Used by: server/package.json (bun run --cwd server test).
  * Purpose: Runs the server test suite with Node's test runner, and when CI_RETRY_FLAKES=1 reruns only failed tests once with loud warnings and a GitHub step summary entry.
  */
 
@@ -34,7 +34,8 @@ const baseArgs = [
   ...files,
 ];
 
-const run = () => spawnSync(process.execPath, baseArgs, { stdio: 'inherit' });
+// Node, not Bun: the tests read the Worker's storage, which workerd writes in V8's serialization format.
+const run = () => spawnSync('node', baseArgs, { stdio: 'inherit' });
 
 try {
   rmSync(stateFile, { force: true });

@@ -1,6 +1,6 @@
 /**
  * Path: protocol/test/search.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Validation rules for session search queries (trimming, NUL rejection and term cap).
  */
 

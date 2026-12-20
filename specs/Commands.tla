@@ -35,7 +35,7 @@
   follows a Thread restart, which Crash models. A bash call's identity is random per run, so two
   runs at once would dispatch two commands.
 
-  Each switch has a .cfg that sets it alone and must fail. Run it: pnpm verify
+  Each switch has a .cfg that sets it alone and must fail. Run it: bun run verify
 
   Last confirmed against the code on 2026-12-15: reconcileCommand() now keeps the supervisor's whole
   last report beside the exited record, in the same transaction as before, and a replay reads that

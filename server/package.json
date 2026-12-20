@@ -5,9 +5,9 @@
     "dev": "wrangler dev -c wrangler.jsonc -c wrangler.codemode.jsonc --env-file ../.env",
     "typecheck": "bun check",
     "build:test": "wrangler deploy -c wrangler.codemode.jsonc --dry-run --outdir dist/codemode && wrangler deploy --dry-run --outdir dist",
-    "test": "node ../scripts/server-test.mjs",
+    "test": "bun ../scripts/server-test.mjs",
     "deploy": "wrangler deploy -c wrangler.codemode.jsonc --minify && wrangler deploy --minify",
-    "e2b:template": "node --experimental-strip-types --env-file=../.env scripts/e2b-template.ts",
+    "e2b:template": "bun --env-file=../.env scripts/e2b-template.ts",
     "cf-typegen": "wrangler types --env-interface CloudflareBindings"
   },
   "dependencies": {

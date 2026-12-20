@@ -1,6 +1,6 @@
 /**
  * Path: server/test/lifecycle.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: The sandbox lifecycle end to end: keep-alive, stop, resume and replacement. The cap is in sandbox-cap.test.ts and the delete sweep in sandbox-sweep.test.ts.
  */
 

@@ -1,6 +1,6 @@
 /**
  * Path: server/test/account.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: GET /v1/account names the signed-in account from what sign-in stored, and GET /v1/repositories lists every installation's repositories newest push first, or a plain error when GitHub fails.
  */
 

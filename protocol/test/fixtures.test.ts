@@ -1,7 +1,7 @@
 /**
  * Path: protocol/test/fixtures.test.ts
- * Used by: pnpm test.
- * Purpose: One JSON sample per response, event kind and union variant, as the schemas produce it, checked byte for byte against protocol/fixtures/, which the Swift client's tests decode. `pnpm --filter @cloud-swe/protocol fixtures` rewrites them.
+ * Used by: bun run test.
+ * Purpose: One JSON sample per response, event kind and union variant, as the schemas produce it, checked byte for byte against protocol/fixtures/, which the Swift client's tests decode. `bun run --cwd protocol fixtures` rewrites them.
  */
 
 import assert from 'node:assert/strict';
@@ -544,7 +544,7 @@ test('the committed fixtures are what the schemas produce', async () => {
     for (const [file, json] of rendered) await writeFile(new URL(file, DIR), json);
   }
 
-  const hint = 'run `pnpm --filter @cloud-swe/protocol fixtures` and commit protocol/fixtures/';
+  const hint = 'run `bun run --cwd protocol fixtures` and commit protocol/fixtures/';
   assert.deepEqual((await readdir(DIR)).sort(), [...rendered.keys()].sort(), hint);
 
   for (const [file, json] of rendered)

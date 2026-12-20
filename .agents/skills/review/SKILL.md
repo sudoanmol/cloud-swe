@@ -26,7 +26,7 @@ For dependency-based simplifications, inspect existing packages and their docume
 
 ## This repository
 
-Hold the change to `AGENTS.md`, which is the one source for these rules: its **Working rules**, **Boundaries** and **Hit every surface** checklist, and its rule to keep the docs current in the same change. Check the Boundaries first, since tests rarely catch a broken one. `pnpm lint` enforces the layout rules; report only what it can't see.
+Hold the change to `AGENTS.md`, which is the one source for these rules: its **Working rules**, **Boundaries** and **Hit every surface** checklist, and its rule to keep the docs current in the same change. Check the Boundaries first, since tests rarely catch a broken one. `bun run lint` enforces the layout rules; report only what it can't see.
 
 When the review is of a pull request, also check its description against the diff. **How it was checked** must match what was actually run (a claim of E2B or real-model coverage needs that run), **Known limits** must be honest, and **Before you merge** must list everything the owner has to do. A description that claims more than the diff shows is a finding.
 
@@ -34,7 +34,7 @@ When the review is of a pull request, also check its description against the dif
 
 Check for unused files, exports, dependencies, unreachable branches, and obsolete helpers. Trace references and real entry points before declaring code dead. Account for dynamic imports, framework conventions, generated code, scripts, Worker entry points and bindings in `server/wrangler*.jsonc`, and public APIs consumed outside the repository.
 
-This repo has Knip configured (`knip.json`), so run `pnpm knip` without asking. Treat its output as leads, verify each finding, and avoid suppressing real issues just to get a clean report. Report confirmed dead production code unless fixes are authorized.
+This repo has Knip configured (`knip.json`), so run `bun run knip` without asking. Treat its output as leads, verify each finding, and avoid suppressing real issues just to get a clean report. Report confirmed dead production code unless fixes are authorized.
 
 ## Audit test cases
 
@@ -61,7 +61,7 @@ Before removing a test, establish its name and location, the failure it detects,
 
 Delete proven no-op tests, tautological assertions, tests that only prove their mocks, and duplicates with no distinct failure coverage. Remove setup and test helpers made unused by those deletions. Keep cleanup within the review scope; report production hooks that could be removed separately unless production fixes are authorized. Do not replace deleted slop with another test that restates the implementation or optimize for deletion counts.
 
-For bug regressions, verify that the test fails on pre-fix code for the intended reason and passes after the fix when practical. Otherwise report that this was not verified. After cleanup or requested fixes, run the smallest relevant checks: `pnpm lint`, `pnpm typecheck`, and `pnpm test` (Docker). Never run `docker compose` directly, and never run `pnpm test --e2b` unless the user asks, because it is billed. Inspect the final diff for unintended coverage loss.
+For bug regressions, verify that the test fails on pre-fix code for the intended reason and passes after the fix when practical. Otherwise report that this was not verified. After cleanup or requested fixes, run the smallest relevant checks: `bun run lint`, `bun run typecheck`, and `bun run test` (Docker). Never run `docker compose` directly, and never run `bun run test --e2b` unless the user asks, because it is billed. Inspect the final diff for unintended coverage loss.
 
 Adapted from [OpenClaw's test-audit skill](https://github.com/openclaw/openclaw/blob/main/.agents/skills/test-audit/SKILL.md).
 

@@ -1,6 +1,6 @@
 /**
  * Path: server/test/initial-repo.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: The repo requested at creation is registered and cloned, or refused up front.
  */
 

@@ -1,6 +1,6 @@
 /**
  * Path: server/test/command-outage.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: A command rides out a sandbox API outage longer than the silence limit and an old heartbeat read after it, and is dispatched once; an orphaned command is stopped on its own schedule; a command whose sandbox is deleted ends as deleted.
  */
 

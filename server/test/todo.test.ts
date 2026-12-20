@@ -1,6 +1,6 @@
 /**
  * Path: server/test/todo.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: The todo status machine, dependency rules and result strings.
  */
 

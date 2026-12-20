@@ -25,7 +25,7 @@ Check the task against the immediate priorities in `docs/mvp.md`. If it is V1 or
   cp "$(git worktree list --porcelain | awk 'NR==1 {print $2}')/.env" .env
   ```
 
-- Run `pnpm install`.
+- Run `bun install`.
 
 ## 3. Implement
 
@@ -37,19 +37,19 @@ Follow the build order: protocol (`protocol/`) and its tests first, then the bac
 
 Update the docs in the same change: record each decision in `docs/architecture.md` Decisions with a date, and update status rows in `docs/architecture.md` and `docs/mvp.md` when implementation lands.
 
-Commit as you go, one logical chunk at a time: a protocol change with its tests, a backend behavior with its tests, a route. Each commit should pass the checks for what it touches, so it can be reviewed and reverted on its own. Use the `commit` skill's format (`<type>(<scope>): <summary>`, no attributions). Don't save everything for one commit at the end, and don't commit broken intermediate states. The pre-commit hook runs gitleaks, `bun fmt` and `bun lint` on staged files, and `pnpm lint`; fix what it reports rather than skipping it.
+Commit as you go, one logical chunk at a time: a protocol change with its tests, a backend behavior with its tests, a route. Each commit should pass the checks for what it touches, so it can be reviewed and reverted on its own. Use the `commit` skill's format (`<type>(<scope>): <summary>`, no attributions). Don't save everything for one commit at the end, and don't commit broken intermediate states. The pre-commit hook runs gitleaks, `bun fmt` and `bun lint` on staged files, and `bun run lint`; fix what it reports rather than skipping it.
 
 ## 4. Verify
 
 Run and fix until clean:
 
-- `pnpm lint`
-- `pnpm typecheck`
-- `pnpm fmt:check` (fix with `pnpm fmt`)
-- `pnpm knip`
-- `pnpm test`, which runs every contract and integration test inside Docker. Each checkout gets its own Compose project, so parallel worktrees don't collide.
+- `bun run lint`
+- `bun run typecheck`
+- `bun run fmt:check` (fix with `bun run fmt`)
+- `bun run knip`
+- `bun run test`, which runs every contract and integration test inside Docker. Each checkout gets its own Compose project, so parallel worktrees don't collide.
 
-Never run `docker compose` directly for tests: it reads the root `.env` and can reach a real, billed E2B account. Never run `pnpm test --e2b` unless the user asks. If the change could pass in Docker and still break on a real sandbox (the Git proxy, the model path, other network hops or E2B behavior), say so under **How it was checked** instead.
+Never run `docker compose` directly for tests: it reads the root `.env` and can reach a real, billed E2B account. Never run `bun run test --e2b` unless the user asks. If the change could pass in Docker and still break on a real sandbox (the Git proxy, the model path, other network hops or E2B behavior), say so under **How it was checked** instead.
 
 ## 5. Commit the rest
 

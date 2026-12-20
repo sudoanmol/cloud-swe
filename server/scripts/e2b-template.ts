@@ -1,6 +1,6 @@
 /**
  * Path: server/scripts/e2b-template.ts
- * Used by: server/package.json (pnpm --filter server e2b:template).
+ * Used by: server/package.json (bun run --cwd server e2b:template).
  * Purpose: Builds the `cloud-swe` E2B template that sessions run in. Rerun it after changing this recipe.
  */
 

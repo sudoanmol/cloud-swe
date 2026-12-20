@@ -1,6 +1,6 @@
 /**
  * Path: protocol/test/background.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Contract tests for the background command routes' params and query.
  */
 

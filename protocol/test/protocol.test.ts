@@ -1,6 +1,6 @@
 /**
  * Path: protocol/test/protocol.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: The session, message, history and credential schemas: what each refuses beside what it accepts, and custom transforms (titles, summaries, PKCE sign-in, write-only keys).
  */
 

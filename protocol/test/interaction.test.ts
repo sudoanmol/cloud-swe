@@ -1,6 +1,6 @@
 /**
  * Path: protocol/test/interaction.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Contract tests for questions, answers and how an answer reads to the model.
  */
 

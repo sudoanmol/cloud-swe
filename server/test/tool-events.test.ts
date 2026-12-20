@@ -1,6 +1,6 @@
 /**
  * Path: server/test/tool-events.test.ts
- * Used by: pnpm test.
+ * Used by: bun run test.
  * Purpose: Snapshot and SSE expose tool arguments, live output, results and cancellation.
  */
 
