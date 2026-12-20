@@ -1,0 +1,4 @@
+# What a Revyl remote build uploads, in gitignore syntax matched from the repository root.
+# The iOS build reads nothing outside ios/, so nothing else is sent.
+/*
+!/ios/

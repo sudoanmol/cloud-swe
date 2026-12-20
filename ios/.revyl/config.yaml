@@ -1,0 +1,19 @@
+project:
+  id: 857a5790-c4ca-468c-90ab-8763db2efb58
+session:
+  # A device left running burns metered minutes, so an idle one stops after 10 minutes.
+  idle_timeout_seconds: 600
+build:
+  framework: ios
+  profiles:
+    preview:
+      ios:
+        app_id: 8ca56d4a-16a4-4fc6-bbe8-9bd1e0cb89f5
+        # The app's deployment target is iOS 27.2, which the default image's Xcode 27.0 can't build.
+        image: ios-macos-26-xcode-27.2
+        # Debug, because the launch arguments (`-sample 1`, `-server <url>`) exist only in a debug build.
+        # IPHONEOS_DEPLOYMENT_TARGET: Revyl's newest simulators run iOS 27.0, and the app's own target of
+        # 27.2 refuses to install there ("Have 27.0; need 27.2"). Raise it when `revyl device targets` lists 27.2.
+        build_commands:
+          - xcodebuild -project 'CloudSWE.xcodeproj' -scheme 'CloudSWE' -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS=arm64 IPHONEOS_DEPLOYMENT_TARGET=27.0 -derivedDataPath build
+        output_path: build/Build/Products/Debug-iphonesimulator/*.app
