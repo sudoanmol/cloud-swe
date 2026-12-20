@@ -234,6 +234,10 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     },
     /** When the session's Thread wakes next, or null. While a job's tick runs, that is agents' 30 s deadman alarm. */
     nextAlarm: async (id: string) => NextAlarm.parse(await (await api(`/test/sessions/${id}/alarm`)).json()).alarm,
+    /** What the passing of time does to a sandbox: it is idle past the delete limit, and the Catalog's sweep wakes. */
+    expire: async (workspaceId: string) => {
+      assert.equal((await api(`/test/workspaces/${workspaceId}/expire`, {})).status, 204);
+    },
     /** The Worker's persistence directory. */
     storage,
     /** `whileStopped` runs between stop and start, when the Worker's SQLite files can be written from outside. */

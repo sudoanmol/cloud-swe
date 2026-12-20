@@ -72,6 +72,13 @@ const signedInEntry = `
     async storedDeletion(sessionId) {
       return (await this.ctx.storage.get('deleted:' + sessionId)) ?? null;
     }
+
+    // Test-only: what the passing of time does to a sandbox, now: it is idle past the delete limit, and the sweep wakes.
+    async expireWorkspace(workspaceId) {
+      const key = 'workspace:' + workspaceId;
+      await this.ctx.storage.put(key, { ...(await this.ctx.storage.get(key)), lastActiveAt: new Date(0).toISOString() });
+      await this.ctx.storage.setAlarm(Date.now());
+    }
   }
 
   // Test-only: counts a Thread's calls to the Catalog and Credentials objects, by method.
@@ -145,6 +152,7 @@ const signedInEntry = `
   const alarmTest = new RegExp('^/test/sessions/([^/]+)/alarm$');
 
   const deletionTest = new RegExp('^/test/deletions/([^/]+)$');
+  const expireTest = new RegExp('^/test/workspaces/([^/]+)/expire$');
 
   const user = { id: '42', name: 'Octo Cat', email: '42+octo@users.noreply.github.com', githubId: '42' };
 
@@ -203,6 +211,14 @@ const signedInEntry = `
         const catalog = env.CATALOG.get(env.CATALOG.idFromName('personal'));
 
         return Response.json(await catalog.storedDeletion(deletion[1]));
+      }
+
+      const expire = expireTest.exec(pathname);
+
+      if (expire) {
+        await env.CATALOG.get(env.CATALOG.idFromName('personal')).expireWorkspace(expire[1]);
+
+        return new Response(null, { status: 204 });
       }
 
       if (pathname === '/test/r2-deletes') {
