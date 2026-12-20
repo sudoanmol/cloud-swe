@@ -20,6 +20,7 @@ import {
   advance,
   isOpenRecord,
   judge,
+  nextBeat,
   type OpenRecord,
   type ProgressLimits,
   readProgress,
@@ -46,26 +47,6 @@ const deletedSandboxReason = 'The sandbox was deleted, which ended this command;
 const unconfirmedReason = "Its start couldn't be confirmed, so it may not have run; it was not retried";
 
 const notStartedReason = 'Cancelled before it started';
-
-/** Reads until the supervisor reports past `from`, or `backgroundConfirmMs` pass; undefined if it never does. */
-async function nextBeat(
-  host: ToolHost,
-  workspace: WorkspaceRecord,
-  identity: OpenRecord['identity'],
-  from: ShellProgress | null,
-): Promise<ShellProgress | undefined> {
-  const deadline = Date.now() + timingSettings(host.env).backgroundConfirmMs;
-  const last = from?.kind === 'running' ? from.heartbeat : -1;
-
-  for (;;) {
-    await sleep(250);
-    const next = await readProgress(host, workspace, identity);
-
-    if (next && (next.kind === 'exited' || next.heartbeat > last)) return next;
-
-    if (Date.now() >= deadline) return undefined;
-  }
-}
 
 const isOpenRow = (row: Row): row is OpenRow => isOpenRecord(row.record);
 

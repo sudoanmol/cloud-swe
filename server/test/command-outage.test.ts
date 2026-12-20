@@ -1,7 +1,7 @@
 /**
  * Path: server/test/command-outage.test.ts
  * Used by: bun run test.
- * Purpose: A command rides out a sandbox API outage longer than the silence limit and an old heartbeat read after it, and is dispatched once; an orphaned command is stopped on its own schedule; a command whose sandbox is deleted ends as deleted.
+ * Purpose: A command rides out a sandbox API outage longer than the silence limit and an old heartbeat read after it, and a slow read that wakes a paused sandbox, and is dispatched once; an orphaned command is stopped on its own schedule; a command whose sandbox is deleted ends as deleted.
  */
 
 import assert from 'node:assert/strict';
@@ -154,6 +154,54 @@ test(
       await session.send('sleep 5; printf finished');
       assert.equal((await session.settled()).run.kind, 'completed');
       assert.ok(replayed, 'the stale read was served');
+      assert.equal(session.lastResult()?.isError, false);
+      assert.match(session.lastResult()?.output ?? '', /finished/);
+      assert.equal(dispatches, 1, 'an outage never redispatches the command');
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+// Found by TLA-ts (specs/ts/command-poll.tla.ts): on E2B a read of a paused sandbox resumes it, so it succeeds and
+// leaves reachedAt alone, and it can land before the woken supervisor beats again.
+test(
+  'a read that wakes a paused sandbox past the silence limit, seeing the heartbeat from before the pause, does not end a running command',
+  { timeout: 60_000 },
+  async () => {
+    let dispatchedAt: number | undefined;
+    let dispatches = 0;
+    let stale: string | undefined;
+    let held = false;
+
+    const session = await commandSession(async ({ method, path }, forward) => {
+      if (path.endsWith('/commands')) {
+        dispatches++;
+        dispatchedAt ??= Date.now();
+      }
+
+      if (method !== 'GET' || !path.endsWith('/file') || dispatchedAt === undefined || held) return undefined;
+      const response = await forward();
+      const text = await response.text();
+
+      // Each read the poll has already judged: the last one before the pause is what the sandbox still shows after it.
+      if (Date.now() - dispatchedAt < 1_000 || stale === undefined) {
+        if (response.ok) stale = text;
+
+        return new Response(text, { status: response.status });
+      }
+
+      // The resume takes longer than the configured 2.5 s silence limit, and the read lands before the next beat.
+      held = true;
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+
+      return new Response(stale, { status: 200 });
+    }, FAST);
+
+    try {
+      await session.send('sleep 6; printf finished');
+      assert.equal((await session.settled()).run.kind, 'completed');
+      assert.ok(held, 'the slow stale read was served');
       assert.equal(session.lastResult()?.isError, false);
       assert.match(session.lastResult()?.output ?? '', /finished/);
       assert.equal(dispatches, 1, 'an outage never redispatches the command');

@@ -44,7 +44,7 @@ export interface Env {
   COMMAND_SILENCE_MS?: string;
   COMMAND_STOP_MS?: string;
   COMMAND_RECONCILE_MS?: string;
-  BACKGROUND_CONFIRM_MS?: string;
+  COMMAND_CONFIRM_MS?: string;
   BACKGROUND_START_WAIT_MS?: string;
   GIT_RETRY_DELAYS_MS?: string;
   SIGN_IN_CODE_TTL_SECONDS?: string;

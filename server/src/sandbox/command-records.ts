@@ -4,6 +4,8 @@
  * Purpose: The durable command record and its state machine: storage, cancel markers and the poll that ends every command.
  */
 
+import { setTimeout as sleep } from 'node:timers/promises';
+
 import { type CommandRecord, OpenCommandRecord } from '@cloud-swe/protocol';
 import type { WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import { CommandOperation, type OpenCommandOperation, ShellProgress } from '@cloud-swe/protocol/tools';
@@ -220,6 +222,30 @@ export function judge(
     : { kind: 'waiting' };
 }
 
+/**
+ * Reads until the supervisor reports past `from`, or `commandConfirmMs` pass; undefined if it never does. A silent verdict
+ * on a command no one asked to stop is confirmed this way before it ends the command, because the read it came from may have been the one that woke a paused
+ * sandbox: E2B resumes on any call, and that read sees the heartbeat from before the pause.
+ */
+export async function nextBeat(
+  host: ToolHost,
+  workspace: WorkspaceRecord,
+  identity: OpenRecord['identity'],
+  from: ShellProgress | null,
+): Promise<ShellProgress | undefined> {
+  const deadline = Date.now() + timingSettings(host.env).commandConfirmMs;
+  const last = from?.kind === 'running' ? from.heartbeat : -1;
+
+  for (;;) {
+    await sleep(250);
+    const next = await readProgress(host, workspace, identity);
+
+    if (next && (next.kind === 'exited' || next.heartbeat > last)) return next;
+
+    if (Date.now() >= deadline) return undefined;
+  }
+}
+
 /** The last `limit` UTF-8 bytes of `text`, starting on a character boundary, so byte offsets into it stay exact. */
 function utf8Tail(text: string, limit: number) {
   const bytes = new TextEncoder().encode(text);
@@ -264,7 +290,17 @@ async function reconcileCommand(
     return { operation: await markLost(host, operation, deletedReason), progress: null };
   }
 
-  const verdict = judge(operation.record, progress, limits, Date.now(), reachedAt);
+  let verdict = judge(operation.record, progress, limits, Date.now(), reachedAt);
+
+  // A command already asked to stop needs no proof: its marker ends it either way, and a cancel shouldn't wait longer.
+  if (verdict.kind === 'silent' && !operation.record.cancelRequested) {
+    const moved = await nextBeat(host, workspace, operation.record.identity, progress);
+
+    if (moved) {
+      progress = moved;
+      verdict = { kind: 'advanced', progress: moved };
+    }
+  }
 
   switch (verdict.kind) {
     case 'waiting':

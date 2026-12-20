@@ -37,11 +37,13 @@
 
   Each switch has a .cfg that sets it alone and must fail. Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-15: reconcileCommand() now keeps the supervisor's whole
-  last report beside the exited record, in the same transaction as before, and a replay reads that
-  back; no step, order or guard changed. background.ts lost only its output slicing, to a file of its
-  own. Earlier (2026-12-14): markNotStarted() now goes through updateOpen(), so the abort is a step
-  of its own after the save, and a cancel that ended the record first wins.
+  Last confirmed against the code on 2026-12-19: reconcileCommand() now confirms a silent verdict,
+  unless a stop was asked for, with nextBeat() (moved from background.ts) before the marker: more
+  reads, which may see a beat or an exit. ToolSilent is already optional and ToolRead can run again,
+  so every order stays one this model holds; the marker still precedes `lost`. Earlier (2026-12-15):
+  reconcileCommand() keeps the supervisor's whole last report beside the exited record, in the same
+  transaction as before. Earlier (2026-12-14): markNotStarted() now goes through updateOpen(), so
+  the abort is a step of its own after the save, and a cancel that ended the record first wins.
 *)
 EXTENDS Naturals
 

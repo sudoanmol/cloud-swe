@@ -142,7 +142,7 @@ test('the run deadline is three keep-alive intervals, and nonsense settings are 
     commandSilenceMs: 15_000,
     commandStopMs: 5_000,
     commandReconcileMs: 5_000,
-    backgroundConfirmMs: 2_000,
+    commandConfirmMs: 2_000,
     backgroundStartWaitMs: 5_000,
     gitRetryDelaysMs: [2_000, 4_000, 8_000, 16_000, 30_000],
     signInCodeTtlSeconds: 60,
