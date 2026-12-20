@@ -59,6 +59,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     /// The rows opened in place (a thought, a group of calls, a finished turn's work), kept while the chat is open.
     @State private var expanded: Set<String>
     @State private var failure: String?
+    /// Bumped to make the lazy stack lay its rows out again (`drawIfBlank`).
+    @State private var layoutPass = 0
 
     init(
         store: ConversationStore, service: any CloudService, editing: EntryID?,
@@ -162,6 +164,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         return ScrollView {
             VStack(spacing: 0) {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    // Replaced to make the stack lay out again: see `drawIfBlank`.
+                    Color.clear.frame(height: 0).id(layoutPass).accessibilityHidden(true)
                     if store.canLoadOlder || store.isLoadingOlder {
                         ProgressView()
                             .frame(maxWidth: .infinity)
@@ -226,6 +230,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             track.topInset = $1.x
             track.offset = $1.y
             settleReturn()
+            drawIfBlank()
         }
         .onChange(of: isFollowing) { rememberPlace() }
         // The sent message's place is known now, and with it the room under it: it slides up to the top.
@@ -242,6 +247,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         }
         .onScrollGeometryChange(for: CGFloat.self, of: \.contentSize.height) { _, _ in
             if isFollowing, scrollPhase == .idle { followNewest() }
+            drawIfBlank()
         }
         .onScrollGeometryChange(for: Bool.self, of: { [heights] in $0.isFar(aboveRowsEnd: heights.rows) }) { _, far in
             isFarFromNewest = far
@@ -298,6 +304,21 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             position.scrollTo(edge: .top)
         } else if let last = rows.last?.id {
             position.scrollTo(id: last, anchor: .bottom)
+        }
+    }
+
+    /// A lazy stack scrolled to rows it has only estimated can draw none of them until something else changes it. A
+    /// row added under a very tall one is guessed at about the average height, a screen or more, and following
+    /// scrolls to that guess; a chat that opens at its end lands on guesses too. The transcript then showed nothing
+    /// but the header and the composer, for good when the turn had ended and nothing else came (ANM-63). When a scroll
+    /// leaves no row drawn, the stack lays out again, and that draws the rows where the transcript now is.
+    private func drawIfBlank() {
+        guard track.frames.isEmpty else { return }
+        Task {
+            // The rows a scroll brings on screen report their frames after it.
+            await Task.yield()
+            guard track.frames.isEmpty, !rows.isEmpty else { return }
+            layoutPass += 1
         }
     }
 
