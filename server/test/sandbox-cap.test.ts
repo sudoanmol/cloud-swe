@@ -452,9 +452,10 @@ test('a resume the delete sweep overtakes never resumes the claimed sandbox', { 
       await waitFor(() => deleting, Boolean);
       releaseInspect();
 
-      // The message gets a new sandbox, and the claimed one is never resumed.
+      // The message gets a new sandbox, and the claimed one is never resumed. The keep-alive job may resume the new one
+      // while its run is active, so only the claimed sandbox's resumes count.
       await rig.accepted(await waking);
-      assert.equal(rig.requests('POST', /\/resume$/).length, 0);
+      assert.equal(rig.requests('POST', new RegExp(`^/workspaces/${id}/resume$`)).length, 0);
       assert.equal(rig.requests('PUT', /^\/workspaces\/[^/]+$/).length, 2);
       assert.notEqual((await rig.session(first.id)).workspace.id, id);
     } finally {
