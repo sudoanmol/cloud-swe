@@ -112,8 +112,11 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     },
   } satisfies NonNullable<RuntimeOptions['dev']>;
 
-  const bindings = { WORKSPACE_BACKEND: 'docker', MODEL_ID: model.id, ANTHROPIC_API_KEY: 'fake-key', ...settings };
-  let mf = runtime(storage, { bindings, dev });
+  const bindings = new Map(
+    Object.entries({ WORKSPACE_BACKEND: 'docker', MODEL_ID: model.id, ANTHROPIC_API_KEY: 'fake-key', ...settings }),
+  );
+
+  let mf = runtime(storage, { bindings: Object.fromEntries(bindings), dev });
   let base = await mf.ready;
 
   const api = (path: string, body?: Record<string, string | string[]> | AnswerQuestionRequest, method = 'POST') =>
@@ -240,11 +243,20 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     },
     /** The Worker's persistence directory. */
     storage,
-    /** `whileStopped` runs between stop and start, when the Worker's SQLite files can be written from outside. */
-    restart: async (whileStopped?: () => Promise<void>) => {
+    /**
+     * `whileStopped` runs between stop and start, when the Worker's SQLite files can be written from outside. `changed`
+     * settings apply from the start; an undefined one goes back to its production default.
+     */
+    restart: async (whileStopped?: () => Promise<void>, changed: Record<string, string | undefined> = {}) => {
       await mf.dispose();
       await whileStopped?.();
-      mf = runtime(storage, { bindings, dev });
+
+      for (const [name, value] of Object.entries(changed)) {
+        if (value === undefined) bindings.delete(name);
+        else bindings.set(name, value);
+      }
+
+      mf = runtime(storage, { bindings: Object.fromEntries(bindings), dev });
       base = await mf.ready;
     },
     /** Also deletes every sandbox the rig made, which kills what still runs there: all tests share one container. */
