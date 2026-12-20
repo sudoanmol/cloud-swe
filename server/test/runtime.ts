@@ -115,6 +115,12 @@ const signedInEntry = `
       console.error('${PRINT_CONTROL}');
     }
 
+    // Test-only: when the Thread's alarm fires next, or null. While Lifecycle drives a job's tick it holds agents' 30 s
+    // deadman alarm instead of the next tick's time.
+    nextAlarm() {
+      return this.ctx.storage.getAlarm();
+    }
+
     // Test-only: records a checkout the agent made itself as the session's base repository, as a clone would.
     async registerTestRepo({ url, path }) {
       await this.ctx.storage.put('repos', [{ url, path, base: true }]);
@@ -136,6 +142,7 @@ const signedInEntry = `
   const printTest = new RegExp('^/test/sessions/([^/]+)/print$');
   const seedPreparedTest = new RegExp('^/test/sessions/([^/]+)/seed-prepared-message$');
   const repoTest = new RegExp('^/test/sessions/([^/]+)/repo$');
+  const alarmTest = new RegExp('^/test/sessions/([^/]+)/alarm$');
 
   const deletionTest = new RegExp('^/test/deletions/([^/]+)$');
 
@@ -184,6 +191,10 @@ const signedInEntry = `
 
         return new Response(null, { status: 204 });
       }
+
+      const alarm = alarmTest.exec(pathname);
+
+      if (alarm) return Response.json({ alarm: await env.THREADS.get(env.THREADS.idFromName(alarm[1])).nextAlarm() });
 
       if (pathname === '/test/stub-calls') return Response.json(stubCalls);
       const deletion = deletionTest.exec(pathname);

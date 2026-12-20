@@ -20,6 +20,7 @@ import {
 } from '@cloud-swe/protocol';
 import type { AnswerQuestionRequest } from '@cloud-swe/protocol/interaction';
 import { type Request as WorkerRequest, Response as WorkerResponse } from 'miniflare';
+import { z } from 'zod';
 
 import { DockerCreate, DockerWorkspaceInfo } from '../src/workspaces/docker.ts';
 import { sessionEvents } from './event-stream.ts';
@@ -37,6 +38,8 @@ export type SandboxRequest = {
   host: string;
   authorization: string | null;
 };
+
+const NextAlarm = z.object({ alarm: z.number().nullable() });
 
 /** Returning a response replaces the sandbox's own answer; `forward` sends the request on first. */
 export type Intercept = (
@@ -229,6 +232,8 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
       const response = await fetch(new URL('/test/r2-deletes', base), { method: 'POST', body: state });
       assert.equal(response.status, 204);
     },
+    /** When the session's Thread wakes next, or null. While a job's tick runs, that is agents' 30 s deadman alarm. */
+    nextAlarm: async (id: string) => NextAlarm.parse(await (await api(`/test/sessions/${id}/alarm`)).json()).alarm,
     /** The Worker's persistence directory. */
     storage,
     /** `whileStopped` runs between stop and start, when the Worker's SQLite files can be written from outside. */
