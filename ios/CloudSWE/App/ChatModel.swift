@@ -5,11 +5,22 @@ import Observation
 /// progress, the loaded history and where the person was reading outlive leaving the chat and coming back.
 @Observable
 final class ChatModel {
+    enum OpeningState {
+        case opening
+        case open(ConversationStore)
+        case failed(String)
+    }
+
     let id: SessionID
+    private(set) var state: OpeningState = .opening
     /// Nil until the chat's conversation is known.
-    private(set) var store: ConversationStore?
+    var store: ConversationStore? {
+        if case .open(let store) = state { store } else { nil }
+    }
     /// Why the chat couldn't be opened.
-    private(set) var failure: String?
+    var failure: String? {
+        if case .failed(let message) = state { message } else { nil }
+    }
     /// The model the person just picked, shown until the server's session says the same.
     var pickedModel: ModelChoice?
     let composer: ComposerModel
@@ -34,8 +45,11 @@ final class ChatModel {
 
     /// Finds the chat's conversation, from the loaded lists or the server, and makes its store.
     func open() async {
-        guard store == nil else { return }
-        failure = nil
+        switch state {
+        case .opening: break
+        case .failed: state = .opening
+        case .open: return
+        }
         let listed = (sessions.chats.rows + sessions.archived.rows).first { $0.id == id }
         if let listed {
             self.listed = listed
@@ -45,17 +59,16 @@ final class ChatModel {
         do {
             let conversation = try await service.session(id).activeConversationId
             // The chat's creation may have answered meanwhile and opened it (`open(created:)`): keep that store.
-            if store == nil { hold(conversation) }
+            if case .opening = state { hold(conversation) }
         } catch is CancellationError {
         } catch {
-            failure = ChatErrorText.message(for: error)
+            if case .opening = state { state = .failed(ChatErrorText.message(for: error)) }
         }
     }
 
     /// Opens a chat this phone just created, from the creation's answer, so nothing is fetched first.
     func open(created session: Session) {
         guard store == nil, session.id == id else { return }
-        failure = nil
         hold(session.activeConversationId)
     }
 
@@ -63,7 +76,7 @@ final class ChatModel {
         let store = ConversationStore(feed: service, conversation: ConversationRef(session: id, conversation: conversation))
         composer.onRewound = { [weak store] receipt, entry in store?.rewound(receipt, before: entry) }
         composer.onConversationMoved = { [weak store] in store?.reconnect() }
-        self.store = store
+        state = .open(store)
     }
 
     /// What the composer's chip shows: the pick in flight, or the session's model.

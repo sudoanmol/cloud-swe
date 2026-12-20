@@ -13,6 +13,36 @@ nonisolated enum Loadable<Value> {
 nonisolated extension Loadable: Equatable where Value: Equatable {}
 nonisolated extension Loadable: Sendable where Value: Sendable {}
 
+/// Stale-while-revalidate state: a refresh failure can only coexist with a loaded value, never with `.loading` or
+/// another `.failed`.
+nonisolated enum Refreshable<Value> {
+    case loading
+    case loaded(Value, refreshFailure: ServiceError? = nil)
+    case failed(ServiceError)
+
+    var value: Value? { if case .loaded(let value, _) = self { value } else { nil } }
+    var loadable: Loadable<Value> {
+        switch self {
+        case .loading: .loading
+        case .loaded(let value, _): .loaded(value)
+        case .failed(let error): .failed(error)
+        }
+    }
+    var refreshFailure: ServiceError? {
+        if case .loaded(_, let failure) = self { failure } else { nil }
+    }
+    var error: ServiceError? {
+        switch self {
+        case .loading: nil
+        case .loaded(_, let failure): failure
+        case .failed(let error): error
+        }
+    }
+}
+
+nonisolated extension Refreshable: Equatable where Value: Equatable {}
+nonisolated extension Refreshable: Sendable where Value: Sendable {}
+
 nonisolated extension ServiceError {
     /// What a store keeps of a thrown error. A `CloudService` throws only `ServiceError`, or `CancellationError`, which
     /// a store handles first; anything else counts as an unreadable answer.
@@ -33,11 +63,23 @@ final class RemoteList<Row: Identifiable & Sendable & Equatable> {
     /// same rows, so running it twice must give what running it once gives.
     typealias Edit = (_ rows: inout [Row], _ isComplete: Bool) -> Void
 
+    private enum Freshness: Equatable {
+        /// Nothing fetched yet.
+        case unloaded
+        /// Showing rows kept on the phone: no page follows them, and the first refresh replaces them.
+        case kept
+        /// Showing rows fetched from the server at this time.
+        case fetched(Date)
+    }
+
     private(set) var state: Loadable<[Row]> = .loading
     /// Why the newest fetch failed while rows were showing. Cleared by the next one that succeeds.
     private(set) var failure: ServiceError?
+    private var freshness: Freshness = .unloaded
     /// When the first page now on screen was fetched.
-    private(set) var loadedAt: Date?
+    var loadedAt: Date? {
+        if case .fetched(let date) = freshness { date } else { nil }
+    }
     private(set) var isLoadingMore = false
     /// Counts the changes of `rows`, so a reader can keep what it works out of them until they change.
     private(set) var rowsChanges = 0
@@ -63,9 +105,6 @@ final class RemoteList<Row: Identifiable & Sendable & Equatable> {
     @ObservationIgnored private var shared: Task<Void, Never>?
     /// The held rows a refresh kept under its first page without reading them again. The pages read next replace them.
     @ObservationIgnored private var unchecked: Set<Row.ID> = []
-    /// The rows on screen were kept on the phone, not fetched: no page follows them, and the first refresh replaces
-    /// them.
-    @ObservationIgnored private var showsKept = false
 
     init(
         now: @escaping @MainActor () -> Date, keep: (@MainActor (_ rows: [Row], _ before: [Row]?) -> Void)? = nil,
@@ -78,7 +117,7 @@ final class RemoteList<Row: Identifiable & Sendable & Equatable> {
         self.fetch = fetch
         if let kept {
             state = .loaded(kept)
-            showsKept = true
+            freshness = .kept
         }
     }
 
@@ -115,9 +154,8 @@ final class RemoteList<Row: Identifiable & Sendable & Equatable> {
             show(rows)
             nextCursor = page.next
             unchecked = Set(kept.map(\.id))
-            showsKept = false
             if failure != nil { failure = nil }
-            loadedAt = now()
+            freshness = .fetched(now())
         } catch is CancellationError {
             return
         } catch {
@@ -147,7 +185,7 @@ final class RemoteList<Row: Identifiable & Sendable & Equatable> {
     /// The held rows that come after a first page, to stay on screen until they are read again. A page with no next
     /// one is the whole list, and rows kept on the phone are no page.
     private func keptRows(under page: Page) -> [Row] {
-        guard let follows, !showsKept, page.next != nil, let last = page.rows.last, let held = state.value else {
+        guard let follows, freshness != .kept, page.next != nil, let last = page.rows.last, let held = state.value else {
             return []
         }
         let fetched = Set(page.rows.map(\.id))

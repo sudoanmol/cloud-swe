@@ -256,10 +256,19 @@ struct ComposerSendTests {
 
     @Test func aMessageWhoseAdmissionIsSettlingMakesTheNextOneSteer() {
         let settling = SampleState.darkModeChat.changing {
-            $0.run = .uncertain(.init(runId: "run-u", operationId: .random(), reason: "unconfirmed"))
+            $0.run = .uncertain(.init(cause: Open(.admission), runId: "run-u", operationId: .random(), reason: "unconfirmed"))
         }
         let context = ComposerContext(session: settling)
         #expect(context.activeRun == nil)
+        #expect(context.isBusy)
+    }
+
+    @Test func aCommandUncertainRunKeepsStopAvailable() {
+        let uncertain = SampleState.darkModeChat.changing {
+            $0.run = .uncertain(.init(cause: Open(.command), runId: "run-cmd", operationId: .random(), reason: "restarted"))
+        }
+        let context = ComposerContext(session: uncertain)
+        #expect(context.activeRun == "run-cmd")
         #expect(context.isBusy)
     }
 
@@ -938,7 +947,9 @@ struct ComposerSteerTests {
     @Test func steersTheSessionListsShowWithoutThisPhoneSendingThem() {
         // Another device's steer, or one sent before a relaunch; never a follow-up or a message the server wrote.
         let other = Sample.pendingInput("Cap it at three.", run: "run-other")
-        let answer = Sample.pendingInput(QuestionAnswers.declinedText, run: "run-answer")
+        let answer = Sample.pendingInput(
+            "Declined.", run: "run-answer",
+            followUp: .questionAnswer(questionId: QuestionID("q-1"), pairs: []))
         let context = ComposerContext(
             session: SampleState.retryChat.changing { $0.pending = [other, queuedMessage, answer] })
         let rig = ComposerRig()

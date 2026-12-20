@@ -23,14 +23,29 @@ struct CodeViewerSender {
     /// Runs `window.codeViewer.<command>` with its arguments.
     let call: (String, [String: Any]) -> Void
 
-    private(set) var isLoaded = false
+    private enum PageState {
+        case loading
+        case ready(Sent)
+    }
+
+    private struct Sent {
+        enum Body: Equatable {
+            case empty
+            case prepared(language: String)
+            case content(CodeViewerContent)
+        }
+
+        var appearance: CodeViewerPayload.Appearance?
+        var body: Body = .empty
+    }
+
+    private var page: PageState = .loading
+    var isLoaded: Bool {
+        if case .ready = page { true } else { false }
+    }
     /// The number of the content shown last. A `rendered` with any other number is an earlier content's first draw.
     private(set) var shown = 0
     private var wanted = CodeViewerRequest()
-    private var sentAppearance: CodeViewerPayload.Appearance?
-    private var sentPayload: String?
-    private var sentCollapsed: Set<String>?
-    private var sentLanguage: String?
 
     mutating func show(_ request: CodeViewerRequest) {
         wanted = request
@@ -38,58 +53,57 @@ struct CodeViewerSender {
     }
 
     mutating func pageLoaded() {
-        isLoaded = true
+        page = .ready(Sent())
         send()
     }
 
     /// The page's process ended. It loads again and then hears everything afresh.
     mutating func pageLost() {
-        isLoaded = false
-        sentAppearance = nil
-        sentPayload = nil
-        sentCollapsed = nil
-        sentLanguage = nil
+        page = .loading
     }
 
     /// Empties the page for the next screen. The page keeps its appearance, so the next screen sends it only if it
     /// differs.
     mutating func clear() {
         wanted = CodeViewerRequest()
-        if isLoaded, sentPayload != nil { call("clear()", [:]) }
-        sentPayload = nil
-        sentCollapsed = nil
-        sentLanguage = nil
+        guard case .ready(var sent) = page else { return }
+        if case .content = sent.body { call("clear()", [:]) }
+        sent.body = .empty
+        page = .ready(sent)
     }
 
     private mutating func send() {
-        guard isLoaded else { return }
-        if let appearance = wanted.appearance, appearance != sentAppearance {
+        guard case .ready(var sent) = page else { return }
+        if let appearance = wanted.appearance, appearance != sent.appearance {
             call("setAppearance(a)", ["a": appearance.object])
-            sentAppearance = appearance
+            sent.appearance = appearance
         }
         switch wanted.content {
         case nil:
-            if sentPayload == nil, let language = wanted.language, language != sentLanguage {
+            if case .content = sent.body {
+                break
+            }
+            if let language = wanted.language, sent.body != .prepared(language: language) {
                 call("prepare(l)", ["l": language])
-                sentLanguage = language
+                sent.body = .prepared(language: language)
             }
         case let .diff(payload, collapsed):
-            if payload != sentPayload {
+            if case .content(.diff(let sentPayload, let sentCollapsed)) = sent.body, sentPayload == payload {
+                if collapsed != sentCollapsed { call("setCollapsed(c)", ["c": collapsed.sorted()]) }
+            } else {
                 shown += 1
                 call("showDiff(p, c, n)", ["p": payload, "c": collapsed.sorted(), "n": shown])
-            } else if collapsed != sentCollapsed {
-                call("setCollapsed(c)", ["c": collapsed.sorted()])
             }
-            sentPayload = payload
-            sentCollapsed = collapsed
+            sent.body = .content(.diff(payload: payload, collapsed: collapsed))
         case let .file(payload):
-            if payload != sentPayload {
-                shown += 1
-                call("showFile(p, n)", ["p": payload, "n": shown])
+            if case .content(.file(let sentPayload)) = sent.body, sentPayload == payload {
+                break
             }
-            sentPayload = payload
-            sentCollapsed = nil
+            shown += 1
+            call("showFile(p, n)", ["p": payload, "n": shown])
+            sent.body = .content(.file(payload: payload))
         }
+        page = .ready(sent)
     }
 }
 

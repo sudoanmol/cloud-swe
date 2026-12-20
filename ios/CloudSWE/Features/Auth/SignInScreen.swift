@@ -9,11 +9,18 @@ struct SignInScreen: View {
     /// Starts the sign-in as the screen appears, for the gallery's signing-in and failed states.
     private let startsSigningIn: Bool
 
+    private enum Phase: Equatable {
+        case idle
+        case signingIn
+        case notice(String)
+        case failed(String)
+
+        var isSigningIn: Bool { self == .signingIn }
+    }
+
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    @State private var isSigningIn = false
-    @State private var failure: String?
-    @State private var notice: String?
+    @State private var phase: Phase
     @State private var started = false
 
     private static let tagline =
@@ -22,7 +29,7 @@ struct SignInScreen: View {
     init(auth: any Authenticating, notice: String? = nil, startsSigningIn: Bool = false) {
         self.auth = auth
         self.startsSigningIn = startsSigningIn
-        _notice = State(initialValue: notice)
+        _phase = State(initialValue: notice.map(Phase.notice) ?? .idle)
     }
 
     var body: some View {
@@ -85,10 +92,13 @@ struct SignInScreen: View {
 
     private var bottomBar: some View {
         VStack(spacing: DSSpacing.lg) {
-            if let failure {
-                DSBannerCard(failure, style: .error(systemImage: "exclamationmark.triangle"))
-            } else if let notice {
-                DSBannerCard(notice, style: .compact(systemImage: "arrow.uturn.backward"))
+            switch phase {
+            case .failed(let message):
+                DSBannerCard(message, style: .error(systemImage: "exclamationmark.triangle"))
+            case .notice(let message):
+                DSBannerCard(message, style: .compact(systemImage: "arrow.uturn.backward"))
+            case .idle, .signingIn:
+                EmptyView()
             }
 
             signInButton
@@ -100,7 +110,7 @@ struct SignInScreen: View {
             Task { await signIn() }
         } label: {
             HStack(spacing: DSSpacing.sm) {
-                if isSigningIn {
+                if phase.isSigningIn {
                     ProgressView()
                         .tint(DSColor.textOnInverted)
                 } else {
@@ -118,30 +128,31 @@ struct SignInScreen: View {
             .contentShape(Capsule())
         }
         .buttonStyle(DSPressButtonStyle())
-        .disabled(isSigningIn)
-        .accessibilityLabel(isSigningIn ? "Signing in with GitHub" : buttonTitle)
+        .disabled(phase.isSigningIn)
+        .accessibilityLabel(phase.isSigningIn ? "Signing in with GitHub" : buttonTitle)
     }
 
     private var buttonTitle: String {
-        if isSigningIn { return "Signing in…" }
-        return failure == nil ? "Continue with GitHub" : "Try again"
+        switch phase {
+        case .signingIn: "Signing in…"
+        case .failed: "Try again"
+        case .idle, .notice: "Continue with GitHub"
+        }
     }
 
     // MARK: Actions
 
     private func signIn() async {
-        guard !isSigningIn else { return }
-        isSigningIn = true
-        failure = nil
-        notice = nil
+        guard !phase.isSigningIn else { return }
+        phase = .signingIn
         do {
             try await auth.signIn()
+            phase = .idle
         } catch is CancellationError {
             // The screen going away cancels the task too; only a sheet that closed on its own needs saying.
-            if !Task.isCancelled { notice = AuthCopy.sheetClosed }
+            phase = Task.isCancelled ? .idle : .notice(AuthCopy.sheetClosed)
         } catch {
-            failure = AuthCopy.signInFailure(error)
+            phase = AuthCopy.signInFailure(error).map(Phase.failed) ?? .idle
         }
-        isSigningIn = false
     }
 }

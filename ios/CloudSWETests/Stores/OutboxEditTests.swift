@@ -111,8 +111,12 @@ struct OutboxEditTests {
 
         let saved = OutboxStorage(directory: dir).loadAll()
         #expect(saved.map(\.operationId) == [request.operationId])
-        #expect(saved.first?.followUp?.operationId == message.operationId)
-        #expect(saved.first?.followUp?.target == rewound)
+        if case .rewind(let payload) = saved.first?.payload {
+            #expect(payload.messageId == message.operationId)
+            #expect(payload.phase == .sendingMessage(to: rewound))
+        } else {
+            Issue.record("Expected a rewind record")
+        }
         #expect(outbox1?.pendingMessages(in: rewound).map(\.id) == [request.operationId])
 
         editing.cancel()

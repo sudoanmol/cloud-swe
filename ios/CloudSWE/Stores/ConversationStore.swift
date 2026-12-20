@@ -48,20 +48,53 @@ final class ConversationStore {
     private var hasOlder: Bool
     private var conversationID: ConversationID
 
+    private enum Transport {
+        enum StreamPhase { case connecting, live, reconnecting }
+
+        case idle
+        case streaming(
+            phase: StreamPhase, generation: Int, stream: Task<Void, Never>, watchdog: Task<Void, Never>, received: Int,
+            failures: Int)
+        case backingOff(generation: Int, retry: Task<Void, Never>, failures: Int)
+        case signedOut
+        case refused(String)
+
+        var connection: Connection {
+            switch self {
+            case .idle: .idle
+            case .streaming(.connecting, _, _, _, _, _): .connecting
+            case .streaming(.live, _, _, _, _, _): .live
+            case .streaming(.reconnecting, _, _, _, _, _), .backingOff: .reconnecting
+            case .signedOut: .signedOut
+            case .refused(let message): .refused(message)
+            }
+        }
+
+        func cancelTasks() {
+            switch self {
+            case .streaming(_, _, let stream, let watchdog, _, _):
+                stream.cancel()
+                watchdog.cancel()
+            case .backingOff(_, let retry, _):
+                retry.cancel()
+            case .idle, .signedOut, .refused:
+                break
+            }
+        }
+    }
+
+    private enum OlderLoad {
+        case idle
+        case loading(task: Task<Void, Never>, askedAgain: Bool)
+    }
+
     @ObservationIgnored private let sessionID: SessionID
     @ObservationIgnored private let feed: (any ConversationFeed)?
     @ObservationIgnored private let clock: any Clock<Duration>
-    @ObservationIgnored private var stream: Task<Void, Never>?
-    @ObservationIgnored private var watchdog: Task<Void, Never>?
-    @ObservationIgnored private var retry: Task<Void, Never>?
-    /// The read of an older page under way, and whether it was asked for again meanwhile.
-    @ObservationIgnored private var olderRead: Task<Void, Never>?
-    @ObservationIgnored private var olderAskedAgain = false
+    @ObservationIgnored private var transport: Transport = .idle
+    @ObservationIgnored private var olderLoad: OlderLoad = .idle
     /// Bumped on every open and stop, so a callback from an older stream, watchdog or retry does nothing.
-    @ObservationIgnored private var generation = 0
-    @ObservationIgnored private var failures = 0
-    /// Events the current connection has delivered.
-    @ObservationIgnored private var received = 0
+    @ObservationIgnored private var nextGeneration = 0
 
     init(feed: any ConversationFeed, conversation: ConversationRef, clock: any Clock<Duration> = ContinuousClock()) {
         self.feed = feed
@@ -87,7 +120,8 @@ final class ConversationStore {
     }
 
     isolated deinit {
-        cancelTasks()
+        transport.cancelTasks()
+        cancelOlderLoad()
     }
 
     /// The conversation shown. It changes when the session is rewound.
@@ -112,13 +146,11 @@ final class ConversationStore {
     /// Opens the stream. After `stop()`, it resumes from what is held (rule 8). After a refusal, it tries again.
     func start() {
         guard feed != nil else { return }
-        switch connection {
+        switch transport {
         case .idle, .refused: break
-        case .connecting, .live, .reconnecting, .signedOut: return
+        case .streaming, .backingOff, .signedOut: return
         }
-        connection = .connecting
-        failures = 0
-        open(state.resume)
+        open(state.resume, phase: .connecting, failures: 0)
     }
 
     /// Drops the connection and opens a new one now, resuming from what is held (rules 6 and 8), with the backoff
@@ -127,27 +159,26 @@ final class ConversationStore {
     /// nothing while stopped, so a chat that isn't on screen stays closed.
     func reconnect() {
         guard feed != nil else { return }
-        switch connection {
-        case .connecting, .live, .reconnecting: break
+        switch transport {
+        case .streaming, .backingOff: break
         case .idle, .refused, .signedOut: return
         }
-        failures = 0
-        connection = .reconnecting
-        open(state.resume)
+        open(state.resume, phase: .reconnecting, failures: 0)
     }
 
     /// The app came back to the foreground. A stopped store stays stopped (`start()` is the screen's to call), a live
     /// one is left alone, and one waiting out a backoff tries at once instead of finishing the wait.
     func foregrounded() {
-        guard connection == .reconnecting, retry != nil else { return }
+        guard case .backingOff = transport else { return }
         reconnect()
     }
 
     /// Closes the stream, as when the app goes to the background. What is held stays.
     func stop() {
-        guard connection != .signedOut else { return }
-        cancelTasks()
-        connection = .idle
+        guard case .signedOut = transport else {
+            transition(to: .idle)
+            return
+        }
     }
 
     /// Tells the store about a rewind this app made, from its receipt, so the move to the new conversation drops the
@@ -161,108 +192,138 @@ final class ConversationStore {
     /// from a task SwiftUI replaces when the connection changes, and the task that replaces it finds a read on its way
     /// and leaves the page to it. A read that fails after such a second ask is made again, since nothing else would.
     func loadOlder() async {
-        if olderRead != nil {
-            olderAskedAgain = true
+        if case .loading(let task, _) = olderLoad {
+            olderLoad = .loading(task: task, askedAgain: true)
             return
         }
         guard let feed, state.nextCursor != nil else { return }
         isLoadingOlder = true
         let conversation = conversation
-        let read = Task {
-            repeat {
-                olderAskedAgain = false
-                guard let cursor = state.nextCursor else { break }
+        let read = Task { [weak self] in
+            while let self, !Task.isCancelled {
+                if case .loading(let task, _) = self.olderLoad {
+                    self.olderLoad = .loading(task: task, askedAgain: false)
+                }
+                guard let cursor = self.state.nextCursor else { break }
                 do {
                     // The largest page the server gives: half the round trips of its default.
-                    let page = try await feed.history(of: conversation, PageQuery(cursor: cursor, limit: HistoryLimits.page))
-                    state.prepend(page, requestedWith: cursor)
-                    publish()
+                    let page = try await feed.history(
+                        of: conversation, PageQuery(cursor: cursor, limit: HistoryLimits.page))
+                    guard !Task.isCancelled else { break }
+                    self.state.prepend(page, requestedWith: cursor)
+                    self.publish()
                     break
                 } catch ServiceError.signedOut {
-                    signOut()
+                    self.signOut()
                     break
                 } catch {
                     // Left as it was; the screen asks again when the top of the transcript shows again.
                 }
-            } while olderAskedAgain
-            isLoadingOlder = false
-            olderRead = nil
+                guard case .loading(_, askedAgain: true) = self.olderLoad else { break }
+            }
+            self?.isLoadingOlder = false
+            self?.olderLoad = .idle
         }
-        olderRead = read
+        olderLoad = .loading(task: read, askedAgain: false)
         await read.value
     }
 
     // MARK: The connection
 
-    private func open(_ resume: StreamResume) {
+    private func transition(to next: Transport) {
+        nextGeneration += 1
+        transport.cancelTasks()
+        transport = next
+        if connection != next.connection { connection = next.connection }
+    }
+
+    private func open(_ resume: StreamResume, phase: Transport.StreamPhase, failures: Int) {
         guard let feed else { return }
-        cancelTasks()
-        received = 0
-        let current = generation
+        nextGeneration += 1
+        transport.cancelTasks()
+        let current = nextGeneration
         let events = feed.events(of: conversation, resume: resume)
-        stream = Task { [weak self] in
+        let stream = Task { [weak self] in
             do {
                 for try await message in events {
-                    guard let self, self.generation == current else { return }
-                    self.receive(message)
+                    guard let self, self.isCurrent(current) else { return }
+                    self.receive(message, generation: current)
                 }
                 self?.ended(current, error: nil)
             } catch {
                 self?.ended(current, error: error)
             }
         }
-        watch(current)
+        let watchdog = makeWatchdog(generation: current)
+        let next = Transport.streaming(
+            phase: phase, generation: current, stream: stream, watchdog: watchdog, received: 0, failures: failures)
+        transport = next
+        if connection != next.connection { connection = next.connection }
     }
 
-    private func receive(_ message: StreamMessage) {
-        connection = .live
-        received += 1
-        if received >= Self.healthyAfter { failures = 0 }
-        watch(generation)
+    private func isCurrent(_ generation: Int) -> Bool {
+        switch transport {
+        case .streaming(_, let current, _, _, _, _), .backingOff(let current, _, _): current == generation
+        case .idle, .signedOut, .refused: false
+        }
+    }
+
+    private func receive(_ message: StreamMessage, generation current: Int) {
+        guard case .streaming(_, let gen, let stream, let oldWatchdog, let received, let failures) = transport,
+            gen == current
+        else { return }
+        let nextReceived = received + 1
+        let nextFailures = nextReceived >= Self.healthyAfter ? 0 : failures
+        oldWatchdog.cancel()
+        let nextWatchdog = makeWatchdog(generation: current)
+        transport = .streaming(
+            phase: .live, generation: current, stream: stream, watchdog: nextWatchdog, received: nextReceived,
+            failures: nextFailures)
+        if connection != .live { connection = .live }
+
         let next = state.apply(message)
         publish()
         switch next {
         case .proceed: break
         case .reconnect(let resume):
-            connection = .reconnecting
-            open(resume)
+            open(resume, phase: .reconnecting, failures: nextFailures)
         case .switchConversation(let change):
-            connection = .connecting
-            open(change.resume)
+            open(change.resume, phase: .connecting, failures: nextFailures)
         }
     }
 
     /// Rule 4: restarted on every event; firing means about 30 seconds passed without one.
-    private func watch(_ current: Int) {
-        watchdog?.cancel()
-        watchdog = Task { [weak self, clock] in
+    private func makeWatchdog(generation current: Int) -> Task<Void, Never> {
+        Task { [weak self, clock] in
             do { try await clock.sleep(for: Self.silenceLimit) } catch { return }
-            guard let self, self.generation == current else { return }
-            self.connection = .reconnecting
-            self.open(self.state.resume)
+            guard let self, case .streaming(_, let gen, _, _, _, let failures) = self.transport, gen == current else {
+                return
+            }
+            self.open(self.state.resume, phase: .reconnecting, failures: failures)
         }
     }
 
     private func ended(_ current: Int, error: (any Error)?) {
-        guard generation == current else { return }
+        guard case .streaming(_, let gen, _, _, _, let failures) = transport, gen == current else { return }
         if let error = error as? ServiceError {
             if error == .signedOut { return signOut() }
             if let message = Self.finalRefusal(error) {
-                cancelTasks()
-                connection = .refused(message)
+                transition(to: .refused(message))
                 return
             }
         }
-        cancelTasks()
-        connection = .reconnecting
         let delay = Self.backoff[min(failures, Self.backoff.count - 1)]
-        failures += 1
-        let next = generation
-        retry = Task { [weak self, clock] in
+        let nextFailures = failures + 1
+        nextGeneration += 1
+        transport.cancelTasks()
+        let nextGen = nextGeneration
+        let retry = Task { [weak self, clock] in
             do { try await clock.sleep(for: delay) } catch { return }
-            guard let self, self.generation == next else { return }
-            self.open(self.state.resume)
+            guard let self, case .backingOff(let gen, _, let failures) = self.transport, gen == nextGen else { return }
+            self.open(self.state.resume, phase: .reconnecting, failures: failures)
         }
+        transport = .backingOff(generation: nextGen, retry: retry, failures: nextFailures)
+        if connection != .reconnecting { connection = .reconnecting }
     }
 
     /// A 4xx answer to opening the stream won't change by asking again, except a timeout or a rate limit.
@@ -273,17 +334,15 @@ final class ConversationStore {
     }
 
     private func signOut() {
-        cancelTasks()
-        connection = .signedOut
+        cancelOlderLoad()
+        transition(to: .signedOut)
     }
 
-    private func cancelTasks() {
-        generation += 1
-        stream?.cancel()
-        watchdog?.cancel()
-        retry?.cancel()
-        stream = nil
-        watchdog = nil
-        retry = nil
+    private func cancelOlderLoad() {
+        if case .loading(let task, _) = olderLoad {
+            task.cancel()
+            olderLoad = .idle
+            isLoadingOlder = false
+        }
     }
 }

@@ -107,15 +107,15 @@ struct FilesScreen: View {
     }
 
     @ViewBuilder private var searchState: some View {
-        if let search = model.search {
+        if let active = model.activeSearch {
             if let view = SandboxStateView(
-                search.phase(workspace: workspace), failureTitle: "Search didn't work",
+                active.read.phase(workspace: workspace), failureTitle: "Search didn't work",
                 missingTitle: "Search didn't work",
-                retry: { Task { await search.load() } })
+                retry: { Task { await active.read.load() } })
             {
                 view
-            } else if search.value?.matches.isEmpty == true {
-                DSEmptyStateView(systemImage: "magnifyingglass", title: "No files match “\(model.searchedQuery ?? "")”")
+            } else if active.read.value?.matches.isEmpty == true {
+                DSEmptyStateView(systemImage: "magnifyingglass", title: "No files match “\(active.query)”")
             }
         } else {
             SandboxStateView(kind: .loading(waking: false), failureTitle: "", retry: {})

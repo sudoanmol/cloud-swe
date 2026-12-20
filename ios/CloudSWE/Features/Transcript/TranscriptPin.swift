@@ -16,11 +16,22 @@ nonisolated struct TranscriptPin: Equatable, Sendable {
         let at: Date
     }
 
+    /// A pinned message row and where it starts in the stack of rows (`top` is nil until laid out).
+    struct Pinned: Equatable, Sendable {
+        let row: String
+        var top: CGFloat?
+    }
+
     var request: Request?
+    private(set) var pinned: Pinned?
+
     /// The pinned message's row.
-    private(set) var row: String?
-    /// Where that row starts in the stack of rows. Nil until it has been laid out.
-    var top: CGFloat?
+    var row: String? { pinned?.row }
+    /// Where that row starts in the stack of rows. Nil until it has been laid out (or when nothing is pinned).
+    var top: CGFloat? {
+        get { pinned?.top }
+        set { pinned?.top = newValue }
+    }
 
     /// Asks for the next message of the person's to be pinned.
     mutating func expect(after rows: [TranscriptRow], at date: Date) {
@@ -31,22 +42,20 @@ nonisolated struct TranscriptPin: Equatable, Sendable {
     /// as after an edit. Returns true when a new row was pinned.
     @discardableResult
     mutating func settle(rows: [TranscriptRow], at date: Date) -> Bool {
-        if let row, !rows.contains(where: { $0.id == row }) {
-            self.row = nil
-            top = nil
+        if let pinned, !rows.contains(where: { $0.id == pinned.row }) {
+            self.pinned = nil
         }
         guard let request, let sent = Self.lastSent(in: rows), sent != request.after else { return false }
         self.request = nil
         guard date.timeIntervalSince(request.at) <= Self.patience else { return false }
-        row = sent
-        top = nil
+        pinned = Pinned(row: sent)
         return true
     }
 
     /// The empty room to leave under the rows, so the pinned row can sit at the top of what is visible: what the
     /// rows from the pinned one down don't fill.
     func room(rowsHeight: CGFloat, visibleHeight: CGFloat) -> CGFloat {
-        guard row != nil, let top, visibleHeight > 0 else { return 0 }
+        guard let top = pinned?.top, visibleHeight > 0 else { return 0 }
         return max(0, visibleHeight - (rowsHeight - top))
     }
 

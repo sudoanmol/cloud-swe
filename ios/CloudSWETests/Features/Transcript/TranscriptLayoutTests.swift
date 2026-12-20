@@ -29,8 +29,14 @@ struct TranscriptLayoutTests {
     }
 
     @Test func wordsAnAnswerOrAnUnknownOutcomeEndAGroup() {
-        guard case .answered(let answered) = S.answeredQuestion.state else { Issue.record("no answer"); return }
-        let answer = Sample.user(QuestionAnswers.message(for: S.answeredQuestion.questions, answered), id: "5")
+        let answer = Sample.user(
+            "Answered.", id: "5",
+            followUp: .questionAnswer(
+                questionId: S.answeredQuestion.id,
+                pairs: [
+                    .init(question: "How should the test fake time?", answer: "node:test mock timers"),
+                    .init(question: "Keep the old real-timer test?", answer: "No, replace it"),
+                ]))
         let entries = [
             Sample.user(id: "1", at: S.retryStart),
             tool("2", "read"), tool("3", "bash"),
@@ -277,14 +283,17 @@ struct TranscriptLayoutTests {
     @Test func showsASecretsOutcomeInTheTurnThatAskedNotAsThePersonsMessage() throws {
         let session = Sample.session(
             id: "secret", title: "Charge the test card", run: .completed("run-secret"), repos: [S.retryRepo])
-        let stored = "The user stored the network secret STRIPE_KEY for api.stripe.com, files.stripe.com. Commands you "
-            + "start from now on have STRIPE_KEY set to a placeholder; use it exactly like the real key."
+        let stored = "The user stored the network secret STRIPE_KEY for api.stripe.com, files.stripe.com."
         let entries = [
             Sample.user("Charge the test card.", id: "1", at: Sample.ago(minutes: 3)),
             Sample.tool("request_network_secret", arguments: [:], outcome: .succeeded(output: nil), id: "2",
                 at: Sample.ago(minutes: 2.9)),
             Sample.assistant("I've asked you for STRIPE_KEY.", id: "3", at: Sample.ago(minutes: 2.8)),
-            Sample.user(stored, id: "4", at: Sample.ago(minutes: 1)),
+            Sample.user(
+                stored, id: "4", at: Sample.ago(minutes: 1),
+                followUp: .secretOutcome(
+                    requestId: SecretRequestID("s-1"), name: "STRIPE_KEY",
+                    outcome: .provided(hosts: ["api.stripe.com", "files.stripe.com"]))),
             Sample.assistant("Charged the test card.", id: "5", at: Sample.now),
         ]
         let rows = rows(session, entries)
@@ -301,8 +310,8 @@ struct TranscriptLayoutTests {
 
     @Test func theRunningClockSkipsTheWaitForAnAnswer() {
         let answer = Sample.user(
-            "The user declined to provide the network secret STRIPE_KEY. Don't ask for it again unless they bring it up.",
-            id: "4", at: Sample.ago(minutes: 1))
+            "Declined.", id: "4", at: Sample.ago(minutes: 1),
+            followUp: .secretOutcome(requestId: SecretRequestID("s-1"), name: "STRIPE_KEY", outcome: .declined))
         let turn = [
             Sample.user("Charge the test card.", id: "1", at: Sample.ago(minutes: 3)),
             Sample.assistant("I've asked you for STRIPE_KEY.", id: "3", at: Sample.ago(minutes: 2.8)),
@@ -311,16 +320,12 @@ struct TranscriptLayoutTests {
         #expect(TranscriptTiming.clockStart(of: turn) == answer.createdAt.addingTimeInterval(-12))
     }
 
-    @Test func secretOutcomesMatchAndParseOnlyServerText() {
-        let stored = "The user stored the network secret A for x.com. Commands you start from now on have A set to a "
-            + "placeholder; use it exactly like the real key."
-        let declined = "The user declined to provide the network secret STRIPE_KEY. Don't ask for it again unless they "
-            + "bring it up."
-        #expect(SecretRequestOutcomes.isOutcome(stored))
-        #expect(SecretRequestOutcomes.pair(for: declined) == .init(question: "STRIPE_KEY", answer: "Declined"))
-        #expect(SecretRequestOutcomes.pair(for: "The user stored the network secret STRIPE_KEY for me.") == nil)
-        #expect(!SecretRequestOutcomes.isOutcome("The user stored the network secret in the wrong place, fix it."))
-        #expect(!SecretRequestOutcomes.isOutcome("Add a retry."))
+    @Test func proseThatLooksLikeASecretOutcomeStaysAUserMessageWithoutFollowUpOrigin() {
+        let session = Sample.session(
+            id: "secret-prose", title: "Prose", run: .completed("run-secret"), repos: [S.retryRepo])
+        let prose = "The user stored the network secret STRIPE_KEY for api.stripe.com. Commands you start from now on have STRIPE_KEY set to a placeholder; use it exactly like the real key."
+        let rows = rows(session, [Sample.user(prose, id: "1", at: Sample.now)])
+        #expect(rows == [.user(text: prose, images: [])])
     }
 
     @Test func endsAFailedRunWithItsFailure() {
@@ -347,7 +352,7 @@ struct TranscriptLayoutTests {
 
     @Test func statusLineReflectsUncertainStartingCompactingAndRetryingStates() {
         let uncertain = S.retrySession(
-            run: .uncertain(.init(runId: "run-retry", operationId: "op-1", reason: "restarted")))
+            run: .uncertain(.init(cause: Open(.command), runId: "run-retry", operationId: "op-1", reason: "restarted")))
         let uncertainRows = rows(
             uncertain, S.retryEntries(last: .uncertain(.init(operationId: "op-2", reason: "restarted", output: nil))))
         #expect(uncertainRows.suffix(2) == [.uncertain(command: "pnpm --filter server test proxy"), .status(.checking)])
@@ -404,15 +409,17 @@ struct TranscriptLayoutTests {
         // The answer started the failed run, so the older instruction is finished work: the caller sends "Try again.".
         #expect(TranscriptLayout.retryMessage(in: S.flakyEntries) == nil)
 
-        let stored = "The user stored the network secret STRIPE_KEY for api.stripe.com, files.stripe.com. Commands you "
-            + "start from now on have STRIPE_KEY set to a placeholder; use it exactly like the real key."
-        let declined = "The user declined to provide the network secret STRIPE_KEY. Don't ask for it again unless they "
-            + "bring it up."
-        for outcome in [stored, declined] {
+        let origins: [FollowUpOrigin] = [
+            .secretOutcome(
+                requestId: SecretRequestID("s-1"), name: "STRIPE_KEY",
+                outcome: .provided(hosts: ["api.stripe.com", "files.stripe.com"])),
+            .secretOutcome(requestId: SecretRequestID("s-2"), name: "STRIPE_KEY", outcome: .declined),
+        ]
+        for origin in origins {
             let entries = [
                 Sample.user("Charge the test card.", id: "1"),
                 Sample.assistant("I need a Stripe key.", id: "2"),
-                Sample.user(outcome, id: "3"),
+                Sample.user("Secret outcome.", id: "3", followUp: origin),
                 Sample.assistant("Working on it.", id: "4"),
             ]
             #expect(TranscriptLayout.retryMessage(in: entries) == nil)

@@ -15,19 +15,36 @@ enum ComposerTarget {
 /// model; the chat's own state comes in as a `ComposerContext` with each call.
 @Observable
 final class ComposerModel {
-    /// The run of a stop or take-back in flight, and its operation ID, made once.
-    private(set) var cancels: [RunID: OperationID] = [:]
-    /// Runs a stop was accepted for. Accepted is not stopped: the session says `cancelling`, then `cancelled`, and
-    /// until it does the button may still read Stop, so a second tap mustn't send a second cancel.
-    private(set) var stopped: Set<RunID> = []
-    /// Waiting messages taken back or dropped. Their pills stay hidden after the cancel answers, until the session
-    /// stops listing them, which its next update does.
-    private(set) var withdrawn: Set<RunID> = []
-    /// True while the edit confirmation is up.
-    var isConfirmingEdit = false
+    /// Per-run cancel lifecycle: in flight, accepted stop on the active run, or accepted withdrawal of a waiting input.
+    enum CancelState: Equatable {
+        case requesting(OperationID)
+        case stopped
+        case withdrawn
+    }
+
+    /// Dictation lifecycle: idle, actively listening, or finishing up (blocking re-entry on ✓).
+    enum VoicePhase: Equatable {
+        case idle
+        case active(ComposerListening)
+        case ending(ComposerListening)
+    }
+
+    struct VoiceRuntime {
+        let id: UUID
+        let transcriber: any Transcribing
+        let task: Task<Void, Never>
+    }
+
+    private(set) var cancelStates: [RunID: CancelState] = [:]
+
+    var cancels: [RunID: OperationID] {
+        cancelStates.compactMapValues { state in
+            if case .requesting(let id) = state { id } else { nil }
+        }
+    }
     /// A plain line shown above the composer after something didn't work.
     var notice: String?
-    private(set) var listening: ComposerListening?
+    private(set) var voice: VoicePhase = .idle
     /// The voice wave's levels for the dictation under way: a new track each time listening starts.
     @ObservationIgnored var wave = DSVoiceWaveTrack(barDuration: VoiceMeter.slot)
     /// True while the new-chat screen's `submit` runs. The draft is in the box and can't be changed.
@@ -47,8 +64,26 @@ final class ComposerModel {
     /// (`conversation_not_active`: it was rewound on another device), so the chat can move there
     /// (`ConversationStore.reconnect()`, whose next `session` event carries the new conversation).
     @ObservationIgnored var onConversationMoved: (() -> Void)?
-    @ObservationIgnored var transcriber: (any Transcribing)?
-    @ObservationIgnored var listenTask: Task<Void, Never>?
+    @ObservationIgnored var voiceRuntime: VoiceRuntime?
+
+    var listening: ComposerListening? {
+        switch voice {
+        case .idle: nil
+        case .active(let state), .ending(let state): state
+        }
+    }
+
+    var isConfirmingEdit: Bool {
+        get { drafts.slot(key).edit?.isConfirming ?? false }
+        set {
+            guard drafts.slot(key).edit != nil else { return }
+            drafts.slot(key).edit?.isConfirming = newValue
+        }
+    }
+
+    func setVoice(_ phase: VoicePhase) {
+        voice = phase
+    }
 
     init(
         key: ComposerDrafts.Key,
@@ -62,10 +97,6 @@ final class ComposerModel {
         self.target = target
         self.now = now
         self.makeTranscriber = makeTranscriber
-    }
-
-    func setListening(_ value: ComposerListening?) {
-        listening = value
     }
 
     // MARK: Draft
@@ -233,13 +264,21 @@ final class ComposerModel {
         }
     }
 
-    /// A message the server refused comes back to the composer. A sign-out keeps it in the outbox, which sends it
-    /// after sign-in, so nothing comes back then. Returns true when it came back.
+    /// A message the server refused comes back to the composer. While an edit is open it lands in `kept` so the
+    /// active edit buffer is never overwritten or destroyed on cancel. Returns true when it came back.
     @discardableResult
     func putBack(_ sent: ComposerDraft, because error: (any Error)?) -> Bool {
         if error is CancellationError || (error as? ServiceError) == .signedOut { return false }
         noteMoved(error)
-        if draft.isEmpty {
+        if saved.edit != nil {
+            if var kept = saved.kept {
+                kept.text = [sent.text, kept.text].joined(separator: "\n\n")
+                kept.images = sent.images + kept.images
+                saved.kept = kept
+            } else {
+                saved.kept = sent
+            }
+        } else if draft.isEmpty {
             draft = sent
         } else if saved.kept == nil {
             saved.kept = sent
@@ -281,7 +320,7 @@ final class ComposerModel {
 
     /// Stops the run. Its waiting messages come back to the composer; a draft there is kept in the pill.
     func stop(in context: ComposerContext) {
-        guard let run = context.activeRun, !context.isStopping, !stopped.contains(run) else { return }
+        guard let run = context.activeRun, !context.isStopping, cancelStates[run] == nil else { return }
         cancel(run, then: .restore, in: context)
     }
 
@@ -302,17 +341,18 @@ final class ComposerModel {
     /// turn started first, nothing is sent and it runs as it was; a steer the server refuses comes back to the
     /// composer.
     func steerNow(_ input: PendingInput, in context: ComposerContext) {
-        guard case .chat(let outbox, _) = target, let conversation = context.conversation, cancels[input.runId] == nil
+        guard case .chat(let outbox, _) = target, let conversation = context.conversation,
+            !isCancelling(input.runId)
         else { return }
         let operation = OperationID.random()
         // Its images are the session's already, so the steer names them by ID.
         let steer = SubmitMessageRequest(
             operationId: .random(), mode: .steer, text: input.text,
             attachments: input.attachments.isEmpty ? nil : input.attachments)
-        cancels[input.runId] = operation
+        cancelStates[input.runId] = .requesting(operation)
         steerLog.record(steer, to: conversation)
         Task {
-            defer { cancels[input.runId] = nil }
+            defer { clearRequesting(input.runId, operation: operation) }
             var withdrew = false
             do {
                 let sent = try await outbox.steerNow(
@@ -383,9 +423,16 @@ final class ComposerModel {
             for item in outbox.pending { if case .steerNow(_, _, let queued, _, _) = item.kind { steering.insert(queued) } }
         }
         return context.waiting.filter {
-            $0.mode.known != .steer && cancels[$0.runId] == nil && !withdrawn.contains($0.runId)
-                && !steering.contains($0.operationId)
+            $0.mode.known != .steer && cancelStates[$0.runId] == nil && !steering.contains($0.operationId)
         }
+    }
+
+    func isCancelling(_ run: RunID) -> Bool {
+        if case .requesting = cancelStates[run] { true } else { false }
+    }
+
+    private func clearRequesting(_ run: RunID, operation: OperationID) {
+        if cancelStates[run] == .requesting(operation) { cancelStates[run] = nil }
     }
 
     /// What becomes of the messages a cancel gives back.
@@ -394,13 +441,13 @@ final class ComposerModel {
     }
 
     private func cancel(_ run: RunID, then fate: Withdrawn, in context: ComposerContext) {
-        guard case .chat(let outbox, _) = target, let conversation = context.conversation, cancels[run] == nil else {
+        guard case .chat(let outbox, _) = target, let conversation = context.conversation, !isCancelling(run) else {
             return
         }
         let operation = OperationID.random()
-        cancels[run] = operation
+        cancelStates[run] = .requesting(operation)
         Task {
-            defer { cancels[run] = nil }
+            defer { clearRequesting(run, operation: operation) }
             do {
                 let response = try await outbox.cancelRun(CancelRunRequest(operationId: operation, runId: run), in: conversation)
                 noteCancelled(response, run: run, in: context)
@@ -418,20 +465,30 @@ final class ComposerModel {
     /// A cancel was answered: a stopped run's button stays put until the session says so, its withdrawn messages'
     /// pills stay hidden until the session stops listing them, and steers it gave back leave the transcript.
     private func noteCancelled(_ response: CancelRunResponse, run: RunID, in context: ComposerContext) {
-        if run == context.activeRun { stopped.insert(run) }
-        // Only runs the session may still list are worth keeping hidden.
-        withdrawn.formIntersection(context.pending.map(\.runId))
-        withdrawn.insert(run)
+        var live = Set(context.pending.map(\.runId))
+        if let active = context.activeRun { live.insert(active) }
+        cancelStates = cancelStates.filter { key, state in
+            if case .requesting = state { return true }
+            return live.contains(key)
+        }
+        cancelStates[run] = run == context.activeRun ? .stopped : .withdrawn
         steerLog.forget(response.restoredMessages.map(\.operationId))
     }
 
-    /// Puts withdrawn messages in the composer. A draft already there moves to the pill, unless one is kept already.
-    /// Every image comes back, as with `putBack`: over the per-message limit, Send waits until the person removes some.
+    /// Puts withdrawn messages in the composer. While an edit is open they land in `kept` so the edit buffer is never
+    /// overwritten or discarded on cancel.
     func restore(_ messages: [RestoredMessage], in session: SessionID) {
         guard !messages.isEmpty else { return }
         let text = messages.map(\.text).joined(separator: "\n\n")
         let ids = messages.flatMap(\.attachments)
-        if draft.isEmpty {
+        if saved.edit != nil {
+            if var kept = saved.kept {
+                kept.text = [kept.text, text].joined(separator: "\n\n")
+                saved.kept = kept
+            } else {
+                saved.kept = ComposerDraft(text: text)
+            }
+        } else if draft.isEmpty {
             draft = ComposerDraft(text: text)
         } else if saved.kept == nil {
             saved.kept = draft
@@ -467,7 +524,6 @@ final class ComposerModel {
         guard let edit = saved.edit else { return }
         saved.edit = nil
         draft = edit.stashed
-        isConfirmingEdit = false
     }
 
     var editConfirmation: String {

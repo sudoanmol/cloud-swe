@@ -151,32 +151,38 @@ nonisolated struct QuestionDraft: Hashable, Sendable {
 /// Ephemeral draft state for one `SecretRequest`. The secret `value` is never persisted, never sent through the
 /// outbox, and wiped as soon as submission finishes or the request is dismissed.
 nonisolated struct SecretDraft: Hashable, Sendable {
+    struct HostEditor: Hashable, Sendable {
+        var text: String = ""
+        var error: String?
+    }
+
     var value: String = ""
     var hosts: [String]
-    var isAddingHost: Bool = false
-    var newHostText: String = ""
-    var hostInputError: String?
+    var hostEditor: HostEditor?
 
     init(hosts: [String]) {
         self.hosts = hosts
     }
 
+    var isAddingHost: Bool { hostEditor != nil }
+    var hostInputError: String? { hostEditor?.error }
+
     mutating func removeHost(_ host: String) {
         hosts.removeAll { $0 == host }
-        hostInputError = nil
+        hostEditor?.error = nil
     }
 
     @discardableResult
     mutating func commitNewHost() -> Bool {
-        let trimmed = newHostText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var editor = hostEditor else { return false }
+        let trimmed = editor.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let problem = RequestHostRules.newHostProblem(trimmed, existing: hosts) {
-            hostInputError = problem
+            editor.error = problem
+            hostEditor = editor
             return false
         }
         hosts.append(trimmed)
-        newHostText = ""
-        hostInputError = nil
-        isAddingHost = false
+        hostEditor = nil
         return true
     }
 
@@ -202,11 +208,21 @@ nonisolated enum RequestSubmission: Hashable, Sendable {
     }
 
     case idle
-    case sending(Action)
+    case sending(Action, waitingForConnection: Bool = false)
     case failed(String)
 
     var isSending: Bool {
         if case .sending = self { return true }
+        return false
+    }
+
+    func isSending(_ action: Action) -> Bool {
+        if case .sending(action, _) = self { return true }
+        return false
+    }
+
+    var isWaitingForConnection: Bool {
+        if case .sending(_, let waiting) = self { return waiting }
         return false
     }
 
@@ -232,8 +248,6 @@ final class RequestsModel {
     private var questionDrafts: [QuestionID: QuestionDraft] = [:]
     private var secretDrafts: [SecretRequestID: SecretDraft] = [:]
     private var submissions: [String: RequestSubmission] = [:]
-    /// Sends that are on their way again because the last try got no answer.
-    private var waiting: Set<String> = []
     private var resolvedQuestionIDs: Set<QuestionID> = []
     private var resolvedSecretIDs: Set<SecretRequestID> = []
 
@@ -263,7 +277,7 @@ final class RequestsModel {
             .filter { $0.state == .pending && !resolvedQuestionIDs.contains($0.id) }
             .map(PendingRequestItem.question)
         let openSecrets = secretRequests
-            .filter { $0.state.known == .pending && !resolvedSecretIDs.contains($0.id) }
+            .filter { $0.state.isPending && !resolvedSecretIDs.contains($0.id) }
             .map(PendingRequestItem.secret)
         var items = (openQuestions + openSecrets).sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
         if let focus, let index = items.firstIndex(where: { $0.requestID == focus }), index != 0 {
@@ -272,7 +286,7 @@ final class RequestsModel {
         return items
     }
 
-    /// Drops stale drafts (and wipes any held secret value) when requests leave the session or the session changes.
+    /// Drops stale drafts, cancels stale retries, and wipes any held secret value when requests leave the session or the session changes.
     func sync(sessionID: SessionID, questions: [Question], secretRequests: [SecretRequest]) {
         if sessionID != self.sessionID {
             cancelAll()
@@ -280,23 +294,28 @@ final class RequestsModel {
             questionDrafts.removeAll()
             secretDrafts.removeAll()
             submissions.removeAll()
-            waiting.removeAll()
             resolvedQuestionIDs.removeAll()
             resolvedSecretIDs.removeAll()
             self.sessionID = sessionID
         }
 
         let liveQuestionIDs = Set(questions.filter { $0.state == .pending }.map(\.id))
-        let liveSecretIDs = Set(secretRequests.filter { $0.state.known == .pending }.map(\.id))
+        let liveSecretIDs = Set(secretRequests.filter { $0.state.isPending }.map(\.id))
+        let liveKeys = Set(liveQuestionIDs.map { "q:\($0.rawValue)" })
+            .union(liveSecretIDs.map { "s:\($0.rawValue)" })
 
-        for id in questionDrafts.keys where !liveQuestionIDs.contains(id) {
-            questionDrafts.removeValue(forKey: id)
-            submissions.removeValue(forKey: "q:\(id.rawValue)")
+        for key in Array(tasks.keys) where !liveKeys.contains(key) {
+            tasks.removeValue(forKey: key)?.cancel()
         }
-        for id in secretDrafts.keys where !liveSecretIDs.contains(id) {
+        for key in Array(submissions.keys) where !liveKeys.contains(key) {
+            submissions.removeValue(forKey: key)
+        }
+        for id in Array(questionDrafts.keys) where !liveQuestionIDs.contains(id) {
+            questionDrafts.removeValue(forKey: id)
+        }
+        for id in Array(secretDrafts.keys) where !liveSecretIDs.contains(id) {
             secretDrafts[id]?.wipeValue()
             secretDrafts.removeValue(forKey: id)
-            submissions.removeValue(forKey: "s:\(id.rawValue)")
         }
 
         resolvedQuestionIDs.formIntersection(liveQuestionIDs)
@@ -313,7 +332,9 @@ final class RequestsModel {
     /// A save the server never got stays open, and the card asks for the value again. A decline carries no value, so
     /// it keeps going: the model is shared with the Inbox, where the person may have started it.
     func leave() {
-        for (key, task) in tasks where key.hasPrefix("s:") && submissions[key] == .sending(.save) { task.cancel() }
+        for (key, task) in tasks where key.hasPrefix("s:") && (submissions[key]?.isSending(.save) ?? false) {
+            task.cancel()
+        }
         wipeAllSecrets()
     }
 
@@ -363,11 +384,11 @@ final class RequestsModel {
 
     /// The last try got no answer and the same send is on its way again.
     func isWaitingForConnection(_ questionID: QuestionID) -> Bool {
-        waiting.contains("q:\(questionID.rawValue)")
+        submission(for: questionID).isWaitingForConnection
     }
 
     func isWaitingForConnection(_ secretID: SecretRequestID) -> Bool {
-        waiting.contains("s:\(secretID.rawValue)")
+        submission(for: secretID).isWaitingForConnection
     }
 
     private func clearFailure(forKey key: String) {
@@ -472,7 +493,7 @@ final class RequestsModel {
                         self.submissions[key] = .failed(RequestErrorText.message(for: failure))
                         return
                     }
-                    self.waiting.insert(key)
+                    self.submissions[key] = .sending(action, waitingForConnection: true)
                     do {
                         try await sleep(retryDelay(afterAttempt: attempt))
                     } catch {
@@ -490,7 +511,6 @@ final class RequestsModel {
 
     /// A send is over: it no longer waits, and its task is forgotten. The caller sets what the card shows next.
     private func finish(_ key: String) {
-        waiting.remove(key)
         tasks.removeValue(forKey: key)
         submissions.removeValue(forKey: key)
     }

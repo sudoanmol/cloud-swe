@@ -10,9 +10,6 @@ struct ComposerListening: Equatable {
     let before: String
     var settled = ""
     var volatile = ""
-    /// The person asked to stop and keep the words. A transcriber still getting ready then had nothing to stop, so it
-    /// is stopped as soon as it has started.
-    var isEnding = false
 
     /// The text before, then the settled words; the volatile ones follow in grey.
     var settledText: String { Self.join(before, settled) }
@@ -117,66 +114,76 @@ extension ComposerModel {
 
     /// Starts dictation. Words appear as they are heard; voice never sends by itself.
     func startListening() {
-        guard listening == nil else { return }
+        guard voice == .idle else { return }
+        let id = UUID()
         let transcriber = makeTranscriber()
-        self.transcriber = transcriber
         notice = nil
         wave = DSVoiceWaveTrack(barDuration: VoiceMeter.slot)
-        setListening(ComposerListening(before: text))
-        listenTask = Task {
+        setVoice(.active(ComposerListening(before: text)))
+        let task = Task {
             do {
                 let events = try await transcriber.start()
-                // Getting ready can take a while (the first use asks for the microphone and may download the speech
-                // model), and a stop asked for meanwhile found nothing to stop: the person left the chat, or tapped ✕.
-                // The microphone is on now, so it is turned off here.
-                if self.transcriber !== transcriber { return await transcriber.cancel() }
-                if listening?.isEnding == true { await transcriber.finish() }
+                // Getting ready can take a while; if the person left or tapped ✕ meanwhile, turn the mic off here.
+                guard voiceRuntime?.id == id else { return await transcriber.cancel() }
+                if case .ending = voice { await transcriber.finish() }
                 for try await event in events {
-                    hear(event)
+                    hear(event, id: id)
                 }
+                // Stream ended on its own (or after finish()): commit heard words and leave dictation cleanly.
+                commitVoice(id: id)
             } catch {
-                guard let listening, self.transcriber === transcriber else { return }
-                text = listening.fullText
-                setListening(nil)
-                self.transcriber = nil
-                // A transcriber stopped while it was getting ready gives up with a cancellation: nothing went wrong.
-                if !(error is CancellationError) { notice = Self.message(for: error) }
+                commitVoice(id: id, error: error)
             }
         }
+        voiceRuntime = VoiceRuntime(id: id, transcriber: transcriber, task: task)
     }
 
-    /// ✓: keeps every word heard in the composer.
+    /// ✓: keeps every word heard in the composer. Re-entry while ending is a no-op.
     func finishListening() async {
-        guard var ending = listening, let transcriber else { return }
-        ending.isEnding = true
-        setListening(ending)
-        await transcriber.finish()
-        await listenTask?.value
-        guard self.transcriber === transcriber, let listening else { return }
-        text = listening.fullText
-        setListening(nil)
-        self.transcriber = nil
-        listenTask = nil
+        guard case .active(let state) = voice, let runtime = voiceRuntime else { return }
+        setVoice(.ending(state))
+        await runtime.transcriber.finish()
+        await runtime.task.value
+        commitVoice(id: runtime.id)
     }
 
     /// ✕: throws the words away.
     func cancelListening() {
-        guard listening != nil else { return }
-        setListening(nil)
-        let transcriber = self.transcriber
-        self.transcriber = nil
-        listenTask?.cancel()
-        listenTask = nil
-        Task { await transcriber?.cancel() }
+        guard voice != .idle else { return }
+        setVoice(.idle)
+        let runtime = voiceRuntime
+        voiceRuntime = nil
+        runtime?.task.cancel()
+        if let transcriber = runtime?.transcriber {
+            Task { await transcriber.cancel() }
+        }
     }
 
-    private func hear(_ event: TranscriptionEvent) {
-        guard var listening else { return }
+    private func commitVoice(id: UUID, error: (any Error)? = nil) {
+        guard voiceRuntime?.id == id, let state = listening else { return }
+        text = state.fullText
+        setVoice(.idle)
+        voiceRuntime = nil
+        // A transcriber stopped while it was getting ready gives up with a cancellation: nothing went wrong.
+        if let error, !(error is CancellationError) { notice = Self.message(for: error) }
+    }
+
+    private func hear(_ event: TranscriptionEvent, id: UUID) {
+        guard voiceRuntime?.id == id else { return }
         switch event {
         case .words(let settled, let volatile):
-            listening.settled = settled
-            listening.volatile = volatile
-            setListening(listening)
+            switch voice {
+            case .active(var state):
+                state.settled = settled
+                state.volatile = volatile
+                setVoice(.active(state))
+            case .ending(var state):
+                state.settled = settled
+                state.volatile = volatile
+                setVoice(.ending(state))
+            case .idle:
+                break
+            }
         case .level(let level):
             // The wave reads its track once a frame, so a level changes nothing the composer observes.
             wave.hear(level)

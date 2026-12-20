@@ -287,7 +287,7 @@ struct RequestsModelTests {
         let task = try #require(model.submitQuestion(question))
         await gate.arrived()
         #expect(model.isWaitingForConnection(question.id))
-        #expect(model.submission(for: question.id) == .sending(.answer))
+        #expect(model.submission(for: question.id) == .sending(.answer, waitingForConnection: true))
         #expect(model.submitQuestion(question) == nil, "a second tap is not a second send")
 
         gate.release()
@@ -301,7 +301,7 @@ struct RequestsModelTests {
 
         model.updateSecretDraft(for: secret) { draft in
             draft.removeHost("evil.example.com")
-            draft.newHostText = "files.stripe.com"
+            draft.hostEditor = SecretDraft.HostEditor(text: "files.stripe.com")
             let added = draft.commitNewHost()
             #expect(added)
             draft.value = "test-placeholder-value"
@@ -316,8 +316,11 @@ struct RequestsModelTests {
 
         let updated = try await service.session(session.id)
         let stored = try #require(updated.secretRequests.first(where: { $0.id == secret.id }))
-        #expect(stored.state.known == .provided)
-        #expect(stored.confirmedHosts == ["api.stripe.com", "files.stripe.com"])
+        guard case .provided(let confirmedHosts, _) = stored.state else {
+            Issue.record("Expected provided secret state, got \(stored.state)")
+            return
+        }
+        #expect(confirmedHosts == ["api.stripe.com", "files.stripe.com"])
     }
 
     @Test func decliningSecretWipesTypedValueImmediately() async throws {
@@ -338,7 +341,10 @@ struct RequestsModelTests {
 
         let updated = try await service.session(session.id)
         let stored = try #require(updated.secretRequests.first(where: { $0.id == secret.id }))
-        #expect(stored.state.known == .declined)
+        guard case .declined = stored.state else {
+            Issue.record("Expected declined secret state, got \(stored.state)")
+            return
+        }
     }
 
     @Test func secretNoAnswerSendsTheSameValueAgainThenWipesIt() async throws {
@@ -472,7 +478,7 @@ struct RequestsModelTests {
         )
         let providedSecret = Sample.secretRequest(
             id: SecretRequestID(Sample.uuid(304)),
-            state: .provided,
+            state: .provided(confirmedHosts: ["api.stripe.com"], decidedAt: Sample.now),
             createdAt: Sample.ago(minutes: 15)
         )
 
@@ -520,6 +526,26 @@ struct RequestsModelTests {
         gate.release()
         await task.value
         #expect(service.calls(to: .answerSecretRequest).count == 1, "cancelled task must not retry after session switch")
+    }
+
+    @Test func syncCancelsInFlightRetryWhenRequestLeavesSameSession() async throws {
+        let secret = Sample.secretRequest()
+        let gate = SampleGate()
+        let (session, service, model) = makeRig(secretRequests: [secret], sleep: { _ in try await gate.pass() })
+        service.onNext(.answerSecretRequest, .fail(.noAnswer))
+        model.updateSecretDraft(for: secret) { $0.value = "resolved-elsewhere" }
+
+        let task = try #require(model.saveSecret(secret))
+        await gate.arrived()
+
+        // The request was answered on another device, so the session snapshot no longer lists it as pending.
+        model.sync(sessionID: session.id, questions: [], secretRequests: [])
+        #expect(model.submission(for: secret.id) == .idle)
+        #expect(!model.isWaitingForConnection(secret.id))
+
+        gate.release()
+        await task.value
+        #expect(service.calls(to: .answerSecretRequest).count == 1, "sync must cancel retry for resolved request")
     }
 
     @Test func modelDeallocatesWhenActiveTaskIsInFlight() {

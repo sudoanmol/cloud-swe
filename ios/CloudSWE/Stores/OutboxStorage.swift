@@ -7,117 +7,218 @@ import os
 /// post-restart replays send the exact same request. Image files sit alongside `item.json` inside the item's folder
 /// and are written before `item.json`, so an interrupted write leaves no `item.json` to load.
 nonisolated struct OutboxRecord: Hashable, Sendable, Codable {
-    enum Kind: Hashable, Sendable, Codable {
-        case createSession
-        case submitMessage(session: SessionID, conversation: ConversationID)
-        case cancelRun(session: SessionID, conversation: ConversationID)
-        case rewind(session: SessionID, conversation: ConversationID)
+    struct StoredFile: Hashable, Sendable, Codable {
+        let mediaType: ImageMediaType
+        let filename: String
+        var uploaded: Bool
     }
 
     struct StoredImage: Hashable, Sendable, Codable {
         let id: AttachmentID
-        let modelMediaType: ImageMediaType
-        let modelFilename: String
-        var uploadedModel: Bool
-        let originalMediaType: ImageMediaType?
-        let originalFilename: String?
-        var uploadedOriginal: Bool
+        var model: StoredFile
+        var original: StoredFile?
     }
 
-    /// A message that goes once the record's own request is answered, kept in the same record so the two are one
-    /// intent: a new chat's first message after its creation, an edited message after the rewind before it, or a
-    /// queued message steered now after the cancel that withdraws it. After a restart the outbox finishes the first
-    /// request and then sends the message, so a kill in between never leaves an empty chat, a cut conversation or a
-    /// withdrawn message without its new message. Its images are the record's `images`, uploaded once the message's
-    /// conversation is known.
-    struct FollowUp: Hashable, Sendable, Codable {
-        let operationId: OperationID
-        /// The message's UTF-8 JSON, encoded once like `requestBody`.
-        let requestBody: Data
-        /// On a cancel: the queued message it withdraws. The follow-up goes only if the cancel gave that one back;
-        /// if its turn started first, the follow-up is dropped and the message runs as it was.
-        var withdrawing: OperationID?
-        /// Where the message goes, set from the first request's answer: the new chat, the rewind's new conversation,
-        /// or the cancel's own.
-        var session: SessionID?
-        var conversation: ConversationID?
+    struct StartChat: Hashable, Sendable, Codable {
+        enum Phase: Hashable, Sendable, Codable {
+            case creating
+            case sendingMessage(to: ConversationRef)
+        }
 
-        var target: ConversationRef? {
-            guard let session, let conversation else { return nil }
-            return ConversationRef(session: session, conversation: conversation)
+        let requestBody: Data
+        let messageId: OperationID
+        let messageBody: Data
+        var images: [StoredImage]
+        var phase: Phase = .creating
+
+        var created: ConversationRef? {
+            if case .sendingMessage(let target) = phase { target } else { nil }
+        }
+    }
+
+    struct Rewind: Hashable, Sendable, Codable {
+        enum Phase: Hashable, Sendable, Codable {
+            case rewinding
+            case sendingMessage(to: ConversationRef)
+        }
+
+        let conversation: ConversationRef
+        let requestBody: Data
+        let messageId: OperationID
+        let messageBody: Data
+        var images: [StoredImage]
+        var phase: Phase = .rewinding
+
+        var rewound: ConversationRef? {
+            if case .sendingMessage(let target) = phase { target } else { nil }
+        }
+    }
+
+    struct SteerNow: Hashable, Sendable, Codable {
+        enum Phase: Hashable, Sendable, Codable {
+            case withdrawing
+            case sendingSteer
+        }
+
+        let conversation: ConversationRef
+        let requestBody: Data
+        let queued: OperationID
+        let messageId: OperationID
+        let messageBody: Data
+        var phase: Phase = .withdrawing
+
+        var isWithdrawn: Bool { phase == .sendingSteer }
+    }
+
+    enum Payload: Hashable, Sendable, Codable {
+        case createSession(requestBody: Data)
+        case submitMessage(conversation: ConversationRef, requestBody: Data, images: [StoredImage])
+        case cancelRun(conversation: ConversationRef, requestBody: Data)
+        case startChat(StartChat)
+        case rewind(Rewind)
+        case steerNow(SteerNow)
+
+        /// Whether another enqueue with `other` represents the exact same initial intent (ignoring progress flags).
+        func matchesIntent(of other: Payload) -> Bool {
+            switch (self, other) {
+            case (.createSession(let a), .createSession(let b)):
+                a == b
+            case (.submitMessage(let ca, let ra, let ia), .submitMessage(let cb, let rb, let ib)):
+                ca == cb && ra == rb && ia.map(\.id) == ib.map(\.id)
+            case (.cancelRun(let ca, let ra), .cancelRun(let cb, let rb)):
+                ca == cb && ra == rb
+            case (.startChat(let a), .startChat(let b)):
+                a.requestBody == b.requestBody && a.messageId == b.messageId && a.messageBody == b.messageBody
+                    && a.images.map(\.id) == b.images.map(\.id)
+            case (.rewind(let a), .rewind(let b)):
+                a.conversation == b.conversation && a.requestBody == b.requestBody && a.messageId == b.messageId
+                    && a.messageBody == b.messageBody && a.images.map(\.id) == b.images.map(\.id)
+            case (.steerNow(let a), .steerNow(let b)):
+                a.conversation == b.conversation && a.requestBody == b.requestBody && a.queued == b.queued
+                    && a.messageId == b.messageId && a.messageBody == b.messageBody
+            default:
+                false
+            }
         }
     }
 
     let sequence: UInt64
     let operationId: OperationID
     let createdAt: Date
-    let kind: Kind
-    /// UTF-8 JSON bytes produced once by `JSONEncoder.cloudSWE`.
-    let requestBody: Data
-    var images: [StoredImage]
-    /// On a `createSession` that starts a chat, on every `rewind` (the edited message), and on a `cancelRun` that
-    /// steers a queued message now (the steer).
-    var followUp: FollowUp?
+    var payload: Payload
+
+    var images: [StoredImage] {
+        get {
+            switch payload {
+            case .submitMessage(_, _, let images): images
+            case .startChat(let start): start.images
+            case .rewind(let rewind): rewind.images
+            case .createSession, .cancelRun, .steerNow: []
+            }
+        }
+        set {
+            switch payload {
+            case .submitMessage(let conversation, let requestBody, _):
+                payload = .submitMessage(conversation: conversation, requestBody: requestBody, images: newValue)
+            case .startChat(var start):
+                start.images = newValue
+                payload = .startChat(start)
+            case .rewind(var rewind):
+                rewind.images = newValue
+                payload = .rewind(rewind)
+            case .createSession, .cancelRun, .steerNow:
+                break
+            }
+        }
+    }
+
+    var followUpId: OperationID? {
+        switch payload {
+        case .startChat(let start): start.messageId
+        case .rewind(let rewind): rewind.messageId
+        case .steerNow(let steer): steer.messageId
+        case .createSession, .submitMessage, .cancelRun: nil
+        }
+    }
+
+    var isFollowUpPhase: Bool {
+        switch payload {
+        case .startChat(let start): start.created != nil
+        case .rewind(let rewind): rewind.rewound != nil
+        case .steerNow(let steer): steer.isWithdrawn
+        case .createSession, .submitMessage, .cancelRun: false
+        }
+    }
 
     /// The session the images go to: the message's, or a follow-up's once its conversation is known.
     var imageSession: SessionID? {
-        switch kind {
-        case .submitMessage(let session, _): session
-        case .createSession, .rewind: followUp?.session
-        case .cancelRun: nil
+        switch payload {
+        case .submitMessage(let conversation, _, _): conversation.session
+        case .startChat(let start): start.created?.session
+        case .rewind(let rewind): rewind.rewound?.session
+        case .createSession, .cancelRun, .steerNow: nil
         }
     }
 
     var conversation: ConversationRef? {
-        switch kind {
-        case .createSession:
-            followUp?.target
-        case .submitMessage(let session, let conversation),
-             .cancelRun(let session, let conversation),
-             .rewind(let session, let conversation):
-            ConversationRef(session: session, conversation: conversation)
+        switch payload {
+        case .createSession: nil
+        case .submitMessage(let conversation, _, _), .cancelRun(let conversation, _): conversation
+        case .startChat(let start): start.created
+        case .rewind(let rewind): rewind.conversation
+        case .steerNow(let steer): steer.conversation
+        }
+    }
+
+    /// Advances a two-phase record once its first request is answered. Returns false if the record has no follow-up.
+    mutating func advanceFollowUp(to target: ConversationRef) -> Bool {
+        switch payload {
+        case .startChat(var start):
+            start.phase = .sendingMessage(to: target)
+            payload = .startChat(start)
+            return true
+        case .rewind(var rewind):
+            rewind.phase = .sendingMessage(to: target)
+            payload = .rewind(rewind)
+            return true
+        case .steerNow(var steer):
+            steer.phase = .sendingSteer
+            payload = .steerNow(steer)
+            return true
+        case .createSession, .submitMessage, .cancelRun:
+            return false
         }
     }
 
     /// Reconstructs the exact Swift request value from the saved JSON bytes.
     func decodedItemKind() throws -> OutboxItem.Kind {
         let decoder = JSONDecoder.cloudSWE
-        switch kind {
-        case .createSession:
-            let decoded = try decoder.decode(CreateSessionRequest.self, from: requestBody)
-            guard let followUp else { return .createSession(decoded) }
-            let message = try decoder.decode(SubmitMessageRequest.self, from: followUp.requestBody)
-            return .startChat(
-                request: decoded, message: message, imageIDs: images.map(\.id),
-                created: followUp.target)
-        case .submitMessage(let session, let conversation):
+        switch payload {
+        case .createSession(let requestBody):
+            return .createSession(try decoder.decode(CreateSessionRequest.self, from: requestBody))
+        case .submitMessage(let conversation, let requestBody, let images):
             let decoded = try decoder.decode(SubmitMessageRequest.self, from: requestBody)
-            return .submitMessage(
-                conversation: ConversationRef(session: session, conversation: conversation),
-                request: decoded,
-                imageIDs: images.map(\.id)
-            )
-        case .cancelRun(let session, let conversation):
+            return .submitMessage(conversation: conversation, request: decoded, imageIDs: images.map(\.id))
+        case .cancelRun(let conversation, let requestBody):
             let decoded = try decoder.decode(CancelRunRequest.self, from: requestBody)
-            let chat = ConversationRef(session: session, conversation: conversation)
-            guard let followUp else { return .cancelRun(conversation: chat, request: decoded) }
-            guard let queued = followUp.withdrawing else {
-                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "A steer without its message"))
-            }
-            let message = try decoder.decode(SubmitMessageRequest.self, from: followUp.requestBody)
-            return .steerNow(
-                conversation: chat, cancel: decoded, queued: queued, message: message,
-                withdrawn: followUp.target != nil)
-        case .rewind(let session, let conversation):
-            let decoded = try decoder.decode(RewindRequest.self, from: requestBody)
-            guard let followUp else {
-                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "A rewind without its message"))
-            }
-            let message = try decoder.decode(SubmitMessageRequest.self, from: followUp.requestBody)
+            return .cancelRun(conversation: conversation, request: decoded)
+        case .startChat(let start):
+            let request = try decoder.decode(CreateSessionRequest.self, from: start.requestBody)
+            let message = try decoder.decode(SubmitMessageRequest.self, from: start.messageBody)
+            return .startChat(
+                request: request, message: message, imageIDs: start.images.map(\.id), created: start.created)
+        case .rewind(let rewind):
+            let request = try decoder.decode(RewindRequest.self, from: rewind.requestBody)
+            let message = try decoder.decode(SubmitMessageRequest.self, from: rewind.messageBody)
             return .rewind(
-                conversation: ConversationRef(session: session, conversation: conversation),
-                request: decoded, message: message, imageIDs: images.map(\.id),
-                rewound: followUp.target)
+                conversation: rewind.conversation, request: request, message: message,
+                imageIDs: rewind.images.map(\.id), rewound: rewind.rewound)
+        case .steerNow(let steer):
+            let cancel = try decoder.decode(CancelRunRequest.self, from: steer.requestBody)
+            let message = try decoder.decode(SubmitMessageRequest.self, from: steer.messageBody)
+            return .steerNow(
+                conversation: steer.conversation, cancel: cancel, queued: steer.queued, message: message,
+                withdrawn: steer.isWithdrawn)
         }
     }
 }
@@ -165,10 +266,10 @@ nonisolated struct OutboxStorage: Sendable {
 
         do {
             for (stored, image) in zip(record.images, images) {
-                let modelURL = folder.appending(component: stored.modelFilename, directoryHint: .notDirectory)
+                let modelURL = folder.appending(component: stored.model.filename, directoryHint: .notDirectory)
                 try image.model.data.write(to: modelURL, options: Self.writeOptions)
-                if let original = image.original, let originalFilename = stored.originalFilename {
-                    let originalURL = folder.appending(component: originalFilename, directoryHint: .notDirectory)
+                if let original = image.original, let storedOriginal = stored.original {
+                    let originalURL = folder.appending(component: storedOriginal.filename, directoryHint: .notDirectory)
                     try original.data.write(to: originalURL, options: Self.writeOptions)
                 }
             }
@@ -215,14 +316,14 @@ nonisolated struct OutboxStorage: Sendable {
     func readImages(of record: OutboxRecord) async -> [OutboxImage]? {
         do {
             return try record.images.map { stored in
-                let model = try Data(contentsOf: fileURL(for: record.operationId, filename: stored.modelFilename))
-                var original: OutboxImageFile?
-                if let filename = stored.originalFilename, let type = stored.originalMediaType {
-                    original = OutboxImageFile(
-                        data: try Data(contentsOf: fileURL(for: record.operationId, filename: filename)), mediaType: type)
+                let model = try Data(contentsOf: fileURL(for: record.operationId, filename: stored.model.filename))
+                let original = try stored.original.map { file in
+                    OutboxImageFile(
+                        data: try Data(contentsOf: fileURL(for: record.operationId, filename: file.filename)),
+                        mediaType: file.mediaType)
                 }
                 return OutboxImage(
-                    id: stored.id, model: OutboxImageFile(data: model, mediaType: stored.modelMediaType),
+                    id: stored.id, model: OutboxImageFile(data: model, mediaType: stored.model.mediaType),
                     original: original)
             }
         } catch {
@@ -290,22 +391,22 @@ nonisolated struct OutboxStorage: Sendable {
             let prefix = "\(index)-\(safeFilename(image.id.rawValue))"
             return OutboxRecord.StoredImage(
                 id: image.id,
-                modelMediaType: image.model.mediaType,
-                modelFilename: "\(prefix)-model.bin",
-                uploadedModel: false,
-                originalMediaType: image.original?.mediaType,
-                originalFilename: image.original == nil ? nil : "\(prefix)-original.bin",
-                uploadedOriginal: image.original == nil
+                model: OutboxRecord.StoredFile(
+                    mediaType: image.model.mediaType, filename: "\(prefix)-model.bin", uploaded: false),
+                original: image.original.map {
+                    OutboxRecord.StoredFile(
+                        mediaType: $0.mediaType, filename: "\(prefix)-original.bin", uploaded: false)
+                }
             )
         }
     }
 
     private func hasAllImageFiles(for record: OutboxRecord, in folder: URL, fileManager: FileManager) -> Bool {
         for image in record.images {
-            let modelPath = folder.appending(component: image.modelFilename, directoryHint: .notDirectory).path(percentEncoded: false)
+            let modelPath = folder.appending(component: image.model.filename, directoryHint: .notDirectory).path(percentEncoded: false)
             if !fileManager.fileExists(atPath: modelPath) { return false }
-            if let originalFilename = image.originalFilename {
-                let originalPath = folder.appending(component: originalFilename, directoryHint: .notDirectory).path(percentEncoded: false)
+            if let original = image.original {
+                let originalPath = folder.appending(component: original.filename, directoryHint: .notDirectory).path(percentEncoded: false)
                 if !fileManager.fileExists(atPath: originalPath) { return false }
             }
         }

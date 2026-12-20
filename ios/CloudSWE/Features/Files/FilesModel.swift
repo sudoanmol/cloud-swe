@@ -5,14 +5,18 @@ import Observation
 /// refresh; a search is sent after typing pauses. Nothing is read on a timer.
 @Observable
 final class FilesModel {
+    struct ActiveSearch {
+        let query: String
+        let read: SandboxRead<FileSearchResult>
+    }
+
     /// The folder, relative to the workspace root. Empty is the root.
     let path: String
     let folder: SandboxRead<DirectoryListing>
     /// What the search field holds.
     var text: String
-    /// The newest search sent, or nil while the field is empty.
-    private(set) var search: SandboxRead<FileSearchResult>?
-    private(set) var searchedQuery: String?
+    /// The newest search sent, paired with the query it searched for, or nil while the field is empty.
+    private(set) var activeSearch: ActiveSearch?
 
     static let debounce: Duration = .milliseconds(300)
 
@@ -33,6 +37,9 @@ final class FilesModel {
         folder = SandboxRead { try await service.files(in: session, FilePathQuery(path: path)) }
     }
 
+    var search: SandboxRead<FileSearchResult>? { activeSearch?.read }
+    var searchedQuery: String? { activeSearch?.query }
+
     /// The text as it is sent: trimmed, and cut to what the server accepts.
     var query: String {
         String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(FileLimits.query))
@@ -47,7 +54,7 @@ final class FilesModel {
 
     /// Pull to refresh: the search when one is showing, otherwise the folder.
     func refresh() async {
-        if isSearching, let search { await search.load() } else { await folder.load() }
+        if isSearching, let activeSearch { await activeSearch.read.load() } else { await folder.load() }
     }
 
     /// Run for each new `query`, after cancelling the run for the one before. An empty field drops the results at once,
@@ -55,17 +62,19 @@ final class FilesModel {
     func queryChanged() async {
         let query = query
         guard !query.isEmpty else {
-            search = nil
-            searchedQuery = nil
+            activeSearch = nil
             return
         }
-        if searchedQuery == query, let search, search.value != nil, search.failure == nil { return }
+        if let activeSearch, activeSearch.query == query,
+            activeSearch.read.value != nil, activeSearch.read.failure == nil
+        {
+            return
+        }
         do { try await sleep(Self.debounce) } catch { return }
         let read = SandboxRead { [service, session] in
             try await service.searchFiles(in: session, FileSearchQuery(query: query))
         }
-        search = read
-        searchedQuery = query
+        activeSearch = ActiveSearch(query: query, read: read)
         await read.load()
     }
 }

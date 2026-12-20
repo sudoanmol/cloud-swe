@@ -11,47 +11,60 @@ import os
 final class CodeViewerPool {
     static let shared = CodeViewerPool()
 
-    private var kept: CodeViewerPage?
-    private var isLent = false
+    private enum Slot {
+        case empty
+        case available(CodeViewerPage)
+        case lent(CodeViewerPage)
+    }
+
+    private var slot: Slot = .empty
     private var made = 0
 
     /// Starts the page loading, if it isn't already. `language` is a file's grammar, which it then loads too.
     func prepare(language: String? = nil) {
-        guard !isLent else { return }
-        let page = keptPage()
-        page.loadIfNeeded()
+        let page: CodeViewerPage
+        switch slot {
+        case .lent:
+            return
+        case .available(let kept):
+            page = kept
+            page.loadIfNeeded()
+        case .empty:
+            page = make(attachment: .parked(needsReload: false))
+            slot = .available(page)
+        }
         if let language { page.show(CodeViewerRequest(language: language)) }
     }
 
     func take() -> CodeViewerPage {
-        guard !isLent else { return make() }
-        isLent = true
-        let page = keptPage()
-        page.loadIfNeeded()
-        return page
+        switch slot {
+        case .lent:
+            return make(attachment: .attached)
+        case .available(let kept):
+            slot = .lent(kept)
+            kept.attach()
+            return kept
+        case .empty:
+            let page = make(attachment: .attached)
+            slot = .lent(page)
+            return page
+        }
     }
 
     /// Takes a page back from a viewer that left: the kept one is emptied for the next viewer, another is closed.
     func giveBack(_ page: CodeViewerPage) {
         page.onEvent = nil
-        guard page === kept else {
+        guard case .lent(let kept) = slot, page === kept else {
             page.close()
             return
         }
-        page.clear()
-        isLent = false
+        page.park()
+        slot = .available(kept)
     }
 
-    private func keptPage() -> CodeViewerPage {
-        if let kept { return kept }
-        let page = make()
-        kept = page
-        return page
-    }
-
-    private func make() -> CodeViewerPage {
+    private func make(attachment: CodeViewerPage.Attachment) -> CodeViewerPage {
         made += 1
-        return CodeViewerPage(number: made)
+        return CodeViewerPage(number: made, attachment: attachment)
     }
 }
 
@@ -59,6 +72,12 @@ final class CodeViewerPool {
 /// scheme only, every other navigation is refused, and its store keeps nothing on disk. The app sends data as JSON
 /// arguments, never as markup.
 final class CodeViewerPage: NSObject, WKNavigationDelegate {
+    enum Attachment {
+        case attached
+        case parked(needsReload: Bool)
+        case closed
+    }
+
     let webView: WKWebView
     /// The screen showing the page; nil while the pool keeps it.
     var onEvent: ((CodeViewerEvent) -> Void)?
@@ -66,9 +85,9 @@ final class CodeViewerPage: NSObject, WKNavigationDelegate {
     private var sender: CodeViewerSender
     /// Numbers the pages in the log, to tell two apart.
     private let number: Int
-    private var needsLoad = false
+    private var attachment: Attachment
 
-    init(number: Int) {
+    init(number: Int, attachment: Attachment = .attached) {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.setURLSchemeHandler(CodeViewerSchemeHandler(), forURLScheme: CodeViewerSchemeHandler.scheme)
@@ -89,6 +108,7 @@ final class CodeViewerPage: NSObject, WKNavigationDelegate {
         #endif
         self.webView = webView
         self.number = number
+        self.attachment = attachment
         sender = CodeViewerSender { [weak webView] command, arguments in
             webView?.callAsyncJavaScript("window.codeViewer.\(command)", arguments: arguments, in: nil, in: .page) {
                 if case let .failure(error) = $0 { CodeViewerLog.log.error("Code viewer command failed: \(error)") }
@@ -105,18 +125,27 @@ final class CodeViewerPage: NSObject, WKNavigationDelegate {
         sender.show(request)
     }
 
-    func clear() {
+    func attach() {
+        let shouldReload = if case .parked(let needsReload) = attachment { needsReload } else { false }
+        attachment = .attached
+        if shouldReload { load() }
+    }
+
+    func park() {
         sender.clear()
+        if case .closed = attachment { return }
+        attachment = .parked(needsReload: false)
     }
 
     func loadIfNeeded() {
-        guard needsLoad else { return }
-        needsLoad = false
+        guard case .parked(needsReload: true) = attachment else { return }
+        attachment = .parked(needsReload: false)
         load()
     }
 
     /// The page is going for good: its handler goes with it, and it loads nothing more.
     func close() {
+        attachment = .closed
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "codeViewer")
         webView.navigationDelegate = nil
         webView.stopLoading()
@@ -153,10 +182,13 @@ final class CodeViewerPage: NSObject, WKNavigationDelegate {
     /// again at once and hears everything afresh; a kept page waits until a screen takes it.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         sender.pageLost()
-        if onEvent == nil {
-            needsLoad = true
-        } else {
+        switch attachment {
+        case .attached:
             load()
+        case .parked:
+            attachment = .parked(needsReload: true)
+        case .closed:
+            break
         }
     }
 

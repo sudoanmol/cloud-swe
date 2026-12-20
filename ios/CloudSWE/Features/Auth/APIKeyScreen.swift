@@ -17,11 +17,16 @@ struct APIKeyScreen: View {
     @Environment(Navigator.self) private var navigator
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    private enum Activity {
+        case idle
+        case saving
+        case confirmingRemove
+        case removing
+    }
+
     @State private var draft: String
     @State private var isReplacing = false
-    @State private var isSaving = false
-    @State private var isRemoving = false
-    @State private var isConfirmingRemove = false
+    @State private var activity: Activity = .idle
     @State private var failure: String?
     @State private var started = false
     @FocusState private var isFieldFocused: Bool
@@ -55,8 +60,16 @@ struct APIKeyScreen: View {
             started = true
             await save()
         }
+        .onChange(of: status?.source.known) { _, source in
+            if source != .client { isReplacing = false }
+        }
         .confirmationDialog(
-            "Remove your key?", isPresented: $isConfirmingRemove, titleVisibility: .visible
+            "Remove your key?",
+            isPresented: Binding(
+                get: { activity == .confirmingRemove },
+                set: { if !$0 && activity == .confirmingRemove { activity = .idle } }
+            ),
+            titleVisibility: .visible
         ) {
             Button("Remove key", role: .destructive) { Task { await remove() } }
             Button("Cancel", role: .cancel) {}
@@ -68,6 +81,8 @@ struct APIKeyScreen: View {
     // MARK: State
 
     private var status: ModelCredentialStatus? { store.status.value }
+    private var isSaving: Bool { activity == .saving }
+    private var isRemoving: Bool { activity == .removing }
 
     /// A key this person saved, which is the only one there is to remove.
     private var hasSavedKey: Bool {
@@ -288,7 +303,7 @@ struct APIKeyScreen: View {
                 }
 
                 AuthTextButton("Remove key", color: DSColor.statusError) {
-                    isConfirmingRemove = true
+                    if activity == .idle { activity = .confirmingRemove }
                 }
                 .disabled(isRemoving)
             }
@@ -331,9 +346,9 @@ struct APIKeyScreen: View {
     // MARK: Actions
 
     private func save() async {
-        guard !isSaving, APIKeyInput.isUsable(draft) else { return }
+        guard activity == .idle, APIKeyInput.isUsable(draft) else { return }
         let key = APIKeyInput.normalized(draft)
-        isSaving = true
+        activity = .saving
         failure = nil
         do {
             try await store.set(key)
@@ -343,12 +358,12 @@ struct APIKeyScreen: View {
             failure = AuthCopy.serviceFailure(error)
         }
         draft = ""
-        isSaving = false
+        activity = .idle
     }
 
     private func remove() async {
-        guard !isRemoving else { return }
-        isRemoving = true
+        guard activity == .idle || activity == .confirmingRemove else { return }
+        activity = .removing
         failure = nil
         do {
             try await store.delete()
@@ -356,7 +371,7 @@ struct APIKeyScreen: View {
         } catch {
             failure = AuthCopy.serviceFailure(error)
         }
-        isRemoving = false
+        activity = .idle
     }
 }
 

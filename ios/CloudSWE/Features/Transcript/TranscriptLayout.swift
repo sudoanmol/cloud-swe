@@ -53,7 +53,7 @@ nonisolated enum TranscriptLayout {
         guard let entry = entries.last(where: { $0.personText != nil }),
             case .message(let message) = entry.body, let text = entry.personText,
             !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-            !QuestionAnswers.isAnswer(text), !SecretRequestOutcomes.isOutcome(text)
+            !entry.isServerWritten
         else { return nil }
         let images = message.content.compactMap { block -> AttachmentID? in
             if case .image(let image) = block { image.attachmentId } else { nil }

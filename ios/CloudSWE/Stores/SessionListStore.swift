@@ -352,7 +352,7 @@ nonisolated extension Session {
     /// The questions and secret requests still waiting on the user, which `SessionSummary.openRequests` counts.
     var pendingRequests: [InboxItem.Request] {
         questions.filter { $0.state == .pending }.map(InboxItem.Request.question)
-            + secretRequests.filter { $0.state.known == .pending }.map(InboxItem.Request.secret)
+            + secretRequests.filter { $0.state.isPending }.map(InboxItem.Request.secret)
     }
 }
 

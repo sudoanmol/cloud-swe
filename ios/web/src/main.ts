@@ -23,11 +23,9 @@ if (root === null) throw new Error('index.html has no #root');
 
 let list: DiffList | undefined;
 let footer: HTMLElement | undefined;
-let waitingForRender = false;
 
-// The number of the content shown last. `rendered` carries it, so the app can tell this content's first draw from
-// the last one's when the page moves to another screen.
-let seq = 0;
+// Sequence number of the render currently awaiting `onPostRender`, or null when idle.
+let pendingRenderSeq: number | null = null;
 
 // T3 Code's options where they fit a phone (apps/web/src/components/DiffPanel.tsx): one column, no word-level
 // highlights, sticky file headers, files flush against each other. Everything else is the library's own look.
@@ -45,10 +43,10 @@ const viewer = new CodeView<undefined, undefined>({
   renderHeaderMetadata: (_file, context) => list?.metadata(context.item.id),
   renderCodeViewFooter: () => footer,
   onPostRender: () => {
-    if (!waitingForRender) return;
-    waitingForRender = false;
+    if (pendingRenderSeq === null) return;
+    const shown = pendingRenderSeq;
+    pendingRenderSeq = null;
     // Two frames: the rows are in the DOM, then painted.
-    const shown = seq;
     requestAnimationFrame(() => requestAnimationFrame(() => post({ type: 'rendered', seq: shown })));
   },
 });
@@ -71,12 +69,11 @@ function preload(langs: string[]): void {
 preload([]);
 
 function show(items: CodeViewItem<undefined>[], footerText: string | null, shown: number): void {
-  seq = shown;
   footer ??= document.createElement('div');
   footer.className = 'list-footer';
   footer.textContent = footerText ?? '';
   footer.hidden = footerText === null;
-  waitingForRender = items.length > 0;
+  pendingRenderSeq = items.length > 0 ? shown : null;
   viewer.setItems(items);
 
   if (items.length === 0) post({ type: 'rendered', seq: shown });
@@ -120,7 +117,7 @@ const api = {
   // Empties the page when its screen goes, so the next screen that takes it starts blank, at the top.
   clear(): void {
     list = undefined;
-    waitingForRender = false;
+    pendingRenderSeq = null;
     viewer.clearSelectedLines();
     viewer.setItems([]);
     root.scrollTop = 0;

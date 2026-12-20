@@ -99,4 +99,26 @@ struct AppModelOutboxTests {
         #expect(app.chat(session.id).composer.notice == ComposerModel.message(for: refusal))
         #expect(app.outbox.pending.isEmpty)
     }
+
+    @Test func chatModelOpenFailureDoesNotOverwriteStoreOpenedMeanwhile() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "app-model-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Empty state so `service.session(session.id)` throws `.sessionNotFound` once released.
+        let service = SampleService(SampleState())
+        let session = SampleState.darkModeChat
+        let gate = service.holdNext(.session)
+        let app = AppModel(auth: FlagAuth(), service: service, outboxDirectory: folder)
+        let model = app.chat(session.id)
+
+        let opening = Task { await model.open() }
+        await gate.arrived()
+        // Meanwhile, creation/handoff opens the store directly, and the in-flight GET then fails.
+        model.open(created: session)
+        let openedStore = try #require(model.store)
+        gate.release()
+        await opening.value
+
+        #expect(model.store === openedStore)
+        #expect(model.failure == nil)
+    }
 }

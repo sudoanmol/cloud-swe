@@ -54,16 +54,13 @@ private enum RequestsGallery {
                     hosts: ["api.stripe.com", "files.stripe.com"],
                     header: "X-Stripe-Key",
                     reason: "To call Stripe's test API from the checkout route.",
-                    state: Open(.pending),
-                    confirmedHosts: nil,
                     createdAt: Sample.ago(minutes: 2),
-                    decidedAt: nil
+                    state: .pending
                 )
                 return RequestsGalleryHost(secretRequests: [secret]) { rig in
                     rig.model.updateSecretDraft(for: secret) { draft in
                         draft.value = "test-placeholder"
-                        draft.isAddingHost = true
-                        draft.newHostText = "uploads.stripe.com"
+                        draft.hostEditor = SecretDraft.HostEditor(text: "uploads.stripe.com")
                     }
                 }
             },

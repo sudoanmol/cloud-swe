@@ -10,19 +10,30 @@ import Observation
 /// the last chunk and adds new ones, so the screen redraws the new text and not the whole log.
 @Observable
 final class BackgroundOutputModel {
-    private(set) var command: BackgroundCommand?
-    /// The output held, oldest first.
-    private(set) var chunks: [BackgroundOutputChunk] = []
-    /// Output older than the newest `keptBytes` was dropped from the front.
-    private(set) var isTrimmed = false
+    struct Loaded {
+        var command: BackgroundCommand
+        /// The output held, oldest first.
+        var chunks: [BackgroundOutputChunk]
+        /// Output older than the newest `keptBytes` was dropped from the front.
+        var isTrimmed: Bool
+        /// The read was a live one: the command is still running and the text can grow.
+        var isLive: Bool
+        /// The answer left out output older than its window, so the screen says it was cut short.
+        var hasSkippedOutput: Bool
+        /// Why a refresh or follow read failed while output stayed on screen.
+        var refreshFailure: ServiceError?
+    }
+
+    enum LoadState {
+        case loading
+        case failed(ServiceError)
+        case loaded(Loaded)
+    }
+
+    private(set) var state: LoadState = .loading
     /// Bytes of output taken in so far; it grows with every read that brought some.
     private(set) var received = 0
-    /// The read was a live one: the command is still running and the text can grow.
-    private(set) var isLive = false
-    /// The answer left out output older than its window, so the screen says it was cut short.
-    private(set) var hasSkippedOutput = false
     private(set) var isLoading = false
-    private(set) var failure: ServiceError?
 
     private let session: SessionID
     private let commandID: BackgroundCommandID
@@ -30,7 +41,7 @@ final class BackgroundOutputModel {
     @ObservationIgnored private var nextOffset = 0
     @ObservationIgnored private var heldBytes = 0
     @ObservationIgnored private var nextChunkID = 0
-    @ObservationIgnored private var loaded = false
+    @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private let sleep: (Duration) async throws -> Void
 
     /// How long to wait between reads of a command whose sandbox is awake, and of one that isn't: the saved tail of a
@@ -50,6 +61,24 @@ final class BackgroundOutputModel {
         self.commandID = commandID
         self.service = service
         self.sleep = sleep
+    }
+
+    private var loadedValue: Loaded? {
+        if case .loaded(let loaded) = state { loaded } else { nil }
+    }
+
+    var command: BackgroundCommand? { loadedValue?.command }
+    var chunks: [BackgroundOutputChunk] { loadedValue?.chunks ?? [] }
+    var isTrimmed: Bool { loadedValue?.isTrimmed ?? false }
+    var isLive: Bool { loadedValue?.isLive ?? false }
+    var hasSkippedOutput: Bool { loadedValue?.hasSkippedOutput ?? false }
+
+    var failure: ServiceError? {
+        switch state {
+        case .loading: nil
+        case .failed(let error): error
+        case .loaded(let loaded): loaded.refreshFailure
+        }
     }
 
     /// The output held, as one string: for copying, never for drawing.
@@ -77,8 +106,8 @@ final class BackgroundOutputModel {
 
     /// The first read, on open. Later opens of the same screen make a new model and read again.
     func load() async {
-        guard !loaded else { return }
-        loaded = true
+        guard !hasStarted else { return }
+        hasStarted = true
         await fetch(from: 0, replacing: true)
     }
 
@@ -87,8 +116,9 @@ final class BackgroundOutputModel {
         await fetch(from: nextOffset, replacing: false)
     }
 
-    /// Try again after the first read failed.
+    /// Try again after the first read or a refresh failed.
     func retry() async {
+        if case .failed = state { state = .loading }
         await fetch(from: 0, replacing: true)
     }
 
@@ -99,39 +129,53 @@ final class BackgroundOutputModel {
         do {
             let answer = try await service.backgroundOutput(
                 of: commandID, in: session, BackgroundOutputQuery(offset: offset))
-            command = answer.command
             BackgroundCommandReads.hand(answer.command, in: session)
-            isLive = answer.live
+            let answerEnd = answer.offset + answer.text.utf8.count
             if replacing {
-                replace(with: answer.text)
-                hasSkippedOutput = answer.skippedBytes > 0
+                var held: [BackgroundOutputChunk] = []
+                heldBytes = 0
+                var trimmed = false
+                append(answer.text, to: &held, trimmed: &trimmed)
+                nextOffset = answerEnd
+                state = .loaded(
+                    Loaded(
+                        command: answer.command, chunks: held, isTrimmed: trimmed, isLive: answer.live,
+                        hasSkippedOutput: answer.skippedBytes > 0, refreshFailure: nil
+                    ))
             } else {
-                if answer.offset > nextOffset { hasSkippedOutput = true }
-                if answer.offset >= nextOffset { append(answer.text) }
+                var current = loadedValue ?? Loaded(
+                    command: answer.command, chunks: [], isTrimmed: false, isLive: answer.live,
+                    hasSkippedOutput: answer.skippedBytes > 0, refreshFailure: nil
+                )
+                current.command = answer.command
+                current.isLive = answer.live
+                current.refreshFailure = nil
+                if answer.offset > nextOffset { current.hasSkippedOutput = true }
+                if answer.offset >= nextOffset {
+                    append(answer.text, to: &current.chunks, trimmed: &current.isTrimmed)
+                }
+                nextOffset = max(nextOffset, answerEnd)
+                state = .loaded(current)
             }
-            nextOffset = max(nextOffset, answer.offset + answer.text.utf8.count)
-            failure = nil
         } catch is CancellationError {
             // The screen went away; the next opening reads again.
         } catch {
-            failure = ServiceError(thrown: error)
+            let error = ServiceError(thrown: error)
+            if case .loaded(var current) = state {
+                current.refreshFailure = error
+                state = .loaded(current)
+            } else {
+                state = .failed(error)
+            }
         }
     }
 
     // MARK: Held output
 
-    private func replace(with text: String) {
-        chunks = []
-        heldBytes = 0
-        isTrimmed = false
-        append(text)
-    }
-
     /// Adds text to the last line and lines after it, then drops the oldest output past `keptBytes`.
-    private func append(_ text: String) {
+    private func append(_ text: String, to held: inout [BackgroundOutputChunk], trimmed: inout Bool) {
         guard !text.isEmpty else { return }
         received += text.utf8.count
-        var held = chunks
         var pieces = text.split(separator: "\n", omittingEmptySubsequences: false)[...]
         if held.isEmpty { held.append(newChunk()) }
         let first = pieces.removeFirst()
@@ -145,16 +189,15 @@ final class BackgroundOutputModel {
             held[held.count - 1].bytes += piece.utf8.count + 1
             heldBytes += piece.utf8.count + 1
         }
-        trim(&held)
-        chunks = held
+        trim(&held, trimmed: &trimmed)
     }
 
     /// Drops the oldest output past `keptBytes` and no more: whole chunks, then whole lines, then the front of a line
     /// too long to keep whole. A line is never dropped when cutting its front is enough, so one long line followed by
     /// a newline stays on screen.
-    private func trim(_ held: inout [BackgroundOutputChunk]) {
+    private func trim(_ held: inout [BackgroundOutputChunk], trimmed: inout Bool) {
         guard heldBytes > Self.keptBytes else { return }
-        isTrimmed = true
+        trimmed = true
         var excess = heldBytes - Self.keptBytes
         func drop(_ bytes: Int, from chunk: inout BackgroundOutputChunk) {
             chunk.bytes -= bytes

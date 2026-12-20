@@ -268,15 +268,15 @@ nonisolated struct TranscriptBuilder {
     /// A message of the person's, or the server's answer on their behalf drawn as question and answer.
     private mutating func message(_ entry: Entry, text: String) {
         let id = "u-\(entry.id.rawValue)"
-        if let outcome = SecretRequestOutcomes.pair(for: text) {
-            return append(.answers([outcome]), id: id, entry: entry.id)
+        if case .message(let message) = entry.body, let followUp = message.followUp {
+            if let pairs = QuestionAnswers.pairs(for: followUp) {
+                append(.answers(pairs), id: id, entry: entry.id)
+            } else {
+                append(.user(text: text, images: entry.images), id: id, entry: entry.id)
+            }
+            return
         }
-        guard QuestionAnswers.isAnswer(text) else { return sent(entry, text: text) }
-        if let pairs = QuestionAnswers.pairs(for: text, in: questions) {
-            append(.answers(pairs), id: id, entry: entry.id)
-        } else {
-            append(.user(text: text, images: entry.images), id: id, entry: entry.id)
-        }
+        sent(entry, text: text)
     }
 }
 

@@ -86,9 +86,14 @@ struct OutboxSteerNowTests {
 
         let saved = OutboxStorage(directory: dir).loadAll()
         #expect(saved.map(\.operationId) == [request.operationId])
-        #expect(saved.first?.followUp?.operationId == message.operationId)
-        #expect(saved.first?.followUp?.withdrawing == queued.operationId)
-        #expect(saved.first?.followUp?.target == chat)
+        if case .steerNow(let payload) = saved.first?.payload {
+            #expect(payload.messageId == message.operationId)
+            #expect(payload.queued == queued.operationId)
+            #expect(payload.conversation == chat)
+            #expect(payload.phase == .sendingSteer)
+        } else {
+            Issue.record("Expected a steerNow record")
+        }
 
         steering.cancel()
         _ = await steering.result

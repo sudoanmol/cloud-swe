@@ -71,8 +71,7 @@ extension ComposerModel {
         let mine = steerLog.steers.filter { $0.conversation == conversation }
         let known = Set(mine.map(\.operationId))
         let listed = context.pending.filter { input in
-            input.mode.known == .steer && !known.contains(input.operationId)
-                && !QuestionAnswers.isAnswer(input.text) && !SecretRequestOutcomes.isOutcome(input.text)
+            input.mode.known == .steer && !known.contains(input.operationId) && input.followUp == nil
         }.map { input in
             SteerLog.Steer(
                 operationId: input.operationId, conversation: conversation, text: input.text,
@@ -80,7 +79,7 @@ extension ComposerModel {
         }
         return (mine + listed).compactMap { steer in
             let input = context.pending.first { $0.operationId == steer.operationId }
-            if let input, cancels[input.runId] != nil || withdrawn.contains(input.runId) { return nil }
+            if let input, cancelStates[input.runId] != nil { return nil }
             let state: TranscriptSteer.State =
                 if let item = items[steer.operationId] {
                     switch sendingStatus(of: item, images: steer.images.count) {

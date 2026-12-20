@@ -1,5 +1,19 @@
 import SwiftUI
 
+private enum SheetSubmission: Equatable {
+    case idle
+    case confirmingDelete
+    case saving
+    case deleting
+    case failed(String)
+
+    var isBusy: Bool { self == .saving || self == .deleting }
+
+    var serverError: String? {
+        if case .failed(let message) = self { message } else { nil }
+    }
+}
+
 // MARK: - Add or edit a variable
 
 /// Adds a variable, or edits one's value. A variable's name is its route, so editing keeps it and changing it means
@@ -13,10 +27,8 @@ struct VariableEditorSheet: View {
 
     @State private var name: String
     @State private var value: String
-    @State private var isSaving = false
     @State private var showsProblems = false
-    @State private var serverError: String?
-    @State private var isConfirmingDelete = false
+    @State private var submission: SheetSubmission = .idle
 
     init(environment: String, key: String?, store: EnvironmentStore) {
         self.environment = environment
@@ -32,10 +44,10 @@ struct VariableEditorSheet: View {
         SettingsSheetLayout(
             title: key == nil ? "Add variable" : "Edit variable",
             saveTitle: "Save",
-            isSaving: isSaving,
+            isSaving: submission.isBusy,
             onSave: save,
             destructiveTitle: key == nil ? nil : "Delete variable",
-            onDestructive: key == nil ? nil : { isConfirmingDelete = true }
+            onDestructive: key == nil ? nil : { if !submission.isBusy { submission = .confirmingDelete } }
         ) {
             SettingsSheetCard {
                 if key == nil {
@@ -62,11 +74,18 @@ struct VariableEditorSheet: View {
                 SettingsProblemText(problem)
             }
 
-            if let serverError {
+            if let serverError = submission.serverError {
                 DSBannerCard(serverError, style: .error(systemImage: "exclamationmark.triangle"))
             }
         }
-        .confirmationDialog("Delete \(name)?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
+        .confirmationDialog(
+            "Delete \(name)?",
+            isPresented: Binding(
+                get: { submission == .confirmingDelete },
+                set: { if !$0 && submission == .confirmingDelete { submission = .idle } }
+            ),
+            titleVisibility: .visible
+        ) {
             Button("Delete variable", role: .destructive) { delete() }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -87,35 +106,35 @@ struct VariableEditorSheet: View {
     }
 
     private func save() {
+        guard !submission.isBusy else { return }
         showsProblems = true
-        serverError = nil
-        guard validationProblem == nil else { return }
+        guard validationProblem == nil else {
+            submission = .idle
+            return
+        }
 
-        isSaving = true
+        submission = .saving
 
         Task {
             do {
                 try await store.setVariable(name, to: value, in: environment)
                 dismiss()
             } catch {
-                serverError = ServiceError(thrown: error).settingsMessage
-                isSaving = false
+                submission = .failed(ServiceError(thrown: error).settingsMessage)
             }
         }
     }
 
     private func delete() {
-        guard let key else { return }
-        isSaving = true
-        serverError = nil
+        guard !submission.isBusy, let key else { return }
+        submission = .deleting
 
         Task {
             do {
                 try await store.deleteVariable(key, in: environment)
                 dismiss()
             } catch {
-                serverError = ServiceError(thrown: error).settingsMessage
-                isSaving = false
+                submission = .failed(ServiceError(thrown: error).settingsMessage)
             }
         }
     }
@@ -135,10 +154,8 @@ struct NetworkSecretEditorSheet: View {
     @State private var name: String
     @State private var hostsText: String
     @State private var value = ""
-    @State private var isSaving = false
     @State private var showsProblems = false
-    @State private var serverError: String?
-    @State private var isConfirmingDelete = false
+    @State private var submission: SheetSubmission = .idle
 
     init(environment: String, key: String?, store: EnvironmentStore) {
         self.environment = environment
@@ -153,10 +170,10 @@ struct NetworkSecretEditorSheet: View {
         SettingsSheetLayout(
             title: key == nil ? "Add secret" : "Replace secret",
             saveTitle: key == nil ? "Add secret" : "Replace",
-            isSaving: isSaving,
+            isSaving: submission.isBusy,
             onSave: save,
             destructiveTitle: key == nil ? nil : "Delete secret",
-            onDestructive: key == nil ? nil : { isConfirmingDelete = true }
+            onDestructive: key == nil ? nil : { if !submission.isBusy { submission = .confirmingDelete } }
         ) {
             SettingsSheetCard {
                 if key == nil {
@@ -191,11 +208,18 @@ struct NetworkSecretEditorSheet: View {
                 SettingsProblemText(problem)
             }
 
-            if let serverError {
+            if let serverError = submission.serverError {
                 DSBannerCard(serverError, style: .error(systemImage: "exclamationmark.triangle"))
             }
         }
-        .confirmationDialog("Delete \(name)?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
+        .confirmationDialog(
+            "Delete \(name)?",
+            isPresented: Binding(
+                get: { submission == .confirmingDelete },
+                set: { if !$0 && submission == .confirmingDelete { submission = .idle } }
+            ),
+            titleVisibility: .visible
+        ) {
             Button("Delete secret", role: .destructive) { delete() }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -222,11 +246,14 @@ struct NetworkSecretEditorSheet: View {
     }
 
     private func save() {
+        guard !submission.isBusy else { return }
         showsProblems = true
-        serverError = nil
-        guard validationProblem == nil else { return }
+        guard validationProblem == nil else {
+            submission = .idle
+            return
+        }
 
-        isSaving = true
+        submission = .saving
 
         Task {
             do {
@@ -234,24 +261,22 @@ struct NetworkSecretEditorSheet: View {
                 value = ""
                 dismiss()
             } catch {
-                serverError = ServiceError(thrown: error).settingsMessage
-                isSaving = false
+                submission = .failed(ServiceError(thrown: error).settingsMessage)
             }
         }
     }
 
     private func delete() {
-        guard let key else { return }
-        isSaving = true
-        serverError = nil
+        guard !submission.isBusy, let key else { return }
+        value = ""
+        submission = .deleting
 
         Task {
             do {
                 try await store.deleteNetworkSecret(key, in: environment)
                 dismiss()
             } catch {
-                serverError = ServiceError(thrown: error).settingsMessage
-                isSaving = false
+                submission = .failed(ServiceError(thrown: error).settingsMessage)
             }
         }
     }
@@ -266,15 +291,14 @@ struct NewEnvironmentSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var name = ""
-    @State private var isSaving = false
     @State private var showsProblem = false
-    @State private var serverError: String?
+    @State private var submission: SheetSubmission = .idle
 
     var body: some View {
         SettingsSheetLayout(
             title: "New environment",
             saveTitle: "Create",
-            isSaving: isSaving,
+            isSaving: submission.isBusy,
             onSave: create
         ) {
             SettingsSheetCard {
@@ -291,7 +315,7 @@ struct NewEnvironmentSheet: View {
                 SettingsProblemText(problem)
             }
 
-            if let serverError {
+            if let serverError = submission.serverError {
                 DSBannerCard(serverError, style: .error(systemImage: "exclamationmark.triangle"))
             }
         }
@@ -308,19 +332,21 @@ struct NewEnvironmentSheet: View {
     }
 
     private func create() {
+        guard !submission.isBusy else { return }
         showsProblem = true
-        serverError = nil
-        guard EnvironmentRules.environmentNameProblem(trimmedName) == nil else { return }
+        guard EnvironmentRules.environmentNameProblem(trimmedName) == nil else {
+            submission = .idle
+            return
+        }
 
-        isSaving = true
+        submission = .saving
 
         Task {
             do {
                 try await store.create(trimmedName)
                 dismiss()
             } catch {
-                serverError = ServiceError(thrown: error).settingsMessage
-                isSaving = false
+                submission = .failed(ServiceError(thrown: error).settingsMessage)
             }
         }
     }

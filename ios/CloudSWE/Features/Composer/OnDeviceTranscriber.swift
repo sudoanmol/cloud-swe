@@ -84,6 +84,7 @@ actor OnDeviceTranscriber: Transcribing {
             inputContinuation.finish()
             await analyzer.cancelAndFinishNow()
             results.cancel()
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             throw error
         }
         running = Running(engine: engine, analyzer: analyzer, inputs: inputContinuation, results: results)

@@ -105,9 +105,7 @@ struct BackgroundCommandsScreen: View {
                 .buttonStyle(DSPressButtonStyle(.row))
                 .accessibilityHint("Opens its output")
 
-                if SessionPanelText.isOpen(command.state),
-                    command.state != .starting
-                {
+                if SessionPanelText.isOpen(command.state) {
                     if model.isStopping(command) {
                         ProgressView()
                             .controlSize(.small)
@@ -169,8 +167,10 @@ struct BackgroundCommandsScreen: View {
     }
 
     private func isBecomingStopped(_ command: BackgroundCommand) -> Bool {
-        if case .running(let stopping) = command.state { return stopping }
-        return false
+        switch command.state {
+        case .starting(let stopping), .running(let stopping): stopping
+        case .exited, .lost, .unknown: false
+        }
     }
 
     private func openOutput(_ command: BackgroundCommand) {

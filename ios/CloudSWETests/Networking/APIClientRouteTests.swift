@@ -117,10 +117,10 @@ nonisolated private let routeCases: [RouteCase] = [
     ) { try await $0.answerQuestion(QuestionID("q1"), in: sid, .decline) == fixture("Question.declined.json") },
     RouteCase(
         name: "answer a secret request", method: "POST", target: "\(routes)/secret-requests/r1",
-        body: .json(#"{ "value": "sk-1", "hosts": ["api.example.com"] }"#), reply: .fixture("SecretRequest.json")
+        body: .json(#"{ "value": "sk-1", "hosts": ["api.example.com"] }"#), reply: .fixture("SecretRequest.provided.json")
     ) {
         try await $0.answerSecretRequest(SecretRequestID("r1"), in: sid, .provide(value: "sk-1", hosts: ["api.example.com"]))
-            == fixture("SecretRequest.json")
+            == fixture("SecretRequest.provided.json")
     },
 
     // Background commands

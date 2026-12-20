@@ -196,7 +196,6 @@ nonisolated enum TranscriptSamples {
 
     static var flakyEntries: [Entry] {
         let question = answeredQuestion
-        guard case .answered(let answered) = question.state else { return [] }
         let at = { (seconds: Double) in flakyStart.addingTimeInterval(seconds) }
         let bash = { (id: EntryID, command: String) in
             Sample.tool(arguments: ["command": .string(command)], outcome: .succeeded(output: ""), id: id, at: at(20))
@@ -214,7 +213,15 @@ nonisolated enum TranscriptSamples {
             bash("5", "pnpm test lifecycle --repeat 5"),
             bash("6", "git log --oneline -3 -- test/lifecycle.test.ts"),
             Sample.tool("ask_user_question", arguments: [:], outcome: .succeeded(output: nil), id: "7", at: at(40)),
-            Sample.user(QuestionAnswers.message(for: question.questions, answered), id: "8", at: at(90)),
+            Sample.user(
+                "Answered.", id: "8", at: at(90),
+                followUp: .questionAnswer(
+                    questionId: question.id,
+                    pairs: [
+                        .init(question: question.questions[0].question, answer: question.questions[0].options[0].label),
+                        .init(question: question.questions[1].question, answer: question.questions[1].options[0].label),
+                    ]
+                )),
             Sample.assistant(nil, id: "9", at: at(100)),
             Sample.tool(
                 arguments: ["command": .string("pnpm test lifecycle")], outcome: .running(output: nil), id: "10",

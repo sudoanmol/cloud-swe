@@ -38,50 +38,59 @@ struct RootView: View {
 
 /// The app on the real server: sign-in, then the shell with everything one sign-in shares.
 private struct LiveApp: View {
+    private struct SignedInSession {
+        let app: AppModel
+        let kept: KeptAnswers
+    }
+
     @State private var signIn: SignIn
-    @State private var app: AppModel?
-    /// What the phone keeps of the sign-in `app` belongs to.
-    @State private var kept: KeptAnswers?
+    /// The signed-in app and its kept-answers store, always created and torn down together.
+    @State private var session: SignedInSession?
     @State private var connection = ConnectionMonitor()
 
     @Environment(\.scenePhase) private var scenePhase
 
     init(server: URL) {
-        _signIn = State(initialValue: SignIn(server: server))
+        let signIn = SignIn(server: server)
+        _signIn = State(initialValue: signIn)
+        if signIn.isSignedIn {
+            let kept = KeptAnswers.onPhone
+            _session = State(initialValue: SignedInSession(
+                app: AppModel(auth: signIn, service: signIn.client, kept: kept), kept: kept))
+        } else {
+            _session = State(initialValue: nil)
+        }
     }
 
     var body: some View {
         Group {
-            if let app {
-                AppShell(app: app)
-            } else if signIn.isSignedIn {
-                DSColor.background.ignoresSafeArea()
+            if let session {
+                AppShell(app: session.app)
             } else {
                 SignInScreen(auth: signIn, notice: signIn.wasRefused ? AuthCopy.tokenRefused : nil)
             }
         }
-        .onChange(of: signIn.isSignedIn, initial: true) { _, signedIn in
+        .onChange(of: signIn.isSignedIn) { _, signedIn in
             if signedIn {
-                let answers = KeptAnswers.onPhone
-                kept = answers
-                app = AppModel(auth: signIn, service: signIn.client, kept: answers)
+                let kept = KeptAnswers.onPhone
+                session = SignedInSession(app: AppModel(auth: signIn, service: signIn.client, kept: kept), kept: kept)
             } else {
-                app = nil
                 // Signed out, by the person or by a refused token: the next sign-in may be another account. The ended
                 // sign-in's own value is the one forgotten, so an answer still on its way to its stores keeps nothing.
-                (kept ?? .onPhone).forget()
-                kept = nil
+                let previous = session?.kept
+                session = nil
+                (previous ?? .onPhone).forget()
             }
         }
         // Coming back to the app shows the chats as they are now (nothing polls while it is in front).
         .onChange(of: scenePhase) { _, phase in
-            guard phase == .active, let app else { return }
+            guard phase == .active, let app = session?.app else { return }
             Task { await app.becameActive() }
         }
         // A list that failed for want of a connection loads again by itself when one is back.
         .task { connection.start() }
         .onChange(of: connection.isOnline) { _, isOnline in
-            guard isOnline, let app else { return }
+            guard isOnline, let app = session?.app else { return }
             Task { await app.connectionRestored() }
         }
     }

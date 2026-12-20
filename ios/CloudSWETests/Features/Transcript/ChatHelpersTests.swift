@@ -64,21 +64,38 @@ struct TodoProgressTests {
 }
 
 struct QuestionAnswersTests {
-    @Test func readsBackTheMessageTheServerWritesAndDeclinesAsEmptyPairs() throws {
-        let question = TranscriptSamples.answeredQuestion
-        guard case .answered(let answered) = question.state else {
-            Issue.record("not answered")
-            return
-        }
-        let text = QuestionAnswers.message(for: question.questions, answered)
-        #expect(QuestionAnswers.isAnswer(text))
-        let pairs = try #require(QuestionAnswers.pairs(for: text, in: [question]))
+    @Test func projectsStructuredFollowUpOriginsIntoPairs() throws {
+        let answerOrigin = FollowUpOrigin.questionAnswer(
+            questionId: QuestionID("q-1"),
+            pairs: [
+                .init(question: "How should the test fake time?", answer: "node:test mock timers"),
+                .init(question: "Keep the old real-timer test?", answer: "No, replace it"),
+            ])
+        let pairs = try #require(QuestionAnswers.pairs(for: answerOrigin))
         #expect(pairs.map(\.answer) == ["node:test mock timers", "No, replace it"])
-        #expect(QuestionAnswers.pairs(for: QuestionAnswers.declinedText, in: []) == [])
+
+        let declined = FollowUpOrigin.questionAnswer(questionId: QuestionID("q-2"), pairs: [])
+        #expect(QuestionAnswers.pairs(for: declined) == [])
+
+        let provided = FollowUpOrigin.secretOutcome(
+            requestId: SecretRequestID("s-1"), name: "STRIPE_KEY",
+            outcome: .provided(hosts: ["api.stripe.com", "files.stripe.com"]))
+        #expect(
+            QuestionAnswers.pairs(for: provided)
+                == [.init(question: "STRIPE_KEY", answer: "Saved for api.stripe.com, files.stripe.com")])
+
+        let secretDeclined = FollowUpOrigin.secretOutcome(
+            requestId: SecretRequestID("s-2"), name: "STRIPE_KEY", outcome: .declined)
+        #expect(
+            QuestionAnswers.pairs(for: secretDeclined)
+                == [.init(question: "STRIPE_KEY", answer: "Declined")])
     }
 
-    @Test func leavesOrdinaryMessagesAlone() {
-        #expect(!QuestionAnswers.isAnswer("Add a test for the manual override."))
+    @Test func leavesOrdinaryUserMessagesAlone() {
+        let ordinary = Sample.user("Add a test for the manual override.")
+        #expect(!ordinary.isServerWritten)
+        let followUp = Sample.user("Answered.", followUp: .questionAnswer(questionId: QuestionID("q-1"), pairs: []))
+        #expect(followUp.isServerWritten)
     }
 }
 

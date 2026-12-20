@@ -91,7 +91,8 @@ nonisolated enum SessionPanelText {
     /// The row's status line: `Running · 12m`, `Finished · exit 0 · 2m ago`, `Lost · we can't tell if it finished`.
     static func commandLine(_ command: BackgroundCommand, asleep: Bool, now: Date) -> String {
         switch command.state {
-        case .starting:
+        case .starting(let stopping):
+            if stopping { return asleep ? "Stopping when the sandbox wakes" : "Stopping" }
             return "Starting"
         case .running(let stopping):
             if stopping { return asleep ? "Stopping when the sandbox wakes" : "Stopping" }
@@ -141,8 +142,8 @@ nonisolated enum SessionPanelText {
     /// The output sheet's first pill: `Exit 0`, `Failed`, `Running`.
     static func statePill(_ command: BackgroundCommand) -> String {
         switch command.state {
-        case .starting:
-            return "Starting"
+        case .starting(let stopping):
+            return stopping ? "Stopping" : "Starting"
         case .running(let stopping):
             return stopping ? "Stopping" : "Running"
         case .exited(let exited):

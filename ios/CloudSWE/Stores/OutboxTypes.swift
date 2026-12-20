@@ -144,7 +144,9 @@ nonisolated struct OutboxStep: Sendable {
         case rewind(ConversationRef, RewindRequest)
         /// The cancel that withdraws a queued message, before its steer.
         case withdraw(ConversationRef, CancelRunRequest, queued: OperationID)
-        case mutate(OutboxItem.Kind)
+        case createSession(CreateSessionRequest)
+        case submitMessage(ConversationRef, SubmitMessageRequest)
+        case cancelRun(ConversationRef, CancelRunRequest)
     }
 
     enum Progress: Sendable {
@@ -161,42 +163,50 @@ nonisolated struct OutboxStep: Sendable {
 
     static func next(for record: OutboxRecord) throws -> OutboxStep {
         let itemKind = try record.decodedItemKind()
-        // A new chat is created first: its images need the session.
-        if case .startChat(let request, _, _, nil) = itemKind {
+        // Phase-1 compound operations run before any image upload or follow-up message.
+        let terminalAction: Action
+        switch itemKind {
+        case .startChat(let request, _, _, nil):
             return OutboxStep(operationId: record.operationId, action: .createChat(request), skippedAnyUpload: false)
-        }
-        // An edit's rewind goes first: its message goes to the conversation the rewind makes.
-        if case .rewind(let conversation, let request, _, _, nil) = itemKind {
+        case .rewind(let conversation, let request, _, _, nil):
             return OutboxStep(
                 operationId: record.operationId, action: .rewind(conversation, request), skippedAnyUpload: false)
-        }
-        // A steer-now's cancel goes first: its steer goes only if the cancel withdrew the queued message.
-        if case .steerNow(let conversation, let cancel, let queued, _, false) = itemKind {
+        case .steerNow(let conversation, let cancel, let queued, _, false):
             return OutboxStep(
                 operationId: record.operationId, action: .withdraw(conversation, cancel, queued: queued),
                 skippedAnyUpload: false)
+        case .createSession(let request):
+            terminalAction = .createSession(request)
+        case .cancelRun(let conversation, let request):
+            terminalAction = .cancelRun(conversation, request)
+        case .submitMessage(let conversation, let message, _):
+            terminalAction = .submitMessage(conversation, message)
+        case .startChat(_, let message, _, let created?):
+            terminalAction = .submitMessage(created, message)
+        case .rewind(_, _, let message, _, let rewound?):
+            terminalAction = .submitMessage(rewound, message)
+        case .steerNow(let conversation, _, _, let message, true):
+            terminalAction = .submitMessage(conversation, message)
         }
+
         if let session = record.imageSession {
             for (index, image) in record.images.enumerated() {
-                if !image.uploadedModel {
+                if !image.model.uploaded {
                     return OutboxStep(
                         operationId: record.operationId,
                         action: .uploadImage(
                             index: index, session: session, id: image.id,
-                            filename: image.modelFilename, mediaType: image.modelMediaType, original: false
+                            filename: image.model.filename, mediaType: image.model.mediaType, original: false
                         ),
                         skippedAnyUpload: false
                     )
                 }
-                if let originalFilename = image.originalFilename,
-                   let originalMediaType = image.originalMediaType,
-                   !image.uploadedOriginal
-                {
+                if let original = image.original, !original.uploaded {
                     return OutboxStep(
                         operationId: record.operationId,
                         action: .uploadImage(
                             index: index, session: session, id: image.id,
-                            filename: originalFilename, mediaType: originalMediaType, original: true
+                            filename: original.filename, mediaType: original.mediaType, original: true
                         ),
                         skippedAnyUpload: false
                     )
@@ -205,9 +215,9 @@ nonisolated struct OutboxStep: Sendable {
         }
 
         let skippedAnyUpload = record.images.contains {
-            $0.uploadedModel || ($0.originalFilename != nil && $0.uploadedOriginal)
+            $0.model.uploaded || $0.original?.uploaded == true
         }
-        return OutboxStep(operationId: record.operationId, action: .mutate(itemKind), skippedAnyUpload: skippedAnyUpload)
+        return OutboxStep(operationId: record.operationId, action: terminalAction, skippedAnyUpload: skippedAnyUpload)
     }
 
     func run(service: any CloudService, storage: OutboxStorage) async throws -> Progress {
@@ -235,26 +245,14 @@ nonisolated struct OutboxStep: Sendable {
             }
             return .answered(.cancelledRun(response), followUpTo: conversation)
 
-        case .mutate(.createSession(let request)):
+        case .createSession(let request):
             return .finished(.createdSession(try await service.createSession(request)))
 
-        case .mutate(.startChat(_, let message, _, let created)):
-            guard let created else { preconditionFailure("A chat's first message is sent only after its creation") }
-            return .finished(.submittedMessage(try await service.submitMessage(message, to: created)))
-
-        case .mutate(.submitMessage(let conversation, let request, _)):
+        case .submitMessage(let conversation, let request):
             return .finished(.submittedMessage(try await service.submitMessage(request, to: conversation)))
 
-        case .mutate(.cancelRun(let conversation, let request)):
+        case .cancelRun(let conversation, let request):
             return .finished(.cancelledRun(try await service.cancelRun(request, in: conversation)))
-
-        case .mutate(.rewind(_, _, let message, _, let rewound)):
-            guard let rewound else { preconditionFailure("An edited message is sent only after its rewind") }
-            return .finished(.submittedMessage(try await service.submitMessage(message, to: rewound)))
-
-        case .mutate(.steerNow(let conversation, _, _, let message, let withdrawn)):
-            guard withdrawn else { preconditionFailure("A steer is sent only after its queued message is withdrawn") }
-            return .finished(.submittedMessage(try await service.submitMessage(message, to: conversation)))
         }
     }
 }

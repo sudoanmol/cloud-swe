@@ -162,8 +162,8 @@ struct SecretRequestCard: View {
                 }
             }
 
-            if draft.isAddingHost {
-                addHostField(draft: draft, isSending: isSending)
+            if let editor = draft.hostEditor {
+                addHostField(editor: editor, isSending: isSending)
             }
 
             if let hostProblem {
@@ -222,8 +222,7 @@ struct SecretRequestCard: View {
         Button {
             withAnimation(DSMotion.adaptive(DSMotion.snappy, reduceMotion: reduceMotion)) {
                 model.updateSecretDraft(for: request) {
-                    $0.isAddingHost = true
-                    $0.hostInputError = nil
+                    $0.hostEditor = SecretDraft.HostEditor()
                 }
             }
             focusedField = .newHost
@@ -252,17 +251,19 @@ struct SecretRequestCard: View {
         .opacity(isSending ? 0.45 : 1)
     }
 
-    private func addHostField(draft: SecretDraft, isSending: Bool) -> some View {
+    private func addHostField(editor: SecretDraft.HostEditor, isSending: Bool) -> some View {
         let hostBinding = Binding<String>(
-            get: { model.secretDraft(for: request).newHostText },
+            get: { model.secretDraft(for: request).hostEditor?.text ?? "" },
             set: { newValue in
                 model.updateSecretDraft(for: request) {
-                    $0.newHostText = newValue
-                    $0.hostInputError = nil
+                    var editor = $0.hostEditor ?? SecretDraft.HostEditor()
+                    editor.text = newValue
+                    editor.error = nil
+                    $0.hostEditor = editor
                 }
             }
         )
-        let hasText = !draft.newHostText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasText = !editor.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
         return HStack(spacing: DSSpacing.xs) {
             TextField(
@@ -295,9 +296,7 @@ struct SecretRequestCard: View {
             Button {
                 withAnimation(DSMotion.adaptive(DSMotion.snappy, reduceMotion: reduceMotion)) {
                     model.updateSecretDraft(for: request) {
-                        $0.isAddingHost = false
-                        $0.newHostText = ""
-                        $0.hostInputError = nil
+                        $0.hostEditor = nil
                     }
                 }
                 focusedField = nil
@@ -321,7 +320,7 @@ struct SecretRequestCard: View {
         )
         .overlay {
             RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
-                .strokeBorder(draft.hostInputError != nil ? DSColor.statusError : DSColor.accent, lineWidth: 1.5)
+                .strokeBorder(editor.error != nil ? DSColor.statusError : DSColor.accent, lineWidth: 1.5)
         }
     }
 
@@ -340,8 +339,8 @@ struct SecretRequestCard: View {
     @ViewBuilder
     private func footer(draft: SecretDraft, submission: RequestSubmission) -> some View {
         let isSending = submission.isSending
-        let isSaving = submission == .sending(.save)
-        let isDeclining = submission == .sending(.decline)
+        let isSaving = submission.isSending(.save)
+        let isDeclining = submission.isSending(.decline)
         let saveDisabled = isSending || !draft.canSave
 
         if dynamicTypeSize.isAccessibilitySize {

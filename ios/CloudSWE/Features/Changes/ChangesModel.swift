@@ -5,14 +5,17 @@ import Observation
 /// for another choice, and when the person pulls to refresh or tries again. Nothing polls.
 @Observable
 final class ChangesModel {
+    struct LoadedChanges {
+        let changes: Changes
+        let viewer: ChangesViewer
+        /// Why a refresh failed while an answer stayed on screen.
+        var refreshFailure: ServiceError?
+    }
+
     /// The repository and comparison on screen.
     private(set) var query: ChangesQuery
-    private(set) var changes: Loadable<Changes> = .loading
+    private(set) var loaded: Loadable<LoadedChanges> = .loading
     private(set) var refs: Loadable<GitRefs> = .loading
-    /// Why a refresh failed while an answer stayed on screen.
-    private(set) var refreshFailure: ServiceError?
-    /// The diff as the code viewer reads it, worked out once per answer.
-    private(set) var viewer: ChangesViewer?
     /// The paths of the folded files.
     var collapsed: Set<String> = []
 
@@ -25,6 +28,17 @@ final class ChangesModel {
         // Without a repository the server reads the base one, which a session that only cloned others doesn't have.
         query = ChangesQuery(repo: session.repos.contains(where: \.base) ? nil : session.repos.first?.path)
     }
+
+    var changes: Loadable<Changes> {
+        switch loaded {
+        case .loading: .loading
+        case .loaded(let value): .loaded(value.changes)
+        case .failed(let error): .failed(error)
+        }
+    }
+
+    var viewer: ChangesViewer? { loaded.value?.viewer }
+    var refreshFailure: ServiceError? { loaded.value?.refreshFailure }
 
     // MARK: Reading
 
@@ -45,7 +59,7 @@ final class ChangesModel {
 
     /// "Try again" under a failed read.
     func retry() async {
-        if changes.value == nil { changes = .loading }
+        if loaded.value == nil { loaded = .loading }
         if refs.value == nil { refs = .loading }
         await refresh()
     }
@@ -57,7 +71,7 @@ final class ChangesModel {
     }
 
     private func loadChangesIfMissing() async {
-        if case .loading = changes { await readChanges() }
+        if case .loading = loaded { await readChanges() }
     }
 
     private func loadRefsIfMissing() async {
@@ -71,16 +85,16 @@ final class ChangesModel {
             CodeViewerLog.mark("changes read")
             let viewer = await ChangesViewer(answer)
             guard asked == query else { return }
-            changes = .loaded(answer)
-            self.viewer = viewer
-            refreshFailure = nil
+            loaded = .loaded(LoadedChanges(changes: answer, viewer: viewer, refreshFailure: nil))
         } catch is CancellationError {
         } catch {
             guard asked == query else { return }
-            if changes.value == nil {
-                changes = .failed(ServiceError(thrown: error))
+            let failure = ServiceError(thrown: error)
+            if case .loaded(var current) = loaded {
+                current.refreshFailure = failure
+                loaded = .loaded(current)
             } else {
-                refreshFailure = ServiceError(thrown: error)
+                loaded = .failed(failure)
             }
         }
     }
@@ -117,9 +131,7 @@ final class ChangesModel {
     }
 
     private func startOver() {
-        changes = .loading
-        viewer = nil
-        refreshFailure = nil
+        loaded = .loading
         collapsed = []
     }
 

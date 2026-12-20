@@ -20,8 +20,7 @@ nonisolated struct ServerSentEventParser: Sendable {
     private var line: [UInt8] = []
     private var afterCR = false
     private var event: String?
-    private var data = Data()
-    private var hasData = false
+    private var data: Data?
     private var id: String?
 
     init() {}
@@ -65,9 +64,12 @@ nonisolated struct ServerSentEventParser: Sendable {
         let field = line[..<fieldEnd]
         let value = line[valueStart...]
         if field.elementsEqual("data".utf8) {
-            if hasData { data.append(UInt8(ascii: "\n")) }
-            data.append(contentsOf: value)
-            hasData = true
+            if data != nil {
+                data?.append(UInt8(ascii: "\n"))
+                data?.append(contentsOf: value)
+            } else {
+                data = Data(value)
+            }
         } else if field.elementsEqual("event".utf8) {
             event = String(decoding: value, as: UTF8.self)
         } else if field.elementsEqual("id".utf8), !value.contains(0) {
@@ -79,11 +81,10 @@ nonisolated struct ServerSentEventParser: Sendable {
     private mutating func dispatch() -> ServerSentEvent? {
         defer {
             event = nil
-            data = Data()
-            hasData = false
+            data = nil
             id = nil
         }
-        guard hasData else { return nil }
+        guard let data else { return nil }
         return ServerSentEvent(event: event, payload: data, id: id)
     }
 }

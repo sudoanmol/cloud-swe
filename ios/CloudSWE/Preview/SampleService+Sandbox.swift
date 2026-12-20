@@ -40,18 +40,19 @@ nonisolated extension SampleService {
             guard let secret = held.secretRequests.first(where: { $0.id == id }) else {
                 throw ServiceError.refusal(.secretRequestNotFound)
             }
-            guard secret.state.known == .pending else { return secret }
-            var confirmed: [String]?
-            if case .provide(let value, let hosts) = request {
+            guard secret.state.isPending else { return secret }
+            let nextState: SecretRequest.State
+            switch request {
+            case .provide(let value, let hosts):
                 _ = try box.state.saveNetworkSecret(
                     secret.name, in: secret.environment, value: value, hosts: hosts, header: secret.header)
-                confirmed = hosts
+                nextState = .provided(confirmedHosts: hosts, decidedAt: box.now)
+            case .decline:
+                nextState = .declined(decidedAt: box.now)
             }
             let decided = SecretRequest(
                 id: secret.id, environment: secret.environment, name: secret.name, hosts: secret.hosts,
-                header: secret.header, reason: secret.reason,
-                state: Open(confirmed == nil ? .declined : .provided), confirmedHosts: confirmed,
-                createdAt: secret.createdAt, decidedAt: box.now)
+                header: secret.header, reason: secret.reason, createdAt: secret.createdAt, state: nextState)
             _ = try box.change(session) { draft in
                 draft.secretRequests = draft.secretRequests.map { $0.id == id ? decided : $0 }
             }
@@ -88,10 +89,14 @@ nonisolated extension SampleService {
             guard held.isOpen else { return held }
             let isAwake = try box.state.session(session).workspace.state.known == .running
             let state: BackgroundCommand.State =
-                isAwake
-                ? .exited(
-                    .init(exitCode: 143, termination: Open(.stopped), stoppedBy: Open(.user), endedAt: box.now))
-                : .running(stopping: true)
+                if isAwake {
+                    .exited(
+                        .init(exitCode: 143, termination: Open(.stopped), stoppedBy: Open(.user), endedAt: box.now))
+                } else if case .starting = held.state {
+                    .starting(stopping: true)
+                } else {
+                    .running(stopping: true)
+                }
             let stopped = BackgroundCommand(
                 id: held.id, command: held.command, cwd: held.cwd, conversationId: held.conversationId,
                 startedAt: held.startedAt, checkedAt: isAwake ? box.now : held.checkedAt, state: state)

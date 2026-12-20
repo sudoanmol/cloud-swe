@@ -3,6 +3,12 @@ import UIKit
 /// A chat on its way, from the moment Send is pressed until the chat it makes takes its place: what the starting
 /// screen draws while the server creates the session, provisions its sandbox and accepts the first message.
 struct StartingChat {
+    enum Stage {
+        case creating
+        case created(Session)
+        case accepted(Session)
+    }
+
     /// The start's outbox item: the creation's operation ID, or the message's when it goes to a chat made earlier
     /// whose first message was refused.
     let id: OperationID
@@ -13,10 +19,33 @@ struct StartingChat {
     /// The repository's folder name, such as `cloud-swe`, when one was chosen.
     let folder: String?
     let model: ModelChoice
+    var stage: Stage
+
+    init(
+        id: OperationID, text: String, images: [OutboxImage], thumbnails: [AttachmentID: UIImage],
+        folder: String?, model: ModelChoice, stage: Stage = .creating
+    ) {
+        self.id = id
+        self.text = text
+        self.images = images
+        self.thumbnails = thumbnails
+        self.folder = folder
+        self.model = model
+        self.stage = stage
+    }
+
     /// The session, once the server has made it.
-    var session: Session?
+    var session: Session? {
+        switch stage {
+        case .creating: nil
+        case .created(let session), .accepted(let session): session
+        }
+    }
+
     /// True once the first message is accepted: the chat can take over.
-    var isAccepted = false
+    var isAccepted: Bool {
+        if case .accepted = stage { true } else { false }
+    }
 
     /// The person's message as the transcript draws it.
     var messageRow: TranscriptRow {

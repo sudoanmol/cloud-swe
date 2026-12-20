@@ -63,13 +63,14 @@ struct OutboxStorageLoadTests {
         let stored = OutboxStorage.storedImages(from: [image])
         let record = OutboxRecord(
             sequence: 1, operationId: opID, createdAt: .now,
-            kind: .submitMessage(session: session, conversation: conversation),
-            requestBody: body, images: stored, followUp: nil)
+            payload: .submitMessage(
+                conversation: ConversationRef(session: session, conversation: conversation),
+                requestBody: body, images: stored))
         try await storage.save(record, images: [image])
 
         // Delete the original image file to simulate partial corruption/eviction.
         let folder = storage.itemDirectory(for: opID)
-        let originalFilename = try #require(stored.first?.originalFilename)
+        let originalFilename = try #require(stored.first?.original?.filename)
         try FileManager.default.removeItem(at: folder.appending(component: originalFilename))
 
         #expect(storage.loadAll().isEmpty)

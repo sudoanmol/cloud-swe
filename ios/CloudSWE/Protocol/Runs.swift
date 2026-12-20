@@ -41,9 +41,22 @@ nonisolated enum RunState: Hashable, Sendable, Codable {
     }
 
     struct Uncertain: Hashable, Sendable, Codable {
+        enum Cause: String, Hashable, Sendable, Codable, CaseIterable {
+            case admission
+            case command
+        }
+
+        let cause: Open<Cause>
         let runId: RunID
         let operationId: OperationID
         let reason: String
+
+        init(cause: Open<Cause> = .known(.command), runId: RunID, operationId: OperationID, reason: String) {
+            self.cause = cause
+            self.runId = runId
+            self.operationId = operationId
+            self.reason = reason
+        }
     }
 
     private enum CodingKeys: String, CodingKey { case kind, runId }

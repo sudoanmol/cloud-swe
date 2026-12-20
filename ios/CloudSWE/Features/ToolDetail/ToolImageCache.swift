@@ -49,11 +49,16 @@ nonisolated enum ToolImageError: Error, Equatable {
 
 /// One image a tool returned: its placeholder keeps the row's height steady until the bytes arrive.
 struct ToolImageView: View {
+    private enum LoadState {
+        case loading
+        case loaded(UIImage)
+        case failed
+    }
+
     let ref: ImageRef
     let cache: ToolImageCache?
 
-    @State private var image: UIImage?
-    @State private var failed = false
+    @State private var loadState: LoadState = .loading
     @State private var width: CGFloat = 0
     @Environment(\.displayScale) private var displayScale
 
@@ -66,11 +71,12 @@ struct ToolImageView: View {
 
     var body: some View {
         Group {
-            if let image {
+            switch loadState {
+            case .loaded(let image):
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
-            } else if failed {
+            case .failed:
                 VStack(spacing: DSSpacing.sm) {
                     Image(systemName: "photo.badge.exclamationmark")
                         .font(.system(size: 22, weight: .regular))
@@ -82,7 +88,7 @@ struct ToolImageView: View {
                 .frame(maxWidth: .infinity)
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .background(DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.block))
-            } else {
+            case .loading:
                 RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
                     .fill(DSColor.surfaceSubtle)
                     .aspectRatio(16.0 / 9.0, contentMode: .fit)
@@ -98,11 +104,12 @@ struct ToolImageView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .task(id: LoadKey(id: ref.attachmentId, pixels: pixels, cache: cache.map(ObjectIdentifier.init))) {
             guard let cache, pixels > 0 else { return }
+            if case .failed = loadState { loadState = .loading }
             do {
-                image = try await cache.image(ref, shorterSide: pixels)
+                loadState = .loaded(try await cache.image(ref, shorterSide: pixels))
             } catch is CancellationError {
             } catch {
-                failed = true
+                loadState = .failed
             }
         }
     }

@@ -110,8 +110,16 @@ nonisolated struct SetNetworkSecretRequest: Hashable, Sendable, Encodable {
 
 /// The agent's request for a network secret: the name, the hosts it asked for, the header and its reason. Never a value.
 nonisolated struct SecretRequest: Hashable, Sendable, Codable, Identifiable {
-    enum State: String, Hashable, Sendable, Codable, CaseIterable {
-        case pending, provided, declined
+    enum State: Hashable, Sendable {
+        case pending
+        /// What the user confirmed, possibly edited, and when.
+        case provided(confirmedHosts: [String], decidedAt: Date)
+        case declined(decidedAt: Date)
+        case unknown(UnknownVariant)
+
+        var isPending: Bool {
+            if case .pending = self { true } else { false }
+        }
     }
 
     let id: SecretRequestID
@@ -121,11 +129,76 @@ nonisolated struct SecretRequest: Hashable, Sendable, Codable, Identifiable {
     let hosts: [String]
     let header: String
     let reason: String
-    let state: Open<State>
-    /// What the user confirmed, possibly edited.
-    let confirmedHosts: [String]?
     let createdAt: Date
-    let decidedAt: Date?
+    let state: State
+
+    private enum CodingKeys: String, CodingKey {
+        case id, environment, name, hosts, header, reason, createdAt, state, confirmedHosts, decidedAt
+    }
+
+    init(
+        id: SecretRequestID, environment: String, name: String, hosts: [String], header: String, reason: String,
+        createdAt: Date, state: State
+    ) {
+        self.id = id
+        self.environment = environment
+        self.name = name
+        self.hosts = hosts
+        self.header = header
+        self.reason = reason
+        self.createdAt = createdAt
+        self.state = state
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(SecretRequestID.self, forKey: .id)
+        environment = try container.decode(String.self, forKey: .environment)
+        name = try container.decode(String.self, forKey: .name)
+        hosts = try container.decode([String].self, forKey: .hosts)
+        header = try container.decode(String.self, forKey: .header)
+        reason = try container.decode(String.self, forKey: .reason)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        let tag = try container.decode(String.self, forKey: .state)
+        switch tag {
+        case "pending":
+            state = .pending
+        case "provided":
+            state = .provided(
+                confirmedHosts: try container.decode([String].self, forKey: .confirmedHosts),
+                decidedAt: try container.decode(Date.self, forKey: .decidedAt)
+            )
+        case "declined":
+            state = .declined(decidedAt: try container.decode(Date.self, forKey: .decidedAt))
+        default:
+            state = .unknown(try UnknownVariant(from: decoder, tag: tag))
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        if case .unknown(let variant) = state { return try variant.encode(to: encoder) }
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(environment, forKey: .environment)
+        try container.encode(name, forKey: .name)
+        try container.encode(hosts, forKey: .hosts)
+        try container.encode(header, forKey: .header)
+        try container.encode(reason, forKey: .reason)
+        try container.encode(createdAt, forKey: .createdAt)
+        switch state {
+        case .pending:
+            try container.encode("pending", forKey: .state)
+        case .provided(let confirmedHosts, let decidedAt):
+            try container.encode("provided", forKey: .state)
+            try container.encode(confirmedHosts, forKey: .confirmedHosts)
+            try container.encode(decidedAt, forKey: .decidedAt)
+        case .declined(let decidedAt):
+            try container.encode("declined", forKey: .state)
+            try container.encode(decidedAt, forKey: .decidedAt)
+        case .unknown:
+            break
+        }
+    }
 }
 
 /// `POST /v1/sessions/:sessionId/secret-requests/:requestId`: the value and the confirmed hosts, or a decline.

@@ -54,7 +54,10 @@ struct TranscriptRowsTests {
             chat.entries.append(Sample.user("Steer \(id.rawValue)", id: id, at: chat.date(id), sent: sent))
         case 2:
             let id = chat.id()
-            chat.entries.append(Sample.user(QuestionAnswers.declinedText, id: id, at: chat.date(id)))
+            chat.entries.append(
+                Sample.user(
+                    "Declined.", id: id, at: chat.date(id),
+                    followUp: .questionAnswer(questionId: QuestionID("q-\(id.rawValue)"), pairs: [])))
         case 3, 4:
             let id = chat.id()
             chat.entries.append(

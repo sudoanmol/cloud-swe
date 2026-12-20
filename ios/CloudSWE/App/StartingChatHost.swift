@@ -8,18 +8,31 @@ struct StartingChatHost: View {
     let app: AppModel
     let id: OperationID
 
+    private enum Phase {
+        /// Waiting for session creation.
+        case creating
+        /// The created chat's store is streaming while this screen is still up.
+        case warming(ConversationStore)
+        /// Handed over to `ChatHost`, which owns streaming from here on.
+        case handedOver(ConversationStore)
+
+        var store: ConversationStore? {
+            switch self {
+            case .creating: nil
+            case .warming(let store), .handedOver(let store): store
+            }
+        }
+    }
+
     @Environment(Navigator.self) private var navigator
     @Environment(\.scenePhase) private var scenePhase
-    /// The created chat's store, streaming while this screen is up.
-    @State private var store: ConversationStore?
-    /// Set when the chat took this screen's place: its own screen streams from the store from then on.
-    @State private var handedOver = false
+    @State private var phase: Phase = .creating
 
     var body: some View {
         Group {
             if let starting {
                 StartingChatScreen(
-                    starting: starting, live: store?.session, isWaitingForAnswer: app.newChat.isWaitingForAnswer,
+                    starting: starting, live: phase.store?.session, isWaitingForAnswer: app.newChat.isWaitingForAnswer,
                     back: navigator.back)
             } else {
                 DSColor.background.ignoresSafeArea()
@@ -34,14 +47,14 @@ struct StartingChatHost: View {
             try? await Task.sleep(for: StartingChat.handOverLimit)
             if !Task.isCancelled { handOver() }
         }
-        .onChange(of: scenePhase) { _, phase in
-            guard !handedOver else { return }
-            if phase == .background { store?.stop() } else if phase == .active { store?.start() }
+        .onChange(of: scenePhase) { _, scene in
+            guard case .warming(let store) = phase else { return }
+            if scene == .background { store.stop() } else if scene == .active { store.start() }
         }
         .onDisappear {
             // Left before the chat existed, or went back meanwhile: the outbox goes on, and the chat shows in the
             // list when it exists. Nothing streams for a screen that is gone.
-            if !handedOver { store?.stop() }
+            if case .warming(let store) = phase { store.stop() }
             app.newChat.forget(starting: id)
         }
     }
@@ -51,24 +64,27 @@ struct StartingChatHost: View {
     }
 
     private var isReady: Bool {
-        guard starting?.isAccepted == true, let store else { return false }
+        guard starting?.isAccepted == true, case .warming(let store) = phase else { return false }
         return StartingChat.canHandOver(to: store)
     }
 
     private func openStore() {
-        guard store == nil, let session = starting?.session else { return }
-        let opened = app.chat(created: session).store
-        if scenePhase != .background { opened?.start() }
-        store = opened
+        guard case .creating = phase, let session = starting?.session,
+            let opened = app.chat(created: session).store
+        else { return }
+        if scenePhase != .background { opened.start() }
+        phase = .warming(opened)
     }
 
     private func handOver() {
-        guard !handedOver, starting?.isAccepted == true, let session = starting?.session else { return }
-        handedOver = true
+        guard case .warming(let store) = phase, starting?.isAccepted == true, let session = starting?.session else {
+            return
+        }
+        phase = .handedOver(store)
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            if !navigator.handOver(starting: id, to: session.id) { handedOver = false }
+            if !navigator.handOver(starting: id, to: session.id) { phase = .warming(store) }
         }
     }
 }

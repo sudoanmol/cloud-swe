@@ -15,9 +15,16 @@ nonisolated enum SignInError: Error, Hashable, Sendable {
 /// `AppConfig.signInRedirect`, and the code with its verifier traded for the token, which goes in the Keychain.
 @Observable
 final class SignIn: Authenticating {
-    private(set) var isSignedIn: Bool
-    /// The server refused the stored token (401), so the app signed out by itself. Cleared by the next sign-in.
-    private(set) var wasRefused = false
+    enum AuthState: Equatable, Sendable {
+        case signedOut(refused: Bool)
+        case signedIn
+    }
+
+    private(set) var state: AuthState
+
+    var isSignedIn: Bool { state == .signedIn }
+    /// The server refused the stored token (401), so the app signed out by itself. Cleared by the next sign-in or sign-out.
+    var wasRefused: Bool { state == .signedOut(refused: true) }
 
     @ObservationIgnored let server: URL
     @ObservationIgnored private let session: URLSession
@@ -34,7 +41,7 @@ final class SignIn: Authenticating {
         self.session = session
         self.tokens = tokens
         self.web = web
-        isSignedIn = tokens.token() != nil
+        state = tokens.token() != nil ? .signedIn : .signedOut(refused: false)
     }
 
     /// The client for every route. It reads the stored token on each call, and signs out when the server refuses it.
@@ -60,13 +67,12 @@ final class SignIn: Authenticating {
         } catch {
             throw SignInError.notSaved
         }
-        wasRefused = false
-        isSignedIn = true
+        state = .signedIn
     }
 
     func signOut() {
         tokens.delete()
-        isSignedIn = false
+        state = .signedOut(refused: false)
     }
 
     /// The code from the redirect the server sends, `com.anmolhurkat.cloudswe:/sign-in?code=<code>`. Anything else is
@@ -84,7 +90,7 @@ final class SignIn: Authenticating {
     /// before a new sign-in doesn't undo it.
     private func tokenRefused(_ refused: String) {
         guard tokens.token() == refused else { return }
-        wasRefused = true
-        signOut()
+        tokens.delete()
+        state = .signedOut(refused: true)
     }
 }

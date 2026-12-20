@@ -94,7 +94,9 @@ private enum TranscriptGallery {
                     S.snapshot(
                         S.retrySession(
                             run: .uncertain(
-                                .init(runId: "run-retry", operationId: "op-retry", reason: "The sandbox restarted."))),
+                                .init(
+                                    cause: Open(.command), runId: "run-retry", operationId: "op-retry",
+                                    reason: "The sandbox restarted."))),
                         S.retryEntries(
                             last: .uncertain(
                                 .init(operationId: "op-push", reason: "The sandbox restarted.", output: nil))))

@@ -93,7 +93,15 @@ struct BackgroundOutputModelTests {
         #expect(model.text.isEmpty)
 
         service.restore(.backgroundOutput)
-        await model.retry()
+        let gate = service.holdNext(.backgroundOutput)
+        let retrying = Task { await model.retry() }
+        await gate.arrived()
+        if case .loading = model.state {
+        } else {
+            Issue.record("Expected retry from failed state to enter .loading immediately")
+        }
+        gate.release()
+        await retrying.value
         #expect(model.failure == nil)
         #expect(model.text == "abc")
     }

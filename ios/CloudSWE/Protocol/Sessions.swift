@@ -68,6 +68,20 @@ nonisolated struct PendingInput: Hashable, Sendable, Codable, Identifiable {
     let status: Open<Status>
     let text: String
     let attachments: [AttachmentID]
+    let followUp: FollowUpOrigin?
+
+    init(
+        operationId: OperationID, runId: RunID, mode: Open<MessageMode>, status: Open<Status>, text: String,
+        attachments: [AttachmentID], followUp: FollowUpOrigin? = nil
+    ) {
+        self.operationId = operationId
+        self.runId = runId
+        self.mode = mode
+        self.status = status
+        self.text = text
+        self.attachments = attachments
+        self.followUp = followUp
+    }
 
     var id: RunID { runId }
 }

@@ -165,6 +165,90 @@ nonisolated struct ToolActivity: Hashable, Sendable, Codable, Identifiable {
     var id: ToolCallID { toolCallId }
 }
 
+/// Structured origin of a user-role message written by the server for a decided question or secret request.
+nonisolated enum FollowUpOrigin: Hashable, Sendable, Codable {
+    struct Pair: Hashable, Sendable, Codable {
+        let question: String
+        let answer: String
+    }
+
+    enum SecretOutcome: Hashable, Sendable, Codable {
+        case provided(hosts: [String])
+        case declined
+        case unknown(UnknownVariant)
+
+        private enum CodingKeys: String, CodingKey { case state, hosts }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            let state = try container.decode(String.self, forKey: .state)
+            switch state {
+            case "provided": self = .provided(hosts: try container.decode([String].self, forKey: .hosts))
+            case "declined": self = .declined
+            default: self = .unknown(try UnknownVariant(from: decoder, tag: state))
+            }
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            if case .unknown(let variant) = self { return try variant.encode(to: encoder) }
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            switch self {
+            case .provided(let hosts):
+                try container.encode("provided", forKey: .state)
+                try container.encode(hosts, forKey: .hosts)
+            case .declined:
+                try container.encode("declined", forKey: .state)
+            case .unknown:
+                break
+            }
+        }
+    }
+
+    case questionAnswer(questionId: QuestionID, pairs: [Pair])
+    case secretOutcome(requestId: SecretRequestID, name: String, outcome: SecretOutcome)
+    case unknown(UnknownVariant)
+
+    private enum CodingKeys: String, CodingKey { case kind, questionId, pairs, requestId, name, outcome }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        switch kind {
+        case "question_answer":
+            self = .questionAnswer(
+                questionId: try container.decode(QuestionID.self, forKey: .questionId),
+                pairs: try container.decode([Pair].self, forKey: .pairs)
+            )
+        case "secret_outcome":
+            self = .secretOutcome(
+                requestId: try container.decode(SecretRequestID.self, forKey: .requestId),
+                name: try container.decode(String.self, forKey: .name),
+                outcome: try container.decode(SecretOutcome.self, forKey: .outcome)
+            )
+        default:
+            self = .unknown(try UnknownVariant(from: decoder, tag: kind))
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        if case .unknown(let variant) = self { return try variant.encode(to: encoder) }
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .questionAnswer(let questionId, let pairs):
+            try container.encode("question_answer", forKey: .kind)
+            try container.encode(questionId, forKey: .questionId)
+            try container.encode(pairs, forKey: .pairs)
+        case .secretOutcome(let requestId, let name, let outcome):
+            try container.encode("secret_outcome", forKey: .kind)
+            try container.encode(requestId, forKey: .requestId)
+            try container.encode(name, forKey: .name)
+            try container.encode(outcome, forKey: .outcome)
+        case .unknown:
+            break
+        }
+    }
+}
+
 /// A committed transcript entry. Its ID is stable but its content is not: a tool entry comes again when its outcome
 /// changes, and replaces the one held.
 nonisolated struct Entry: Hashable, Sendable, Codable, Identifiable {
@@ -203,12 +287,17 @@ nonisolated struct Entry: Hashable, Sendable, Codable, Identifiable {
         let content: [ContentBlock]
         let status: Open<Status>
         let sent: Sent?
+        let followUp: FollowUpOrigin?
 
-        init(role: Open<Role>, content: [ContentBlock], status: Open<Status>, sent: Sent? = nil) {
+        init(
+            role: Open<Role>, content: [ContentBlock], status: Open<Status>, sent: Sent? = nil,
+            followUp: FollowUpOrigin? = nil
+        ) {
             self.role = role
             self.content = content
             self.status = status
             self.sent = sent
+            self.followUp = followUp
         }
     }
 

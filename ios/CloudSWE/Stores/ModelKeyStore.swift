@@ -6,9 +6,10 @@ import Observation
 /// answers a different one.
 @Observable
 final class ModelKeyStore {
-    private(set) var status: Loadable<ModelCredentialStatus> = .loading
+    private var state: Refreshable<ModelCredentialStatus> = .loading
+    var status: Loadable<ModelCredentialStatus> { state.loadable }
     /// Why the newest refresh failed while a status was showing.
-    private(set) var failure: ServiceError?
+    var failure: ServiceError? { state.refreshFailure }
 
     private let service: any CloudService
     private let kept: KeptAnswers
@@ -18,19 +19,17 @@ final class ModelKeyStore {
     init(service: any CloudService, kept: KeptAnswers = .none) {
         self.service = service
         self.kept = kept
-        if let status: ModelCredentialStatus = kept.read(.modelKey) { self.status = .loaded(status) }
+        if let status: ModelCredentialStatus = kept.read(.modelKey) { self.state = .loaded(status) }
     }
 
     /// Why the newest refresh failed, whether or not a status is showing.
-    var error: ServiceError? {
-        if case .failed(let error) = status { error } else { failure }
-    }
+    var error: ServiceError? { state.error }
 
     /// The server has no key to use, so a new chat can't start False until the status is known.
-    var needsKey: Bool { status.value?.configured == false }
+    var needsKey: Bool { state.value?.configured == false }
 
     func refresh() async {
-        if case .failed = status { status = .loading }
+        if case .failed = state { state = .loading }
         let seen = changes
         do {
             let answer = try await service.modelCredential(.anthropic)
@@ -39,10 +38,11 @@ final class ModelKeyStore {
         } catch is CancellationError {
         } catch {
             guard seen == changes else { return }
-            if status.value == nil {
-                status = .failed(ServiceError(thrown: error))
+            let error = ServiceError(thrown: error)
+            if let existing = state.value {
+                state = .loaded(existing, refreshFailure: error)
             } else {
-                failure = ServiceError(thrown: error)
+                state = .failed(error)
             }
         }
     }
@@ -62,10 +62,10 @@ final class ModelKeyStore {
 
     /// Shows and keeps the answer when it differs from the one showing.
     private func hold(_ answer: ModelCredentialStatus) {
-        if status != .loaded(answer) {
-            status = .loaded(answer)
-            kept.write(answer, as: .modelKey)
+        let next: Refreshable<ModelCredentialStatus> = .loaded(answer)
+        if state != next {
+            if state.value != answer { kept.write(answer, as: .modelKey) }
+            state = next
         }
-        if failure != nil { failure = nil }
     }
 }

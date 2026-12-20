@@ -83,7 +83,7 @@ final class NewChatModel {
         inFlight = id
         starting = StartingChat(
             id: id, text: submission.text, images: submission.images, thumbnails: thumbnails(of: submission),
-            folder: repo?.title, model: model, session: reused)
+            folder: repo?.title, model: model, stage: reused.map(StartingChat.Stage.created) ?? .creating)
         onStarting?(id)
 
         var session: Session
@@ -98,7 +98,7 @@ final class NewChatModel {
                 try await outbox.startChat(request, firstMessage: message, images: submission.images) { response in
                     created = response.session
                     self.unused = (request, response.session)
-                    self.starting?.session = response.session
+                    self.starting?.stage = .created(response.session)
                 }
                 guard let created else { preconditionFailure("A chat's message was answered before its creation") }
                 session = created
@@ -120,8 +120,7 @@ final class NewChatModel {
             throw error
         }
         finish()
-        starting?.session = session
-        starting?.isAccepted = true
+        starting?.stage = .accepted(session)
     }
 
     /// The starting screen is gone, replaced by the chat or left: what it drew can go too. A start still on its way

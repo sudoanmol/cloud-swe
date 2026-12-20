@@ -263,8 +263,8 @@ struct QuestionRequestCard: View {
         submission: RequestSubmission
     ) -> some View {
         let isSending = submission.isSending
-        let isDeclining = submission == .sending(.decline)
-        let isSubmittingAnswer = submission == .sending(.answer)
+        let isDeclining = submission.isSending(.decline)
+        let isSubmittingAnswer = submission.isSending(.answer)
         let isLastPage = draft.pageIndex + 1 >= question.questions.count
         let currentValid = itemDraft.isValid(for: currentItem)
         let allValid = draft.allValid(for: question)

@@ -6,14 +6,19 @@ import Observation
 /// at once.
 @Observable
 final class BackgroundCommandsModel {
+    private enum StopState {
+        case requesting
+        case confirmed
+    }
+
     private(set) var commands: [BackgroundCommand]
-    /// Commands whose Stop is on its way; their button shows a spinner.
-    private(set) var stopping: Set<BackgroundCommandID> = []
+    /// Per-command stop progress: `.requesting` while the call is on its way (shows a spinner), `.confirmed` once the
+    /// server answered so an older session snapshot can't undo it.
+    private var stopState: [BackgroundCommandID: StopState] = [:]
     var failure: ServiceError?
 
     private let session: SessionID
     private let service: any CloudService
-    @ObservationIgnored private var acted: Set<BackgroundCommandID> = []
 
     init(session: Session, service: any CloudService) {
         self.session = session.id
@@ -29,8 +34,12 @@ final class BackgroundCommandsModel {
         commands.filter { !SessionPanelText.isOpen($0.state) }
     }
 
+    var stopping: Set<BackgroundCommandID> {
+        Set(stopState.compactMap { $0.value == .requesting ? $0.key : nil })
+    }
+
     func isStopping(_ command: BackgroundCommand) -> Bool {
-        stopping.contains(command.id)
+        stopState[command.id] == .requesting
     }
 
     /// Adopts a newer session snapshot, without undoing what stop already confirmed, or what an output read has seen
@@ -39,7 +48,7 @@ final class BackgroundCommandsModel {
         let held = Dictionary(uniqueKeysWithValues: commands.map { ($0.id, $0) })
         commands = session.backgroundCommands.map { fresh in
             guard let old = held[fresh.id] else { return fresh }
-            if acted.contains(fresh.id), SessionPanelText.isOpen(fresh.state) { return old }
+            if stopState[fresh.id] == .confirmed, SessionPanelText.isOpen(fresh.state) { return old }
             return old.supersedes(fresh) ? old : fresh
         }
     }
@@ -55,16 +64,17 @@ final class BackgroundCommandsModel {
 
     /// Stops one command. Silence means it was already stopping, or the sandbox is asleep and only reads `stopping`.
     func stop(_ command: BackgroundCommand) async {
-        guard !stopping.contains(command.id), SessionPanelText.isOpen(command.state) else { return }
-        stopping.insert(command.id)
-        acted.insert(command.id)
-        defer { stopping.remove(command.id) }
+        guard stopState[command.id] != .requesting, SessionPanelText.isOpen(command.state) else { return }
+        stopState[command.id] = .requesting
         do {
             let updated = try await service.stopBackgroundCommand(command.id, in: session)
+            stopState[command.id] = .confirmed
             replace(updated)
         } catch is CancellationError {
+            stopState.removeValue(forKey: command.id)
             // The screen went away; the server keeps its answer and a reopen reads it.
         } catch {
+            stopState.removeValue(forKey: command.id)
             failure = ServiceError(thrown: error)
         }
     }

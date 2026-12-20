@@ -46,6 +46,8 @@ struct ComposerEdit: Equatable {
     let stashed: ComposerDraft
     /// Set when a refused rewind brings the edit back, and reused if it is confirmed again.
     var rewindOperation: OperationID?
+    /// True while the rewind confirmation dialog is up for this edit.
+    var isConfirming = false
 }
 
 /// Everything the composer keeps for one chat.
@@ -138,42 +140,64 @@ nonisolated struct ComposerSending: Hashable, Sendable, Identifiable {
 
 /// What the composer needs from the chat it sits in, as plain values. The new-chat screen passes `.newChat`.
 nonisolated struct ComposerContext: Equatable, Sendable {
+    /// The run's activity from the composer's point of view: idle, running, stopping, or uncertain (with cause).
+    enum RunActivity: Equatable, Sendable {
+        case idle
+        case running(RunID)
+        case stopping(RunID)
+        case uncertain(RunID, RunState.Uncertain.Cause?)
+    }
+
     /// Where messages go; nil before the chat exists.
     var conversation: ConversationRef?
-    /// The run the agent is working on, while it works. Stop cancels it, and a message sent meanwhile steers, or queues from the send button's menu.
-    var activeRun: RunID?
-    /// True once a stop was asked for and the run hasn't ended yet.
-    var isStopping = false
-    /// The session can't take a `reject` message now: a run is going, messages wait for the model, or a message's
-    /// admission is still being settled (`uncertain`, which the server finishes on the next message request). A
-    /// message sent now steers instead of being refused with `session_busy`.
-    var isBusy = false
+    var run: RunActivity = .idle
     /// The messages waiting for the model (`Session.pending`).
     var pending: [PendingInput] = []
 
+    /// The run Stop can cancel: a running, stopping, or command-uncertain run (never an unconfirmed admission).
+    var activeRun: RunID? {
+        switch run {
+        case .running(let id), .stopping(let id): id
+        case .uncertain(let id, .command): id
+        case .idle, .uncertain: nil
+        }
+    }
+
+    /// True once a stop was asked for and the run hasn't ended yet.
+    var isStopping: Bool {
+        if case .stopping = run { true } else { false }
+    }
+
+    /// The session can't take a `reject` message now: a run is going, settling, or messages wait for the model.
+    var isBusy: Bool {
+        run != .idle || !pending.isEmpty
+    }
+
     static let newChat = ComposerContext()
 
-    init(conversation: ConversationRef? = nil, activeRun: RunID? = nil, isStopping: Bool = false, pending: [PendingInput] = []) {
+    init(
+        conversation: ConversationRef? = nil, activeRun: RunID? = nil, isStopping: Bool = false,
+        pending: [PendingInput] = []
+    ) {
         self.conversation = conversation
-        self.activeRun = activeRun
-        self.isStopping = isStopping
+        if let activeRun {
+            run = isStopping ? .stopping(activeRun) : .running(activeRun)
+        } else {
+            run = .idle
+        }
         self.pending = pending
-        isBusy = activeRun != nil || !pending.isEmpty
     }
 
     init(session: Session) {
         conversation = ConversationRef(session: session.id, conversation: session.activeConversationId)
         pending = session.pending
         switch session.run {
-        case .running(let run): activeRun = run
-        case .retrying(let retrying): activeRun = retrying.runId
-        case .cancelling(let run):
-            activeRun = run
-            isStopping = true
-        default: activeRun = nil
+        case .running(let run): self.run = .running(run)
+        case .retrying(let retrying): self.run = .running(retrying.runId)
+        case .cancelling(let run): self.run = .stopping(run)
+        case .uncertain(let uncertain): self.run = .uncertain(uncertain.runId, uncertain.cause.known)
+        default: self.run = .idle
         }
-        let settling = if case .uncertain = session.run { true } else { false }
-        isBusy = activeRun != nil || !pending.isEmpty || settling
     }
 
     /// The waiting messages the person can still take back: the ones the model hasn't picked up.

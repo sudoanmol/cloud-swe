@@ -1,7 +1,7 @@
 import Foundation
 
 /// One conversation of one session: the pair every conversation route is addressed by.
-nonisolated struct ConversationRef: Hashable, Sendable {
+nonisolated struct ConversationRef: Hashable, Sendable, Codable {
     let session: SessionID
     let conversation: ConversationID
 }

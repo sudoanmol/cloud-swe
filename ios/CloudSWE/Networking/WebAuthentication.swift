@@ -10,17 +10,23 @@ protocol WebAuthenticating {
 
 /// `ASWebAuthenticationSession`, sharing Safari's cookies so a GitHub sign-in already there is reused.
 final class SystemWebAuthentication: NSObject, WebAuthenticating, ASWebAuthenticationPresentationContextProviding {
-    private var session: ASWebAuthenticationSession?
-    private var continuation: CheckedContinuation<URL, any Error>?
+    private enum State {
+        case idle
+        case active(id: UUID, session: ASWebAuthenticationSession, continuation: CheckedContinuation<URL, any Error>)
+    }
+
+    private var state: State = .idle
 
     func authenticate(at url: URL, callbackScheme: String) async throws -> URL {
         try Task.checkCancellation()
+        let id = UUID()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                // One sheet at a time: a second sign-in closes the first.
-                session?.cancel()
-                finish(.failure(CancellationError()))
-                self.continuation = continuation
+                // One sheet at a time: a second sign-in cancels and finishes the first before replacing state.
+                if case .active(let previousID, let previousSession, _) = state {
+                    previousSession.cancel()
+                    finish(.failure(CancellationError()), id: previousID)
+                }
                 let session = ASWebAuthenticationSession(url: url, callback: .customScheme(callbackScheme)) {
                     @Sendable [weak self] callback, error in
                     let result: Result<URL, any Error> = if let callback {
@@ -30,23 +36,29 @@ final class SystemWebAuthentication: NSObject, WebAuthenticating, ASWebAuthentic
                     } else {
                         .failure(SignInError.sheetFailed)
                     }
-                    Task { @MainActor in self?.finish(result) }
+                    Task { @MainActor in self?.finish(result, id: id) }
                 }
                 session.prefersEphemeralWebBrowserSession = false
                 session.presentationContextProvider = self
-                self.session = session
-                if !session.start() { finish(.failure(SignInError.sheetFailed)) }
+                state = .active(id: id, session: session, continuation: continuation)
+                if !session.start() { finish(.failure(SignInError.sheetFailed), id: id) }
             }
         } onCancel: {
-            Task { @MainActor in self.session?.cancel() }
+            Task { @MainActor in self.cancel(id: id) }
         }
     }
 
-    /// Resumes the waiting caller once; later results for the same sheet are dropped.
-    private func finish(_ result: Result<URL, any Error>) {
-        continuation?.resume(with: result)
-        continuation = nil
-        session = nil
+    /// Cancels only if `id` is still the active sheet, so cancelling an old task never closes a newer sheet.
+    private func cancel(id: UUID) {
+        guard case .active(let currentID, let session, _) = state, currentID == id else { return }
+        session.cancel()
+    }
+
+    /// Resumes the waiting caller once; results from superseded or already-finished sheets are dropped.
+    private func finish(_ result: Result<URL, any Error>, id: UUID) {
+        guard case .active(let currentID, _, let continuation) = state, currentID == id else { return }
+        state = .idle
+        continuation.resume(with: result)
     }
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {

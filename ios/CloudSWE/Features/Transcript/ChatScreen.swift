@@ -36,11 +36,19 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     @State private var isKeyboardUp = false
     /// The person is typing into a card in the dock; the composer gives it its room meanwhile.
     @State private var isTypingInDock = false
+    private enum ScrollMode: Equatable {
+        /// Keeping the newest row in view, as a messaging app does.
+        case following
+        /// Reading earlier messages; nothing pulls the scroll view back down.
+        case browsing
+        /// Settling back onto the spot the person left this chat at, with the tries left to get there.
+        case returning(TranscriptPlace.Anchor, triesLeft: Int = 4)
+    }
+
     /// Where the transcript is scrolled.
     @State private var position = ScrollPosition()
-    /// The transcript keeps its newest row in view, as a messaging app does. It opens following; scrolling up to read
-    /// stops it, and scrolling back to the bottom or sending starts it again.
-    @State private var isFollowing = true
+    /// Whether the transcript is following the newest row, browsing earlier ones, or returning to a saved spot.
+    @State private var scrollMode: ScrollMode
     /// Scrolled well up from the newest row: an arrow over the dock goes back down.
     @State private var isFarFromNewest = false
     /// What the transcript's scroll is doing: following waits while the person scrolls.
@@ -53,12 +61,14 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     @State private var hooks = ChatHooks()
     /// Where the rows sit and how far the transcript is scrolled, measured without redrawing.
     @State private var track = TranscriptScrollTrack()
-    /// The spot the person left this chat at, until the transcript is back on it, and the tries left to get there.
-    @State private var returning: TranscriptPlace.Anchor?
-    @State private var returnTries = 4
     /// The rows opened in place (a thought, a group of calls, a finished turn's work), kept while the chat is open.
     @State private var expanded: Set<String>
     @State private var failure: String?
+
+    private var isFollowing: Bool { scrollMode == .following }
+    private var returningAnchor: TranscriptPlace.Anchor? {
+        if case .returning(let anchor, _) = scrollMode { anchor } else { nil }
+    }
 
     init(
         store: ConversationStore, service: any CloudService, editing: EntryID?,
@@ -82,8 +92,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         self.requests = requests()
         self.menu = menu()
         _expanded = State(initialValue: place.expanded)
-        _returning = State(initialValue: place.anchor)
-        _isFollowing = State(initialValue: place.anchor == nil)
+        _scrollMode = State(initialValue: place.anchor.map { .returning($0) } ?? .following)
     }
 
     var body: some View {
@@ -190,7 +199,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
                                 return frame.minY...frame.maxY
                             } action: { frame in
                                 track.frames[row.id] = frame
-                                if returning?.row == row.id { settleReturn() }
+                                if returningAnchor?.row == row.id { settleReturn() }
                             }
                             .onDisappear { track.frames[row.id] = nil }
                     }
@@ -219,7 +228,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         // by ID it stays put as rows land around it, so a new last row, or rows growing above the status line during
         // a run, scroll to it again.
         .onChange(of: rows.last, initial: true) {
-            if pin.settle(rows: rows, at: clock()) { isFollowing = true }
+            if pin.settle(rows: rows, at: clock()) { scrollMode = .following }
             if isFollowing { followNewest() } else { beginReturning() }
         }
         .onScrollGeometryChange(for: CGPoint.self, of: { CGPoint(x: $0.contentInsets.top, y: $0.contentOffset.y) }) {
@@ -227,7 +236,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             track.offset = $1.y
             settleReturn()
         }
-        .onChange(of: isFollowing) { rememberPlace() }
+        .onChange(of: scrollMode) { rememberPlace() }
         // The sent message's place is known now, and with it the room under it: it slides up to the top.
         .onChange(of: pin.top) { old, new in
             guard old == nil, new != nil, isFollowing else { return }
@@ -262,19 +271,18 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         .onScrollGeometryChange(for: Bool.self, of: \.isAtBottom) { _, atBottom in
             // Landing at the bottom without a drag, as when a finished turn folds up under the reader, follows again.
             // Not on the way back to where the person left the chat: it opens at its end for a moment first.
-            if atBottom, scrollPhase == .idle, returning == nil { isFollowing = true }
+            if atBottom, scrollPhase == .idle, case .browsing = scrollMode { scrollMode = .following }
         }
         .onScrollPhaseChange { old, new, context in
             scrollPhase = new
             // Only a scroll the person made decides whether to keep following, never one the transcript caused.
-            if new == .interacting {
-                isFollowing = false
-                returning = nil
-            }
+            if new == .interacting { scrollMode = .browsing }
             guard new == .idle else { return }
-            if old == .interacting || old == .decelerating { isFollowing = context.geometry.isAtBottom }
+            if old == .interacting || old == .decelerating {
+                scrollMode = context.geometry.isAtBottom ? .following : .browsing
+            }
             // A tap on the status bar scrolls to the top: reading from there, nothing pulls the person back down.
-            if old == .animating, context.geometry.isAtTop, !context.geometry.isAtBottom { isFollowing = false }
+            if old == .animating, context.geometry.isAtTop, !context.geometry.isAtBottom { scrollMode = .browsing }
             // Rows that landed while the transcript was moving were skipped: catch up with them now.
             if isFollowing { followNewest() }
             rememberPlace()
@@ -303,7 +311,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
 
     /// The arrow over the dock: back down to the newest row, following again.
     private func jumpToNewest() {
-        isFollowing = true
+        scrollMode = .following
         withAnimation(reduceMotion ? nil : DSMotion.standard) { followNewest() }
     }
 
@@ -311,13 +319,12 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     /// measures the rows it draws; `settleReturn` then places it to the point. A row that is gone, as after an
     /// edit, opens the chat at its end instead.
     private func beginReturning() {
-        guard let returning, !rows.isEmpty else { return }
-        if !rows.contains(where: { $0.id == returning.row }) {
-            self.returning = nil
-            isFollowing = true
+        guard case .returning(let anchor, _) = scrollMode, !rows.isEmpty else { return }
+        if !rows.contains(where: { $0.id == anchor.row }) {
+            scrollMode = .following
             followNewest()
-        } else if track.frames[returning.row] == nil {
-            position.scrollTo(id: returning.row, anchor: .top)
+        } else if track.frames[anchor.row] == nil {
+            position.scrollTo(id: anchor.row, anchor: .top)
         }
     }
 
@@ -325,27 +332,32 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     /// header's inset is known and land a point or two off. A spot that can't be reached is given up after a few
     /// tries, as when the chat is now shorter than it was.
     private func settleReturn() {
-        guard let returning, let wanted = track.scrollY(for: returning) else { return }
-        if abs(track.offset + track.topInset - wanted) < 0.5 || returnTries == 0 {
-            self.returning = nil
+        guard case .returning(let anchor, let triesLeft) = scrollMode, let wanted = track.scrollY(for: anchor) else {
+            return
+        }
+        if abs(track.offset + track.topInset - wanted) < 0.5 || triesLeft == 0 {
+            scrollMode = .browsing
             rememberPlace()
         } else {
-            returnTries -= 1
+            scrollMode = .returning(anchor, triesLeft: triesLeft - 1)
             position.scrollTo(y: wanted)
         }
     }
 
     /// Tells the chat's model where the person is now. Not while still on the way back to where they were.
     private func rememberPlace() {
-        guard returning == nil else { return }
-        remember(TranscriptPlace(anchor: isFollowing ? nil : track.anchor, expanded: expanded))
+        switch scrollMode {
+        case .following: remember(TranscriptPlace(anchor: nil, expanded: expanded))
+        case .browsing: remember(TranscriptPlace(anchor: track.anchor, expanded: expanded))
+        case .returning: break
+        }
     }
 
     /// The person sent from this screen: follow again from wherever they had scrolled, so their message and the reply
     /// land in view. A steer the agent takes later, or another device's message, leaves someone reading older work
     /// where they were.
     private func followLatest() {
-        isFollowing = true
+        scrollMode = .following
         expectSentMessage()
         guard let last = rows.last?.id else { return }
         withAnimation { position.scrollTo(id: last, anchor: .bottom) }
@@ -446,7 +458,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         guard !isRetrying else { return }
         let message = TranscriptLayout.retryMessage(in: store.entries) ?? RetryMessage(text: "Try again.", images: [])
         isRetrying = true
-        isFollowing = true
+        scrollMode = .following
         expectSentMessage()
         run {
             defer { isRetrying = false }
@@ -458,7 +470,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     /// following stops: left on, it kept the last row at the dock and pushed the tapped row up, off the screen when
     /// a turn's work was long.
     private func toggle(_ id: String) {
-        isFollowing = false
+        scrollMode = .browsing
         withAnimation(reduceMotion ? nil : DSMotion.standard) {
             if expanded.remove(id) == nil { expanded.insert(id) }
         }

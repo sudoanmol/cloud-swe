@@ -9,10 +9,15 @@ struct ChatHost: View {
 
     var body: some View {
         Group {
-            if let store = chat.store {
+            switch chat.state {
+            case .open(let store):
                 screen(store)
-            } else {
-                ChatOpening(failure: chat.failure, back: navigator.back) {
+            case .opening:
+                ChatOpening(phase: .loading, back: navigator.back) {
+                    Task { await chat.open() }
+                }
+            case .failed(let message):
+                ChatOpening(phase: .failed(message), back: navigator.back) {
                     Task { await chat.open() }
                 }
             }
@@ -82,17 +87,23 @@ private struct ChatMenuSlot: View {
 
 /// The chat before its conversation is known: a spinner, or why it couldn't be opened.
 private struct ChatOpening: View {
-    let failure: String?
+    enum Phase {
+        case loading
+        case failed(String)
+    }
+
+    let phase: Phase
     let back: () -> Void
     let retry: () -> Void
 
     var body: some View {
         Group {
-            if let failure {
+            switch phase {
+            case .failed(let failure):
                 DSEmptyStateView(
                     systemImage: "wifi.exclamationmark", title: "Couldn't open the chat", message: failure,
                     actionTitle: "Try again", action: retry)
-            } else {
+            case .loading:
                 ProgressView()
                     .accessibilityLabel("Loading the chat")
             }

@@ -72,6 +72,14 @@ struct BackgroundCommandsModelTests {
         #expect(model.failure?.code == .runNotActive)
         #expect(!model.isStopping(command))
         #expect(model.commands.first?.id == command.id)
+
+        // A failed stop must not block adopting a later server snapshot for the same command.
+        let stoppingCommand = BackgroundCommand(
+            id: command.id, command: command.command, cwd: command.cwd, conversationId: command.conversationId,
+            startedAt: command.startedAt, checkedAt: Sample.now, state: .running(stopping: true))
+        let newer = session.changing { $0.backgroundCommands = [stoppingCommand] }
+        model.adopt(newer)
+        #expect(model.commands.first?.state == .running(stopping: true))
     }
 
     @Test func anOlderSessionSnapshotDoesNotUndoAStop() async throws {

@@ -20,9 +20,23 @@ final class Outbox {
         case session(SessionID)
     }
 
+    enum State: Equatable, Sendable {
+        case active
+        /// Token rejected (401): workers stopped, items kept on disk until `resume()`.
+        case paused
+        /// Explicit sign-out: terminal, items dropped and no further requests accepted.
+        case discarded
+    }
+
     private struct ActiveWorker {
+        enum Phase {
+            case running
+            case backingOff
+        }
+
         let id: UUID
         let task: Task<Void, Never>
+        var phase: Phase = .running
     }
 
     private struct Waiter {
@@ -36,8 +50,11 @@ final class Outbox {
     /// All mutations still waiting for a real server answer, in creation order.
     private(set) var pending: [OutboxItem] = []
 
-    /// True after any attempt hits `ServiceError.signedOut`; cleared by `resume()`.
-    private(set) var isPaused = false
+    /// Lifecycle of this outbox: `.active`, `.paused` (after 401), or terminal `.discarded` (explicit sign-out).
+    private(set) var state: State = .active
+
+    /// True after any attempt hits `ServiceError.signedOut` or after `discardAll()`; cleared by `resume()` when paused.
+    var isPaused: Bool { state != .active }
 
     /// Recent completions and final failures, including items that finished after a restart with no caller waiting.
     private(set) var recentEvents: [OutboxEvent] = []
@@ -61,8 +78,6 @@ final class Outbox {
     /// until its item can't be loaded again: the server kept nothing of a refused request, so the same ID sent after a
     /// relaunch could still run.
     @ObservationIgnored private var retiring: [OperationID: Task<Void, Never>] = [:]
-    /// Lane workers asleep in their backoff, which `retryNow()` may wake. A worker sending a request is never in it.
-    @ObservationIgnored private var backingOff: Set<UUID> = []
     /// The newest save, update or removal of an item on disk. Each waits for the one before, so they land in the
     /// order they were asked for, off the main actor: a save writes, and a removal deletes, up to five images of tens
     /// of megabytes. A save is in the same line as the rest, so an ID used again is never deleted by the removal of
@@ -73,8 +88,6 @@ final class Outbox {
     /// Told when the server refuses a message for good and no caller is waiting to hear it, such as one sent again
     /// after a relaunch, so its text and images go back to its chat's composer.
     @ObservationIgnored var onReturned: ((OutboxReturned) -> Void)?
-    /// Set by `discardAll()`: this outbox belongs to an account the person signed out of, and takes nothing more.
-    @ObservationIgnored private var isDiscarded = false
 
     init(
         service: any CloudService,
@@ -117,8 +130,8 @@ final class Outbox {
     /// Clears the signed-out pause and continues draining every lane in order, the items loaded from disk at `init`
     /// included.
     func resume() {
-        guard !isDiscarded else { return }
-        isPaused = false
+        guard state != .discarded else { return }
+        state = .active
         for index in pending.indices where pending[index].status == .paused {
             pending[index].status = .sending
         }
@@ -130,9 +143,8 @@ final class Outbox {
     /// The network is back or the app came to the foreground: every item waiting out its backoff is tried again now,
     /// with the same operation ID and body. A request already in flight is left to finish, so nothing goes twice.
     func retryNow() {
-        guard !isPaused else { return }
-        for (lane, worker) in laneWorkers where backingOff.contains(worker.id) {
-            backingOff.remove(worker.id)
+        guard state == .active else { return }
+        for (lane, worker) in laneWorkers where worker.phase == .backingOff {
             worker.task.cancel()
             laneWorkers[lane] = nil
             ensureWorker(for: lane)
@@ -144,12 +156,11 @@ final class Outbox {
     }
 
     /// The person signed out on purpose: everything unsent is dropped, not paused. Every lane worker stops, the items
-    /// and their files go, and everyone waiting hears `.signedOut`. The outbox stays paused, so nothing more is sent
+    /// and their files go, and everyone waiting hears `.signedOut`. The outbox stays discarded, so nothing more is sent
     /// from it, even under the next account's token; the next sign-in makes a new one. A later request is refused
     /// without being saved, so it can't wait on disk for the next account's outbox either.
     func discardAll() {
-        isDiscarded = true
-        pauseAllForSignOut()
+        pauseAll(transitioningTo: .discarded)
         for record in records {
             remove(record.operationId)
         }
@@ -175,10 +186,10 @@ final class Outbox {
 
     @discardableResult
     func createSession(_ request: CreateSessionRequest) async throws -> CreateSessionResponse {
+        let body = try JSONEncoder.cloudSWE.encode(request)
         let answer = try await enqueue(
             operationId: request.operationId,
-            kind: .createSession,
-            request: request,
+            payload: .createSession(requestBody: body),
             images: []
         )
         guard case .createdSession(let response) = answer else {
@@ -200,15 +211,14 @@ final class Outbox {
     ) async throws -> OperationReceipt {
         expect(message.operationId)
         defer { stopExpecting(message.operationId) }
-        let first = OutboxRecord.FollowUp(
-            operationId: message.operationId, requestBody: try JSONEncoder.cloudSWE.encode(message))
-        let creation = try await enqueue(
-            operationId: request.operationId,
-            kind: .createSession,
-            request: request,
-            images: images,
-            followUp: first
-        )
+        let payload = OutboxRecord.Payload.startChat(
+            OutboxRecord.StartChat(
+                requestBody: try JSONEncoder.cloudSWE.encode(request),
+                messageId: message.operationId,
+                messageBody: try JSONEncoder.cloudSWE.encode(message),
+                images: OutboxStorage.storedImages(from: images)
+            ))
+        let creation = try await enqueue(operationId: request.operationId, payload: payload, images: images)
         guard case .createdSession(let response) = creation else {
             preconditionFailure("Unexpected outbox answer for a chat's creation")
         }
@@ -225,12 +235,12 @@ final class Outbox {
         images: [OutboxImage] = [],
         to conversation: ConversationRef
     ) async throws -> OperationReceipt {
-        let answer = try await enqueue(
-            operationId: request.operationId,
-            kind: .submitMessage(session: conversation.session, conversation: conversation.conversation),
-            request: request,
-            images: images
+        let payload = OutboxRecord.Payload.submitMessage(
+            conversation: conversation,
+            requestBody: try JSONEncoder.cloudSWE.encode(request),
+            images: OutboxStorage.storedImages(from: images)
         )
+        let answer = try await enqueue(operationId: request.operationId, payload: payload, images: images)
         guard case .submittedMessage(let receipt) = answer else {
             preconditionFailure("Unexpected outbox answer for submitMessage")
         }
@@ -242,12 +252,9 @@ final class Outbox {
         _ request: CancelRunRequest,
         in conversation: ConversationRef
     ) async throws -> CancelRunResponse {
-        let answer = try await enqueue(
-            operationId: request.operationId,
-            kind: .cancelRun(session: conversation.session, conversation: conversation.conversation),
-            request: request,
-            images: []
-        )
+        let payload = OutboxRecord.Payload.cancelRun(
+            conversation: conversation, requestBody: try JSONEncoder.cloudSWE.encode(request))
+        let answer = try await enqueue(operationId: request.operationId, payload: payload, images: [])
         guard case .cancelledRun(let response) = answer else {
             preconditionFailure("Unexpected outbox answer for cancelRun")
         }
@@ -269,15 +276,15 @@ final class Outbox {
     ) async throws -> OperationReceipt {
         expect(message.operationId)
         defer { stopExpecting(message.operationId) }
-        let followUp = OutboxRecord.FollowUp(
-            operationId: message.operationId, requestBody: try JSONEncoder.cloudSWE.encode(message))
-        let answer = try await enqueue(
-            operationId: request.operationId,
-            kind: .rewind(session: conversation.session, conversation: conversation.conversation),
-            request: request,
-            images: images,
-            followUp: followUp
-        )
+        let payload = OutboxRecord.Payload.rewind(
+            OutboxRecord.Rewind(
+                conversation: conversation,
+                requestBody: try JSONEncoder.cloudSWE.encode(request),
+                messageId: message.operationId,
+                messageBody: try JSONEncoder.cloudSWE.encode(message),
+                images: OutboxStorage.storedImages(from: images)
+            ))
+        let answer = try await enqueue(operationId: request.operationId, payload: payload, images: images)
         guard case .rewound(let receipt) = answer else {
             preconditionFailure("Unexpected outbox answer for rewind")
         }
@@ -304,16 +311,15 @@ final class Outbox {
     ) async throws -> OperationReceipt? {
         expect(message.operationId)
         defer { stopExpecting(message.operationId) }
-        let followUp = OutboxRecord.FollowUp(
-            operationId: message.operationId, requestBody: try JSONEncoder.cloudSWE.encode(message),
-            withdrawing: queued)
-        let answer = try await enqueue(
-            operationId: cancel.operationId,
-            kind: .cancelRun(session: conversation.session, conversation: conversation.conversation),
-            request: cancel,
-            images: [],
-            followUp: followUp
-        )
+        let payload = OutboxRecord.Payload.steerNow(
+            OutboxRecord.SteerNow(
+                conversation: conversation,
+                requestBody: try JSONEncoder.cloudSWE.encode(cancel),
+                queued: queued,
+                messageId: message.operationId,
+                messageBody: try JSONEncoder.cloudSWE.encode(message)
+            ))
+        let answer = try await enqueue(operationId: cancel.operationId, payload: payload, images: [])
         guard case .cancelledRun(let response) = answer else {
             preconditionFailure("Unexpected outbox answer for a steer's cancel")
         }
@@ -336,31 +342,25 @@ final class Outbox {
 
     // MARK: - Enqueue & Waiters
 
-    private func enqueue<Request: Encodable>(
+    private func enqueue(
         operationId: OperationID,
-        kind: OutboxRecord.Kind,
-        request: Request,
-        images: [OutboxImage],
-        followUp: OutboxRecord.FollowUp? = nil
+        payload: OutboxRecord.Payload,
+        images: [OutboxImage]
     ) async throws -> OutboxAnswer {
         // An ID whose refused item is still leaving the disk: that refusal is told first, so it reaches only those who
         // waited for it, and this one starts clean.
         await retiring[operationId]?.value
-        if isDiscarded { throw ServiceError.signedOut }
-        let requestBody = try JSONEncoder.cloudSWE.encode(request)
+        if state == .discarded { throw ServiceError.signedOut }
 
         if let existing = records.first(where: { $0.operationId == operationId }) {
-            let sameImages = existing.images.map(\.id) == images.map(\.id)
-            let sameMessage = existing.followUp?.operationId == followUp?.operationId
-                && existing.followUp?.requestBody == followUp?.requestBody
-            guard existing.kind == kind, existing.requestBody == requestBody, sameImages, sameMessage else {
+            guard existing.payload.matchesIntent(of: payload) else {
                 throw ServiceError.api(
                     code: .known(.operationConflict),
                     message: "That action ID was already used for something different. Start the action again.",
                     status: 409
                 )
             }
-            if isPaused { throw ServiceError.signedOut }
+            if state != .active { throw ServiceError.signedOut }
             ensureWorker(for: Self.lane(for: existing))
             return try await waitForOutcome(of: operationId)
         }
@@ -369,10 +369,7 @@ final class Outbox {
             sequence: nextSequence,
             operationId: operationId,
             createdAt: Date(),
-            kind: kind,
-            requestBody: requestBody,
-            images: OutboxStorage.storedImages(from: images),
-            followUp: followUp
+            payload: payload
         )
         let itemKind = try record.decodedItemKind()
         nextSequence += 1
@@ -385,7 +382,7 @@ final class Outbox {
                 id: operationId,
                 createdAt: record.createdAt,
                 kind: itemKind,
-                status: isPaused ? .paused : .sending
+                status: state == .active ? .sending : .paused
             )
         )
         let storage = self.storage
@@ -405,13 +402,15 @@ final class Outbox {
             throw failure
         }
 
-        if isDiscarded {
+        switch state {
+        case .discarded:
             // Signed out while it was being written: `discardAll` couldn't remove what wasn't there yet.
             remove(operationId)
             throw ServiceError.signedOut
-        }
-        if isPaused {
+        case .paused:
             throw ServiceError.signedOut
+        case .active:
+            break
         }
 
         ensureWorker(for: Self.lane(for: record))
@@ -422,7 +421,7 @@ final class Outbox {
     /// already, between the first request's answer reaching the caller and this call, so a finished one is read from
     /// `recentEvents`.
     private func outcome(of message: OperationID) async throws -> OutboxAnswer {
-        let pendingHere = records.contains { $0.followUp?.operationId == message }
+        let pendingHere = records.contains { $0.followUpId == message }
         if !pendingHere, let event = recentEvents.last(where: { $0.id == message }) {
             switch event.outcome {
             case .succeeded(let answer): return answer
@@ -431,7 +430,7 @@ final class Outbox {
         }
         // A sign-out may have paused the outbox before this wait began; its waiters were already told, so this one
         // would never be.
-        if isPaused { throw ServiceError.signedOut }
+        if state != .active { throw ServiceError.signedOut }
         return try await waitForOutcome(of: message)
     }
 
@@ -556,15 +555,15 @@ final class Outbox {
                         retriedAfterEviction: &retriedAfterEviction
                     )
                     if let delay = retryDelay {
-                        self?.backingOff.insert(workerID)
+                        self?.setWorkerPhase(.backingOff, lane: lane, id: workerID)
                         do {
                             try await sleep(delay)
                         } catch {
                             return
                         }
-                        self?.backingOff.remove(workerID)
+                        self?.setWorkerPhase(.running, lane: lane, id: workerID)
                         self?.markSendingIfActive(step.operationId)
-                    } else if self == nil || self?.isPaused == true {
+                    } else if self == nil || self?.state != .active {
                         return
                     }
                 } catch {
@@ -576,15 +575,18 @@ final class Outbox {
         laneWorkers[lane] = ActiveWorker(id: workerID, task: task)
     }
 
+    private func setWorkerPhase(_ phase: ActiveWorker.Phase, lane: Lane, id: UUID) {
+        if laneWorkers[lane]?.id == id { laneWorkers[lane]?.phase = phase }
+    }
+
     private func clearWorker(for lane: Lane, id: UUID) {
-        backingOff.remove(id)
         if laneWorkers[lane]?.id == id {
             laneWorkers.removeValue(forKey: lane)
         }
     }
 
     private func nextStep(in lane: Lane) -> OutboxStep? {
-        guard !isPaused else { return nil }
+        guard state == .active else { return nil }
         guard let record = records.first(where: { Self.lane(for: $0) == lane }),
             saves[record.operationId] == nil
         else { return nil }
@@ -616,13 +618,13 @@ final class Outbox {
 
         switch OutboxRetryPolicy.classify(error) {
         case .signedOut:
-            pauseAllForSignOut()
+            pauseAll(transitioningTo: .paused)
             return nil
         case .final(let finalError):
             finish(operationId: step.operationId, outcome: .failed(finalError))
             return nil
         case .retry:
-            guard !Task.isCancelled && !isPaused else { return nil }
+            guard !Task.isCancelled && state == .active else { return nil }
             failedAttempts += 1
             setStatus(.retrying(attempt: failedAttempts), for: step.operationId)
             return retryDelay(afterAttempt: failedAttempts - 1)
@@ -642,9 +644,9 @@ final class Outbox {
         guard let recordIndex = records.firstIndex(where: { $0.operationId == operationId }),
               records[recordIndex].images.indices.contains(index) else { return }
         if original {
-            records[recordIndex].images[index].uploadedOriginal = true
+            records[recordIndex].images[index].original?.uploaded = true
         } else {
-            records[recordIndex].images[index].uploadedModel = true
+            records[recordIndex].images[index].model.uploaded = true
         }
         noteUploads(records[recordIndex])
         update(records[recordIndex])
@@ -656,11 +658,8 @@ final class Outbox {
     /// Whoever waits for the request hears now.
     private func markAnswered(operationId: OperationID, _ answer: OutboxAnswer, followUpTo target: ConversationRef) {
         guard let recordIndex = records.firstIndex(where: { $0.operationId == operationId }),
-            var followUp = records[recordIndex].followUp
+            records[recordIndex].advanceFollowUp(to: target)
         else { return }
-        followUp.session = target.session
-        followUp.conversation = target.conversation
-        records[recordIndex].followUp = followUp
         // A kill before this lands repeats the request on relaunch, under its own ID, which answers it again.
         update(records[recordIndex])
         if let index = pending.firstIndex(where: { $0.id == operationId }),
@@ -679,17 +678,15 @@ final class Outbox {
     private func resetImageUploadFlags(for operationId: OperationID) {
         guard let recordIndex = records.firstIndex(where: { $0.operationId == operationId }) else { return }
         for index in records[recordIndex].images.indices {
-            records[recordIndex].images[index].uploadedModel = false
-            if records[recordIndex].images[index].originalFilename != nil {
-                records[recordIndex].images[index].uploadedOriginal = false
-            }
+            records[recordIndex].images[index].model.uploaded = false
+            records[recordIndex].images[index].original?.uploaded = false
         }
         noteUploads(records[recordIndex])
         update(records[recordIndex])
     }
 
     private func markSendingIfActive(_ operationId: OperationID) {
-        guard !Task.isCancelled && !isPaused else { return }
+        guard !Task.isCancelled && state == .active else { return }
         setStatus(.sending, for: operationId)
     }
 
@@ -699,7 +696,7 @@ final class Outbox {
     }
 
     private func noteUploads(_ record: OutboxRecord) {
-        let count = record.images.count(where: \.uploadedModel)
+        let count = record.images.count { $0.model.uploaded }
         if uploadedImages[record.operationId] != count { uploadedImages[record.operationId] = count }
     }
 
@@ -710,8 +707,8 @@ final class Outbox {
         }
     }
 
-    private func pauseAllForSignOut() {
-        isPaused = true
+    private func pauseAll(transitioningTo next: State) {
+        if state != .discarded { state = next }
 
         let active = laneWorkers
         laneWorkers.removeAll()
@@ -740,8 +737,8 @@ final class Outbox {
         // A started chat, an edit or a steer-now: once its request is answered, the item's answer is the message's. A
         // refused request fails both, and a cancel that withdrew nothing answers both with itself.
         var answered = [operationId]
-        if let followUp = finished?.followUp {
-            answered = followUp.target == nil ? [operationId, followUp.operationId] : [followUp.operationId]
+        if let finished, let followUpId = finished.followUpId {
+            answered = finished.isFollowUpPhase ? [followUpId] : [operationId, followUpId]
         }
 
         guard case .failed(let error) = outcome else {
@@ -770,7 +767,7 @@ final class Outbox {
             let images = await removal.value
             guard let self else { return }
             self.retiring[operationId] = nil
-            guard !self.isDiscarded else { return }
+            guard self.state != .discarded else { return }
             self.publish(outcome, to: answered, in: sessionID)
             if let returned {
                 self.onReturned?(
@@ -836,7 +833,7 @@ final class Outbox {
     private func drop(_ record: OutboxRecord, because error: ServiceError) {
         records.removeAll { $0.operationId == record.operationId }
         pending.removeAll { $0.id == record.operationId }
-        let ids = [record.operationId] + (record.followUp.map { [$0.operationId] } ?? [])
+        let ids = [record.operationId] + (record.followUpId.map { [$0] } ?? [])
         for waiter in ids.flatMap({ waiters.removeValue(forKey: $0) ?? [] }) {
             waiter.continuation.resume(throwing: error)
         }

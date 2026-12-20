@@ -101,33 +101,34 @@ struct BackgroundOutputScreen: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let command = model.command {
-            VStack(alignment: .leading, spacing: 0) {
-                commandLine(command)
-                pills(command)
-                    .padding(.top, DSSpacing.md)
-                DSSectionHeader("Output", alignment: .flush)
-                    .padding(.top, DSSpacing.sectionGap)
-                    .padding(.bottom, DSSpacing.sm)
-                if let failure = model.failure {
-                    failureNotice(failure)
-                        .padding(.bottom, DSSpacing.sm)
-                }
-                output
-            }
-            .padding(.horizontal, DSSpacing.screenMargin)
-            .padding(.top, DSSpacing.xl)
-            .padding(.bottom, DSSpacing.xxl)
-        } else if let failure = model.failure {
+        switch model.state {
+        case .loading:
+            ProgressView()
+                .accessibilityLabel("Loading the output")
+                .padding(.top, DSSpacing.emptyStateTop)
+        case .failed(let failure):
             DSEmptyStateView(
                 systemImage: "exclamationmark.triangle", title: "Couldn't load the output",
                 message: ChatText.failure(failure), actionTitle: "Try again", action: retry
             )
             .padding(.top, DSSpacing.emptyStateTop)
-        } else {
-            ProgressView()
-                .accessibilityLabel("Loading the output")
-                .padding(.top, DSSpacing.emptyStateTop)
+        case .loaded(let loaded):
+            VStack(alignment: .leading, spacing: 0) {
+                commandLine(loaded.command)
+                pills(loaded.command)
+                    .padding(.top, DSSpacing.md)
+                DSSectionHeader("Output", alignment: .flush)
+                    .padding(.top, DSSpacing.sectionGap)
+                    .padding(.bottom, DSSpacing.sm)
+                if let failure = loaded.refreshFailure {
+                    failureNotice(failure)
+                        .padding(.bottom, DSSpacing.sm)
+                }
+                output(loaded)
+            }
+            .padding(.horizontal, DSSpacing.screenMargin)
+            .padding(.top, DSSpacing.xl)
+            .padding(.bottom, DSSpacing.xxl)
         }
     }
 
@@ -166,8 +167,8 @@ struct BackgroundOutputScreen: View {
         }
     }
 
-    @ViewBuilder private var output: some View {
-        if !model.hasOutput && model.isLoading {
+    @ViewBuilder private func output(_ loaded: BackgroundOutputModel.Loaded) -> some View {
+        if loaded.chunks.isEmpty && model.isLoading {
             ProgressView()
                 .frame(maxWidth: .infinity, minHeight: 80)
                 .accessibilityLabel("Loading the output")
@@ -175,19 +176,19 @@ struct BackgroundOutputScreen: View {
             // Lazy, one block per chunk of lines: a long log draws only what is on screen, and a read redraws only the
             // chunks it changed.
             LazyVStack(alignment: .leading, spacing: 0) {
-                if model.isTrimmed {
+                if loaded.isTrimmed {
                     note("Some earlier output isn't shown.")
                 }
-                if model.hasSkippedOutput {
+                if loaded.hasSkippedOutput {
                     note("Some output was skipped.")
                 }
 
-                if !model.hasOutput {
+                if loaded.chunks.isEmpty {
                     Text("No output yet.")
                         .font(DSType.footnote)
                         .foregroundStyle(DSColor.textSecondary)
                 } else {
-                    ForEach(model.chunks) { chunk in
+                    ForEach(loaded.chunks) { chunk in
                         OutputChunk(chunk: chunk).equatable()
                     }
                 }

@@ -191,7 +191,7 @@ final class InboxRequests {
 
     private func pending(_ questions: [Question], _ secretRequests: [SecretRequest]) -> [InboxItem.Request] {
         questions.filter { $0.state == .pending }.map(InboxItem.Request.question)
-            + secretRequests.filter { $0.state.known == .pending }.map(InboxItem.Request.secret)
+            + secretRequests.filter { $0.state.isPending }.map(InboxItem.Request.secret)
     }
 
     static func newestFirst(_ items: [InboxItem]) -> [InboxItem] {

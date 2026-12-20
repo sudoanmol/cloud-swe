@@ -99,11 +99,12 @@ nonisolated enum Sample {
 
     static func pendingInput(
         _ text: String = "Cap the wait at 60 seconds.", mode: MessageMode = .steer,
-        status: PendingInput.Status = .queued, run: RunID = "run-2", attachments: [AttachmentID] = []
+        status: PendingInput.Status = .queued, run: RunID = "run-2", attachments: [AttachmentID] = [],
+        followUp: FollowUpOrigin? = nil
     ) -> PendingInput {
         PendingInput(
             operationId: OperationID(uuid(for: "operation \(run)")), runId: run, mode: Open(mode), status: Open(status),
-            text: text, attachments: attachments)
+            text: text, attachments: attachments, followUp: followUp)
     }
 
     // MARK: Transcript
@@ -111,13 +112,15 @@ nonisolated enum Sample {
     static func user(
         _ text: String = "Pushes fail on GitHub 429s. Add a retry with backoff to the proxy push path and cover it with a test.",
         id: EntryID = "1", images: [AttachmentID] = [], at date: Date = Sample.ago(minutes: 2),
-        sent: Entry.Message.Sent? = nil
+        sent: Entry.Message.Sent? = nil, followUp: FollowUpOrigin? = nil
     ) -> Entry {
         let blocks = images.map { ContentBlock.image(ImageRef(attachmentId: $0, mediaType: Open(.png))) }
         return Entry(
             id: id, createdAt: date,
             body: .message(
-                .init(role: Open(.user), content: [.text(text)] + blocks, status: Open(.committed), sent: sent)))
+                .init(
+                    role: Open(.user), content: [.text(text)] + blocks, status: Open(.committed), sent: sent,
+                    followUp: followUp)))
     }
 
     static func assistant(
@@ -228,8 +231,7 @@ nonisolated enum Sample {
     ) -> SecretRequest {
         SecretRequest(
             id: id, environment: environment, name: name, hosts: hosts, header: EnvironmentLimits.defaultHeader,
-            reason: reason, state: Open(state), confirmedHosts: state == .provided ? hosts : nil, createdAt: createdAt,
-            decidedAt: state == .pending ? nil : now)
+            reason: reason, createdAt: createdAt, state: state)
     }
 
     static func todo(

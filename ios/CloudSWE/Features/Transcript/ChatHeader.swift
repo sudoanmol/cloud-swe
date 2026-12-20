@@ -8,7 +8,7 @@ nonisolated struct ChatHeaderStatus: Hashable, Sendable {
     /// - Parameter holdsUncertainTool: a committed command's outcome is still unknown.
     init(session: Session, holdsUncertainTool: Bool) {
         let needsYou = session.questions.contains { $0.state == .pending }
-            || session.secretRequests.contains { $0.state.known == .pending }
+            || session.secretRequests.contains { $0.state.isPending }
         self.init(
             run: session.run, needsYou: needsYou, holdsUncertainTool: holdsUncertainTool,
             isStarting: session.workspace.state.known == .starting, isArchived: session.archivedAt != nil)

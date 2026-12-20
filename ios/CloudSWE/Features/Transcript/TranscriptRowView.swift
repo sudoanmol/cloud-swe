@@ -192,16 +192,24 @@ private struct SentImage: View {
     var attempt: String? = nil
     let load: (ImageRef) async throws -> UIImage
 
-    @State private var image: UIImage?
-    @State private var failed = false
+    private enum LoadState {
+        case loading
+        case loaded(AttachmentID, UIImage)
+        case failed
+    }
+
+    @State private var state: LoadState = .loading
 
     var body: some View {
         RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
             .fill(DSColor.surfaceSubtle)
             .overlay {
-                if let image {
+                switch state {
+                case .loading:
+                    EmptyView()
+                case .loaded(_, let image):
                     Image(uiImage: image).resizable().scaledToFill()
-                } else if failed {
+                case .failed:
                     Image(systemName: "photo")
                         .font(.system(size: 18, weight: .regular))
                         .foregroundStyle(DSColor.iconMuted)
@@ -210,13 +218,13 @@ private struct SentImage: View {
             .frame(width: Self.side, height: Self.side)
             .clipShape(RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
             .task(id: [ref.attachmentId.rawValue, attempt]) {
-                guard image == nil else { return }
-                failed = false
+                if case .loaded(let loadedID, _) = state, loadedID == ref.attachmentId { return }
+                state = .loading
                 do {
-                    image = try await load(ref)
+                    state = .loaded(ref.attachmentId, try await load(ref))
                 } catch is CancellationError {
                 } catch {
-                    failed = true
+                    state = .failed
                 }
             }
     }

@@ -12,7 +12,6 @@ struct InboxScreen: View {
     @Environment(Navigator.self) private var navigator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var filter: InboxFilter = .all
-    @State private var declining: SecretRequestID?
     @State private var declineFailure: String?
 
     var body: some View {
@@ -175,7 +174,7 @@ struct InboxScreen: View {
                     InboxRequestCard(
                         item: item,
                         now: store.now,
-                        isDeclining: declining == secretID(of: item),
+                        isDeclining: isDeclining(item),
                         onOpen: { open(item.session, focusing: item.id) },
                         onDecline: { decline(item) }
                     )
@@ -232,8 +231,9 @@ struct InboxScreen: View {
         navigator.open(chat: chat.id, focusing: request)
     }
 
-    private func secretID(of item: InboxItem) -> SecretRequestID? {
-        if case .secret(let secret) = item.request { secret.id } else { nil }
+    private func isDeclining(_ item: InboxItem) -> Bool {
+        guard case .secret(let secret) = item.request else { return false }
+        return requests.model(for: item.session.id).submission(for: secret.id).isSending
     }
 
     private func decline(_ item: InboxItem) {
@@ -242,11 +242,11 @@ struct InboxScreen: View {
         // is sent again unchanged.
         let model = requests.model(for: item.session.id)
         guard let sending = model.declineSecret(secret) else { return }
-        declining = secret.id
         Task {
             await sending.value
-            declining = nil
-            declineFailure = model.submission(for: secret.id).errorMessage
+            if let error = model.submission(for: secret.id).errorMessage {
+                declineFailure = error
+            }
         }
     }
 }

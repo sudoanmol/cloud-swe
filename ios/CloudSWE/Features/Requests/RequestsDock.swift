@@ -105,7 +105,7 @@ struct RequestsDock: View {
         SyncKey(
             sessionID: sessionID,
             pendingQuestionIDs: questions.filter { $0.state == .pending }.map(\.id),
-            pendingSecretIDs: secretRequests.filter { $0.state.known == .pending }.map(\.id)
+            pendingSecretIDs: secretRequests.filter { $0.state.isPending }.map(\.id)
         )
     }
 

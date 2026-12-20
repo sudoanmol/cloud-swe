@@ -30,8 +30,8 @@ nonisolated struct BackgroundCommand: Hashable, Sendable, Codable, Identifiable 
     let state: State
 
     enum State: Hashable, Sendable {
-        /// Saved, and not yet seen running.
-        case starting
+        /// Saved, and not yet seen running. `stopping`: a stop was asked for before it started.
+        case starting(stopping: Bool)
         /// `stopping`: a stop was asked for and isn't confirmed yet.
         case running(stopping: Bool)
         case exited(Exited)
@@ -83,7 +83,7 @@ nonisolated struct BackgroundCommand: Hashable, Sendable, Codable, Identifiable 
         checkedAt = try container.decodeIfPresent(Date.self, forKey: .checkedAt)
         let tag = try container.decode(String.self, forKey: .state)
         switch tag {
-        case "starting": state = .starting
+        case "starting": state = .starting(stopping: try container.decode(Bool.self, forKey: .stopping))
         case "running": state = .running(stopping: try container.decode(Bool.self, forKey: .stopping))
         case "exited": state = .exited(try Exited(from: decoder))
         case "lost": state = .lost(try Lost(from: decoder))
@@ -101,8 +101,9 @@ nonisolated struct BackgroundCommand: Hashable, Sendable, Codable, Identifiable 
         try container.encode(startedAt, forKey: .startedAt)
         try container.encode(checkedAt, forKey: .checkedAt)
         switch state {
-        case .starting:
+        case .starting(let stopping):
             try container.encode("starting", forKey: .state)
+            try container.encode(stopping, forKey: .stopping)
         case .running(let stopping):
             try container.encode("running", forKey: .state)
             try container.encode(stopping, forKey: .stopping)
