@@ -63,7 +63,7 @@ export function headerProblems({ path, text, importers: actual, exists }: Facts)
     if (text.trimEnd().split('\n').length <= HEADER_REQUIRED_OVER_LINES && !text.startsWith('/**\n * Path:')) return [];
 
     return [
-      'Start this file with a /** Path / Used by / Purpose */ header followed by a blank line; without the blank line oxfmt moves it when it sorts imports.',
+      'Start this file with a /** Path / Used by / Purpose */ header followed by a blank line; without the blank line the formatter moves it when it sorts imports.',
     ];
   }
 

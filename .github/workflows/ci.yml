@@ -23,6 +23,10 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      # Lint, typecheck and format run on Bun's built-in tools; pnpm still installs packages.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
       - run: pnpm install --frozen-lockfile
       # The code viewer in ios/web is its own pnpm project; lint and typecheck need its types.
       - run: pnpm install --frozen-lockfile --dir ios/web
