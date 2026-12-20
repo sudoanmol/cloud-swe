@@ -6,11 +6,11 @@
     "dev": "pnpm --filter server dev",
     "test": "node scripts/test.mjs",
     "test:inside": "node --experimental-strip-types --test tools/oxlint/cloud-swe/*.test.ts && pnpm --filter @cloud-swe/protocol test && pnpm --filter server build:test && pnpm --filter server test",
-    "typecheck": "pnpm -r typecheck && tsc -p tools && pnpm --dir ios/web typecheck",
-    "fmt": "oxfmt",
-    "fmt:check": "oxfmt --check",
-    "lint": "oxlint --type-aware",
-    "lint:fix": "oxlint --type-aware --fix",
+    "typecheck": "pnpm -r typecheck && bun check -p tools && pnpm --dir ios/web typecheck",
+    "fmt": "bun fmt",
+    "fmt:check": "bun fmt --check",
+    "lint": "bun lint --type-aware",
+    "lint:fix": "bun lint --type-aware --fix",
     "knip": "knip",
     "leaks": "gitleaks git --redact --no-banner --log-level warn",
     "verify": "node scripts/verify-drift.mjs && node scripts/verify.mjs",
@@ -22,19 +22,8 @@
     "everystate": "0.4.1",
     "husky": "^9.1.7",
     "knip": "^6.44.0",
-    "lint-staged": "^17.6.0",
-    "oxfmt": "^0.75.0",
-    "oxlint": "1.90.0",
-    "oxlint-tsgolint": "^7.0.2005",
     "typescript": "^5.9.3",
     "zod": "^4.6.7"
-  },
-  "lint-staged": {
-    "*.{js,mjs,cjs,ts,mts,cts}": [
-      "oxfmt --no-error-on-unmatched-pattern",
-      "oxlint --fix --no-error-on-unmatched-pattern"
-    ],
-    "*.{json,jsonc,md,yml,yaml}": "oxfmt --no-error-on-unmatched-pattern"
   },
   "packageManager": "pnpm@11.22.0"
 }
