@@ -21,7 +21,9 @@ const frameCount = (kinds: readonly string[]) =>
     .length;
 
 test('a burst of publications is coalesced into fewer frames and the last frame has the final state', async () => {
-  const rig = await lifecycleRig();
+  // A heartbeat carries whatever the server has not sent, so at the production 15 s a slow run's heartbeat would hide a
+  // forgotten last push. At this interval only the first frame is one.
+  const rig = await lifecycleRig({ SSE_HEARTBEAT_MS: '60000' });
 
   try {
     const session = await rig.create();
@@ -35,10 +37,13 @@ test('a burst of publications is coalesced into fewer frames and the last frame 
 
     const from = stream.received.length;
 
-    const last = await stream.until(
+    // Sixty sandbox writes take longer the busier the machine is, so the stream's bound for a missing push starts only
+    // once the server says the run has ended.
+    const last = await stream.untilReached(
       (state) =>
         state.session.run.kind === 'completed' &&
         state.history.entries.some((entry) => entry.kind === 'tool' && entry.name === 'codemode'),
+      rig.settled(session.id),
     );
 
     const frames = frameCount(stream.received.slice(from).map(({ event }) => event.kind));

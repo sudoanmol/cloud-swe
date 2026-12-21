@@ -415,7 +415,8 @@ test(
 );
 
 test('a resume the delete sweep overtakes never resumes the claimed sandbox', { timeout: 60_000 }, async () => {
-  const rig = await lifecycleRig({ SANDBOX_DELETE_AFTER_DAYS: '0.0000231' });
+  // The production delete limit: the sweep comes only when the test makes the sandbox idle past it.
+  const rig = await lifecycleRig();
 
   try {
     const first = await rig.create();
@@ -449,12 +450,18 @@ test('a resume the delete sweep overtakes never resumes the claimed sandbox', { 
 
     try {
       const waking = rig.send(first.id, 'wake up');
+      await waitFor(() => inspected, Boolean);
+
+      // Only while the read is held does the sandbox fall idle past the delete limit, so the sweep always overtakes it.
+      await rig.expire(id);
       await waitFor(() => deleting, Boolean);
       releaseInspect();
 
-      // The message gets a new sandbox, and the claimed one is never resumed.
+      // The message gets a new sandbox, and the claimed one is never resumed. Only the claimed one is checked: the new
+      // sandbox's first keep-alive tick resumes it whenever the run is still going, which load decides.
       await rig.accepted(await waking);
-      assert.equal(rig.requests('POST', /\/resume$/).length, 0);
+      assert.deepEqual(rig.log.filter(resumeOf(id)), [], 'no resume reached the claimed sandbox');
+      assert.equal(await rig.boxState(id), 'stopped', 'the claimed sandbox stays stopped until its delete ends');
       assert.equal(rig.requests('PUT', /^\/workspaces\/[^/]+$/).length, 2);
       assert.notEqual((await rig.session(first.id)).workspace.id, id);
     } finally {
