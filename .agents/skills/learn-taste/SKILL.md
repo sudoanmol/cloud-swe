@@ -22,7 +22,7 @@ It does one thing: write rules. It never changes component code, and it never ad
 
 ### Phase 1: Collect corrections
 
-Read the current conversation from the first turn. If the user names earlier sessions and you can read their transcripts (Claude Code stores them as JSONL under `~/.claude/projects/<project>/`), read those too.
+Read the current conversation from the first turn. If the user names earlier sessions, find them with Atuin's `atuin_threads_search` and read them with `atuin_threads_read` when those tools are available.
 
 Explicit corrections are the minority. Look for all five signals:
 

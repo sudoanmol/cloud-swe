@@ -250,24 +250,29 @@ test(
   'an orphaned command is stopped by the reconcile job after a Worker restart, with no client request',
   { timeout: 90_000 },
   async () => {
+    const reconcileMs = 5_000;
+
     const rig = await lifecycleRig({
-      COMMAND_RECONCILE_MS: '500',
+      // The production interval, which leaves a wide gap between ticks for the restart to land in.
+      COMMAND_RECONCILE_MS: String(reconcileMs),
       COMMAND_STOP_MS: '1500',
       COMMAND_SILENCE_MS: '2500',
     });
 
     try {
       const session = await rig.create();
-      let blockStop = true;
+      let restarted = false;
 
+      // Every stop marker fails until the old Worker is gone, so only the restarted Worker can stop the command.
       rig.setIntercept(({ path, body }) =>
-        blockStop && path.endsWith('/file') && body.includes('.cancel')
+        !restarted && path.endsWith('/file') && body.includes('.cancel')
           ? new Response('sandbox unreachable', { status: 503 })
           : undefined,
       );
 
+      // Never ends on its own, so only a stop can end it.
       const started = await rig.accepted(
-        await rig.send(session.id, 'go', undefined, rig.bash('printf started; sleep 30; printf must-not-survive')),
+        await rig.send(session.id, 'go', undefined, rig.bash('printf started; sleep infinity')),
       );
 
       const dispatched = await waitFor(async () => rig.requests('POST', /\/commands$/)[0]);
@@ -286,8 +291,16 @@ test(
 
       assert.equal(cancelled.status, 503, 'the stop marker could not be written, so the command is orphaned');
 
-      blockStop = false;
-      await rig.restart();
+      // A restart that cuts a job's tick short leaves the Thread asleep until agents' 30 s deadman alarm. So it lands
+      // between ticks: the Thread's alarm then names the next tick, here at least 2 s away, and during a tick the deadman.
+      await waitFor(
+        async () => ((await rig.nextAlarm(session.id)) ?? 0) - Date.now(),
+        (wait) => wait >= 2_000 && wait <= reconcileMs,
+      );
+
+      await rig.restart(async () => {
+        restarted = true;
+      });
 
       const final = await waitFor(
         () => commandProgress(identity),
