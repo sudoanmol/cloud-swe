@@ -318,7 +318,8 @@ export function runtime(
     GITHUB_TOKEN_RELAY_KEY: 'unused-in-most-tests',
     PUBLIC_URL: 'http://127.0.0.1',
     ATTACHMENTS_PUBLIC_URL: 'https://attachments.test',
-    WORKSPACE_TEMPLATES: `other,${template}`,
+    // The first is what a session without a template gets, so it must be one E2B really has.
+    WORKSPACE_TEMPLATES: `${template},other`,
     MODEL_ID: configuredModel.id,
     // Docker unless a test asks otherwise: --e2b must reach a real provider only from tests written for one.
     WORKSPACE_BACKEND: 'docker',
