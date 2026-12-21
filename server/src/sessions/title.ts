@@ -7,6 +7,7 @@
 import { SESSION_TITLE_LIMIT } from '@cloud-swe/protocol';
 import { repoName } from '@cloud-swe/protocol/git';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
+import { z } from 'zod';
 
 import type { Env } from '../env.ts';
 import { logEvent } from '../errors.ts';
@@ -27,6 +28,22 @@ const LONE_HIGH = /[\uD800-\uDBFF]$/;
 
 // Room for medium thinking and a short answer. A cut-off answer is a failure, like any other.
 const TITLE_MAX_TOKENS = 8_000;
+
+const TitleAnswer = z.object({ title: z.string() });
+
+// The answer is JSON with one field: asked for plain text, the model sometimes writes its reasoning before the title.
+const TITLE_FORMAT = {
+  type: 'json_schema',
+  schema: {
+    type: 'object',
+    properties: { title: { type: 'string' } },
+    required: ['title'],
+    additionalProperties: false,
+  },
+};
+
+// Pi's request, as far as adding the format needs it.
+const TitlePayload = z.looseObject({ output_config: z.looseObject({}).optional() });
 
 export type TitleHost = {
   env: Env;
@@ -52,7 +69,7 @@ const LABEL = /^(?:title|chat title)\s*[:：-]\s*/i;
 const WRAPPING = /^["'“”‘’`*_]+|["'“”‘’`*_]+$/g;
 const TRAILING = /[\s.!?,;:…。]+$/;
 
-/** The model's answer as a title: its first line, without a label, quotes or end punctuation, within the limit. */
+/** The model's title made fit to store: its first line, without a label, quotes or end punctuation, within the limit. */
 export function cleanTitle(answer: string): string | undefined {
   const line = answer
     .split('\n')
@@ -115,11 +132,17 @@ export async function writeTitle(host: TitleHost): Promise<void> {
         reasoning: TITLE_MODEL.effort,
         maxTokens: TITLE_MAX_TOKENS,
         signal: AbortSignal.timeout(timingSettings(host.env).titleTimeoutMs),
+        // Pi has no option of its own for the answer's format, so it is added beside the effort Pi set.
+        onPayload: (payload) => {
+          const request = TitlePayload.parse(payload);
+
+          return { ...request, output_config: { ...request.output_config, format: TITLE_FORMAT } };
+        },
       },
     );
 
     if (answer.stopReason !== 'stop') return fail(answer.stopReason);
-    const title = cleanTitle(answerText(answer));
+    const title = cleanTitle(TitleAnswer.parse(JSON.parse(answerText(answer))).title);
 
     if (!title) return fail('unusable_answer');
 

@@ -10,6 +10,7 @@ import { setTimeout } from 'node:timers/promises';
 
 import { ListSessionsResponse, SESSION_TITLE_LIMIT } from '@cloud-swe/protocol';
 import type { Response as WorkerResponse } from 'miniflare';
+import { z } from 'zod';
 
 import { cleanTitle, TITLE_INPUT_LIMIT, titleRequest } from '../src/sessions/title.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
@@ -94,6 +95,22 @@ test(
           'provisional until the answer',
         );
         assert.equal(titledMessage(rig.titleBodies.at(-1) ?? ''), text, 'the model reads the whole message');
+
+        const { output_config: output } = z
+          .object({
+            output_config: z.object({
+              effort: z.string(),
+              format: z.object({ type: z.string(), schema: z.object({ required: z.array(z.string()) }) }),
+            }),
+          })
+          .parse(JSON.parse(rig.titleBodies.at(-1) ?? ''));
+
+        assert.equal(
+          output.format.type,
+          'json_schema',
+          'the answer is JSON, so no reasoning can come before the title',
+        );
+        assert.deepEqual(output.format.schema.required, ['title']);
 
         held[0]?.();
         const generated = generatedTitle(text);
