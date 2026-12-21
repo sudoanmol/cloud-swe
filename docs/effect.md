@@ -6,7 +6,7 @@ Effect is a useful candidate for application-side asynchronous orchestration, no
 
 ## Implemented trial
 
-- `server/package.json` pins `effect@4.1.0`. Its exact version is excluded from the minimum release-age gate in `bunfig.toml` because it was released on the evaluation date.
+- `server/package.json` pins `effect`. The trial ran on 4.1.0.
 - Workspace functions now return lazy `Effect` values with a `WorkspaceError` failure channel with six reasons: `configuration`, `unavailable`, `invalid_response`, `uncertain`, `expired` and `refused`. Existing async SDK/fetch adapters stay ordinary Promise functions and observe the abort signal supplied by Effect.
 - `Effect.repeat` replaces readiness polling: at most 30 inspections, two seconds apart. Effect enforces 30-second create, resume, delete and list timeouts, five-second inspection and recovery-lookup timeouts, and a one-minute readiness deadline. A timed-out create may still have happened remotely; retries retain the original operation ID.
 - The session-creation boundary uses `Effect.runPromise`, converts expected failures to the existing sanitized 503 response, and preserves intent/mapping persistence. Unexpected Effect defects are not swallowed by that expected-error handler. No HTTP contract or stored-record shape changed.
