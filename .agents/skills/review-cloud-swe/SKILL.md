@@ -1,6 +1,6 @@
 ---
-name: review
-description: Review code, audit test cases, and remove useless tests. Check correctness, bugs, over-engineering, dead code, simplification opportunities, and AI-generated slop. Use when asked to review code, a diff, a branch, a pull request, or test quality.
+name: review-cloud-swe
+description: Review code in the cloud-swe repository against its own rules, audit test cases, and remove useless tests. Checks correctness, over-engineering, dead code with Knip, and a pull request's description against its diff, and gives a mergeability score. Use in this repository, instead of the general review skill, when asked to review code, a diff, a branch, a pull request, or test quality.
 ---
 
 # Review
@@ -59,7 +59,7 @@ Treat these patterns as candidates, not automatic deletion rules. Keep independe
 
 Before removing a test, establish its name and location, the failure it detects, relevant history, non-test callers of any associated hook, stronger remaining coverage or why none is needed, cleanup it enables, risks, and a focused validation command. If evidence is missing, leave it in place and state the uncertainty. A failing baseline test may expose a product bug.
 
-Delete proven no-op tests, tautological assertions, tests that only prove their mocks, and duplicates with no distinct failure coverage. Remove setup and test helpers made unused by those deletions. Keep cleanup within the review scope; report production hooks that could be removed separately unless production fixes are authorized. Do not replace deleted slop with another test that restates the implementation or optimize for deletion counts.
+No-op tests, tautological assertions, tests that only prove their mocks, and duplicates with no distinct failure coverage are candidates for deletion. Delete one only after the mutation check in `AGENTS.md` under **Tests** shows another test catches its bug. Remove setup and test helpers made unused by those deletions. Keep cleanup within the review scope; report production hooks that could be removed separately unless production fixes are authorized. Do not replace deleted slop with another test that restates the implementation or optimize for deletion counts.
 
 For bug regressions, verify that the test fails on pre-fix code for the intended reason and passes after the fix when practical. Otherwise report that this was not verified. After cleanup or requested fixes, run the smallest relevant checks: `bun run lint`, `bun run typecheck`, and `bun run test` (Docker). Never run `docker compose` directly, and never run `bun run test --e2b` unless the user asks, because it is billed. Inspect the final diff for unintended coverage loss.
 
