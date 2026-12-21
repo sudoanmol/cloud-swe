@@ -29,6 +29,18 @@ struct TranscriptPlaceTests {
         #expect(TranscriptScrollTrack.anchor(frames: Self.frames, visibleTop: 2_000) == nil)
     }
 
+    @Test func aRowDrawnJustOffScreenIsNotShown() {
+        let track = TranscriptScrollTrack()
+        #expect(!track.showsRow(visibleHeight: 600))
+        track.frames = Self.frames
+        track.topInset = 121
+        track.offset = 379
+        #expect(track.showsRow(visibleHeight: 600))
+        // Left past the end of the rows, as when they turned out shorter than the stack had guessed (ANM-63).
+        track.offset = 1_379
+        #expect(!track.showsRow(visibleHeight: 600))
+    }
+
     @Test func goingBackAimsAtTheSameSpotOnceItsRowIsMeasuredAgain() {
         let track = TranscriptScrollTrack()
         let spot = TranscriptPlace.Anchor(row: "r-2", above: 300)

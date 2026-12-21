@@ -23,14 +23,24 @@ nonisolated struct TranscriptBuilder {
     let questions: [Question]
     /// The rows the person opened in place.
     private let expanded: Set<String>
+    /// The agent's messages the app watched stream (`ConversationState.streamed`).
+    private let streamed: [EntryID: Date]
     var rows: [TranscriptRow] = []
     /// Every row ID this build asked `expanded` about, in order. Rows built from the same entries stay right for
     /// as long as each of these is still open, or still closed (`TranscriptRows`).
     private(set) var asked: [String] = []
 
-    init(questions: [Question], expanded: Set<String>) {
+    init(questions: [Question], expanded: Set<String>, streamed: [EntryID: Date] = [:]) {
         self.questions = questions
         self.expanded = expanded
+        self.streamed = streamed
+    }
+
+    /// The row of a message's words while it streams, and after it commits when the app watched it stream: one row,
+    /// so the transcript keeps it where it was. Under a new ID the scroll view dropped the row it had drawn and
+    /// measured, and with a long answer the only one on screen, for an estimate; the transcript then went blank (ANM-63).
+    static func streamedID(_ start: Date) -> String {
+        "live-\(Int64((start.timeIntervalSince1970 * 1000).rounded()))"
     }
 
     private mutating func isOpen(_ id: String) -> Bool {
@@ -73,7 +83,7 @@ nonisolated struct TranscriptBuilder {
                 segments[segments.count - 1].append(entry)
             }
         }
-        let segmentItems = segments.map(Self.items)
+        let segmentItems = segments.map { Self.items($0, streamed: streamed) }
         // The run's last words stay out: the answer, or why it stopped to ask.
         let terminal = segmentItems.joined().last { if case .text = $0 { true } else { false } }?.id
         var items: [Item] = []
@@ -128,7 +138,7 @@ nonisolated struct TranscriptBuilder {
         return message.role.known == .user || message.content.text != nil
     }
 
-    static func items(_ turn: some Sequence<Entry>) -> [Item] {
+    static func items(_ turn: some Sequence<Entry>, streamed: [EntryID: Date]) -> [Item] {
         turn.flatMap { entry -> [Item] in
             switch entry.body {
             case .message(let message) where message.role.known == .user:
@@ -139,7 +149,8 @@ nonisolated struct TranscriptBuilder {
                     items.append(.thought(id: "t-\(entry.id.rawValue)", entry: entry.id, reasoning, isLive: false))
                 }
                 if let text = message.content.text {
-                    items.append(.text(id: "r-\(entry.id.rawValue)", entry: entry.id, text))
+                    let id = streamed[entry.id].map(streamedID) ?? "r-\(entry.id.rawValue)"
+                    items.append(.text(id: id, entry: entry.id, text))
                 }
                 return items
             case .tool(let tool):
@@ -150,14 +161,16 @@ nonisolated struct TranscriptBuilder {
         }
     }
 
-    /// The streaming message and the calls running now, after the committed entries.
-    static func items(_ live: LiveState, committed: Set<ToolCallID>) -> [Item] {
+    /// The streaming message and the calls running now, after the committed entries. A message whose entry has
+    /// arrived is drawn from the entry: the live layer that drops it comes just after.
+    static func items(_ live: LiveState, committed: Set<ToolCallID>, streamed: [EntryID: Date]) -> [Item] {
         var items: [Item] = []
-        if let message = live.message {
+        if let message = live.message, !streamed.values.contains(message.createdAt) {
+            let id = streamedID(message.createdAt)
             if let text = message.content.text {
-                items.append(.text(id: "live-message", entry: nil, text))
+                items.append(.text(id: id, entry: nil, text))
             } else if let thought = message.content.latestReasoning {
-                items.append(.thought(id: "live-message", entry: nil, thought, isLive: true))
+                items.append(.thought(id: id, entry: nil, thought, isLive: true))
             }
         }
         for tool in live.tools where !committed.contains(tool.id) {

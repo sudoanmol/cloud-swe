@@ -305,7 +305,17 @@ test(
       assert.equal(after['catalog.workspaceState'] ?? 0, before['catalog.workspaceState'] ?? 0);
       assert.equal(callsTo(after, 'credentials.'), callsTo(before, 'credentials.'), JSON.stringify({ before, after }));
 
-      await converge(stream, () => rig.snapshot(session.id));
+      await stream.until((state) => state.session.run.kind === 'completed');
+      const { history } = await converge(stream, () => rig.snapshot(session.id));
+
+      // The app keeps a streamed answer on one row by this: the saved entry carries the live message's start time.
+      const starts = new Set(stream.received.flatMap(({ state }) => state.live.message?.createdAt ?? []));
+      const saved = history.entries.filter((entry) => entry.kind === 'message' && entry.role === 'assistant');
+      assert.deepEqual(
+        [...starts],
+        saved.map(({ createdAt }) => createdAt),
+      );
+
       const quiet = (await calls(rig, session.id))['catalog.workspaceState'] ?? 0;
 
       // Within one 4 s heartbeat a frame reads the sandbox state, then sends the session; 12 s leaves room for load.

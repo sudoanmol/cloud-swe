@@ -152,7 +152,8 @@ struct TranscriptLayoutTests {
             tools: [], toolsTruncated: false)
         let rows = TranscriptLayout.rows(
             entries: [Sample.user(id: "1", at: S.retryStart)], live: live, session: S.retrySession())
-        guard case .thought(let thought) = try #require(rows.first { $0.id == "live-message" }).content else {
+        let id = TranscriptBuilder.streamedID(Sample.now)
+        guard case .thought(let thought) = try #require(rows.first { $0.id == id }).content else {
             Issue.record("no live thought"); return
         }
         #expect(thought.isLive && thought.line == "Second idea.")
@@ -362,14 +363,15 @@ struct TranscriptLayoutTests {
         #expect(rows(S.retrySession(run: retrying), S.retryEntries()).last == .status(.retrying(Open(.rateLimited), at: next)))
     }
 
-    @Test func showsTheStreamingAnswerAndLiveToolsAfterTheHistory() {
+    @Test func showsTheStreamingAnswerAndLiveToolsAfterTheHistory() throws {
         let live = Sample.live(
             "Running the proxy tests now.",
             tools: [Sample.toolActivity(outcome: .running(output: nil), callID: "toolu_live")])
         let rows = TranscriptLayout.rows(
             entries: [Sample.user(id: "1", at: S.retryStart)], live: live, session: S.retrySession())
         // The running call shimmers at the bottom, so no "Thinking" line follows it.
-        #expect(rows.map { $0.id } == ["u-1", "fold-1", "live-message", "x-toolu_live"])
+        let answer = TranscriptBuilder.streamedID(try #require(live.message).createdAt)
+        #expect(rows.map { $0.id } == ["u-1", "fold-1", answer, "x-toolu_live"])
         guard case .tool(let call) = rows[rows.count - 1].content else {
             Issue.record("no live tool row")
             return
@@ -377,15 +379,46 @@ struct TranscriptLayoutTests {
         #expect(call.isLive && call.summary.activeText == "Running pnpm --filter server test proxy")
     }
 
-    @Test func showsTheLiveAnswerUnderASummaryMadeDuringTheRun() {
+    @Test func showsTheLiveAnswerUnderASummaryMadeDuringTheRun() throws {
         // Pi summarises after it takes the person's message and before it asks the model, so the marker comes last.
+        let live = Sample.live("Running the proxy tests now.", tools: [])
         let rows = TranscriptLayout.rows(
-            entries: [Sample.user(id: "1", at: S.retryStart), S.compactionMarker],
-            live: Sample.live("Running the proxy tests now.", tools: []), session: S.retrySession())
+            entries: [Sample.user(id: "1", at: S.retryStart), S.compactionMarker], live: live,
+            session: S.retrySession())
+        let answer = TranscriptBuilder.streamedID(try #require(live.message).createdAt)
         let summarised = rows.firstIndex { $0.content == .summarised }
         #expect(summarised == 1)
         #expect(rows.first?.id == "u-1")
-        #expect(rows.dropFirst(2).first?.id == "live-message")
+        #expect(rows.dropFirst(2).first?.id == answer)
+    }
+
+    /// A long answer that changed rows when it committed left the transcript blank: the scroll view dropped the only row
+    /// it had drawn for an estimate (ANM-63). Its words keep one row from the first streamed word to the end of the turn.
+    @Test func aStreamedAnswerKeepsItsRowWhenItCommitsAndTheTurnEnds() throws {
+        let start = S.retryStart.addingTimeInterval(30)
+        let prompt = Sample.user(id: "1", at: S.retryStart)
+        let call = Sample.tool(id: "2", at: S.retryStart.addingTimeInterval(5))
+        let streaming = Sample.live("All 214 tests pass.", tools: [], at: start)
+        let running = S.retrySession(run: .running("run-1"))
+        let live = TranscriptLayout.rows(entries: [prompt, call], live: streaming, session: running)
+        let id = TranscriptBuilder.streamedID(start)
+        #expect(live.contains { $0.id == id })
+
+        // The entry arrives before the live layer that drops it: one row, not the answer twice.
+        let answer = Sample.assistant("All 214 tests pass.", id: "3", at: start)
+        let streamed: [EntryID: Date] = ["3": start]
+        let committed = TranscriptLayout.rows(
+            entries: [prompt, call, answer], live: streaming, session: running, streamed: streamed)
+        #expect(committed.filter { if case .reply = $0.content { true } else { false } }.map(\.id) == [id])
+
+        let finished = TranscriptLayout.rows(
+            entries: [prompt, call, answer], live: .idle, session: S.retrySession(run: .completed("run-1")),
+            streamed: streamed)
+        #expect(finished.last?.id == id)
+        // An answer this app didn't watch stream keeps its entry's row.
+        let opened = TranscriptLayout.rows(
+            entries: [prompt, call, answer], live: .idle, session: S.retrySession(run: .completed("run-1")))
+        #expect(opened.last?.id == "r-3")
     }
 
     @Test func hidesTodoAndQuestionToolsFromTheSteps() {

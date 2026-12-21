@@ -24,11 +24,13 @@ nonisolated enum TranscriptLayout {
     ///     yet is a bubble after the live rows. Its entry, found by operation ID, takes its place: under the same row
     ///     ID with the "Steer" badge when the server marked it steered.
     ///   - expanded: the IDs of the rows the person opened in place.
+    ///   - streamed: the agent's messages the app watched stream. Each one's words keep the row they streamed in.
     static func rows(
         entries: [Entry], live: LiveState, session: Session?, steers: [TranscriptSteer] = [],
-        expanded: Set<String> = []
+        expanded: Set<String> = [], streamed: [EntryID: Date] = [:]
     ) -> [TranscriptRow] {
-        TranscriptRows().rows(entries: entries, live: live, session: session, steers: steers, expanded: expanded)
+        TranscriptRows().rows(
+            entries: entries, live: live, session: session, steers: steers, expanded: expanded, streamed: streamed)
     }
 
     /// Steers the model reads together sit together, as messages sent one after another do in a messenger: each

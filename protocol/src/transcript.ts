@@ -114,7 +114,8 @@ export const HistoryResponse = z.strictObject({
 /**
  * What is happening now and not yet committed: the assistant message Pi is streaming (null between messages) and the
  * running tools. It is provisional: each `live` value replaces the previous one whole, and once the message commits
- * it arrives as an entry and leaves `message`.
+ * it arrives as an entry and leaves `message`. That entry's `createdAt` is the message's own, when it started, so a
+ * client can tell that the two are one message.
  */
 export const LiveState = z.strictObject({
   message: z.strictObject({ createdAt: Timestamp, content: z.array(ContentBlock).min(1) }).nullable(),

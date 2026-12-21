@@ -42,6 +42,10 @@ nonisolated struct ConversationState: Equatable, Sendable {
     /// Every committed entry held, oldest first: older pages fetched through history, then the tail.
     private(set) var entries: [Entry]
     private(set) var live: LiveState
+    /// The agent's messages this app watched stream before they committed, with the time each started. The live
+    /// message and its entry carry the same start time, so the transcript draws the two as one row
+    /// (`TranscriptBuilder.streamedID`). A new row in its place, above a long answer, left the transcript blank.
+    private(set) var streamed: [EntryID: Date]
     /// The last SSE `id:` received; empty means none (rule 1).
     private(set) var lastId: String
     private var older: Older
@@ -53,6 +57,7 @@ nonisolated struct ConversationState: Equatable, Sendable {
         session = nil
         entries = []
         live = .idle
+        streamed = [:]
         lastId = ""
         older = .none
     }
@@ -151,6 +156,12 @@ nonisolated struct ConversationState: Equatable, Sendable {
     /// always among the last few, and a new one costs a pass over the IDs, with no table of every ID built per event.
     /// A batch builds that table once, so a hundred new entries don't each pass over every held one.
     private mutating func merge(_ incoming: [Entry]) {
+        // The server sends a message's entry before the live layer that drops it, so the message is still live here.
+        if let start = live.message?.createdAt,
+            let committed = incoming.last(where: { $0.isAssistantMessage && $0.createdAt == start })
+        {
+            streamed[committed.id] = start
+        }
         guard incoming.count > 1 else {
             guard let entry = incoming.first else { return }
             if let position = entries.lastIndex(where: { $0.id == entry.id }) {
@@ -205,6 +216,10 @@ nonisolated struct ConversationState: Equatable, Sendable {
 }
 
 nonisolated extension Entry {
+    var isAssistantMessage: Bool {
+        if case .message(let message) = body { message.role.known == .assistant } else { false }
+    }
+
     /// A committed tool entry whose outcome is `uncertain`: provisional until a snapshot says otherwise (rule 6).
     var isUncertainTool: Bool {
         if case .tool(let tool) = body, case .uncertain = tool.outcome { true } else { false }
