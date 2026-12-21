@@ -320,19 +320,40 @@ test(
       const first = await rig.create();
       const id = first.workspace.id;
       const resumes = () => rig.requests('POST', new RegExp(`^/workspaces/${id}/resume$`)).length;
+      let answered = 0;
+
+      rig.setIntercept(async ({ method, path }, forward) => {
+        const response = await forward();
+
+        if (method === 'POST' && path === `/workspaces/${id}/resume`) answered += 1;
+
+        return response;
+      });
+
       await rig.accepted(await rig.send(first.id, 'go', undefined, rig.bash('sleep 15')));
       await waitFor(
         async () => rig.requests('POST', /\/commands$/).length,
         (count) => count >= 1,
       );
 
-      // Act right after a tick, so the command has started and the next tick is a whole interval away.
-      const ticks = resumes();
-      await waitFor(resumes, (count) => count > ticks);
+      // Act right after a tick, so the command has started and the next tick is a whole interval away. The tick must be
+      // answered, not only sent: one still on its way would start the sandbox again after the stop below.
+      const ticks = answered;
+      await waitFor(
+        () => answered,
+        (count) => count > ticks,
+      );
 
       // The sandbox pauses mid-run, and a creation at the full cap finds it stopped and takes its slot.
       await rig.sandbox(id, '/stop', '{}');
-      const second = await rig.create();
+
+      // The Catalog may still be recording the tick. It then distrusts the `stopped` it reads and refuses, so ask again.
+      const second = await waitFor(async () => {
+        const response = await rig.createResponse();
+
+        return response.ok ? CreateSessionResponse.parse(await response.json()).session : undefined;
+      });
+
       const before = resumes();
 
       // A quiet period of two ticks: neither may resume the sandbox past the cap.
