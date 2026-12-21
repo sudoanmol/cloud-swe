@@ -14,6 +14,7 @@ import {
 import type { SetNetworkSecretRequest, UpdatedBy } from '@cloud-swe/protocol/environments';
 import { StoredSignInCode } from '@cloud-swe/protocol/storage';
 import { DurableObject } from 'cloudflare:workers';
+import { Cache, Effect, Exit } from 'effect';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 
@@ -43,11 +44,18 @@ export function credentialRoutes(app: Hono<{ Bindings: Env }>) {
 /** A cached token is replaced this long before it expires, so whatever receives it can finish with it. */
 const TOKEN_MARGIN_MS = 15 * 60 * 1000;
 
-/** A failed token lookup is remembered this long, so callers fail fast while GitHub is failing instead of asking again. */
-const FAILURE_MEMORY_MS = 30_000;
+/**
+ * How long the list of accounts the App is installed on is kept, so a new installation shows up, and how long any failed
+ * lookup is, so callers fail fast while GitHub is failing instead of asking again.
+ */
+const GITHUB_MEMORY_MS = 30_000;
 
-/** The list of accounts the App is installed on is read again after this long, so a new installation shows up. */
-const INSTALLATIONS_MEMORY_MS = 30_000;
+/** A GitHub lookup that fails with GitHub's own error. */
+const ask = <T>(lookup: () => Promise<T>) => Effect.tryPromise({ try: lookup, catch: (error) => error });
+
+/** The installations on the accounts of `owners`, in their order. */
+const idsOf = (byLogin: Map<string, number>, owners: string[]) =>
+  owners.flatMap((owner) => byLogin.get(owner.toLowerCase()) ?? []);
 
 const AuthEntry = z.object({ value: z.string(), expiresAt: z.number().nullable() });
 
@@ -59,11 +67,23 @@ const SIGN_IN_CODE_PREFIX = 'sign-in-code:';
 
 /** Private account credentials; never part of Thread/Pi state or client responses. */
 export class Credentials extends DurableObject<Env> {
-  // In memory only, so no GitHub token is written to storage; an eviction just mints a new one.
-  private readonly installationTokens = new Map<number, { token: string; expiresAt: number }>();
-  private installations?: { byLogin: Map<string, number>; readAt: number };
-  // When the last failed lookup stops being remembered. "Not installed" is an answer, not a failure.
-  private githubFailedUntil = 0;
+  // Both in memory only, so no GitHub token is written to storage; an eviction just mints a new one. Callers that ask
+  // at the same time share one lookup.
+  private readonly installations = Effect.runSync(
+    Effect.cachedWithTTL(
+      ask(() => appInstallations(this.env)),
+      GITHUB_MEMORY_MS,
+    ),
+  );
+  private readonly tokens = Effect.runSync(
+    Cache.makeWith((installation: number) => ask(() => mintInstallationToken(this.env, installation)), {
+      capacity: 100,
+      timeToLive: Exit.match({
+        onFailure: () => GITHUB_MEMORY_MS,
+        onSuccess: ({ expires_at }) => Date.parse(expires_at) - Date.now() - TOKEN_MARGIN_MS,
+      }),
+    }),
+  );
 
   private async model(): Promise<{ source: 'client' | 'worker' | 'disabled' | 'none'; key?: string }> {
     const saved = await readParsed(this.ctx.storage, MODEL_KEY, StoredModelCredential);
@@ -94,58 +114,30 @@ export class Credentials extends DurableObject<Env> {
     return this.modelStatus();
   }
 
-  /** Runs a GitHub lookup, failing fast while a recent one failed. */
-  private async remembered<T>(lookup: () => Promise<T>): Promise<T> {
-    if (this.githubFailedUntil > Date.now()) throw new Error('GitHub token lookup failed recently');
-
-    try {
-      return await lookup();
-    } catch (error) {
-      this.githubFailedUntil = Date.now() + FAILURE_MEMORY_MS;
-      throw error;
-    }
-  }
-
-  private async installationsByLogin() {
-    if (!this.installations || Date.now() - this.installations.readAt > INSTALLATIONS_MEMORY_MS) {
-      this.installations = { byLogin: await appInstallations(this.env), readAt: Date.now() };
-    }
-
-    return this.installations.byLogin;
-  }
-
-  private async tokenFor(installation: number) {
-    const cached = this.installationTokens.get(installation);
-
-    if (cached && cached.expiresAt - Date.now() > TOKEN_MARGIN_MS) return cached.token;
-    const minted = await mintInstallationToken(this.env, installation);
-    this.installationTokens.set(installation, { token: minted.token, expiresAt: Date.parse(minted.expires_at) });
-
-    return minted.token;
-  }
-
-  /** The token of the installation `pick` chooses among the accounts the App is installed on, or undefined. */
-  private installationToken(pick: (byLogin: Map<string, number>) => number | undefined) {
-    return this.remembered(async () => {
-      const installation = pick(await this.installationsByLogin());
-
-      return installation === undefined ? undefined : this.tokenFor(installation);
-    });
+  /** The tokens of the installations `pick` chooses among the accounts the App is installed on. */
+  private installationTokens(pick: (byLogin: Map<string, number>) => Iterable<number>): Promise<string[]> {
+    return this.installations.pipe(
+      Effect.flatMap((byLogin) =>
+        Effect.forEach(new Set(pick(byLogin)), (id) => Cache.get(this.tokens, id), { concurrency: 'unbounded' }),
+      ),
+      Effect.map((minted) => minted.map(({ token }) => token)),
+      Effect.runPromise,
+    );
   }
 
   /** For the repository list: one token per account the App is installed on; empty when it is installed nowhere. */
   everyInstallationToken(): Promise<string[]> {
-    return this.remembered(async () =>
-      Promise.all([...new Set((await this.installationsByLogin()).values())].map((id) => this.tokenFor(id))),
-    );
+    return this.installationTokens((byLogin) => byLogin.values());
   }
 
   /**
    * For the Git proxy. A token for every repository the App was given on `owner`'s account, or undefined when it is
    * not installed there, so other owners' public repositories go anonymously.
    */
-  githubToken(owner: string): Promise<string | undefined> {
-    return this.installationToken((byLogin) => byLogin.get(owner.toLowerCase()));
+  async githubToken(owner: string): Promise<string | undefined> {
+    const [token] = await this.installationTokens((byLogin) => idsOf(byLogin, [owner]));
+
+    return token;
   }
 
   /**
@@ -155,11 +147,11 @@ export class Credentials extends DurableObject<Env> {
   async githubApiToken(owners: string[]): Promise<string | undefined> {
     const login = (await this.githubIdentity())?.login;
 
-    return this.installationToken((byLogin) => {
-      const known = [...owners, ...(login ? [login] : [])].find((owner) => byLogin.has(owner.toLowerCase()));
+    const [token] = await this.installationTokens((byLogin) =>
+      [...idsOf(byLogin, login ? [...owners, login] : owners), ...byLogin.values()].slice(0, 1),
+    );
 
-      return known ? byLogin.get(known.toLowerCase()) : byLogin.values().next().value;
-    });
+    return token;
   }
 
   async githubIdentity(): Promise<GitIdentity | undefined> {

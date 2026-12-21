@@ -67,6 +67,13 @@ function backend(env: WorkspaceEnv) {
     : Effect.fail(new WorkspaceError({ reason: 'configuration' }));
 }
 
+/** One call to the configured provider, within `timeout`. */
+const call = <A>(
+  env: WorkspaceEnv,
+  timeout: Duration.Input,
+  run: (provider: (typeof BACKENDS)[keyof typeof BACKENDS], signal: AbortSignal) => Promise<A>,
+) => Effect.flatMap(backend(env), (provider) => attempt(timeout, (signal) => run(provider, signal)));
+
 /**
  * Recover a lost create receipt before dispatching another create: E2B has no idempotency key. The sandbox is stamped
  * with `catalogId`, the creating Catalog's own ID, which is all the orphan sweep ever lists by.
@@ -95,51 +102,28 @@ export function provisionWorkspace(
  * Every sandbox stamped with this Catalog's ID, across all pages, or a failure: never part of the list. The stamp is
  * checked here as well, so a provider that ignored the filter can't hand the sweep another Catalog's sandboxes.
  */
-export function listSandboxes(env: WorkspaceEnv, catalogId: string): Effect.Effect<ListedSandbox[], WorkspaceError> {
-  return Effect.flatMap(backend(env), ({ list }) =>
-    attempt('30 seconds', async (signal) =>
-      // A start time that doesn't parse can't be shown old enough, so that sandbox is left alone.
-      (await list(env, catalogId, signal)).filter(
-        (sandbox) => sandbox.catalogId === catalogId && Number.isFinite(sandbox.startedAt),
-      ),
+export const listSandboxes = (env: WorkspaceEnv, catalogId: string): Effect.Effect<ListedSandbox[], WorkspaceError> =>
+  call(env, '30 seconds', async ({ list }, signal) =>
+    // A start time that doesn't parse can't be shown old enough, so that sandbox is left alone.
+    (await list(env, catalogId, signal)).filter(
+      (sandbox) => sandbox.catalogId === catalogId && Number.isFinite(sandbox.startedAt),
     ),
   );
-}
 
-export function inspectWorkspace(env: WorkspaceEnv, sandboxId: string): Effect.Effect<WorkspaceState, WorkspaceError> {
-  return Effect.flatMap(backend(env), ({ inspect }) =>
-    attempt('5 seconds', (signal) => inspect(env, sandboxId, signal)),
-  );
-}
+export const inspectWorkspace = (env: WorkspaceEnv, sandboxId: string): Effect.Effect<WorkspaceState, WorkspaceError> =>
+  call(env, '5 seconds', ({ inspect }, signal) => inspect(env, sandboxId, signal));
 
 /** Sets the sandbox's auto-stop deadline to now + ttlSeconds. */
-export function renewWorkspace(
-  env: WorkspaceEnv,
-  sandboxId: string,
-  ttlSeconds: number,
-): Effect.Effect<void, WorkspaceError> {
-  return Effect.flatMap(backend(env), ({ renew }) =>
-    attempt('10 seconds', (signal) => renew(env, sandboxId, ttlSeconds, signal)),
-  );
-}
+export const renewWorkspace = (env: WorkspaceEnv, sandboxId: string, ttlSeconds: number) =>
+  call(env, '10 seconds', ({ renew }, signal) => renew(env, sandboxId, ttlSeconds, signal));
 
 /** Starts a stopped sandbox with a fresh deadline. Fails with `expired` when it is gone. */
-export function resumeWorkspace(
-  env: WorkspaceEnv,
-  sandboxId: string,
-  ttlSeconds: number,
-): Effect.Effect<void, WorkspaceError> {
-  return Effect.flatMap(backend(env), ({ resume }) =>
-    attempt('30 seconds', (signal) => resume(env, sandboxId, ttlSeconds, signal)),
-  );
-}
+export const resumeWorkspace = (env: WorkspaceEnv, sandboxId: string, ttlSeconds: number) =>
+  call(env, '30 seconds', ({ resume }, signal) => resume(env, sandboxId, ttlSeconds, signal));
 
 /** Irreversible; the sandbox and its disk are gone. */
-export function deleteWorkspace(env: WorkspaceEnv, sandboxId: string): Effect.Effect<void, WorkspaceError> {
-  return Effect.flatMap(backend(env), ({ delete: remove }) =>
-    attempt('30 seconds', (signal) => remove(env, sandboxId, signal)),
-  );
-}
+export const deleteWorkspace = (env: WorkspaceEnv, sandboxId: string) =>
+  call(env, '30 seconds', (provider, signal) => provider.delete(env, sandboxId, signal));
 
 /** Runs a workspace Effect to its value, or to its WorkspaceError instead of throwing. */
 export const settle = <Value>(effect: Effect.Effect<Value, WorkspaceError>): Promise<Value | WorkspaceError> =>

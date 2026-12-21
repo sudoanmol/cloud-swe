@@ -4,12 +4,11 @@
  * Purpose: Deleting a session ARCHIVE_RETENTION_DAYS after it was archived: the Catalog alarm's steps (the Thread's claim, tombstone, Thread teardown, the R2 prefix, its sandboxes through the sweep, a second teardown), each retried until done, and the Thread's own claim and teardown.
  */
 
-import { setTimeout as sleep } from 'node:timers/promises';
-
 import { ARCHIVE_RETENTION_DAYS } from '@cloud-swe/protocol';
 import type { StoredSessionDeletion, StoredSessionSummary } from '@cloud-swe/protocol/storage';
 import type { PiHarness } from 'agents/harness/pi';
 import type { Lifecycle } from 'agents/lifecycle';
+import { Effect } from 'effect';
 import { z } from 'zod';
 
 import { type Env, threadStub } from '../env.ts';
@@ -106,12 +105,10 @@ export async function teardownThread({ storage, harness, lifecycle }: Teardown):
 
   // A Thread that hasn't started this time has nothing running in memory; its stored run goes with the storage.
   if (lifecycle.isStarted()) {
-    const stop = async () => {
+    await Effect.tryPromise(async () => {
       if (conversationId !== undefined) await harness.abort({ session: conversationId });
       await harness.dispose();
-    };
-
-    await Promise.race([stop().catch(() => undefined), sleep(STOP_WITHIN_MS)]);
+    }).pipe(Effect.timeout(STOP_WITHIN_MS), Effect.ignore, Effect.runPromise);
   }
 
   await lifecycle.disableAlarms();

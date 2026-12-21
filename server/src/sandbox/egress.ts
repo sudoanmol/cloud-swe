@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { catalogStub, credentialsStub, type Env, publicUrl } from '../env.ts';
 import { randomToken, sameSecret, sha256 } from '../ids.ts';
 import { quote } from '../shell.ts';
-import { type KvReader, type KvWriter, readParsed } from '../storage.ts';
+import { type KvReader, type KvWriter, oneAtATime, readParsed } from '../storage.ts';
 import { requireSession } from '../thread-store.ts';
 import {
   EGRESS_DAEMON,
@@ -205,24 +205,14 @@ function stale(api: ToolExecutionApi | undefined) {
 }
 
 // Parallel commands in one session apply one change once: each waits for the one before, then finds it applied.
-const syncing = new Map<string, Promise<unknown>>();
+const syncInTurn = oneAtATime();
 
 /**
  * Run just before a fresh command's dispatch, with its `api` for warnings. Returns the env file path for its supervisor,
  * if the sandbox has one.
  */
-export function syncSandbox(
-  host: ToolHost,
-  workspace: WorkspaceRecord,
-  api?: ToolExecutionApi,
-): Promise<string | undefined> {
-  const task = (syncing.get(workspace.id) ?? Promise.resolve()).then(() => syncOnce(host, workspace, api));
-  const tail = task.catch(() => undefined);
-  syncing.set(workspace.id, tail);
-  void tail.then(() => syncing.get(workspace.id) === tail && syncing.delete(workspace.id));
-
-  return task;
-}
+export const syncSandbox = (host: ToolHost, workspace: WorkspaceRecord, api?: ToolExecutionApi) =>
+  syncInTurn(host.storage, () => syncOnce(host, workspace, api));
 
 /**
  * From each keep-alive tick and after a client read wakes the sandbox, as the Git token is refreshed: a token near
