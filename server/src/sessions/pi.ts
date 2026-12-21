@@ -12,7 +12,7 @@ import {
 } from '@earendil-works/pi-durable';
 import type { PiHarness } from 'agents/harness/pi';
 
-/** The conversation every session starts on, as the session names it ("1"). Pi creates it when the harness opens. */
+/** The conversation every session starts on, as the session names it ("1"). `setUpSession` makes it. */
 export const FIRST_CONVERSATION = String(ROOT_CONVERSATION_ID);
 
 /**

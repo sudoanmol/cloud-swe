@@ -6,9 +6,9 @@
 
 import { BACKGROUND_LIMITS, BackgroundCommandId } from '@cloud-swe/protocol/background';
 import { ShellInput } from '@cloud-swe/protocol/tools';
-import { Type } from '@earendil-works/pi-ai';
 import { defineTool } from '@earendil-works/pi-durable';
 import { createBashTool } from '@earendil-works/pi-durable/tools';
+import { int, obj, opt, str } from '@earendil-works/pi-schema';
 
 import {
   backgroundCommandView,
@@ -56,7 +56,7 @@ const describe = (command: ReturnType<typeof backgroundCommandView>) => {
 const line = (command: ReturnType<typeof backgroundCommandView>) =>
   `${command.id} — ${describe(command)} — started ${command.startedAt} — ${command.command}`;
 
-const idParameter = Type.String({ description: 'The background command ID bash_background returned' });
+const idParameter = str({ description: 'The background command ID bash_background returned' });
 
 export function backgroundTools(host: ToolHost) {
   const bash = createBashTool();
@@ -114,9 +114,9 @@ export function backgroundTools(host: ToolHost) {
   const output = defineTool({
     name: 'bash_output',
     description: OUTPUT,
-    parameters: Type.Object({
-      id: Type.Optional(idParameter),
-      offset: Type.Optional(Type.Integer({ minimum: 0, description: 'Read from this byte of the output' })),
+    parameters: obj({
+      id: opt(idParameter),
+      offset: opt(int({ minimum: 0, description: 'Read from this byte of the output' })),
     }),
     replay: 'safe',
     async execute(args) {
@@ -153,7 +153,7 @@ export function backgroundTools(host: ToolHost) {
   const stopTool = defineTool({
     name: 'bash_stop',
     description: stop(stopWaitMs(host.env)),
-    parameters: Type.Object({ id: idParameter }),
+    parameters: obj({ id: idParameter }),
     replay: 'safe',
     async execute(args) {
       const id = BackgroundCommandId.safeParse(args.id);

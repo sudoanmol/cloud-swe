@@ -29,12 +29,12 @@ export async function compactionState(
 
     return {
       status: status && {
-        reason: status.reason,
+        reason: status.trigger,
         blocking: status.blocking,
         attempt: status.attempt,
         retryAt: status.retry?.at,
       },
-      failure: failure && { reason: failure.reason, error: failure.error },
+      failure: failure && { reason: failure.trigger, error: failure.error },
     };
   }, BG);
 

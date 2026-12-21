@@ -21,13 +21,13 @@
     "prepare": "bun x --bun husky"
   },
   "devDependencies": {
-    "@oxlint/plugins": "1.90.0",
-    "@types/node": "^24.19.2",
-    "everystate": "0.4.1",
-    "husky": "^9.1.7",
-    "knip": "^6.44.0",
-    "typescript": "^5.9.3",
-    "zod": "^4.6.7"
+    "@oxlint/plugins": "1.98.0",
+    "@types/node": "24.19.5",
+    "everystate": "0.4.12",
+    "husky": "9.1.7",
+    "knip": "6.56.0",
+    "typescript": "7.0.2",
+    "zod": "4.6.7"
   },
   "trustedDependencies": [
     "esbuild",

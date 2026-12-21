@@ -82,7 +82,7 @@ export function toolRegistry(host: ToolHost, images: ImageStore) {
   registry.install({
     name: 'coding-tools',
     tools: [read, write, edit, wrappedBash, ...backgroundTools(host)],
-    wraps: [write, edit].map(({ name }) => ({ tool: name, wrap: assertCommandsResolved })),
+    wraps: [write, edit].map(({ name }) => ({ kind: 'tool', tool: name, wrap: assertCommandsResolved })),
   });
 
   const firecrawlKey = host.env.FIRECRAWL_API_KEY?.trim();

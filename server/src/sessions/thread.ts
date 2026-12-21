@@ -47,7 +47,7 @@ import { admitCancellation, executeCancellation } from './cancellation.ts';
 import { startCompaction } from './compaction.ts';
 import { rewind } from './conversations.ts';
 import { claimDeletion, refusedIfGone, teardownThread, whileHeld } from './deletion.ts';
-import { events } from './events.ts';
+import { events, STREAM_WINDOW } from './events.ts';
 import { fileCleanupJob } from './file-deletes.ts';
 import { keepAliveJob } from './keep-alive.ts';
 import { messageReceipt, operationTaken, resolveUnresolvedMessage, submitMessage } from './messages.ts';
@@ -56,7 +56,7 @@ import { openConversation } from './pi.ts';
 import { conversationCommands, sessionProjection } from './projection.ts';
 import { type SandboxRead, sandboxRead } from './sandbox-reads.ts';
 import { changeModel, setUpSession } from './setup.ts';
-import { movesSummary, summaryWriter } from './summary.ts';
+import { summaryWriter } from './summary.ts';
 import { type TitleHost, writeTitle } from './title.ts';
 import { imageStore } from './tool-images.ts';
 import { conversationState, history } from './transcript.ts';
@@ -89,12 +89,7 @@ export class SessionThread extends DurableObject<Env> {
         context,
       );
 
-      // Pi's commits move the list row while no client watches, a run ending included. Opening writes it too, which
-      // repairs a write lost to an eviction.
-      pi.subscribeCommits((publication) => {
-        if (movesSummary(publication)) this.summary.changed();
-      });
-      this.summary.changed();
+      this.summary.follow(pi);
 
       return pi;
     },
@@ -316,7 +311,7 @@ export class SessionThread extends DurableObject<Env> {
     const found = (await this.open()) ?? (await this.conversation(conversationId));
 
     if (!found.ok) return respond(found);
-    const watch = await found.value.watch(BG);
+    const watch = await found.value.watch(BG, STREAM_WINDOW);
 
     try {
       return Response.json((await this.state(conversationId, watch.value, await this.workspaceState())).snapshot());

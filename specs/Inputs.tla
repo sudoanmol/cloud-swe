@@ -63,7 +63,9 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-15: a cancel names a run ID, and admitCancellation finds its target
+  Last confirmed against the code on 2026-12-21: with Pi 1.10 an input is still queued, placed and settled the same way,
+  and a failed run still keeps the inputs behind it by default. The Thread changed only how it watches Pi's commits and
+  how many entries a stream reads, neither of them a step here. Earlier (2026-12-15): a cancel names a run ID, and admitCancellation finds its target
   among the pending inputs. A target Pi placed, or the earlier run, takes every pending input with it (CancelAdmit); a
   waiting target is withdrawn alone (CancelQueued, cancellationScope); a run that failed is no target, so its cancel
   is refused as run_not_active and the inputs behind it stay. Until this date CancelAdmit froze every pending input

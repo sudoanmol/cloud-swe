@@ -8,7 +8,7 @@ import { SESSION_PREVIEW_LIMIT, type SessionSummary, sessionSummary } from '@clo
 import { NativeContent } from '@cloud-swe/protocol/native';
 import { StoredSessionSummary } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
-import type { CommitPublication, Cursor, EntryRecord } from '@earendil-works/pi-durable';
+import type { CommitPublication, Cursor, EntryRecord, Harness } from '@earendil-works/pi-durable';
 
 import { catalogStub } from '../env.ts';
 import { logFault } from '../errors.ts';
@@ -68,7 +68,7 @@ async function summaryRow(host: ToolHost): Promise<StoredSessionSummary> {
  * Whether a Pi commit can move the row: one that writes an entry, submission, task or conversation. Commits of documents
  * alone, such as streamed text or tool output, cannot, and they come many times a second.
  */
-export const movesSummary = (publication: CommitPublication) =>
+const movesSummary = (publication: CommitPublication) =>
   publication.changes.some((change) => change.type !== 'document' && change.type !== 'document.copy');
 
 /**
@@ -124,5 +124,19 @@ export function summaryWriter(host: ToolHost, start: () => Promise<void>) {
     });
   };
 
-  return { changed, retry };
+  /**
+   * Pi's commits move the row while no client watches, a run ending included. Opening Pi writes it too, which repairs a
+   * write lost to an eviction.
+   */
+  const follow = (pi: Harness) => {
+    pi.observeCommits({
+      advance: (publication) => {
+        if (movesSummary(publication)) changed();
+      },
+      end: () => undefined,
+    });
+    changed();
+  };
+
+  return { changed, follow, retry };
 }
