@@ -37,10 +37,10 @@ What is already built, and how each part was tested, is in [`docs/mvp.md`](docs/
 
 ## Docs
 
-| Doc                                                  | Holds                                                |
-| ---------------------------------------------------- | ---------------------------------------------------- |
-| [`docs/architecture.md`](docs/architecture.md)       | Design, security boundaries and dated decisions      |
-| [`docs/mvp.md`](docs/mvp.md)                         | Detailed scope and status                            |
-| [`docs/infra-decisions.md`](docs/infra-decisions.md) | Credentials, secrets, providers and the test results |
-| [`docs/effect.md`](docs/effect.md)                   | Where Effect is used                                 |
-| [`AGENTS.md`](AGENTS.md)                             | Rules for working in this repo                       |
+| Doc                                                  | Holds                                                                          |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------ |
+| [`docs/architecture.md`](docs/architecture.md)       | Design, security boundaries and dated decisions                                |
+| [`docs/mvp.md`](docs/mvp.md)                         | Detailed scope and status                                                      |
+| [`docs/infra-decisions.md`](docs/infra-decisions.md) | Credentials, secrets, providers and the test results                           |
+| [`docs/effect.md`](docs/effect.md)                   | Where Effect is used                                                           |
+| [`AGENTS.md`](AGENTS.md)                             | Rules for the whole repo; `protocol/`, `server/` and `ios/` each add their own |

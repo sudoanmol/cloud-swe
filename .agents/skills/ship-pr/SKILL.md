@@ -29,7 +29,7 @@ Check the task against the immediate priorities in `docs/mvp.md`. If it is V1 or
 
 ## 3. Implement
 
-Read `AGENTS.md` and the docs it points to (`docs/architecture.md`, `docs/mvp.md`, `docs/effect.md`, `docs/infra-decisions.md`) for the area you touch, then make the change. Keep to the task.
+Read `AGENTS.md`, the `AGENTS.md` of each folder you touch (`protocol/`, `server/`, `ios/`), and the docs they point to (`docs/architecture.md`, `docs/mvp.md`, `docs/effect.md`, `docs/infra-decisions.md`) for the area you touch, then make the change. Keep to the task.
 
 Keep notes for the PR description as you go, because they are hard to rebuild at the end: each decision and the options you rejected, anything out of scope you noticed (for **Still to do**), limits you chose to accept, and anything the owner must do before merging. For a visible change, capture the before state now, ahead of your first edit.
 
