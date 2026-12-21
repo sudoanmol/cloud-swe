@@ -73,10 +73,11 @@ nonisolated final class TranscriptRows {
         var tail: [TranscriptBuilder.Item]?
     }
 
-    /// The rows of everything before the last turn.
+    /// The rows of the segments before `end`.
     private struct Head {
         let rows: [TranscriptRow]
         let stamp: Int
+        let end: Int
         let expanded: Set<String>
         let questions: [Question]
     }
@@ -110,8 +111,14 @@ nonisolated final class TranscriptRows {
         let questions = session?.questions ?? []
         let isActive = TranscriptLayout.isActive(session: session, live: inputs.live)
 
-        var rows = headRows(split, questions: questions, expanded: inputs.expanded)
-        if let lastTurn = split.lastTurn, case .turn(let range) = split.segments[lastTurn] {
+        // A run that goes on after a compaction marker has its next entry under the marker, so its live rows go there
+        // too, and everything above the marker is done.
+        var openTurn = split.lastTurn
+        if isActive, case .summarised? = split.segments.last { openTurn = nil }
+
+        var rows = headRows(
+            split, upTo: openTurn ?? split.segments.count, questions: questions, expanded: inputs.expanded)
+        if let lastTurn = openTurn, case .turn(let range) = split.segments[lastTurn] {
             if isActive {
                 rows += runningRows(range, in: &split, inputs: inputs, questions: questions)
             } else {
@@ -125,9 +132,11 @@ nonisolated final class TranscriptRows {
                 rows.append(Self.summarised(entries[index]))
             }
         } else if isActive {
-            // Before the first turn there is no turn to hold the live layer: it stands alone.
+            // Before the first turn, or right under a marker, there is no turn to hold the live layer: it stands alone.
+            running = nil
+            let committed = Set(entries.compactMap(\.toolActivity?.id))
             var builder = TranscriptBuilder(questions: questions, expanded: inputs.expanded)
-            builder.expanded(TranscriptBuilder.items(inputs.live, committed: []), clock: nil)
+            builder.expanded(TranscriptBuilder.items(inputs.live, committed: committed), clock: nil)
             rows += builder.rows
         }
 
@@ -180,13 +189,16 @@ nonisolated final class TranscriptRows {
 
     // MARK: Finished turns
 
-    /// The rows of every segment before the last turn. They are finished turns and compaction markers.
-    private func headRows(_ split: Split, questions: [Question], expanded: Set<String>) -> [TranscriptRow] {
-        if let head, head.stamp == split.stamp, head.expanded == expanded, head.questions == questions {
+    /// The rows of the first `end` segments: all of them before the last turn, or every one when a run goes on under a
+    /// marker. They are finished turns and compaction markers.
+    private func headRows(
+        _ split: Split, upTo end: Int, questions: [Question], expanded: Set<String>
+    ) -> [TranscriptRow] {
+        if let head, head.stamp == split.stamp, head.end == end, head.expanded == expanded, head.questions == questions {
             return head.rows
         }
         var rows: [TranscriptRow] = []
-        for segment in split.segments[..<(split.lastTurn ?? split.segments.count)] {
+        for segment in split.segments[..<end] {
             switch segment {
             case .summarised(let index):
                 rows.append(Self.summarised(split.entries[index]))
@@ -194,7 +206,7 @@ nonisolated final class TranscriptRows {
                 rows += finishedRows(range, of: split, stopped: false, questions: questions, expanded: expanded)
             }
         }
-        head = Head(rows: rows, stamp: split.stamp, expanded: expanded, questions: questions)
+        head = Head(rows: rows, stamp: split.stamp, end: end, expanded: expanded, questions: questions)
         return rows
     }
 

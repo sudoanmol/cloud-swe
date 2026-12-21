@@ -377,6 +377,17 @@ struct TranscriptLayoutTests {
         #expect(call.isLive && call.summary.activeText == "Running pnpm --filter server test proxy")
     }
 
+    @Test func showsTheLiveAnswerUnderASummaryMadeDuringTheRun() {
+        // Pi summarises after it takes the person's message and before it asks the model, so the marker comes last.
+        let rows = TranscriptLayout.rows(
+            entries: [Sample.user(id: "1", at: S.retryStart), S.compactionMarker],
+            live: Sample.live("Running the proxy tests now.", tools: []), session: S.retrySession())
+        let summarised = rows.firstIndex { $0.content == .summarised }
+        #expect(summarised == 1)
+        #expect(rows.first?.id == "u-1")
+        #expect(rows.dropFirst(2).first?.id == "live-message")
+    }
+
     @Test func hidesTodoAndQuestionToolsFromTheSteps() {
         let entries = [
             Sample.user(id: "1", at: S.retryStart),
