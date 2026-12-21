@@ -4,12 +4,11 @@
  * Purpose: Background commands: the agent's commands that outlive their tool call. Their record, start, refresh from the sandbox, stop and end, with no job of their own: whoever looks refreshes them.
  */
 
-import { setTimeout as sleep } from 'node:timers/promises';
-
 import { BACKGROUND_LIMITS, BackgroundCommand } from '@cloud-swe/protocol/background';
 import { StoredBackgroundCommand, type WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import type { ShellInput, ShellProgress } from '@cloud-swe/protocol/tools';
 import type { ToolExecutionApi } from '@earendil-works/pi-durable';
+import { Effect, Schedule } from 'effect';
 
 import { catalogStub } from '../env.ts';
 import { deterministicUuid } from '../ids.ts';
@@ -48,23 +47,20 @@ const unconfirmedReason = "Its start couldn't be confirmed, so it may not have r
 const notStartedReason = 'Cancelled before it started';
 
 /** Reads until the supervisor reports past `from`, or `backgroundConfirmMs` pass; undefined if it never does. */
-async function nextBeat(
+function nextBeat(
   host: ToolHost,
   workspace: WorkspaceRecord,
   identity: OpenRecord['identity'],
   from: ShellProgress | null,
 ): Promise<ShellProgress | undefined> {
-  const deadline = Date.now() + timingSettings(host.env).backgroundConfirmMs;
   const last = from?.kind === 'running' ? from.heartbeat : -1;
 
-  for (;;) {
-    await sleep(250);
-    const next = await readProgress(host, workspace, identity);
-
-    if (next && (next.kind === 'exited' || next.heartbeat > last)) return next;
-
-    if (Date.now() >= deadline) return undefined;
-  }
+  return Effect.promise(() => readProgress(host, workspace, identity)).pipe(
+    Effect.map((next) => (next && (next.kind === 'exited' || next.heartbeat > last) ? next : undefined)),
+    Effect.delay('250 millis'),
+    Effect.repeat({ until: Boolean, schedule: Schedule.during(timingSettings(host.env).backgroundConfirmMs) }),
+    Effect.runPromise,
+  );
 }
 
 const isOpenRow = (row: Row): row is OpenRow => isOpenRecord(row.record);
@@ -354,7 +350,7 @@ async function refreshBackground(
 }
 
 /** Refreshes until `done`, the command ends, or `ms` pass. A failed read is retried until then. */
-async function settle(
+function settle(
   host: ToolHost,
   workspace: WorkspaceRecord,
   id: string,
@@ -362,17 +358,15 @@ async function settle(
   ms: number,
   done: (row: Row) => boolean = () => false,
 ): Promise<Row | undefined> {
-  const deadline = Date.now() + ms;
-
-  for (;;) {
-    const row = await refreshBackground(host, workspace, id, limits).then(
-      (refreshed) => refreshed.row,
-      () => readBackground(host.storage, id),
-    );
-
-    if (!row || !isOpenRow(row) || done(row) || Date.now() >= deadline) return row;
-    await sleep(100);
-  }
+  return Effect.tryPromise(() => refreshBackground(host, workspace, id, limits)).pipe(
+    Effect.map(({ row }) => row),
+    Effect.catch(() => Effect.promise(() => readBackground(host.storage, id))),
+    Effect.repeat({
+      until: (row) => !row || !isOpenRow(row) || done(row),
+      schedule: Schedule.upTo(Schedule.spaced('100 millis'), { duration: ms }),
+    }),
+    Effect.runPromise,
+  );
 }
 
 export type Output = { row: Row; live: boolean; window: string; outputBytes: number };

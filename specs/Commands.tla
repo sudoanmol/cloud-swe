@@ -37,7 +37,10 @@
 
   Each switch has a .cfg that sets it alone and must fail. Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-15: reconcileCommand() now keeps the supervisor's whole
+  Last confirmed against the code on 2026-12-21: background.ts polls through Effect schedules and
+  command-lifecycle.ts bounds the reconcile before admission with an Effect timeout; the reads, writes
+  and their order are the same, so no step or guard changed. Earlier (2026-12-15): reconcileCommand()
+  now keeps the supervisor's whole
   last report beside the exited record, in the same transaction as before, and a replay reads that
   back; no step, order or guard changed. background.ts lost only its output slicing, to a file of its
   own. Earlier (2026-12-14): markNotStarted() now goes through updateOpen(), so the abort is a step
