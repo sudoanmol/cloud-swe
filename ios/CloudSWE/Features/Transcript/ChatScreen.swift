@@ -56,10 +56,12 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
     /// The spot the person left this chat at, until the transcript is back on it, and the tries left to get there.
     @State private var returning: TranscriptPlace.Anchor?
     @State private var returnTries = 4
+    /// The newest row, while a blank transcript waits for its place (`showRowsIfBlank`).
+    @State private var finding: String?
     /// The rows opened in place (a thought, a group of calls, a finished turn's work), kept while the chat is open.
     @State private var expanded: Set<String>
     @State private var failure: String?
-    /// Bumped to make the lazy stack lay its rows out again (`drawIfBlank`).
+    /// Bumped to make the lazy stack lay its rows out again (`showRowsIfBlank`).
     @State private var layoutPass = 0
 
     init(
@@ -164,7 +166,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         return ScrollView {
             VStack(spacing: 0) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    // Replaced to make the stack lay out again: see `drawIfBlank`.
+                    // Replaced to make the stack lay out again: see `showRowsIfBlank`.
                     Color.clear.frame(height: 0).id(layoutPass).accessibilityHidden(true)
                     if store.canLoadOlder || store.isLoadingOlder {
                         ProgressView()
@@ -195,6 +197,8 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
                             } action: { frame in
                                 track.frames[row.id] = frame
                                 if returning?.row == row.id { settleReturn() }
+                                if finding == row.id { settleFinding(at: frame) }
+                                showRowsIfBlank()
                             }
                             .onDisappear { track.frames[row.id] = nil }
                     }
@@ -230,7 +234,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             track.topInset = $1.x
             track.offset = $1.y
             settleReturn()
-            drawIfBlank()
+            showRowsIfBlank()
         }
         .onChange(of: isFollowing) { rememberPlace() }
         // The sent message's place is known now, and with it the room under it: it slides up to the top.
@@ -247,7 +251,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         }
         .onScrollGeometryChange(for: CGFloat.self, of: \.contentSize.height) { _, _ in
             if isFollowing, scrollPhase == .idle { followNewest() }
-            drawIfBlank()
+            showRowsIfBlank()
         }
         .onScrollGeometryChange(for: Bool.self, of: { [heights] in $0.isFar(aboveRowsEnd: heights.rows) }) { _, far in
             isFarFromNewest = far
@@ -283,6 +287,7 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             if old == .animating, context.geometry.isAtTop, !context.geometry.isAtBottom { isFollowing = false }
             // Rows that landed while the transcript was moving were skipped: catch up with them now.
             if isFollowing { followNewest() }
+            showRowsIfBlank()
             rememberPlace()
         }
     }
@@ -307,19 +312,43 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
         }
     }
 
-    /// A lazy stack scrolled to rows it has only estimated can draw none of them until something else changes it. A
-    /// row added under a very tall one is guessed at about the average height, a screen or more, and following
-    /// scrolls to that guess; a chat that opens at its end lands on guesses too. The transcript then showed nothing
-    /// but the header and the composer, for good when the turn had ended and nothing else came (ANM-63). When a scroll
-    /// leaves no row drawn, the stack lays out again, and that draws the rows where the transcript now is.
-    private func drawIfBlank() {
-        guard track.frames.isEmpty else { return }
+    /// A lazy stack guesses the height of a row it hasn't drawn, at about the average, so a row added under a very tall
+    /// one is guessed at a screen or more. Following scrolls to that guess, and the transcript then shows nothing but
+    /// the header and the composer (ANM-63): either no row is drawn there, or the rows turn out shorter and the scroll
+    /// is left past their end. A chat that opens at its end lands on guesses too.
+    ///
+    /// So when no row is on screen, the transcript goes to where the newest row is. That is by offset, since asking again
+    /// for the row it was already told to show changes nothing. A newest row with no place yet is asked for by its top,
+    /// which draws it, and its place is taken from there.
+    private func showRowsIfBlank() {
+        guard isBlank else { return }
         Task {
             // The rows a scroll brings on screen report their frames after it.
             await Task.yield()
-            guard track.frames.isEmpty, !rows.isEmpty else { return }
-            layoutPass += 1
+            guard isBlank, let newest = rows.last?.id else { return }
+            if !isFollowing {
+                layoutPass += 1
+            } else if let frame = track.frames[newest] {
+                position.scrollTo(y: max(0, frame.upperBound - heights.visible))
+            } else {
+                finding = newest
+                position.scrollTo(id: newest, anchor: .top)
+            }
         }
+    }
+
+    /// The row a blank transcript was looking for has its place: the end of it goes to the dock. Unless the person has
+    /// scrolled away since, or a newer row has landed, which following goes to by itself.
+    private func settleFinding(at frame: ClosedRange<CGFloat>) {
+        let found = finding
+        finding = nil
+        guard isFollowing, found == rows.last?.id else { return }
+        position.scrollTo(y: max(0, frame.upperBound - heights.visible))
+    }
+
+    /// Only at rest: a scroll on its way somewhere passes rows that aren't drawn yet.
+    private var isBlank: Bool {
+        scrollPhase == .idle && heights.visible > 0 && !track.showsRow(visibleHeight: heights.visible) && !rows.isEmpty
     }
 
     /// The arrow over the dock: back down to the newest row, following again.
