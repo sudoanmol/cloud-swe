@@ -22,7 +22,7 @@ import { credentialsStub, type Env } from '../env.ts';
 import { apiError, renderMessage } from '../errors.ts';
 import { type FollowUpHost, followUps, newestEntry, tracked } from '../follow-ups.ts';
 import { deterministicUuid } from '../ids.ts';
-import type { KvLister } from '../storage.ts';
+import { type KvLister, oneAtATime } from '../storage.ts';
 import { requireSession } from '../thread-store.ts';
 import { text } from '../tool-result.ts';
 
@@ -133,28 +133,14 @@ export const deliverSecretAnswers = (host: FollowUpHost) => requests.deliverAll(
 export const dropCutSecretRequests = requests.dropCut;
 
 // Per Thread: an answer waits for the one before it, whose Credentials call lets other requests in before it decides.
-const answering = new WeakMap<FollowUpHost['storage'], Promise<unknown>>();
+const answerInTurn = oneAtATime();
 
 /**
  * The first answer wins. A value goes straight to the environment and is never written here; the stored request keeps
  * only the confirmed hosts. A refused delivery is left to the delivery job.
  */
-export function answerSecretRequest(
-  host: SecretAnswerHost,
-  id: string,
-  answer: AnswerSecretRequest,
-): Promise<Response> {
-  const decided = (answering.get(host.storage) ?? Promise.resolve()).then(() =>
-    tracked(host.storage, () => decide(host, id, answer)),
-  );
-
-  answering.set(
-    host.storage,
-    decided.catch(() => undefined),
-  );
-
-  return decided;
-}
+export const answerSecretRequest = (host: SecretAnswerHost, id: string, answer: AnswerSecretRequest) =>
+  answerInTurn(host.storage, () => tracked(host.storage, () => decide(host, id, answer)));
 
 async function decide(host: SecretAnswerHost, id: string, answer: AnswerSecretRequest): Promise<Response> {
   let stored = await requests.read(host.storage, id);
