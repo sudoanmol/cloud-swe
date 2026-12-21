@@ -11,11 +11,35 @@ Effect is a useful candidate for application-side asynchronous orchestration, no
 - `Effect.repeat` replaces readiness polling: at most 30 inspections, two seconds apart. Effect enforces 30-second create, resume, delete and list timeouts, five-second inspection and recovery-lookup timeouts, and a one-minute readiness deadline. A timed-out create may still have happened remotely; retries retain the original operation ID.
 - The session-creation boundary uses `Effect.runPromise`, converts expected failures to the existing sanitized 503 response, and preserves intent/mapping persistence. Unexpected Effect defects are not swallowed by that expected-error handler. No HTTP contract or stored-record shape changed.
 - `TestClock` drives retry exhaustion, delayed readiness, request/overall deadlines and cancellation. Actual Docker/workerd/Miniflare tests still exercise creation, concurrent/lost-receipt retries and restart persistence.
-- Tool polling and SSE now use Effect too. `pollCommand` (`server/src/sandbox/command-records.ts`) composes `Effect.retry`, `Effect.repeat` and `Effect.timeout` instead of a handwritten loop. `events` (`server/src/sessions/events.ts`) uses `Stream.merge`, `Stream.tick` and `Stream.groupedWithin` with `Effect.acquireRelease` for watch cleanup.
+- Tool polling and SSE use Effect too. `pollCommand` (`server/src/sandbox/command-records.ts`) composes `Effect.retry`, `Effect.repeat` and `Effect.timeout` instead of a handwritten loop. `events` (`server/src/sessions/events.ts`) uses `Stream.merge`, `Stream.tick` and `Stream.groupedWithin` with `Effect.acquireRelease` for watch cleanup.
 
 This is not an application rewrite: no services/layer graph, long-lived ManagedRuntime, Effect AI loop, workflow engine, telemetry exporter or source subtree was added. The subsequent slice-1 recovery increment now looks up a lost sandbox ID by metadata before provisioning; see the reliability limits below.
 
-## Measured trade-offs
+## Audit of 2026-12-21
+
+All of `server/src` and `protocol/src` was read for hand-written code that Effect already has a primitive for, with T3 Code's server as the style reference. The rule for a change was that the code comes out shorter or simpler with the same behaviour.
+
+| Before                                                                     | Now                                                                                                        |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Token map, list memory and failure timer in `Credentials`                  | `Effect.cachedWithTTL` for the installation list, `Cache.makeWith` for tokens, with a lifetime per outcome |
+| Two promise chains, for sandbox syncs and secret answers                   | `oneAtATime` in `storage.ts`: one `Semaphore` per Thread                                                   |
+| Two `for (;;)` polls with `sleep` and a deadline in `background.ts`        | `Effect.repeat` with a `Schedule`                                                                          |
+| Two `Promise.race([work, sleep(ms)])` deadlines, whose timer kept running  | `Effect.timeout` and `Effect.ignore`, which clear it                                                       |
+| The provider lookup and deadline repeated in five `workspaces/` operations | One `call` helper                                                                                          |
+
+Three behaviours differ. Parallel callers of a GitHub token share one lookup instead of each making one. A failed mint is remembered for its own installation only; a failed list still refuses every account. A background poll counts its deadline from the end of its first read, so a slow first read no longer uses up the wait.
+
+Left alone, because Effect made the code longer or changed what it does:
+
+- **`Result` early returns** in `sessions/`: about 20 lines. Each storage read would need an `Effect.promise`, Thread RPC needs plain data, and a throw inside the admission gate resets the Durable Object.
+- **The Git proxy's 429 retry:** a list of delays, a log line per wait and a body to cancel are one plain loop.
+- **`AbortSignal.any` with a timeout** in `firecrawl.ts` and `environment.ts`: `runPromise` rejects when its signal aborts, where both return a failure value.
+- **`summaryWriter`'s chain:** a semaphore starts free work in the same tick, and merging a burst of changes into one write depends on it starting a tick later.
+- **`singleFlight`:** 14 lines, and its callers need a synchronous `has`.
+- **`PollingJob`, storage transactions and Pi's model stream:** a fiber doesn't survive an eviction, and Pi needs its own stream type.
+- **`protocol/`:** Zod schemas and pure functions, with no async code.
+
+## Measured trade-offs of the first trial
 
 Compared with Git baseline `91f9eae397b3e0049f53f47152125f1799a67465`, including new files and excluding lockfiles:
 
@@ -41,6 +65,8 @@ Start with this implementation:
 | [`server/src/workspaces/e2b.ts`](../server/src/workspaces/e2b.ts)       | SDK abort propagation, create timeouts and refusals mapped to `WorkspaceError`               |
 | [`server/src/workspaces/errors.ts`](../server/src/workspaces/errors.ts) | Tagged domain failures and normalization of transport/timeouts                               |
 | [`server/src/sessions/create.ts`](../server/src/sessions/create.ts)     | Coarse `runPromise` boundary without changing DO persistence                                 |
+| [`server/src/credentials.ts`](../server/src/credentials.ts)             | Caches whose entries live as long as the answer, or 30 seconds after a failure               |
+| [`server/src/storage.ts`](../server/src/storage.ts)                     | `oneAtATime`, a lock per Thread                                                              |
 | [`server/test/workspace.test.ts`](../server/test/workspace.test.ts)     | `TestClock`, child fibers, retry bounds, abort/deadline tests and real Docker adapter checks |
 
 For idiomatic upstream examples, use the [release-pinned `LLMS.md`](https://github.com/Effect-TS/effect/blob/effect@4.1.0/LLMS.md) as the index:
