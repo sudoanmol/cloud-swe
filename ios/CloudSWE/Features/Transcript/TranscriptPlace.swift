@@ -30,6 +30,12 @@ final class TranscriptScrollTrack {
         Self.anchor(frames: frames, visibleTop: offset + topInset)
     }
 
+    /// Whether any drawn row is on screen. A lazy stack keeps rows drawn just off it, so a drawn row alone doesn't say.
+    func showsRow(visibleHeight: CGFloat) -> Bool {
+        let top = offset + topInset
+        return frames.values.contains { $0.upperBound > top && $0.lowerBound < top + visibleHeight }
+    }
+
     /// What to hand `ScrollPosition.scrollTo(y:)` to put a spot back at the top of what shows. That call counts
     /// from under the top inset, not from the content offset: 0 is the transcript's start under the header. Nil
     /// until the spot's row is drawn.

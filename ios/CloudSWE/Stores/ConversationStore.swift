@@ -40,6 +40,8 @@ final class ConversationStore {
     private(set) var session: Session?
     private(set) var entries: [Entry]
     private(set) var live: LiveState
+    /// The agent's messages the store watched stream, by when they started (`ConversationState.streamed`).
+    private(set) var streamed: [EntryID: Date]
     /// A held tool entry's outcome is unknown: the header says the chat is checking.
     private(set) var holdsUncertainTool: Bool
     private(set) var connection: Connection
@@ -69,7 +71,7 @@ final class ConversationStore {
         sessionID = conversation.session
         let state = ConversationState(conversation: conversation.conversation)
         self.state = state
-        (session, entries, live) = (state.session, state.entries, state.live)
+        (session, entries, live, streamed) = (state.session, state.entries, state.live, state.streamed)
         (holdsUncertainTool, hasOlder, conversationID) = (false, false, state.conversation)
         connection = .idle
     }
@@ -81,7 +83,7 @@ final class ConversationStore {
         sessionID = snapshot.session.id
         let state = ConversationState(snapshot: snapshot)
         self.state = state
-        (session, entries, live) = (state.session, state.entries, state.live)
+        (session, entries, live, streamed) = (state.session, state.entries, state.live, state.streamed)
         (holdsUncertainTool, hasOlder, conversationID) = (state.holdsUncertainTool, false, state.conversation)
         self.connection = connection
     }
@@ -100,6 +102,8 @@ final class ConversationStore {
         if session != state.session { session = state.session }
         if live != state.live { live = state.live }
         if entries != state.entries {
+            // A message is marked streamed only as its entry arrives.
+            if streamed != state.streamed { streamed = state.streamed }
             entries = state.entries
             let uncertain = state.holdsUncertainTool
             if holdsUncertainTool != uncertain { holdsUncertainTool = uncertain }

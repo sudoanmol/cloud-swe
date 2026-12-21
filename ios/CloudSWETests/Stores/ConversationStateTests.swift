@@ -171,6 +171,20 @@ nonisolated struct ConversationStateTests {
         #expect(ids(state) == ["3", "4", "5"])
     }
 
+    /// The server sends a message's entry, then the live layer without it. The entry carries the time the live message
+    /// started, so the state knows the two are one message and the transcript keeps one row for it (ANM-63).
+    @Test func anAnswerThatStreamedIsMarkedWhenItsEntryArrives() throws {
+        var state = try started()
+        let start = Date(timeIntervalSince1970: 1_800_000_000.123)
+        _ = state.apply(.live(LiveState(message: .init(createdAt: start, content: [.text("Done.")]), tools: [], toolsTruncated: false)))
+        let answer = Sample.assistant("Done.", id: "6", at: start)
+        // A message that started at another time, such as one from before this app watched, is not marked.
+        let other = Sample.assistant("Earlier.", id: "7", at: start.addingTimeInterval(-60))
+        _ = state.apply(.entries(after: "5", [answer, other]))
+        _ = state.apply(.live(.idle))
+        #expect(state.streamed == ["6": start])
+    }
+
     // MARK: Rule 9: older pages prepend, deduplicated, and the cursor moves back
 
     @Test func anOlderPagePrependsWithoutDuplicatesAndMovesTheCursor() throws {

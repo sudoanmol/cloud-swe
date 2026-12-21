@@ -17,6 +17,8 @@ nonisolated final class TranscriptRows {
         let session: Session?
         let steers: [TranscriptSteer]
         let expanded: Set<String>
+        /// Changes only with `entries`, as an entry arrives: kept rows built from the same entries stay right.
+        let streamed: [EntryID: Date]
     }
 
     /// What one set of entries works out to, whatever the live layer and the session say.
@@ -93,9 +95,10 @@ nonisolated final class TranscriptRows {
     /// The rows, as `TranscriptLayout.rows` documents them.
     func rows(
         entries: [Entry], live: LiveState, session: Session?, steers: [TranscriptSteer] = [],
-        expanded: Set<String> = []
+        expanded: Set<String> = [], streamed: [EntryID: Date] = [:]
     ) -> [TranscriptRow] {
-        let inputs = Inputs(entries: entries, live: live, session: session, steers: steers, expanded: expanded)
+        let inputs = Inputs(
+            entries: entries, live: live, session: session, steers: steers, expanded: expanded, streamed: streamed)
         if let last, last.inputs == inputs { return last.rows }
         let rows = build(inputs)
         last = (inputs, rows)
@@ -110,7 +113,7 @@ nonisolated final class TranscriptRows {
         let questions = session?.questions ?? []
         let isActive = TranscriptLayout.isActive(session: session, live: inputs.live)
 
-        var rows = headRows(split, questions: questions, expanded: inputs.expanded)
+        var rows = headRows(split, questions: questions, expanded: inputs.expanded, streamed: inputs.streamed)
         if let lastTurn = split.lastTurn, case .turn(let range) = split.segments[lastTurn] {
             if isActive {
                 rows += runningRows(range, in: &split, inputs: inputs, questions: questions)
@@ -118,7 +121,7 @@ nonisolated final class TranscriptRows {
                 running = nil
                 rows += finishedRows(
                     range, of: split, stopped: session?.run.isCancelled == true, questions: questions,
-                    expanded: inputs.expanded)
+                    expanded: inputs.expanded, streamed: inputs.streamed)
             }
             // Only compaction markers can follow the last turn.
             for case .summarised(let index) in split.segments[(lastTurn + 1)...] {
@@ -127,7 +130,8 @@ nonisolated final class TranscriptRows {
         } else if isActive {
             // Before the first turn there is no turn to hold the live layer: it stands alone.
             var builder = TranscriptBuilder(questions: questions, expanded: inputs.expanded)
-            builder.expanded(TranscriptBuilder.items(inputs.live, committed: []), clock: nil)
+            builder.expanded(
+                TranscriptBuilder.items(inputs.live, committed: [], streamed: inputs.streamed), clock: nil)
             rows += builder.rows
         }
 
@@ -181,7 +185,9 @@ nonisolated final class TranscriptRows {
     // MARK: Finished turns
 
     /// The rows of every segment before the last turn. They are finished turns and compaction markers.
-    private func headRows(_ split: Split, questions: [Question], expanded: Set<String>) -> [TranscriptRow] {
+    private func headRows(
+        _ split: Split, questions: [Question], expanded: Set<String>, streamed: [EntryID: Date]
+    ) -> [TranscriptRow] {
         if let head, head.stamp == split.stamp, head.expanded == expanded, head.questions == questions {
             return head.rows
         }
@@ -191,7 +197,8 @@ nonisolated final class TranscriptRows {
             case .summarised(let index):
                 rows.append(Self.summarised(split.entries[index]))
             case .turn(let range):
-                rows += finishedRows(range, of: split, stopped: false, questions: questions, expanded: expanded)
+                rows += finishedRows(
+                    range, of: split, stopped: false, questions: questions, expanded: expanded, streamed: streamed)
             }
         }
         head = Head(rows: rows, stamp: split.stamp, expanded: expanded, questions: questions)
@@ -199,7 +206,8 @@ nonisolated final class TranscriptRows {
     }
 
     private func finishedRows(
-        _ range: Range<Int>, of split: Split, stopped: Bool, questions: [Question], expanded: Set<String>
+        _ range: Range<Int>, of split: Split, stopped: Bool, questions: [Question], expanded: Set<String>,
+        streamed: [EntryID: Date]
     ) -> [TranscriptRow] {
         let slice = split.entries[range]
         let first = split.entries[range.lowerBound].id
@@ -214,7 +222,7 @@ nonisolated final class TranscriptRows {
         }
         turnsBuilt += 1
         let turn = Array(slice)
-        var builder = TranscriptBuilder(questions: questions, expanded: expanded)
+        var builder = TranscriptBuilder(questions: questions, expanded: expanded, streamed: streamed)
         builder.folded(turn, stopped: stopped)
         finished[first] = FinishedTurn(
             kept: Kept(entries: turn, builder: builder, expanded: expanded, stamp: split.stamp), stopped: stopped,
@@ -255,7 +263,7 @@ nonisolated final class TranscriptRows {
             }
         } else {
             turnsBuilt += 1
-            let items = TranscriptBuilder.items(settled)
+            let items = TranscriptBuilder.items(settled, streamed: inputs.streamed)
             let holdsFold = clock != nil && items.contains { !$0.isMessage }
             var builder = TranscriptBuilder(questions: questions, expanded: inputs.expanded)
             builder.expanded(items, clock: holdsFold ? clock : nil)
@@ -265,7 +273,7 @@ nonisolated final class TranscriptRows {
                 clock: since, questions: questions, holdsFold: holdsFold)
         }
 
-        let tail = turn.tail ?? TranscriptBuilder.items(entries[cut..<range.upperBound])
+        let tail = turn.tail ?? TranscriptBuilder.items(entries[cut..<range.upperBound], streamed: inputs.streamed)
         turn.tail = tail
         running = turn
         var committed: Set<ToolCallID> = []
@@ -275,7 +283,8 @@ nonisolated final class TranscriptRows {
         }
         var builder = TranscriptBuilder(questions: questions, expanded: inputs.expanded)
         builder.expanded(
-            tail + TranscriptBuilder.items(inputs.live, committed: committed), clock: turn.holdsFold ? nil : clock)
+            tail + TranscriptBuilder.items(inputs.live, committed: committed, streamed: inputs.streamed),
+            clock: turn.holdsFold ? nil : clock)
         return turn.kept.rows + builder.rows
     }
 }
