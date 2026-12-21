@@ -7,14 +7,14 @@
     "typecheck": "bun check"
   },
   "dependencies": {
-    "@pierre/diffs": "1.7.2",
-    "@shikijs/langs": "4.6.0",
-    "@shikijs/themes": "4.6.0"
+    "@pierre/diffs": "1.7.3",
+    "@shikijs/langs": "4.6.1",
+    "@shikijs/themes": "4.6.1"
   },
   "devDependencies": {
-    "@types/node": "24.12.0",
+    "@types/node": "24.19.5",
     "esbuild": "0.28.2",
-    "typescript": "5.9.3"
+    "typescript": "7.0.2"
   },
   "trustedDependencies": [
     "esbuild"
