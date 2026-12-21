@@ -21,7 +21,9 @@ const frameCount = (kinds: readonly string[]) =>
     .length;
 
 test('a burst of publications is coalesced into fewer frames and the last frame has the final state', async () => {
-  const rig = await lifecycleRig();
+  // A heartbeat carries whatever the server has not sent, so at the production 15 s a slow run's heartbeat would hide a
+  // forgotten last push. At this interval only the first frame is one.
+  const rig = await lifecycleRig({ SSE_HEARTBEAT_MS: '60000' });
 
   try {
     const session = await rig.create();

@@ -108,7 +108,7 @@ export async function sessionEvents(
   };
 
   /** The client's state after the next event. */
-  const next = async () => (await read()).state;
+  const next = async () => (await take()).state;
 
   // One read at a time: a wait that stops waiting leaves its read pending, and the next wait takes it over.
   let reading: Promise<Received> | undefined;
@@ -146,8 +146,8 @@ export async function sessionEvents(
 
   /**
    * Reads events until the client's state matches, while `reached` waits, by its own deadline, for the server to get
-   * there. The limit counts from when it has, so slow work under load is never taken for a missing push, and a push the
-   * server forgot still fails before the next heartbeat.
+   * there. The limit counts from when it has, so slow work under load is never taken for a missing push. A heartbeat
+   * can fall inside that limit and hide a push the server forgot, so set `SSE_HEARTBEAT_MS` longer than the test.
    */
   const untilReached = async (
     matches: (snapshot: Snapshot) => boolean,
