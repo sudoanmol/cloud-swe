@@ -382,7 +382,7 @@ export async function history(
 
 /** What a conversation's snapshot and stream events are made from, read once per frame from Pi's view of it. */
 export type ConversationState = {
-  /** Pi's active context: a head marker (compaction or reset) if there is one, then later entries in ID order. */
+  /** The newest committed entries in ID order, as many as STREAM_WINDOW holds, with compaction and reset markers in place. */
   records: readonly EntryRecord[];
   /** Describes the active conversation, whichever this is. */
   session: Session;
@@ -429,7 +429,7 @@ export async function conversationState(
     }),
   );
 
-  // Snapshot is the bounded active context; history includes older entries across compaction/reset boundaries.
+  // Older entries, before a compaction or reset too, come from history pages.
   const snapshot = () => {
     const tail = view.entries.slice(-HISTORY_PAGE_LIMIT);
     const first = tail[0];

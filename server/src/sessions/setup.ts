@@ -15,7 +15,8 @@ import { FIRST_CONVERSATION, requireConversation } from './pi.ts';
 
 /** Writes a new session: its model on Pi's first conversation, then its record and repository in one write. */
 export async function setUpSession(host: ToolHost, creation: SessionCreation): Promise<void> {
-  // Pi opened it with the harness, and keeps it after a lost creation receipt.
+  // Pi makes its first conversation only when asked, and keeps it after a lost creation receipt.
+  await host.harness.root();
   await chooseModel(await requireConversation(host.harness, FIRST_CONVERSATION), creation.model);
 
   const session = {

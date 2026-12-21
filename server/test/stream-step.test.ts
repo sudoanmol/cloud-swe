@@ -123,19 +123,25 @@ test('an empty conversation sends an empty id, and entries after it start with n
   assert.equal(entries?.event.kind === 'entries' && entries.event.after, null);
 });
 
-test('a head marker newer than the client, or more than a page of new entries, resets with a snapshot', () => {
+test('a compaction or reset marker is an append like any entry, and more than a page of new entries resets', () => {
   const start = step(undefined, state(range(1, 5)), true);
-  // Compaction: a marker keeps entries from 4 on and goes in front.
-  const compacted = [record(9, { head: 4 }), record(4), record(5)];
-  assert.deepEqual(kinds(step(start.sent, state(compacted), false).frame), ['snapshot']);
-  // Reset: the marker keeps only itself.
-  assert.deepEqual(kinds(step(start.sent, state([record(6, { head: 6 })]), false).frame), ['snapshot']);
-  // Entries after a marker the client already holds are plain appends.
-  const after = step(undefined, state(compacted), true);
-  assert.equal(after.sent.newest, 9);
-  assert.deepEqual(kinds(step(after.sent, state([...compacted, record(10)]), false).frame), ['entries']);
+
+  // Pi writes the marker after the entries it keeps, and the view leaves everything before it in place.
+  const marked = [...range(1, 5), record(9, { head: 4 })];
+  const compacted = step(start.sent, state(marked), false);
+  const [entries] = events(compacted.frame);
+  assert.deepEqual(entries?.event.kind === 'entries' && entries.event.entries.map((entry) => entry.id), ['9']);
+  assert.equal(entries?.id, '9');
+  assert.deepEqual(kinds(step(compacted.sent, state([...marked, record(10)]), false).frame), ['entries']);
+
   // More than one entries event can carry.
   assert.deepEqual(kinds(step(start.sent, state(range(1, 6 + HISTORY_PAGE_LIMIT)), false).frame), ['snapshot']);
+});
+
+test('entries that leave the front of the view change nothing, unless the client is behind them', () => {
+  const start = step(undefined, state(range(1, 50)), true);
+  assert.deepEqual(kinds(step(start.sent, state(range(20, 51)), false).frame), ['entries']);
+  assert.deepEqual(kinds(step(start.sent, state(range(51, 90)), false).frame), ['snapshot']);
 });
 
 test('a committed entry whose remote outcome changed is sent again, only if the client holds it', () => {

@@ -14,8 +14,8 @@ import {
   resolveAnswers,
 } from '@cloud-swe/protocol/interaction';
 import { questionView, StoredQuestion } from '@cloud-swe/protocol/storage';
-import { Type } from '@earendil-works/pi-ai';
 import { defineTool } from '@earendil-works/pi-durable';
+import { arr, bool, obj, opt, str } from '@earendil-works/pi-schema';
 
 import { apiError } from '../errors.ts';
 import { type FollowUpHost, followUps, newestEntry, RECENT, tracked } from '../follow-ups.ts';
@@ -53,28 +53,26 @@ Usage notes:
 - Add a markdown preview to an option of a single-select question to compare real artifacts: a mockup, code or config.
 - If you recommend an option, make it the first and add "(Recommended)" at the end of its label.`;
 
-const parameters = Type.Object({
-  questions: Type.Array(
-    Type.Object({
-      question: Type.String({
+const parameters = obj({
+  questions: arr(
+    obj({
+      question: str({
         description: 'The complete question, ending with a question mark',
         maxLength: QUESTION_LIMITS.question,
       }),
-      header: Type.String({ description: 'A very short label for the question', maxLength: QUESTION_LIMITS.header }),
-      options: Type.Array(
-        Type.Object({
-          label: Type.String({ description: '1-5 words', maxLength: QUESTION_LIMITS.label }),
-          description: Type.String({
+      header: str({ description: 'A very short label for the question', maxLength: QUESTION_LIMITS.header }),
+      options: arr(
+        obj({
+          label: str({ description: '1-5 words', maxLength: QUESTION_LIMITS.label }),
+          description: str({
             description: 'What this choice means or costs',
             maxLength: QUESTION_LIMITS.description,
           }),
-          preview: Type.Optional(
-            Type.String({ description: 'Markdown shown beside the option', maxLength: QUESTION_LIMITS.preview }),
-          ),
+          preview: opt(str({ description: 'Markdown shown beside the option', maxLength: QUESTION_LIMITS.preview })),
         }),
         { minItems: QUESTION_LIMITS.minOptions, maxItems: QUESTION_LIMITS.options },
       ),
-      multiSelect: Type.Optional(Type.Boolean()),
+      multiSelect: opt(bool()),
     }),
     { minItems: 1, maxItems: QUESTION_LIMITS.questions },
   ),

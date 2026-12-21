@@ -68,14 +68,23 @@ test(
 
       assert.equal((await stream.read()).event.kind, 'snapshot');
 
-      // Three sentences, so the answer streams for longer than Pi waits before writing its first partial.
       await rig.accepted(
         await rig.send(
           session.id,
-          'Use your bash tool to run `cat live-check.txt` in your working directory. Then reply with the exact output and three sentences saying what you ran and what it showed.',
+          'Use your bash tool to run `cat live-check.txt` in your working directory. Then reply with the exact output.',
         ),
       );
 
+      await stream.until((state) => runEnded(state.session), 60_000);
+      const toolRun = stream.received.length;
+
+      // Anthropic sends an answer that follows a tool result whole, so only one without a tool can show a partial. A few
+      // hundred words, so it streams for longer than Pi waits before writing its first one.
+      await rig.accepted(
+        await rig.send(session.id, 'Without using any tool, explain in about 300 words how the cat command works.'),
+      );
+
+      await stream.until((state) => state.session.run.kind === 'running', 60_000);
       await stream.until((state) => runEnded(state.session), 60_000);
       const done = await rig.session(session.id);
 
@@ -100,8 +109,11 @@ test(
       });
 
       await t.test('the stream showed the partial message, rebuilds the snapshot, and usage grew', async () => {
-        const events = stream.received.map(({ event }) => event);
-        const partial = events.findIndex((event) => event.kind === 'live' && event.live.message !== null);
+        const events = stream.received.slice(toolRun).map(({ event }) => event);
+
+        const partial = events.findIndex(
+          (event) => event.kind === 'live' && event.live.message?.content.some((block) => block.kind === 'text'),
+        );
 
         const committed = events.findLastIndex(
           (event) =>
@@ -109,7 +121,7 @@ test(
             event.entries.some((entry) => entry.kind === 'message' && entry.role === 'assistant'),
         );
 
-        assert.ok(partial >= 0, 'a live event carried a partial assistant message');
+        assert.ok(partial >= 0, 'a live event carried part of the answer');
         assert.ok(partial < committed, 'before an assistant entry committed');
         assert.ok(sameState(stream.held().snapshot, snapshot), 'the events rebuild the server snapshot');
 

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import test, { afterEach } from 'node:test';
 
 import { FileBytes } from '@cloud-swe/protocol/tools';
-import type { JsonValue } from '@earendil-works/chord';
+import type { JsonValue } from '@earendil-works/chord/json';
 
 import { rejectUrl } from '../src/tools/firecrawl.ts';
 import { runFetch, runSearch, withFullOutput } from '../src/tools/web.ts';

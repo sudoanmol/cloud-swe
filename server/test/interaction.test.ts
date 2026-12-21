@@ -424,8 +424,7 @@ test('todos reach clients live and survive a restart and compaction', { timeout:
       ({ session: current, history }) =>
         current.compaction === null &&
         current.compactionFailure === null &&
-        history.entries[0]?.kind === 'native' &&
-        history.entries[0].nativeKind === 'pi.compaction',
+        history.entries.some((entry) => entry.kind === 'native' && entry.nativeKind === 'pi.compaction'),
       60_000,
     );
 

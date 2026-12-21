@@ -10,8 +10,7 @@
       "entry": ["test/*.test.ts"]
     },
     "server": {
-      "entry": ["test/*.test.ts", "test/sandbox.ts", "src/codemode.ts", "scripts/*.ts"],
-      "ignoreDependencies": ["cloudflare"]
+      "entry": ["test/*.test.ts", "test/sandbox.ts", "scripts/*.ts"]
     },
     "ios/web": {
       "entry": ["src/main.ts", "src/no-theme-catalog.ts", "src/unused-backend.ts"]

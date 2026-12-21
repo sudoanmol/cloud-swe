@@ -379,6 +379,19 @@ struct TranscriptLayoutTests {
         #expect(call.isLive && call.summary.activeText == "Running pnpm --filter server test proxy")
     }
 
+    @Test func showsTheLiveAnswerUnderASummaryMadeDuringTheRun() throws {
+        // Pi summarises after it takes the person's message and before it asks the model, so the marker comes last.
+        let live = Sample.live("Running the proxy tests now.", tools: [])
+        let rows = TranscriptLayout.rows(
+            entries: [Sample.user(id: "1", at: S.retryStart), S.compactionMarker], live: live,
+            session: S.retrySession())
+        let answer = TranscriptBuilder.streamedID(try #require(live.message).createdAt)
+        let summarised = rows.firstIndex { $0.content == .summarised }
+        #expect(summarised == 1)
+        #expect(rows.first?.id == "u-1")
+        #expect(rows.dropFirst(2).first?.id == answer)
+    }
+
     /// A long answer that changed rows when it committed left the transcript blank: the scroll view dropped the only row
     /// it had drawn for an estimate (ANM-63). Its words keep one row from the first streamed word to the end of the turn.
     @Test func aStreamedAnswerKeepsItsRowWhenItCommitsAndTheTurnEnds() throws {
