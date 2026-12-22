@@ -56,6 +56,8 @@ Right before each new command, `syncSandbox()` in `server/src/sandbox/sync.ts` c
 
 If this fails, the command still runs and the agent gets a warning (`environment_stale`). The next command tries again.
 
+The same check runs every two minutes while the agent works, so a secret you delete or replace also changes during one long command.
+
 A running process reads its environment only once, so it keeps an old variable until it's restarted. A new rule applies to new connections straight away, but a connection that's already open keeps the old header.
 
 ## Step 3: E2B sets the header
