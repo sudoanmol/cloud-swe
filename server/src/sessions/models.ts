@@ -109,7 +109,7 @@ function sanitizedStream(model: Model<Api>, open: () => AssistantMessageEventStr
 }
 
 // Long-context models get noticeably worse past this, so Pi compacts against it instead of the catalog's window.
-const USABLE_CONTEXT_TOKENS = 500_000;
+const USABLE_CONTEXT_TOKENS = 400_000;
 
 /**
  * Pi's models as sessions run them: the context capped, and Anthropic's message threads off. A thread keeps the

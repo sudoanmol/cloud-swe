@@ -14,8 +14,9 @@ import type { Hono } from 'hono';
 
 import type { Services } from './services.ts';
 
-// Long-context models get noticeably worse past this, so Pi compacts against it instead of the catalog's window.
-const USABLE_CONTEXT_TOKENS = 500_000;
+// Every request carries the whole conversation, so Pi compacts against this instead of a larger catalog window. It is the
+// size Claude Code compacts its own 1M models at; an OpenAI model's 272K window is already under it.
+const USABLE_CONTEXT_TOKENS = 400_000;
 
 /** A provider with each of its models changed by `change`. */
 function withModels<TApi extends Api>(

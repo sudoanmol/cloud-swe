@@ -77,7 +77,7 @@ test('the model list has every allowlisted model of each provider, says which pr
     assert.deepEqual(models.get('claude-sonnet-5-6'), {
       id: 'claude-sonnet-5-6',
       name: 'Claude Sonnet 5.6',
-      contextWindow: 500_000,
+      contextWindow: 400_000,
       efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     });
     assert.deepEqual(models.get('gemini-4-carbon')?.efforts, ['low', 'medium', 'high']);

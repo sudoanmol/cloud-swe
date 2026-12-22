@@ -22,8 +22,8 @@ const SUMMARY = 'SUMMARY-OF-EARLIER-WORK';
 // Enough text that Pi finds an old prefix to summarize (it keeps the newest ~20k estimated tokens).
 const bulk = (label: string) => `${label} ` + 'lorem '.repeat(10_000);
 
-// Pi measures the context from the newest answer's usage; this is above our 500k usable window minus the 16k reserve.
-const NEAR_FULL = 490_000;
+// Pi measures the context from the newest answer's usage; this is above our 400k usable window minus the 16k reserve.
+const NEAR_FULL = 390_000;
 
 type Kind = 'summary' | 'turn';
 

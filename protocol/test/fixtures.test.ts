@@ -461,7 +461,7 @@ const FIXTURES = new Map<string, Sample>([
               {
                 id: 'claude-sonnet-5-6',
                 name: 'Claude Sonnet 5.6',
-                contextWindow: 500_000,
+                contextWindow: 400_000,
                 efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
               },
             ],
@@ -473,7 +473,7 @@ const FIXTURES = new Map<string, Sample>([
               {
                 id: 'gemini-4-carbon',
                 name: 'Gemini 4 Carbon',
-                contextWindow: 500_000,
+                contextWindow: 400_000,
                 efforts: ['low', 'medium', 'high'],
               },
             ],
