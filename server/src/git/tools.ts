@@ -139,7 +139,8 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
 
   const setBase = defineTool({
     name: 'git_set_base_repo',
-    description: "Choose which registered repository is the session's base (the default one for context).",
+    description:
+      "Choose which registered repository is the session's base: the default one for context, and the one whose owner git and gh act for, so private repositories of another owner stop being reachable.",
     parameters: obj({ url: str({ description: 'URL of an already cloned repository' }) }),
     replay: 'safe',
     async execute(args) {

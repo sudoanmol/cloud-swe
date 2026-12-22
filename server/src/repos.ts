@@ -44,7 +44,7 @@ export async function unregisterRepo(storage: KvReader & KvWriter, url: string):
   await storage.put(KEY, next);
 }
 
-/** Base is context only: it changes no authorization. */
+/** The base repository's owner is the account the sandbox acts for on GitHub, from the next sync on (sandbox/sync.ts). */
 export async function setBaseRepo(storage: KvReader & KvWriter, url: string): Promise<void> {
   const repos = await readRepos(storage);
 
