@@ -69,8 +69,6 @@ struct VariableEditorSheet: View {
         .confirmationDialog("Delete \(name)?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
             Button("Delete variable", role: .destructive) { delete() }
             Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The agent won't see it anymore.")
         }
     }
 
@@ -177,12 +175,6 @@ struct NetworkSecretEditorSheet: View {
                 )
             }
 
-            Text(explanation)
-                .font(DSType.footnote)
-                .foregroundStyle(DSColor.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, DSSpacing.lg)
-
             if let problem = shownProblem {
                 SettingsProblemText(problem)
             }
@@ -195,15 +187,8 @@ struct NetworkSecretEditorSheet: View {
             Button("Delete secret", role: .destructive) { delete() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Its value is gone for good. Add it again with a new one.")
+            Text("This can't be undone.")
         }
-    }
-
-    /// Where the key goes: nowhere before an agent asks, and where it went when it is replaced.
-    private var explanation: String {
-        let hosts = key.flatMap { store.environment(named: environment)?.networkSecrets[$0]?.hosts } ?? []
-        if hosts.isEmpty { return "The agent never sees it. When one needs it, you're asked which site it may go to." }
-        return "Only sent to \(hosts.formatted(.list(type: .and))). The new key goes to the same place."
     }
 
     private var validationProblem: String? {

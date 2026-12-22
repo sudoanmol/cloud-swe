@@ -31,7 +31,7 @@ struct SecretRequestCard: View {
                     if !isSaved { secretValueField(draft: draft, isSending: isSending) }
                     hostsSection
 
-                    Text("The agent never sees the key. Decline if you don't know the site.")
+                    Text("Decline if you don't know this site.")
                         .font(DSType.footnote)
                         .foregroundStyle(DSColor.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
