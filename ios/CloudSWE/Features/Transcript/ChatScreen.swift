@@ -547,8 +547,11 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             guard let session = store.session else { return .discarded }
             navigator.open(.fileView(session.id, path: path, line: line))
             return .handled
-        case .web, nil:
+        case .web:
             return .systemAction
+        case nil:
+            // Another app's address, such as `shortcuts:`: the agent's words must not start something on the phone.
+            return .discarded
         }
     }
 

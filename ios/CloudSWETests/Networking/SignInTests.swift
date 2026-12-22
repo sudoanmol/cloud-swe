@@ -145,14 +145,22 @@ struct SignInTests {
         #expect(!signIn.isSignedIn)
     }
 
-    @Test func startsSignedInWithAStoredTokenAndSignsOut() {
+    @Test(.timeLimit(.minutes(1)))
+    func startsSignedInWithAStoredTokenAndSignsOutHereAndOnTheServer() async throws {
+        let server = StubServer(always: .empty(status: 204))
         let tokens = InMemoryTokenStore(token: "kept")
-        let signIn = SignIn(tokens: tokens, web: FakeWebAuthentication { $0 })
+        let signIn = SignIn(server: server.baseURL, session: server.session, tokens: tokens, web: FakeWebAuthentication { $0 })
         #expect(signIn.isSignedIn)
         signIn.signOut()
         #expect(!signIn.isSignedIn)
         #expect(!signIn.wasRefused)
         #expect(tokens.token() == nil)
+
+        while server.requests.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        let request = try #require(server.requests.only)
+        #expect(request.method == "POST")
+        #expect(request.target == "/v1/auth/sign-out")
+        #expect(request.header("Authorization") == "Bearer kept")
     }
 
     @Test func theClientSendsTheStoredTokenAndA401SignsOut() async throws {

@@ -208,4 +208,9 @@ nonisolated extension APIClient {
         call.authorized = false
         return try await send(call)
     }
+
+    /// `POST /v1/auth/sign-out`: the token this client sends stops working.
+    func endSignIn() async throws {
+        _ = try await answer(Call(.post, ["v1", "auth", "sign-out"]))
+    }
 }

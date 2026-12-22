@@ -9,10 +9,10 @@ nonisolated protocol TokenStore: Sendable {
     func delete()
 }
 
-/// The token in the Keychain: a generic password under the app's bundle ID, readable after the first unlock so a
-/// stream can reconnect while the phone is locked. It is read from the Keychain once, when the store is made, and
-/// held in memory after that, since every request asks for it: each Keychain read is a round trip to another process.
-/// Every change goes through this store, so the copy held stays the stored one.
+/// The token in the Keychain: a generic password under the app's bundle ID, kept on this phone only, readable after the
+/// first unlock so a stream can reconnect while the phone is locked. It is read from the Keychain once, when the store
+/// is made, and held in memory after that, since every request asks for it: each Keychain read is a round trip to
+/// another process. Every change goes through this store, so the copy held stays the stored one.
 nonisolated final class KeychainTokenStore: TokenStore {
     /// The Keychain refused a write.
     struct Failure: Error, Hashable {
@@ -50,7 +50,7 @@ nonisolated final class KeychainTokenStore: TokenStore {
 
     func save(_ token: String) throws {
         let data = Data(token.utf8)
-        let update: [CFString: Any] = [kSecValueData: data, kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlock]
+        let update: [CFString: Any] = [kSecValueData: data, kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         let updated = SecItemUpdate(query as CFDictionary, update as CFDictionary)
         if updated != errSecSuccess {
             guard updated == errSecItemNotFound else { throw Failure(status: updated) }
