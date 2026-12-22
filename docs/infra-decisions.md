@@ -185,7 +185,7 @@ It replaces the design of 2026-11-03: a daemon in the VM that answered for the s
 - **8 hosts per environment,** in all its network secrets together. E2B allows 10 per sandbox and GitHub takes 2, kept free even without the App, so an environment means the same everywhere.
 - **One key per host and header.** Two secrets that would set the same header on the same host are refused when saved.
 - **A header is at most 2,048 characters** of plain text, whatever the format adds included.
-- **Hosts are exact,** from the list the user confirmed. A network secret may not name GitHub's hosts, package registries or the Worker's own host.
+- **Hosts are exact,** from the list the user confirmed. A network secret may not name GitHub's hosts, package registries or E2B's own domains. E2B's API returns a sandbox's headers, values included, to whoever holds the key of the account it runs in, and a sandbox's port URL would hand a key back to the agent. An E2B key an agent works with must belong to another E2B team, also when it's a normal variable.
 - **E2B's file and network calls are not in its logs; command text is.** So a value never goes into a command.
 
 **What it doesn't cover:** a process in the VM can use a key on its hosts during the session, and a host that repeats request headers in its answer gives the key away. Allowed hosts must be trusted.
@@ -196,10 +196,12 @@ It replaces the design of 2026-11-03: a daemon in the VM that answered for the s
 - Only HTTPS on port 443 gets the header. Other ports still connect without it, and so does plain `http://`, so a key never travels unencrypted.
 - Clients with a fixed certificate list refuse E2B's certificate for hosts with a rule: Python `stripe` needs `stripe.ca_bundle_path`.
 - A new rule applies to new connections. One that is already open keeps the old header until the process reconnects.
+- E2B's certificate authority can change when a sandbox resumes on another node. A process that read the old one at startup, such as a Node server, then fails HTTPS to hosts with a rule until it restarts. The agent is told to restart it.
+- A deleted or replaced secret stops being sent with the next command, or within a keep-alive tick (2 minutes) while the agent works. A sandbox left idle after a run keeps the old header until it pauses or something wakes it.
 - E2B refuses to change the rules of a paused sandbox. The sync runs only for a running one, and the rules survive a pause.
 - Environment changes don't push over SSE; the client re-reads `GET /v1/environments`.
 
-**Checked on real E2B sandboxes, 2026-12-21:** curl, Node `fetch`, Python `requests` and `httpx`, Deno, Go, Bun, `uv`, `mise`, Java from apt, Chromium, a Python gRPC client, HTTP/2 with and without negotiation; containers from Alpine, Debian, Node, Python and curl images; `docker build` with `ADD https://github.com/…` and `git clone`; and a private clone, push, branch delete, `gh repo view`, `gh pr list` and `gh auth status`. No token was found anywhere in the sandbox. Not tested: a cargo Git dependency.
+**Checked on real E2B sandboxes, 2026-12-21:** curl, Node `fetch`, Python `requests` and `httpx`, Deno, Go, Bun, `uv`, `mise`, Java from apt, Chromium, a Python gRPC client, HTTP/2 with and without negotiation; containers from Alpine, Debian, Node, Python and curl images; `docker build` with `ADD https://github.com/…` and `git clone`; and a private clone, push, branch delete, `gh repo view`, `gh pr list` and `gh auth status`. No token was found anywhere in the sandbox. A made-up key could not be sent elsewhere by faking the address: with an allowed host's name on another server's IP, E2B refused the certificate (502) and sent nothing. A different `Host` header does reach the allowed host's own server, where Cloudflare refused it (403); another shared CDN could in theory pass it on. Not tested: a cargo Git dependency.
 
 ## 10. Port URLs across sessions
 

@@ -60,7 +60,14 @@ test('secret names reject platform and shell reserved names', () => {
 });
 
 test('hosts are lowercase DNS names, never IPs, ports, wildcards, localhost or excluded hosts, and must be 1 to 8 unique', () => {
-  for (const host of ['api.openai.com', 'api.anthropic.com', 'a.b', 'x-1.example.co.uk']) {
+  for (const host of [
+    'api.openai.com',
+    'api.anthropic.com',
+    'a.b',
+    'x-1.example.co.uk',
+    'notgithub.com',
+    `${'a.'.repeat(62)}comm`,
+  ]) {
     assert.ok(ok(Hostname, host), host);
   }
 
@@ -81,11 +88,12 @@ test('hosts are lowercase DNS names, never IPs, ports, wildcards, localhost or e
     'api.openai.com.',
     'https://api.openai.com',
     `${'a'.repeat(64)}.com`,
+    `${'a.'.repeat(63)}com`,
     'github.com',
-    'api.github.com',
-    'codeload.github.com',
-    'objects.githubusercontent.com',
+    'gist.github.com',
     'raw.githubusercontent.com',
+    'api.e2b.app',
+    '3000-sandbox.e2b.app',
     'registry.npmjs.org',
     'pypi.org',
     'files.pythonhosted.org',
@@ -113,7 +121,15 @@ test('header names are RFC 7230 tokens defaulting to Authorization', () => {
 test("a format names the key once, and the whole header is what the platform's provider can carry", () => {
   for (const format of ['{key}', 'Bearer {key}', 'Basic {base64}']) assert.ok(ok(HeaderFormat, format), format);
 
-  for (const format of ['', 'Bearer', '{key} {key}', '{key}{base64}', 'é {key}', `${'a'.repeat(60)}{key}`])
+  for (const format of [
+    '',
+    'Bearer',
+    '{key} {key}',
+    '{key}{base64}',
+    'é {key}',
+    `${'a'.repeat(60)}{key}`,
+    'Bearer {key}${e2b.secrets.}',
+  ])
     assert.equal(ok(HeaderFormat, format), false, format);
 
   const secret = { value: 'user:p$&ss', header: 'Authorization' };
@@ -127,6 +143,7 @@ test("a format names the key once, and the whole header is what the platform's p
   assert.ok(fits('a'.repeat(2048), '{key}'));
   assert.equal(fits('a'.repeat(2048)), false, 'Bearer counts too');
   assert.equal(fits('clé'), false, 'a header is plain text');
+  assert.equal(fits('sk-${e2b.secrets.OTHER}'), false, 'the provider would fill it in');
   assert.ok(fits('user:clé', 'Basic {base64}'));
 });
 
