@@ -1,7 +1,7 @@
 /**
  * Path: server/src/sessions/tool-images.ts
- * Used by: server/src/sessions/{thread,transcript}.ts.
- * Purpose: The images in a tool's result: the session's store that makes each an attachment, the list of them on the tool's activity, and the replacer that keeps their data out of every payload that leaves the Thread.
+ * Used by: server/src/sessions/{host,transcript}.ts.
+ * Purpose: The images in a tool's result: the session's store that makes each an attachment, the list of them on the tool's activity, and the replacer that keeps their data out of every payload that leaves the server.
  */
 
 import { Buffer } from 'node:buffer';
@@ -11,12 +11,12 @@ import { ImageMediaType } from '@cloud-swe/protocol/attachments';
 import { NativeImage, NativeNestedResult, type NativeToolOutput } from '@cloud-swe/protocol/native';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import { LiveDoc, NestedCallDoc } from '@earendil-works/pi-durable';
-import type { PiHarness } from 'agents/harness/pi';
 
+import type { Attachments } from '../attachments.ts';
 import { logFault } from '../errors.ts';
+import type { LocalPiHarness } from '../pi-harness.ts';
 import type { ImageStore, ToolImage } from '../tools/images.ts';
-import { type AttachmentHost, attachmentOf, storedFile, storeToolImage } from './attachments.ts';
-import { requireConversation } from './pi.ts';
+import { attachmentOf, imageRef } from './image-refs.ts';
 
 // ToolActivity.images' cap. An image past it is still in the result, but the app isn't told of it.
 const LISTED_IMAGES = 100;
@@ -41,11 +41,11 @@ export const imageReplacer =
  * fails on, becomes a note, unstored.
  */
 export const imageStore =
-  (host: AttachmentHost): ImageStore =>
+  (store: Attachments): ImageStore =>
   async ({ data, mimeType }) => {
     const id = attachmentOf(data);
 
-    if (id !== undefined && (await storedFile(host.storage, id, 'model')).ok) return undefined;
+    if (id !== undefined && store.file(id, 'model').ok) return undefined;
     const mediaType = ImageMediaType.safeParse(mimeType);
 
     if (!mediaType.success) {
@@ -57,9 +57,9 @@ export const imageStore =
 
     // A failed store must not leave the image's base64 in the result, which Pi then keeps in its records.
     try {
-      const stored = await storeToolImage(host, Buffer.from(data, 'base64'), mediaType.data);
+      const stored = await store.addToolImage({ mediaType: mediaType.data, bytes: Buffer.from(data, 'base64') });
 
-      return { type: 'image', data: stored, mimeType: mediaType.data };
+      return { type: 'image', data: imageRef(stored), mimeType: mediaType.data };
     } catch (error) {
       if (error instanceof Error) logFault('Tool image store failed', error);
 
@@ -94,12 +94,12 @@ export function toolImages(result: NativeToolOutput) {
 }
 
 /** The results of a conversation's finished nested calls among `callIds`, while their caller still runs. */
-export async function nestedResults(harness: PiHarness, conversationId: string, callIds: ReadonlySet<string>) {
+export async function nestedResults(harness: LocalPiHarness, conversationId: string, callIds: ReadonlySet<string>) {
   const results = new Map<string, NativeNestedResult>();
 
   if (callIds.size === 0) return results;
   const pi = await harness.pi();
-  const conversation = await requireConversation(harness, conversationId);
+  const conversation = await harness.requireConversation(conversationId);
   const live = await pi.snapshot(LiveDoc, conversation.id, BG);
 
   // Use native typed parent IDs, never cast an unvalidated JSON number to a Pi TaskId.

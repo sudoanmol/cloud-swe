@@ -267,6 +267,8 @@ test('unsent uploads past the bound go oldest first with their files, and a sent
     assert.equal((await files(server, sessionId)).length, UNSENT_UPLOAD_LIMIT + 3);
     await attachments.removeAll();
     assert.deepEqual(await files(server, sessionId), []);
+    // Every request carries the chat's images, so a lost file must not end every later run.
+    assert.deepEqual(await attachments.modelImage(shown), { note: 'This image is no longer available.' });
   } finally {
     await server.close();
   }

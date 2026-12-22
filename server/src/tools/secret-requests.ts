@@ -1,6 +1,6 @@
 /**
  * Path: server/src/tools/secret-requests.ts
- * Used by: server/src/sessions/{cut-requests,projection,thread}.ts, server/src/tools/registry.ts.
+ * Used by: server/src/sessions/{controller,conversations,projection}.ts, server/src/tools/registry.ts.
  * Purpose: request_network_secret: files a durable request for a network secret and returns at once. The user's answer sends the value straight to the environment; only the outcome, by name and hosts, reaches the agent as a steering message.
  */
 
@@ -21,22 +21,20 @@ import { secretRequestView, StoredSecretRequest } from '@cloud-swe/protocol/stor
 import { defineTool } from '@earendil-works/pi-durable';
 import { arr, obj, opt, str } from '@earendil-works/pi-schema';
 
-import { credentialsStub, type Env } from '../env.ts';
-import { apiError, renderMessage } from '../errors.ts';
-import { type FollowUpHost, followUps, newestEntry, tracked } from '../follow-ups.ts';
+import { setNetworkSecret } from '../environments.ts';
+import { failure, renderMessage, type Result, success } from '../errors.ts';
+import { type FollowUpHost, followUps, newestEntry } from '../follow-ups.ts';
 import { deterministicUuid } from '../ids.ts';
-import { type KvLister, oneAtATime } from '../storage.ts';
-import { requireSession } from '../thread-store.ts';
+import type { SessionStore } from '../session-store.ts';
 import { text } from '../tool-result.ts';
 
 // With the 20 decided requests that stay visible, open ones fit Session.secretRequests.
 const MAX_OPEN = 20;
 
 const requests = followUps({
-  prefix: 'secretRequest:',
+  name: 'secret',
   schema: StoredSecretRequest,
   item: (stored) => stored.request,
-  isOpen: (request) => request.state === 'pending',
   outcome: (request) =>
     request.state === 'pending'
       ? undefined
@@ -79,7 +77,7 @@ const parameters = obj({
 const issue = (error: { issues: { message: string }[] }) => error.issues[0]?.message ?? 'invalid';
 
 /** Model callers only: a codemode script could never receive the outcome. */
-export function secretRequestTool(host: Pick<FollowUpHost, 'storage'>) {
+export function secretRequestTool(store: SessionStore) {
   return defineTool({
     name: 'request_network_secret',
     description: DESCRIPTION,
@@ -88,7 +86,7 @@ export function secretRequestTool(host: Pick<FollowUpHost, 'storage'>) {
     // The ID derives from the call ID, so a replay finds the record instead of filing another.
     replay: 'safe',
     async execute(args, api, context) {
-      const session = await requireSession(host.storage);
+      const session = store.requireSession();
 
       if (!session.environment) return text(renderMessage('no_environment'), true);
       const name = SecretName.safeParse(args.name);
@@ -108,14 +106,14 @@ export function secretRequestTool(host: Pick<FollowUpHost, 'storage'>) {
       if (!reason) return text('Give a reason the user can judge', true);
       const id = await deterministicUuid('secret-request:' + api.callId);
 
-      if (!(await requests.read(host.storage, id))) {
-        // Read before the count, so no other wait sits between counting and writing.
+      if (!requests.read(store, id)) {
+        // Read before the count, so nothing else runs between counting and writing.
         const afterEntry = await newestEntry(api, context);
 
-        if ((await requests.openCount(host.storage)) >= MAX_OPEN)
+        if (requests.openCount(store) >= MAX_OPEN)
           return text(`${MAX_OPEN} secret requests are already waiting for the user.`, true);
 
-        await requests.write(host.storage, {
+        requests.write(store, {
           delivered: false,
           afterEntry,
           request: {
@@ -139,29 +137,25 @@ export function secretRequestTool(host: Pick<FollowUpHost, 'storage'>) {
   });
 }
 
-export const secretRequestProjection = async (storage: KvLister): Promise<SecretRequest[]> =>
-  (await requests.visible(storage)).map(secretRequestView);
-
-export type SecretAnswerHost = FollowUpHost & { env: Pick<Env, 'CREDENTIALS'> };
+export const secretRequestProjection = (store: SessionStore): SecretRequest[] =>
+  requests.visible(store).map(secretRequestView);
 
 export const deliverSecretAnswers = (host: FollowUpHost) => requests.deliverAll(host);
 
 export const dropCutSecretRequests = requests.dropCut;
 
-// Per Thread: an answer waits for the one before it, whose Credentials call lets other requests in before it decides.
-const answerInTurn = oneAtATime();
-
 /**
  * The first answer wins. A value goes straight to the environment and is never written here; the stored request keeps
  * only the confirmed hosts. A refused delivery is left to the delivery job.
  */
-export const answerSecretRequest = (host: SecretAnswerHost, id: string, answer: AnswerSecretRequest) =>
-  answerInTurn(host.storage, () => tracked(host.storage, () => decide(host, id, answer)));
+export async function answerSecretRequest(
+  host: FollowUpHost,
+  id: string,
+  answer: AnswerSecretRequest,
+): Promise<Result<SecretRequest>> {
+  let stored = requests.read(host.store, id);
 
-async function decide(host: SecretAnswerHost, id: string, answer: AnswerSecretRequest): Promise<Response> {
-  let stored = await requests.read(host.storage, id);
-
-  if (!stored) return apiError('secret_request_not_found');
+  if (!stored) return failure('secret_request_not_found');
 
   if (stored.request.state === 'pending') {
     const { request } = stored;
@@ -173,20 +167,19 @@ async function decide(host: SecretAnswerHost, id: string, answer: AnswerSecretRe
       const secret = SetNetworkSecretRequest.safeParse({ ...answer, header, format });
 
       // The key alone was checked with the answer; here it is checked in its header, where it can still be too long.
-      if (!secret.success) return apiError('invalid_request');
-      const result = await credentialsStub(host.env).setNetworkSecret(request.environment, request.name, secret.data);
+      if (!secret.success) return failure('invalid_request');
+      const result = setNetworkSecret(host.store.db, request.environment, request.name, secret.data);
 
-      if ('error' in result) return apiError(result.error);
+      if ('error' in result) return failure(result.error);
       next = { ...request, state: 'provided', confirmedHosts: answer.hosts, decidedAt };
     }
 
-    // Armed before the outcome is saved, so a crash right after still leaves a job to deliver it.
-    await host.armDelivery();
-    stored = await requests.write(host.storage, { ...stored, request: next, delivered: false });
+    stored = requests.write(host.store, { ...stored, request: next, delivered: false });
+    host.armDelivery();
     host.changed();
   }
 
   await requests.deliver(host, stored);
 
-  return Response.json(secretRequestView(stored.request));
+  return success(secretRequestView(stored.request));
 }

@@ -12,11 +12,12 @@ import { Changes, GitRefs } from '@cloud-swe/protocol/changes';
 import { DirectoryListing, FileContent, FileSearchResult } from '@cloud-swe/protocol/files';
 
 import { DockerWorkspaceInfo } from '../src/workspaces/docker.ts';
-import { createSession, gitWorker } from './git-env.ts';
+import { createSession, gitServer } from './git-env.ts';
 import { FakeGitHub } from './github-fake.ts';
-import { sandboxFile, sandboxRun, waitFor } from './rig.ts';
+import { waitFor } from './rig.ts';
+import { sandboxFile, sandboxRun } from './sandbox-reader.ts';
 
-// The sandbox double's own routes, past the Worker.
+// The sandbox double's own routes, past the server.
 const double = (id: string, action: string, init: RequestInit = {}) =>
   fetch(new URL(`/workspaces/${id}${action}`, process.env.DOCKER_SANDBOX_URL), {
     ...init,
@@ -43,11 +44,11 @@ const SETUP = [
 test('files and changes are read from a running sandbox, inside the workspace only', { timeout: 120_000 }, async () => {
   const fake = await FakeGitHub.create();
   await fake.repo('octo', 'hello');
-  const worker = await gitWorker(fake);
+  const server = await gitServer(fake);
   let workspace = '';
 
   const read = async (path: string, status = 200) => {
-    const response = await worker.api(path);
+    const response = await server.api(path);
     const body: unknown = await response.json();
     assert.equal(response.status, status, `${path}: ${JSON.stringify(body)}`);
 
@@ -57,7 +58,7 @@ test('files and changes are read from a running sandbox, inside the workspace on
   const refused = async (path: string, status: number) => ApiError.parse(await read(path, status)).error.code;
 
   try {
-    const session = await createSession(worker.api, 'https://github.com/octo/hello');
+    const session = await createSession(server.api, 'https://github.com/octo/hello');
     workspace = session.workspace.id;
     await waitFor(() => sandboxFile(workspace, 'hello/README'));
     const setup = await sandboxRun(workspace, SETUP);
@@ -263,6 +264,6 @@ test('files and changes are read from a running sandbox, inside the workspace on
     assert.equal(DockerWorkspaceInfo.parse(await (await double(workspace, '')).json()).state, 'running');
   } finally {
     if (workspace) await double(workspace, '', { method: 'DELETE' });
-    await worker.close();
+    await server.close();
   }
 });

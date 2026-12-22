@@ -15,6 +15,7 @@ import { apiError, handleError } from './errors.ts';
 import { modelRoutes } from './models.ts';
 import type { Services } from './services.ts';
 import { attachmentRoutes } from './sessions/attachment-routes.ts';
+import { sessionRoutes } from './sessions/routes.ts';
 
 const jsonLimit = bodyLimit({ maxSize: 128 * 1024, onError: () => apiError('request_too_large') });
 
@@ -43,6 +44,8 @@ export function createApp(services: Services): Hono {
   modelRoutes(app, services);
 
   environmentRoutes(app, services);
+
+  sessionRoutes(app, services);
 
   return app;
 }

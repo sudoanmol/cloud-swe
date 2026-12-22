@@ -1,6 +1,6 @@
 /**
  * Path: server/test/fakes.ts
- * Used by: server/test/{anthropic-live.test,attachment-files.test,catalog-store.test,cut-requests.test,deletion-teardown.test,environment-delivery.test,git-repos.test,message-records.test,sandbox-sync.test,secret-answer-race.test,server-units.test,supervisor.test,workspace-store.test}.ts.
+ * Used by: server/test/{attachment-files.test,database.test,environment-delivery.test,git-repos.test,message-records.test,provider-live.test,sandbox-sync.test,secret-answer-race.test,server-units.test,session-list.test,session-search.test,stored-rows,supervisor.test,tool-images.test,workspace-store.test}.ts.
  * Purpose: Stored sessions, and a main database in memory, for tests that write rows directly.
  */
 

@@ -9,7 +9,6 @@ import type { Env } from '../env.ts';
 import { logEvent } from '../errors.ts';
 import { WorkspaceError } from './errors.ts';
 import { deleteWorkspace, listSandboxes, settle } from './index.ts';
-import { workspaceSettings } from './settings.ts';
 import { changeWorkspace, installationId, knownSandbox, listWorkspaces, readWorkspace } from './store.ts';
 
 /**
@@ -37,7 +36,7 @@ async function sweepOrphans(db: StateDb, env: Env, minAgeMs: number): Promise<vo
 
 /** One sweep. A delete that fails is tried again by the next one. */
 export async function sweepSandboxes(db: StateDb, env: Env): Promise<void> {
-  const { deleteAfterMs } = workspaceSettings(env);
+  const deleteAfterMs = env.SANDBOX_DELETE_AFTER_DAYS * 86_400_000;
 
   for (const { id } of listWorkspaces(db)) {
     // Each delete takes a while, so a sandbox from the list may have seen activity since. Decide on its current state.

@@ -1,6 +1,6 @@
 /**
  * Path: server/src/session-store.ts
- * Used by: server/src/repos.ts, server/src/sandbox/{background,command-records,host,sync}.ts.
+ * Used by: server/src/{follow-ups,repos}.ts, server/src/prompts/index.ts, server/src/sandbox/{background,command-records,host,sync}.ts, server/src/sessions/{host,list,messages,projection,search,title}.ts, server/src/tools/{environment,questions,secret-requests}.ts.
  * Purpose: One session's rows in the main database: its record, repositories and pending notice, and the messages, cancellations and rewinds asked of it, with the current one of each conversation.
  */
 
@@ -9,6 +9,7 @@ import {
   CancelOperation,
   MessageOperation,
   RewindOperation,
+  StoredActivity,
   StoredRepo,
   StoredSession,
 } from '@cloud-swe/protocol/storage';
@@ -17,6 +18,8 @@ import { z } from 'zod';
 import { decode, encode, type StateDb } from './db/state.ts';
 
 type OperationKind = 'message' | 'cancel' | 'rewind';
+
+type Column = 'record' | 'repos' | 'activity' | 'sandbox_sync' | 'pending_notice';
 
 const Repos = z.array(StoredRepo).max(50);
 
@@ -43,14 +46,14 @@ export class SessionStore {
     return this.db.transaction(work);
   }
 
-  private column(name: 'record' | 'repos' | 'sandbox_sync' | 'pending_notice'): string | null | undefined {
+  private column(name: Column): string | null | undefined {
     return this.db.sql
       .query<{ value: string | null }, [string]>(`SELECT ${name} AS value FROM sessions WHERE id = ?`)
       .get(this.id)?.value;
   }
 
   /** Writes to the session's row. One whose session was deleted meanwhile writes nothing. */
-  private setColumn(name: 'record' | 'repos' | 'sandbox_sync' | 'pending_notice', value: string | null) {
+  private setColumn(name: Column, value: string | null) {
     this.db.sql.query(`UPDATE sessions SET ${name} = ? WHERE id = ?`).run(value, this.id);
   }
 
@@ -69,11 +72,13 @@ export class SessionStore {
     return session;
   }
 
-  /** The session's first write: from here on it exists. */
-  createSession(session: StoredSession, repos: StoredRepo[]) {
+  /** The session's first write: from here on it exists, is listed, and has the repository it was created with. */
+  createSession(session: z.input<typeof StoredSession>, repos: StoredRepo[]) {
+    const activity = { preview: null, run: { kind: 'idle' }, openRequests: 0, updatedAt: session.createdAt };
+
     this.db.sql
-      .query('INSERT INTO sessions (id, record, repos) VALUES (?, ?, ?)')
-      .run(this.id, encode(StoredSession, session), encode(Repos, repos));
+      .query('INSERT INTO sessions (id, record, repos, activity) VALUES (?, ?, ?, ?)')
+      .run(this.id, encode(StoredSession, session), encode(Repos, repos), encode(StoredActivity, activity));
   }
 
   saveSession(session: z.input<typeof StoredSession>) {
@@ -120,6 +125,20 @@ export class SessionStore {
 
   saveRepos(repos: StoredRepo[]) {
     this.setColumn('repos', encode(Repos, repos));
+  }
+
+  /** What the list row shows from Pi, as sessions/activity.ts last saved it. */
+  activity(): StoredActivity {
+    return decode(StoredActivity, this.column('activity') ?? 'null');
+  }
+
+  saveActivity(activity: z.input<typeof StoredActivity>) {
+    this.setColumn('activity', encode(StoredActivity, activity));
+  }
+
+  /** Whether Pi may have work, for a restarted server to go on with. */
+  setAwake(awake: boolean) {
+    this.db.sql.query('UPDATE sessions SET awake = ? WHERE id = ?').run(awake, this.id);
   }
 
   /** What sandbox/sync.ts last applied, as it wrote it. */
@@ -216,12 +235,14 @@ export class SessionStore {
   }
 
   /**
-   * Records a message's intent before Pi has it, which makes it its conversation's current one. A pending notice moves
-   * into the intent. A new message unarchives the session, so an archived one holds no message admitted since.
+   * Records a message's intent before Pi has it, which makes it its conversation's current one and the session awake. A
+   * pending notice moves into the intent. A new message unarchives the session, so an archived one holds no message
+   * admitted since.
    */
   admitMessage(operation: MessageOperation) {
     this.transaction(() => {
       this.saveMessage(operation);
+      this.setAwake(true);
 
       if (operation.notice) this.setColumn('pending_notice', null);
       const session = this.requireSession();
@@ -235,6 +256,8 @@ export class SessionStore {
    * that message's first line, and marks the message as the one a model titles.
    */
   acceptMessage(operation: MessageOperation) {
+    if (operation.state === 'accepted') return;
+
     this.transaction(() => {
       this.saveMessage({ ...operation, state: 'accepted' });
 

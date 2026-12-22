@@ -103,5 +103,4 @@ test('an effort must be one the model takes, and a kept effort moves to the near
   assert.equal(nearestEffort(carbon, 'max'), 'high');
   assert.equal(nearestEffort(carbon, 'medium'), 'medium');
   assert.deepEqual(configuredModel('gpt-6.2-sol'), { provider: 'openai', id: 'gpt-6.2-sol' });
-  assert.equal(configuredModel('gpt-1'), undefined);
 });

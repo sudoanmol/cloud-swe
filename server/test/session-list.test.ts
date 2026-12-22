@@ -1,30 +1,67 @@
 /**
  * Path: server/test/session-list.test.ts
  * Used by: bun run test.
- * Purpose: The session list follows each session's own changes (activity order, title, preview, run state, open requests) with no client connected and without asking any session; session routes go straight to the session, which answers 404 for an unknown ID without storing anything; sign-in and the body limit still guard every session route.
+ * Purpose: The session list follows each session's own changes (activity order, title, preview, run state, open requests) with no client connected and without opening any session; pages, ties and unreadable rows; every session route answers 404 for an unknown ID without storing anything; sign-in and the body limit still guard every session route.
  */
 
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
-import { ApiError, ListSessionsResponse, type SessionSummary, sessionSummary } from '@cloud-swe/protocol';
-import { type Response as WorkerResponse } from 'miniflare';
-import { z } from 'zod';
+import { ApiError, ListSessionsResponse, type Session, type SessionSummary } from '@cloud-swe/protocol';
 
+import { cursorOf, listSessions, readCursor } from '../src/sessions/list.ts';
+import { memoryDb } from './fakes.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { generatedTitle, modelAnswer } from './model-answer.ts';
-import { type Call, headers, model, threadDatabases, waitFor } from './rig.ts';
-import { runtime } from './runtime.ts';
+import { type Call, headers, model, waitFor } from './rig.ts';
+import { testServer } from './server.ts';
+import { rowId, writeRow } from './stored-rows.ts';
 
-const Tally = z.object({ THREADS: z.number(), CREDENTIALS: z.number() });
-const StubCalls = z.object({ worker: Tally, catalog: Tally });
+/** The row says what the session's own view does. */
+function assertSameAs(row: SessionSummary, session: Session) {
+  const { questions, secretRequests } = session;
+  const open = [...questions, ...secretRequests].filter(({ state }) => state === 'pending').length;
+
+  assert.equal(row.openRequests, open);
+
+  for (const field of ['id', 'title', 'activeConversationId', 'archivedAt', 'createdAt', 'updatedAt'] as const)
+    assert.equal(row[field], session[field], field);
+  assert.deepEqual(row.run, session.run);
+}
+
+const ids = ({ sessions }: { sessions: SessionSummary[] }) => sessions.map(({ id }) => id);
+
+test('each list is newest first, ties by ID, pages by position, and leaves out a row that no longer reads', () => {
+  const db = memoryDb();
+  writeRow(db, 1);
+  writeRow(db, 2, { updatedAt: '2026-12-03T00:00:00.000Z' });
+  writeRow(db, 3, { updatedAt: '2026-12-01T00:00:00.000Z' });
+  writeRow(db, 4, { archivedAt: '2026-12-05T00:00:00.000Z', updatedAt: '2026-12-09T00:00:00.000Z' });
+  writeRow(db, 5, { archivedAt: '2026-12-06T00:00:00.000Z' });
+
+  const first = listSessions(db, 'activity', undefined, 2);
+  assert.deepEqual(ids(first), [rowId(2), rowId(3)]);
+  const second = listSessions(db, 'activity', readCursor('activity', cursorOf('activity', first.next) ?? ''), 2);
+  assert.deepEqual([ids(second), second.next], [[rowId(1)], undefined]);
+
+  // An archived session is only in the archived list, by when it was archived.
+  const archived = listSessions(db, 'archived', undefined, 1);
+  assert.deepEqual(ids(archived), [rowId(5)]);
+  assert.deepEqual(ids(listSessions(db, 'archived', archived.next, 1)), [rowId(4)]);
+  assert.equal(readCursor('archived', cursorOf('activity', first.next) ?? ''), undefined, "another list's cursor");
+
+  // One bad row takes only itself out, and the page's end still moves past it.
+  db.sql.query(`UPDATE sessions SET record = '{"archivedAt":null}' WHERE id = ?`).run(rowId(2));
+  const past = listSessions(db, 'activity', undefined, 1);
+  assert.deepEqual(ids(past), []);
+  assert.deepEqual(ids(listSessions(db, 'activity', past.next, 1)), [rowId(3)]);
+  db.close();
+});
 
 test(
-  'the list follows each session by its own writes, newest activity first, and never asks a session',
+  'the list follows each session by its own writes, newest activity first, and never opens a session',
   { timeout: 120_000 },
   async () => {
     const rig = await lifecycleRig();
@@ -42,8 +79,6 @@ test(
         return summary && done(summary) ? summary : undefined;
       });
 
-    const stubCalls = async () => StubCalls.parse(await (await fetch(new URL('/test/stub-calls', rig.base()))).json());
-
     try {
       await rig.api('/v1/environments/dev', {}, 'PUT');
       const a = await rig.create();
@@ -59,7 +94,7 @@ test(
       // title model's answer replaces it.
       rig.setAnswer(
         (_, request) =>
-          new Promise<WorkerResponse>((resolve) => {
+          new Promise<Response>((resolve) => {
             const finish = () => resolve(modelAnswer(model.id, [], { text: 'All  tests\npass now' }));
             held.push(finish);
             request.signal.addEventListener('abort', finish, { once: true });
@@ -85,7 +120,7 @@ test(
       assert.ok(finished.updatedAt > running.createdAt);
       rig.setAnswer(undefined);
 
-      // Open questions and secret requests both count toward openRequests and match sessionSummary().
+      // Open questions and secret requests both count toward openRequests.
       const ask: Call = { id: crypto.randomUUID(), name: 'ask_user_question', arguments: { questions: [question] } };
 
       const askSecret: Call = {
@@ -99,7 +134,7 @@ test(
       await rig.accepted(await rig.send(b.id, 'Need key', undefined, askSecret));
       const bothOpen = await until(b.id, (summary) => summary.openRequests === 2 && summary.run.kind === 'completed');
       const fullB = await rig.session(b.id);
-      assert.deepEqual(bothOpen, sessionSummary(fullB, bothOpen.preview));
+      assertSameAs(bothOpen, fullB);
 
       const [asked] = fullB.questions;
       assert.ok(asked);
@@ -117,9 +152,10 @@ test(
         order,
       );
 
-      // Paging walks every row once, in order, and listing asks no session and no credentials.
-      const before = await stubCalls();
-      assert.ok(before.catalog.THREADS > 0, 'the Catalog counts the Threads it asks, as at creation');
+      // Paging walks every row once, in order, and opens no session: a restarted server with no Pi files lists the same.
+      const rows = await list();
+      await rig.restart(() => rm(join(rig.dataDir, 'sessions'), { recursive: true }));
+      assert.deepEqual(await list(), rows);
       const pages: string[] = [];
       let cursor: string | null = null;
 
@@ -131,9 +167,6 @@ test(
       } while (cursor);
 
       assert.deepEqual(pages, order);
-      const after = await stubCalls();
-      assert.equal(after.worker.THREADS, before.worker.THREADS);
-      assert.deepEqual(after.catalog, before.catalog);
     } finally {
       for (const finish of held) finish();
       await rig.close();
@@ -176,12 +209,7 @@ test(
       const full = await rig.session(session.id);
       assert.equal(full.questions.length, 1);
       assert.equal(full.secretRequests.length, 1);
-      // Checked on their own, since the row and the comparison below are both built by `sessionSummary`.
-      assert.equal(row.openRequests, 2);
-      assert.deepEqual(row.run, full.run);
-      assert.equal(row.title, full.title);
-      // A freshness check: the stored row matches what the summary of the session's current view would be.
-      assert.deepEqual(row, sessionSummary(full, row.preview));
+      assertSameAs(row, full);
     } finally {
       await rig.close();
     }
@@ -230,61 +258,39 @@ const routes: Array<[method: string, path: string, body?: object]> = [
 ];
 
 test('session routes need sign-in, keep the body limit, and an unknown session stores nothing', async () => {
-  const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-routing-'));
+  const server = await testServer();
 
   try {
-    const mf = runtime(storage);
+    for (const [method, path, body] of routes) {
+      const init = { method, body: body && JSON.stringify(body) };
+      const json = { 'Content-Type': 'application/json' };
+      const anonymous = await fetch(server.url(path), { ...init, headers: json });
 
-    try {
-      const base = await mf.ready;
+      assert.equal(anonymous.status, 401, `${method} ${path} without sign-in`);
 
-      for (const [method, path, body] of routes) {
-        const init = { method, body: body && JSON.stringify(body) };
-        const json = { 'Content-Type': 'application/json' };
-        const anonymous = await fetch(new URL(path, base), { ...init, headers: json });
+      if (body) {
+        const oversized = await fetch(server.url(path), { method, headers, body: 'x'.repeat(128 * 1024 + 1) });
 
-        assert.equal(anonymous.status, 401, `${method} ${path} without sign-in`);
-
-        if (body) {
-          const oversized = await fetch(new URL(path, base), { method, headers, body: 'x'.repeat(128 * 1024 + 1) });
-
-          assert.equal(oversized.status, 413, `${method} ${path} with an oversized body`);
-        }
-
-        // Search and the list are the Catalog's; only the routes below reach a session's Thread.
-        if (!path.startsWith(`/v1/sessions/${id}`)) continue;
-
-        // For a session that doesn't exist, the 404 comes before a bad body or query, as it always has. Every query
-        // schema is strict, so `limit=0` alone is a bad query for each route that reads one.
-        const bad = body ? { method, body: '{"unexpected":true}' } : { method };
-        const badPath = body ? path : `${path.split('?')[0] ?? path}?limit=0`;
-        const refused = await fetch(new URL(badPath, base), { ...bad, headers });
-
-        assert.equal(refused.status, 404, `${method} ${path} for an unknown session, with a bad request`);
-        const unknown = await fetch(new URL(path, base), { ...init, headers });
-        assert.equal(unknown.status, 404, `${method} ${path} for an unknown session`);
-        assert.equal(ApiError.parse(await unknown.json()).error.code, 'session_not_found');
+        assert.equal(oversized.status, 413, `${method} ${path} with an oversized body`);
       }
-    } finally {
-      await mf.dispose();
+
+      // Only the routes below are one session's.
+      if (!path.startsWith(`/v1/sessions/${id}`)) continue;
+
+      // For a session that doesn't exist, the 404 comes before a bad body or query. Every query schema is strict, so
+      // `limit=0` alone is a bad query for each route that reads one.
+      const bad = body ? { method, body: '{"unexpected":true}' } : { method };
+      const badPath = body ? path : `${path.split('?')[0] ?? path}?limit=0`;
+      const refused = await fetch(server.url(badPath), { ...bad, headers });
+
+      assert.equal(refused.status, 404, `${method} ${path} for an unknown session, with a bad request`);
+      const unknown = await fetch(server.url(path), { ...init, headers });
+      assert.equal(unknown.status, 404, `${method} ${path} for an unknown session`);
+      assert.equal(ApiError.parse(await unknown.json()).error.code, 'session_not_found');
     }
 
-    // The Thread was reached for that ID and wrote nothing: no Pi tables, no key-value rows, only Miniflare's name.
-    // `metadata.sqlite` is workerd's own, beside every object's database.
-    const databases = (await threadDatabases(storage)).filter((path) => !path.endsWith('metadata.sqlite'));
-    assert.equal(databases.length, 1);
-    const database = new DatabaseSync(databases[0] ?? '', { readOnly: true });
-
-    try {
-      const tables = database.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all();
-      assert.deepEqual(
-        tables.map(({ name }) => name),
-        ['__miniflare_do_name'],
-      );
-    } finally {
-      database.close();
-    }
+    assert.deepEqual(await readdir(join(server.dataDir, 'sessions')), [], 'no Pi file was made for it');
   } finally {
-    await rm(storage, { recursive: true, force: true });
+    await server.close();
   }
 });

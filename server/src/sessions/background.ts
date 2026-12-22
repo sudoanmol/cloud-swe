@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sessions/background.ts
- * Used by: server/src/sessions/thread.ts.
+ * Used by: server/src/sessions/controller.ts.
  * Purpose: The app's side of background commands: reading output, live while the sandbox runs and saved otherwise, and stopping one, at once while the sandbox runs and at its next wake-up while it sleeps.
  */
 
@@ -15,26 +15,28 @@ import {
   stopBackground,
 } from '../sandbox/background.ts';
 import { endCommandsOfDeletedSandbox } from '../sandbox/command-lifecycle.ts';
-import { runningWorkspace, type ToolHost } from '../sandbox/host.ts';
+import type { ToolHost } from '../sandbox/host.ts';
 import { outputSlice } from '../sandbox/output-slice.ts';
 
 export type BackgroundAction =
   | { kind: 'output'; commandId: string; offset: number }
   | { kind: 'stop'; commandId: string };
 
+const running = ({ store, workspaces }: ToolHost) => workspaces.running(store.id, store.requireSession().workspace.id);
+
 /**
  * The output from `offset`, live only from a sandbox the provider says runs right now: a sleeping one is never woken
  * for it, as that could pass the sandbox cap.
  */
 async function output(host: ToolHost, commandId: string, offset: number, changed: () => void) {
-  const before = await readBackground(host.storage, commandId);
+  const before = readBackground(host.store, commandId);
 
   if (!before) return failure('background_command_not_found');
-  const { state, workspace } = await runningWorkspace(host);
+  const { state, workspace } = await running(host);
 
   if (state === 'deleted') {
     // The sandbox is gone, and its open commands with it.
-    if (await endCommandsOfDeletedSandbox(host)) changed();
+    if (endCommandsOfDeletedSandbox(host)) changed();
   }
 
   const read = await backgroundOutput(host, workspace, commandId);
@@ -62,23 +64,23 @@ async function output(host: ToolHost, commandId: string, offset: number, changed
  * wake-up carries it out.
  */
 async function stop(host: ToolHost, commandId: string, changed: () => void) {
-  const row = await readBackground(host.storage, commandId);
+  const row = readBackground(host.store, commandId);
 
   if (!row) return failure('background_command_not_found');
 
   if (row.endedAt !== null) return success(backgroundCommandView(row));
-  const { state, workspace } = await runningWorkspace(host);
+  const { state, workspace } = await running(host);
 
   if (state === 'deleted') {
     // The sandbox is gone, and the command with it.
-    if (await endCommandsOfDeletedSandbox(host)) changed();
+    if (endCommandsOfDeletedSandbox(host)) changed();
 
-    return success(backgroundCommandView((await readBackground(host.storage, commandId)) ?? row));
+    return success(backgroundCommandView(readBackground(host.store, commandId) ?? row));
   }
 
   const stopped = workspace
     ? await stopBackground(host, workspace, commandId, 'user')
-    : await requestStop(host, commandId, 'user');
+    : requestStop(host, commandId, 'user');
 
   changed();
 

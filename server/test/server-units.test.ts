@@ -10,10 +10,11 @@ import test from 'node:test';
 import type { SubmitMessageRequest } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
+import { singleFlight } from '../src/concurrency.ts';
+import { sameRequest } from '../src/db/state.ts';
 import { followUps, RECENT, requestsWorking, tracked } from '../src/follow-ups.ts';
 import { deterministicUuid } from '../src/ids.ts';
-import { sameRequest, singleFlight } from '../src/sessions/idempotency.ts';
-import { memoryStorage } from './fakes.ts';
+import { storedSession } from './fakes.ts';
 
 test('singleFlight coalesces concurrent calls for one key and clears on rejection so retries run', async () => {
   const flight = singleFlight<string>();
@@ -78,43 +79,61 @@ test('followUps: dropCut, delivery retry, mid-flight mutation guard, visible cap
     }),
   });
 
-  const store = followUps({
-    prefix: 'item:',
+  const items = followUps({
+    name: 'question',
     schema: RecordSchema,
     item: (stored) => stored.item,
-    isOpen: (item) => item.state === 'pending',
     outcome: (item) =>
       item.state === 'answered' ? { key: `ans:${item.id}`, mode: 'followUp', text: item.note ?? 'ok' } : undefined,
   });
 
-  const storage = memoryStorage();
+  const store = storedSession();
   const ts = (n: number) => `2026-01-01T00:00:${String(n).padStart(2, '0')}Z`;
 
   // dropCut: before cut stays; pending at/after cut is deleted; decided-undelivered at/after cut stays marked delivered.
-  await store.write(storage, {
+  items.write(store, {
     delivered: false,
     afterEntry: 4,
     item: { id: 'keep-open', state: 'pending', createdAt: ts(1) },
   });
-  await store.write(storage, {
+  items.write(store, {
     delivered: false,
     afterEntry: 5,
     item: { id: 'cut-open', state: 'pending', createdAt: ts(2) },
   });
-  await store.write(storage, {
+  items.write(store, {
     delivered: false,
     afterEntry: 6,
     item: { id: 'cut-decided', state: 'answered', createdAt: ts(3), note: 'never send' },
   });
 
-  await store.dropCut(storage, 5);
-  assert.ok(await store.read(storage, 'keep-open'));
-  assert.equal(await store.read(storage, 'cut-open'), undefined);
-  const cutDecided = await store.read(storage, 'cut-decided');
+  // Decided above the cut: what it owes the agent is still sent, below.
+  items.write(store, {
+    delivered: false,
+    afterEntry: 4,
+    item: { id: 'keep-decided', state: 'answered', createdAt: ts(3), note: 'kept' },
+  });
+
+  items.dropCut(store, 5);
+  assert.ok(items.read(store, 'keep-open'));
+  assert.equal(items.read(store, 'cut-open'), undefined);
+  const cutDecided = items.read(store, 'cut-decided');
   assert.equal(cutDecided?.delivered, true, 'cut decided item stays visible but owes no delivery');
 
+  const sent: string[] = [];
+
+  const quiet = {
+    store,
+    armDelivery: () => {},
+    changed: () => {},
+    deliver: async ({ text }: SubmitMessageRequest) => sent.push(text) > 0,
+  };
+
+  assert.equal(await items.deliverAll(quiet), false);
+  assert.deepEqual(sent, ['kept'], 'only the outcome decided above the cut');
+
   // deliverAll retries failed deliveries and does not clobber a record mutated mid-flight.
-  await store.write(storage, {
+  items.write(store, {
     delivered: false,
     afterEntry: 2,
     item: { id: 'retry-me', state: 'answered', createdAt: ts(4), note: 'v1' },
@@ -125,17 +144,18 @@ test('followUps: dropCut, delivery retry, mid-flight mutation guard, visible cap
   const attempts: SubmitMessageRequest[] = [];
 
   const host = {
-    storage,
-    armDelivery: async () => {},
+    store,
+    armDelivery: () => {},
     changed: () => {},
     deliver: async (request: SubmitMessageRequest) => {
       attempts.push(request);
+      assert.equal(requestsWorking(store), true, 'a delivery counts as work, which refuses a rewind');
 
       if (!allow) throw new Error('busy');
 
       if (mutateMidFlight) {
         mutateMidFlight = false;
-        await store.write(storage, {
+        items.write(store, {
           delivered: false,
           afterEntry: 2,
           item: { id: 'retry-me', state: 'answered', createdAt: ts(4), note: 'v2' },
@@ -146,17 +166,17 @@ test('followUps: dropCut, delivery retry, mid-flight mutation guard, visible cap
     },
   };
 
-  assert.equal(await store.deliverAll(host), true, 'failed delivery leaves work remaining');
-  assert.equal((await store.read(storage, 'retry-me'))?.delivered, false);
+  assert.equal(await items.deliverAll(host), true, 'failed delivery leaves work remaining');
+  assert.equal(items.read(store, 'retry-me')?.delivered, false);
 
   allow = true;
   mutateMidFlight = true;
-  assert.equal(await store.deliverAll(host), true, 'mid-flight mutation keeps delivered=false for the newer version');
-  assert.equal((await store.read(storage, 'retry-me'))?.item.note, 'v2');
-  assert.equal((await store.read(storage, 'retry-me'))?.delivered, false);
+  assert.equal(await items.deliverAll(host), true, 'mid-flight mutation keeps delivered=false for the newer version');
+  assert.equal(items.read(store, 'retry-me')?.item.note, 'v2');
+  assert.equal(items.read(store, 'retry-me')?.delivered, false);
 
-  assert.equal(await store.deliverAll(host), false, 'next pass delivers v2 cleanly');
-  assert.equal((await store.read(storage, 'retry-me'))?.delivered, true);
+  assert.equal(await items.deliverAll(host), false, 'next pass delivers v2 cleanly');
+  assert.equal(items.read(store, 'retry-me')?.delivered, true);
 
   // A retry names the outcome by the same operation ID, so an admission whose answer was lost is not admitted twice.
   assert.deepEqual(
@@ -166,38 +186,38 @@ test('followUps: dropCut, delivery retry, mid-flight mutation guard, visible cap
   assert.equal(attempts[1]?.operationId, attempts[0]?.operationId, 'the retry reuses its ID');
   assert.equal(attempts[0]?.operationId, await deterministicUuid('ans:retry-me'));
 
-  await store.write(storage, {
+  items.write(store, {
     delivered: false,
     afterEntry: 2,
     item: { id: 'another', state: 'answered', createdAt: ts(5), note: 'other' },
   });
-  assert.equal(await store.deliverAll(host), false);
+  assert.equal(await items.deliverAll(host), false);
   assert.equal(attempts.at(-1)?.text, 'other');
   assert.notEqual(attempts.at(-1)?.operationId, attempts[0]?.operationId, 'another outcome gets its own ID');
 
   // visible keeps all open items plus only the newest RECENT closed items.
   for (let i = 0; i < RECENT + 3; i++) {
-    await store.write(storage, {
+    items.write(store, {
       delivered: true,
       afterEntry: 1,
       item: { id: `closed-${i}`, state: 'answered', createdAt: `2026-01-02T00:00:${String(i).padStart(2, '0')}Z` },
     });
   }
 
-  const visible = await store.visible(storage);
+  const visible = items.visible(store);
   assert.equal(visible.filter((item) => item.state === 'pending').length, 1);
   assert.equal(visible.filter((item) => item.state === 'answered').length, RECENT);
   assert.equal(visible.at(-1)?.id, `closed-${RECENT + 2}`);
 
   // tracked always decrements on error so requestsWorking never sticks true.
   await assert.rejects(
-    tracked(storage, async () => {
-      assert.equal(requestsWorking(storage), true);
+    tracked(store, async () => {
+      assert.equal(requestsWorking(store), true);
       throw new Error('boom');
     }),
     /boom/,
   );
-  assert.equal(requestsWorking(storage), false);
+  assert.equal(requestsWorking(store), false);
 });
 
 test('message IDs derive deterministically from a name', async () => {

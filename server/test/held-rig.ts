@@ -1,13 +1,12 @@
 /**
  * Path: server/test/held-rig.ts
  * Used by: server/test/{ended-run.test,withdraw-input.test}.ts.
- * Purpose: A shared rig whose model requests are held until the test finishes each one, creating fresh sessions without rebooting Miniflare.
+ * Purpose: A shared rig whose model requests are held until the test finishes each one, creating fresh sessions without starting another server.
  */
 
 import assert from 'node:assert/strict';
 
 import { OperationReceipt } from '@cloud-swe/protocol';
-import type { Response as WorkerResponse } from 'miniflare';
 
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
@@ -15,7 +14,7 @@ import { model, waitFor } from './rig.ts';
 
 export type Mode = 'steer' | 'followUp';
 
-type HeldCall = { body: string; finish: (answer?: WorkerResponse) => void };
+type HeldCall = { body: string; finish: (answer?: Response) => void };
 
 /** A rig whose model answers are held until the test finishes each one, supporting multiple sequential sessions. */
 export async function heldRig() {
@@ -24,8 +23,8 @@ export async function heldRig() {
 
   rig.setAnswer(
     (body, request) =>
-      new Promise<WorkerResponse>((resolve) => {
-        const finish = (answer?: WorkerResponse) => resolve(answer ?? modelAnswer(model.id));
+      new Promise<Response>((resolve) => {
+        const finish = (answer?: Response) => resolve(answer ?? modelAnswer(model.id));
         calls.push({ body, finish });
         request.signal.addEventListener('abort', () => finish(), { once: true });
       }),

@@ -5,19 +5,17 @@
  */
 
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { deserialize } from 'node:v8';
 
 import { CancelRunResponse } from '@cloud-swe/protocol';
 import { type AnswerQuestionRequest, Question, type QuestionItems } from '@cloud-swe/protocol/interaction';
 import type { ToolCall } from '@earendil-works/pi-ai';
-import { z } from 'zod';
+import type { z } from 'zod';
 
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
-import { threadDatabases, waitFor, model } from './rig.ts';
+import { model, waitFor } from './rig.ts';
 
 const option = (label: string) => ({ label, description: `About ${label}` });
 
@@ -36,27 +34,6 @@ const call = (name: string, args: Args) => ({ id: crypto.randomUUID(), name, arg
 const ask = (items: z.input<typeof QuestionItems> = questions) => call('ask_user_question', { questions: items });
 const todo = (args: Args) => call('todo', args);
 
-const Filed = z.object({ afterEntry: z.int() });
-
-/** The `afterEntry` of a request row the session's Thread stored, read from its SQLite file. */
-async function storedAfterEntry(storage: string, key: string): Promise<number | undefined> {
-  for (const path of await threadDatabases(storage)) {
-    const database = new DatabaseSync(path, { readOnly: true });
-
-    try {
-      const kv = database.prepare(`SELECT 1 FROM sqlite_master WHERE name = '_cf_KV'`).get();
-      const row = kv ? database.prepare('SELECT value FROM _cf_KV WHERE key = ?').get(key) : undefined;
-
-      // Durable Object storage keeps each value in V8's serialization format.
-      if (row?.value instanceof Uint8Array) return Filed.parse(deserialize(row.value)).afterEntry;
-    } finally {
-      database.close();
-    }
-  }
-
-  return undefined;
-}
-
 /**
  * The newest question records where in the conversation it was asked: after the entry that called the tool and before
  * that call's result. A rewind before the call removes it; one after keeps it.
@@ -72,7 +49,14 @@ async function assertFiledAtItsCall(rig: Awaited<ReturnType<typeof lifecycleRig>
       entry.content.some((block) => block.kind === 'tool_call' && block.toolCallId === toolCallId),
   );
 
-  const afterEntry = await storedAfterEntry(rig.storage, 'question:' + id);
+  const row = rig
+    .services()
+    .db.sql.query<{ afterEntry: number }, [string]>(
+      "SELECT record ->> 'afterEntry' AS afterEntry FROM follow_ups WHERE id = ?",
+    )
+    .get(id);
+
+  const afterEntry = row?.afterEntry;
 
   assert.ok(result && asked && afterEntry !== undefined);
   assert.ok(

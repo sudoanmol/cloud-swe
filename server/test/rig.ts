@@ -1,6 +1,6 @@
 /**
  * Path: server/test/rig.ts
- * Used by: server/test/{account.test,anthropic-live.test,archive.test,attachments.test,auth.test,background-recovery.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,credentials.test,delta-stream.test,e2b-live.test,ended-run.test,environment-delivery.test,environments.test,git-env,github-access.test,github-live.test,held-rig,initial-repo.test,interaction.test,lifecycle-rig,lifecycle.test,long-response.test,messages.test,model-answer,model-choice.test,model-errors.test,models.test,native-content.test,network-secrets.test,rewind.test,sandbox-cap.test,sandbox-reader,sandbox-reads.test,sandbox-sweep.test,scheduler.test,secret-requests.test,sent-marks.test,session-delete.test,session-list.test,session-search.test,session-title.test,sessions.test,sse-disconnect.test,tool-events.test,tool-images.test,tools.test,transcript.test,two-clients.test,withdraw-input.test}.ts.
+ * Used by: server/test/{account.test,anthropic-live.test,archive.test,attachments.test,auth.test,background-recovery.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,credentials.test,delta-stream.test,e2b-live.test,ended-run.test,environment-delivery.test,environments.test,git-env,github-access.test,github-live.test,held-rig,initial-repo.test,interaction.test,killed-server,killed-server.test,lifecycle-rig,lifecycle.test,long-response.test,messages.test,model-answer,model-choice.test,model-errors.test,models.test,native-content.test,network-secrets.test,pi-harness.test,provider-live.test,rewind.test,sandbox-cap.test,sandbox-reader,sandbox-reads.test,sandbox-sweep.test,scheduler.test,secret-requests.test,sent-marks.test,session-delete.test,session-list.test,session-search.test,session-title.test,sessions.test,sse-disconnect.test,tool-events.test,tool-images.test,tools.test,transcript.test,two-clients.test,withdraw-input.test}.ts.
  * Purpose: What every server test shares: the test account and model, a deadline-based wait that fails loudly, and readers of the server's logs and stored databases.
  */
 
@@ -32,8 +32,8 @@ export function callApi(base: URL | string, path: string, method = 'GET', body?:
   return fetch(new URL(path, base), init);
 }
 
-/** Everything the server logs while `run` runs. */
-export async function printed(run: () => Promise<void>) {
+/** Everything the server logs while `run` runs, and then until it has logged `until`, if given. */
+export async function printed(run: () => Promise<void>, until?: RegExp) {
   const lines: string[] = [];
   const own = { ...console };
 
@@ -44,6 +44,8 @@ export async function printed(run: () => Promise<void>) {
 
   try {
     await run();
+
+    if (until) await waitFor(() => lines.some((line) => until.test(line)), Boolean, 10_000);
   } finally {
     Object.assign(console, own);
   }

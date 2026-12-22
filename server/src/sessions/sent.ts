@@ -8,7 +8,7 @@ import type { SentMessage } from '@cloud-swe/protocol';
 import { NativeUserMessage } from '@cloud-swe/protocol/native';
 import type { EntryRecord } from '@earendil-works/pi-durable';
 
-import { USER_MESSAGE_KIND } from './attachments.ts';
+import { USER_MESSAGE_KIND } from './image-refs.ts';
 
 /** The operation ID of the person's request a record's message came from. Undefined for any other record. */
 function sentBy(record: EntryRecord): SentMessage['operationId'] | undefined {

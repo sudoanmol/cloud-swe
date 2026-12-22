@@ -39,15 +39,42 @@ export const MIGRATIONS = [
     sealed BLOB NOT NULL
   ) STRICT, WITHOUT ROWID;
 
-  -- pending_notice is server-written context the next message carries to the model. sandbox_sync is what was last applied
-  -- to the session's sandbox.
+  -- activity is what the chat list shows from Pi, copied here so that listing opens no session. awake is set while Pi may
+  -- have work, so a restart goes on with it. pending_notice is server-written context the next message carries to the
+  -- model. sandbox_sync is what was last applied to the session's sandbox. mirrored_entry is the last entry copied into
+  -- messages.
   CREATE TABLE sessions (
     id TEXT PRIMARY KEY,
     record TEXT NOT NULL,
-    repos TEXT NOT NULL DEFAULT '[]',
+    repos TEXT NOT NULL,
+    activity TEXT NOT NULL,
+    archived_at TEXT AS (record ->> 'archivedAt'),
+    updated_at TEXT NOT NULL AS (activity ->> 'updatedAt'),
+    awake INTEGER NOT NULL DEFAULT 0,
     sandbox_sync TEXT,
-    pending_notice TEXT
+    pending_notice TEXT,
+    mirrored_entry INTEGER NOT NULL DEFAULT 0
   ) STRICT, WITHOUT ROWID;
+
+  -- What the user and the agent said in each session's active conversation, copied from Pi for search.
+  CREATE TABLE messages (
+    id INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    entry INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    UNIQUE (session_id, entry)
+  ) STRICT;
+
+  -- Trigrams, so a word is found inside a longer one and in languages without spaces.
+  CREATE VIRTUAL TABLE messages_fts USING fts5 (text, content = 'messages', content_rowid = 'id', tokenize = 'trigram');
+
+  CREATE TRIGGER messages_added AFTER INSERT ON messages BEGIN
+    INSERT INTO messages_fts (rowid, text) VALUES (new.id, new.text);
+  END;
+
+  CREATE TRIGGER messages_removed AFTER DELETE ON messages BEGIN
+    INSERT INTO messages_fts (messages_fts, rowid, text) VALUES ('delete', old.id, old.text);
+  END;
 
   -- What a client or the server asked of a session, each once: an operation ID names one message, cancellation or
   -- rewind. The highest seq of a kind in a conversation is its current one.
@@ -81,6 +108,18 @@ export const MIGRATIONS = [
     record TEXT NOT NULL,
     PRIMARY KEY (session_id, id)
   ) STRICT, WITHOUT ROWID;
+
+  -- What the agent asked of the user (questions and secret requests), in the order it asked. owed is set while the
+  -- outcome has not reached the agent.
+  CREATE TABLE follow_ups (
+    seq INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('question', 'secret')),
+    id TEXT NOT NULL,
+    record TEXT NOT NULL,
+    owed INTEGER NOT NULL,
+    UNIQUE (session_id, id)
+  ) STRICT;
 
   -- The tables below outlive their session. A creation is kept so that a late retry of one whose session was deleted
   -- since (deleted_at) can't make it again.

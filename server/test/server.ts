@@ -1,6 +1,6 @@
 /**
  * Path: server/test/server.ts
- * Used by: server/test/{account.test,attachment-files.test,auth.test,environments.test,models.test,rig}.ts.
+ * Used by: server/test/{account.test,anthropic-live.test,attachment-files.test,auth.test,command-outage.test,database.test,environments.test,git-env,github-live.test,killed-server,killed-server.test,lifecycle-rig,models.test,provider-live.test,rig,sandbox-reader,session-list.test}.ts.
  * Purpose: The real server in this process, on a free port over a temporary data folder, with a signed-in client and every request it makes to the internet answered by the test.
  */
 
@@ -21,7 +21,7 @@ export const token = randomBytes(32).toString('base64url');
 /** Answers a request the server sends to the internet, or undefined when it doesn't know the address. */
 export type Outbound = (request: Request) => Promise<Response | undefined> | Response | undefined;
 
-type Settings = Readonly<Record<string, string>>;
+export type Settings = Readonly<Record<string, string>>;
 
 const { privateKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -29,7 +29,8 @@ const { privateKey } = generateKeyPairSync('rsa', {
   privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
 });
 
-const settings = {
+/** What every test server runs with, unless the test says otherwise. */
+export const settings = {
   MASTER_KEY: randomBytes(32).toString('hex'),
   APP_URL: 'https://cloud-swe.test',
   PORT: '0',
@@ -42,15 +43,30 @@ const settings = {
   MODEL_ID: 'claude-haiku-5-5',
 } satisfies Settings;
 
-const realFetch = globalThis.fetch;
+/** Settings that make real sandboxes in the Docker double. */
+export const DOCKER = {
+  DOCKER_SANDBOX_URL: process.env.DOCKER_SANDBOX_URL ?? 'http://sandbox:9000',
+  DOCKER_SANDBOX_TOKEN: process.env.DOCKER_SANDBOX_TOKEN ?? '',
+} satisfies Settings;
+
+/** The network, whatever a test server has put in place of `fetch`. */
+export const realFetch = globalThis.fetch;
 
 /** Sends every request but those to this machine to `outbound`. One nobody answers fails the call that made it. */
-function answerFetch(outbound: Outbound) {
+export function answerFetch(outbound: Outbound) {
   const answered = async (input: string | URL | Request, init?: RequestInit) => {
     const request = input instanceof Request ? new Request(input, init) : new Request(String(input), init);
 
     if (new URL(request.url).hostname === '127.0.0.1') return realFetch(input, init);
-    const response = await outbound(request);
+    // As the network would, a request its caller gives up on fails there and then, whatever the test's answer does.
+    const { signal } = request;
+    signal.throwIfAborted();
+
+    const gone = new Promise<never>((_answer, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+
+    const response = await Promise.race([outbound(request), gone]);
 
     if (!response) throw new Error(`The test has no answer for ${request.method} ${request.url}`);
 
@@ -60,15 +76,17 @@ function answerFetch(outbound: Outbound) {
   globalThis.fetch = Object.assign(answered, { preconnect: realFetch.preconnect });
 }
 
-function start(dataDir: string, overrides: Settings) {
+export function start(dataDir: string, overrides: Settings) {
   const services = new Services(readEnv({ ...settings, DATA_DIR: dataDir, ...overrides }));
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: createApp(services).fetch });
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: createApp(services).fetch, idleTimeout: 0 });
+  // Not services.start(), whose hourly sweep a test runs itself.
+  services.sessions.start();
 
   return { services, server };
 }
 
 /** Signs the test client in, as GitHub sign-in would. */
-function signIn({ db }: Services) {
+export function signIn({ db }: Pick<Services, 'db'>) {
   const now = Date.now();
   db.sql
     .query('INSERT INTO auth_sessions (token_hash, github_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
@@ -92,9 +110,13 @@ export async function testServer(overrides: Settings = {}, outbound: Outbound = 
     services: () => running.services,
     url: (path: string) => new URL(path, running.server.url).href,
 
-    /** Stops the server and starts another over the same data, as a restart or a changed setting would. */
-    async restart(changed: Settings = overrides) {
+    /**
+     * Stops the server and starts another over the same data, as a restart or a changed setting would. `whileStopped`
+     * runs in between, when nothing holds the databases.
+     */
+    async restart(changed: Settings = overrides, whileStopped?: () => Promise<void>) {
       await stop();
+      await whileStopped?.();
       running = start(dataDir, changed);
     },
 

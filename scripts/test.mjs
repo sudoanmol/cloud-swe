@@ -1,26 +1,29 @@
 /**
  * Path: scripts/test.mjs
  * Used by: package.json (bun run test).
- * Purpose: Runs the test suite in Docker Compose; each flag swaps one double for the real service (--e2b: billed E2B sandboxes, --github: real GitHub on the scratch repository, --anthropic: the billed real model), and flags compose. Refuses to start while another checkout's run is up.
+ * Purpose: Runs the test suite in Docker Compose; each flag swaps one double for the real service (--e2b: billed E2B sandboxes, --github: real GitHub on the scratch repository, --anthropic, --google, --openai: that provider's billed real models), and flags compose. Refuses to start while another checkout's run is up.
  */
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 
-// What each flag needs from the environment, and what it sets. Its variables reach the tests only when it is on.
+// What each flag needs from the environment, and what it sets. Its variables reach the tests only when it is on, and a
+// provider's live tests run whenever its key does.
 const FLAGS = {
   '--e2b': { needs: ['E2B_API_KEY'], sets: { WORKSPACE_BACKEND: 'e2b' } },
   '--github': { needs: ['GITHUB_APP_CLIENT_ID', 'GITHUB_APP_PRIVATE_KEY'], sets: { GITHUB_BACKEND: 'github' } },
-  '--anthropic': { needs: ['ANTHROPIC_API_KEY'], sets: { MODEL_BACKEND: 'anthropic' } },
+  '--anthropic': { needs: ['ANTHROPIC_API_KEY'] },
+  '--google': { needs: ['GEMINI_API_KEY'] },
+  '--openai': { needs: ['OPENAI_API_KEY'] },
 };
 
 const flags = new Set(process.argv.slice(2));
 
 if ([...flags].some((flag) => !Object.hasOwn(FLAGS, flag))) {
-  throw new Error('Usage: bun run test [--e2b] [--github] [--anthropic]');
+  throw new Error('Usage: bun run test [--e2b] [--github] [--anthropic] [--google] [--openai]');
 }
 
-const env = { ...process.env, WORKSPACE_BACKEND: 'docker', GITHUB_BACKEND: 'fake', MODEL_BACKEND: 'scripted' };
+const env = { ...process.env, WORKSPACE_BACKEND: 'docker', GITHUB_BACKEND: 'fake' };
 
 for (const [flag, { needs, sets }] of Object.entries(FLAGS)) {
   if (!flags.has(flag)) {
@@ -58,13 +61,8 @@ try {
 
   if (built.error) throw built.error;
 
-  const summary = process.env.GITHUB_STEP_SUMMARY;
-  const runArgs = summary ? ['-v', `${summary}:${summary}`, '-e', `GITHUB_STEP_SUMMARY=${summary}`] : [];
-
   const result =
-    built.status === 0
-      ? spawnSync('docker', [...compose, 'run', '--rm', ...runArgs, 'tests'], { stdio: 'inherit', env })
-      : built;
+    built.status === 0 ? spawnSync('docker', [...compose, 'run', '--rm', 'tests'], { stdio: 'inherit', env }) : built;
 
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;

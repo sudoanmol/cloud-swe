@@ -1,6 +1,6 @@
 /**
  * Path: server/src/pi-harness.ts
- * Used by: server/src/sandbox/host.ts.
+ * Used by: server/src/sandbox/host.ts, server/src/sessions/{cancellation,compaction,conversations,events,host,messages,models,notice,search,setup,tool-images,transcript}.ts.
  * Purpose: One session's Pi harness over its own SQLite file: opened on first use, reopened if Pi closes it, and the calls the session makes on it by conversation ID and operation ID.
  */
 
@@ -14,9 +14,11 @@ import {
   LiveDoc,
   ROOT_CONVERSATION_ID,
   type Storage,
+  type SubmissionRecord,
   type UserInput,
 } from '@earendil-works/pi-durable';
-import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
+import { SqliteStorage } from '@earendil-works/pi-durable/storage/sqlite';
+import { openNodeSqliteDatabase } from '@earendil-works/pi-durable/storage/sqlite/node';
 
 /** The conversation every session starts on, as the session names it ("1"). */
 export const FIRST_CONVERSATION = String(ROOT_CONVERSATION_ID);
@@ -43,6 +45,8 @@ export class LocalPiHarness {
   private readonly options: () => HarnessOptions;
   private readonly onOpen: (pi: Harness) => void;
   private opening: Promise<Opened> | undefined;
+  // What `opening` came to, while it is open.
+  private opened: Opened | undefined;
   // The last Pi to close, on its own (as a storage error makes it) or by `close`. The next waits for it, so two never
   // hold the same file.
   private lastClosed: Promise<unknown> = Promise.resolve();
@@ -62,18 +66,29 @@ export class LocalPiHarness {
     if (this.opening) return this.opening;
     const opening: Promise<Opened> = this.openPi(() => this.forget(opening));
     this.opening = opening;
-    opening.catch(() => this.forget(opening));
+
+    opening.then(
+      (opened) => {
+        if (this.opening === opening) this.opened = opened;
+      },
+      () => this.forget(opening),
+    );
 
     return opening;
   }
 
   private forget(opening: Promise<Opened>) {
-    if (this.opening === opening) this.opening = undefined;
+    if (this.opening !== opening) return;
+    this.opening = undefined;
+    this.opened = undefined;
   }
 
   private async openPi(onClose: () => void): Promise<Opened> {
     await this.lastClosed;
-    const storage = await openNodeSqliteStorage(this.path, { prefix: 'pi_' });
+    const database = await openNodeSqliteDatabase(this.path);
+    // As in db/state.ts, and for the same reason: each file refers to what the other holds, so neither may lose a commit.
+    await database.exec('PRAGMA synchronous = FULL');
+    const storage = await SqliteStorage.open(database, { prefix: 'pi_' });
     const pi = await Harness.open(storage, this.options(), BG);
     const { closed } = pi;
 
@@ -88,6 +103,25 @@ export class LocalPiHarness {
     return { pi, storage };
   }
 
+  /**
+   * Closes Pi's file unless it has work, now or at a later time; the next use opens it again. Handles to its
+   * conversations die with it, so the caller makes sure nobody holds one. Returns whether it is closed.
+   */
+  rest(): boolean {
+    if (!this.opening) return true;
+
+    if (!this.opened) return false;
+    const { pi } = this.opened;
+    const { active, at } = pi.wake();
+
+    if (active || at !== undefined) return false;
+    this.opening = undefined;
+    this.opened = undefined;
+    this.lastClosed = pi.close(BG).catch(() => undefined);
+
+    return true;
+  }
+
   /** Stops Pi for good: a run in progress is cut off, and goes on when the session's file is next opened. */
   async close(): Promise<void> {
     this.ended = true;
@@ -98,6 +132,11 @@ export class LocalPiHarness {
 
   async pi(): Promise<Harness> {
     return (await this.open()).pi;
+  }
+
+  /** Makes the session's first conversation, or finds it: Pi keeps it when a crash loses what came after. */
+  async root(): Promise<Conversation> {
+    return (await this.pi()).root(BG);
   }
 
   /**
@@ -143,23 +182,15 @@ export class LocalPiHarness {
     return (await (await this.pi()).snapshot(LiveDoc, conversation.id, BG))?.run !== undefined;
   }
 
-  /** Whether a run is active in any conversation. They share the sandbox. */
-  async anyBusy(): Promise<boolean> {
-    const pi = await this.pi();
-
-    for (const id of await this.conversationIds()) {
-      if ((await pi.snapshot(LiveDoc, id, BG))?.run !== undefined) return true;
-    }
-
-    return false;
-  }
-
-  /** The conversation's submissions Pi has not settled, oldest first. */
+  /**
+   * The conversation's inputs Pi has not settled, oldest first. Passive writes wait in the same queue: a notice, and the
+   * summary of a compaction that ended while a run was going on.
+   */
   async pending(conversationId: string): Promise<Pending[]> {
     const { submissions } = await (await this.pi()).inspect(BG);
 
-    return submissions.flatMap(({ requestId, conversationId: owner, status }) => {
-      if (requestId === undefined || String(owner) !== conversationId) return [];
+    return submissions.flatMap(({ type, requestId, conversationId: owner, status }) => {
+      if (type !== 'input' || requestId === undefined || String(owner) !== conversationId) return [];
 
       return [{ operationId: requestId, status: status === 'queued' ? ('queued' as const) : ('running' as const) }];
     });
@@ -170,6 +201,36 @@ export class LocalPiHarness {
     const { storage } = await this.open();
 
     return (await storage.submission(submission, BG))?.requestId;
+  }
+
+  /** The submission a conversation has under an operation ID. */
+  async submission(conversationId: string, operationId: string): Promise<SubmissionRecord | undefined> {
+    const conversation = await this.requireConversation(conversationId);
+    const { storage } = await this.open();
+
+    return storage.submissionByRequest(conversation.id, operationId, BG);
+  }
+
+  /**
+   * The input Pi placed last in the conversation: the newest run's. Admission order is not run order, since a steer
+   * joins the run going on while a follow-up admitted before it waits for the next, and an input taken back while it
+   * waited was never placed, so it has no entry. Entry IDs only grow, so the highest one is the newest placed.
+   */
+  async lastPlaced(conversationId: string): Promise<SubmissionRecord | undefined> {
+    const conversation = await this.requireConversation(conversationId);
+    const { storage } = await this.open();
+    let newest: SubmissionRecord | undefined;
+    let page = await storage.scanSubmissions({ conversationId: conversation.id }, 100, undefined, BG);
+
+    for (;;) {
+      // A passive write is never an input someone sent.
+      for (const item of page.items)
+        if (item.type === 'input' && item.entry !== undefined && Number(item.entry) > Number(newest?.entry ?? -1))
+          newest = item;
+
+      if (page.next === undefined) return newest;
+      page = await storage.scanSubmissions({ conversationId: conversation.id }, 100, page.next, BG);
+    }
   }
 
   /** Submits input once per operation ID: a repeat finds the first. Resolves once Pi has stored it, before it runs. */

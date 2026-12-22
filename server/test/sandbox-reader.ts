@@ -1,6 +1,6 @@
 /**
  * Path: server/test/sandbox-reader.ts
- * Used by: server/test/workspace.test.ts.
+ * Used by: server/test/{anthropic-live.test,background-recovery.test,background.test,codemode.test,command-outage.test,command-recovery.test,credentials.test,delta-stream.test,environment-delivery.test,git-env,github-access.test,initial-repo.test,killed-server.test,lifecycle.test,provider-live.test,sandbox-cap.test,sandbox-reads.test,sandbox-sweep.test,tool-images.test,workspace.test}.ts.
  * Purpose: The Docker sandbox double as a test reads it, past the server: files, supervisor progress, scripts of its own, and the sandboxes to delete afterwards.
  */
 
@@ -10,13 +10,14 @@ import { FileContent, ShellProgress } from '@cloud-swe/protocol/tools';
 import { commandPrefix } from '../src/sandbox/runner.ts';
 import { waitFor } from './rig.ts';
 import { DockerCommand } from './sandbox-tools.ts';
+import { realFetch } from './server.ts';
 
 const sandboxUrl = (workspaceId: string, route: string) =>
   new URL(`/workspaces/${workspaceId}/${route}`, process.env.DOCKER_SANDBOX_URL ?? 'http://sandbox:9000');
 
-/** A file in the Docker sandbox double, read past the Worker; undefined when it can't be read. */
+/** A file in the Docker sandbox double, read past the server; undefined when it can't be read. */
 export async function sandboxFile(workspaceId: string, path: string): Promise<string | undefined> {
-  const response = await fetch(sandboxUrl(workspaceId, 'file?path=' + encodeURIComponent(path)), {
+  const response = await realFetch(sandboxUrl(workspaceId, 'file?path=' + encodeURIComponent(path)), {
     headers: { Authorization: `Bearer ${process.env.DOCKER_SANDBOX_TOKEN ?? ''}` },
   });
 
@@ -25,7 +26,7 @@ export async function sandboxFile(workspaceId: string, path: string): Promise<st
 
 /**
  * The sandboxes a test made in a Docker double, so it can delete them when it ends: all tests share one container,
- * and deleting a sandbox kills what still runs there. `note` takes each outbound request the Worker sends;
+ * and deleting a sandbox kills what still runs there. `note` takes each outbound request the server sends;
  * `add` takes a sandbox made straight in the shared double.
  */
 export function sandboxLedger() {
@@ -43,7 +44,7 @@ export function sandboxLedger() {
     async deleteAll() {
       await Promise.all(
         [...made].map(([url, authorization]) =>
-          fetch(url, { method: 'DELETE', headers: { Authorization: authorization } }).catch(() => undefined),
+          realFetch(url, { method: 'DELETE', headers: { Authorization: authorization } }).catch(() => undefined),
         ),
       );
       made.clear();
@@ -75,7 +76,7 @@ export async function sandboxRun(workspaceId: string, script: string, timeoutMs 
   const name = crypto.randomUUID();
   const command = `( ${script} ) > .${name}.out 2>&1; echo $? > .${name}.rc`;
 
-  const started = await fetch(sandboxUrl(workspaceId, 'commands'), {
+  const started = await realFetch(sandboxUrl(workspaceId, 'commands'), {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${process.env.DOCKER_SANDBOX_TOKEN ?? ''}`,

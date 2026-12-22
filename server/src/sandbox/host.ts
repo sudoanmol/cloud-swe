@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sandbox/host.ts
- * Used by: server/src/git/{clone,tools}.ts, server/src/prompts/index.ts, server/src/sandbox/{background,command-lifecycle,command-records,commands,environment,sync}.ts, server/src/sessions/{background,conversations,keep-alive,projection,sandbox-reads,setup,summary,thread,workspace-ready}.ts, server/src/tools/{background,environment,questions,registry,web-output}.ts.
+ * Used by: server/src/git/{clone,tools}.ts, server/src/sandbox/{background,command-lifecycle,command-records,commands,environment,sync}.ts, server/src/sessions/{activity,background,cancellation,host,keep-alive,projection,sandbox-reads,setup,workspace-ready}.ts, server/src/tools/{background,registry,scripts,web-output}.ts.
  * Purpose: What tools reach the session through: its stored rows, its sandbox, the account's credentials, and the Pi live doc's tool slots.
  */
 
@@ -58,7 +58,7 @@ export function runBinding(api: ToolExecutionApi) {
     if (!first) throw new Error('Missing native run binding');
 
     return {
-      id: first,
+      inputId: first,
       parentToolCallId: live.nestedTools?.find((slot) => slot.taskId === api.taskId)?.parentCallId ?? null,
     };
   }, BG);

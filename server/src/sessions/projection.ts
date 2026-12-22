@@ -1,19 +1,18 @@
 /**
  * Path: server/src/sessions/projection.ts
- * Used by: server/src/sessions/{summary,thread}.ts.
- * Purpose: The public Session a Thread shows: its stored record, with run, pending, compaction and todos read from its active conversation; the smaller read its list row is made from; and the remote commands a conversation's runs own.
+ * Used by: server/src/sessions/{activity,controller}.ts.
+ * Purpose: The public Session: its stored record, with run, pending, compaction and todos read from its active conversation; the part its list row shows too; and the remote commands a conversation's runs own.
  */
 
-import type { Session, SessionSummarySource } from '@cloud-swe/protocol';
+import type { Session } from '@cloud-swe/protocol';
 import { repoView, sessionView } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 
-import { readRepos } from '../repos.ts';
 import { backgroundProjection } from '../sandbox/background.ts';
 import { commandRunState } from '../sandbox/command-lifecycle.ts';
-import { commandOperations } from '../sandbox/command-records.ts';
+import { openCommands } from '../sandbox/command-records.ts';
 import type { ToolHost } from '../sandbox/host.ts';
-import { readMessage, requireSession } from '../thread-store.ts';
+import type { SessionStore } from '../session-store.ts';
 import { questionProjection } from '../tools/questions.ts';
 import { secretRequestProjection } from '../tools/secret-requests.ts';
 import { readTodos } from '../tools/todo.ts';
@@ -21,16 +20,16 @@ import { compactionState } from './compaction.ts';
 import { messageState } from './messages.ts';
 import { effortOf, sessionUsage } from './models.ts';
 import { newestMessageTimes } from './notice.ts';
-import { requireConversation } from './pi.ts';
 
 /**
- * What the full view and the list row both show, read in one place so the two cannot disagree: the stored record, the
- * run, the requests waiting on the user and the time of the last activity.
+ * What the full view and the list row both show, read in one place so the two cannot disagree: the run, the requests
+ * waiting on the user and the time of the last activity.
  */
-async function sessionCore(host: ToolHost) {
-  const saved = await requireSession(host.storage);
+export async function sessionCore(host: ToolHost) {
+  const { store, harness } = host;
+  const saved = store.requireSession();
   const active = saved.runtime.conversationId;
-  const conversation = await requireConversation(host.harness, active);
+  const conversation = await harness.requireConversation(active);
 
   // The transcript already stamps every message, so activity needs no write of its own.
   const stamps = await newestMessageTimes(conversation);
@@ -48,15 +47,15 @@ async function sessionCore(host: ToolHost) {
     conversation,
     pending: native.pending,
     shown: {
-      questions: await questionProjection(host.storage),
-      secretRequests: await secretRequestProjection(host.storage),
+      questions: questionProjection(store),
+      secretRequests: secretRequestProjection(store),
       updatedAt,
       run: remote ?? native.run,
     },
   };
 }
 
-/** Local storage and Pi reads only, so it is safe inside the admission gate. */
+/** Reads the database and Pi only, so it is safe under the admission lock: `workspace` is looked up before. */
 export async function sessionProjection(host: ToolHost, workspace: Session['workspace']['state']): Promise<Session> {
   const { saved, conversation, pending, shown } = await sessionCore(host);
   const agent = await conversation.agent(BG);
@@ -67,34 +66,17 @@ export async function sessionProjection(host: ToolHost, workspace: Session['work
     ...shown,
     ...(await compactionState(host.harness, saved.runtime.conversationId)),
     workspaceState: workspace,
-    repos: (await readRepos(host.storage)).map(repoView),
+    repos: host.store.repos().map(repoView),
     todos: await readTodos(await host.harness.pi(), conversation.id),
-    backgroundCommands: await backgroundProjection(host.storage),
+    backgroundCommands: backgroundProjection(host.store),
     usage: await sessionUsage(host.harness),
     model: { provider: agent.model.provider, id: agent.model.modelId, effort: effortOf(agent.thinkingLevel) },
     pending,
   });
 }
 
-/** What the session's list row needs, without the todos, background commands, usage, model and compaction of the full view. */
-export async function listProjection(host: ToolHost): Promise<SessionSummarySource> {
-  const { saved, shown } = await sessionCore(host);
-
-  return {
-    ...shown,
-    id: saved.id,
-    title: saved.title,
-    repos: (await readRepos(host.storage)).map(repoView),
-    activeConversationId: saved.runtime.conversationId,
-    archivedAt: saved.archivedAt,
-    createdAt: saved.createdAt,
-  };
-}
-
 /** The open remote commands that runs of this conversation started. */
-export async function conversationCommands(host: ToolHost, conversationId: string) {
-  const commands = await commandOperations(host);
-  const owners = await Promise.all(commands.map((op) => readMessage(host.storage, op.messageOperationId)));
-
-  return commands.filter((_, index) => owners[index]?.receipt.conversationId === conversationId);
-}
+export const conversationCommands = (store: SessionStore, conversationId: string) =>
+  openCommands(store).filter(
+    ({ messageOperationId }) => store.message(messageOperationId)?.receipt.conversationId === conversationId,
+  );

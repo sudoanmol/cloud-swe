@@ -1,0 +1,101 @@
+/**
+ * Path: server/src/sessions/registry.ts
+ * Used by: server/src/services.ts.
+ * Purpose: Every session's one controller: made when the session is first used or has work left from before a restart, and removed when the session is deleted.
+ */
+
+import { mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+
+import type { Session } from '@cloud-swe/protocol';
+import type { SessionCreation } from '@cloud-swe/protocol/storage';
+
+import { attachmentsRoot } from '../attachments.ts';
+import { logFault, type Result } from '../errors.ts';
+import { SessionController } from './controller.ts';
+import { type SessionDeps, sessionsRoot } from './host.ts';
+
+export class Sessions {
+  private readonly deps: SessionDeps;
+  private readonly controllers = new Map<string, SessionController>();
+
+  constructor(deps: SessionDeps) {
+    this.deps = deps;
+  }
+
+  private exists(id: string): boolean {
+    return this.deps.db.sql.query('SELECT 1 FROM sessions WHERE id = ?').get(id) !== null;
+  }
+
+  private controller(id: string): SessionController {
+    const known = this.controllers.get(id);
+
+    if (known) return known;
+    const controller = new SessionController(this.deps, id);
+    this.controllers.set(id, controller);
+
+    return controller;
+  }
+
+  /** The session's controller, or undefined when no session has the ID. */
+  get(id: string): SessionController | undefined {
+    return this.exists(id) ? this.controller(id) : undefined;
+  }
+
+  /** Sets up the session of a creation whose sandbox is ready. Repeating it finds the same session. */
+  initialize(creation: SessionCreation): Promise<Result<Session>> {
+    return this.controller(creation.sessionId).initialize(creation);
+  }
+
+  /** Called once, before the first request: clears what a stop cut short, and goes on with the work it left. */
+  start() {
+    this.removeLeftovers();
+
+    const unfinished = this.deps.db.sql
+      .query<{ id: string }, []>(
+        `SELECT id FROM sessions WHERE awake
+           OR EXISTS (SELECT 1 FROM commands WHERE session_id = sessions.id AND open)
+           OR EXISTS (SELECT 1 FROM follow_ups WHERE session_id = sessions.id AND owed)`,
+      )
+      .all();
+
+    for (const { id } of unfinished) this.controller(id).resume();
+  }
+
+  /** Deletes the files of sessions that have no row: ones cut off while being created or deleted. */
+  private removeLeftovers() {
+    const { DATA_DIR } = this.deps.env;
+
+    for (const root of [sessionsRoot(DATA_DIR), attachmentsRoot(DATA_DIR)]) {
+      mkdirSync(root, { recursive: true, mode: 0o700 });
+
+      for (const name of readdirSync(root)) {
+        const [id = ''] = name.split('.');
+
+        if (!this.exists(id)) rmSync(join(root, name), { recursive: true, force: true });
+      }
+    }
+  }
+
+  /** Deletes every session archived longer ago than the retention. One that fails is tried again by the next sweep. */
+  async deleteExpired(): Promise<void> {
+    const cutoff = new Date(Date.now() - this.deps.env.ARCHIVE_RETENTION_DAYS * 86_400_000).toISOString();
+
+    const due = this.deps.db.sql
+      .query<{ id: string }, [string]>('SELECT id FROM sessions WHERE archived_at <= ? ORDER BY archived_at')
+      .all(cutoff);
+
+    for (const { id } of due) {
+      try {
+        if (await this.controller(id).remove(cutoff)) this.controllers.delete(id);
+      } catch (error) {
+        if (error instanceof Error) logFault('Session deletion failed', error, id);
+      }
+    }
+  }
+
+  /** Stops every session's work, which goes on after the next start. */
+  async close(): Promise<void> {
+    await Promise.all([...this.controllers.values()].map((controller) => controller.close()));
+  }
+}

@@ -1,6 +1,6 @@
 /**
  * Path: server/src/workspaces/provision.ts
- * Used by: server/src/workspaces/lifecycle.ts.
+ * Used by: server/src/sessions/create.ts, server/src/workspaces/lifecycle.ts.
  * Purpose: The MAX_SANDBOXES cap, the admission of a sandbox that replaces a deleted one, and making the sandbox of an admitted creation. Safe to repeat.
  */
 
@@ -13,7 +13,6 @@ import type { Env } from '../env.ts';
 import { fail } from '../errors.ts';
 import { WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
 import { recoverOrProvisionWorkspace, settle, waitForWorkspace } from './index.ts';
-import { sandboxLimitParams, workspaceSettings } from './settings.ts';
 import {
   adoptWorkspace,
   holdProvisioning,
@@ -29,7 +28,7 @@ import {
 
 /** Whether MAX_SANDBOXES already run, by stored state only, so it costs no provider call. */
 export const atCapacity = (db: StateDb, env: Pick<Env, 'MAX_SANDBOXES'>, except?: string): boolean =>
-  runningCount(db, except) >= workspaceSettings(env).maxSandboxes;
+  runningCount(db, except) >= env.MAX_SANDBOXES;
 
 /** A replacement that is not admitted; the session turns it into the message's error. */
 export type ReplacementRefusal = { ok: false; reason: 'limit' | 'unavailable' };
@@ -110,7 +109,7 @@ export class Provisioner {
       return true;
     });
 
-    if (!held) fail('sandbox_limit_reached', sandboxLimitParams(this.env));
+    if (!held) fail('sandbox_limit_reached', { limit: this.env.MAX_SANDBOXES });
   }
 
   private async provision(creation: SessionCreation) {

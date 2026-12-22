@@ -1,6 +1,6 @@
 /**
  * Path: server/src/environments.ts
- * Used by: server/src/app.ts, server/src/sandbox/sync.ts.
+ * Used by: server/src/app.ts, server/src/prompts/index.ts, server/src/sandbox/sync.ts, server/src/sessions/create.ts, server/src/tools/{environment,secret-requests}.ts.
  * Purpose: Account environments (variables, write-only network secrets, agent receipts), each one sealed record, and the /v1/environments routes. No response carries a network value or placeholder.
  */
 
@@ -75,7 +75,7 @@ function write(db: StateDb, stored: z.input<typeof StoredEnvironment>): Environm
   return view(decode(StoredEnvironment, record));
 }
 
-export const listEnvironments = (db: StateDb): EnvironmentView[] =>
+const listEnvironments = (db: StateDb): EnvironmentView[] =>
   db.sql
     .query<Row, []>('SELECT name, sealed FROM environments ORDER BY name')
     .all()

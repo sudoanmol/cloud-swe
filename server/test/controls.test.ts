@@ -8,7 +8,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { CancelRunResponse, ApiError, OperationReceipt } from '@cloud-swe/protocol';
-import type { Response as WorkerResponse } from 'miniflare';
 
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
@@ -23,7 +22,7 @@ test(
 
     rig.setAnswer(
       (body, request) =>
-        new Promise<WorkerResponse>((resolve) => {
+        new Promise<Response>((resolve) => {
           const finish = () => resolve(modelAnswer(model.id));
           calls.push({ body, finish });
           request.signal.addEventListener('abort', finish, { once: true });

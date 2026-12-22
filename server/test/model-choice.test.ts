@@ -8,11 +8,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { ListSessionsResponse, Session } from '@cloud-swe/protocol';
-import type { AgentChange } from '@earendil-works/pi-durable';
-import type { Response as WorkerResponse } from 'miniflare';
 import { z } from 'zod';
 
-import { chooseModel, effortOf } from '../src/sessions/models.ts';
+import { effortOf } from '../src/sessions/models.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
 import { type Call, callApi, type Json, model, waitFor } from './rig.ts';
@@ -97,7 +95,7 @@ test('a model change reaches the next model request of a run already going', { t
 
   rig.setAnswer(
     (body, request) =>
-      new Promise<WorkerResponse>((resolve) => {
+      new Promise<Response>((resolve) => {
         const finish = (calls: Call[] = []) => resolve(modelAnswer(model.id, calls));
         held.push({ body, finish });
         request.signal.addEventListener('abort', () => finish(), { once: true });
@@ -125,25 +123,6 @@ test('a model change reaches the next model request of a run already going', { t
     for (const pending of held) pending.finish();
     await rig.close();
   }
-});
-
-test('a model change without an effort writes the effort the conversation holds', async () => {
-  const written: AgentChange[] = [];
-
-  const fake = {
-    agent: async () => ({ thinkingLevel: 'xhigh' }),
-    configure: async (change: AgentChange) => {
-      written.push(change);
-    },
-  };
-
-  await chooseModel(fake, { provider: 'anthropic', id: 'claude-haiku-5-5' });
-  await chooseModel(fake, { provider: 'anthropic', id: 'claude-haiku-5-5', effort: 'low' });
-
-  assert.deepEqual(written, [
-    { model: { provider: 'anthropic', modelId: 'claude-haiku-5-5' }, thinkingLevel: 'xhigh' },
-    { model: { provider: 'anthropic', modelId: 'claude-haiku-5-5' }, thinkingLevel: 'low' },
-  ]);
 });
 
 test('an effort outside the protocol is corruption, never read as another', () => {

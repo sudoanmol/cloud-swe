@@ -4,42 +4,43 @@
  * Purpose: Pi content the server doesn't recognise never fails a view.
  */
 
+import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
 import { ListSessionsResponse } from '@cloud-swe/protocol';
 
+import { piFile } from '../src/sessions/host.ts';
+import { forgetMessages } from '../src/sessions/search.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
-import { threadDatabases, waitFor } from './rig.ts';
+import { waitFor } from './rig.ts';
 
 type Message = { role: string; content: unknown; timestamp: unknown };
 
-/** Rewrites each Pi entry's one message through `change`, as a stopped Worker's SQLite files allow. */
-async function rewriteEntries(storage: string, change: (message: Message) => void) {
-  for (const path of await threadDatabases(storage)) {
-    const database = new DatabaseSync(path);
+type Row = { id: number; record: string };
 
-    try {
-      const table = database
-        .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%entries'`)
-        .get();
+/** Rewrites each of the session's Pi entries that holds one message through `change`, while no server has the file open. */
+function rewriteEntries(path: string, change: (message: Message) => void) {
+  const database = new Database(path);
 
-      if (!table) continue;
-      const name = String(table.name);
-      const update = database.prepare(`UPDATE "${name}" SET record = ? WHERE id = ?`);
+  try {
+    const [table] = database
+      .query<{ name: string }, []>(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%entries'`)
+      .all();
 
-      for (const row of database.prepare(`SELECT id, record FROM "${name}"`).all()) {
-        const record = JSON.parse(String(row.record));
-        const [message] = record.model ?? [];
+    assert.ok(table);
+    const update = database.query(`UPDATE "${table.name}" SET record = ? WHERE id = ?`);
 
-        if (!message) continue;
-        change(message);
-        update.run(JSON.stringify(record), Number(row.id));
-      }
-    } finally {
-      database.close();
+    for (const { id, record } of database.query<Row, []>(`SELECT id, record FROM "${table.name}"`).all()) {
+      const entry = JSON.parse(record);
+      const [message] = entry.model ?? [];
+
+      if (!message) continue;
+      change(message);
+      update.run(JSON.stringify(entry), id);
     }
+  } finally {
+    database.close();
   }
 }
 
@@ -56,8 +57,11 @@ test(
 
       let assistants = 0;
 
-      await rig.restart(() =>
-        rewriteEntries(rig.storage, (message) => {
+      // The restarted server copies the messages for the list again, from the rewritten entries.
+      forgetMessages(rig.store(session.id), 1);
+
+      await rig.restart(async () =>
+        rewriteEntries(piFile(rig.dataDir, session.id), (message) => {
           if (message.role === 'user') {
             message.content = [
               null,

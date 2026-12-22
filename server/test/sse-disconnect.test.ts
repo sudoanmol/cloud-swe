@@ -1,7 +1,7 @@
 /**
  * Path: server/test/sse-disconnect.test.ts
  * Used by: bun run test.
- * Purpose: A client that drops its event stream, idle or while a run streams, makes the Worker print nothing.
+ * Purpose: A client that drops its event stream, idle or while a run streams, makes the server log nothing.
  */
 
 import assert from 'node:assert/strict';
@@ -11,10 +11,9 @@ import { setTimeout } from 'node:timers/promises';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { streamedAnswer } from './model-answer.ts';
 import { model, printed, runEnded } from './rig.ts';
-import { PRINT_CONTROL } from './runtime.ts';
 
 test(
-  'a client dropping its event stream, idle or mid-run, makes the Worker print nothing',
+  'a client dropping its event stream, idle or mid-run, makes the server log nothing',
   { timeout: 90_000 },
   async () => {
     const rig = await lifecycleRig({ SSE_HEARTBEAT_MS: '800' });
@@ -25,9 +24,6 @@ test(
       rig.setAnswer(() => streamedAnswer(model.id, chunks, 80));
 
       const output = await printed(async () => {
-        const control = await fetch(new URL(`/test/sessions/${session.id}/print`, rig.base()));
-        assert.equal(control.status, 204);
-
         const idle = await rig.events(session.id);
         assert.equal((await idle.read()).event.kind, 'snapshot');
         await idle.close();
@@ -44,8 +40,7 @@ test(
         await setTimeout(1_000);
       });
 
-      assert.ok(output.includes(PRINT_CONTROL), "the Thread's own output is captured");
-      assert.equal(output.replace(PRINT_CONTROL, '').trim(), '', 'nothing else is printed');
+      assert.equal(output, '');
     } finally {
       await rig.close();
     }

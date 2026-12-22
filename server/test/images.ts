@@ -1,10 +1,11 @@
 /**
  * Path: server/test/images.ts
- * Used by: server/test/attachment-files.test.ts.
- * Purpose: Image files that declare a size: a real header of each type, then random bytes. The server reads only the header.
+ * Used by: server/test/{attachment-files.test,attachments.test,message-records.test,provider-live.test,session-delete.test}.ts.
+ * Purpose: Image files that declare a size, a real header of each type and then random bytes, since the server reads only the header; and one real PNG.
  */
 
 import { randomBytes } from 'node:crypto';
+import { crc32, deflateSync } from 'node:zlib';
 
 export function png(width: number, height: number, padding = 1000) {
   const header = Buffer.alloc(33);
@@ -50,4 +51,31 @@ export function gif(width: number, height: number, padding = 1000) {
   header.writeUInt16LE(height, 8);
 
   return Buffer.concat([header, randomBytes(padding)]);
+}
+
+/** A PNG a model can really look at, all one color. */
+export function solidPng(width: number, height: number, rgb: readonly [number, number, number]) {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const length = Buffer.alloc(4);
+    const crc = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    crc.writeUInt32BE(crc32(body));
+
+    return Buffer.concat([length, body, crc]);
+  };
+
+  // 8 bits a channel, RGB; each row starts with its filter, none.
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2], 8);
+  const row = Buffer.concat([Buffer.from([0]), Buffer.concat(Array.from({ length: width }, () => Buffer.from(rgb)))]);
+
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
 }

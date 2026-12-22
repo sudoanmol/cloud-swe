@@ -94,6 +94,17 @@ const list = (server: TestServer, token: string) =>
 const appQuery = (challenge: string, redirect = APP_REDIRECT_URI) =>
   '?' + new URLSearchParams({ redirect_uri: redirect, code_challenge: challenge, code_challenge_method: 'S256' });
 
+test('a server on localhost, without https, sets a cookie Safari takes', async () => {
+  const server = await testServer({ APP_URL: 'http://localhost:8787' });
+
+  try {
+    const login = await fetch(server.url('/v1/auth/login'), { redirect: 'manual' });
+    assert.match(login.headers.getSetCookie()[0] ?? '', /^cloud-swe-sign-in=.*; Path=\/; HttpOnly; SameSite=Lax$/);
+  } finally {
+    await server.close();
+  }
+});
+
 test('only the allowed GitHub account can sign in and reach the API', async () => {
   const account = github();
   const server = await testServer({}, account.answer);

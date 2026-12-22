@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sessions/conversations.ts
- * Used by: server/src/sessions/thread.ts.
+ * Used by: server/src/sessions/controller.ts.
  * Purpose: Going back in a conversation: forks the active conversation just above an entry and moves the session to the fork, once per operation ID.
  */
 
@@ -11,14 +11,15 @@ import type { Conversation, EntryId } from '@earendil-works/pi-durable';
 
 import { failure, type Result, success } from '../errors.ts';
 import { requestsWorking } from '../follow-ups.ts';
-import type { ToolHost } from '../sandbox/host.ts';
-import { hasCancellation, hasMessage, readRewind, requireSession, writeRewind, writeSession } from '../thread-store.ts';
-import { dropCutRequests } from './cut-requests.ts';
+import { nativeId } from '../pi-harness.ts';
+import { dropCutQuestions } from '../tools/questions.ts';
+import { dropCutSecretRequests } from '../tools/secret-requests.ts';
+import type { MessageHost } from './messages.ts';
 import { writeNotice } from './notice.ts';
-import { nativeId, requireConversation } from './pi.ts';
+import { forgetMessages } from './search.ts';
 
 // Tools that can change files or Git in the sandbox; codemode's scripts call the others.
-const FILE_TOOLS = new Set(['bash', 'bash_background', 'write', 'edit', 'codemode', 'git_clone']);
+const FILE_TOOLS = new Set(['bash', 'bash_background', 'write', 'edit', 'git_clone', 'codemode']);
 
 const FILES_KEPT_NOTICE =
   'The user went back to this point in the conversation. Files and Git in the sandbox were not reverted and may ' +
@@ -57,7 +58,7 @@ async function cutChangedFiles(conversation: Conversation, from: EntryId): Promi
 }
 
 /** A conversation holding the entries above `cut`: a fork at the one just above it, or an empty one. */
-async function forkAbove(host: ToolHost, conversation: Conversation, cut: EntryId): Promise<Conversation> {
+async function forkAbove({ harness }: MessageHost, conversation: Conversation, cut: EntryId): Promise<Conversation> {
   // SAFETY: only an upper bound for the scan; it need not name an entry.
   const below = (cut - 1) as EntryId;
   const above = await conversation.entries({ maxEntryId: below, order: 'descending' }, 1, undefined, BG);
@@ -72,24 +73,24 @@ async function forkAbove(host: ToolHost, conversation: Conversation, cut: EntryI
   if (!model) throw new Error('Missing Pi binding');
   const agent = { model: { provider: model.provider, modelId: model.modelId }, thinkingLevel };
 
-  return (await host.harness.pi()).createConversation({ ownership: { kind: 'ownerless' }, agent }, BG);
+  return (await harness.pi()).createConversation({ ownership: { kind: 'ownerless' }, agent }, BG);
 }
 
-/** Called under the Thread's admission gate, with the session as it is now. */
+/** Called under the session's admission lock, with the session as it is now. */
 export async function rewind(
-  host: ToolHost,
+  host: MessageHost,
   session: Session,
   conversationId: string,
   request: RewindRequest,
 ): Promise<Result<RewindReceipt>> {
-  const { storage } = host;
+  const { store, harness } = host;
   const { operationId, before } = request;
+  const taken = store.operationKind(operationId);
 
-  if ((await hasMessage(storage, operationId)) || (await hasCancellation(storage, operationId)))
-    return failure('operation_conflict');
+  if (taken && taken !== 'rewind') return failure('operation_conflict');
 
   // Before every check below: a retry gets its receipt though the conversation it named is no longer active.
-  const saved = await readRewind(storage, operationId);
+  const saved = store.rewind(operationId);
 
   if (saved) {
     const same = saved.request.conversationId === conversationId && saved.request.before === before;
@@ -105,11 +106,11 @@ export async function rewind(
     IDLE_RUNS.has(session.run.kind) &&
     session.pending.length === 0 &&
     session.compaction === null &&
-    !requestsWorking(storage) &&
-    !(await host.harness.session(conversationId).busy());
+    !requestsWorking(store) &&
+    !(await harness.busy(conversationId));
 
   if (!idle) return failure('session_not_idle');
-  const conversation = await requireConversation(host.harness, conversationId);
+  const conversation = await harness.requireConversation(conversationId);
   const cut = await visibleEntry(conversation, before);
 
   if (cut === undefined) return failure('entry_not_found');
@@ -121,7 +122,7 @@ export async function rewind(
   const forkId = String(fork.id);
 
   if (await cutChangedFiles(conversation, cut))
-    await writeNotice(host.harness, forkId, `rewind:${operationId}`, FILES_KEPT_NOTICE);
+    await writeNotice(harness, forkId, `rewind:${operationId}`, FILES_KEPT_NOTICE);
 
   const operation = RewindOperation.parse({
     request: { operationId, conversationId, before },
@@ -135,12 +136,18 @@ export async function rewind(
     },
   });
 
-  await storage.transaction(async (tx) => {
-    const stored = await requireSession(tx);
+  store.transaction(() => {
+    store.saveRewind(operation);
+    store.saveSession({
+      ...store.requireSession(),
+      runtime: { conversationId: forkId, rewoundAt: operation.receipt.acceptedAt },
+    });
 
-    await writeRewind(tx, operation);
-    await writeSession(tx, { ...stored, runtime: { conversationId: forkId, rewoundAt: operation.receipt.acceptedAt } });
-    await dropCutRequests(tx, Number(before));
+    // A request filed when the conversation's newest entry was the cut one or a later one was asked in the part that is
+    // gone.
+    dropCutQuestions(store, Number(before));
+    dropCutSecretRequests(store, Number(before));
+    forgetMessages(store, Number(before));
   });
 
   return success(RewindReceipt.parse(operation.receipt));

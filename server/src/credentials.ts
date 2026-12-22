@@ -1,6 +1,6 @@
 /**
  * Path: server/src/credentials.ts
- * Used by: server/src/{app,services}.ts, server/src/sandbox/host.ts.
+ * Used by: server/src/{app,services}.ts, server/src/sandbox/host.ts, server/src/sessions/{host,models}.ts.
  * Purpose: The account's credentials and their /v1/credentials routes: each provider's model key, the GitHub identity, and the GitHub App tokens, which are cached in memory only. Never exposes a key or token through the API.
  */
 

@@ -1,24 +1,21 @@
 /**
  * Path: server/test/database.test.ts
  * Used by: bun run test.
- * Purpose: The main database keeps its rows across a restart, writes all of a change or none of it, and opens a sealed value only as what it was sealed as. Pi keeps a conversation in SQLite on Bun, and finishes a run the last process left.
+ * Purpose: The main database keeps its rows across a restart, writes all of a change or none of it, and opens a sealed value only as what it was sealed as.
  */
 
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
-import { createModels } from '@earendil-works/pi-ai/models';
-import { fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai/providers/faux';
-import { createRegistry, Harness } from '@earendil-works/pi-durable';
-import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
-
 import { StateDb } from '../src/db/state.ts';
 import { Vault } from '../src/db/vault.ts';
 import { readEnv } from '../src/env.ts';
+import { Services } from '../src/services.ts';
+import { fakeSession, storedSession } from './fakes.ts';
+import { settings } from './server.ts';
 
 const KEY = 'ab'.repeat(32);
 
@@ -49,22 +46,27 @@ test('a sealed value opens only under its own name and key, unchanged', () => {
 test('the database keeps its rows when reopened, undoes a failed change, and refuses a newer one', () =>
   withFolder((folder) => {
     const path = join(folder, 'state.db');
-    const add = (db: StateDb, id: string) => db.sql.query("INSERT INTO sessions (id, record) VALUES (?, '{}')").run(id);
+    const kept = fakeSession();
     const ids = (db: StateDb) => db.sql.query<{ id: string }, []>('SELECT id FROM sessions').all();
+
     let db = new StateDb(path, KEY);
-    db.transaction(() => add(db, 'kept'));
+    // 2 is FULL: a commit outlives a power cut, not only a crash of the process.
+    assert.deepEqual(db.sql.query('PRAGMA synchronous').get(), { synchronous: 2 });
+    storedSession(kept, db);
+
     assert.throws(
       () =>
         db.transaction(() => {
-          add(db, 'undone');
+          storedSession(fakeSession(), db);
           throw new Error('stop');
         }),
       /stop/,
     );
+
     db.close();
 
     db = new StateDb(path, KEY);
-    assert.deepEqual(ids(db), [{ id: 'kept' }]);
+    assert.deepEqual(ids(db), [{ id: kept.id }]);
     db.sql.run('PRAGMA user_version = 1000');
     db.close();
     assert.throws(() => new StateDb(path, KEY), /newer server/);
@@ -79,59 +81,32 @@ test('a missing or malformed setting stops the server by name, without its value
       !error.message.includes('DATA_DIR') &&
       !error.message.includes('not-a-key'),
   );
+
+  const good = { ...settings, DATA_DIR: '/data' };
+  assert.equal(readEnv(good).MAX_SANDBOXES, 4);
+  assert.equal(readEnv({ ...good, APP_URL: 'http://localhost:8787/' }).APP_URL, 'http://localhost:8787');
+
+  for (const [name, value] of Object.entries({
+    APP_URL: 'http://cloud-swe.test',
+    GITHUB_APP_PRIVATE_KEY: 'not a PEM',
+    WORKSPACE_TEMPLATES: ',',
+    MODEL_ID: 'gpt-1',
+    MAX_SANDBOXES: 'four',
+    ARCHIVE_RETENTION_DAYS: '-1',
+    SSE_HEARTBEAT_MS: '0',
+  }))
+    assert.throws(() => readEnv({ ...good, [name]: value }), { message: `Missing or malformed settings: ${name}` });
 });
 
-test('Pi answers over SQLite on Bun, and a reopened database finishes the run the last process left', () =>
+test('a server without its main database never starts an empty one beside chats that are there', () =>
   withFolder(async (folder) => {
-    const faux = fauxProvider();
-    const models = createModels();
-    models.setProvider(faux.provider);
-    const model = faux.getModel();
-
-    const open = async () =>
-      Harness.open(
-        await openNodeSqliteStorage(join(folder, 'session.db'), { prefix: 'pi_' }),
-        { models, registry: createRegistry() },
-        BG,
-      );
-
-    const agent = { model: { provider: model.provider, modelId: model.id } };
-    let pi = await open();
-    let asked = () => {};
-    const called = new Promise<void>((resolve) => (asked = resolve));
-
-    faux.setResponses([
-      fauxAssistantMessage('first answer'),
-      // The model never answers this process: closing it ends the request.
-      (_context, options) =>
-        new Promise((_resolve, reject) => {
-          options?.signal?.addEventListener('abort', () => reject(new Error('closed')), { once: true });
-          asked();
-        }),
-    ]);
-
-    const root = await pi.root(BG, { agent });
-    const first = await root.submit({ type: 'input', content: 'one', requestId: 'one' }, BG);
-    assert.equal((await first.wait(BG)).status, 'done');
-    await root.submit({ type: 'input', content: 'two', requestId: 'two' }, BG);
-    await called;
-    await pi.close(BG);
-
-    faux.setResponses([fauxAssistantMessage('second answer')]);
-    pi = await open();
-
-    try {
-      const reopened = await pi.root(BG);
-      pi.resume();
-      const again = await reopened.submit({ type: 'input', content: 'two', requestId: 'two' }, BG);
-      assert.equal((await again.wait(BG)).status, 'done');
-      const page = await reopened.commit((tx) => tx.scanEntries({ conversationId: reopened.id }, 100), BG);
-      const text = JSON.stringify(page.items.map((entry) => entry.model));
-
-      for (const said of ['one', 'first answer', 'two', 'second answer']) {
-        assert.equal(text.split(`"${said}"`).length - 1, 1, `${said} is in the transcript once`);
-      }
-    } finally {
-      await pi.close(BG);
-    }
+    const env = readEnv({ ...settings, DATA_DIR: folder });
+    const chat = join(folder, 'sessions', `${crypto.randomUUID()}.db`);
+    await mkdir(join(folder, 'sessions'));
+    // An empty folder is a first start, or one whose last chat is gone.
+    await new Services(env).close();
+    await rm(join(folder, 'state.db'));
+    await writeFile(chat, 'a chat');
+    assert.throws(() => new Services(env), /state\.db is missing/);
+    assert.equal(await readFile(chat, 'utf8'), 'a chat');
   }));

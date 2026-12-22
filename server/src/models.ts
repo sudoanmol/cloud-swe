@@ -1,6 +1,6 @@
 /**
  * Path: server/src/models.ts
- * Used by: server/src/app.ts.
+ * Used by: server/src/app.ts, server/src/sessions/{controller,create,models,setup}.ts.
  * Purpose: The model catalog: each provider's allowlisted models as Pi knows them, the usable context and efforts each has, the configured default, and GET /v1/models.
  */
 
@@ -12,6 +12,7 @@ import { googleProvider } from '@earendil-works/pi-ai/providers/google';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import type { Hono } from 'hono';
 
+import type { Env } from './env.ts';
 import type { Services } from './services.ts';
 
 // Every request carries the whole conversation, so Pi compacts against this instead of a larger catalog window. It is the
@@ -71,10 +72,16 @@ export const fitsModel = ({ provider, id, effort }: ModelChoice): boolean =>
 export const nearestEffort = ({ provider, id }: ModelChoice, effort: ThinkingEffort): ThinkingEffort =>
   ThinkingEffort.parse(clampThinkingLevel(requireModel(provider, id), effort));
 
-/** The configured default model, whose provider is the one that lists it; undefined when none does. */
-export const configuredModel = (id: string): ModelChoice | undefined =>
-  ModelProvider.options.map((provider) => ModelChoice.safeParse({ provider, id })).find((parsed) => parsed.success)
-    ?.data;
+/** The configured default model, whose provider is the one that lists it. */
+export function configuredModel(id: Env['MODEL_ID']): ModelChoice {
+  for (const provider of ModelProvider.options) {
+    const { data } = ModelChoice.safeParse({ provider, id });
+
+    if (data) return data;
+  }
+
+  throw new Error(`No provider lists the model ${id}`);
+}
 
 export function modelRoutes(app: Hono, { credentials }: Services) {
   app.get('/v1/models', (c) => {

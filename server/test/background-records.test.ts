@@ -68,14 +68,8 @@ test('every stored state has its public state', () => {
 
   assert.deepEqual(exited.state === 'exited' && [exited.termination, exited.stoppedBy], ['exit', null]);
 
-  for (const record of [
-    { ...output, kind: 'lost', identity, reason: 'gone' },
-    { kind: 'not_started', identity, reason: 'gone' },
-  ] as const) {
-    const lost = view(record, { endedAt });
-
-    assert.deepEqual(lost.state === 'lost' && [lost.reason, lost.endedAt], ['gone', endedAt]);
-  }
+  const lost = view({ ...output, kind: 'lost', identity, reason: 'gone' }, { endedAt });
+  assert.deepEqual(lost.state === 'lost' && [lost.reason, lost.endedAt], ['gone', endedAt]);
 });
 
 test('a long command is cut to the preview limit without splitting a character', () => {
@@ -153,9 +147,8 @@ test('a saved tail holds at most 8 KB of UTF-8 and starts on a character boundar
 });
 
 test('judge enforces production silence and stop limits with a synthetic clock', () => {
-  // The limits production uses when no timing binding is set.
-  const WATCHING = watchingLimits({});
-  const STOPPING = stoppingLimits({});
+  const WATCHING = watchingLimits({ COMMAND_SILENCE_MS: 15_000 });
+  const STOPPING = stoppingLimits({ COMMAND_STOP_MS: 5_000 });
   const base = 1_000_000;
   const running = CommandRecord.parse({ ...open, kind: 'running', heartbeat: 3, lastSeenAt: base });
   assert.ok(isOpenRecord(running));

@@ -1,9 +1,13 @@
 /**
  * Path: server/src/env.ts
- * Used by: server/src/{credentials,github,index,services}.ts, server/src/prompts/index.ts, server/src/sandbox/{host,remote}.ts, server/src/sessions/{attachments,catalog,create,deletion,file-deletes,keep-alive,routes,summary,thread,title,workspace-lifecycle,workspace-ready}.ts, server/src/tools/{environment,secret-requests}.ts, server/src/workspaces/{docker,e2b,index,lifecycle,provision,settings,sweep}.ts.
+ * Used by: server/src/{auth,credentials,github,index,models,services}.ts, server/src/sandbox/{command-records,host,remote}.ts, server/src/sessions/{create,host,title}.ts, server/src/workspaces/{docker,e2b,index,lifecycle,provision,settings,sweep}.ts.
  * Purpose: The server's settings, read from the process environment once at startup, where a missing or malformed one stops it.
  */
 
+import { createPrivateKey } from 'node:crypto';
+
+import { ARCHIVE_RETENTION_DAYS, MODEL_IDS, TemplateName } from '@cloud-swe/protocol';
+import { SIGN_IN_CODE_TTL_SECONDS } from '@cloud-swe/protocol/credentials';
 import { z } from 'zod';
 
 import { MasterKey } from './db/vault.ts';
@@ -12,26 +16,49 @@ const required = z.string().min(1);
 
 const optional = z.string().optional();
 
+const positive = (fallback: number) => z.coerce.number().positive().default(fallback);
+
+/** Whether clients reach the server over https, or on this machine alone, as in local dev. */
+function isSafeAddress(address: string): boolean {
+  const { protocol, hostname } = new URL(address);
+
+  return protocol === 'https:' || (protocol === 'http:' && ['localhost', '127.0.0.1'].includes(hostname));
+}
+
+function isPrivateKey(pem: string): boolean {
+  try {
+    return createPrivateKey(pem).type === 'private';
+  } catch {
+    return false;
+  }
+}
+
 const Env = z.object({
   // Where state.db, the sessions' own databases and the image attachments are kept.
   DATA_DIR: required,
   // Encrypts every stored key and secret (db/vault.ts). Losing it means entering them all again.
   MASTER_KEY: MasterKey,
-  // The https address clients reach the server at. GitHub's sign-in callback is under it.
-  APP_URL: z.url().transform((url) => url.replace(/\/$/, '')),
+  // The https address clients reach the server at, or http on localhost. GitHub's sign-in callback is under it.
+  APP_URL: z
+    .url()
+    .refine(isSafeAddress)
+    .transform((url) => url.replace(/\/$/, '')),
   PORT: z.coerce.number().int().min(0).max(65_535).default(8787),
   // Only the GitHub account with this ID may sign in.
   GITHUB_ALLOWED_USER_ID: required,
   // The GitHub App: OAuth sign-in (client ID and secret) and installation tokens (client ID and PKCS#8 private key).
   GITHUB_APP_CLIENT_ID: required,
   GITHUB_APP_CLIENT_SECRET: required,
-  GITHUB_APP_PRIVATE_KEY: required,
+  GITHUB_APP_PRIVATE_KEY: z.string().refine(isPrivateKey),
   // `docker` is the test double inside `bun run test`; everything else runs on E2B.
   WORKSPACE_BACKEND: z.enum(['docker', 'e2b']).default('e2b'),
   // Comma-separated E2B template names sessions may request.
-  WORKSPACE_TEMPLATES: required,
-  // The default model for a session that names none; one of MODEL_IDS. It runs at DEFAULT_EFFORT.
-  MODEL_ID: z.string().default('claude-opus-5-6'),
+  WORKSPACE_TEMPLATES: z
+    .string()
+    .transform((names) => names.split(',').map((name) => name.trim()))
+    .pipe(z.tuple([TemplateName], TemplateName)),
+  // The default model for a session that names none. It runs at DEFAULT_EFFORT.
+  MODEL_ID: z.enum(Object.values(MODEL_IDS).flat()).default('claude-opus-5-6'),
   // Each provider's key while no client has set one (credentials.ts).
   ANTHROPIC_API_KEY: optional,
   GEMINI_API_KEY: optional,
@@ -41,22 +68,27 @@ const Env = z.object({
   DOCKER_SANDBOX_TOKEN: optional,
   // Enables the web_search and web_fetch tools; never enters a sandbox.
   FIRECRAWL_API_KEY: optional,
-  // Optional numbers, read with their production defaults through workspaces/settings.ts; tests shorten the timings.
-  MAX_SANDBOXES: optional,
-  SANDBOX_DELETE_AFTER_DAYS: optional,
-  KEEPALIVE_INTERVAL_SECONDS: optional,
-  SANDBOX_STATE_CACHE_MS: optional,
-  COMMAND_SILENCE_MS: optional,
-  COMMAND_STOP_MS: optional,
-  COMMAND_RECONCILE_MS: optional,
-  COMMAND_CONFIRM_MS: optional,
-  BACKGROUND_START_WAIT_MS: optional,
-  SIGN_IN_CODE_TTL_SECONDS: optional,
-  DELIVERY_INTERVAL_MS: optional,
-  SSE_HEARTBEAT_MS: optional,
-  TITLE_TIMEOUT_MS: optional,
-  ARCHIVE_RETENTION_DAYS: optional,
-  SESSION_DELETE_RETRY_SECONDS: optional,
+  // Running sandboxes allowed at once.
+  MAX_SANDBOXES: z.coerce.number().int().positive().default(4),
+  // A sandbox is deleted after this long without activity, and an archived session this long after it was archived.
+  SANDBOX_DELETE_AFTER_DAYS: positive(7),
+  ARCHIVE_RETENTION_DAYS: positive(ARCHIVE_RETENTION_DAYS),
+  // How often an active run renews its sandbox's deadline (workspaces/settings.ts).
+  KEEPALIVE_INTERVAL_SECONDS: positive(120),
+  // Timings only tests change, to avoid waiting on real clocks.
+  SANDBOX_STATE_CACHE_MS: positive(15_000),
+  COMMAND_SILENCE_MS: positive(15_000),
+  COMMAND_STOP_MS: positive(5_000),
+  COMMAND_RECONCILE_MS: positive(5_000),
+  COMMAND_CONFIRM_MS: positive(2_000),
+  BACKGROUND_START_WAIT_MS: positive(5_000),
+  SIGN_IN_CODE_TTL_SECONDS: positive(SIGN_IN_CODE_TTL_SECONDS),
+  DELIVERY_INTERVAL_MS: positive(15_000),
+  SSE_HEARTBEAT_MS: positive(15_000),
+  // How long a session waits for a model's title before it keeps the provisional one.
+  TITLE_TIMEOUT_MS: positive(30_000),
+  // How long a code-mode script may compute in all; waiting on its tools doesn't count.
+  SCRIPT_COMPUTE_MS: positive(30_000),
 });
 
 export type Env = z.output<typeof Env>;

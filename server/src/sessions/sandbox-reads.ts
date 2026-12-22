@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sessions/sandbox-reads.ts
- * Used by: server/src/sessions/{routes,thread}.ts.
+ * Used by: server/src/sessions/{controller,routes}.ts.
  * Purpose: The app's read-only looks into a session's sandbox, its files and its repositories' changes, each one client activity that wakes a sleeping sandbox under the cap.
  */
 
@@ -9,12 +9,9 @@ import type { WorkspaceRecord } from '@cloud-swe/protocol/storage';
 
 import { failure, logFault, type Result } from '../errors.ts';
 import { readChanges, readRefs } from '../git/changes.ts';
-import { readRepos } from '../repos.ts';
 import { listDirectory, readFileText, searchFiles } from '../sandbox/files.ts';
-import { type ToolHost, withClientActivity } from '../sandbox/host.ts';
+import type { ToolHost } from '../sandbox/host.ts';
 import { resyncSandbox } from '../sandbox/sync.ts';
-import { requireSession } from '../thread-store.ts';
-import { sandboxLimitParams } from '../workspaces/settings.ts';
 
 export type SandboxRead =
   | { kind: 'list'; path: string }
@@ -29,7 +26,7 @@ async function inRepo<T>(
   path: string | undefined,
   read: (repo: string) => Promise<Result<T>>,
 ): Promise<Result<T>> {
-  const repos = await readRepos(host.storage);
+  const repos = host.store.repos();
   const repo = path === undefined ? repos.find((each) => each.base) : repos.find((each) => each.path === path);
 
   return repo ? read(repo.path) : failure('repo_not_found');
@@ -59,14 +56,15 @@ function run(host: ToolHost, workspace: WorkspaceRecord, read: SandboxRead): Pro
  * still use them, so the sandbox is synced alongside the read. A sync that fails never fails the read.
  */
 export async function sandboxRead(host: ToolHost, read: SandboxRead): Promise<Result<unknown>> {
-  const done = await withClientActivity(host, async (workspace) => {
+  const { id, workspace: bound } = host.store.requireSession();
+
+  const done = await host.workspaces.whileActive(id, bound.id, async (workspace) => {
     const synced = resyncSandbox(host).catch(() => undefined);
 
     try {
       return await run(host, workspace, read);
     } catch (error) {
-      const session = await requireSession(host.storage);
-      logFault('Sandbox read failed', error instanceof Error ? error : new Error('Unknown error'), session.id);
+      logFault('Sandbox read failed', error instanceof Error ? error : new Error('Unknown error'), id);
 
       return failure('sandbox_unreachable');
     } finally {
@@ -76,7 +74,7 @@ export async function sandboxRead(host: ToolHost, read: SandboxRead): Promise<Re
 
   if (done.ok) return done.value;
 
-  if (done.reason === 'limit') return failure('sandbox_limit_reached', sandboxLimitParams(host.env));
+  if (done.reason === 'limit') return failure('sandbox_limit_reached', { limit: host.env.MAX_SANDBOXES });
 
   return failure(done.reason === 'expired' ? 'sandbox_deleted' : 'sandbox_unreachable');
 }

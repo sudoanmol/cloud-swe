@@ -1,6 +1,6 @@
 /**
  * Path: server/src/repos.ts
- * Used by: server/src/git/tools.ts, server/src/prompts/index.ts, server/src/sessions/{projection,sandbox-reads,title,workspace-ready}.ts.
+ * Used by: server/src/git/tools.ts, server/src/prompts/index.ts, server/src/sessions/workspace-ready.ts.
  * Purpose: The session's repository inventory, and the session's short ID that ends its suggested branch names.
  */
 

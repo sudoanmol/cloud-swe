@@ -17,7 +17,7 @@ import { DockerExecResult } from '../src/workspaces/docker.ts';
 import { networkEnv, setHeaders } from './sandbox-network.ts';
 import { track } from './sandbox-state.ts';
 
-// The Worker's own bounds on what it accepts back.
+// The server's own bounds on what it accepts back.
 const STDOUT_LIMIT = DockerExecResult.shape.stdout.maxLength ?? 0;
 const TEXT_LIMIT = FileContent.shape.content.maxLength ?? 0;
 

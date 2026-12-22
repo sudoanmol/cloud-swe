@@ -1,6 +1,6 @@
 /**
  * Path: server/src/scheduler.ts
- * Used by: server/src/services.ts, server/src/sandbox/{command-lifecycle,host}.ts.
+ * Used by: server/src/services.ts, server/src/sandbox/{command-lifecycle,host}.ts, server/src/sessions/controller.ts.
  * Purpose: Work the server repeats on a timer. Nothing about a job is stored: after a restart, whoever owns the work it was doing starts it again.
  */
 
@@ -29,6 +29,11 @@ export class Job {
   watch(): void {
     if (this.running) this.again = true;
     else this.arm(this.firstAfterMs);
+  }
+
+  /** Whether a run is planned or going on. */
+  get active(): boolean {
+    return this.timer !== undefined || this.running !== undefined;
   }
 
   /** Runs the step no more, and waits for one that is running. */

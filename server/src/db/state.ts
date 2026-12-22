@@ -1,6 +1,6 @@
 /**
  * Path: server/src/db/state.ts
- * Used by: server/src/{attachments,auth,credentials,environments,services,session-store}.ts, server/src/sandbox/{background,command-records,sync}.ts, server/src/workspaces/{lifecycle,provision,store,sweep}.ts.
+ * Used by: server/src/{attachments,auth,credentials,environments,follow-ups,services,session-store}.ts, server/src/sandbox/{background,command-records,sync}.ts, server/src/sessions/{cancellation,create,host,list,messages,search}.ts, server/src/workspaces/{lifecycle,provision,store,sweep}.ts.
  * Purpose: The main SQLite database (state.db): opening and migrating it, transactions, and JSON and sealed columns.
  */
 
@@ -20,7 +20,9 @@ export class StateDb {
     this.vault = new Vault(masterKey);
     this.sql = new Database(path, { create: true, strict: true });
     this.sql.run('PRAGMA journal_mode = WAL');
-    this.sql.run('PRAGMA synchronous = NORMAL');
+    // Every commit reaches the disk before the server acts on it. NORMAL may lose the newest when the machine loses
+    // power: a command whose record is lost after its dispatch would run twice.
+    this.sql.run('PRAGMA synchronous = FULL');
     this.sql.run('PRAGMA busy_timeout = 5000');
     this.sql.run('PRAGMA foreign_keys = ON');
     this.migrate();
@@ -60,3 +62,6 @@ export const decode = <S extends z.ZodType>(schema: S, json: string): z.output<S
 /** The JSON to store for a record, checked by its schema first. */
 export const encode = <S extends z.ZodType>(schema: S, record: z.input<S>): string =>
   JSON.stringify(schema.parse(record));
+
+/** Whether a retry asks what the stored request asked. Both were read by one schema, so their keys are in one order. */
+export const sameRequest = <T>(stored: T, retried: T) => JSON.stringify(stored) === JSON.stringify(retried);

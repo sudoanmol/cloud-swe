@@ -74,7 +74,7 @@ test("a deleted session's sandboxes go to the sweep, and nothing written late br
   const db = memoryDb();
   const creation = admitted(db);
   adoptWorkspace(db, entry(creation));
-  const replacement = admitReplacement(db, { MAX_SANDBOXES: '5' }, creation.sessionId, creation.workspaceId);
+  const replacement = admitReplacement(db, { MAX_SANDBOXES: 5 }, creation.sessionId, creation.workspaceId);
   assert.ok(replacement.ok);
 
   releaseSession(db, creation.sessionId);
@@ -111,14 +111,14 @@ test('retried messages share one replacement, which needs a slot of its own', ()
   adoptWorkspace(db, entry(creation, 'deleted'));
   const other = admitted(db);
 
-  const replace = (max: string) =>
+  const replace = (max: number) =>
     admitReplacement(db, { MAX_SANDBOXES: max }, creation.sessionId, creation.workspaceId);
 
-  assert.deepEqual(replace('1'), { ok: false, reason: 'limit' });
+  assert.deepEqual(replace(1), { ok: false, reason: 'limit' });
   assert.equal(readReplacement(db, creation.workspaceId), undefined);
-  const first = replace('2');
+  const first = replace(2);
   assert.ok(first.ok);
-  assert.deepEqual(replace('1'), first, 'a stored one is not counted against itself');
+  assert.deepEqual(replace(1), first, 'a stored one is not counted against itself');
   assert.equal(first.creation.sessionId, creation.sessionId);
   assert.notEqual(first.creation.workspaceId, creation.workspaceId);
   assert.ok(holdsProvisioning(db, other.workspaceId));

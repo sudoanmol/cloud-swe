@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sessions/notice.ts
- * Used by: server/src/sessions/{cancellation,conversations,messages,projection,summary,transcript,workspace-ready}.ts.
+ * Used by: server/src/sessions/{cancellation,conversations,messages,projection,search,transcript,workspace-ready}.ts.
  * Purpose: Server-written notices for the model (a replaced sandbox, or a follow-up a cancellation withdrew) and the native Pi entry that carries them.
  */
 
@@ -13,9 +13,8 @@ import {
   type EntryRecord,
   ResetEntry,
 } from '@earendil-works/pi-durable';
-import type { PiHarness } from 'agents/harness/pi';
 
-import { requireConversation } from './pi.ts';
+import type { LocalPiHarness } from '../pi-harness.ts';
 
 // Not `pi.*`: an application kind. The entry's model message is the notice; clients never see it.
 export const NOTICE_KIND = 'cloud-swe.notice';
@@ -45,12 +44,6 @@ export async function newestMessageTimes(conversation: Pick<Conversation, 'entri
     page = await conversation.entries({ order: 'descending' }, 16, page.next, BG);
   }
 }
-
-// Request IDs of notice writes. They share Pi's request namespace with message operations.
-const NOTICE_PREFIX = 'notice:';
-
-/** Whether a Pi request ID is a notice write rather than a message. */
-export const isNotice = (requestId: string) => requestId.startsWith(NOTICE_PREFIX);
 
 /**
  * The text the model sees once after its sandbox was deleted and replaced.
@@ -96,14 +89,15 @@ export function sandboxReplacedNotice(repos: readonly string[], background: read
  * Adds model-only context to the conversation as a passive write: it is in the model's context without being anyone's
  * message. `key` makes the write idempotent, so a retry never adds it twice.
  */
-export async function writeNotice(harness: PiHarness, conversationId: string, key: string, notice: string) {
+export async function writeNotice(harness: LocalPiHarness, conversationId: string, key: string, notice: string) {
   const entry: EntryDraft = {
     kind: NOTICE_KIND,
     data: {},
     model: [{ role: 'user', content: notice, timestamp: Date.now() }],
   };
 
-  const conversation = await requireConversation(harness, conversationId);
+  const conversation = await harness.requireConversation(conversationId);
 
-  await conversation.submit({ type: 'write', requestId: NOTICE_PREFIX + key, entry }, BG);
+  // Notices share Pi's request namespace with messages, whose IDs are plain UUIDs.
+  await conversation.submit({ type: 'write', requestId: `notice:${key}`, entry }, BG);
 }

@@ -1,6 +1,6 @@
 /**
  * Path: server/src/workspaces/lifecycle.ts
- * Used by: server/src/services.ts, server/src/sandbox/host.ts.
+ * Used by: server/src/services.ts, server/src/sandbox/host.ts, server/src/sessions/host.ts.
  * Purpose: Each session's sandbox through its life: the slot it takes under the cap, its live state, resume, replacement, keep-alive and idle deadline.
  */
 
@@ -16,7 +16,7 @@ import { logFault } from '../errors.ts';
 import { WorkspaceError } from './errors.ts';
 import { inspectWorkspace, renewWorkspace, resumeWorkspace, settle, waitForWorkspace } from './index.ts';
 import { admitReplacement, atCapacity, Provisioner, type ReplacementRefusal } from './provision.ts';
-import { timingSettings, workspaceSettings } from './settings.ts';
+import { sandboxTtls } from './settings.ts';
 import { changeWorkspace, listWorkspaces, readWorkspace, sessionCreation, writeWorkspace } from './store.ts';
 
 type State = Session['workspace']['state'];
@@ -127,7 +127,7 @@ export class Workspaces {
     flight.moves++;
 
     try {
-      return await failure(resumeWorkspace(this.env, entry.sandboxId, workspaceSettings(this.env).ttlSeconds));
+      return await failure(resumeWorkspace(this.env, entry.sandboxId, sandboxTtls(this.env).active));
     } finally {
       flight.open--;
       flight.moves++;
@@ -167,7 +167,7 @@ export class Workspaces {
     if (this.waking.has(entry.id)) return 'starting';
     const hit = this.checked.get(entry.id);
 
-    if (!fresh && hit && Date.now() - hit.at < timingSettings(this.env).sandboxStateCacheMs) return hit.state;
+    if (!fresh && hit && Date.now() - hit.at < this.env.SANDBOX_STATE_CACHE_MS) return hit.state;
 
     return this.inspect(entry);
   }
@@ -252,7 +252,7 @@ export class Workspaces {
     } finally {
       // When this fails the sandbox keeps the deadline it had, and the answer doesn't depend on it. The idle TTL is
       // never shorter than a run's own deadline in practice: both are three keep-alive intervals up to ten minutes.
-      await failure(renewWorkspace(this.env, entry.sandboxId, workspaceSettings(this.env).idleTtlSeconds));
+      await failure(renewWorkspace(this.env, entry.sandboxId, sandboxTtls(this.env).idle));
     }
   }
 
@@ -371,7 +371,7 @@ export class Workspaces {
 
     const failed = active
       ? await this.resumeAtProvider(entry)
-      : await failure(renewWorkspace(this.env, entry.sandboxId, workspaceSettings(this.env).idleTtlSeconds));
+      : await failure(renewWorkspace(this.env, entry.sandboxId, sandboxTtls(this.env).idle));
 
     if (failed) {
       const live = await this.inspect(entry);

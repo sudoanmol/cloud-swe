@@ -24,7 +24,7 @@ nonisolated struct SetModelCredentialRequest: Hashable, Sendable, Encodable {
     var key: String
 }
 
-/// `GET /v1/auth/token` and `POST /v1/auth/exchange`: the token the app sends as `Authorization: Bearer <token>`.
+/// `POST /v1/auth/exchange`: the token the app sends as `Authorization: Bearer <token>`.
 nonisolated struct AuthToken: Hashable, Sendable, Codable {
     let token: String
 }

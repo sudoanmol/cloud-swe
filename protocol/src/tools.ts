@@ -26,7 +26,7 @@ export const RemoteFileInfo = z.strictObject({
   mtimeMs: z.number().finite(),
 });
 
-// Our own bound on any file written or read as bytes, so one call can't hold the Worker's memory.
+// Our own bound on any file written or read as bytes, so one call can't take the server's memory.
 export const MAX_FILE_BYTES = 5_242_880;
 
 export const FileContent = z.strictObject({ content: z.string().max(400_000) });

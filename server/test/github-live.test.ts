@@ -13,10 +13,10 @@ import { z } from 'zod';
 
 import { appInstallations, github, GitHubError, githubJson, mintInstallationToken } from '../src/github.ts';
 import { branchSuffix } from '../src/repos.ts';
-import { createSession, getSession, gitWorker, send } from './git-env.ts';
+import { createSession, getSession, gitServer, send } from './git-env.ts';
 import { toolResults } from './provider-request.ts';
 import { type Call, runEnded, waitFor } from './rig.ts';
-import { forwardOutbound } from './runtime.ts';
+import { realFetch } from './server.ts';
 
 // Public, owned by the project's owner and set aside for this; the App is installed with contents and pull requests write.
 const OWNER = 'sudoanmol';
@@ -86,7 +86,7 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
   // The key spans many lines; parsing it proves it reached the container whole.
   assert.equal(createPrivateKey(key).asymmetricKeyType, 'rsa');
   const app = { GITHUB_APP_CLIENT_ID: process.env.GITHUB_APP_CLIENT_ID ?? '', GITHUB_APP_PRIVATE_KEY: key };
-  // The test reads GitHub with its own installation token, minted the way the Worker mints one.
+  // The test reads GitHub with its own installation token, minted the way the server mints one.
   const installation = (await appInstallations(app)).get(OWNER);
   assert.ok(installation, "the GitHub App is installed on the scratch repository's account");
   const { token } = await mintInstallationToken(app, installation);
@@ -94,14 +94,17 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
   const main = await readBranch(token, 'main');
   const calls: Call[][] = [];
   const bodies: string[] = [];
-  let worker: Awaited<ReturnType<typeof gitWorker>> | undefined;
+  let server: Awaited<ReturnType<typeof gitServer>> | undefined;
   let workspace: string | undefined;
   let suffix: string | undefined;
 
   try {
-    const settings: Record<string, string> = cloud ? { WORKSPACE_BACKEND: 'e2b', WORKSPACE_TEMPLATES: template } : {};
-    worker = await gitWorker({ appSettings: app, handle: forwardOutbound }, calls, bodies, settings);
-    const { api } = worker;
+    const settings: Record<string, string> = cloud
+      ? { WORKSPACE_BACKEND: 'e2b', WORKSPACE_TEMPLATES: template, E2B_API_KEY: e2bKey ?? '' }
+      : {};
+
+    server = await gitServer({ appSettings: app, handle: realFetch }, calls, bodies, settings);
+    const { api } = server;
     const session = await createSession(api, `https://github.com/${SLUG}`, template);
     workspace = session.workspace.id;
     suffix = branchSuffix(session.id);
@@ -204,7 +207,7 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
       assert.equal(await readBranch(token, base), null);
     });
   } finally {
-    await worker?.close();
+    await server?.close();
 
     if (cloud && workspace) await killSandboxes(workspace);
 

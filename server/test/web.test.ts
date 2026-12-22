@@ -25,10 +25,14 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
+const answerFetch = (answer: (input: string | URL | Request, init?: RequestInit) => Promise<Response>) => {
+  globalThis.fetch = Object.assign(answer, { preconnect: realFetch.preconnect });
+};
+
 function upstream(respond: (call: Call) => Response) {
   const calls: Call[] = [];
 
-  globalThis.fetch = async (input, init) => {
+  answerFetch(async (input, init) => {
     const call: Call = {
       url: String(input),
       auth: new Headers(init?.headers).get('Authorization'),
@@ -38,7 +42,7 @@ function upstream(respond: (call: Call) => Response) {
     calls.push(call);
 
     return respond(call);
-  };
+  });
 
   return { calls };
 }
@@ -146,9 +150,9 @@ test('upstream failures and scrape errors become fixed messages that never echo 
   assert.match(notFound.text, /HTTP 404/);
   assert.deepEqual(notFound.structured, { pages: [{ url: page.urls[0], status: 404 }], truncated: false });
 
-  globalThis.fetch = async () => {
+  answerFetch(async () => {
     throw new Error(raw + KEY);
-  };
+  });
 
   const failed = await runSearch(KEY, { query: 'q' });
   assert.equal(failed.isError, true);

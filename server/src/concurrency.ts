@@ -1,6 +1,6 @@
 /**
  * Path: server/src/concurrency.ts
- * Used by: server/src/sandbox/sync.ts, server/src/workspaces/{lifecycle,provision}.ts.
+ * Used by: server/src/sandbox/sync.ts, server/src/sessions/controller.ts, server/src/workspaces/{lifecycle,provision}.ts.
  * Purpose: Sharing one call between callers that ask for the same thing at once, and running work one at a time per owner.
  */
 

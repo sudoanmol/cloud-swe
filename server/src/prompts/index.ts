@@ -1,20 +1,19 @@
 /**
  * Path: server/src/prompts/index.ts
- * Used by: server/src/sessions/thread.ts, server/src/tools/registry.ts.
+ * Used by: server/src/sessions/title.ts, server/src/tools/registry.ts.
  * Purpose: The system prompt sections, built-in tool descriptions and the session title prompt. The prose lives in Markdown so it can be read and iterated on directly.
  */
 
-import { credentialsStub } from '../env.ts';
+import { promptView } from '../environments.ts';
 import { branchSuffix } from '../repos.ts';
-import type { ToolHost } from '../sandbox/host.ts';
-import { requireSession } from '../thread-store.ts';
-import environmentNotes from './environment.md';
-import system from './system.md';
-import title from './title.md';
-import bash from './tools/bash.md';
-import edit from './tools/edit.md';
-import read from './tools/read.md';
-import write from './tools/write.md';
+import type { SessionStore } from '../session-store.ts';
+import environmentNotes from './environment.md' with { type: 'text' };
+import system from './system.md' with { type: 'text' };
+import title from './title.md' with { type: 'text' };
+import bash from './tools/bash.md' with { type: 'text' };
+import edit from './tools/edit.md' with { type: 'text' };
+import read from './tools/read.md' with { type: 'text' };
+import write from './tools/write.md' with { type: 'text' };
 
 export const toolDescriptions = {
   bash: bash.trim(),
@@ -24,11 +23,11 @@ export const toolDescriptions = {
 };
 
 /** The session's environment, by name only: values never enter the prompt. */
-async function environmentSection(host: Pick<ToolHost, 'env' | 'storage'>): Promise<string | undefined> {
-  const { environment: name } = await requireSession(host.storage);
+function environmentSection(store: SessionStore): string | undefined {
+  const { environment: name } = store.requireSession();
 
   if (!name) return undefined;
-  const { variables, networkSecrets } = await credentialsStub(host.env).promptView(name);
+  const { variables, networkSecrets } = promptView(store.db, name);
 
   const lines = [
     `This session uses the environment \`${name}\`. Its values are env vars in commands you start; set or remove a normal variable with \`set_environment_variable\`, which applies to commands started after it.`,
@@ -43,13 +42,9 @@ async function environmentSection(host: Pick<ToolHost, 'env' | 'storage'>): Prom
 }
 
 /** Both are re-rendered before each request, so an edit to the session's environment shows on the next one. */
-export const promptSections = (host: Pick<ToolHost, 'env' | 'storage'>) => [
-  {
-    key: 'cloud-swe',
-    render: async () =>
-      system.trim().replaceAll('{{SESSION_SHORT_ID}}', branchSuffix((await requireSession(host.storage)).id)),
-  },
-  { key: 'environment', render: () => environmentSection(host) },
+export const promptSections = (store: SessionStore) => [
+  { key: 'cloud-swe', render: () => system.trim().replaceAll('{{SESSION_SHORT_ID}}', branchSuffix(store.id)) },
+  { key: 'environment', render: () => environmentSection(store) },
 ];
 
 /** The system prompt of the request that titles a session from its first message (`writeTitle` in `server/src/sessions/title.ts`). */

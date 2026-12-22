@@ -13,7 +13,6 @@ import { Effect, Schedule } from 'effect';
 import { decode, encode } from '../db/state.ts';
 import { deterministicUuid } from '../ids.ts';
 import type { SessionStore } from '../session-store.ts';
-import { timingSettings } from '../workspaces/settings.ts';
 import {
   advance,
   isOpenRecord,
@@ -40,8 +39,6 @@ type OpenRow = Row & { record: OpenRecord };
 const deletedSandboxReason = 'The sandbox was deleted, which ended this command; it was not restarted';
 
 const unconfirmedReason = "Its start couldn't be confirmed, so it may not have run; it was not retried";
-
-const notStartedReason = 'Cancelled before it started';
 
 const isOpenRow = (row: Row): row is OpenRow => isOpenRecord(row.record);
 
@@ -105,7 +102,6 @@ export function backgroundCommandView(row: Row): BackgroundCommand {
     }
 
     case 'lost':
-    case 'not_started':
       return BackgroundCommand.parse({ ...common, state: 'lost', reason: record.reason, endedAt });
   }
 }
@@ -156,10 +152,7 @@ const lost = (current: OpenRow, reason: string, now: number): Row => {
 const endWithSandbox = (host: Pick<ToolHost, 'store'>, id: string) =>
   update(host, id, (current) => lost(current, deletedSandboxReason, Date.now()));
 
-export type StartResult =
-  | { kind: 'started' | 'replayed'; row: Row }
-  | { kind: 'limit' | 'blocked' }
-  | { kind: 'not_started'; row: Row };
+export type StartResult = { kind: 'started' | 'replayed'; row: Row } | { kind: 'limit' | 'blocked' };
 
 /**
  * Starts `input` once for this tool call. The ID comes from the call, so a replay finds the saved record and never
@@ -192,6 +185,8 @@ export async function startBackground(
 
   // Synced before the record exists, so a slow sync never counts as the command's silence.
   const envPath = await syncSandbox(host, workspace, api);
+  // Cancelled, or the server is stopping. With no record, the call that Pi makes again after a restart starts fresh.
+  signal?.throwIfAborted();
   const now = Date.now();
 
   const row = StoredBackgroundCommand.parse({
@@ -224,16 +219,6 @@ export async function startBackground(
 
   if (!saved) return { kind: 'limit' };
 
-  if (signal?.aborted) {
-    const ended = update(host, id, (current) => ({
-      ...current,
-      record: { kind: 'not_started', identity: current.record.identity, reason: notStartedReason },
-      endedAt: iso(Date.now()),
-    }));
-
-    return { kind: 'not_started', row: ended ?? row };
-  }
-
   try {
     await dispatchRemoteCommand(
       host.env,
@@ -250,7 +235,7 @@ export async function startBackground(
     workspace,
     id,
     watchingLimits(host.env),
-    timingSettings(host.env).backgroundStartWaitMs,
+    host.env.BACKGROUND_START_WAIT_MS,
     (current) => current.record.kind !== 'prepared',
   );
 

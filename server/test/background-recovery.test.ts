@@ -1,7 +1,7 @@
 /**
  * Path: server/test/background-recovery.test.ts
  * Used by: bun run test.
- * Purpose: Background command failure and recovery on the Docker sandbox: unconfirmed dispatch, Worker restart tracking, long pause vs killed supervisor silence, and deleted sandbox notice.
+ * Purpose: Background command failure and recovery on the Docker sandbox: unconfirmed dispatch, tracking after a restart, long pause vs killed supervisor silence, and deleted sandbox notice.
  */
 
 import assert from 'node:assert/strict';
@@ -14,7 +14,8 @@ import { BackgroundOutput } from '@cloud-swe/protocol/background';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
-import { type Call, model, sandboxFile, sandboxRun, waitFor } from './rig.ts';
+import { type Call, model, waitFor } from './rig.ts';
+import { sandboxFile, sandboxRun } from './sandbox-reader.ts';
 
 const FAST_BG = {
   COMMAND_SILENCE_MS: '2500',
@@ -55,7 +56,7 @@ async function run(rig: Rig, session: Session, ...steps: Call[][]) {
 }
 
 test(
-  'a start whose dispatch never arrived never runs and ends lost; a Worker restart keeps tracking a running one',
+  'a start whose dispatch never arrived never runs and ends lost; a restart keeps tracking a running one',
   { timeout: 90_000 },
   async () => {
     const rig = await lifecycleRig(FAST_BG);

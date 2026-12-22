@@ -1,6 +1,6 @@
 /**
  * Path: server/src/attachments.ts
- * Used by: server/src/sessions/attachment-routes.ts.
+ * Used by: server/src/sessions/{attachment-routes,host,image-refs,messages,models,registry,tool-images}.ts.
  * Purpose: A session's image attachments: up to two files each on local disk (the model copy and the optional original), the row that describes them, the bound on uploads no message has named, and each image as the model gets it.
  */
 
@@ -234,9 +234,15 @@ export class Attachments {
 
     if (saved?.withheld) return { note: saved.withheld };
 
-    if (!saved?.model) throw new Error('The transcript names an attachment this session does not have');
+    try {
+      if (saved?.model)
+        return { data: await readFile(this.path(id, 'model'), 'base64'), mimeType: saved.model.mediaType };
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+    }
 
-    return { data: await readFile(this.path(id, 'model'), 'base64'), mimeType: saved.model.mediaType };
+    // Every request carries the chat's images, so one lost file must not end every later run.
+    return { note: 'This image is no longer available.' };
   }
 
   /** Deletes every file of the session. Its rows go with the session's own. */

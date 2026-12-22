@@ -1,37 +1,43 @@
 /**
  * Path: server/test/message-records.test.ts
  * Used by: bun run test.
- * Purpose: Without a Worker: a message Pi refuses as busy hands its images back to the unsent uploads on the first attempt and on a retry, and a session's activity time reads past any number of model-only records.
+ * Purpose: Without a server: a message Pi refuses as busy hands its images back to the unsent uploads on the first attempt and on a retry, and a session's activity time reads past any number of model-only records.
  */
 
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { after } from 'node:test';
 
+import { SubmitMessageRequest } from '@cloud-swe/protocol';
 import { ConversationBusy, ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable';
 
+import { Attachments } from '../src/attachments.ts';
+import { success } from '../src/errors.ts';
 import { submitMessage } from '../src/sessions/messages.ts';
 import { newestMessageTimes, NOTICE_KIND } from '../src/sessions/notice.ts';
-import { fakeSession, memoryStorage } from './fakes.ts';
+import { storedSession } from './fakes.ts';
+import { png } from './images.ts';
+
+const folder = mkdtempSync(join(tmpdir(), 'message-records-'));
+
+after(() => rmSync(folder, { recursive: true, force: true }));
 
 /** A session with one uploaded image no message has named, and a Pi that takes each `submit` as `answers` says. */
 async function imageRig(answers: ('lost' | 'busy')[]) {
-  const stored = fakeSession();
+  const store = storedSession();
+  const session = store.requireSession();
+  const attachments = new Attachments(store.db, folder, store.id);
   const image = crypto.randomUUID();
-  const storage = memoryStorage(new Map<string, unknown>([['session', stored]]));
-
-  await storage.put('uploads', { ids: [image] });
-  await storage.put(`attachment:${image}`, {
-    model: { key: 'not-a-real-file', mediaType: 'image/png', bytes: 1, md5: '0'.repeat(32) },
-    sent: false,
-    withheld: null,
-  });
+  await attachments.upload(image, 'model', { mediaType: 'image/png', bytes: png(1, 1) });
 
   const host = {
-    storage,
+    store,
+    attachments,
     harness: {
-      pi: () => ({ conversation: () => ({ id: 1 }) }),
-      storage: () => ({ submissionByRequest: () => undefined }),
-      session: () => ({ busy: () => false }),
+      submission: async () => undefined,
+      busy: async () => false,
       submit: async () => {
         // Pi's receipt is lost, or Pi refuses the message outright.
         if (answers.shift() === 'lost') throw new Error('admission interrupted');
@@ -40,20 +46,23 @@ async function imageRig(answers: ('lost' | 'busy')[]) {
     },
   };
 
-  const request = { operationId: crypto.randomUUID(), text: 'Look at this', mode: 'reject', attachments: [image] };
-  const session = { ...stored, activeConversationId: '1', pending: [], run: { kind: 'idle' } };
+  const request = SubmitMessageRequest.parse({
+    operationId: crypto.randomUUID(),
+    text: 'Look at this',
+    attachments: [image],
+  });
+
+  const view = { ...session, activeConversationId: '1', pending: [], run: { kind: 'idle' } };
 
   return {
     submit: async () => {
-      // SAFETY: admission uses the storage and harness members above only, and validates its stored records itself.
-      const result = await submitMessage(host as never, session as never, '1', request as never, true);
+      // SAFETY: admission uses the harness and session members above only.
+      const result = await submitMessage(host as never, view as never, '1', request, success('anthropic'));
 
       return result.ok ? 'accepted' : result.code;
     },
-    intent: () => storage.get(`message:${request.operationId}`),
-    sent: async () => (await storage.get<{ sent: boolean }>(`attachment:${image}`))?.sent,
-    unsent: async () => (await storage.get<{ ids: string[] }>('uploads'))?.ids,
-    image,
+    intent: () => store.message(request.operationId),
+    sent: () => attachments.get(image)?.sent,
   };
 }
 
@@ -61,19 +70,19 @@ test('a message Pi refuses as busy leaves no intent and hands its image back to 
   const rig = await imageRig(['busy']);
 
   assert.equal(await rig.submit(), 'session_busy');
-  assert.equal(await rig.intent(), undefined);
-  assert.deepEqual([await rig.sent(), await rig.unsent()], [false, [rig.image]]);
+  assert.equal(rig.intent(), undefined);
+  assert.equal(rig.sent(), false);
 });
 
 test('a retry that Pi refuses hands the image back too, though the first attempt had already marked it', async () => {
   const rig = await imageRig(['lost', 'busy']);
 
   assert.equal(await rig.submit(), 'message_unconfirmed');
-  assert.equal(await rig.sent(), true, 'the message may have reached Pi, so its image is kept');
+  assert.equal(rig.sent(), true, 'the message may have reached Pi, so its image is kept');
 
   assert.equal(await rig.submit(), 'session_busy');
-  assert.equal(await rig.intent(), undefined);
-  assert.deepEqual([await rig.sent(), await rig.unsent()], [false, [rig.image]]);
+  assert.equal(rig.intent(), undefined);
+  assert.equal(rig.sent(), false);
 });
 
 test("a session's activity time reads past model-only records to the newest message, however many there are", async () => {

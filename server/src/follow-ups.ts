@@ -1,7 +1,7 @@
 /**
  * Path: server/src/follow-ups.ts
- * Used by: server/src/sessions/{conversations,thread}.ts, server/src/tools/{questions,secret-requests}.ts.
- * Purpose: Requests a person decides later (questions, secret requests): their records in Thread storage, the list clients see, and the delivery of each outcome to the agent as one message.
+ * Used by: server/src/sessions/{controller,conversations}.ts, server/src/tools/{questions,secret-requests}.ts.
+ * Purpose: Requests a person decides later (questions, secret requests): their records, the list clients see, and the delivery of each outcome to the agent as one message.
  */
 
 import { FOLLOW_UP_LIMIT, SubmitMessageRequest } from '@cloud-swe/protocol';
@@ -9,16 +9,17 @@ import type { Context } from '@earendil-works/chord/context';
 import type { ToolExecutionApi } from '@earendil-works/pi-durable';
 import type { z } from 'zod';
 
+import { decode } from './db/state.ts';
 import { logFault } from './errors.ts';
 import { deterministicUuid } from './ids.ts';
-import { type KvDeleter, type KvLister, type KvReader, type KvWriter, listParsed, readParsed } from './storage.ts';
+import type { SessionStore } from './session-store.ts';
 
 export type FollowUpHost = {
-  storage: KvReader & KvWriter & KvLister;
+  store: SessionStore;
   // Whether the session admitted the message. Admission is idempotent on the operation ID.
   deliver: (request: SubmitMessageRequest) => Promise<boolean>;
-  // Makes sure the durable delivery job will retry whatever a decision leaves undelivered.
-  armDelivery: () => Promise<void>;
+  // Makes sure the delivery job will retry whatever a decision leaves undelivered.
+  armDelivery: () => void;
   // Tells connected clients the session's requests changed; Pi doesn't publish them.
   changed: () => void;
 };
@@ -36,62 +37,83 @@ export async function newestEntry(api: Pick<ToolExecutionApi, 'commit' | 'conver
   return Number(page.items[0]?.id ?? 0);
 }
 
-// Work on a Thread's requests that is under way right now: a decision being carried out (a secret being saved) or an
+// Work on a session's requests that is under way right now: a decision being carried out (a secret being saved) or an
 // outcome being delivered. Kept in memory, because none of it is still running after a restart.
-const working = new WeakMap<FollowUpHost['storage'], number>();
+const working = new WeakMap<SessionStore, number>();
 
-/** Runs `work`, counted as under way on the Thread that owns `storage` until it settles. */
-export async function tracked<T>(storage: FollowUpHost['storage'], work: () => Promise<T>): Promise<T> {
-  working.set(storage, (working.get(storage) ?? 0) + 1);
+/** Runs `work`, counted as under way in the session until it settles. */
+export async function tracked<T>(store: SessionStore, work: () => Promise<T>): Promise<T> {
+  working.set(store, (working.get(store) ?? 0) + 1);
 
   try {
     return await work();
   } finally {
-    working.set(storage, (working.get(storage) ?? 1) - 1);
+    working.set(store, (working.get(store) ?? 1) - 1);
   }
 }
 
 /** Whether a request is being decided or its outcome delivered, so the session is not idle. */
-export const requestsWorking = (storage: FollowUpHost['storage']) => (working.get(storage) ?? 0) > 0;
+export const requestsWorking = (store: SessionStore) => (working.get(store) ?? 0) > 0;
 
 /** The message an item's current state owes the agent. `key` names that outcome, so admitting it twice is harmless. */
 type Outcome = { key: string; mode: SubmitMessageRequest['mode']; text: string };
+
+/** Still waiting on the person. Open items always show. */
+const isOpen = (item: { state: string }) => item.state === 'pending';
 
 // This many of the newest items that are no longer open stay visible, so clients can render outcomes.
 export const RECENT = 20;
 
 /**
  * A person can take days to decide, so the tool that files a request returns at once and the outcome arrives later as a
- * message. A refused delivery stays owed, and the Thread's delivery job retries it.
+ * message. A refused delivery stays owed, and the session's delivery job retries it.
  */
 export function followUps<
   Stored extends { delivered: boolean; afterEntry: number },
   Input,
-  Item extends { id: string; state: string; createdAt: string },
+  Item extends { id: string; state: string },
 >(kind: {
-  prefix: string;
+  /** The table's name for them. */
+  name: 'question' | 'secret';
   schema: z.ZodType<Stored, Input>;
   item: (stored: Stored) => Item;
-  /** Still waiting on the person. Open items always show. */
-  isOpen: (item: Item) => boolean;
+  /** Undefined while the item waits on the person. */
   outcome: (item: Item) => Outcome | undefined;
 }) {
-  const read = (storage: KvReader, id: string) => readParsed(storage, kind.prefix + id, kind.schema);
+  const read = (store: SessionStore, id: string): Stored | undefined => {
+    const row = store.db.sql
+      .query<{ record: string }, [string, string, string]>(
+        'SELECT record FROM follow_ups WHERE session_id = ? AND kind = ? AND id = ?',
+      )
+      .get(store.id, kind.name, id);
+
+    return row ? decode(kind.schema, row.record) : undefined;
+  };
+
+  const owed = (stored: Stored) => (stored.delivered ? undefined : kind.outcome(kind.item(stored)));
 
   /** Returns the record as stored. */
-  const write = async (storage: KvWriter, record: Input | Stored): Promise<Stored> => {
+  const write = (store: SessionStore, record: Input | Stored): Stored => {
     const stored = kind.schema.parse(record);
-    await storage.put(kind.prefix + kind.item(stored).id, stored);
+
+    store.db.sql
+      .query(
+        `INSERT INTO follow_ups (session_id, kind, id, record, owed) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (session_id, id) DO UPDATE SET record = excluded.record, owed = excluded.owed`,
+      )
+      .run(store.id, kind.name, kind.item(stored).id, JSON.stringify(stored), owed(stored) !== undefined);
 
     return stored;
   };
 
-  const list = async (storage: KvLister) =>
-    (await listParsed(storage, kind.prefix, kind.schema)).toSorted((a, b) =>
-      kind.item(a).createdAt.localeCompare(kind.item(b).createdAt),
-    );
-
-  const owed = (stored: Stored) => (stored.delivered ? undefined : kind.outcome(kind.item(stored)));
+  /** Oldest first. */
+  const list = (store: SessionStore): Stored[] =>
+    store.db.sql
+      .query<{ record: string }, [string, string]>(
+        'SELECT record FROM follow_ups WHERE session_id = ? AND kind = ? ORDER BY seq',
+      )
+      .all(store.id, kind.name)
+      .map(({ record }) => decode(kind.schema, record));
 
   /** Sends the outcome the record owes, if any, and returns the record as it then stands. */
   async function send(host: FollowUpHost, stored: Stored): Promise<Stored> {
@@ -118,28 +140,27 @@ export function followUps<
     if (!admitted) return stored;
 
     // A decision may have moved the record on while the message was admitted; that outcome is delivered on its own.
-    const latest = await read(host.storage, item.id);
+    const latest = read(host.store, item.id);
 
     if (!latest || JSON.stringify(kind.item(latest)) !== JSON.stringify(item)) return latest ?? stored;
-    const next = { ...latest, delivered: true };
-    await write(host.storage, next);
 
-    return next;
+    return write(host.store, { ...latest, delivered: true });
   }
 
-  const deliver = (host: FollowUpHost, stored: Stored) => tracked(host.storage, () => send(host, stored));
+  const deliver = (host: FollowUpHost, stored: Stored) => tracked(host.store, () => send(host, stored));
 
   /**
    * What a rewind before entry `before` does to the items filed in the part it cuts: one still pending is removed; a
-   * decided one stays, and an outcome it still owes is never sent.
+   * decided one stays, and an outcome it still owes is never sent. Called inside the rewind's transaction.
    */
-  async function dropCut(storage: KvLister & KvWriter & KvDeleter, before: number): Promise<void> {
-    for (const stored of await list(storage)) {
+  function dropCut(store: SessionStore, before: number) {
+    for (const stored of list(store)) {
       if (stored.afterEntry < before) continue;
       const item = kind.item(stored);
 
-      if (item.state === 'pending') await storage.delete(kind.prefix + item.id);
-      else if (!stored.delivered) await write(storage, { ...stored, delivered: true });
+      if (isOpen(item))
+        store.db.sql.query('DELETE FROM follow_ups WHERE session_id = ? AND id = ?').run(store.id, item.id);
+      else if (!stored.delivered) write(store, { ...stored, delivered: true });
     }
   }
 
@@ -149,19 +170,17 @@ export function followUps<
     deliver,
     dropCut,
 
-    async openCount(storage: KvLister): Promise<number> {
-      return (await list(storage)).filter((stored) => kind.isOpen(kind.item(stored))).length;
-    },
+    openCount: (store: SessionStore): number => list(store).filter((stored) => isOpen(kind.item(stored))).length,
 
     /**
      * Open items plus the newest ones that are no longer open, oldest first, never more than `FOLLOW_UP_LIMIT`: tool
      * calls filed in parallel can pass the tools' open cap, and a longer list would fail the session's schema.
      */
-    async visible(storage: KvLister): Promise<Item[]> {
-      const all = (await list(storage)).map(kind.item);
-      const open = all.filter((item) => kind.isOpen(item)).slice(0, FOLLOW_UP_LIMIT);
+    visible(store: SessionStore): Item[] {
+      const all = list(store).map(kind.item);
+      const open = all.filter(isOpen).slice(0, FOLLOW_UP_LIMIT);
       const room = Math.min(RECENT, FOLLOW_UP_LIMIT - open.length);
-      const closed = room > 0 ? all.filter((item) => !kind.isOpen(item)).slice(-room) : [];
+      const closed = room > 0 ? all.filter((item) => !isOpen(item)).slice(-room) : [];
 
       return all.filter((item) => open.includes(item) || closed.includes(item));
     },
@@ -170,7 +189,7 @@ export function followUps<
     async deliverAll(host: FollowUpHost): Promise<boolean> {
       let remaining = false;
 
-      for (const stored of await list(host.storage)) {
+      for (const stored of list(host.store)) {
         if (owed(stored) && !(await deliver(host, stored)).delivered) remaining = true;
       }
 

@@ -8,11 +8,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { branchSuffix } from '../src/repos.ts';
-import { createSession, getSession, gitWorker, send, settled } from './git-env.ts';
+import { createSession, getSession, gitServer, send, settled } from './git-env.ts';
 import { FakeGitHub } from './github-fake.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { toolResults } from './provider-request.ts';
-import { type Call, sandboxFile, sandboxRun, storedText, waitFor } from './rig.ts';
+import { type Call, storedText, waitFor } from './rig.ts';
+import { sandboxFile, sandboxRun } from './sandbox-reader.ts';
 
 test(
   'git and gh act as the App for the base repository owner, and the token never enters the sandbox',
@@ -24,8 +25,8 @@ test(
     await fake.repo('else', 'secret', { private: true });
     const calls: Call[][] = [];
     const bodies: string[] = [];
-    const worker = await gitWorker(fake, calls, bodies);
-    const { api } = worker;
+    const server = await gitServer(fake, calls, bodies);
+    const { api } = server;
 
     try {
       const session = await createSession(api, 'https://github.com/Octo/Hello.git');
@@ -94,18 +95,18 @@ test(
         ['hello', 'public'],
       );
 
-      // One token served everything, and it is in no file, Thread record or model request.
+      // One token served everything, and it is in no file, stored record or model request.
       assert.deepEqual(
         fake.minted.map(({ owner }) => owner),
         ['octo'],
       );
       assert.equal(await shell('grep -rl ghs_fake "$HOME" /tmp || echo none'), 'none');
-      const stored = await storedText(worker.storage);
-      assert.ok(stored.includes('https://github.com/octo/hello'), 'the scan reads the Thread records');
+      const stored = await storedText(server.dataDir);
+      assert.ok(stored.includes('https://github.com/octo/hello'), 'the scan reads the stored records');
 
       for (const text of [stored, ...bodies]) assert.ok(!text.includes('ghs_fake'));
     } finally {
-      await worker.close();
+      await server.close();
     }
   },
 );
@@ -120,8 +121,8 @@ test(
     fake.tokenLifeMs = 15 * 60_000 + 5000;
     const calls: Call[][] = [];
     const bodies: string[] = [];
-    const worker = await gitWorker(fake, calls, bodies, { KEEPALIVE_INTERVAL_SECONDS: '1' });
-    const { api } = worker;
+    const server = await gitServer(fake, calls, bodies, { KEEPALIVE_INTERVAL_SECONDS: '1' });
+    const { api } = server;
 
     try {
       const session = await createSession(api, 'https://github.com/octo/hello');
@@ -145,7 +146,7 @@ test(
       assert.ok(await fake.sha('octo', 'hello', branch));
       assert.ok(fake.minted.length > 1);
     } finally {
-      await worker.close();
+      await server.close();
     }
   },
 );
@@ -188,7 +189,7 @@ test(
       rig.setIntercept((r) => {
         if (!r.path.includes(workspace)) return undefined;
 
-        // The command is dispatched, and from then on the Worker can't read how it went.
+        // The command is dispatched, and from then on the server can't read how it went.
         if (phase === 'first' && r.path.endsWith('/commands')) phase = 'outage';
         else if (phase === 'outage') return down();
 

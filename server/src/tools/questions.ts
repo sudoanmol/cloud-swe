@@ -1,6 +1,6 @@
 /**
  * Path: server/src/tools/questions.ts
- * Used by: server/src/sessions/{cut-requests,projection,thread}.ts, server/src/tools/registry.ts.
+ * Used by: server/src/sessions/{controller,conversations,projection}.ts, server/src/tools/registry.ts.
  * Purpose: ask_user_question: files durable questions and returns at once, then delivers the user's answer as one steering message.
  */
 
@@ -17,21 +17,19 @@ import { questionView, StoredQuestion } from '@cloud-swe/protocol/storage';
 import { defineTool } from '@earendil-works/pi-durable';
 import { arr, bool, obj, opt, str } from '@earendil-works/pi-schema';
 
-import { apiError } from '../errors.ts';
-import { type FollowUpHost, followUps, newestEntry, RECENT, tracked } from '../follow-ups.ts';
+import { failure, type Result, success } from '../errors.ts';
+import { type FollowUpHost, followUps, newestEntry, RECENT } from '../follow-ups.ts';
 import { deterministicUuid } from '../ids.ts';
-import type { ToolHost } from '../sandbox/host.ts';
-import type { KvLister } from '../storage.ts';
+import type { SessionStore } from '../session-store.ts';
 import { text } from '../tool-result.ts';
 
 // Open questions plus the answered ones that stay visible must fit Session.questions.
 const MAX_OPEN = FOLLOW_UP_LIMIT - RECENT;
 
 const questions = followUps({
-  prefix: 'question:',
+  name: 'question',
   schema: StoredQuestion,
   item: (stored) => stored.question,
-  isOpen: (question) => question.state === 'pending',
   outcome: (question) =>
     question.state === 'pending'
       ? undefined
@@ -79,7 +77,7 @@ const parameters = obj({
 });
 
 /** Scripts can't call it: a codemode script could never receive the answer. */
-export function questionTool(host: Pick<ToolHost, 'storage'>) {
+export function questionTool(store: SessionStore) {
   return defineTool({
     name: 'ask_user_question',
     description: DESCRIPTION,
@@ -93,18 +91,18 @@ export function questionTool(host: Pick<ToolHost, 'storage'>) {
       if (!items.success) return text(items.error.issues[0]?.message ?? 'Invalid questions', true);
       const id = await deterministicUuid('question:' + api.callId);
 
-      if (!(await questions.read(host.storage, id))) {
-        // Read before the count, so no other wait sits between counting and writing.
+      if (!questions.read(store, id)) {
+        // Read before the count, so nothing else runs between counting and writing.
         const afterEntry = await newestEntry(api, context);
 
-        if ((await questions.openCount(host.storage)) >= MAX_OPEN) {
+        if (questions.openCount(store) >= MAX_OPEN) {
           return text(
             `${MAX_OPEN} questions are already waiting for the user. Wait for answers before asking more.`,
             true,
           );
         }
 
-        await questions.write(host.storage, {
+        questions.write(store, {
           delivered: false,
           afterEntry,
           question: { id, state: 'pending', questions: items.data, createdAt: new Date().toISOString() },
@@ -128,11 +126,11 @@ const withoutPreviews = (question: Question): Question => ({
 });
 
 /** Open questions plus the newest answered ones, oldest first. */
-export async function questionProjection(storage: KvLister): Promise<Question[]> {
-  return (await questions.visible(storage))
+export const questionProjection = (store: SessionStore): Question[] =>
+  questions
+    .visible(store)
     .map(questionView)
     .map((question) => (question.state === 'pending' ? question : withoutPreviews(question)));
-}
 
 export const deliverAnswers = (host: FollowUpHost) => questions.deliverAll(host);
 
@@ -142,13 +140,14 @@ export const dropCutQuestions = questions.dropCut;
  * The first answer wins and is saved before delivery. A refused delivery is left to the delivery job, so the answer
  * reaches the agent once the session can admit it, without any client retrying.
  */
-export const answerQuestion = (host: FollowUpHost, id: string, request: AnswerQuestionRequest) =>
-  tracked(host.storage, () => answer(host, id, request));
+export async function answerQuestion(
+  host: FollowUpHost,
+  id: string,
+  request: AnswerQuestionRequest,
+): Promise<Result<Question>> {
+  let stored = questions.read(host.store, id);
 
-async function answer(host: FollowUpHost, id: string, request: AnswerQuestionRequest): Promise<Response> {
-  let stored = await questions.read(host.storage, id);
-
-  if (!stored) return apiError('question_not_found');
+  if (!stored) return failure('question_not_found');
 
   if (stored.question.state === 'pending') {
     const { question } = stored;
@@ -158,20 +157,19 @@ async function answer(host: FollowUpHost, id: string, request: AnswerQuestionReq
     if ('answers' in request) {
       const answers = resolveAnswers(question.questions, request.answers);
 
-      if (!answers) return apiError('invalid_request');
+      if (!answers) return failure('invalid_request');
       next = { ...question, state: 'answered', answers, decidedAt };
       const globalNote = request.globalNote?.trim();
 
       if (globalNote) next.globalNote = globalNote;
     }
 
-    // Armed before the answer is saved, so a crash right after still leaves a job to deliver it.
-    await host.armDelivery();
-    stored = await questions.write(host.storage, { ...stored, question: next, delivered: false });
+    stored = questions.write(host.store, { ...stored, question: next, delivered: false });
+    host.armDelivery();
     host.changed();
   }
 
   await questions.deliver(host, stored);
 
-  return Response.json(questionView(stored.question));
+  return success(questionView(stored.question));
 }

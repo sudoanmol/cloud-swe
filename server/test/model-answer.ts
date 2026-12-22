@@ -1,6 +1,6 @@
 /**
  * Path: server/test/model-answer.ts
- * Used by: server/test/{attachments.test,background-recovery.test,background.test,compaction.test,controls.test,credentials.test,delta-stream.test,e2b-live.test,ended-run.test,environment-delivery.test,git-env,held-rig,interaction.test,lifecycle-rig,lifecycle.test,long-response.test,messages.test,model-choice.test,model-errors.test,rewind.test,secret-requests.test,sent-marks.test,session-list.test,session-search.test,session-title.test,sse-disconnect.test,tools.test,transcript.test}.ts.
+ * Used by: server/test/{attachments.test,background-recovery.test,background.test,codemode.test,compaction.test,controls.test,credentials.test,delta-stream.test,ended-run.test,environment-delivery.test,git-env,held-rig,interaction.test,killed-server,lifecycle-rig,lifecycle.test,long-response.test,messages.test,model-choice.test,model-errors.test,rewind.test,secret-requests.test,sent-marks.test,session-list.test,session-search.test,session-title.test,sse-disconnect.test,tools.test,transcript.test}.ts.
  * Purpose: Builds the Anthropic streaming and error responses tests answer model requests with, and the scripted title model every test's model double answers title requests with first.
  */
 
@@ -8,7 +8,6 @@ import { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { setTimeout } from 'node:timers/promises';
 
 import { sessionTitle } from '@cloud-swe/protocol';
-import { Response as WorkerResponse } from 'miniflare';
 import { z } from 'zod';
 
 import type { Call } from './rig.ts';
@@ -63,7 +62,7 @@ export function modelAnswer(
     { type: 'message_stop' },
   ];
 
-  return new WorkerResponse(events.map(frame).join(''), { headers: { 'Content-Type': 'text/event-stream' } });
+  return new Response(events.map(frame).join(''), { headers: { 'Content-Type': 'text/event-stream' } });
 }
 
 /** A plain text answer streamed in `chunks` over time, as a long generation arrives. Dropped connections just end it. */
@@ -92,17 +91,17 @@ export function streamedAnswer(model: string, chunks: readonly string[], delayMs
         send({ type: 'message_stop' });
         controller.close();
       } catch {
-        // The reader went away with its Worker.
+        // The reader went away with its server.
       }
     },
   });
 
-  return new WorkerResponse(body, { headers: { 'Content-Type': 'text/event-stream' } });
+  return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
 }
 
 /** An Anthropic error response. */
 export const providerError = (status: number, type: string, message: string) =>
-  WorkerResponse.json({ type: 'error', error: { type, message } }, { status });
+  Response.json({ type: 'error', error: { type, message } }, { status });
 
 // A title request offers no tools; its user message is text, whatever other blocks the adapter adds around it.
 const TitleRequestBody = z.object({
@@ -142,7 +141,7 @@ export const titleAnswer = (message: string) =>
  * Every scripted model answers a title request first, before its own script, so the script sees only the agent's
  * requests. Undefined for any other request.
  */
-export function answerTitle(body: string): WorkerResponse | undefined {
+export function answerTitle(body: string): Response | undefined {
   const message = titledMessage(body);
 
   return message === undefined ? undefined : titleAnswer(message);

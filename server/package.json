@@ -5,10 +5,8 @@
     "dev": "bun --watch --env-file=../.env src/index.ts",
     "start": "bun src/index.ts",
     "typecheck": "bun check",
-    "test": "bun test --parallel --timeout 60000 ./test/account.test.ts ./test/attachment-files.test.ts ./test/auth.test.ts ./test/background-records.test.ts ./test/database.test.ts ./test/environments.test.ts ./test/errors.test.ts ./test/git-repos.test.ts ./test/models.test.ts ./test/sandbox-sync.test.ts ./test/scheduler.test.ts ./test/supervisor.test.ts ./test/workspace-backends.test.ts ./test/workspace-store.test.ts ./test/workspace.test.ts",
-    "deploy": "wrangler deploy -c wrangler.codemode.jsonc --minify && wrangler deploy --minify",
-    "e2b:template": "bun --env-file=../.env scripts/e2b-template.ts",
-    "cf-typegen": "wrangler types --env-interface CloudflareBindings"
+    "test": "bun test --parallel --timeout 60000 ./test",
+    "e2b:template": "bun --env-file=../.env scripts/e2b-template.ts"
   },
   "dependencies": {
     "@cloud-swe/protocol": "workspace:*",
@@ -17,9 +15,6 @@
     "@earendil-works/pi-codemode": "1.11.0",
     "@earendil-works/pi-durable": "1.11.0",
     "@earendil-works/pi-schema": "1.11.0",
-    "@earendil-works/pi-telemetry": "1.11.0",
-    "agents": "0.36.2",
-    "better-auth": "1.7.30",
     "e2b": "2.68.0",
     "effect": "4.2.1",
     "hono": "5.0.3",
@@ -27,9 +22,6 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261211.1",
-    "@types/bun": "1.4.5",
-    "miniflare": "5.20261208.1",
-    "wrangler": "4.173.1"
+    "@types/bun": "1.4.5"
   }
 }

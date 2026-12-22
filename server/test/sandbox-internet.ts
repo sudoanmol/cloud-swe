@@ -9,11 +9,9 @@ import type { AddressInfo } from 'node:net';
 import { hostname } from 'node:os';
 import { Readable } from 'node:stream';
 
-import { Request as WorkerRequest, type Response as WorkerResponse } from 'miniflare';
-
 import { INTERNET_HOST } from './sandbox-network.ts';
 
-export async function sandboxInternet(answer: (request: WorkerRequest) => Promise<WorkerResponse> | WorkerResponse) {
+export async function sandboxInternet(answer: (request: Request) => Promise<Response> | Response) {
   const server = createServer(async (incoming, outgoing) => {
     const chunks: Buffer[] = [];
 
@@ -21,7 +19,7 @@ export async function sandboxInternet(answer: (request: WorkerRequest) => Promis
     const { [INTERNET_HOST]: host, 'transfer-encoding': _chunked, ...headers } = incoming.headers;
 
     const response = await answer(
-      new WorkerRequest(`https://${String(host)}${incoming.url}`, {
+      new Request(`https://${String(host)}${incoming.url}`, {
         method: incoming.method,
         headers: Object.entries(headers).map(([name, value]): [string, string] => [name, String(value)]),
         body: chunks.length > 0 ? Buffer.concat(chunks) : undefined,
@@ -42,12 +40,12 @@ export async function sandboxInternet(answer: (request: WorkerRequest) => Promis
   const url = `http://${hostname()}:${(server.address() as AddressInfo).port}`;
 
   return {
-    /** The Worker's own request, which connects a sandbox it creates to this internet. */
-    connected: (request: WorkerRequest) => {
+    /** The server's own request, which connects a sandbox it creates to this internet. */
+    connected: (request: Request) => {
       const headers = new Headers([...request.headers]);
       headers.set('x-test-internet', url);
 
-      return new WorkerRequest(request, { headers: [...headers] });
+      return new Request(request, { headers });
     },
     close: () => server.close(),
   };

@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sandbox/command-records.ts
- * Used by: server/src/git/tools.ts, server/src/sandbox/{background,command-lifecycle,commands}.ts, server/src/sessions/{keep-alive,projection}.ts, server/src/tools/{background,registry}.ts.
+ * Used by: server/src/git/tools.ts, server/src/sandbox/{background,command-lifecycle,commands}.ts, server/src/sessions/{keep-alive,projection}.ts, server/src/tools/{background,scripts}.ts.
  * Purpose: The durable command record and its state machine: storage, cancel markers and the poll that ends every command.
  */
 
@@ -11,8 +11,8 @@ import { FileError } from '@earendil-works/pi-durable/env';
 import { type Duration, Effect, Schedule } from 'effect';
 
 import { decode, encode } from '../db/state.ts';
+import type { Env } from '../env.ts';
 import type { SessionStore } from '../session-store.ts';
-import { type TimingEnv, timingSettings } from '../workspaces/settings.ts';
 import type { ToolHost } from './host.ts';
 import { readRemoteFile, writeRemoteFile } from './remote.ts';
 import { commandPrefix } from './runner.ts';
@@ -22,15 +22,13 @@ export const unresolvedReason = 'Remote command outcome is unresolved; no automa
 /** How long a command may show no progress before it is declared lost. */
 export type ProgressLimits = { missingMs: number; frozenMs: number };
 
-export function watchingLimits(env: TimingEnv): ProgressLimits {
-  const { commandSilenceMs } = timingSettings(env);
-
-  return { missingMs: commandSilenceMs, frozenMs: commandSilenceMs };
+export function watchingLimits(env: Pick<Env, 'COMMAND_SILENCE_MS'>): ProgressLimits {
+  return { missingMs: env.COMMAND_SILENCE_MS, frozenMs: env.COMMAND_SILENCE_MS };
 }
 
 // A cancel marker is already written: the supervisor saves before checking it, so a missing file cannot start later.
-export function stoppingLimits(env: TimingEnv): ProgressLimits {
-  return { missingMs: 0, frozenMs: timingSettings(env).commandStopMs };
+export function stoppingLimits(env: Pick<Env, 'COMMAND_STOP_MS'>): ProgressLimits {
+  return { missingMs: 0, frozenMs: env.COMMAND_STOP_MS };
 }
 
 // Provider outages are retried until the caller's deadline; they never prove a command is gone.
@@ -119,14 +117,6 @@ export function markLost(host: ToolHost, operation: CommandOperation, reason: st
 
     return { ...current, record: { kind: 'lost', identity, output, outputBytes, reason } };
   });
-}
-
-/** Only an open record becomes not started: a cancel that already marked it lost keeps its end. */
-export function markNotStarted(host: ToolHost, operation: CommandOperation) {
-  updateOpen(host, operation.nativeTaskId, (current) => ({
-    ...current,
-    record: { kind: 'not_started', identity: current.record.identity, reason: 'Cancelled before dispatch' },
-  }));
 }
 
 export function requestInterruption(host: ToolHost, operation: CommandOperation) {
@@ -258,7 +248,7 @@ export function nextBeat(
   return Effect.promise(() => readProgress(host, workspace, identity)).pipe(
     Effect.map((next) => (next && (next.kind === 'exited' || next.heartbeat > last) ? next : undefined)),
     Effect.delay('250 millis'),
-    Effect.repeat({ until: Boolean, schedule: Schedule.during(timingSettings(host.env).commandConfirmMs) }),
+    Effect.repeat({ until: Boolean, schedule: Schedule.during(host.env.COMMAND_CONFIRM_MS) }),
     Effect.runPromise,
   );
 }

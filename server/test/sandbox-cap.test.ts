@@ -11,7 +11,8 @@ import { setTimeout } from 'node:timers/promises';
 import { ApiError, CreateSessionResponse } from '@cloud-swe/protocol';
 
 import { lifecycleRig, type SandboxRequest } from './lifecycle-rig.ts';
-import { commandIdentity, commandProgress, waitFor } from './rig.ts';
+import { waitFor } from './rig.ts';
+import { commandIdentity, commandProgress } from './sandbox-reader.ts';
 
 test(
   'MAX_SANDBOXES counts running sandboxes only; creation fails fast and a resume waits for a slot',
@@ -225,13 +226,13 @@ test('a resume whose answer is lost keeps counting its sandbox toward the cap', 
   }
 });
 
-// The tests below replay counterexamples of specs/SandboxCap.tla against the real Catalog.
+// The tests below replay counterexamples of specs/SandboxCap.tla against the real server.
 
 type Rig = Awaited<ReturnType<typeof lifecycleRig>>;
 
 /**
  * Holds the first sandbox request `match` accepts until `release()`. Held as a `request`, it has not reached the
- * provider yet. Held as an `answer`, the provider has acted and the Catalog has not heard.
+ * provider yet. Held as an `answer`, the provider has acted and the server has not heard.
  */
 function hold(rig: Rig, part: 'request' | 'answer', match: (request: SandboxRequest) => boolean) {
   let release = () => {};
@@ -347,7 +348,7 @@ test(
       // The sandbox pauses mid-run, and a creation at the full cap finds it stopped and takes its slot.
       await rig.sandbox(id, '/stop', '{}');
 
-      // The Catalog may still be recording the tick. It then distrusts the `stopped` it reads and refuses, so ask again.
+      // The server may still be recording the tick. It then distrusts the `stopped` it reads and refuses, so ask again.
       const second = await waitFor(async () => {
         const response = await rig.createResponse();
 
@@ -410,7 +411,7 @@ test(
     try {
       const first = await rig.create();
       const id = first.workspace.id;
-      // A fresh Worker has no cached state, so the state read below goes to the provider.
+      // A restarted server has no cached state, so the state read below goes to the provider.
       await rig.restart();
 
       // A message's resume inspects the sandbox and reads `running`, but the answer is slow.
@@ -474,7 +475,7 @@ test('a resume the delete sweep overtakes never resumes the claimed sandbox', { 
       await waitFor(() => inspected, Boolean);
 
       // Only while the read is held does the sandbox fall idle past the delete limit, so the sweep always overtakes it.
-      await rig.expire(id);
+      const swept = rig.expire(id);
       await waitFor(() => deleting, Boolean);
       releaseInspect();
 
@@ -485,6 +486,9 @@ test('a resume the delete sweep overtakes never resumes the claimed sandbox', { 
       assert.equal(await rig.boxState(id), 'stopped', 'the claimed sandbox stays stopped until its delete ends');
       assert.equal(rig.requests('PUT', /^\/workspaces\/[^/]+$/).length, 2);
       assert.notEqual((await rig.session(first.id)).workspace.id, id);
+      releaseDelete();
+      await swept;
+      assert.equal(await rig.boxState(id), 'deleted');
     } finally {
       releaseInspect();
       releaseDelete();

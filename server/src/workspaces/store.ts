@@ -1,6 +1,6 @@
 /**
  * Path: server/src/workspaces/store.ts
- * Used by: server/src/workspaces/{lifecycle,provision,sweep}.ts.
+ * Used by: server/src/sessions/{controller,create}.ts, server/src/workspaces/{lifecycle,provision,sweep}.ts.
  * Purpose: The rows behind sandboxes: session creations and replacements, the slots held while a sandbox is being made, and every sandbox with its last known state.
  */
 

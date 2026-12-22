@@ -1,6 +1,6 @@
 /**
  * Path: server/src/workspaces/index.ts
- * Used by: server/src/sessions/{create,workspace-lifecycle}.ts, server/src/workspaces/{lifecycle,provision,sweep}.ts.
+ * Used by: server/src/workspaces/{lifecycle,provision,sweep}.ts.
  * Purpose: Provisions, lists and manages sandboxes, with Effect retries and deadlines, on E2B, or the Docker test double.
  */
 
@@ -61,7 +61,6 @@ const BACKENDS = {
 };
 
 function backend(env: WorkspaceEnv) {
-  // The binding is an unchecked string at runtime, so an unset or mistyped one fails closed here.
   return Object.hasOwn(BACKENDS, env.WORKSPACE_BACKEND)
     ? Effect.succeed(BACKENDS[env.WORKSPACE_BACKEND])
     : Effect.fail(new WorkspaceError({ reason: 'configuration' }));

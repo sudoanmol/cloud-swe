@@ -12,11 +12,11 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 
 import { decode } from './db/state.ts';
+import type { Env } from './env.ts';
 import { apiError, logEvent } from './errors.ts';
 import { exchangeUserCode, GitHubError, githubProfile, gitIdentity } from './github.ts';
 import { sameSecret } from './ids.ts';
 import type { Services } from './services.ts';
-import { timingSettings } from './workspaces/settings.ts';
 
 const BASE_PATH = '/v1/auth';
 
@@ -32,9 +32,16 @@ const SIGN_IN_SECONDS = 600;
 
 /**
  * The sign-in under way, sealed in a cookie of the browser that started it: GitHub's answer counts only in that
- * browser, and nothing is stored until it does. `__Host-` makes the browser keep it to this exact https host.
+ * browser, and nothing is stored until it does. `__Host-` makes the browser keep it to this exact https host. A server
+ * on http is on localhost (env.ts), where Safari and the app's sign-in sheet take neither the prefix nor `Secure`.
  */
-const COOKIE = '__Host-cloud-swe-sign-in';
+const signInCookie = ({ APP_URL }: Env) =>
+  APP_URL.startsWith('https:')
+    ? { name: '__Host-cloud-swe-sign-in', secure: true }
+    : { name: 'cloud-swe-sign-in', secure: false };
+
+// What the cookie's content is sealed for (db/vault.ts).
+const SEALED_FOR = 'sign-in-cookie';
 
 const PendingSignIn = z.object({
   state: z.string(),
@@ -113,7 +120,7 @@ function createCode({ db, env }: Services, githubId: string, codeChallenge: stri
   db.sql.query('DELETE FROM sign_in_codes WHERE expires_at <= ?').run(now);
   db.sql
     .query('INSERT INTO sign_in_codes (code_hash, code_challenge, github_id, expires_at) VALUES (?, ?, ?, ?)')
-    .run(hash(code), codeChallenge, githubId, now + timingSettings(env).signInCodeTtlSeconds * 1000);
+    .run(hash(code), codeChallenge, githubId, now + env.SIGN_IN_CODE_TTL_SECONDS * 1000);
 
   return code;
 }
@@ -138,6 +145,7 @@ function exchangeCode(services: Services, code: string, verifier: string): strin
  */
 export function authRoutes(app: Hono, services: Services) {
   const { env, db } = services;
+  const cookie = signInCookie(env);
 
   app.use(`${BASE_PATH}/*`, async (c, next) => {
     await next();
@@ -159,9 +167,9 @@ export function authRoutes(app: Hono, services: Services) {
       expiresAt: Date.now() + SIGN_IN_SECONDS * 1000,
     };
 
-    setCookie(c, COOKIE, Buffer.from(db.vault.seal(COOKIE, JSON.stringify(pending))).toString('base64url'), {
+    setCookie(c, cookie.name, Buffer.from(db.vault.seal(SEALED_FOR, JSON.stringify(pending))).toString('base64url'), {
       path: '/',
-      secure: true,
+      secure: cookie.secure,
       httpOnly: true,
       sameSite: 'Lax',
       maxAge: SIGN_IN_SECONDS,
@@ -174,14 +182,14 @@ export function authRoutes(app: Hono, services: Services) {
         state: pending.state,
         code_challenge: hash(pending.verifier),
         code_challenge_method: 'S256',
-      })}`,
+      }).toString()}`,
     );
   });
 
   app.get(CALLBACK_PATH, async (c) => {
     const query = CallbackQuery.safeParse(c.req.query());
-    const pending = pendingSignIn(services, getCookie(c, COOKIE));
-    deleteCookie(c, COOKIE, { path: '/', secure: true });
+    const pending = pendingSignIn(services, getCookie(c, cookie.name));
+    deleteCookie(c, cookie.name, { path: '/', secure: cookie.secure });
 
     // GitHub also returns here with an error instead of a code, when the person declines.
     if (!query.success || !pending || !sameSecret(query.data.state, pending.state)) return apiError('unauthorized');
@@ -202,7 +210,7 @@ export function authRoutes(app: Hono, services: Services) {
       return c.json(AuthToken.parse({ token: createSession(services, githubId) }));
     const code = createCode(services, githubId, pending.appChallenge);
 
-    return c.redirect(`${APP_REDIRECT_URI}?${new URLSearchParams({ code })}`);
+    return c.redirect(`${APP_REDIRECT_URI}?${new URLSearchParams({ code }).toString()}`);
   });
 
   // No bearer token yet: the code and verifier are the proof. Every failure is the same error, so none tells an
@@ -228,7 +236,7 @@ function pendingSignIn({ db }: Services, cookie: string | undefined) {
   if (!cookie) return undefined;
 
   try {
-    const pending = decode(PendingSignIn, db.vault.open(COOKIE, Buffer.from(cookie, 'base64url')));
+    const pending = decode(PendingSignIn, db.vault.open(SEALED_FOR, Buffer.from(cookie, 'base64url')));
 
     return pending.expiresAt > Date.now() ? pending : undefined;
   } catch {

@@ -34,7 +34,7 @@ export const GitIdentity = z.strictObject({
 
 export type GitIdentity = z.infer<typeof GitIdentity>;
 
-// What GET /v1/auth/token and POST /v1/auth/exchange return: the session token a client sends as
+// What a browser's sign-in ends on and POST /v1/auth/exchange returns: the session token a client sends as
 // `Authorization: Bearer <token>`.
 export const AuthToken = z.strictObject({ token: z.string().min(1) });
 
@@ -42,7 +42,7 @@ export const AuthToken = z.strictObject({ token: z.string().min(1) });
  * App sign-in (RFC 8252, native apps, with PKCE from RFC 7636). The app opens GET /v1/auth/login with AppSignInQuery
  * in the system's sign-in sheet. After GitHub, the server redirects to `${APP_REDIRECT_URI}?code=<SignInCode>`, and
  * the app trades the code and its verifier at POST /v1/auth/exchange for the token. The token never appears in a URL.
- * GET /v1/auth/login without a query keeps the browser flow, which ends on GET /v1/auth/token for command-line use.
+ * GET /v1/auth/login without a query keeps the browser flow, which ends on the token itself, for command-line use.
  */
 
 // The app's private-use URI scheme (RFC 8252 section 7.1): its reverse-DNS bundle ID, lowercased. The only redirect.

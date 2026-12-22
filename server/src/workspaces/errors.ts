@@ -1,6 +1,6 @@
 /**
  * Path: server/src/workspaces/errors.ts
- * Used by: server/src/sessions/{create,workspace-lifecycle}.ts, server/src/workspaces/{docker,e2b,index,lifecycle,provision,sweep}.ts.
+ * Used by: server/src/workspaces/{docker,e2b,index,lifecycle,provision,sweep}.ts.
  * Purpose: WorkspaceError, and the API error a client sees for each way a workspace operation can fail.
  */
 

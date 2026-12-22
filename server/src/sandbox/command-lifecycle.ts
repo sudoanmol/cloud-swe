@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sandbox/command-lifecycle.ts
- * Used by: server/src/sandbox/commands.ts, server/src/sessions/{background,keep-alive,projection,thread,workspace-ready}.ts, server/src/tools/{background,registry}.ts.
+ * Used by: server/src/sandbox/commands.ts, server/src/sessions/{background,cancellation,controller,host,keep-alive,projection,workspace-ready}.ts, server/src/tools/{background,registry,scripts}.ts.
  * Purpose: Ends remote commands truthfully: interrupting them, finding what blocks a session, and the job that stops orphans no live Pi tool call owns.
  */
 
@@ -10,7 +10,6 @@ import type { CommandOperation } from '@cloud-swe/protocol/tools';
 import { Effect } from 'effect';
 
 import { Job } from '../scheduler.ts';
-import { timingSettings } from '../workspaces/settings.ts';
 import { endBackgroundOfDeletedSandbox } from './background.ts';
 import {
   isOpen,
@@ -147,5 +146,5 @@ export const commandReconciler = (env: ToolHost['env'], host: () => ToolHost, ch
 
       return open > 0;
     },
-    everyMs: timingSettings(env).commandReconcileMs,
+    everyMs: env.COMMAND_RECONCILE_MS,
   });

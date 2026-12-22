@@ -16,7 +16,7 @@ import { z } from 'zod';
 import { MessageAttachments } from './attachments.ts';
 import { BACKGROUND_LIMITS, BackgroundCommand } from './background.ts';
 import { EnvironmentName, SecretRequest } from './environments.ts';
-import { InitialRepo, Repo, repoName } from './git.ts';
+import { InitialRepo, Repo } from './git.ts';
 import { Question, Todo, TODO_LIMITS } from './interaction.ts';
 import { ModelChoice, ThinkingEffort } from './models.ts';
 import {
@@ -336,31 +336,6 @@ export const SessionSummary = z.strictObject({
 });
 
 export type SessionSummary = z.infer<typeof SessionSummary>;
-
-/** The parts of a session its list row is made from. The row is parsed, so a stored conversation ID will do. */
-export type SessionSummarySource = Pick<
-  Session,
-  'id' | 'title' | 'run' | 'questions' | 'secretRequests' | 'repos' | 'archivedAt' | 'createdAt' | 'updatedAt'
-> & { activeConversationId: string };
-
-/** The list row for a session, given the preview its transcript yields. */
-export function sessionSummary(session: SessionSummarySource, preview: string | null): SessionSummary {
-  const requests = [...session.questions, ...session.secretRequests];
-  const base = session.repos.find((repo) => repo.base);
-
-  return SessionSummary.parse({
-    id: session.id,
-    title: session.title,
-    preview,
-    run: session.run,
-    openRequests: requests.filter((request) => request.state === 'pending').length,
-    activeConversationId: session.activeConversationId,
-    baseRepo: base ? { url: base.url, name: repoName(base.url) } : null,
-    archivedAt: session.archivedAt,
-    createdAt: session.createdAt,
-    updatedAt: session.updatedAt,
-  });
-}
 
 // Newest `updatedAt` first, ties by ID. A page cursor is opaque.
 export const ListSessionsResponse = z.strictObject({

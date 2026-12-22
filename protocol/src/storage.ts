@@ -7,8 +7,8 @@
 import { z } from 'zod';
 
 import { ATTACHMENT_LIMITS, ImageMediaType } from './attachments.ts';
-import { defaultFormat, EnvironmentName, SecretName, SecretRequest } from './environments.ts';
-import { BranchName, Repo } from './git.ts';
+import { EnvironmentName, SecretName, SecretRequest } from './environments.ts';
+import { BranchName, Repo, repoName } from './git.ts';
 import {
   AttachmentId,
   CommandRecord,
@@ -47,9 +47,7 @@ export const StoredSession = z.object({
   title: z.string().nullable(),
   // Set with the provisional title, the first user message's first line: that message's operation ID, whose text a
   // model is asked to title. Null before that message, and from when a model's title or a rename replaces it for good.
-  // A session stored before this field existed reads as null and keeps the title it has: the one exception to "no
-  // backward compatibility", so the owner's existing chats still open (Decisions, 2026-12-12).
-  titleFrom: OperationId.nullable().default(null),
+  titleFrom: OperationId.nullable(),
   // `Session.archivedAt`: set by archiving, cleared by unarchiving or a new message.
   archivedAt: Timestamp.nullable(),
   createdAt: Timestamp,
@@ -86,7 +84,7 @@ export const WorkspaceRecord = z.strictObject({
 
 export type WorkspaceRecord = z.infer<typeof WorkspaceRecord>;
 
-// The catalog's stored entry: the binding plus what it last observed. `running` counts toward MAX_SANDBOXES.
+// A sandbox's stored entry: the binding plus what it last observed. `running` counts toward MAX_SANDBOXES.
 export const WorkspaceEntry = z.object({
   id: WorkspaceId,
   sessionId: SessionId,
@@ -264,7 +262,7 @@ export const StoredSecretRequest = z.object({
     name: SecretName,
     hosts: z.array(z.string()),
     header: z.string(),
-    format: z.string().optional(),
+    format: z.string(),
     reason: z.string(),
     state: z.enum(['pending', 'provided', 'declined']),
     confirmedHosts: z.array(z.string()).optional(),
@@ -277,40 +275,22 @@ export const StoredSecretRequest = z.object({
 
 export type StoredSecretRequest = z.infer<typeof StoredSecretRequest>;
 
-// The Catalog's copy of a session's list row, written by the session when its summary changes, so the list reads only
-// the Catalog. `summaryView` makes the public row.
-export const StoredSessionSummary = z.object({
-  sessionId: SessionId,
-  activeConversationId: z.string(),
-  title: z.string().nullable(),
+// What the list shows of a session beyond its own record: the state of its run, how many requests wait on the user, the
+// start of its newest message and the time of its last activity. `run` is a `Session['run']`.
+export const StoredActivity = z.object({
   preview: z.string().nullable(),
-  baseRepo: z.object({ url: z.string(), name: z.string() }).nullable(),
   run: z.looseObject({ kind: z.string() }),
   openRequests: z.int().nonnegative(),
-  archivedAt: Timestamp.nullable(),
-  createdAt: Timestamp,
   updatedAt: Timestamp,
 });
 
-export type StoredSessionSummary = z.infer<typeof StoredSessionSummary>;
+export type StoredActivity = z.infer<typeof StoredActivity>;
 
 // The list's order key and page position: newest activity first, then by session ID.
 export const SummaryListPosition = z.string().regex(/^activity:\d{4}-\d{2}-\d{2}T[0-9:.]+Z:[0-9a-f-]{36}$/);
 
 // An archived session's order key and page position in the archived list: newest `archivedAt` first, then by ID.
 export const ArchivedListPosition = z.string().regex(/^archived:\d{4}-\d{2}-\d{2}T[0-9:.]+Z:[0-9a-f-]{36}$/);
-
-// The Catalog's tombstone for a session being deleted (key `deleted:<sessionId>`), kept after the deletion completes so
-// nothing can bring the session back. `tornDownAt` is the first Thread teardown; `completedAt` is set once its files,
-// sandboxes and a second teardown are done.
-export const StoredSessionDeletion = z.object({
-  sessionId: SessionId,
-  requestedAt: Timestamp,
-  tornDownAt: Timestamp.nullable(),
-  completedAt: Timestamp.nullable(),
-});
-
-export type StoredSessionDeletion = z.infer<typeof StoredSessionDeletion>;
 
 // A background command (background.ts), keyed `background:<id>`, with a tool call's command state machine as `record`.
 export const StoredBackgroundCommand = z.object({
@@ -333,23 +313,24 @@ export type StoredBackgroundCommand = z.infer<typeof StoredBackgroundCommand>;
 export const questionView = (question: StoredQuestion['question']): Question => Question.parse(question);
 
 export const secretRequestView = (request: StoredSecretRequest['request']): SecretRequest =>
-  SecretRequest.parse({ format: defaultFormat(request.header), ...request });
+  SecretRequest.parse(request);
 
 export const repoView = ({ url, path, base }: StoredRepo): Repo => Repo.parse({ url, path, base });
 
-export const summaryView = (row: StoredSessionSummary): SessionSummary =>
-  SessionSummary.parse({
-    id: row.sessionId,
-    title: row.title,
-    preview: row.preview,
-    run: row.run,
-    openRequests: row.openRequests,
-    activeConversationId: row.activeConversationId,
-    baseRepo: row.baseRepo,
-    archivedAt: row.archivedAt,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
+/** A session's row in the list. */
+export function summaryView(session: StoredSession, repos: readonly StoredRepo[], activity: StoredActivity) {
+  const base = repos.find((repo) => repo.base);
+
+  return SessionSummary.parse({
+    ...activity,
+    id: session.id,
+    title: session.title,
+    activeConversationId: session.runtime.conversationId,
+    baseRepo: base ? { url: base.url, name: repoName(base.url) } : null,
+    archivedAt: session.archivedAt,
+    createdAt: session.createdAt,
   });
+}
 
 /** What the public session reads live rather than from its stored record. */
 export type SessionLive = Omit<

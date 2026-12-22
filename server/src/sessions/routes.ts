@@ -1,327 +1,234 @@
 /**
  * Path: server/src/sessions/routes.ts
- * Used by: server/src/index.ts.
- * Purpose: Every /v1/sessions route, run in the Worker after sign-in: creation and listing go to the Catalog, and the rest straight to the session's Thread once its params check out. The Thread answers 404 for a session it doesn't hold, before any refusal of the body or query.
+ * Used by: server/src/app.ts.
+ * Purpose: Every /v1/sessions route but the attachments': checks what a client sent, and hands it to the lists, to creation, or to the session's controller. An unknown session is 404 before any refusal of the body or query.
  */
 
 import {
-  type ApiErrorCode,
   CancelRunRequest,
   CompactRequest,
   ConversationParams,
   CreateSessionRequest,
+  CreateSessionResponse,
   EventsQuery,
   ListSessionsQuery,
   ListSessionsResponse,
   OperationParams,
   PageQuery,
-  UpdateSessionRequest,
   RewindRequest,
   SessionParams,
   SubmitMessageRequest,
+  UpdateSessionRequest,
 } from '@cloud-swe/protocol';
-import { ATTACHMENT_LIMITS, AttachmentParams, ImageMediaType } from '@cloud-swe/protocol/attachments';
 import { BackgroundCommandParams, BackgroundOutputQuery } from '@cloud-swe/protocol/background';
 import { ChangesQuery, RefsQuery } from '@cloud-swe/protocol/changes';
 import { AnswerSecretRequest, SecretRequestParams } from '@cloud-swe/protocol/environments';
 import { FilePathQuery, FileSearchQuery } from '@cloud-swe/protocol/files';
 import { AnswerQuestionRequest, QuestionParams } from '@cloud-swe/protocol/interaction';
 import { SearchSessionsQuery, SearchSessionsResponse } from '@cloud-swe/protocol/search';
-import { ArchivedListPosition, SummaryListPosition } from '@cloud-swe/protocol/storage';
 import type { Context, Hono } from 'hono';
-import { bodyLimit } from 'hono/body-limit';
 import type { z } from 'zod';
 
-import { catalogStub, type Env, threadStub } from '../env.ts';
-import { apiError } from '../errors.ts';
-import { type AttachmentFile, imageSize, serveFile, storeFile } from './attachments.ts';
+import { apiError, respond, type Result } from '../errors.ts';
+import type { Services } from '../services.ts';
+import type { SessionController } from './controller.ts';
+import { createSession } from './create.ts';
+import { cursorOf, listSessions, readCursor } from './list.ts';
 import type { SandboxRead } from './sandbox-reads.ts';
+import { searchSessions } from './search.ts';
 
-type ThreadStub = ReturnType<typeof threadStub>;
+type Method = 'GET' | 'POST' | 'PATCH';
 
-type App = Hono<{ Bindings: Env }>;
+type Input<P, S> = { params: P; input: S; c: Context };
 
-const conversationPath = '/v1/sessions/:sessionId/conversations/:conversationId';
+const SESSION = '/v1/sessions/:sessionId';
 
-/** Where an image's model copy is uploaded (PUT) and fetched (GET); its original is under `/original`. */
-export const ATTACHMENT_PATH = '/v1/sessions/:sessionId/attachments/:attachmentId';
+const CONVERSATION = `${SESSION}/conversations/:conversationId`;
 
-export const ORIGINAL_PATH = `${ATTACHMENT_PATH}/original`;
+const BACKGROUND = `${SESSION}/background-commands/:commandId`;
 
-const UPLOAD_LIMITS = { model: ATTACHMENT_LIMITS.modelBytes, original: ATTACHMENT_LIMITS.originalBytes };
+export function sessionRoutes(app: Hono, services: Services): void {
+  const { db, sessions } = services;
 
-/** A refused upload. A bad session ID is 400; an unknown session still answers 404 first. */
-async function refuseUpload(c: Context<{ Bindings: Env }>, code: ApiErrorCode): Promise<Response> {
-  const params = AttachmentParams.safeParse(c.req.param());
-
-  if (!params.success) return apiError('invalid_request');
-
-  return threadStub(c.env, params.data.sessionId).refuse(code);
-}
-
-/**
- * An upload's handlers, registered ahead of the global body limit, after sign-in. Its own limit refuses a body with a
- * larger Content-Length before reading it, and stops reading a streamed one at the limit. An original streams into R2;
- * a model copy is read whole, at most 5 MiB, because its header is checked first.
- */
-export const attachmentUpload = (file: AttachmentFile) =>
-  [
-    bodyLimit({ maxSize: UPLOAD_LIMITS[file], onError: (c) => refuseUpload(c, 'attachment_too_large') }),
-    async (c: Context<{ Bindings: Env }>) => {
-      const params = AttachmentParams.safeParse(c.req.param());
-
-      if (!params.success) return apiError('invalid_request');
-      const mediaType = ImageMediaType.safeParse(c.req.header('Content-Type')?.split(';')[0]?.trim().toLowerCase());
-
-      if (!mediaType.success) return refuseUpload(c, 'attachment_type_unsupported');
-      // R2 needs a stream's length up front; a chunked body was already read whole by the body limit.
-      const sized = c.req.header('Content-Length') !== undefined && c.req.header('Transfer-Encoding') === undefined;
-      const body = file === 'original' && sized && c.req.raw.body ? c.req.raw.body : await c.req.arrayBuffer();
-      const empty = body instanceof ArrayBuffer ? body.byteLength === 0 : c.req.header('Content-Length') === '0';
-
-      if (body instanceof ArrayBuffer && body.byteLength > UPLOAD_LIMITS[file])
-        return refuseUpload(c, 'attachment_too_large');
-
-      if (empty) return refuseUpload(c, 'invalid_request');
-
-      if (file === 'model' && body instanceof ArrayBuffer) {
-        const size = imageSize(new Uint8Array(body), mediaType.data);
-
-        if (!size) return refuseUpload(c, 'attachment_type_unsupported');
-
-        if (Math.max(size.width, size.height) > ATTACHMENT_LIMITS.modelEdge)
-          return refuseUpload(c, 'attachment_dimensions_too_large');
-      }
-
-      const thread = threadStub(c.env, params.data.sessionId);
-
-      // Nothing reaches R2 for a session that doesn't exist.
-      if (!(await thread.exists())) return thread.refuse('session_not_found');
-
-      return storeFile(c.env, thread, params.data, file, mediaType.data, body);
-    },
-  ] as const;
-
-export function sessionRoutes(app: App): void {
-  const threadRoute =
-    <P extends z.ZodType<{ sessionId: string }>>(
-      schema: P,
-      call: (thread: ThreadStub, params: z.output<P>, c: Context<{ Bindings: Env }>) => Promise<Response>,
-    ) =>
-    async (c: Context<{ Bindings: Env }>) => {
+  /** A route on one session that sends nothing but its path. */
+  const act = <P extends z.ZodType<{ sessionId: string }>>(
+    method: Method,
+    path: string,
+    schema: P,
+    call: (session: SessionController, params: z.output<P>) => Promise<Result<unknown>>,
+  ) =>
+    app.on(method, path, async (c) => {
       const params = schema.safeParse(c.req.param());
 
       if (!params.success) return apiError('invalid_request');
+      const session = sessions.get(params.data.sessionId);
 
-      return call(threadStub(c.env, params.data.sessionId), params.data, c);
-    };
+      return session ? respond(await call(session, params.data)) : apiError('session_not_found');
+    });
 
-  const postToThread = <P extends z.ZodType<{ sessionId: string }>, B extends z.ZodType>(
-    paramsSchema: P,
-    bodySchema: B,
-    call: (thread: ThreadStub, body: z.output<B>, params: z.output<P>) => Promise<Response>,
+  /** A route on one session that also sends a body, or a query for a GET. `status` is the answer's when it succeeds. */
+  const send = <P extends z.ZodType<{ sessionId: string }>, S extends z.ZodType>(
+    method: Method,
+    path: string,
+    { params: paramsSchema, input: inputSchema, status }: { params: P; input: S; status?: number },
+    call: (session: SessionController, input: Input<z.output<P>, z.output<S>>) => Promise<Result<unknown>>,
   ) =>
-    threadRoute(paramsSchema, async (thread, params, c) => {
-      const body = bodySchema.safeParse(await c.req.json().catch(() => null));
+    app.on(method, path, async (c) => {
+      const params = paramsSchema.safeParse(c.req.param());
 
-      if (body.success) return call(thread, body.data, params);
+      if (!params.success) return apiError('invalid_request');
+      const session = sessions.get(params.data.sessionId);
 
-      return thread.refuse('invalid_request');
+      if (!session) return apiError('session_not_found');
+      const input = inputSchema.safeParse(method === 'GET' ? c.req.query() : await c.req.json().catch(() => null));
+
+      if (!input.success) return apiError('invalid_request');
+      const result = await call(session, { params: params.data, input: input.data, c });
+
+      // An event stream is a response already.
+      return result.ok && result.value instanceof Response ? result.value : respond(result, status);
     });
 
   app.post('/v1/sessions', async (c) => {
     const parsed = CreateSessionRequest.safeParse(await c.req.json().catch(() => null));
 
     if (!parsed.success) return apiError('invalid_request');
-    // Through a variable: calling the stub inline here fails to typecheck with TS2589.
-    const catalog = catalogStub(c.env);
+    const created = await createSession(services, parsed.data);
 
-    return catalog.createSession(parsed.data);
+    if (!created.ok) return respond(created);
+    const { session, replay } = created.value;
+    const { operationId } = parsed.data;
+
+    return c.json(CreateSessionResponse.parse({ operationId, session }), replay ? 200 : 201);
   });
 
   // The main list, or with `archived=true` the archived one; each has its own cursors.
-  app.get('/v1/sessions', async (c) => {
+  app.get('/v1/sessions', (c) => {
     const parsed = ListSessionsQuery.safeParse(c.req.query());
 
     if (!parsed.success) return apiError('invalid_request');
-    const list = parsed.data.archived ? 'archived' : 'activity';
-    let before: string | undefined;
+    const { archived, cursor, limit } = parsed.data;
+    const list = archived ? 'archived' : 'activity';
+    const after = cursor === undefined ? undefined : readCursor(list, cursor);
 
-    if (parsed.data.cursor) {
-      try {
-        before = (parsed.data.archived ? ArchivedListPosition : SummaryListPosition).parse(atob(parsed.data.cursor));
-      } catch {
-        return apiError('invalid_cursor');
-      }
-    }
+    if (cursor !== undefined && !after) return apiError('invalid_cursor');
+    const page = listSessions(db, list, after, limit);
 
-    const { sessions, next } = await catalogStub(c.env).listSessions(list, before, parsed.data.limit);
-
-    return c.json(ListSessionsResponse.parse({ sessions, nextCursor: next === undefined ? null : btoa(next) }));
+    return c.json(ListSessionsResponse.parse({ sessions: page.sessions, nextCursor: cursorOf(list, page.next) }));
   });
 
-  // Before /v1/sessions/:sessionId, which would take `search` as a session ID. Every session, archived ones too.
-  app.get('/v1/sessions/search', async (c) => {
+  // Before the session routes, which would take `search` as a session ID. Every session, archived ones too.
+  app.get('/v1/sessions/search', (c) => {
     const parsed = SearchSessionsQuery.safeParse(c.req.query());
 
     if (!parsed.success) return apiError('invalid_request');
-    let after: string | undefined;
+    const { query, cursor, limit } = parsed.data;
+    const after = cursor === undefined ? undefined : readCursor('activity', cursor);
 
-    if (parsed.data.cursor) {
-      try {
-        after = SummaryListPosition.parse(atob(parsed.data.cursor));
-      } catch {
-        return apiError('invalid_cursor');
-      }
-    }
+    if (cursor !== undefined && !after) return apiError('invalid_cursor');
+    const { results, next } = searchSessions(db, query, after, limit);
 
-    const { results, next } = await catalogStub(c.env).searchSessions(parsed.data.query, after, parsed.data.limit);
-
-    return c.json(SearchSessionsResponse.parse({ results, nextCursor: next === undefined ? null : btoa(next) }));
+    return c.json(SearchSessionsResponse.parse({ results, nextCursor: cursorOf('activity', next) }));
   });
 
-  app.get(
-    '/v1/sessions/:sessionId',
-    threadRoute(SessionParams, (thread) => thread.session()),
+  act('GET', SESSION, SessionParams, (session) => session.session());
+  act('POST', `${SESSION}/archive`, SessionParams, (session) => session.update({ archived: true }));
+  act('POST', `${SESSION}/unarchive`, SessionParams, (session) => session.update({ archived: false }));
+
+  send('PATCH', SESSION, { params: SessionParams, input: UpdateSessionRequest }, (session, { input }) =>
+    session.update(input),
   );
 
-  app.patch(
-    '/v1/sessions/:sessionId',
-    postToThread(SessionParams, UpdateSessionRequest, (thread, change) => thread.update(change)),
+  send(
+    'POST',
+    `${CONVERSATION}/messages`,
+    { params: ConversationParams, input: SubmitMessageRequest, status: 202 },
+    (session, { params, input }) => session.submitMessage(params.conversationId, input),
   );
 
-  app.post(
-    '/v1/sessions/:sessionId/archive',
-    threadRoute(SessionParams, (thread) => thread.update({ archived: true })),
+  send(
+    'POST',
+    `${CONVERSATION}/cancel`,
+    { params: ConversationParams, input: CancelRunRequest, status: 202 },
+    (session, { params, input }) => session.cancelRun(params.conversationId, input),
   );
 
-  app.post(
-    '/v1/sessions/:sessionId/unarchive',
-    threadRoute(SessionParams, (thread) => thread.update({ archived: false })),
+  send(
+    'POST',
+    `${CONVERSATION}/compact`,
+    { params: ConversationParams, input: CompactRequest, status: 202 },
+    (session, { params, input }) => session.compact(params.conversationId, input),
   );
 
-  app.post(
-    `${conversationPath}/messages`,
-    postToThread(ConversationParams, SubmitMessageRequest, (thread, body, { conversationId }) =>
-      thread.submitMessage(conversationId, body),
-    ),
+  send(
+    'POST',
+    `${CONVERSATION}/rewind`,
+    { params: ConversationParams, input: RewindRequest },
+    (session, { params, input }) => session.rewind(params.conversationId, input),
   );
 
-  app.post(
-    `${conversationPath}/cancel`,
-    postToThread(ConversationParams, CancelRunRequest, (thread, body, { conversationId }) =>
-      thread.cancelRun(conversationId, body),
-    ),
+  act('GET', `${CONVERSATION}/snapshot`, ConversationParams, (session, { conversationId }) =>
+    session.snapshot(conversationId),
   );
 
-  app.post(
-    `${conversationPath}/compact`,
-    postToThread(ConversationParams, CompactRequest, (thread, body, { conversationId }) =>
-      thread.compact(conversationId, body),
-    ),
+  send(
+    'GET',
+    `${CONVERSATION}/history`,
+    { params: ConversationParams, input: PageQuery },
+    (session, { params, input }) => session.history(params.conversationId, input),
   );
 
-  app.post(
-    `${conversationPath}/rewind`,
-    postToThread(ConversationParams, RewindRequest, (thread, body, { conversationId }) =>
-      thread.rewind(conversationId, body),
-    ),
+  // EventSource sends the newest ID it saw on its own reconnects, which is newer than the URL it was opened with.
+  send(
+    'GET',
+    `${CONVERSATION}/events`,
+    { params: ConversationParams, input: EventsQuery },
+    (session, { params, input, c }) =>
+      session.events(params.conversationId, c.req.header('Last-Event-ID') || input.after),
   );
 
-  app.post(
-    '/v1/sessions/:sessionId/questions/:questionId',
-    postToThread(QuestionParams, AnswerQuestionRequest, (thread, body, { questionId }) =>
-      thread.answerQuestion(questionId, body),
-    ),
+  // A receipt of any conversation of the session; the receipt names which.
+  act('GET', `${SESSION}/operations/:operationId`, OperationParams, (session, { operationId }) =>
+    session.receipt(operationId),
   );
 
-  // The value goes from this request to the account environment; the Thread keeps only the outcome.
-  app.post(
-    '/v1/sessions/:sessionId/secret-requests/:requestId',
-    postToThread(SecretRequestParams, AnswerSecretRequest, (thread, body, { requestId }) =>
-      thread.answerSecretRequest(requestId, body),
-    ),
+  send(
+    'POST',
+    `${SESSION}/questions/:questionId`,
+    { params: QuestionParams, input: AnswerQuestionRequest },
+    (session, { params, input }) => session.answerQuestion(params.questionId, input),
   );
 
-  const backgroundPath = '/v1/sessions/:sessionId/background-commands/:commandId';
+  // The value goes from this request to the environment; the session keeps only the outcome.
+  send(
+    'POST',
+    `${SESSION}/secret-requests/:requestId`,
+    { params: SecretRequestParams, input: AnswerSecretRequest },
+    (session, { params, input }) => session.answerSecretRequest(params.requestId, input),
+  );
 
-  app.get(
-    `${backgroundPath}/output`,
-    threadRoute(BackgroundCommandParams, async (thread, { commandId }, c) => {
-      const query = BackgroundOutputQuery.safeParse(c.req.query());
-
-      if (!query.success) return thread.refuse('invalid_request');
-
-      return thread.background({ kind: 'output', commandId, offset: query.data.offset });
-    }),
+  send(
+    'GET',
+    `${BACKGROUND}/output`,
+    { params: BackgroundCommandParams, input: BackgroundOutputQuery },
+    (session, { params: { commandId }, input: { offset } }) =>
+      session.background({ kind: 'output', commandId, offset }),
   );
 
   // No body: stopping twice is the same as once.
-  app.post(
-    `${backgroundPath}/stop`,
-    threadRoute(BackgroundCommandParams, (thread, { commandId }) => thread.background({ kind: 'stop', commandId })),
+  act('POST', `${BACKGROUND}/stop`, BackgroundCommandParams, (session, { commandId }) =>
+    session.background({ kind: 'stop', commandId }),
   );
 
-  // Read-only looks into the running sandbox. Each query is checked here; the Thread answers 404 for an unknown session first.
-  const sandboxRoute = <Q extends z.ZodType>(path: string, query: Q, read: (query: z.output<Q>) => SandboxRead) =>
-    app.get(
-      `/v1/sessions/:sessionId/${path}`,
-      threadRoute(SessionParams, (thread, _params, c) => {
-        const parsed = query.safeParse(c.req.query());
-
-        return parsed.success ? thread.sandboxRead(read(parsed.data)) : thread.refuse('invalid_request');
-      }),
+  // Read-only looks into the sandbox.
+  const look = <Q extends z.ZodType>(path: string, query: Q, read: (query: z.output<Q>) => SandboxRead) =>
+    send('GET', `${SESSION}/${path}`, { params: SessionParams, input: query }, (session, { input }) =>
+      session.sandboxRead(read(input)),
     );
 
-  sandboxRoute('files', FilePathQuery, ({ path }) => ({ kind: 'list', path }));
-  sandboxRoute('files/search', FileSearchQuery, ({ query }) => ({ kind: 'search', query }));
-  sandboxRoute('files/content', FilePathQuery, ({ path }) => ({ kind: 'content', path }));
-  sandboxRoute('changes', ChangesQuery, (query) => ({ kind: 'changes', query }));
-  sandboxRoute('changes/refs', RefsQuery, ({ repo }) => ({ kind: 'refs', repo }));
-
-  // A receipt of any conversation of the session; the receipt names which.
-  app.get(
-    '/v1/sessions/:sessionId/operations/:operationId',
-    threadRoute(OperationParams, (thread, { operationId }) => thread.getReceipt(operationId)),
-  );
-
-  app.get(
-    `${conversationPath}/snapshot`,
-    threadRoute(ConversationParams, (thread, { conversationId }) => thread.snapshot(conversationId)),
-  );
-
-  app.get(
-    `${conversationPath}/events`,
-    threadRoute(ConversationParams, async (thread, { conversationId }, c) => {
-      const query = EventsQuery.safeParse(c.req.query());
-
-      if (!query.success) return thread.refuse('invalid_request');
-
-      // EventSource sends the newest ID it saw on its own reconnects, which is newer than the URL it was opened with.
-      return thread.events(conversationId, c.req.header('Last-Event-ID') || query.data.after);
-    }),
-  );
-
-  for (const [path, file] of [
-    [ATTACHMENT_PATH, 'model'],
-    [ORIGINAL_PATH, 'original'],
-  ] as const) {
-    app.get(
-      path,
-      threadRoute(AttachmentParams, async (thread, { attachmentId }, c) =>
-        serveFile(c.env, await thread.attachmentFile(attachmentId, file)),
-      ),
-    );
-  }
-
-  app.get(
-    `${conversationPath}/history`,
-    threadRoute(ConversationParams, async (thread, { conversationId }, c) => {
-      const query = PageQuery.safeParse(c.req.query());
-
-      if (!query.success) return thread.refuse('invalid_request');
-
-      return thread.history(conversationId, query.data);
-    }),
-  );
+  look('files', FilePathQuery, ({ path }) => ({ kind: 'list', path }));
+  look('files/search', FileSearchQuery, ({ query }) => ({ kind: 'search', query }));
+  look('files/content', FilePathQuery, ({ path }) => ({ kind: 'content', path }));
+  look('changes', ChangesQuery, (query) => ({ kind: 'changes', query }));
+  look('changes/refs', RefsQuery, ({ repo }) => ({ kind: 'refs', repo }));
 }

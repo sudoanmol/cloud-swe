@@ -31,7 +31,7 @@ import {
   RunState,
   Session,
   SessionEvent,
-  sessionSummary,
+  SessionSummary,
   Snapshot,
   ToolOutcome,
 } from '../src/index.ts';
@@ -212,6 +212,19 @@ const session = Session.parse({
   updatedAt: later,
 });
 
+const summary = SessionSummary.parse({
+  id: sessionId,
+  title: session.title,
+  preview: 'Fixed the token check.',
+  run: session.run,
+  openRequests: 2,
+  activeConversationId: session.activeConversationId,
+  baseRepo: { url: 'https://github.com/octo/hello', name: 'octo/hello' },
+  archivedAt: null,
+  createdAt: at,
+  updatedAt: later,
+});
+
 const live = {
   message: { createdAt: later, content: [text] },
   tools: [{ ...tool, outcome: toolOutcomes.running }],
@@ -298,22 +311,19 @@ const FIXTURES = new Map<string, Sample>([
   ['ApiError', [ApiError, { error: { code: 'session_not_found', message: "That session doesn't exist." } }]],
   ['Session', [Session, session]],
   ['CreateSessionResponse', [CreateSessionResponse, { operationId, session }]],
-  [
-    'ListSessionsResponse',
-    [ListSessionsResponse, { sessions: [sessionSummary(session, 'Fixed the token check.')], nextCursor: null }],
-  ],
+  ['ListSessionsResponse', [ListSessionsResponse, { sessions: [summary], nextCursor: null }]],
   [
     'SearchSessionsResponse',
     [
       SearchSessionsResponse,
       {
         results: [
-          { session: sessionSummary(session, 'Fixed the token check.'), match: { field: 'title' } },
+          { session: summary, match: { field: 'title' } },
           {
-            session: sessionSummary(session, 'Fixed the token check.'),
+            session: summary,
             match: { field: 'preview', snippet: 'Fixed the token check.' },
           },
-          { session: sessionSummary(session, 'Fixed the token check.'), match: { field: 'repo' } },
+          { session: summary, match: { field: 'repo' } },
         ],
         nextCursor: 'YWN0aXZpdHk6MjAyNi0xMi0wM1QxMDowMDowMC4wMDBaOi4uLg',
       },

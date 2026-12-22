@@ -45,7 +45,7 @@ export const NativeContent = z
   ])
   .catch([]);
 
-// Pi's image content: a tool's image as base64, or a user's attachment as `attachment:<id>`. NativeContent drops it,
+// Pi's image content: a tool's image as base64, or a stand-in that names an attachment. NativeContent drops it,
 // because a projected user image names an attachment, which only the entry's data below knows. A tool's image is listed
 // in `ToolActivity.images` and fetched by its attachmentId; its base64 never reaches a client.
 export const NativeImage = z.object({ type: z.literal('image'), data: z.string(), mimeType: z.string() });
@@ -60,20 +60,19 @@ export const NativeToolOutput = z.object({
 export type NativeToolOutput = z.infer<typeof NativeToolOutput>;
 
 // The data of a user message the server places as its own entry kind: the operation ID of the person's request that
-// sent it, and its images' attachments in the order of the message's image content. Messages stored before
-// 2026-12-12 carry only images; a message the server writes carries no operation ID.
+// sent it, and its images' attachments in the order of the message's image content. A message the server writes carries
+// no operation ID.
 export const NativeUserMessage = z.object({
   operationId: OperationId.optional(),
-  attachments: z
-    .array(z.object({ id: AttachmentId, mediaType: ImageMediaType }))
-    .max(ATTACHMENT_LIMITS.perMessage)
-    .default([]),
+  attachments: z.array(z.object({ id: AttachmentId, mediaType: ImageMediaType })).max(ATTACHMENT_LIMITS.perMessage),
 });
 
 // A settlement's detail is free JSON; only our own fixed text is ever read from it.
 export const NativeDetail = z.string().optional().catch(undefined);
 
 const NativeDiagnostic = z.object({ severity: z.string(), code: z.string().optional(), message: z.string() });
+
+export type NativeDiagnostic = z.infer<typeof NativeDiagnostic>;
 
 export const NativeToolData = z.object({ diagnostics: z.array(NativeDiagnostic) });
 

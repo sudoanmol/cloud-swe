@@ -1,13 +1,11 @@
 /**
  * Path: server/src/tools/registry.ts
- * Used by: server/src/sessions/thread.ts.
- * Purpose: Defines the tools Pi can call (read, write, edit, bash, web search/fetch, codemode) and routes bash to the command lifecycle.
+ * Used by: server/src/sessions/host.ts.
+ * Purpose: Defines the tools Pi can call (read, write, edit, bash, web search/fetch, git, questions, environment, codemode) and routes bash to the command lifecycle.
  */
 
 import { ImageMediaType } from '@cloud-swe/protocol/attachments';
-import { RemoteCodemodeSandbox } from '@earendil-works/pi-codemode/portable';
-import { createRegistry, type ToolExecutionApi, type ToolRegistration } from '@earendil-works/pi-durable';
-import { createCodemodeExtension } from '@earendil-works/pi-durable/codemode';
+import { createRegistry, type ToolRegistration } from '@earendil-works/pi-durable';
 import {
   createBashTool,
   createEditTool,
@@ -18,15 +16,15 @@ import {
 
 import { repoTools } from '../git/tools.ts';
 import { promptSections, toolDescriptions } from '../prompts/index.ts';
-import { assertResolvedCommands, interruptCommand } from '../sandbox/command-lifecycle.ts';
-import { commandOperations } from '../sandbox/command-records.ts';
+import { assertResolvedCommands } from '../sandbox/command-lifecycle.ts';
 import { executeCommand } from '../sandbox/commands.ts';
 import { environment } from '../sandbox/environment.ts';
 import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
 import { backgroundTools } from './background.ts';
 import { environmentTool } from './environment.ts';
-import { imageHooks, imageSandbox, type ImageStore } from './images.ts';
+import { imageHooks, type ImageStore } from './images.ts';
 import { questionTool } from './questions.ts';
+import { scriptTool } from './scripts.ts';
 import { secretRequestTool } from './secret-requests.ts';
 import { todoTool } from './todo.ts';
 import { saveWebOutput } from './web-output.ts';
@@ -34,7 +32,7 @@ import { webTools } from './web.ts';
 
 /**
  * `read` passes an image through as it is, whatever its size: nothing is resized on our side. Its result is stored as
- * an attachment, and a model request carries a note in place of one the model would refuse (sessions/attachments.ts).
+ * an attachment, and a model request carries a note in place of one the model would refuse (sessions/image-refs.ts).
  * Another type, such as BMP, is refused.
  */
 const unchangedImages: ImageProcessor = {
@@ -47,7 +45,7 @@ export function toolRegistry(host: ToolHost, images: ImageStore) {
 
   registry.install({
     name: 'cloud-swe',
-    sections: promptSections(host),
+    sections: promptSections(host.store),
   });
   const bash = createBashTool();
   const read = { ...createReadTool({ images: unchangedImages }), description: toolDescriptions.read };
@@ -94,59 +92,17 @@ export function toolRegistry(host: ToolHost, images: ImageStore) {
     });
   }
 
-  // There is no git_push: agents push with git through the proxy.
+  // There is no git_push: agents push with git, and the GitHub token is added outside the sandbox (sandbox/sync.ts).
   registry.install({ name: 'git', tools: repoTools(host) });
 
-  registry.install({ name: 'interaction', tools: [todoTool, questionTool(host)] });
+  registry.install({ name: 'interaction', tools: [todoTool, questionTool(host.store)] });
 
-  registry.install({ name: 'environment', tools: [environmentTool(host), secretRequestTool(host)] });
+  registry.install({ name: 'environment', tools: [environmentTool(host.store), secretRequestTool(host.store)] });
 
-  const codemode = createCodemodeExtension({
-    sandbox: imageSandbox(
-      new RemoteCodemodeSandbox({
-        remote: () => host.env.CODEMODE.get(host.env.CODEMODE.newUniqueId()),
-        memoryLimitBytes: 32 * 1024 * 1024,
-      }),
-      images,
-    ),
-    models: false,
-  });
-
-  registry.install({
-    ...codemode,
-    tools: codemode.tools?.map((tool): ToolRegistration => ({
-      ...tool,
-      async execute(args, api, context) {
-        const result = await tool.execute(args, api, context);
-        await stopNestedCommands(host, api);
-
-        return result;
-      },
-    })),
-  });
+  registry.install(scriptTool(host, images));
 
   // No base64 image reaches Pi's storage: each is stored as an attachment first.
   registry.install(imageHooks(images));
 
   return registry;
-}
-
-/**
- * A script that returned must not leave a command it started running in the sandbox. A script that throws is left
- * alone: Pi replays an interrupted script later, and the replay reattaches to the commands it started.
- * Pi gives a nested call the ID `<parent call ID>/<key>`.
- */
-async function stopNestedCommands(host: ToolHost, api: ToolExecutionApi) {
-  const children = (await commandOperations(host)).filter((op) => op.toolCallId.startsWith(`${api.callId}/`));
-
-  if (children.length === 0) return;
-  const workspace = await toolWorkspace(host);
-  const stopped = await Promise.all(children.map((op) => interruptCommand(host, workspace, op)));
-
-  if (!stopped.every(Boolean))
-    api.diagnostic({
-      severity: 'error',
-      code: 'uncertain',
-      message: 'A nested remote command could not be confirmed stopped',
-    });
 }

@@ -95,8 +95,6 @@ export function backgroundTools(host: ToolHost) {
           );
         case 'blocked':
           return text(unresolvedReason, true);
-        case 'not_started':
-          return text('The command was not started.', true);
         case 'started':
         case 'replayed':
           break;
@@ -123,7 +121,7 @@ export function backgroundTools(host: ToolHost) {
       if (args.id === undefined) {
         // The sandbox runs during a tool call, so the list is current; a failed refresh lists what was last seen.
         await refreshOpenBackground(host, await toolWorkspace(host)).catch(() => false);
-        const rows = await listBackground(host.storage);
+        const rows = listBackground(host.store);
 
         return text(
           rows.length === 0
