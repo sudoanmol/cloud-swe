@@ -43,17 +43,6 @@ async function environmentSection(host: Pick<ToolHost, 'env' | 'storage'>): Prom
   return [...lines, 'Network secrets and the hosts they work for:', ...secrets, '', environmentNotes.trim()].join('\n');
 }
 
-/** How to check iOS work on Revyl, only when the session's environment holds a Revyl key, as a variable or a network secret. */
-async function revylSection(host: Pick<ToolHost, 'env' | 'storage'>): Promise<string | undefined> {
-  const { environment: name } = await requireSession(host.storage);
-
-  if (!name) return undefined;
-  const { variables, networkSecrets } = await credentialsStub(host.env).promptView(name);
-  const names = [...variables, ...networkSecrets.map((secret) => secret.name)];
-
-  return names.includes('REVYL_API_KEY') ? revyl.trim() : undefined;
-}
-
 /** All are re-rendered before each request, so an edit to the session's environment shows on the next one. */
 export const promptSections = (host: Pick<ToolHost, 'env' | 'storage'>) => [
   {
@@ -62,7 +51,8 @@ export const promptSections = (host: Pick<ToolHost, 'env' | 'storage'>) => [
       system.trim().replaceAll('{{SESSION_SHORT_ID}}', branchSuffix((await requireSession(host.storage)).id)),
   },
   { key: 'environment', render: () => environmentSection(host) },
-  { key: 'revyl', render: () => revylSection(host) },
+  // In every session once the server has a Revyl key: the agent decides when a change needs an iOS check.
+  { key: 'revyl', render: () => (host.env.REVYL_API_KEY ? revyl.trim() : undefined) },
 ];
 
 /** The system prompt of the request that titles a session from its first message (`writeTitle` in `server/src/sessions/title.ts`). */

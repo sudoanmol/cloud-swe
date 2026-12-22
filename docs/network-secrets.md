@@ -264,6 +264,10 @@ On those two hosts, `githubSwaps()` in `server/src/sandbox/network-proxy.ts` tak
 
 The token never enters the sandbox, and it's redacted from reply headers like any other value. A network secret can't name these hosts: they're in `EXCLUDED_HOSTS` in `protocol/src/environments.ts`.
 
+## Revyl
+
+The Worker's own `REVYL_API_KEY` works the same way, so the agent can check iOS work in any session. Every sandbox gets `REVYL_API_KEY=cloudswe_ph_REVYL_API_KEY` in its env file and `backend.revyl.ai` in the daemon's hosts, and `/net` swaps the real key in. An environment can still hold a `REVYL_API_KEY` of its own, as a variable or a network secret, and that one wins.
+
 ## Why this is safe, even though the agent can't be trusted
 
 Here's everything the agent could get its hands on inside the sandbox, and what it could do with each:

@@ -61,7 +61,7 @@ The absolute rule would be false for any secret a program must read directly. Th
 
 | Tier                 | Examples                                | Rule                                            |
 | -------------------- | --------------------------------------- | ----------------------------------------------- |
-| Platform credentials | Model API key, GitHub token             | Stay out of the sandbox                         |
+| Platform credentials | Model API key, GitHub token, Revyl key  | Stay out of the sandbox                         |
 | Network secrets      | Stripe, OpenAI, or any header-based key | Never enter the sandbox (see 8 and 9)           |
 | Normal secrets       | Database URL                            | Enter only when the chosen environment has them |
 
@@ -190,12 +190,12 @@ Dropped on 2026-10-31: the four-layer proposal, including default install harden
 
 **How it works** (the wire contract is in [`server/README.md`](../server/README.md#network-secrets)):
 
-1. Before each fresh agent command, the server writes the env file (variables, placeholders, `GH_TOKEN`, trust vars) and the daemon's config `/etc/cloud-swe/egress.json` (Worker URL, session ID, network token, hosts) through the files API, then one root command moves them into place. It installs the daemon and a per-sandbox CA first if their version changed, and waits for the daemon to acknowledge the config's hash.
+1. Before each fresh agent command, the server writes the env file (variables, placeholders, the platform's own for `GH_TOKEN` and `REVYL_API_KEY`, trust vars) and the daemon's config `/etc/cloud-swe/egress.json` (Worker URL, session ID, network token, hosts) through the files API, then one root command moves them into place. It installs the daemon and a per-sandbox CA first if their version changed, and waits for the daemon to acknowledge the config's hash.
 2. Each secret host resolves to `127.0.0.1` and `::1` through a managed block in `/etc/hosts`. The daemon (root, loopback `:443`, under a respawn loop) terminates TLS with a leaf certificate from the sandbox's CA and forwards the request to `<PUBLIC_URL>/net/<sessionId>/<host><path>` with the token and a random nonce.
-3. The Worker checks the token against the session's current, live sandbox (never waking it), finds the network secrets that allow the host (on GitHub's API hosts, the App's installation token instead; see 4), swaps each placeholder in that secret's header only (a Basic credential is decoded and re-encoded), and fetches `https://<host>` with `redirect: 'manual'` and no retries: it never follows a redirect, and relays a 3xx to the sandbox like any other reply.
+3. The Worker checks the token against the session's current, live sandbox (never waking it), finds the network secrets that allow the host (on GitHub's API hosts, the App's installation token instead, see 4; on Revyl's, the Worker's `REVYL_API_KEY` too), swaps each placeholder in that secret's header only (a Basic credential is decoded and re-encoded), and fetches `https://<host>` with `redirect: 'manual'` and no retries: it never follows a redirect, and relays a 3xx to the sandbox like any other reply.
 4. The reply's headers have the value redacted. Its body is piped through the native `IdentityTransformStream`, then a 17-byte trailer: the nonce and a status byte. The daemon holds back 17 bytes and resets the client's connection unless the trailer is present and clean, so a cut body is never passed off as complete. The 401, 403, 404 and 503 the route writes itself carry a clean trailer whenever the request had a valid nonce, so the client in the sandbox reads why; only the 400 for a missing nonce has none.
 
-**Why `/etc/hosts`, not an iptables redirect of all `:443`:** only secret hosts and, with the GitHub App configured, GitHub's API hosts reach the daemon, so a daemon fault can only break calls to those; npm, pip, Git over `github.com` and the Git proxy are never affected. A full redirect would also need each connection's original destination (`SO_ORIGINAL_DST`), which Node can't read. iptables NAT is available on E2B, so it stays a possible upgrade.
+**Why `/etc/hosts`, not an iptables redirect of all `:443`:** only secret hosts, GitHub's API hosts (with the GitHub App configured) and Revyl's (with its key) reach the daemon, so a daemon fault can only break calls to those; npm, pip, Git over `github.com` and the Git proxy are never affected. A full redirect would also need each connection's original destination (`SO_ORIGINAL_DST`), which Node can't read. iptables NAT is available on E2B, so it stays a possible upgrade.
 
 **Rules kept from A:**
 

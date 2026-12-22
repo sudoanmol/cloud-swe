@@ -9,7 +9,7 @@ import type { Hono } from 'hono';
 
 import { credentialsStub, type Env, threadStub } from '../env.ts';
 import { NONCE_BYTES, NONCE_HEADER, TOKEN_HEADER, TRAILER_BYTES } from './egress-daemon.ts';
-import { GITHUB_API_HOSTS, GITHUB_PLACEHOLDER } from './egress.ts';
+import { GITHUB_API_HOSTS, GITHUB_PLACEHOLDER, REVYL_HOST, REVYL_PLACEHOLDER } from './egress.ts';
 
 const PATH = /^\/net\/([0-9a-f-]{36})\/([a-z0-9.-]{1,253})(\/.*)?$/;
 
@@ -170,6 +170,10 @@ async function authorize(
     const swaps = authorization.environment
       ? await credentialsStub(env).networkSwaps(authorization.environment, host)
       : null;
+
+    // After the environment's own swaps: its placeholder for a key of the same name starts with the platform's.
+    if (host === REVYL_HOST && env.REVYL_API_KEY)
+      return [...(swaps ?? []), { header: 'authorization', placeholder: REVYL_PLACEHOLDER, value: env.REVYL_API_KEY }];
 
     return swaps ?? refuse(403, 'No network secret allows this host');
   } catch {

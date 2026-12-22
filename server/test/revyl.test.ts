@@ -1,7 +1,7 @@
 /**
  * Path: server/test/revyl.test.ts
  * Used by: bun run test.
- * Purpose: The real Revyl CLI, run as an agent command on its own egress double, reaches a stand-in for backend.revyl.ai with the network secret's real key while the sandbox holds only the placeholder; and the Revyl prompt section appears only when the session's environment holds REVYL_API_KEY.
+ * Purpose: The real Revyl CLI, run as an agent command on its own egress double in a session without an environment, reaches a stand-in for backend.revyl.ai with the Worker's REVYL_API_KEY while the sandbox holds only the placeholder; an environment's own key wins; and the Revyl prompt section is in every session once the Worker has a key.
  */
 
 import assert from 'node:assert/strict';
@@ -13,6 +13,7 @@ import test from 'node:test';
 import { CreateSessionResponse, OperationReceipt, Session } from '@cloud-swe/protocol';
 import { type Request as WorkerRequest, Response as WorkerResponse } from 'miniflare';
 
+import { REVYL_PLACEHOLDER } from '../src/sandbox/egress.ts';
 import { DockerExecResult } from '../src/workspaces/docker.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { answerTitle, modelAnswer } from './model-answer.ts';
@@ -26,7 +27,7 @@ const SANDBOX = process.env.REVYL_SANDBOX_URL ?? '';
 if (!SANDBOX) throw new Error('REVYL_SANDBOX_URL is required');
 
 const SECRET = 'revyl-swap-test-real-value';
-const WRONG = 'revyl-swap-test-wrong-value';
+const OWN = 'revyl-swap-test-own-value';
 const HOST = 'backend.revyl.ai';
 const PORT = 8813;
 const SECTION = '# Checking iOS work on Revyl';
@@ -96,7 +97,7 @@ function printedJson(output: string) {
 }
 
 test(
-  'the real revyl CLI reaches Revyl with the real key while the sandbox holds a placeholder',
+  "the real revyl CLI reaches Revyl with the Worker's key while the sandbox holds a placeholder",
   { timeout: 180_000 },
   async (t) => {
     const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-revyl-'));
@@ -108,6 +109,7 @@ test(
       bindings: {
         MODEL_ID: model.id,
         ANTHROPIC_API_KEY: 'fake-key',
+        REVYL_API_KEY: SECRET,
         PUBLIC_URL: `http://${hostname()}:${PORT}`,
         DOCKER_SANDBOX_URL: SANDBOX,
         DOCKER_SANDBOX_ROOT: '1',
@@ -137,52 +139,51 @@ test(
       listen: { host: '0.0.0.0', port: PORT },
     });
 
-    let workspace: string | undefined;
+    const boxes: string[] = [];
 
     try {
       const base = await mf.ready;
       const api = (path: string, method?: string, body?: Json) => callApi(base, path, method, body);
 
-      await api('/v1/environments/dev', 'PUT', {});
-      await api('/v1/environments/dev/network-secrets/REVYL_API_KEY', 'PUT', { value: SECRET, hosts: [HOST] });
-
-      const created = await api('/v1/sessions', 'POST', {
-        operationId: crypto.randomUUID(),
-        template: 'base',
-        environment: 'dev',
-        model,
-      });
-
-      assert.equal(created.status, 201, await created.clone().text());
-      const session = CreateSessionResponse.parse(await created.json()).session;
-      workspace = session.workspace.id;
-      const box = workspace;
-
-      /** Runs one command through the agent's `bash` tool and returns its output. */
-      const agent = async (command: string) => {
-        calls.push([{ id: crypto.randomUUID(), name: 'bash', arguments: { command } }], []);
-
-        const sent = await api(`/v1/sessions/${session.id}/conversations/1/messages`, 'POST', {
+      /** A new session, and a function that runs one command through its agent's `bash` tool and returns the output. */
+      const start = async (environment?: string) => {
+        const created = await api('/v1/sessions', 'POST', {
           operationId: crypto.randomUUID(),
-          text: 'check',
+          template: 'base',
+          ...(environment ? { environment } : undefined),
+          model,
         });
 
-        assert.equal(sent.status, 202, await sent.clone().text());
-        const { runId } = OperationReceipt.parse(await sent.json());
+        assert.equal(created.status, 201, await created.clone().text());
+        const { id, workspace } = CreateSessionResponse.parse(await created.json()).session;
+        boxes.push(workspace.id);
 
-        await waitFor(
-          async () => Session.parse(await (await api(`/v1/sessions/${session.id}`)).json()),
-          ({ run: current }) => current.kind === 'completed' && current.runId === runId,
-          60_000,
-        );
+        return async (command: string) => {
+          calls.push([{ id: crypto.randomUUID(), name: 'bash', arguments: { command } }], []);
 
-        return toolResults(bodies.at(-1) ?? '').at(-1)?.output ?? '';
+          const sent = await api(`/v1/sessions/${id}/conversations/1/messages`, 'POST', {
+            operationId: crypto.randomUUID(),
+            text: 'check',
+          });
+
+          assert.equal(sent.status, 202, await sent.clone().text());
+          const { runId } = OperationReceipt.parse(await sent.json());
+
+          await waitFor(
+            async () => Session.parse(await (await api(`/v1/sessions/${id}`)).json()),
+            ({ run: current }) => current.kind === 'completed' && current.runId === runId,
+            60_000,
+          );
+
+          return toolResults(bodies.at(-1) ?? '').at(-1)?.output ?? '';
+        };
       };
 
-      await t.test('revyl auth status sends the real key and reports it valid', async () => {
+      await t.test('without an environment, revyl auth status sends the real key and reports it valid', async () => {
+        const agent = await start();
         const output = await agent('echo "KEY=$REVYL_API_KEY"; revyl auth status --json; echo "exit=$?"');
 
-        assert.match(output, /KEY=cloudswe_ph_REVYL_API_KEY_[0-9a-f]{32}\n/);
+        assert.match(output, /KEY=cloudswe_ph_REVYL_API_KEY\n/);
         assert.match(output, /exit=0/);
         assert.equal(output.includes(SECRET), false);
 
@@ -204,42 +205,37 @@ test(
           [{ method: 'GET', path: '/api/v1/entity/users/get_user_uuid', authorization: `Bearer ${SECRET}` }],
         );
         assert.match(seen[0]?.userAgent ?? '', /^revyl-cli\/v0\.3\.80$/);
-      });
-
-      await t.test("the CLI reports Revyl's refusal of a wrong key", async () => {
-        await api('/v1/environments/dev/network-secrets/REVYL_API_KEY', 'PUT', { value: WRONG, hosts: [HOST] });
-        const output = await agent('revyl auth status --json');
-
-        assert.equal(printedJson(output).credential_status, 'rejected');
-        assert.equal(seen.at(-1)?.authorization, `Bearer ${WRONG}`);
-        assert.equal(output.includes(WRONG), false);
-      });
-
-      await t.test('the Revyl section is in the prompt when the key is a network secret', () => {
         assert.ok(bodies[0]?.includes(SECTION));
       });
 
-      await t.test('no file in the sandbox holds the real key, though the placeholder is there to find', async () => {
-        const read = `node -p 'require(process.env.HOME + "/.cloud-swe/env.json").REVYL_API_KEY'`;
-        const placeholder = (await run(box, read)).stdout.trim();
+      await t.test("an environment's own key wins, and the CLI reports Revyl's refusal of it", async () => {
+        await api('/v1/environments/dev', 'PUT', {});
+        await api('/v1/environments/dev/network-secrets/REVYL_API_KEY', 'PUT', { value: OWN, hosts: [HOST] });
+        const agent = await start('dev');
+        const output = await agent('echo "KEY=$REVYL_API_KEY"; revyl auth status --json');
 
-        assert.match(placeholder, /^cloudswe_ph_REVYL_API_KEY_[0-9a-f]{32}$/);
+        assert.match(output, /KEY=cloudswe_ph_REVYL_API_KEY_[0-9a-f]{32}\n/);
+        assert.equal(printedJson(output).credential_status, 'rejected');
+        assert.equal(seen.at(-1)?.authorization, `Bearer ${OWN}`);
+        assert.equal(output.includes(OWN), false);
+      });
 
+      await t.test('no file in a sandbox holds a real key, though the placeholder is there to find', async () => {
         const places = '/workspace /tmp /etc /var/log /run /root /home';
 
         const find = (needle: string) =>
-          run(box, `grep -rl --exclude-dir=proc -e '${needle}' ${places} 2>/dev/null; true`, 'root');
+          run(boxes[0] ?? '', `grep -rl --exclude-dir=proc -e '${needle}' ${places} 2>/dev/null; true`, 'root');
 
-        assert.match((await find(placeholder)).stdout, /\.cloud-swe\/env\.json/);
+        assert.match((await find(REVYL_PLACEHOLDER)).stdout, /\.cloud-swe\/env\.json/);
         assert.equal((await find(SECRET)).stdout, '');
-        assert.equal((await find(WRONG)).stdout, '');
+        assert.equal((await find(OWN)).stdout, '');
       });
     } finally {
       await mf.dispose();
       await rm(storage, { recursive: true, force: true });
 
-      if (workspace)
-        await fetch(new URL(`/workspaces/${workspace}`, SANDBOX), {
+      for (const box of boxes)
+        await fetch(new URL(`/workspaces/${box}`, SANDBOX), {
           method: 'DELETE',
           headers: { Authorization: `Bearer ${process.env.DOCKER_SANDBOX_TOKEN}` },
         }).catch(() => undefined);
@@ -247,37 +243,32 @@ test(
   },
 );
 
-test(
-  'the Revyl section is in the prompt only when the environment holds REVYL_API_KEY',
-  { timeout: 120_000 },
-  async () => {
-    const rig = await lifecycleRig();
+test('the Revyl section is in every prompt once the Worker has a key, and in none without', async () => {
+  const rig = await lifecycleRig();
 
-    try {
-      await rig.api('/v1/environments/plain', {}, 'PUT');
-      await rig.api('/v1/environments/plain/variables/FOO', { value: 'one' }, 'PUT');
-      await rig.api('/v1/environments/ios', {}, 'PUT');
-      await rig.api('/v1/environments/ios/variables/REVYL_API_KEY', { value: 'a-dev-key' }, 'PUT');
+  try {
+    /** The system prompt of a new session's first model request. */
+    const prompt = async (environment?: string) => {
+      const session = await rig.create(environment);
+      const before = rig.bodies.length;
+      await rig.accepted(await rig.send(session.id, 'hello'));
+      await rig.settled(session.id);
 
-      /** The system prompt of a session's first model request. */
-      const prompt = async (environment: string) => {
-        const session = await rig.create(environment);
-        const before = rig.bodies.length;
-        await rig.accepted(await rig.send(session.id, 'hello'));
-        await rig.settled(session.id);
+      return rig.bodies[before] ?? '';
+    };
 
-        return rig.bodies[before] ?? '';
-      };
+    await rig.api('/v1/environments/own', {}, 'PUT');
+    await rig.api('/v1/environments/own/variables/REVYL_API_KEY', { value: 'a-dev-key' }, 'PUT');
+    const own = await prompt('own');
+    assert.match(own, /Normal variables: `REVYL_API_KEY`/);
+    assert.equal(own.includes(SECTION), false);
 
-      const plain = await prompt('plain');
-      assert.match(plain, /Normal variables: `FOO`/);
-      assert.equal(plain.includes(SECTION), false);
-
-      const ios = await prompt('ios');
-      assert.ok(ios.includes(SECTION));
-      assert.ok(ios.includes('revyl device stop -s <session_id>'));
-    } finally {
-      await rig.close();
-    }
-  },
-);
+    await rig.restart(undefined, { REVYL_API_KEY: 'a-worker-key' });
+    const plain = await prompt();
+    assert.ok(plain.includes(SECTION));
+    assert.ok(plain.includes('revyl device stop -s <session_id>'));
+    assert.equal(plain.includes('a-worker-key'), false);
+  } finally {
+    await rig.close();
+  }
+});

@@ -63,6 +63,12 @@ export const GITHUB_API_HOSTS = ['api.github.com', 'uploads.github.com'];
 /** What `GH_TOKEN` holds in a sandbox. Not a secret: without the session's network token it reaches nothing. */
 export const GITHUB_PLACEHOLDER = 'cloudswe_ph_GH_TOKEN';
 
+/** Revyl's backend, which every sandbox reaches with the Worker's own `REVYL_API_KEY` the same way. */
+export const REVYL_HOST = 'backend.revyl.ai';
+
+/** What `REVYL_API_KEY` holds in a sandbox. */
+export const REVYL_PLACEHOLDER = 'cloudswe_ph_REVYL_API_KEY';
+
 const REFRESH_MARGIN_MS = 20 * 60 * 1000;
 
 const envFilePath = (root: string) => platformPath(root, 'env.json');
@@ -94,21 +100,36 @@ async function networkToken(storage: KvReader & KvWriter, workspaceId: string): 
 
 type Next = { envFile: Record<string, string>; egress: Omit<EgressConfig, 'hash'> | undefined; hash: string };
 
-/** What the session's environment asks the sandbox to hold. No network-secret value is in it. */
+/** The Worker's own keys that commands use through /net: the hosts that take them and the env vars that stand for them. */
+function platformKeys(env: Env) {
+  const github = Boolean(env.GITHUB_APP_CLIENT_ID && env.GITHUB_APP_PRIVATE_KEY);
+  const revyl = Boolean(env.REVYL_API_KEY);
+
+  return {
+    hosts: [...(github ? GITHUB_API_HOSTS : []), ...(revyl ? [REVYL_HOST] : [])],
+    placeholders: {
+      ...(github ? { GH_TOKEN: GITHUB_PLACEHOLDER } : undefined),
+      ...(revyl ? { REVYL_API_KEY: REVYL_PLACEHOLDER } : undefined),
+    },
+  };
+}
+
+/** What the platform's keys and the session's environment ask the sandbox to hold: no key, no network-secret value. */
 async function desired(host: ToolHost, workspace: WorkspaceRecord, known: SandboxSync | undefined): Promise<Next> {
   const session = await requireSession(host.storage);
   const view = session.environment ? await credentialsStub(host.env).sandboxView(session.environment) : undefined;
   // The daemon needs root, which E2B's control plane has and the plain Docker double doesn't.
   const rootless = host.env.WORKSPACE_BACKEND === 'docker' && !host.env.DOCKER_SANDBOX_ROOT;
   const workerUrl = rootless ? undefined : publicUrl(host.env);
-  const github = Boolean(workerUrl && host.env.GITHUB_APP_CLIENT_ID && host.env.GITHUB_APP_PRIVATE_KEY);
-  const hosts = workerUrl ? [...(github ? GITHUB_API_HOSTS : []), ...(view?.hosts ?? [])] : [];
+  const platform = platformKeys(host.env);
+  const hosts = workerUrl ? [...new Set([...platform.hosts, ...(view?.hosts ?? [])])] : [];
   // Once the daemon is installed it stays configured, so removing the last network secret clears /etc/hosts too.
   const egressOn = workerUrl !== undefined && (hosts.length > 0 || known?.setupVersion !== undefined);
 
-  // A `GH_TOKEN` variable of the user's own wins: it carries no placeholder, so /net passes it through untouched.
+  // The environment's own `GH_TOKEN` or `REVYL_API_KEY` wins. A variable carries no placeholder, so /net passes it
+  // through untouched.
   const envFile = sorted({
-    ...(github ? { GH_TOKEN: GITHUB_PLACEHOLDER } : undefined),
+    ...(workerUrl ? platform.placeholders : undefined),
     ...view?.variables,
     ...view?.placeholders,
     ...(egressOn ? TRUST_ENV : undefined),

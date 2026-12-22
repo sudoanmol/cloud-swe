@@ -64,6 +64,8 @@ export interface Env {
   ANTHROPIC_API_KEY?: string;
   // Enables the web_search and web_fetch tools; used in the Worker only.
   FIRECRAWL_API_KEY?: string;
+  // Lets every session check iOS work on Revyl. A sandbox holds a placeholder for it (sandbox/egress.ts).
+  REVYL_API_KEY?: string;
   // The Worker's public https base URL (no trailing slash). Sign-in callbacks and the sandboxes' Git proxy use it.
   PUBLIC_URL?: string;
   MODEL_ID: string;
