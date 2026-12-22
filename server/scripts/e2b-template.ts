@@ -23,11 +23,11 @@ const template = Template()
   // uv and Bun, each one binary in /usr/local/bin, so every user has them without a shell profile.
   .runCmd('curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL=/usr/local/bin sh')
   .runCmd('curl -fsSL https://bun.com/install | env BUN_INSTALL=/usr/local bash')
-  // The Revyl CLI, for checking iOS work on a cloud simulator, pinned to the version `server/src/prompts/revyl.md` was
-  // checked against; its installer verifies the release checksum. The profile line turns off its daily update check
-  // against github.com and its telemetry helper, a background process that outlives each command.
+  // The Revyl CLI, for checking iOS work on a cloud simulator: the version `server/src/prompts/revyl.md` was checked
+  // against, by checksum, as in the Dockerfile. The profile line turns off its daily update check against github.com and
+  // its telemetry helper, a background process that outlives each command.
   .runCmd(
-    `curl -fsSL https://revyl.com/install.sh | env REVYL_VERSION=v0.3.80 REVYL_INSTALL_DIR=/usr/local/bin REVYL_NO_MODIFY_PATH=1 sh && echo 'export REVYL_NO_UPDATE_NOTIFIER=1 REVYL_TELEMETRY_DISABLED=1' > /etc/profile.d/revyl.sh`,
+    `curl -fsSL -o /usr/local/bin/revyl https://github.com/RevylAI/revyl-cli/releases/download/v0.3.80/revyl-linux-amd64 && echo '0429675290294aa90e723b9256cf8a00a9f4dcab4ebf673affcd5e6a17f0617b  /usr/local/bin/revyl' | sha256sum -c - && chmod 755 /usr/local/bin/revyl && echo 'export REVYL_NO_UPDATE_NOTIFIER=1 REVYL_TELEMETRY_DISABLED=1' > /etc/profile.d/revyl.sh`,
   )
   // The newest Go, where its own instructions put it. Commands run in a login shell, which reads /etc/profile.d.
   .runCmd(
@@ -45,10 +45,11 @@ const template = Template()
     `npx -y playwright@latest install --with-deps chromium && chmod -R a+rX /opt/playwright && echo 'export PLAYWRIGHT_BROWSERS_PATH=/opt/playwright' > /etc/profile.d/playwright.sh`,
   )
   // agent-browser, so the agent can check a page it changed. It drives the Chromium above through a stable path rather
-  // than downloading a second one. --no-sandbox as Playwright launches it: the VM is the boundary. certutil lets each
+  // than downloading a second one, at the version the system prompt's commands were checked against, as in the
+  // Dockerfile. --no-sandbox as Playwright launches it: the VM is the boundary. certutil lets each
   // login shell add the sandbox CA to Chromium's NSS database (egress-daemon.ts).
   .runCmd(
-    `apt-get install -y -qq libnss3-tools && npm i -g agent-browser@latest && agent-browser --version && ln -sf "$(find /opt/playwright -path '*/chromium-*/chrome-linux*/chrome' -type f | head -1)" /usr/local/bin/chromium && test -x /usr/local/bin/chromium && printf 'export AGENT_BROWSER_EXECUTABLE_PATH=/usr/local/bin/chromium\\nexport AGENT_BROWSER_ARGS=--no-sandbox\\n' > /etc/profile.d/agent-browser.sh`,
+    `apt-get install -y -qq libnss3-tools && npm i -g agent-browser@0.45.1 && agent-browser --version && ln -sf "$(find /opt/playwright -path '*/chromium-*/chrome-linux*/chrome' -type f | head -1)" /usr/local/bin/chromium && test -x /usr/local/bin/chromium && printf 'export AGENT_BROWSER_EXECUTABLE_PATH=/usr/local/bin/chromium\\nexport AGENT_BROWSER_ARGS=--no-sandbox\\n' > /etc/profile.d/agent-browser.sh`,
   )
   // E2B's image has no certificate at the path Postgres expects, so it won't start with SSL on (found live).
   .runCmd(
