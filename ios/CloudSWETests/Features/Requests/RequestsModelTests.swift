@@ -373,6 +373,22 @@ struct RequestsModelTests {
         #expect(model.pendingItems(questions: [], secretRequests: [secret]).isEmpty)
     }
 
+    @Test func anAllowKeepsSendingAfterTheChatIsLeft() async throws {
+        let secret = Sample.secretRequest(name: "OPENAI_API_KEY", hosts: ["api.openai.com"], saved: true)
+        let gate = SampleGate()
+        let (_, service, model) = makeRig(secretRequests: [secret], sleep: { _ in try await gate.pass() })
+        service.onNext(.answerSecretRequest, .fail(.noAnswer))
+
+        let task = try #require(model.saveSecret(secret))
+        await gate.arrived()
+        model.leave()
+        gate.release()
+        await task.value
+
+        #expect(service.calls(to: .answerSecretRequest).count == 2, "an allow holds no key, so it goes again")
+        #expect(model.pendingItems(questions: [], secretRequests: [secret]).isEmpty)
+    }
+
     @Test func aQuestionKeepsSendingAfterTheChatIsLeft() async throws {
         let question = Sample.question(items: [Sample.questionItem()])
         let gate = SampleGate()

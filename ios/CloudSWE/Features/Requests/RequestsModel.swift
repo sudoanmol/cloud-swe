@@ -167,6 +167,7 @@ nonisolated enum RequestSubmission: Hashable, Sendable {
     enum Action: Hashable, Sendable {
         case answer
         case save
+        case allow
         case decline
     }
 
@@ -279,8 +280,8 @@ final class RequestsModel {
     }
 
     /// The chat's request card has left the screen: no typed secret outlives it, and no secret is still on its way.
-    /// A save the server never got stays open, and the card asks for the value again. A decline carries no value, so
-    /// it keeps going: the model is shared with the Inbox, where the person may have started it.
+    /// A save the server never got stays open, and the card asks for the value again. An allow or a decline carries no
+    /// value, so it keeps going: the model is shared with the Inbox, where the person may have started it.
     func leave() {
         for (key, task) in tasks where key.hasPrefix("s:") && submissions[key] == .sending(.save) { task.cancel() }
         wipeAllSecrets()
@@ -381,7 +382,7 @@ final class RequestsModel {
         let isSaved = request.saved == true
         guard isSaved || draft.canSave else { return nil }
         let answer: AnswerSecretRequest = isSaved ? .allow : .provide(value: draft.value)
-        return send(key: "s:\(request.id.rawValue)", action: .save, requestID: request.id.rawValue) {
+        return send(key: "s:\(request.id.rawValue)", action: isSaved ? .allow : .save, requestID: request.id.rawValue) {
             [id = request.id] service, session in
             _ = try await service.answerSecretRequest(id, in: session, answer)
         } resolved: { model in

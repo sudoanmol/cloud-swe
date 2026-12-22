@@ -147,7 +147,7 @@ struct SecretRequestCard: View {
     @ViewBuilder
     private func footer(draft: SecretDraft, submission: RequestSubmission) -> some View {
         let isSending = submission.isSending
-        let isSaving = submission == .sending(.save)
+        let isSaving = submission == .sending(isSaved ? .allow : .save)
         let isDeclining = submission == .sending(.decline)
         let saveTitle = isSaved ? "Allow" : "Save key"
         let saveDisabled = isSending || !(isSaved || draft.canSave)
