@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sessions/transcript.ts
- * Used by: server/src/sessions/{events,thread}.ts.
+ * Used by: server/src/sessions/{controller,events}.ts.
  * Purpose: Projects Pi transcript and live tool state into history pages, snapshots and stream events, without copying them into another store.
  */
 
@@ -21,6 +21,7 @@ import {
 import {
   NativeCodemodeDetails,
   NativeContent,
+  type NativeDiagnostic,
   NativeLive,
   type NativeNestedResult,
   NativeNestedText,
@@ -31,13 +32,12 @@ import {
 import { HistoryPosition } from '@cloud-swe/protocol/storage';
 import type { OpenCommandOperation } from '@cloud-swe/protocol/tools';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
-import type { ConversationView, Cursor, EntryRecord } from '@earendil-works/pi-durable';
-import type { PiHarness } from 'agents/harness/pi';
+import type { Conversation, ConversationView, Cursor, EntryRecord } from '@earendil-works/pi-durable';
 
 import { failure, type Result, success } from '../errors.ts';
-import { imageBlocks } from './attachments.ts';
+import type { LocalPiHarness } from '../pi-harness.ts';
+import { imageBlocks } from './image-refs.ts';
 import { isModelOnly, NOTICE_KIND } from './notice.ts';
-import { requireConversation } from './pi.ts';
 import { sentMessages } from './sent.ts';
 import { imageReplacer, nestedResults, toolImages } from './tool-images.ts';
 
@@ -78,7 +78,7 @@ function remoteOutcome(command: OpenCommandOperation | undefined): ToolActivity[
 function resultOutcome(
   isError: boolean,
   output: string | null,
-  diagnostics: NativeNestedResult['diagnostics'],
+  diagnostics: readonly NativeDiagnostic[],
 ): ToolActivity['outcome'] {
   const failure = diagnostics.find((diagnostic) => diagnostic.severity === 'error');
 
@@ -149,12 +149,37 @@ function toolResultEntry(
   });
 }
 
-// oxlint-disable-next-line eslint/complexity -- one pass over every tool state; split with the V1 tool projection work.
+type Live = ReturnType<typeof NativeLive.parse>;
+
+type Slot = NonNullable<Live['nestedTools']>[number];
+
+/** How a live call stands without a committed entry; `result` is a finished nested call's own. */
+function slotOutcome(
+  slot: Pick<Slot, 'status' | 'output' | 'summary'>,
+  result: NativeNestedResult | undefined,
+): ToolActivity['outcome'] {
+  if (slot.status === 'pending') return { kind: 'pending' };
+
+  if (slot.status !== 'done') return { kind: 'running', output: slot.output };
+
+  if (result) {
+    const text = NativeNestedText.safeParse(result.structuredOutput);
+
+    return resultOutcome(result.isError, text.success ? text.data : null, result.diagnostics);
+  }
+
+  if (!slot.summary) return { kind: 'unavailable', reason: 'Native tool ended without a readable result' };
+
+  return slot.summary.isError
+    ? { kind: 'failed', message: slot.summary.error || 'Nested tool failed', output: slot.output }
+    : { kind: 'succeeded', output: slot.output ?? null };
+}
+
 async function liveTools(
-  harness: PiHarness,
+  harness: LocalPiHarness,
   conversationId: string,
   view: ConversationView,
-  live: ReturnType<typeof NativeLive.parse>,
+  live: Live,
   argumentsByCall: ReturnType<typeof toolArguments>,
   commands: readonly OpenCommandOperation[],
   projectOne: (record: EntryRecord) => Entry,
@@ -167,56 +192,50 @@ async function liveTools(
     return entry?.kind === 'tool' ? entry : undefined;
   };
 
-  const nested = await nestedResults(
+  const remoteOf = (taskId: number | undefined) =>
+    remoteOutcome(commands.find((operation) => operation.nativeTaskId === taskId));
+
+  const activities: ToolActivity[] = (live.tools ?? []).map((slot) => {
+    const committed = committedEntry(slot.entry);
+
+    return ToolActivity.parse({
+      toolCallId: slot.callId,
+      taskId: slot.taskId === undefined ? null : String(slot.taskId),
+      name: slot.name,
+      arguments: argumentsByCall.get(slot.callId)?.at(-1)?.arguments ?? null,
+      outcome: remoteOf(slot.taskId) ?? committed?.outcome ?? slotOutcome(slot, undefined),
+      details: committed?.details ?? toolImages({ details: slot.details }).details,
+      structuredOutput: committed?.structuredOutput,
+      nestedCalls: committed?.nestedCalls,
+      images: committed?.images,
+    });
+  });
+
+  const nested = live.nestedTools ?? [];
+
+  const results = await nestedResults(
     harness,
     conversationId,
-    new Set((live.nestedTools ?? []).filter((slot) => slot.status === 'done').map((slot) => slot.callId)),
+    new Set(nested.filter((slot) => slot.status === 'done').map((slot) => slot.callId)),
   );
 
-  const activities: ToolActivity[] = [];
+  // The calls of the scripts still running. They have no entries: a finished one's result is in Pi's own record of it.
+  for (const slot of nested) {
+    const result = results.get(slot.callId);
+    // A result without details keeps the last ones the call reported.
+    const shown = toolImages({ details: slot.details, ...result });
 
-  const slots = [
-    ...(live.tools ?? []).map((slot) => ({
-      ...slot,
-      parentCallId: null,
-      arguments: argumentsByCall.get(slot.callId)?.at(-1)?.arguments ?? null,
-      summary: undefined,
-    })),
-    ...(live.nestedTools ?? []),
-  ];
-
-  for (const slot of slots) {
-    const committed = committedEntry(slot.entry);
-    const result = nested.get(slot.callId);
-    // A finished nested call's images are its own; a top-level call's are its committed entry's.
-    const shown = result && toolImages(result);
-    let outcome: ToolActivity['outcome'];
-    const command = commands.find((operation) => operation.nativeTaskId === slot.taskId);
-    const unresolved = remoteOutcome(command);
-
-    if (unresolved) outcome = unresolved;
-    else if (committed) outcome = committed.outcome;
-    else if (slot.status !== 'done')
-      outcome = slot.status === 'pending' ? { kind: 'pending' } : { kind: 'running', output: slot.output };
-    else if (result) {
-      const text = NativeNestedText.safeParse(result.structuredOutput);
-      outcome = resultOutcome(result.isError, text.success ? text.data : null, result.diagnostics);
-    } else if (slot.summary?.isError)
-      outcome = { kind: 'failed', message: slot.summary.error || 'Nested tool failed', output: slot.output };
-    else if (slot.summary?.isError === false) outcome = { kind: 'succeeded', output: slot.output ?? null };
-    else outcome = { kind: 'unavailable', reason: 'Native tool ended without a readable result' };
     activities.push(
       ToolActivity.parse({
         toolCallId: slot.callId,
         parentToolCallId: slot.parentCallId,
-        taskId: slot.taskId === undefined ? null : String(slot.taskId),
+        taskId: String(slot.taskId),
         name: slot.name,
         arguments: slot.arguments,
-        outcome,
-        details: shown?.details ?? committed?.details ?? toolImages({ details: slot.details }).details,
-        structuredOutput: shown?.structuredOutput ?? committed?.structuredOutput,
-        nestedCalls: committed?.nestedCalls ?? [],
-        images: shown?.images ?? committed?.images ?? [],
+        outcome: remoteOf(slot.taskId) ?? slotOutcome(slot, result),
+        details: shown.details,
+        structuredOutput: shown.structuredOutput,
+        images: shown.images,
       }),
     );
   }
@@ -259,7 +278,7 @@ async function liveTools(
 const visible = (record: EntryRecord): EntryRecord =>
   record.kind === NOTICE_KIND ? { ...record, model: undefined } : record;
 
-// An image's base64 bytes never leave the Thread: the projected message names its attachment instead.
+// No image data leaves the server in a record: the projected message names its attachment instead.
 const plain = (record: EntryRecord): NonNullable<Entry['native']> =>
   JSON.parse(JSON.stringify(record, imageReplacer()));
 
@@ -337,13 +356,13 @@ function decodePosition(session: Session, conversationId: string, cursor: string
 }
 
 /** The records before an entry, newest first: one page, which reaches past any realistic run of inputs and notes. */
-const earlierRecords = (conversation: Awaited<ReturnType<typeof requireConversation>>) => async (before: number) =>
+const earlierRecords = (conversation: Conversation) => async (before: number) =>
   (await conversation.entries({ order: 'descending' }, HISTORY_PAGE_LIMIT, { after: before, order: 'descending' }, BG))
     .items;
 
 /** A page of the conversation's committed entries, newest page first, each page in transcript order. */
 export async function history(
-  harness: PiHarness,
+  harness: LocalPiHarness,
   session: Session,
   conversationId: string,
   query: PageQuery,
@@ -353,7 +372,7 @@ export async function history(
 
   if (query.cursor !== undefined && native === undefined) return failure('invalid_cursor');
 
-  const conversation = await requireConversation(harness, conversationId);
+  const conversation = await harness.requireConversation(conversationId);
   const page = await conversation.entries({ order: 'descending' }, query.limit, native, BG);
 
   const records = [...page.items].reverse().map(visible);
@@ -394,14 +413,14 @@ export type ConversationState = {
 };
 
 export async function conversationState(
-  harness: PiHarness,
+  harness: LocalPiHarness,
   session: Session,
   conversationId: string,
   view: ConversationView,
   commands: readonly OpenCommandOperation[],
 ): Promise<ConversationState> {
   const args = toolArguments(view.entries);
-  const sent = await sentMessages(view.entries, earlierRecords(await requireConversation(harness, conversationId)));
+  const sent = await sentMessages(view.entries, earlierRecords(await harness.requireConversation(conversationId)));
 
   const projectOne = (record: EntryRecord) => project(session, visible(record), args, commands, sent);
   const projectAll = (records: readonly EntryRecord[]) => records.map(projectOne);

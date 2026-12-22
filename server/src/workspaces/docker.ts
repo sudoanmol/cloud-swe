@@ -25,11 +25,11 @@ export const DockerWorkspaceInfo = z.strictObject({
 // Large enough for a changes read, which reads back at most 3 MB of Git's answer, file records and patches together.
 export const DockerExecResult = z.strictObject({ exitCode: z.int(), stdout: z.string().max(4_194_304) });
 
-// Like E2B's metadata, the double keeps which Catalog created a workspace; one made without it carries none.
-export const DockerCreate = z.strictObject({ catalogId: z.string().optional() });
+// Like E2B's metadata, the double keeps which installation created a workspace; one made without it carries none.
+export const DockerCreate = z.strictObject({ installationId: z.string().optional() });
 
 export const DockerListed = z
-  .array(z.strictObject({ id: WorkspaceId, catalogId: z.string(), startedAt: z.number() }))
+  .array(z.strictObject({ id: WorkspaceId, installationId: z.string(), startedAt: z.number() }))
   .max(10_000);
 
 type DockerEnv = Pick<Env, 'DOCKER_SANDBOX_URL' | 'DOCKER_SANDBOX_TOKEN'>;
@@ -38,7 +38,7 @@ type Method = 'GET' | 'PUT' | 'POST' | 'DELETE';
 
 type Body =
   | { ttlSeconds: number }
-  | { catalogId: string }
+  | { installationId: string }
   | { path: string; content?: string }
   | { command: string; timeoutMs?: number }
   | { headers: HostHeaders };
@@ -90,21 +90,26 @@ async function workspaceRequest(
 export async function createDockerWorkspace(
   env: DockerEnv,
   workspaceId: string,
-  catalogId: string,
+  installationId: string,
   signal: AbortSignal,
 ): Promise<string> {
-  await workspaceRequest(env, 'PUT', workspaceId, signal, '', { catalogId });
+  await workspaceRequest(env, 'PUT', workspaceId, signal, '', { installationId });
 
   return workspaceId;
 }
 
-/** The double's workspaces created by this Catalog, filtered by the service as E2B filters by metadata. */
+/** The double's workspaces created by this installation, filtered by the service as E2B filters by metadata. */
 export async function listDockerWorkspaces(
   env: DockerEnv,
-  catalogId: string,
+  installationId: string,
   signal: AbortSignal,
 ): Promise<ListedSandbox[]> {
-  const response = await dockerFetch(env, 'GET', `/workspaces?catalogId=${encodeURIComponent(catalogId)}`, signal);
+  const response = await dockerFetch(
+    env,
+    'GET',
+    `/workspaces?installationId=${encodeURIComponent(installationId)}`,
+    signal,
+  );
 
   if (!response.ok) throw new WorkspaceError({ reason: 'unavailable' });
 

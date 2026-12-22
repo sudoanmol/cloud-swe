@@ -11,7 +11,7 @@ nonisolated enum SampleRoute: Hashable, Sendable, CaseIterable {
     case environments, putEnvironment, deleteEnvironment
     case setVariable, deleteVariable, setNetworkSecret, deleteNetworkSecret
     case account, repositories
-    case modelCredential, setModelCredential, deleteModelCredential
+    case models, modelCredential, setModelCredential, deleteModelCredential
 }
 
 /// A call `SampleService` received, with what was sent. No case holds a network secret or a model key: only the length.
@@ -50,6 +50,7 @@ nonisolated enum SampleCall: Hashable, Sendable {
     case deleteNetworkSecret(String, environment: String)
     case account
     case repositories
+    case models
     case modelCredential(ModelProvider)
     case setModelCredential(ModelProvider, keyLength: Int)
     case deleteModelCredential(ModelProvider)
@@ -89,6 +90,7 @@ nonisolated enum SampleCall: Hashable, Sendable {
         case .deleteNetworkSecret: .deleteNetworkSecret
         case .account: .account
         case .repositories: .repositories
+        case .models: .models
         case .modelCredential: .modelCredential
         case .setModelCredential: .setModelCredential
         case .deleteModelCredential: .deleteModelCredential

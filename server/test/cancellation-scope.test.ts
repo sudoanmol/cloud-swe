@@ -16,7 +16,7 @@ function pending(status: 'queued' | 'running') {
 
   const operation = MessageOperation.parse({
     request: { operationId, mode: 'followUp', text: operationId },
-    model: { provider: 'anthropic', id: 'claude-sonnet-5-5' },
+    model: { provider: 'anthropic', id: 'claude-sonnet-5-6' },
     receipt: {
       operationId,
       sessionId: crypto.randomUUID(),

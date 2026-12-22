@@ -1,53 +1,40 @@
 /**
  * Path: server/src/index.ts
- * Used by: server/wrangler.jsonc (Worker entry point).
- * Purpose: Body limits and sign-in, then the account, credential, environment and session routes. Exports the Durable Object classes wrangler binds.
+ * Used by: server/package.json (bun run start).
+ * Purpose: The server process: reads the settings, opens the databases, listens on loopback, and closes both in order when it is told to stop.
  */
 
-import { Hono } from 'hono';
-import { bodyLimit } from 'hono/body-limit';
+import { createApp } from './app.ts';
+import { readEnv } from './env.ts';
+import { Services } from './services.ts';
 
-import { accountRoutes } from './account.ts';
-import { authRoutes, requireAuthSetup, requireSignIn } from './auth.ts';
-import { credentialRoutes } from './credentials.ts';
-import type { Env } from './env.ts';
-import { environmentRoutes } from './environments.ts';
-import { apiError, handleError } from './errors.ts';
-import { ATTACHMENT_PATH, attachmentUpload, ORIGINAL_PATH, sessionRoutes } from './sessions/routes.ts';
+// Everything the server writes is for its own user only: databases, their logs, and images.
+process.umask(0o077);
 
-export { Credentials } from './credentials.ts';
+const env = readEnv(process.env);
 
-// An export name is its Durable Object's identity on Cloudflare: a new name starts with empty storage (see wrangler.jsonc).
-export { Catalog as CatalogV2 } from './sessions/catalog.ts';
+const services = new Services(env);
 
-export { SessionThread as SessionThreadV2 } from './sessions/thread.ts';
+const app = createApp(services);
 
-const app = new Hono<{ Bindings: Env }>();
+// Loopback only: Tailscale terminates https and forwards to it, so nothing outside the tailnet can reach the API.
+// No idle limit: a request may wait minutes for a sandbox to start.
+// Listening comes before any session's work: a second server finds the port taken and stops, so two never run one session.
+const server = Bun.serve({ hostname: '127.0.0.1', port: env.PORT, fetch: app.fetch, idleTimeout: 0 });
 
-app.onError(handleError);
+services.start();
 
-// An image upload has its own body limit, larger than the global one, so it comes first; still behind sign-in.
-app.put(ATTACHMENT_PATH, requireAuthSetup, requireSignIn, ...attachmentUpload('model'));
+let stopping = false;
 
-app.put(ORIGINAL_PATH, requireAuthSetup, requireSignIn, ...attachmentUpload('original'));
+async function stop() {
+  if (stopping) return;
+  stopping = true;
+  // Takes no new connection, then closes the sessions, which ends their event streams, then whatever is still open.
+  void server.stop();
+  await services.close();
+  await server.stop(true);
+  // A script stuck in a long built-in keeps its thread, which would keep the process (tools/scripts.ts).
+  process.exit();
+}
 
-app.use('*', bodyLimit({ maxSize: 128 * 1024, onError: () => apiError('request_too_large') }));
-
-app.use('*', requireAuthSetup);
-
-authRoutes(app);
-
-app.use('*', requireSignIn);
-
-accountRoutes(app);
-
-credentialRoutes(app);
-
-environmentRoutes(app);
-
-// Creation and the list go to the Catalog; everything under a session goes straight to its Thread.
-sessionRoutes(app);
-
-app.notFound(() => apiError('not_found'));
-
-export default app;
+for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => void stop());

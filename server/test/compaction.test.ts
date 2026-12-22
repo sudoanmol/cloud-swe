@@ -8,7 +8,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { ApiError, ListSessionsResponse, Session, Snapshot } from '@cloud-swe/protocol';
-import { Response as WorkerResponse } from 'miniflare';
 
 import { failureMessage } from '../src/sessions/failures.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
@@ -22,8 +21,8 @@ const SUMMARY = 'SUMMARY-OF-EARLIER-WORK';
 // Enough text that Pi finds an old prefix to summarize (it keeps the newest ~20k estimated tokens).
 const bulk = (label: string) => `${label} ` + 'lorem '.repeat(10_000);
 
-// Pi measures the context from the newest answer's usage; this is above our 500k usable window minus the 16k reserve.
-const NEAR_FULL = 490_000;
+// Pi measures the context from the newest answer's usage; this is above our 400k usable window minus the 16k reserve.
+const NEAR_FULL = 390_000;
 
 type Kind = 'summary' | 'turn';
 
@@ -38,7 +37,7 @@ test(
 
     const turn = () => modelAnswer(model.id, [], { inputTokens });
     const normal = (kind: Kind) => (kind === 'summary' ? modelAnswer(model.id, [], { text: SUMMARY }) : turn());
-    let respond: (kind: Kind, body: string) => WorkerResponse | Promise<WorkerResponse> = normal;
+    let respond: (kind: Kind, body: string) => Response | Promise<Response> = normal;
 
     rig.setAnswer((body) => {
       const kind = body.includes('context summarization assistant') ? 'summary' : 'turn';
@@ -235,8 +234,8 @@ test(
       const restart = await create();
       await fill(restart, true);
       reset();
-      let release = (_response: WorkerResponse) => {};
-      const hung = new Promise<WorkerResponse>((resolve) => (release = resolve));
+      let release = (_response: Response) => {};
+      const hung = new Promise<Response>((resolve) => (release = resolve));
       respond = (kind) => (kind === 'summary' ? hung : turn());
 
       await send(restart, bulk('MARK-A'));
@@ -247,8 +246,8 @@ test(
       reset();
       respond = normal;
       await rig.restart();
-      // The stopped Worker never reads this answer.
-      release(new WorkerResponse('stopped', { status: 503 }));
+      // The stopped server never reads this answer.
+      release(new Response('stopped', { status: 503 }));
 
       const resumed = await settled(restart);
       assert.equal(resumed.run.kind, 'completed');
@@ -297,8 +296,8 @@ test(
       assert.equal(afterCut.includes('BULK-TWO'), false);
       assert.equal(afterCut.includes(SUMMARY), false);
 
-      // Nothing the provider said, or the key, is saved; the scan does find a message the Thread stores.
-      const stored = await storedText(rig.storage);
+      // Nothing the provider said, or the key, is saved; the scan does find a message that is stored.
+      const stored = await storedText(rig.dataDir);
       assert.ok(stored.includes('MARK-B'), 'the scan finds the stored message');
       assert.equal(stored.includes(rawDetail), false);
       assert.equal(stored.includes(apiKey), false);
@@ -308,3 +307,53 @@ test(
     }
   },
 );
+
+for (const ending of ['completed', 'failed'] as const)
+  test(`a summary that arrives while a run goes on leaves the chat usable, and the run ends ${ending}`, async () => {
+    const rig = await lifecycleRig();
+    const held = Promise.withResolvers<Response>();
+    let summaries = 0;
+
+    try {
+      const { id } = await rig.create();
+      const url = `/v1/sessions/${id}`;
+
+      // Not full enough to stop for a summary, so Pi asks for one beside the next run.
+      for (const [words, inputTokens] of [
+        [40_000, 1000],
+        [20_000, 355_000],
+      ] as const) {
+        rig.setAnswer(() => modelAnswer(model.id, [], { text: 'word '.repeat(words), inputTokens }));
+        await rig.accepted(await rig.send(id, bulk('BULK')));
+        assert.equal((await rig.settled(id)).run.kind, 'completed');
+      }
+
+      rig.setAnswer((body) => {
+        if (!body.includes('context summarization assistant')) return held.promise;
+        summaries++;
+
+        return modelAnswer(model.id, [], { text: SUMMARY });
+      });
+      await rig.accepted(await rig.send(id, 'Go on'));
+
+      await waitFor(
+        () => rig.session(id),
+        (session) => summaries > 0 && session.compaction === null,
+      );
+      const during = Session.parse(await (await rig.api(url)).json());
+      assert.deepEqual([during.run.kind, during.pending.length], ['running', 1], 'the summary is no message');
+
+      held.resolve(
+        ending === 'completed' ? modelAnswer(model.id) : providerError(401, 'authentication_error', rawDetail),
+      );
+      assert.equal((await rig.settled(id)).run.kind, ending);
+      rig.setAnswer(undefined);
+      await rig.restart();
+      await rig.accepted(await rig.send(id, 'And on'));
+      assert.equal((await rig.settled(id)).run.kind, 'completed');
+      assert.match(rig.bodies.at(-1) ?? '', new RegExp(SUMMARY), 'the next run has the summary');
+    } finally {
+      held.resolve(modelAnswer(model.id));
+      await rig.close();
+    }
+  });

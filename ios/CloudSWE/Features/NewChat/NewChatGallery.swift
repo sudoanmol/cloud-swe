@@ -19,7 +19,7 @@ private enum NewChatGallery {
             },
             GalleryEntry("new-chat", state: "no-key", title: "New chat without a key") {
                 var state = SampleState.chats
-                state.modelCredential = Sample.credential(.disabled)
+                state.modelKeys[.anthropic] = .disabled
                 return NewChatGalleryScreen(service: SampleService(state))
             },
             GalleryEntry("new-chat", state: "creating", title: "The chat is being created") {
@@ -38,7 +38,18 @@ private enum NewChatGallery {
                 return NewChatGalleryScreen(service: service, sends: true)
             },
             GalleryEntry("model-picker", title: "Model picker") {
-                ModelPickerGalleryScreen()
+                ModelPickerGalleryScreen(service: SampleService(allKeys))
+            },
+            GalleryEntry("model-picker", state: "one-key", title: "Model picker with one provider's key") {
+                ModelPickerGalleryScreen(service: SampleService(SampleState()))
+            },
+            GalleryEntry("model-picker", state: "gemini", title: "Model picker on a model with fewer efforts") {
+                ModelPickerGalleryScreen(service: SampleService(allKeys), choice: Sample.carbon(.medium))
+            },
+            GalleryEntry("model-picker", state: "failed", title: "The models didn't load") {
+                let service = SampleService(allKeys)
+                service.onEvery(.models, .fail(.noAnswer))
+                return ModelPickerGalleryScreen(service: service)
             },
             GalleryEntry("repo-picker", title: "Repo picker") {
                 RepoPickerGalleryScreen(service: SampleService(repositories))
@@ -69,6 +80,12 @@ private enum NewChatGallery {
                 return RepoPickerGalleryScreen(service: service)
             },
         ]
+    }
+
+    private static var allKeys: SampleState {
+        var state = SampleState()
+        state.modelKeys = [.anthropic: .client, .google: .client, .openai: .client]
+        return state
     }
 
     /// The repository picker's four recent repositories.
@@ -103,8 +120,8 @@ private final class NewChatGalleryRig {
         self.defaults = defaults
         let directory = FileManager.default.temporaryDirectory.appending(path: "new-chat-gallery-\(UUID().uuidString)")
         model = NewChatModel(
-            environments: EnvironmentStore(service: service), modelKey: ModelKeyStore(service: service),
-            sessions: SessionListStore(service: service, now: { Sample.now }),
+            environments: EnvironmentStore(service: service), catalogue: ModelCatalogue(service: service),
+            modelKeys: ModelKeyStore(service: service), sessions: SessionListStore(service: service, now: { Sample.now }),
             outbox: Outbox(service: service, directory: directory), drafts: ComposerDrafts(), defaults: defaults)
     }
 
@@ -144,12 +161,20 @@ private struct NewChatGalleryScreen: View {
 }
 
 private struct ModelPickerGalleryScreen: View {
-    @State private var choice = ModelChoice(id: .opus, effort: .medium)
+    @State private var choice: ModelChoice?
+    @State private var catalogue: ModelCatalogue
+    @State private var keys: ModelKeyStore
+
+    init(service: SampleService, choice: ModelChoice = Sample.opus(.medium)) {
+        _choice = State(initialValue: choice)
+        _catalogue = State(initialValue: ModelCatalogue(service: service))
+        _keys = State(initialValue: ModelKeyStore(service: service))
+    }
 
     var body: some View {
         DSColor.background
             .ignoresSafeArea()
-            .sheet(isPresented: .constant(true)) { ModelPickerSheet(choice: $choice) }
+            .sheet(isPresented: .constant(true)) { ModelPickerSheet(choice: $choice, catalogue: catalogue, keys: keys) }
     }
 }
 

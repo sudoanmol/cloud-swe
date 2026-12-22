@@ -1,11 +1,11 @@
 /**
  * Path: server/src/tools/images.ts
- * Used by: server/src/sessions/tool-images.ts, server/src/tools/registry.ts.
+ * Used by: server/src/sessions/tool-images.ts, server/src/tools/{registry,scripts}.ts.
  * Purpose: The two places a tool's images pass before Pi stores them, every tool result and a code-mode script's output, each handing every base64 image to the session's image store and keeping what stands in for it.
  */
 
 import { NativeImage } from '@cloud-swe/protocol/native';
-import type { CodemodeRun, CodemodeSandboxBase } from '@earendil-works/pi-codemode/portable';
+import type { CodemodeOutputItem } from '@earendil-works/pi-codemode';
 import { type Extension, hook, type ToolExecutionResult, ToolTask } from '@earendil-works/pi-durable';
 
 export type ToolImage = { data: string; mimeType: string };
@@ -72,35 +72,11 @@ export const imageHooks = (store: ImageStore): Extension => ({
 });
 
 /**
- * The code-mode sandbox, with each image a script's `image()` shows stored as its run ends: code mode keeps the
- * script's result in its own record before the tool's result reaches `afterTool`. A stand-in that is still an image
- * must stay valid base64, since code mode decodes each image to save it to a file.
+ * A script's output with each image it showed stored. Code mode keeps the output in its own record before the tool's
+ * result reaches `afterTool`, so this runs as the script ends.
  */
-export function imageSandbox<Sandbox extends CodemodeSandboxBase>(sandbox: Sandbox, store: ImageStore): Sandbox {
-  const start = sandbox.start.bind(sandbox);
+export async function storedOutput(store: ImageStore, output: CodemodeOutputItem[]): Promise<CodemodeOutputItem[]> {
+  const stored = await storeAll(store, output);
 
-  sandbox.start = (code, options): CodemodeRun => {
-    const run = start(code, options);
-
-    const result = run.result.then(async (outcome) => {
-      const stored = await storeAll(store, outcome.output);
-
-      if (!stored) return outcome;
-
-      return {
-        ...outcome,
-        output: outcome.output.map((item) => (item.type === 'image' ? (stored.get(item.data) ?? item) : item)),
-      };
-    });
-
-    return {
-      result,
-      get finished() {
-        return run.finished;
-      },
-      deliver: (seq, now, id, outcome) => run.deliver(seq, now, id, outcome),
-    };
-  };
-
-  return sandbox;
+  return stored ? output.map((item) => (item.type === 'image' ? (stored.get(item.data) ?? item) : item)) : output;
 }

@@ -6,16 +6,13 @@
 
 import type { GitIdentity } from '@cloud-swe/protocol/credentials';
 import { defaultRepoPath, type InitialRepo } from '@cloud-swe/protocol/git';
-import type { WorkspaceRecord } from '@cloud-swe/protocol/storage';
+import type { StoredRepo, WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import type { z } from 'zod';
 
-import { credentialsStub } from '../env.ts';
-import { registerRepo } from '../repos.ts';
 import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
 import { dispatchRemoteCommand, sandboxRoot } from '../sandbox/remote.ts';
 import { syncSandbox } from '../sandbox/sync.ts';
 import { quote } from '../shell.ts';
-import type { KvReader, KvWriter } from '../storage.ts';
 
 /** GitHub links commits to the app's bot through this address; the number is the bot account's user ID. */
 const BOT_NAME = 'cloud-swe[bot]';
@@ -74,12 +71,9 @@ export function cloneScript(input: CloneTarget & { identity?: GitIdentity }): st
 
 /** The clone command and the directory it runs in. */
 export async function prepareClone(host: ToolHost, workspace: WorkspaceRecord, target: CloneTarget) {
-  const [root, identity] = await Promise.all([
-    sandboxRoot(host.env, workspace),
-    credentialsStub(host.env).githubIdentity(),
-  ]);
+  const root = await sandboxRoot(host.env, workspace);
 
-  return { root, script: cloneScript({ ...target, identity }) };
+  return { root, script: cloneScript({ ...target, identity: host.credentials.githubIdentity() }) };
 }
 
 type Repo = z.output<typeof InitialRepo>;
@@ -94,12 +88,11 @@ function directory(repo: Repo): string {
 }
 
 /**
- * Registration is the session's inventory and the agent's context, not an authorization; it joins the
- * transaction that writes the session so the session never exists without its repository.
+ * The inventory of a session created with a repository. It is the agent's context, not an authorization, and is written
+ * with the session, so the session never exists without its repository.
  */
-export async function registerInitialRepo(storage: KvReader & KvWriter, repo: Repo): Promise<void> {
-  await registerRepo(storage, repo.url, directory(repo));
-}
+export const initialRepos = (repo: Repo | undefined): StoredRepo[] =>
+  repo ? [{ url: repo.url, path: directory(repo), base: true }] : [];
 
 /**
  * The clone is a detached, unreconciled command, because no Pi task exists yet: if it does not finish, the

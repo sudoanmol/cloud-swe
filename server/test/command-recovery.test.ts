@@ -8,16 +8,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { CancelRunResponse, type CommandIdentity } from '@cloud-swe/protocol';
-import { CommandOperation } from '@cloud-swe/protocol/tools';
 
-import { markLost, markNotStarted, readCommand, saveCommand, silentReason } from '../src/sandbox/command-records.ts';
 import { commandSession, lifecycleRig } from './lifecycle-rig.ts';
 import { toolResults } from './provider-request.ts';
-import { type Call, commandIdentity, commandProgress, sandboxFile, waitFor } from './rig.ts';
+import { type Call, waitFor } from './rig.ts';
+import { commandIdentity, commandProgress, sandboxFile } from './sandbox-reader.ts';
 import { DockerCommand } from './sandbox-tools.ts';
 
 test(
-  'shell receipts survive lost dispatch responses and a Worker restart; timeout and cancellation stop remote work',
+  'shell receipts survive lost dispatch responses and a restart; timeout and cancellation stop remote work',
   { timeout: 60_000 },
   async () => {
     const rig = await lifecycleRig();
@@ -214,53 +213,58 @@ test(
   },
 );
 
-test('a cancel that already marked a command lost keeps that end when its abort lands before dispatch', async () => {
-  const rows = new Map<string, CommandOperation | number>();
+test(
+  'stopping the server leaves a running command as it is, and starts one afterwards that was not sent yet',
+  { timeout: 60_000 },
+  async () => {
+    let unreachable = false;
+    let github: PromiseWithResolvers<void> | undefined;
+    let asked = false;
 
-  const kv = {
-    get: async (key: string) => structuredClone(rows.get(key)),
-    put: async (key: string, value: CommandOperation | number) => {
-      rows.set(key, structuredClone(value));
-    },
-    delete: async (key: string) => rows.delete(key),
-  };
+    const rig = await lifecycleRig();
+    rig.setIntercept(async ({ host, path }) => {
+      if (host === 'api.github.com' && github) {
+        asked = true;
+        await github.promise;
+      }
 
-  const transaction = async <T>(change: (tx: typeof kv) => Promise<T>) => change(kv);
-  // SAFETY: the record helpers below use only get, put, delete and a transaction of the host's storage, and no test
-  // write runs alongside another.
-  const host: never = { storage: { ...kv, transaction } } as never;
-  // SAFETY: readCommand only gets single keys.
-  const storage: never = kv as never;
-  const identity = { workspaceId: crypto.randomUUID(), operationId: crypto.randomUUID() };
-
-  const prepared = (nativeTaskId: number) =>
-    CommandOperation.parse({
-      record: {
-        kind: 'prepared',
-        identity,
-        cancelRequested: false,
-        heartbeat: 0,
-        lastSeenAt: 0,
-        output: '',
-        outputBytes: 0,
-      },
-      nativeTaskId,
-      toolCallId: `tool-${nativeTaskId}`,
-      messageOperationId: crypto.randomUUID(),
-      runId: crypto.randomUUID(),
-      intent: '{"command":"true"}',
+      return unreachable && path.endsWith('/file') ? new Response(null, { status: 503 }) : undefined;
     });
+    const dispatches = () => rig.requests('POST', /\/commands$/);
 
-  // An open record does end as not started.
-  const open = prepared(1);
-  await saveCommand(host, open);
-  await markNotStarted(host, open);
-  assert.equal((await readCommand(storage, 1))?.record.kind, 'not_started');
+    try {
+      const { id, workspace } = await rig.create();
+      await rig.accepted(
+        await rig.send(id, 'Run it', undefined, rig.bash('printf x >> runs.txt; sleep 2; cat runs.txt')),
+      );
+      const identity = commandIdentity((await waitFor(() => dispatches()[0])).body);
+      await waitFor(() => commandProgress(identity));
 
-  // A cancel's interruption ran between the save and the abort check: it marked the record lost first.
-  const raced = prepared(2);
-  await saveCommand(host, raced);
-  await markLost(host, raced, silentReason);
-  await markNotStarted(host, raced);
-  assert.equal((await readCommand(storage, 2))?.record.kind, 'lost');
-});
+      // Nothing tells the new server about the command yet, and still the chat is not stuck on it.
+      await rig.restart(async () => {
+        unreachable = true;
+      });
+      assert.equal((await rig.session(id)).run.kind, 'running');
+      const steer = { operationId: crypto.randomUUID(), text: 'And then stop', mode: 'steer' };
+      await rig.accepted(await rig.api(`${rig.conversation(id)}/messages`, steer));
+      unreachable = false;
+      assert.equal((await rig.settled(id)).run.kind, 'completed');
+      assert.equal(await sandboxFile(workspace.id, 'runs.txt'), 'x');
+      assert.equal(dispatches().length, 1);
+
+      // A chat's first command waits for GitHub's answer before it is sent.
+      github = Promise.withResolvers();
+      asked = false;
+      const other = await rig.create();
+      await rig.accepted(await rig.send(other.id, 'Run it', undefined, rig.bash('printf y >> runs.txt; cat runs.txt')));
+      await waitFor(() => asked, Boolean);
+      setTimeout(() => github?.resolve(), 200);
+      await rig.restart();
+      assert.equal((await rig.settled(other.id)).run.kind, 'completed');
+      assert.equal(await sandboxFile(other.workspace.id, 'runs.txt'), 'y');
+      assert.equal(dispatches().length, 2);
+    } finally {
+      await rig.close();
+    }
+  },
+);

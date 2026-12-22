@@ -16,7 +16,7 @@ import { Effect } from 'effect';
 
 import { judge, type OpenRecord, pollCommand, saveCommand } from '../src/sandbox/command-records.ts';
 import { commandPrefix, outputChunk, spilled, supervisorCommand } from '../src/sandbox/runner.ts';
-import { memoryStorage } from './fakes.ts';
+import { storedSession } from './fakes.ts';
 
 function supervise(command: string, timeoutSeconds?: number) {
   const identity = CommandIdentity.parse({ workspaceId: crypto.randomUUID(), operationId: crypto.randomUUID() });
@@ -154,7 +154,7 @@ test('a finished command replayed after a restart hands Pi the report it ended w
       DOCKER_SANDBOX_URL: 'http://sandbox.test',
       DOCKER_SANDBOX_TOKEN: 'dummy-token',
     },
-    storage: memoryStorage(),
+    store: storedSession(),
   };
 
   // Output that outran the kept window, so the counts can't be worked out again from the text that is left.
@@ -186,17 +186,16 @@ test('a finished command replayed after a restart hands Pi the report it ended w
     intent: '{}',
   });
 
-  // SAFETY: the poll uses the env and storage members above only, and validates its stored records itself.
+  // SAFETY: the poll uses only the env and store members above.
   const poll = (operation: CommandOperation) =>
     Effect.runPromise(pollCommand(host as never, workspace as never, operation, { every: '5 millis', deadline: 2000 }));
 
-  // SAFETY: as for poll.
-  await saveCommand(host as never, started);
+  saveCommand(host.store, started);
   t.mock.method(globalThis, 'fetch', async () => Response.json({ content: JSON.stringify(ended) }));
   const first = await poll(started);
   assert.deepEqual(first.progress, ended);
 
-  // The exit is saved and Pi never got it. The replay reads the Thread's own copy: the sandbox may have lost the file.
+  // The exit is saved and Pi never got it. The replay reads the server's own copy: the sandbox may have lost the file.
   t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
   const replayed = await poll(first.operation);
   assert.deepEqual(replayed.progress, ended);

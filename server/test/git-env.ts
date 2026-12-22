@@ -1,37 +1,35 @@
 /**
  * Path: server/test/git-env.ts
  * Used by: server/test/{e2b-live.test,github-access.test,github-live.test,initial-repo.test,network-secrets.test,sandbox-reads.test}.ts.
- * Purpose: A Worker wired to the fake GitHub (or the real one), plus session helpers for the Git tests.
+ * Purpose: A server wired to the fake GitHub (or the real one), plus session helpers for the Git tests.
  */
 
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 
 import { CreateSessionResponse, Session } from '@cloud-swe/protocol';
-import type { Request as WorkerRequest, Response as WorkerResponse } from 'miniflare';
 
+import { SessionStore } from '../src/session-store.ts';
 import { FakeGitHub } from './github-fake.ts';
 import type { Answer } from './lifecycle-rig.ts';
 import { answerTitle, modelAnswer } from './model-answer.ts';
-import { type Call, callApi, type Json, model, runEnded, sandboxLedger, waitFor } from './rig.ts';
-import { forwardOutbound, runtime } from './runtime.ts';
+import { type Call, callApi, type Json, model, runEnded, waitFor } from './rig.ts';
 import { sandboxInternet } from './sandbox-internet.ts';
+import { sandboxLedger } from './sandbox-reader.ts';
+import { DOCKER, realFetch, testServer } from './server.ts';
 
 /**
- * One Worker with a GitHub, a scripted model and the real Docker sandbox. `calls` holds one tool round per model turn.
- * The GitHub is the fake, or the real one's App settings with `forwardOutbound` as its handler. With the fake, a sandbox
+ * One server with a GitHub, a scripted model and the real Docker sandbox. `calls` holds one tool round per model turn.
+ * The GitHub is the fake, or the real one's App settings with `realFetch` as its handler. With the fake, a sandbox
  * command reaches only it and `elsewhere`, which answers for every other host. `answer` replaces the scripted model.
  */
-export async function gitWorker(
+export async function gitServer(
   fake: Pick<FakeGitHub, 'handle'> & { appSettings: Record<string, string>; answer?: Answer },
   calls: Call[][] = [],
   bodies: string[] = [],
   settings: Record<string, string> = {},
-  elsewhere?: (request: WorkerRequest) => WorkerResponse,
+  elsewhere?: (request: Request) => Response,
 ) {
-  const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-git-'));
   const sandboxes = sandboxLedger();
 
   const internet =
@@ -43,61 +41,58 @@ export async function gitWorker(
         )
       : undefined;
 
-  const mf = runtime(storage, {
-    bindings: {
-      MODEL_ID: model.id,
-      ANTHROPIC_API_KEY: 'fake-key',
-      ...fake.appSettings,
-      ...settings,
-    },
-    dev: {
-      outboundService: {
-        type: 'fetcher',
-        handler: async (request: WorkerRequest) => {
-          const host = new URL(request.url).hostname;
+  const outbound = async (request: Request) => {
+    const host = new URL(request.url).hostname;
 
-          if (host === 'api.anthropic.com') {
-            const body = await request.text();
-            const titled = answerTitle(body);
+    if (host === 'api.anthropic.com') {
+      const body = await request.text();
+      const titled = answerTitle(body);
 
-            if (titled) return titled;
-            bodies.push(body);
+      if (titled) return titled;
+      bodies.push(body);
 
-            if (fake.answer) return fake.answer(body, request);
+      if (fake.answer) return fake.answer(body, request);
 
-            return modelAnswer(model.id, calls.shift() ?? []);
-          }
+      return modelAnswer(model.id, calls.shift() ?? []);
+    }
 
-          if (host === 'api.github.com' || host === 'github.com') return fake.handle(request);
-          sandboxes.note(request.method, request.url, request.headers.get('authorization'));
+    if (host === 'api.github.com' || host === 'github.com') return fake.handle(request);
+    sandboxes.note(request.method, request.url, request.headers.get('authorization'));
 
-          return forwardOutbound(internet ? internet.connected(request) : request);
-        },
-      },
-    },
+    return realFetch(internet ? internet.connected(request) : request);
+  };
+
+  const server = await testServer(
+    { ...DOCKER, ANTHROPIC_API_KEY: 'fake-key', ...fake.appSettings, ...settings },
+    outbound,
+  );
+
+  // As GitHub sign-in stores it, for the App's installation and the commit credit.
+  server.services().credentials.setGitHubIdentity({
+    login: 'octo',
+    name: 'Octo Cat',
+    email: '42+octo@users.noreply.github.com',
   });
 
-  const base = await mf.ready;
-
-  const api = (path: string, method?: string, body?: Json) => callApi(base, path, method, body);
+  const api = (path: string, method?: string, body?: Json) => callApi(server.url('/'), path, method, body);
 
   return {
-    base,
     api,
-    storage,
-    /** Stops the Worker and deletes its storage, every Docker sandbox it made and the fake GitHub's repositories. */
+    dataDir: server.dataDir,
+    /** A session's rows in the main database. */
+    store: (sessionId: string) => new SessionStore(server.services().db, sessionId),
+    /** Stops the server and deletes its data, every Docker sandbox it made and the fake GitHub's repositories. */
     close: async () => {
-      await mf.dispose();
+      await server.close();
       await sandboxes.deleteAll();
       internet?.close();
-      await rm(storage, { recursive: true, force: true });
 
       if (fake instanceof FakeGitHub) await rm(fake.root, { recursive: true, force: true });
     },
   };
 }
 
-type Api = Awaited<ReturnType<typeof gitWorker>>['api'];
+type Api = Awaited<ReturnType<typeof gitServer>>['api'];
 
 export async function createSession(api: Api, repo?: string, template = 'base', environment?: string) {
   const request = {
@@ -127,8 +122,8 @@ export async function send(api: Api, sessionId: string, text: string) {
   if (sent.status !== 202) throw new Error('Send failed: ' + (await sent.text()));
 }
 
-export function settled(api: Api, sessionId: string) {
-  return waitFor(() => getSession(api, sessionId), runEnded);
+export function settled(api: Api, sessionId: string, timeoutMs?: number) {
+  return waitFor(() => getSession(api, sessionId), runEnded, timeoutMs);
 }
 
 /** Puts `access`'s key in the session's environment as a person does: the agent asks for its hosts, they enter the key. */

@@ -11,24 +11,27 @@ import { setTimeout } from 'node:timers/promises';
 import { ApiError, type Session } from '@cloud-swe/protocol';
 import { BackgroundCommand, BackgroundOutput } from '@cloud-swe/protocol/background';
 
-import { workspaceSettings } from '../src/workspaces/settings.ts';
+import { sandboxTtls } from '../src/workspaces/settings.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
-import { type Call, model, sandboxFile, sandboxRun, waitFor } from './rig.ts';
+import { type Call, model, waitFor } from './rig.ts';
+import { sandboxFile, sandboxRun } from './sandbox-reader.ts';
 import { DockerTtl } from './sandbox-tools.ts';
 
 const KEEPALIVE = {
   KEEPALIVE_INTERVAL_SECONDS: '1',
   COMMAND_SILENCE_MS: '2500',
   COMMAND_STOP_MS: '1500',
-  BACKGROUND_CONFIRM_MS: '800',
+  COMMAND_CONFIRM_MS: '800',
   BACKGROUND_START_WAIT_MS: '1500',
   SANDBOX_STATE_CACHE_MS: '200',
 };
 
 // The deadline a run's final tick sets: never longer than a running sandbox's, so 3 s with this interval.
-const FINAL_TTL_SECONDS = workspaceSettings(KEEPALIVE).idleTtlSeconds;
+const FINAL_TTL_SECONDS = sandboxTtls({
+  KEEPALIVE_INTERVAL_SECONDS: Number(KEEPALIVE.KEEPALIVE_INTERVAL_SECONDS),
+}).idle;
 
 type Rig = Awaited<ReturnType<typeof lifecycleRig>>;
 

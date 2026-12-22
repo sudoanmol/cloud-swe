@@ -7,7 +7,6 @@
   "ignorePatterns": [
     "ios/CloudSWE/CodeViewer/CodeViewer.bundle/**",
     "dist",
-    ".wrangler",
     "coverage",
     "tools/oxlint/anti-slop/**",
     ".claude/**",

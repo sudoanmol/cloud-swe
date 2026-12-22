@@ -18,10 +18,10 @@ This covers what surrounds the agent: credentials, secrets, env vars and port UR
 | --- | ------------------------------------- | ------- | ------------------------------------------------------------------------------------------------ |
 | 1   | What we're defending against          | Decided | Accidents and bad dependencies first, not only prompt injection                                  |
 | 2   | The "no credentials in sandbox" rule  | Decided | Four tiers of credential replace the absolute rule                                               |
-| 3   | Anthropic API key for Pi              | Decided | Stays in the Worker and `Credentials` DO                                                         |
+| 3   | Model API keys for Pi                 | Decided | Stay on the server, sealed in `state.db`                                                         |
 | 4   | Git access                            | Built   | E2B adds the GitHub App's token outside the sandbox: the token stays out, GitHub sets the limits |
 | 5   | GitHub's 429s                         | Settled | Git goes from the sandbox straight to GitHub, so Cloudflare's addresses no longer matter to it   |
-| 6   | Which agents run where                | Decided | Pi only, in the Worker, with tools in the sandbox                                                |
+| 6   | Which agents run where                | Decided | Pi only, on the server, with tools in the sandbox                                                |
 | 7   | Why Claude Code isn't in the cloud    | Decided | Anthropic's terms, and no token we'd be happy to place there                                     |
 | 8   | Environments and secrets              | Decided | Named environments with two types: normal secrets and network secrets                            |
 | 9   | How network secrets reach the outside | Built   | E2B adds the header outside the sandbox; replaced our own proxy 2026-12-21                       |
@@ -67,33 +67,33 @@ The absolute rule would be false for any secret a program must read directly. Th
 
 Keeping the GitHub token out doesn't limit what the agent can do on GitHub: `git` and `gh` in the sandbox act as the GitHub App, so the agent has the App's powers (see 4).
 
-## 3. Anthropic API key for Pi
+## 3. Model API keys for Pi
 
-**Status: Decided, built.** The key stays in the `Credentials` DO or a Worker secret, because Pi runs in the Worker. Keeping it out of the sandbox costs nothing.
+**Status: Decided, built.** The key stays on the server, sealed in `state.db`, because Pi runs there. Keeping it out of the sandbox costs nothing. Google and OpenAI keys follow the same rule since 2026-12-21.
 
 ## 4. Git access
 
-**Status: Decided and built 2026-12-21.** Two of E2B's header rules, for `github.com` and `*.github.com`, add the GitHub App's token to every request after it has left the sandbox (9). Replaces the Git proxy in the Worker, the `/net` route for `gh`, and the per-session capability token.
+**Status: Decided and built 2026-12-21.** Two of E2B's header rules, for `github.com` and `*.github.com`, add the GitHub App's token to every request after it has left the sandbox (9). Replaces our own Git proxy, the `/net` route for `gh`, and the per-session capability token.
 
 Its value is keeping the token out of the sandbox, so a token-stealing worm finds no GitHub credential there. It enforces no limits. Those are the GitHub App's permissions, the repositories picked at install, and GitHub's own branch protection and rulesets ([Decisions](architecture.md#decisions), 2026-11-28). The App needs at least contents and pull requests write, plus whatever else `gh` should reach (issues, actions, checks). Put a ruleset on `main`: a prompt-injected agent can otherwise merge or force push with nothing checking it.
 
 **What got better:** a plain `git clone`, `git push`, private submodules, package managers that install from GitHub, Docker builds and containers all work with no setup, as on a Mac. Before, only a checkout made by `git_clone` could reach a private repository.
 
-**The catch, accepted by the owner:** a sandbox acts for one account at a time, because a rule can't choose a token per repository. Public repositories always work. A private repository of a second account that also has the App doesn't, and `git_clone` tells the agent why. The owner's words on how likely that is (2026-12-21): "i would say its probably super rare". If it becomes necessary, the fix is the user's own GitHub token (`ghu_`), kept in the Worker and renewed there: it covers every account the user can reach.
+**The catch, accepted by the owner:** a sandbox acts for one account at a time, because a rule can't choose a token per repository. Public repositories always work. A private repository of a second account that also has the App doesn't, and `git_clone` tells the agent why. The owner's words on how likely that is (2026-12-21): "i would say its probably super rare". If it becomes necessary, the fix is the user's own GitHub token (`ghu_`), kept by the server and renewed there: it covers every account the user can reach.
 
 ## 5. GitHub's 429s
 
-**Status: settled 2026-12-21.** GitHub refused a share of the requests to `github.com` that came from the Worker, even with a real token: 7 of 16 Git rounds on 2026-10-31, and 35 of 90 sign-in tries on 2026-12-03, against none from an EC2 instance, a Mac, hazel or an E2B sandbox. Cloudflare's shared outbound addresses are the likely cause.
+**Status: settled 2026-12-21.** GitHub refused a share of the requests to `github.com` that came from the Worker, even with a real token: 7 of 16 Git rounds on 2026-10-31, and 35 of 90 sign-in tries on 2026-12-03, against none from an EC2 instance, a Mac, a VPS or an E2B sandbox. Cloudflare's shared outbound addresses are the likely cause. The server left Cloudflare the same day, so none of its calls come from them anymore.
 
-- **Git and `gh`** no longer pass through the Worker, so they come from E2B's addresses. The retry in the Git proxy went with the proxy.
-- **Sign-in** sends its code exchange through a relay on hazel (2026-12-03).
-- **The Worker's own calls** go to `api.github.com`, which gave no 429s in the probe.
+- **Git and `gh`** no longer pass through the server, so they come from E2B's addresses. The retry in the Git proxy went with the proxy.
+- **Sign-in** exchanges its code from the server itself. The relay that did it for the Worker (2026-12-03) is gone.
+- **The server's own calls** go to `api.github.com`, which gave no 429s in the probe.
 
 ## 6. Which agents run where
 
 **Status: Decided 2026-11-01.**
 
-Sessions run Pi. Its loop runs in the Worker, with model access through an API key held by the Worker and `Credentials` DO; only tools execute in the sandbox.
+Sessions run Pi. Its loop runs in the server's process, with model access through an API key held there; only tools execute in the sandbox.
 
 There's no Claude runner on a sandbox, no `claude setup-token` stored by the app, and no Claude credential in the cloud. This replaces the 2026-10-31 decision to store a `setup-token` and inject it per run.
 
@@ -106,7 +106,7 @@ Anthropic's [legal page](https://code.claude.com/docs/en/legal-and-compliance) s
 | Option                          | Terms                                     | Token                                                                                | Outcome             |
 | ------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------ | ------------------- |
 | Sign in inside the sandbox      | Directly covered by the "allowed" text    | In a file code in the sandbox can read, and on the provider's disk and paused memory | Available if needed |
-| API key behind a Worker gateway | Clearly allowed                           | Stays out of the sandbox; a theft can't happen through it                            | Available if needed |
+| API key behind our own gateway  | Clearly allowed                           | Stays out of the sandbox; a theft can't happen through it                            | Available if needed |
 | `setup-token` stored by our app | Grey: close to "store" and "intermediate" | Readable in the sandbox, valid up to a year                                          | Rejected            |
 | Provider injection (E2B)        | Most likely to break the terms            | Provider holds and intermediates it                                                  | Rejected            |
 
@@ -152,7 +152,7 @@ Dropped on 2026-10-31: the four-layer proposal, including default install harden
 - **The header is the agent's job alone.** It can change for hosts you've allowed without asking. It must be a header made for keys, by its name, because servers send others (`Origin`, `X-Request-Id`, `Idempotency-Key`) back in their answers, and object stores keep `x-amz-meta-…` and its like for anyone who reads the object.
 - **Redaction:** none for normal secrets. The agent can read and edit them, so its view can't be hidden. Treat them as visible to the model and transcript, and only use dev-only values. Anything sensitive that travels in a header should be a network secret. A database password can't be one, so this is the remaining exposure.
 - **Edits across sessions:** shared. The client shows one current value, with a record of which session changed it. A new value applies to later commands, so a dev server that's already running keeps the old one until restarted.
-- **Storage:** encrypted in the `Credentials` DO. Network secret values can't be read back through the API, even by the client after sending them, like the model key.
+- **Storage:** encrypted in `state.db` with AES-256-GCM (2026-12-21). Network secret values can't be read back through the API, even by the client after sending them, like the model key.
 
 **Settled when built (2026-11-03):**
 
@@ -163,14 +163,14 @@ Dropped on 2026-10-31: the four-layer proposal, including default install harden
 
 **Status: Decided and built 2026-12-21.** E2B adds the header outside the sandbox, with its per-host header rules (`network.rules`, public beta). The owner's words: "otherwise I think E2B is probably the right thing to do", then "alrighty lets get this done then". [`network-secrets.md`](network-secrets.md) walks through it step by step.
 
-It replaces the design of 2026-11-03: a daemon in the VM that answered for the secret hosts, forwarding to a `/net` route in the Worker that swapped the value in. That worked, but every program that behaved a little differently needed its own fix, and several could never work. The owner's bar: "I don't want to ship a worse product for the agents to work in. I want the agents to be able to do everything they could do locally on my Mac".
+It replaces the design of 2026-11-03: a daemon in the VM that answered for the secret hosts, forwarding to a `/net` route of ours that swapped the value in. That worked, but every program that behaved a little differently needed its own fix, and several could never work. The owner's bar: "I don't want to ship a worse product for the agents to work in. I want the agents to be able to do everything they could do locally on my Mac".
 
 **The protection is that the secret is never in the VM.** An injected agent can still use a secret on the hosts it's allowed on, and can send other data anywhere.
 
 | Option                                | For                                                                                                                    | Against                                                                                                                         |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | **E2B's header rules** (chosen)       | Any program, HTTP/2, gRPC and containers; no proxy, daemon or token of ours; about 2,400 fewer lines of code and tests | 10 hosts per sandbox; E2B holds the header values; one GitHub account per sandbox; tied to E2B                                  |
-| Our daemon and `/net` route (removed) | Any number of hosts; values never left Cloudflare; a token per GitHub path                                             | No HTTP/2-only clients, gRPC or containers; 125 s to the first byte; a root daemon, a CA and a capability token to keep working |
+| Our daemon and `/net` route (removed) | Any number of hosts; values never left our server; a token per GitHub path                                             | No HTTP/2-only clients, gRPC or containers; 125 s to the first byte; a root daemon, a CA and a capability token to keep working |
 | Merge our two proxies into one        | One thing to maintain instead of two                                                                                   | Keeps every limit above                                                                                                         |
 | Infisical or another secret broker    | A finished product                                                                                                     | Still needs something in the VM to route traffic to it, and another service to run or trust                                     |
 | Host E2B ourselves                    | No host limit                                                                                                          | Bare metal to pay for and run                                                                                                   |
@@ -215,7 +215,7 @@ E2B's port URLs stay the same for one sandbox across a pause and resume, but two
 
 **The catch:** if sessions A and B are both running port 3000, a request to the canonical URL can only reach one. Something has to choose.
 
-**Design:** a Worker proxy on your own domain, which chooses per browser with a cookie.
+**Design:** a Worker proxy on your own domain, which chooses per browser with a cookie. (Decided before the server left Cloudflare. Previews need a public address, which the server doesn't have, so a small Worker still fits; settle it when this is built.)
 
 ```text
 https://myapp-3000.cloud-swe.dev  ->  whichever session this browser last opened
@@ -281,9 +281,9 @@ The original repo's proxy gave each thread its own slug, so it didn't provide th
 
 **Testing:** live tests run on E2B. The Docker test double mimics E2B's pause, but Docker tests don't prove E2B.
 
-**Accepted limit:** on E2B's Hobby tier a sandbox runs for at most 1 hour without pausing, and resuming resets that. Asking for more is refused or capped. Cloud sessions run Pi, whose loop is in the Worker, so a pause drops no model connection.
+**Accepted limit:** on E2B's Hobby tier a sandbox runs for at most 1 hour without pausing, and resuming resets that. Asking for more is refused or capped. Cloud sessions run Pi, whose loop is on the server, so a pause drops no model connection.
 
-**Provider features (reversed 2026-12-21):** the rule was to stay off what only one provider has, where the Worker could do it. Network secrets and GitHub access now use E2B's header rules, because our own version stayed worse (section 9). Port URLs still go through a Worker proxy. A move to another provider needs one with the same feature; Cloudflare Sandboxes has it.
+**Provider features (reversed 2026-12-21):** the rule was to stay off what only one provider has, where we could do it ourselves. Network secrets and GitHub access now use E2B's header rules, because our own version stayed worse (section 9). Port URLs would still go through a proxy of ours. A move to another provider needs one with the same feature; Cloudflare Sandboxes has it.
 
 |                                 | Cloudflare                                           | E2B Hobby                                                      | Daytona Tier 1                                                             |
 | ------------------------------- | ---------------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------- |
@@ -328,7 +328,7 @@ At 10 hours a month at this size, E2B's credit lasts about 30 months and Daytona
 
 - **Files in `/tmp`:** E2B's file API opens files as root, and `fs.protected_regular=2` stops that reopening another user's file in a sticky directory, even with `files.write` told to write as the file's owner (tested 2026-11-02). Writing as `root` works in place, keeping the inode, mode and hard links, but makes root the owner, which locks the agent out of the file. So a denied overwrite is written as root and then `chown`ed back to its owner and group. Nothing is deleted. Writes elsewhere take one request.
 - **Logs:** no secrets go through per-command `envs` or command text. Create-time `envs`, files and stdin stayed out of the logs.
-- **Duplicates:** there's no idempotency key on create, and the list takes up to about 0.5 s to show a new sandbox (6 measurements, 89 to 537 ms). So a lost create is found by listing on metadata, and concurrent retries in the catalog share one lookup and create. More than one match fails closed as `sandbox_creation_unconfirmed`.
+- **Duplicates:** there's no idempotency key on create, and the list takes up to about 0.5 s to show a new sandbox (6 measurements, 89 to 537 ms). So a lost create is found by listing on metadata, and concurrent retries share one lookup and create. More than one match fails closed as `sandbox_creation_unconfirmed`.
 - **Resume:** running processes survive, so a resume leaves open commands open. An active run's keep-alive connects instead of renewing, because `connect` both resumes a paused sandbox and raises its deadline.
 - **Connecting wakes:** every file or command call connects, about 200 ms with its read, and that resumes a paused sandbox. This is what carries a polled command past the hour. Only calls that may run the sandbox reach it (a run's tools and keep-alive, a new message admitted past the cap, stopping orphaned commands), so an idle sandbox stays paused.
 - **Deadlines:** `setTimeout` fails on a paused sandbox with the same error as a deleted one, so a failed renewal is checked with an inspection before anything is concluded. `connect` never lowers a deadline, and raises it to at least 5 minutes.
@@ -340,7 +340,7 @@ At 10 hours a month at this size, E2B's credit lasts about 30 months and Daytona
 
 - At the hour limit a sandbox stays paused until the next poll or keep-alive tick, so up to `KEEPALIVE_INTERVAL_SECONDS` if no command is being polled. Its background processes wait for that long.
 - A command can be wrongly reported as lost if a sandbox paused just after its last heartbeat was read and nothing polled for 15 seconds. It's reported truthfully and never rerun, and it needs a pause inside a 200 ms window, so I've left it.
-- The in-memory sharing doesn't survive a catalog restart. A retry right after one could still make a second sandbox, which fails closed, and that sandbox then sits paused until removed by hand.
+- The in-memory sharing doesn't survive a restart. A retry right after one could still make a second sandbox, which fails closed, and that sandbox then sits paused until removed by hand.
 
 **Tested through the deployed Worker, 2026-11-02,** with the real model and real GitHub, by `experiments/e2b-e2e/` (in Git history before 2026-11-16): all 27 stages passed. It covers the E2B SDK on real Cloudflare and Git through the proxy, and the sandbox held no platform credential in its environment variables or files. A separate run took a 70-minute command past the hour limit: it ran once and its output reached the agent.
 
@@ -379,7 +379,7 @@ Reviewed 2026-10-31 from source and docs at each default branch; nothing was run
 
 ## Immediate actions, separate from these decisions
 
-- [ ] Generate a new GitHub App private key, because most of the current key's lines leaked into a session transcript. Update `.env` and the Worker secret.
+- [ ] Delete the old GitHub App private key, because most of its lines leaked into a session transcript. The server has a new key since 2026-12-21; give local `.env` files one of their own first.
 - [x] Revoke the old PAT (you reported this done).
 - [x] Delete `cloud-swe/proxy-test-58c7d61b` on `bubbles` (you reported this done).
 

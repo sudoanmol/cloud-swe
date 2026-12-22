@@ -171,9 +171,7 @@ test("Pi's image content projects only through the attachments its entry names, 
   assert.deepEqual(NativeContent.parse([{ type: 'text', text: 'look' }, image]), [{ kind: 'text', text: 'look' }]);
 
   const attachment = { id: identity.operationId, mediaType: 'image/png' };
-  const operationId = identity.operationId;
   assert.deepEqual(NativeUserMessage.parse({ attachments: [attachment] }), { attachments: [attachment] });
-  assert.deepEqual(NativeUserMessage.parse({ operationId }), { operationId, attachments: [] });
   assert.equal(
     NativeUserMessage.safeParse({ attachments: Array(ATTACHMENT_LIMITS.perMessage + 1).fill(attachment) }).success,
     false,

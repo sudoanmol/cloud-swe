@@ -1,7 +1,7 @@
 import { defineRule, type ESTree } from '@oxlint/plugins';
 
 const MESSAGE =
-  'A fixed sleep races the Worker and slows the suite. Wait for the state itself with waitFor from rig.ts. When the sleep is the point (a slow double, a quiet period, a real server timer), say why in a comment right above it.';
+  'A fixed sleep races the server and slows the suite. Wait for the state itself with waitFor from rig.ts. When the sleep is the point (a slow double, a quiet period, a real server timer), say why in a comment right above it.';
 
 export const noUnreasonedTestSleepRule = defineRule({
   meta: { type: 'suggestion', docs: { description: 'Require a reason above every fixed sleep in a test.' } },

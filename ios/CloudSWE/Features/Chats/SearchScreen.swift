@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Search tab: every chat, archived ones too, matched on title, repository or newest message. It is shown in
+/// The Search tab: every chat, archived ones too, matched on title, repository or messages. It is shown in
 /// the tab's `NavigationStack`; in the app's search tab the system puts the field at the bottom. Whoever shows the
 /// screen owns `model`, so the text outlives the screen.
 struct SearchScreen: View {

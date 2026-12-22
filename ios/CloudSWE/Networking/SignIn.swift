@@ -64,7 +64,16 @@ final class SignIn: Authenticating {
         isSignedIn = true
     }
 
+    /// Forgets the token here at once, and asks the server to refuse it from now on. Without an answer it runs out by
+    /// itself, 30 days after its last use.
     func signOut() {
+        guard let ended = tokens.token() else { return forgetToken() }
+        forgetToken()
+        let client = APIClient(baseURL: server, session: session, token: { ended })
+        Task { try? await client.endSignIn() }
+    }
+
+    private func forgetToken() {
         tokens.delete()
         isSignedIn = false
     }
@@ -85,6 +94,6 @@ final class SignIn: Authenticating {
     private func tokenRefused(_ refused: String) {
         guard tokens.token() == refused else { return }
         wasRefused = true
-        signOut()
+        forgetToken()
     }
 }

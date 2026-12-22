@@ -8,12 +8,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type { Entry, Snapshot } from '@cloud-swe/protocol';
-import { z } from 'zod';
 
 import { type Held, sessionEvents } from './event-stream.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer, streamedAnswer } from './model-answer.ts';
-import { commandIdentity, commandProgress, headers, model, waitFor } from './rig.ts';
+import { headers, model, waitFor } from './rig.ts';
+import { commandIdentity, commandProgress } from './sandbox-reader.ts';
 
 type Rig = Awaited<ReturnType<typeof lifecycleRig>>;
 
@@ -44,15 +44,9 @@ async function firstKinds(stream: Stream, count: number) {
   return kinds;
 }
 
-const calls = async (rig: Rig, sessionId: string) =>
-  z
-    .record(z.string(), z.number())
-    .parse(await (await fetch(new URL(`/test/sessions/${sessionId}/calls`, rig.base()))).json());
-
-const callsTo = (counts: Record<string, number>, prefix: string) =>
-  Object.entries(counts)
-    .filter(([method]) => method.startsWith(prefix))
-    .reduce((sum, [, count]) => sum + count, 0);
+/** How often the sandbox's provider was asked for its state. */
+const stateReads = (rig: Rig, workspaceId: string) =>
+  rig.requests('GET', new RegExp(`^/workspaces/${workspaceId}$`)).length;
 
 test(
   'a snapshot, deltas, resume by entry ID, and rewind follow rebuild the server snapshot',
@@ -281,10 +275,10 @@ test(
 );
 
 test(
-  'a streaming burst calls no other object; the heartbeat is a session event that reads the sandbox state',
+  'a streaming burst never asks the provider; the heartbeat is a session event that reads the sandbox state',
   { timeout: 120_000 },
   async () => {
-    const rig = await lifecycleRig({ SSE_HEARTBEAT_MS: '3000' });
+    const rig = await lifecycleRig({ SSE_HEARTBEAT_MS: '3000', SANDBOX_STATE_CACHE_MS: '1' });
     const marks = Array.from({ length: 24 }, (_, index) => `<${index}>`);
     rig.setAnswer(() => streamedAnswer(model.id, marks, 50));
 
@@ -298,12 +292,9 @@ test(
         JSON.stringify(snapshot.live.message ?? '').includes(mark);
 
       await stream.until(showing('<2>'));
-      const before = await calls(rig, session.id);
+      const before = stateReads(rig, session.workspace.id);
       await stream.until(showing('<16>'));
-      const after = await calls(rig, session.id);
-
-      assert.equal(after['catalog.workspaceState'] ?? 0, before['catalog.workspaceState'] ?? 0);
-      assert.equal(callsTo(after, 'credentials.'), callsTo(before, 'credentials.'), JSON.stringify({ before, after }));
+      assert.equal(stateReads(rig, session.workspace.id), before);
 
       await stream.until((state) => state.session.run.kind === 'completed');
       const { history } = await converge(stream, () => rig.snapshot(session.id));
@@ -316,7 +307,7 @@ test(
         saved.map(({ createdAt }) => createdAt),
       );
 
-      const quiet = (await calls(rig, session.id))['catalog.workspaceState'] ?? 0;
+      const quiet = stateReads(rig, session.workspace.id);
 
       // Within one 4 s heartbeat a frame reads the sandbox state, then sends the session; 12 s leaves room for load.
       const deadline = Date.now() + 12_000;
@@ -327,7 +318,7 @@ test(
         if (event.kind !== 'session') continue;
         assert.equal(id, undefined);
 
-        if (((await calls(rig, session.id))['catalog.workspaceState'] ?? 0) > quiet) break;
+        if (stateReads(rig, session.workspace.id) > quiet) break;
       }
 
       await stream.close();

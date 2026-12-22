@@ -17,7 +17,7 @@ nonisolated extension SampleService {
             let id = SessionID(Sample.uuid(900_000 + box.nextNumber()))
             let session = Sample.session(
                 id: id, title: nil,
-                model: Sample.model(request.model?.id ?? .opus, effort: request.model?.effort ?? .default),
+                model: Sample.model(request.model ?? .standard),
                 // The server answers once the sandbox runs; without `actLikeTheServer` it stays starting, for tests.
                 workspace: box.playsAgent ? .running : .starting, environment: request.environment, run: .idle,
                 repos: request.repo.map { [Sample.repo(url: $0.url)] } ?? [],
@@ -71,7 +71,9 @@ nonisolated extension SampleService {
             return try box.change(id) { session in
                 if let title { session.title = title }
                 if let choice = request.model {
-                    session.model = Sample.model(choice.id, effort: choice.effort ?? session.model.effort.known ?? .default)
+                    var choice = choice
+                    choice.effort = choice.effort ?? session.model.effort.known
+                    session.model = Sample.model(choice)
                 }
             }
         }
@@ -104,7 +106,7 @@ nonisolated extension SampleService {
                 return receipt
             }
             let session = try box.activeSession(conversation)
-            guard box.state.modelCredential.configured else { throw ServiceError.refusal(.modelUnavailable) }
+            guard box.state.hasKey(for: session.model) else { throw ServiceError.refusal(.modelUnavailable) }
             let attachments = request.attachments ?? []
             let text = request.text
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

@@ -59,10 +59,10 @@ nonisolated private let routeCases: [RouteCase] = [
     },
     RouteCase(
         name: "rename a session", method: "PATCH", target: "/v1/sessions/s1",
-        body: .json(#"{ "title": "Fix it", "model": { "provider": "anthropic", "id": "claude-opus-5-5", "effort": "medium" } }"#),
+        body: .json(#"{ "title": "Fix it", "model": { "provider": "anthropic", "id": "claude-opus-5-6", "effort": "medium" } }"#),
         reply: .fixture("Session.json")
     ) {
-        let change = UpdateSessionRequest(title: "Fix it", model: ModelChoice(id: .opus, effort: .medium))
+        let change = UpdateSessionRequest(title: "Fix it", model: Sample.opus(.medium))
         return try await $0.updateSession(sid, change) == fixture("Session.json")
     },
     RouteCase(name: "archive", method: "POST", target: "/v1/sessions/s1/archive", reply: .fixture("Session.json")) {
@@ -229,7 +229,10 @@ nonisolated private let routeCases: [RouteCase] = [
         name: "the repositories", method: "GET", target: "/v1/repositories", reply: .fixture("ListRepositoriesResponse.json")
     ) { try await $0.repositories() == fixture("ListRepositoriesResponse.json") },
 
-    // The model key
+    // The models and their keys
+    RouteCase(
+        name: "the models", method: "GET", target: "/v1/models", reply: .fixture("ListModelsResponse.json")
+    ) { try await $0.models() == fixture("ListModelsResponse.json") },
     RouteCase(
         name: "model key status", method: "GET", target: "/v1/credentials/models/anthropic",
         reply: .fixture("ModelCredentialStatus.client.json")
@@ -242,9 +245,9 @@ nonisolated private let routeCases: [RouteCase] = [
             == fixture("ModelCredentialStatus.client.json")
     },
     RouteCase(
-        name: "delete the model key", method: "DELETE", target: "/v1/credentials/models/anthropic",
+        name: "delete another provider's key", method: "DELETE", target: "/v1/credentials/models/openai",
         reply: .fixture("ModelCredentialStatus.disabled.json")
-    ) { try await $0.deleteModelCredential(.anthropic) == fixture("ModelCredentialStatus.disabled.json") },
+    ) { try await $0.deleteModelCredential(.openai) == fixture("ModelCredentialStatus.disabled.json") },
 
     // Sign-in
     RouteCase(

@@ -26,6 +26,7 @@ SHEETS = {
     "search-settings": ["chats/preview", "chats/offline", "search/default", "settings/default"],
     "environment": ["environment/default", "environment/empty", "requests/secret", "requests/question-multi"],
     "new-chat": ["new-chat/default", "new-chat/no-key", "repo-picker/default", "model-picker/default"],
+    "models": ["api-key/google", "model-picker/one-key", "model-picker/gemini", "model-picker/failed"],
     "chat-running": ["starting-chat/default", "chat/running", "chat/steer-waiting", "composer/queued"],
     "chat-done": ["chat/done", "chat/question-answered", "chat/compacted", "chat/todos"],
     "chat-failed": ["chat/failed-overloaded", "chat/failed-key", "chat/refused", "chat/outcome-unknown"],
@@ -36,7 +37,7 @@ SHEETS = {
 # These draw in a web view, which takes longer to show its first page.
 SLOW = {"changes", "file-view"}
 # Settings the app keeps between installs, so whatever ran before would show in the pictures.
-DEFAULTS = ["-defaultModel", "claude-opus-5-5", "-defaultEffort", "medium"]
+DEFAULTS = ["-defaultProvider", "anthropic", "-defaultModel", "claude-opus-5-6", "-defaultEffort", "high"]
 
 
 def run(*command: str) -> str:

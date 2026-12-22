@@ -36,11 +36,12 @@ private enum SettingsGallery {
         ]
     }
 
-    /// Settings' three environments, the saved key and the staging environment.
+    /// Settings' three environments, the saved Anthropic key and the staging environment.
     private static func settingsScreen(_ service: SampleService) -> some View {
         SettingsScreen(
             environmentStore: EnvironmentStore(service: service),
-            modelKeyStore: ModelKeyStore(service: service),
+            catalogue: ModelCatalogue(service: service),
+            modelKeys: ModelKeyStore(service: service),
             accountStore: AccountStore(service: service, fetchAvatar: { _ in Sample.avatarBytes() }),
             auth: SettingsGalleryAuth()
         )
@@ -50,7 +51,7 @@ private enum SettingsGallery {
         EnvironmentScreen(store: EnvironmentStore(service: service), name: "staging")
     }
 
-    /// Keeps both first reads on their way, so the rows show their loading state.
+    /// Keeps the first reads on their way, so the rows show their loading state.
     private static func loadingService() -> SampleService {
         let service = SampleService(.chats)
         _ = service.holdNext(.environments)

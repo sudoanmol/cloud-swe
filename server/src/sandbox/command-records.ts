@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sandbox/command-records.ts
- * Used by: server/src/git/tools.ts, server/src/sandbox/{background,command-lifecycle,commands}.ts, server/src/sessions/{keep-alive,projection}.ts, server/src/tools/{background,registry}.ts.
+ * Used by: server/src/git/tools.ts, server/src/sandbox/{background,command-lifecycle,commands}.ts, server/src/sessions/{keep-alive,projection}.ts, server/src/tools/{background,scripts}.ts.
  * Purpose: The durable command record and its state machine: storage, cancel markers and the poll that ends every command.
  */
 
@@ -10,9 +10,9 @@ import { CommandOperation, type OpenCommandOperation, ShellProgress } from '@clo
 import { FileError } from '@earendil-works/pi-durable/env';
 import { type Duration, Effect, Schedule } from 'effect';
 
-import { catalogStub } from '../env.ts';
-import { type KvReader as Reader, readParsed } from '../storage.ts';
-import { type TimingEnv, timingSettings } from '../workspaces/settings.ts';
+import { decode, encode } from '../db/state.ts';
+import type { Env } from '../env.ts';
+import type { SessionStore } from '../session-store.ts';
 import type { ToolHost } from './host.ts';
 import { readRemoteFile, writeRemoteFile } from './remote.ts';
 import { commandPrefix } from './runner.ts';
@@ -22,25 +22,17 @@ export const unresolvedReason = 'Remote command outcome is unresolved; no automa
 /** How long a command may show no progress before it is declared lost. */
 export type ProgressLimits = { missingMs: number; frozenMs: number };
 
-export function watchingLimits(env: TimingEnv): ProgressLimits {
-  const { commandSilenceMs } = timingSettings(env);
-
-  return { missingMs: commandSilenceMs, frozenMs: commandSilenceMs };
+export function watchingLimits(env: Pick<Env, 'COMMAND_SILENCE_MS'>): ProgressLimits {
+  return { missingMs: env.COMMAND_SILENCE_MS, frozenMs: env.COMMAND_SILENCE_MS };
 }
 
 // A cancel marker is already written: the supervisor saves before checking it, so a missing file cannot start later.
-export function stoppingLimits(env: TimingEnv): ProgressLimits {
-  return { missingMs: 0, frozenMs: timingSettings(env).commandStopMs };
+export function stoppingLimits(env: Pick<Env, 'COMMAND_STOP_MS'>): ProgressLimits {
+  return { missingMs: 0, frozenMs: env.COMMAND_STOP_MS };
 }
 
 // Provider outages are retried until the caller's deadline; they never prove a command is gone.
 const READ_BACKOFF = Schedule.min([Schedule.exponential('200 millis'), Schedule.spaced('5 seconds')]);
-
-const OPEN_PREFIX = 'command-open:';
-
-const commandKey = (taskId: number) => 'command:' + taskId;
-
-const endKey = (taskId: number) => 'command-end:' + taskId;
 
 const OPEN_KINDS: ReadonlySet<string> = new Set(OpenCommandRecord.options.map((option) => option.shape.kind.value));
 
@@ -52,51 +44,55 @@ export function isOpen(operation: CommandOperation): operation is OpenCommandOpe
   return isOpenRecord(operation.record);
 }
 
-export async function readCommand(storage: Reader, taskId: number): Promise<CommandOperation | undefined> {
-  return readParsed(storage, commandKey(taskId), CommandOperation);
+export function readCommand(store: SessionStore, taskId: number): CommandOperation | undefined {
+  const row = store.db.sql
+    .query<{ record: string }, [string, number]>('SELECT record FROM commands WHERE session_id = ? AND task_id = ?')
+    .get(store.id, taskId);
+
+  return row ? decode(CommandOperation, row.record) : undefined;
 }
 
-async function requireCommand(storage: Reader, taskId: number): Promise<CommandOperation> {
-  return CommandOperation.parse(await storage.get<unknown>(commandKey(taskId)));
+/** `ended` is the supervisor's last report of a command that exited. */
+export function saveCommand(store: SessionStore, operation: CommandOperation, ended?: ShellProgress) {
+  store.db.sql
+    .query(
+      `INSERT INTO commands (session_id, task_id, open, record, ended) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (session_id, task_id) DO UPDATE
+       SET open = excluded.open, record = excluded.record, ended = excluded.ended`,
+    )
+    .run(
+      store.id,
+      operation.nativeTaskId,
+      isOpen(operation),
+      encode(CommandOperation, operation),
+      ended ? encode(ShellProgress, ended) : null,
+    );
 }
 
-async function store(storage: Pick<DurableObjectStorage, 'put' | 'delete'>, operation: CommandOperation) {
-  const id = operation.nativeTaskId;
-  await storage.put(commandKey(id), operation);
-
-  if (isOpen(operation)) await storage.put(OPEN_PREFIX + id, id);
-  else await storage.delete(OPEN_PREFIX + id);
+/** The commands of tool calls that have not ended, as far as is known. */
+export function openCommands(store: SessionStore): OpenCommandOperation[] {
+  return store.db.sql
+    .query<{ record: string }, [string]>('SELECT record FROM commands WHERE session_id = ? AND open ORDER BY task_id')
+    .all(store.id)
+    .map(({ record }) => decode(CommandOperation, record))
+    .filter(isOpen);
 }
 
-export async function saveCommand(host: ToolHost, operation: CommandOperation) {
-  await host.storage.transaction((tx) => store(tx, operation));
-}
-
-export async function commandOperations(host: ToolHost) {
-  const index = await host.storage.list<unknown>({ prefix: OPEN_PREFIX });
-  const keys = [...index.values()].map((id) => commandKey(CommandOperation.shape.nativeTaskId.parse(id)));
-
-  if (keys.length === 0) return [];
-  const saved = await host.storage.get<unknown>(keys);
-
-  return [...saved.values()].flatMap((raw) => {
-    const operation = CommandOperation.parse(raw);
-
-    return isOpen(operation) ? [operation] : [];
-  });
-}
-
-async function updateOpen(
-  host: ToolHost,
+/** Changes an open command as one write. An ended one is returned as it is: an end is final. */
+function updateOpen(
+  { store }: Pick<ToolHost, 'store'>,
   taskId: number,
-  change: (current: OpenCommandOperation, tx: DurableObjectTransaction) => Promise<CommandOperation> | CommandOperation,
-): Promise<CommandOperation> {
-  return host.storage.transaction(async (tx) => {
-    const current = await requireCommand(tx, taskId);
+  change: (current: OpenCommandOperation) => CommandOperation,
+  ended?: ShellProgress,
+): CommandOperation {
+  return store.transaction(() => {
+    const current = readCommand(store, taskId);
+
+    if (!current) throw new Error('Missing command');
 
     if (!isOpen(current)) return current;
-    const next = await change(current, tx);
-    await store(tx, next);
+    const next = change(current);
+    saveCommand(store, next, ended);
 
     return next;
   });
@@ -123,14 +119,6 @@ export function markLost(host: ToolHost, operation: CommandOperation, reason: st
   });
 }
 
-/** Only an open record becomes not started: a cancel that already marked it lost keeps its end. */
-export async function markNotStarted(host: ToolHost, operation: CommandOperation) {
-  await updateOpen(host, operation.nativeTaskId, (current) => ({
-    ...current,
-    record: { kind: 'not_started', identity: current.record.identity, reason: 'Cancelled before dispatch' },
-  }));
-}
-
 export function requestInterruption(host: ToolHost, operation: CommandOperation) {
   return updateOpen(host, operation.nativeTaskId, (current) => ({
     ...current,
@@ -139,12 +127,16 @@ export function requestInterruption(host: ToolHost, operation: CommandOperation)
 }
 
 /** The supervisor's last report, kept whole when the command ended, so a replay hands Pi what the first run did. */
-async function completedProgress(host: ToolHost, operation: CommandOperation): Promise<ShellProgress> {
-  const progress = ShellProgress.parse(await host.storage.get<unknown>(endKey(operation.nativeTaskId)));
+function completedProgress({ store }: ToolHost, operation: CommandOperation): ShellProgress {
+  const row = store.db.sql
+    .query<{ ended: string | null }, [string, number]>(
+      'SELECT ended FROM commands WHERE session_id = ? AND task_id = ?',
+    )
+    .get(store.id, operation.nativeTaskId);
 
-  if (operation.record.kind !== 'exited' || progress.kind !== 'exited') throw new Error('Command is not terminal');
+  if (!row?.ended) throw new Error('Command is not terminal');
 
-  return progress;
+  return decode(ShellProgress, row.ended);
 }
 
 export async function writeCancelMarker(
@@ -186,13 +178,12 @@ export async function readProgress(host: ToolHost, workspace: WorkspaceRecord, i
   }
 }
 
-async function sandboxDeleted(host: ToolHost, workspace: WorkspaceRecord): Promise<boolean> {
-  const state = await catalogStub(host.env)
-    .workspaceState(workspace.sessionId, workspace.id, true)
-    .catch(() => 'unreachable' as const);
-
-  return state === 'deleted';
-}
+/**
+ * Whether the sandbox is gone, which ends its commands for good. A paused one keeps them, and an unreachable one says
+ * nothing.
+ */
+export const sandboxDeleted = async ({ workspaces }: ToolHost, workspace: WorkspaceRecord): Promise<boolean> =>
+  (await workspaces.state(workspace.sessionId, workspace.id, true)) === 'deleted';
 
 export type Verdict = { kind: 'waiting' } | { kind: 'silent' } | { kind: 'advanced'; progress: ShellProgress };
 
@@ -240,6 +231,28 @@ export function advance(record: OpenRecord, progress: ShellProgress, now: number
     : { ...retained, kind: 'running', identity, cancelRequested, heartbeat: progress.heartbeat, lastSeenAt: now };
 }
 
+/**
+ * Reads until the supervisor reports past `from`, or `commandConfirmMs` pass; undefined if it never does. A silent
+ * verdict is confirmed this way before it ends a command nobody asked to stop, because the read it came from may have
+ * been the one that woke a paused sandbox: E2B resumes on any call, and that read sees the heartbeat from before the
+ * pause.
+ */
+export function nextBeat(
+  host: ToolHost,
+  workspace: WorkspaceRecord,
+  identity: OpenRecord['identity'],
+  from: ShellProgress | null,
+): Promise<ShellProgress | undefined> {
+  const last = from?.kind === 'running' ? from.heartbeat : -1;
+
+  return Effect.promise(() => readProgress(host, workspace, identity)).pipe(
+    Effect.map((next) => (next && (next.kind === 'exited' || next.heartbeat > last) ? next : undefined)),
+    Effect.delay('250 millis'),
+    Effect.repeat({ until: Boolean, schedule: Schedule.during(host.env.COMMAND_CONFIRM_MS) }),
+    Effect.runPromise,
+  );
+}
+
 async function reconcileCommand(
   host: ToolHost,
   workspace: WorkspaceRecord,
@@ -247,7 +260,7 @@ async function reconcileCommand(
   limits: ProgressLimits,
   reachedAt: number,
 ): Promise<{ operation: CommandOperation; progress: ShellProgress | null }> {
-  if (operation.record.kind === 'exited') return { operation, progress: await completedProgress(host, operation) };
+  if (operation.record.kind === 'exited') return { operation, progress: completedProgress(host, operation) };
 
   if (!isOpen(operation)) return { operation, progress: null };
   let progress: ShellProgress | null;
@@ -255,16 +268,23 @@ async function reconcileCommand(
   try {
     progress = await readProgress(host, workspace, operation.record.identity);
   } catch (error) {
-    // Only a deleted sandbox ends its commands for good; a paused one keeps them. Anything else is an outage, retried by
-    // the caller.
-    const state = await catalogStub(host.env).workspaceState(workspace.sessionId, workspace.id, true);
+    // Anything but a deleted sandbox is an outage, retried by the caller.
+    if (!(await sandboxDeleted(host, workspace))) throw error;
 
-    if (state !== 'deleted') throw error;
-
-    return { operation: await markLost(host, operation, deletedReason), progress: null };
+    return { operation: markLost(host, operation, deletedReason), progress: null };
   }
 
-  const verdict = judge(operation.record, progress, limits, Date.now(), reachedAt);
+  let verdict = judge(operation.record, progress, limits, Date.now(), reachedAt);
+
+  // A command already asked to stop needs no proof: its marker ends it either way, and a cancel shouldn't wait longer.
+  if (verdict.kind === 'silent' && !operation.record.cancelRequested) {
+    const moved = await nextBeat(host, workspace, operation.record.identity, progress);
+
+    if (moved) {
+      progress = moved;
+      verdict = { kind: 'advanced', progress: moved };
+    }
+  }
 
   switch (verdict.kind) {
     case 'waiting':
@@ -272,24 +292,26 @@ async function reconcileCommand(
     case 'silent':
       // A deleted sandbox answers a read like a missing file, so ask before calling the command silent.
       if (progress === null && (await sandboxDeleted(host, workspace)))
-        return { operation: await markLost(host, operation, deletedReason), progress };
+        return { operation: markLost(host, operation, deletedReason), progress };
 
       // Before giving up, stop a supervisor that is merely slow or has not started yet.
       await writeCancelMarker(host, workspace, operation.record.identity);
 
-      return { operation: await markLost(host, operation, silentReason), progress };
-    case 'advanced':
-      return {
-        operation: await updateOpen(host, operation.nativeTaskId, async (current, tx) => {
-          if (verdict.progress.kind === 'exited') {
-            // Kept beside the record, which holds only a tail: the end stays readable if the sandbox loses /tmp.
-            await tx.put(endKey(current.nativeTaskId), verdict.progress);
-          }
+      return { operation: markLost(host, operation, silentReason), progress };
+    case 'advanced': {
+      const { progress: seen } = verdict;
 
-          return { ...current, record: advance(current.record, verdict.progress, Date.now()) };
-        }),
+      return {
+        operation: updateOpen(
+          host,
+          operation.nativeTaskId,
+          (current) => ({ ...current, record: advance(current.record, seen, Date.now()) }),
+          // Kept beside the record, which holds only a tail: the end stays readable if the sandbox loses /tmp.
+          seen.kind === 'exited' ? seen : undefined,
+        ),
         progress,
       };
+    }
   }
 }
 

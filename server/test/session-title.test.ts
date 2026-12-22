@@ -9,7 +9,6 @@ import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
 import { ListSessionsResponse, SESSION_TITLE_LIMIT } from '@cloud-swe/protocol';
-import type { Response as WorkerResponse } from 'miniflare';
 import { z } from 'zod';
 
 import { cleanTitle, TITLE_INPUT_LIMIT, titleRequest } from '../src/sessions/title.ts';
@@ -72,7 +71,7 @@ test(
 
       rig.setTitleAnswer(
         (body) =>
-          new Promise<WorkerResponse>((resolve) => {
+          new Promise<Response>((resolve) => {
             held.push(() => resolve(titleAnswer(titledMessage(body) ?? '')));
           }),
       );
@@ -164,7 +163,7 @@ test(
             await waitFor(() => (rig.titleBodies.length > asked ? true : undefined));
           });
 
-          // The failure's own log line is the positive control: output from the Thread was captured.
+          // The failure's own log line is the positive control: the server's output was captured.
           assert.match(output, /Session title not written/);
           assert.equal(output.includes(upstream), false, 'no provider text is printed');
           assert.equal(output.includes(key), false, 'the key is not printed');
@@ -189,12 +188,7 @@ test(
       await t.test('the request names the base repository for the model to leave out', async () => {
         const session = await rig.create();
 
-        const registered = await rig.api(`/test/sessions/${session.id}/repo`, {
-          url: 'https://github.com/acme/web',
-          path: 'web',
-        });
-
-        assert.equal(registered.status, 204);
+        rig.store(session.id).saveRepos([{ url: 'https://github.com/acme/web', path: 'web', base: true }]);
 
         const asked = rig.titleBodies.length;
         await rig.accepted(await rig.send(session.id, 'Fix the checkout page'));
@@ -242,7 +236,7 @@ test(
     // Never answers on its own: only the timeout ends the request.
     rig.setTitleAnswer(
       (body) =>
-        new Promise<WorkerResponse>((resolve) => {
+        new Promise<Response>((resolve) => {
           held.push(() => resolve(titleAnswer(titledMessage(body) ?? '')));
         }),
     );

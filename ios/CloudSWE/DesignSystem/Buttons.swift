@@ -323,7 +323,7 @@ struct DSFilterChipBar<Chips: View>: View {
 // MARK: - Dropdown / Metadata Chip
 
 /// Tappable pill chip with optional leading icon, optional secondary label, and trailing chevron
-/// (`cloud-swe ⌄`, `Opus 5.5 Medium ⌄`, `Changes ⌄`, `retry-429 → origin/main ⌄`).
+/// (`cloud-swe ⌄`, `Opus 5.6 Medium ⌄`, `Changes ⌄`, `retry-429 → origin/main ⌄`).
 struct DSDropdownChip: View {
     enum Surface {
         /// Translucent control fill inside the composer (`surfaceControl`).
@@ -381,18 +381,8 @@ struct DSDropdownChip: View {
                         .accessibilityHidden(true)
                 }
 
-                HStack(spacing: DSSpacing.xs) {
-                    Text(title)
-                        .font(isMonospaced ? DSType.codeSmall : DSType.detailStrong)
-                        .foregroundStyle(DSColor.textPrimary)
-
-                    if let secondaryTitle {
-                        Text(secondaryTitle)
-                            .font(DSType.detail)
-                            .foregroundStyle(DSColor.textSecondary)
-                    }
-                }
-                .lineLimit(1)
+                label
+                    .lineLimit(1)
 
                 if showsChevron {
                     Image(systemName: "chevron.down")
@@ -410,5 +400,15 @@ struct DSDropdownChip: View {
         }
         .buttonStyle(DSPressButtonStyle())
         .accessibilityLabel(secondaryTitle.map { "\(title) \($0)" } ?? title)
+    }
+
+    /// One text, so a label too long for its place shrinks evenly, and the title is the last to be cut.
+    private var label: Text {
+        let title = Text(title)
+            .font(isMonospaced ? DSType.codeSmall : DSType.detailStrong)
+            .foregroundStyle(DSColor.textPrimary)
+        guard let secondaryTitle else { return title }
+        let secondary = Text(secondaryTitle).font(DSType.detail).foregroundStyle(DSColor.textSecondary)
+        return Text("\(title) \(secondary)")
     }
 }

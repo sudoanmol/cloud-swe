@@ -5,7 +5,7 @@
  */
 
 import { access, constants, mkdir } from 'node:fs/promises';
-import { createServer, type IncomingMessage } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 
 import { WorkspaceId } from '@cloud-swe/protocol';
 import { z } from 'zod';
@@ -30,9 +30,7 @@ async function body(request: IncomingMessage) {
   return text;
 }
 
-await startNetwork();
-
-createServer(async (request, response) => {
+async function answer(request: IncomingMessage, response: ServerResponse) {
   if (request.headers.authorization !== `Bearer ${token}`) {
     response.writeHead(401).end();
 
@@ -53,7 +51,7 @@ createServer(async (request, response) => {
   const url = new URL(request.url ?? '/', 'http://sandbox');
 
   if (request.method === 'GET' && url.pathname === '/workspaces') {
-    const listed = DockerListed.parse(boxes.list(url.searchParams.get('catalogId') ?? ''));
+    const listed = DockerListed.parse(boxes.list(url.searchParams.get('installationId') ?? ''));
     response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(listed));
 
     return;
@@ -94,9 +92,9 @@ createServer(async (request, response) => {
 
   try {
     if (request.method === 'PUT' && !action) {
-      const { catalogId } = DockerCreate.parse(JSON.parse((await body(request)) || '{}'));
+      const { installationId } = DockerCreate.parse(JSON.parse((await body(request)) || '{}'));
       await mkdir(root, { recursive: true, mode: 0o700 });
-      boxes.create(id.data, catalogId, Internet.parse(request.headers['x-test-internet']));
+      boxes.create(id.data, installationId, Internet.parse(request.headers['x-test-internet']));
     } else await access(root, constants.R_OK | constants.W_OK);
   } catch {
     response.writeHead(request.method === 'PUT' ? 503 : 404).end();
@@ -126,4 +124,14 @@ createServer(async (request, response) => {
   response
     .writeHead(200, { 'Content-Type': 'application/json' })
     .end(JSON.stringify(DockerWorkspaceInfo.parse({ provider: 'docker', id: id.data, state, root })));
+}
+
+await startNetwork();
+
+// Every test shares this process, so a request that fails, such as one cut off when its server is killed, must not end it.
+createServer((request, response) => {
+  answer(request, response).catch((error) => {
+    console.error(request.method, request.url, error);
+    response.destroy();
+  });
 }).listen(9000, '0.0.0.0');

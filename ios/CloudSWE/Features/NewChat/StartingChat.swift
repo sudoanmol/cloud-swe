@@ -12,7 +12,9 @@ struct StartingChat {
     let thumbnails: [AttachmentID: UIImage]
     /// The repository's folder name, such as `cloud-swe`, when one was chosen.
     let folder: String?
-    let model: ModelChoice
+    /// What the composer's chip says, such as "Opus 5.6" and "High".
+    let modelName: String
+    let modelEffort: String?
     /// The session, once the server has made it.
     var session: Session?
     /// True once the first message is accepted: the chat can take over.

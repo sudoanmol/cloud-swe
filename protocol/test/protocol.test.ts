@@ -16,7 +16,6 @@ import {
   SetModelCredentialRequest,
   StoredModelCredential,
 } from '../src/credentials.ts';
-import { Repo } from '../src/git.ts';
 import {
   ApiError,
   CancelRunRequest,
@@ -34,7 +33,6 @@ import {
   RunState,
   Session,
   SESSION_TITLE_LIMIT,
-  sessionSummary,
   sessionTitle,
   SessionTitle,
   SubmitMessageRequest,
@@ -44,7 +42,9 @@ import {
   CancelOperation,
   HistoryPosition,
   MessageOperation,
+  type StoredRepo,
   StoredSession,
+  summaryView,
   WorkspaceEntry,
   WorkspaceRecord,
 } from '../src/storage.ts';
@@ -58,7 +58,7 @@ const session = {
   id,
   title: null,
   activeConversationId: '1',
-  model: { provider: 'anthropic', id: 'claude-sonnet-5-5', effort: 'high' },
+  model: { provider: 'anthropic', id: 'claude-sonnet-5-6', effort: 'high' },
   workspace: { id, state: 'running' },
   environment: null,
   run: { kind: 'idle' },
@@ -75,7 +75,7 @@ const session = {
 };
 
 test('creation rejects credentials and a client-chosen workspace', () => {
-  const request = { operationId: id, template: 'base', model: { provider: 'anthropic', id: 'claude-sonnet-5-5' } };
+  const request = { operationId: id, template: 'base', model: { provider: 'anthropic', id: 'claude-sonnet-5-6' } };
   assert.ok(CreateSessionRequest.safeParse(request).success);
 
   for (const extra of [{ token: 'secret' }, { workspaceId: id }]) {
@@ -144,24 +144,6 @@ test('a title drops half of a surrogate pair, including one the cut makes, and a
   assert.ok(SessionTitle.safeParse('Fix 😀 login').success);
   assert.equal(SessionTitle.safeParse('Fix \uD83D').success, false);
   assert.equal(SessionTitle.safeParse('\uDE00 login').success, false);
-});
-
-test('a session stored before model-written titles still reads, with no title pending', () => {
-  const stored = {
-    id: crypto.randomUUID(),
-    runtime: { conversationId: '1' },
-    model: { provider: 'anthropic', id: 'claude-sonnet-5-5', effort: 'medium' },
-    workspace: { id: crypto.randomUUID() },
-    environment: null,
-    title: 'Fix the flaky keep-alive test',
-    archivedAt: null,
-    createdAt: '2026-12-01T10:00:00.000Z',
-  };
-
-  const read = StoredSession.parse(stored);
-
-  assert.equal(read.titleFrom, null);
-  assert.equal(read.title, stored.title);
 });
 
 test('message admission preserves text and rejects invalid or unbounded input', () => {
@@ -258,48 +240,30 @@ test('unknown command outcomes cannot masquerade as success', () => {
   assert.equal(RunState.safeParse({ kind: 'running' }).success, false);
 });
 
-test('a session summary counts open requests and derives the base repository name', () => {
-  const question = {
+test('a list row takes its repository name from the base repository', () => {
+  const stored = StoredSession.parse({
     id,
-    questions: [
-      {
-        question: 'Which cache?',
-        header: 'Cache',
-        options: [
-          { label: 'LRU', description: 'In process' },
-          { label: 'Redis', description: 'Shared' },
-        ],
-        multiSelect: false,
-      },
-    ],
+    runtime: { conversationId: '1' },
+    model: { provider: 'anthropic', id: 'claude-sonnet-5-6' },
+    workspace: { id },
+    environment: null,
+    title: null,
+    titleFrom: null,
+    archivedAt: null,
     createdAt: now,
-  };
-
-  const parsed = Session.parse({
-    ...session,
-    repos: Repo.array().parse([
-      { url: 'https://github.com/octo/tools', path: 'tools', base: false },
-      { url: 'https://github.com/octo/hello', path: 'hello', base: true },
-    ]),
-    questions: [
-      { ...question, state: 'pending' },
-      { ...question, state: 'declined', decidedAt: now },
-    ],
   });
 
-  const summary = sessionSummary(parsed, 'Fixed it');
+  const row = (...repos: StoredRepo[]) =>
+    summaryView(stored, repos, { preview: null, run: { kind: 'idle' }, openRequests: 0, updatedAt: now }).baseRepo;
 
-  assert.equal(summary.openRequests, 1);
-  assert.equal(summary.activeConversationId, '1');
-  assert.deepEqual(summary.baseRepo, { url: 'https://github.com/octo/hello', name: 'octo/hello' });
+  const repo = (url: string, base = true) => ({ url, path: 'checkout', base });
 
-  const nonGitHub = Session.parse({
-    ...session,
-    repos: Repo.array().parse([{ url: 'https://gitlab.com/group/repo', path: 'repo', base: true }]),
+  assert.deepEqual(row(repo('https://github.com/octo/tools', false), repo('https://github.com/octo/hello')), {
+    url: 'https://github.com/octo/hello',
+    name: 'octo/hello',
   });
-
-  assert.equal(sessionSummary(nonGitHub, null).baseRepo?.name, 'gitlab.com/group/repo');
-  assert.equal(sessionSummary(Session.parse(session), null).baseRepo, null);
+  assert.equal(row(repo('https://gitlab.com/group/repo'))?.name, 'gitlab.com/group/repo');
+  assert.equal(row(), null);
 });
 
 test('conversation IDs are path-safe, and messages allow at most five distinct uploads with no inline image bytes', () => {

@@ -10,12 +10,12 @@ import test from 'node:test';
 import { ApiError } from '@cloud-swe/protocol';
 import { DirectoryListing } from '@cloud-swe/protocol/files';
 
-import { workspaceSettings } from '../src/workspaces/settings.ts';
+import { sandboxTtls } from '../src/workspaces/settings.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 
-type Rig = Awaited<ReturnType<typeof lifecycleRig>>;
+const { idle: IDLE_TTL } = sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: 120 });
 
-const IDLE_TTL = workspaceSettings({}).idleTtlSeconds;
+type Rig = Awaited<ReturnType<typeof lifecycleRig>>;
 
 const files = (rig: Rig, sessionId: string) => rig.api(`/v1/sessions/${sessionId}/files`);
 

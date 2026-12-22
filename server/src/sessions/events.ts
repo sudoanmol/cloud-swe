@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sessions/events.ts
- * Used by: server/src/sessions/thread.ts.
+ * Used by: server/src/sessions/controller.ts.
  * Purpose: A conversation's SSE stream: a snapshot, then only what changed (session, committed entries, live layer), resumable by entry ID, coalesced per frame window with a heartbeat.
  */
 
@@ -10,18 +10,18 @@ import type { Conversation, ConversationView, EntryRecord } from '@earendil-work
 import { Cause, Effect, Queue, Stream } from 'effect';
 
 import { logEvent, logFault } from '../errors.ts';
-import { nativeId } from './pi.ts';
+import { nativeId } from '../pi-harness.ts';
 import type { ConversationState } from './transcript.ts';
 
 // Streaming text stays live at roughly this rate; bursts of publications inside one window share a frame.
 const FRAME_WINDOW = '100 millis';
 
-// The heartbeat is a `session` event, and the only time the stream reads sandbox state from the Catalog.
+// The heartbeat is a `session` event, and the only time the stream looks up the sandbox's state.
 const DEFAULT_HEARTBEAT_MS = 15_000;
 
 type WorkspaceState = Session['workspace']['state'];
 
-/** Where a stream reads from. `read` calls no other object; `workspace` is the Catalog call. */
+/** Where a stream reads from. `read` asks nothing outside the session; `workspace` may ask the sandbox's provider. */
 export type EventSource = {
   read: (view: ConversationView, workspace: WorkspaceState) => Promise<ConversationState>;
   workspace: () => Promise<WorkspaceState>;
@@ -160,7 +160,7 @@ const cursorOf = (after: string | undefined) => (after === undefined ? undefined
 
 /**
  * The stream starts with a snapshot, or resumes after the entry `after` names, then sends what each frame changed.
- * State Pi doesn't publish, such as questions, wakes the stream through a listener the Thread calls, held in `listeners`
+ * State Pi doesn't publish, such as questions, wakes the stream through a listener the session calls, held in `listeners`
  * while the stream lives.
  */
 export function events(
@@ -240,6 +240,8 @@ export function events(
         if (!Cause.hasInterruptsOnly(cause) && error instanceof Error) logFault('Session event stream failed', error);
       }),
     ),
+    // Ended rather than failed: Bun prints a failed body's whole error. The client connects again either way.
+    Stream.catchCause(() => Stream.empty),
   );
 
   return new Response(Stream.toReadableStream(stream), {

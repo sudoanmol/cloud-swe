@@ -178,7 +178,11 @@ nonisolated extension APIClient {
         try await send(Call(.get, ["v1", "repositories"]))
     }
 
-    // MARK: The model key
+    // MARK: The models and their keys
+
+    func models() async throws -> ListModelsResponse {
+        try await send(Call(.get, ["v1", "models"]))
+    }
 
     private static func credentialPath(_ provider: ModelProvider) -> [String] {
         ["v1", "credentials", "models", provider.rawValue]
@@ -203,5 +207,10 @@ nonisolated extension APIClient {
         var call = Call(.post, ["v1", "auth", "exchange"], json: request)
         call.authorized = false
         return try await send(call)
+    }
+
+    /// `POST /v1/auth/sign-out`: the token this client sends stops working.
+    func endSignIn() async throws {
+        _ = try await answer(Call(.post, ["v1", "auth", "sign-out"]))
     }
 }

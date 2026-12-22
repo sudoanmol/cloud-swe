@@ -1,28 +1,25 @@
 # cloud-swe
 
-A personal coding agent you can run from anywhere. Sessions run [Pi](https://github.com/earendil-works/pi) in a durable Cloudflare backend, with one E2B sandbox per session, and you'll follow and control them from a clean iOS app instead of a terminal.
+A personal coding agent you can run from anywhere. Sessions run [Pi](https://github.com/earendil-works/pi) on one small server of your own, with one E2B sandbox per session, and you'll follow and control them from a clean iOS app instead of a terminal.
 
-**Status:** the cloud backend works end to end, tested live on a real clone, edit, push and draft PR. The iPhone app in `ios/` is built on top of it: it signs in with GitHub, starts and follows chats, answers the agent's questions and secret requests, and shows each chat's work log, changes and files.
+**Status:** the server works end to end. The iPhone app in `ios/` is built on top of it: it signs in with GitHub, starts and follows chats, answers the agent's questions and secret requests, and shows each chat's work log, changes and files.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    Client["iOS app"]
-    Worker["Cloudflare Worker<br/>sign-in, API"]
-    Thread["Thread Durable Object<br/>one per session: Pi loop, history, questions"]
-    Keys["Credentials Durable Object<br/>API keys, GitHub tokens"]
-    Models["Model provider"]
+    Client["iPhone app"]
+    Server["Your server, one Bun process<br/>sign-in, API, one Pi loop per session"]
+    Disk["SQLite and image files<br/>sessions, history, encrypted keys"]
+    Models["Anthropic, Google or OpenAI"]
     Sandbox["E2B sandbox, one per session"]
     GitHub["GitHub"]
 
-    Client -- "HTTPS and live stream" --> Worker
-    Worker --> Thread
-    Thread --> Keys
-    Thread -- "model calls" --> Models
-    Thread -- "files and commands" --> Sandbox
+    Client -- "HTTPS and live stream, over Tailscale only" --> Server
+    Server --> Disk
+    Server -- "model calls" --> Models
+    Server -- "files and commands" --> Sandbox
     Sandbox -- "Git and gh; E2B adds the token on the way out" --> GitHub
-
 ```
 
 ## What's next

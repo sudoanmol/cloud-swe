@@ -12,9 +12,9 @@ import { Effect, Fiber } from 'effect';
 import { TestClock } from 'effect/testing';
 
 import { inspectWorkspace, provisionWorkspace, waitForWorkspace } from '../src/workspaces/index.ts';
-import { timingSettings, workspaceSettings } from '../src/workspaces/settings.ts';
-import { sandboxLedger } from './rig.ts';
+import { sandboxTtls } from '../src/workspaces/settings.ts';
 import { checkDeleteGone, checkDeletePaused, checkSandboxAdapter, checkSandboxListing } from './sandbox-live.ts';
+import { sandboxLedger } from './sandbox-reader.ts';
 
 const sandboxId = 'fa879d6e-bd71-48df-a621-f070c8df45da';
 
@@ -83,20 +83,20 @@ test(
     } satisfies Parameters<typeof inspectWorkspace>[0];
 
     const input = creation();
-    const catalogId = crypto.randomUUID();
+    const installationId = crypto.randomUUID();
     const sandboxes = sandboxLedger();
     sandboxes.add(input.workspaceId);
 
     try {
       assert.equal(await Effect.runPromise(inspectWorkspace(config, input.workspaceId)), 'deleted', 'not provisioned');
-      assert.equal(await Effect.runPromise(provisionWorkspace(config, input, catalogId)), input.workspaceId);
+      assert.equal(await Effect.runPromise(provisionWorkspace(config, input, installationId)), input.workspaceId);
       assert.equal(
-        await Effect.runPromise(provisionWorkspace(config, input, catalogId)),
+        await Effect.runPromise(provisionWorkspace(config, input, installationId)),
         input.workspaceId,
         'provisioning is idempotent',
       );
       assert.equal(await Effect.runPromise(inspectWorkspace(config, input.workspaceId)), 'running');
-      await checkSandboxListing(config, catalogId, input.workspaceId);
+      await checkSandboxListing(config, installationId, input.workspaceId);
       await assert.rejects(Effect.runPromise(inspectWorkspace(config, 'not-a-workspace-id')), {
         _tag: 'WorkspaceError',
         reason: 'invalid_response',
@@ -133,23 +133,7 @@ test(
   },
 );
 
-test('the run deadline is three keep-alive intervals, and nonsense settings are refused', () => {
-  assert.equal(workspaceSettings({ MAX_SANDBOXES: '2', KEEPALIVE_INTERVAL_SECONDS: '1' }).ttlSeconds, 3);
-  assert.throws(() => workspaceSettings({ MAX_SANDBOXES: '0' }));
-
-  assert.deepEqual(timingSettings({}), {
-    sandboxStateCacheMs: 15_000,
-    commandSilenceMs: 15_000,
-    commandStopMs: 5_000,
-    commandReconcileMs: 5_000,
-    backgroundConfirmMs: 2_000,
-    backgroundStartWaitMs: 5_000,
-    signInCodeTtlSeconds: 60,
-    deliveryIntervalMs: 15_000,
-    sseHeartbeatMs: 15_000,
-    titleTimeoutMs: 30_000,
-  });
-
-  assert.equal(timingSettings({ COMMAND_SILENCE_MS: '2500' }).commandSilenceMs, 2500);
-  assert.throws(() => timingSettings({ COMMAND_SILENCE_MS: '0' }));
+test('the run deadline is three keep-alive intervals', () => {
+  assert.deepEqual(sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: 1 }), { active: 3, idle: 3 });
+  assert.deepEqual(sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: 300 }), { active: 900, idle: 600 });
 });

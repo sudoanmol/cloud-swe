@@ -11,7 +11,6 @@ import type { RunFailureCode, Session } from '@cloud-swe/protocol';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow';
 import { isRetryableAssistantError } from '@earendil-works/pi-ai/utils/retry';
-import type { Response as WorkerResponse } from 'miniflare';
 
 import { failureFromDetail, failureMessage } from '../src/sessions/failures.ts';
 import { classifyProviderError } from '../src/sessions/models.ts';
@@ -79,7 +78,7 @@ test(
   { timeout: 90_000 },
   async () => {
     const rig = await lifecycleRig({ ANTHROPIC_API_KEY: secret });
-    const answers: (() => WorkerResponse)[] = [];
+    const answers: (() => Response)[] = [];
     let calls = 0;
 
     rig.setAnswer(() => {
@@ -120,8 +119,8 @@ test(
       assert.equal(denied.run.kind === 'failed' && denied.run.code, 'auth');
       assert.equal(calls, 1);
 
-      const stored = await storedText(rig.storage);
-      // The scan finds what the Thread does store, so its misses below mean something.
+      const stored = await storedText(rig.dataDir);
+      // The scan finds what the databases do hold, so its misses below mean something.
       assert.ok(stored.includes('hello'), 'the scan finds the stored message');
       assert.equal(stored.includes(rawDetail), false);
       assert.equal(stored.includes(secret), false);

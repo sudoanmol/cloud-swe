@@ -1,0 +1,68 @@
+# The Cloud SWE server. Installed by deploy/install.sh.
+# Check the sandbox with `systemd-analyze security cloud-swe`, and read the log with `journalctl -u cloud-swe`.
+[Unit]
+Description=Cloud SWE server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# Each release carries the Bun version it was tested with. It listens on 127.0.0.1:8787 only; `tailscale serve` puts
+# https in front of it for the tailnet.
+ExecStart=/opt/cloud-swe/current/bun src/index.ts
+WorkingDirectory=/opt/cloud-swe/current/server
+# Root-only (mode 600). systemd reads it before dropping to the service's user, so the process can't read the file.
+EnvironmentFile=/etc/cloud-swe.env
+Environment=NODE_ENV=production DATA_DIR=/var/lib/cloud-swe
+Restart=always
+RestartSec=2
+# The server closes its chats first, for up to 10 seconds.
+TimeoutStopSec=30
+
+User=cloud-swe
+Group=cloud-swe
+StateDirectory=cloud-swe
+StateDirectoryMode=0700
+UMask=0077
+
+# Nothing but its own folder is writable, and nothing of the other users is visible. JavaScriptCore and WebAssembly
+# compile code at run time, so MemoryDenyWriteExecute stays off.
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+# This also keeps the backup's settings from the server: both run as the same user, and only a separate user namespace
+# stops one from reading the other's environment.
+PrivateUsers=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+# IPv4 and IPv6 for its listener and the providers; Unix sockets for journald.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# Everything it calls is on the public internet. Private networks, the rest of the tailnet and the metadata address of a
+# cloud machine are out of reach, but for Tailscale's DNS. Loopback stays open: `tailscale serve` comes in through it.
+IPAddressDeny=10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 fc00::/7 fe80::/10
+IPAddressAllow=100.100.100.100 fd7a:115c:a1e0::53
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+DevicePolicy=closed
+MemoryMax=3G
+# A crash must not write the keys in its memory to disk.
+LimitCORE=0
+TasksMax=512
+
+[Install]
+WantedBy=multi-user.target

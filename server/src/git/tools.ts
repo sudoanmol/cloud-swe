@@ -9,7 +9,7 @@ import { ShellInput } from '@cloud-swe/protocol/tools';
 import { defineTool, type ToolRegistration } from '@earendil-works/pi-durable';
 import { obj, opt, str } from '@earendil-works/pi-schema';
 
-import { registerRepo, setBaseRepo, unregisterRepo } from '../repos.ts';
+import { registerRepo, setBaseRepo, settleRepo } from '../repos.ts';
 import { readCommand } from '../sandbox/command-records.ts';
 import { executeCommand } from '../sandbox/commands.ts';
 import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
@@ -18,9 +18,6 @@ import { text } from '../tool-result.ts';
 import { creditsCoAuthor, prepareClone } from './clone.ts';
 
 const CLONE_TIMEOUT_SECONDS = 600;
-
-// Set while a git_clone call that registered its repository runs, so a replay of it knows the registration is its own.
-const addedKey = (taskId: number) => `git-clone-added:${taskId}`;
 
 const cloneSchema = obj({
   url: str({ description: 'https URL of the repository, e.g. https://github.com/owner/repo' }),
@@ -51,34 +48,20 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
         return text('Invalid path: use a relative path of letters, digits, dot, dash and underscore', true);
 
       const workspace = await toolWorkspace(host);
-      const added = addedKey(api.taskId);
-      let ours: boolean;
 
       try {
-        ours = await host.storage.transaction(async (tx) => {
-          if (await registerRepo(tx, url.data, path.data)) {
-            await tx.put(added, true);
-
-            return true;
-          }
-
-          return (await tx.get(added)) === true;
-        });
+        registerRepo(host.store, url.data, path.data, api.taskId);
       } catch (error) {
         return text(error instanceof Error ? error.message : 'Cannot register repository', true);
       }
 
       /** Ends this call's claim on the repository; a clone known not to have happened takes its registration back. */
-      const release = (failed: boolean) =>
-        host.storage.transaction(async (tx) => {
-          if (failed && ours) await unregisterRepo(tx, url.data);
-          await tx.delete(added);
-        });
+      const release = (failed: boolean) => settleRepo(host.store, url.data, api.taskId, !failed);
 
       // A replay reattaches to the command it saved, with that command's own script and directory: it prepares nothing
       // again, so an outage now can't take back a clone that already ran, and a co-author who has since changed can't
       // change the script.
-      const saved = await readCommand(host.storage, api.taskId);
+      const saved = readCommand(host.store, api.taskId);
 
       const planned = async () => {
         if (saved) {
@@ -90,7 +73,7 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
         try {
           return await prepareClone(host, workspace, { url: url.data, path: path.data, branch: branch?.data });
         } catch (error) {
-          await release(true);
+          release(true);
           throw error;
         }
       };
@@ -118,12 +101,12 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
       // this call made. A call refused before it saved a command, as when another command is unresolved, ran nothing.
       const failed = result.ok
         ? result.value.exitCode !== 0
-        : result.error.code !== 'unknown' || !(await readCommand(host.storage, api.taskId));
+        : result.error.code !== 'unknown' || !readCommand(host.store, api.taskId);
 
-      await release(failed);
+      release(failed);
 
       if (!result.ok || result.value.exitCode !== 0) {
-        const why = failed ? await otherAccountNote(host.storage, url.data) : undefined;
+        const why = failed ? otherAccountNote(host.store, url.data) : undefined;
 
         return text(
           `Clone failed${result.ok ? '' : ': ' + result.error.message}\n${output}\n${why ?? ''}`.trim(),
@@ -149,7 +132,7 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
       if (!url.success) return text('Invalid repository URL', true);
 
       try {
-        await host.storage.transaction((tx) => setBaseRepo(tx, url.data));
+        setBaseRepo(host.store, url.data);
       } catch (error) {
         return text(error instanceof Error ? error.message : 'Cannot change base repository', true);
       }

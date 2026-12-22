@@ -45,8 +45,44 @@ nonisolated enum Sample {
         return String(line.prefix(SessionLimits.title)).trimmingCharacters(in: .whitespaces)
     }
 
-    static func model(_ id: ModelID = .opus, effort: ThinkingEffort = .medium) -> SessionModel {
-        SessionModel(provider: "anthropic", id: id.rawValue, effort: Open(effort))
+    static func model(_ choice: ModelChoice = opus(.medium)) -> SessionModel {
+        SessionModel(provider: choice.provider.rawValue, id: choice.id, effort: Open(choice.effort ?? .default))
+    }
+
+    static func opus(_ effort: ThinkingEffort? = nil) -> ModelChoice {
+        ModelChoice(provider: .anthropic, id: "claude-opus-5-6", effort: effort)
+    }
+
+    static func sonnet(_ effort: ThinkingEffort? = nil) -> ModelChoice {
+        ModelChoice(provider: .anthropic, id: "claude-sonnet-5-6", effort: effort)
+    }
+
+    /// Gemini 4 Carbon, which takes no effort above high.
+    static func carbon(_ effort: ThinkingEffort? = nil) -> ModelChoice {
+        ModelChoice(provider: .google, id: "gemini-4-carbon", effort: effort)
+    }
+
+    /// The server's list (`protocol/src/models.ts`), with the providers in `configured` as the ones that have a key.
+    static func models(configured: Set<ModelProvider>) -> ListModelsResponse {
+        let efforts = ThinkingEffort.allCases.map(\.rawValue)
+        let listed: [(ModelProvider, [(id: String, name: String, window: Int, efforts: Int)])] = [
+            (.anthropic, [
+                ("claude-opus-5-6", "Claude Opus 5.6", 400_000, 5), ("claude-fable-5-2", "Claude Fable 5.2", 400_000, 5),
+                ("claude-sonnet-5-6", "Claude Sonnet 5.6", 400_000, 5), ("claude-haiku-5-5", "Claude Haiku 5.5", 400_000, 5),
+            ]),
+            (.google, [
+                ("gemini-4-carbon", "Gemini 4 Carbon", 400_000, 3), ("gemini-helium", "Gemini Helium", 400_000, 4),
+                ("gemini-4-neon", "Gemini 4 Neon", 400_000, 4),
+            ]),
+            (.openai, [("gpt-6.3-astra", "GPT-6.3 Astra", 272_000, 5), ("gpt-6.2-sol", "GPT-6.2 Sol", 272_000, 5)]),
+        ]
+        return ListModelsResponse(providers: listed.map { provider, models in
+            .init(
+                provider: provider.rawValue, configured: configured.contains(provider),
+                models: models.map {
+                    .init(id: $0.id, name: $0.name, contextWindow: $0.window, efforts: Array(efforts.prefix($0.efforts)))
+                })
+        })
     }
 
     static func usage(totalTokens: Int = 184_000, cost: Double = 1.42) -> SessionUsage {
@@ -293,9 +329,11 @@ nonisolated enum Sample {
 
     // MARK: Account
 
-    static func credential(_ source: ModelCredentialSource = .client) -> ModelCredentialStatus {
+    static func credential(
+        _ source: ModelCredentialSource = .client, for provider: ModelProvider = .anthropic
+    ) -> ModelCredentialStatus {
         ModelCredentialStatus(
-            provider: "anthropic", source: Open(source), configured: source == .client || source == .worker)
+            provider: provider.rawValue, source: Open(source), configured: source == .client || source == .server)
     }
 
     static func variable(_ value: String, at date: Date = Sample.ago(days: 3)) -> EnvironmentView.Variable {

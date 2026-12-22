@@ -7,7 +7,7 @@ It explains the design; it doesn't decide it. The rules and decisions live in [`
 ## The short version
 
 - The sandbox never gets your real key. It gets a fake one, called a **placeholder**, in the env var, for example `OPENAI_API_KEY=cloudswe_ph_OPENAI_API_KEY_3f9a…`.
-- Our Worker gives E2B, the company that runs the sandbox, a rule: "on every request from this sandbox to `api.openai.com`, set `Authorization: Bearer <the real key>`".
+- Our server gives E2B, the company that runs the sandbox, a rule: "on every request from this sandbox to `api.openai.com`, set `Authorization: Bearer <the real key>`".
 - E2B applies the rule outside the sandbox, after the request has left it. The request reaches OpenAI with the real key.
 
 The code the agent runs doesn't change. `new OpenAI()` reads `OPENAI_API_KEY` and makes its call like always. It never knows the key was fake.
@@ -23,7 +23,7 @@ The code the agent runs doesn't change. `new OpenAI()` reads `OPENAI_API_KEY` an
  │                               │◄───│ Bearer <the real key>       │◄───────│ key            │
  └───────────────────────────────┘    └─────────────────────────────┘        └────────────────┘
                                                     ▲
-                       our Worker sets the rules ───┘  before a command, when something changed
+                       our server sets the rules ───┘  before a command, when something changed
 ```
 
 ## Step 1: you save a key, and the agent finds out where it goes
@@ -45,7 +45,7 @@ The agent finds both in the API's docs and calls `request_network_secret`. The h
 
 The first is the default. `{base64}` is for HTTP Basic, where the value is `user:password`. The header must be one made for keys, by its name. Many servers send others back in their answer, such as `Origin`, and a tricked agent could read the key there.
 
-The Worker stores the value in the `Credentials` Durable Object, next to a placeholder it makes up once and keeps, even when you change the value. A placeholder is a random string: sent anywhere without the rule, it's a wrong key.
+The server encrypts the value and stores it in `state.db`, next to a placeholder it makes up once and keeps, even when you change the value. A placeholder is a random string: sent anywhere without the rule, it's a wrong key.
 
 ## Step 2: the sandbox is brought up to date
 
@@ -90,7 +90,7 @@ Hosts without a rule are untouched, and their traffic stays encrypted all the wa
 | The hosts with a rule                  | Use the key there while the session lasts, for example to spend your OpenAI credits. It can't read the key. |
 | An allowed host that repeats a request | Read the key, if that host prints request headers in its answer. So allow only hosts you trust.             |
 
-What changed when we moved to E2B on 2026-12-21: **E2B now holds the finished headers**, in the sandbox's network settings. Before, the values never left Cloudflare. E2B already runs the machines and sees everything in them, so this trusts the same company with a bit more.
+What changed when we moved to E2B on 2026-12-21: **E2B now holds the finished headers**, in the sandbox's network settings. Before, the values never left our server. E2B already runs the machines and sees everything in them, so this trusts the same company with a bit more.
 
 ## What doesn't work, and what to do instead
 

@@ -1,6 +1,6 @@
 /**
  * Path: server/test/sandbox-tools.ts
- * Used by: server/test/{background.test,command-recovery.test,lifecycle.test,rig,sandbox}.ts.
+ * Used by: server/test/{background.test,command-recovery.test,lifecycle.test,sandbox,sandbox-reader}.ts.
  * Purpose: The Docker sandbox double file and command routes, and the request bodies they accept.
  */
 
@@ -17,7 +17,7 @@ import { DockerExecResult } from '../src/workspaces/docker.ts';
 import { networkEnv, setHeaders } from './sandbox-network.ts';
 import { track } from './sandbox-state.ts';
 
-// The Worker's own bounds on what it accepts back.
+// The server's own bounds on what it accepts back.
 const STDOUT_LIMIT = DockerExecResult.shape.stdout.maxLength ?? 0;
 const TEXT_LIMIT = FileContent.shape.content.maxLength ?? 0;
 

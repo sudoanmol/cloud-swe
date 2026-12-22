@@ -1,7 +1,7 @@
 /**
  * Path: protocol/src/search.ts
  * Used by: the @cloud-swe/protocol/search package export.
- * Purpose: Searching every session of the account by its list row: the query, what each result matched, and the page of results.
+ * Purpose: Searching every session of the account by its title, repository and messages: the query, what each result matched, and the page of results.
  */
 
 import { z } from 'zod';
@@ -19,7 +19,8 @@ export const SEARCH_LIMITS = {
 
 /**
  * GET /v1/sessions/search: every session of the account, archived ones included, whose title, base repository name or
- * preview holds each word of `query`, ignoring case. A word can match in any of the three. Pages as GET /v1/sessions does.
+ * messages hold each word of `query`, ignoring case. A word can match in any of the three, and in any message the user
+ * or the agent wrote in the active conversation. Pages as GET /v1/sessions does.
  */
 export const SearchSessionsQuery = PageQuery.extend({
   query: z
@@ -32,9 +33,9 @@ export const SearchSessionsQuery = PageQuery.extend({
 });
 
 /**
- * Where a result matched, the first of title, repository and preview that holds the most of the query's words. The
- * title and repository are on the row itself; a preview match carries the stretch of the preview around the first word
- * found, with `…` where it was cut.
+ * Where a result matched, the first of title, repository and messages that holds the most of the query's words. The
+ * title and repository are on the row itself; a match in the messages (`preview`) carries the stretch of a message around
+ * the first word found, with `…` where it was cut: of the newest message that holds the most of the words.
  */
 export const SessionMatch = z.discriminatedUnion('field', [
   z.strictObject({ field: z.literal('title') }),

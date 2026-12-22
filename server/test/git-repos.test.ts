@@ -1,7 +1,7 @@
 /**
  * Path: server/test/git-repos.test.ts
  * Used by: bun run test.
- * Purpose: The repo inventory, clone scripts and commit identity, without a running Worker.
+ * Purpose: The repo inventory, clone scripts and commit identity, without a running server.
  */
 
 import assert from 'node:assert/strict';
@@ -12,29 +12,48 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { cloneScript } from '../src/git/clone.ts';
-import { readRepos, registerRepo, setBaseRepo, unregisterRepo } from '../src/repos.ts';
+import { registerRepo, setBaseRepo, settleRepo } from '../src/repos.ts';
 import { sandboxReplacedNotice } from '../src/sessions/notice.ts';
-import { memoryStorage } from './fakes.ts';
+import { storedSession } from './fakes.ts';
 
-test('the repo inventory keeps one base and refuses clashes', async () => {
-  const storage = memoryStorage();
+test('the repo inventory keeps one base and refuses clashes', () => {
+  const store = storedSession();
   const one = 'https://github.com/octo/one';
   const two = 'https://github.com/octo/two';
 
-  assert.equal(await registerRepo(storage, one, 'one'), true);
-  assert.equal((await readRepos(storage))[0]?.base, true);
-  assert.equal(await registerRepo(storage, one, 'one'), false);
-  await assert.rejects(registerRepo(storage, one, 'elsewhere'), /already checked out/);
-  await assert.rejects(registerRepo(storage, two, 'one'), /already used/);
-  await registerRepo(storage, two, 'two');
-  await assert.rejects(setBaseRepo(storage, 'https://github.com/octo/never'), /not registered/);
-  await setBaseRepo(storage, two);
+  registerRepo(store, one, 'one', 1);
+  assert.equal(store.repos()[0]?.base, true);
+  registerRepo(store, one, 'one', 2);
+  assert.equal(store.repos().length, 1);
+  assert.throws(() => registerRepo(store, one, 'elsewhere', 2), /already checked out/);
+  assert.throws(() => registerRepo(store, two, 'one', 2), /already used/);
+  registerRepo(store, two, 'two', 2);
+  assert.throws(() => setBaseRepo(store, 'https://github.com/octo/never'), /not registered/);
+  setBaseRepo(store, two);
   assert.deepEqual(
-    (await readRepos(storage)).map((repo) => repo.base),
+    store.repos().map((repo) => repo.base),
     [false, true],
   );
-  await unregisterRepo(storage, two);
-  assert.equal((await readRepos(storage)).length, 1);
+});
+
+test('a failed clone takes back only the registration its own call made, also when that call is replayed', () => {
+  const store = storedSession();
+  const url = 'https://github.com/octo/one';
+  const urls = () => store.repos().map((repo) => repo.url);
+
+  registerRepo(store, url, 'one', 1);
+  registerRepo(store, url, 'one', 2);
+  settleRepo(store, url, 2, false);
+  assert.deepEqual(urls(), [url], 'another call registered it');
+
+  registerRepo(store, url, 'one', 1);
+  settleRepo(store, url, 1, false);
+  assert.deepEqual(urls(), [], 'the replay still knows the registration is its own');
+
+  registerRepo(store, url, 'one', 3);
+  settleRepo(store, url, 3, true);
+  settleRepo(store, url, 3, false);
+  assert.deepEqual(store.repos(), [{ url, path: 'one', base: true }], 'a finished clone stays');
 });
 
 test('clone scripts quote every value and parse as valid shell', () => {

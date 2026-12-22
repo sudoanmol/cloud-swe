@@ -1,6 +1,6 @@
 /**
  * Path: server/src/workspaces/index.ts
- * Used by: server/src/sessions/{create,workspace-lifecycle}.ts.
+ * Used by: server/src/workspaces/{lifecycle,provision,sweep}.ts.
  * Purpose: Provisions, lists and manages sandboxes, with Effect retries and deadlines, on E2B, or the Docker test double.
  */
 
@@ -40,8 +40,8 @@ const BACKENDS = {
   docker: {
     // The Docker double's create is idempotent itself, so there is nothing to recover.
     recover: () => Effect.succeed(null),
-    create: (env: WorkspaceEnv, creation: SessionCreation, catalogId: string) =>
-      attempt('5 seconds', (signal) => createDockerWorkspace(env, creation.workspaceId, catalogId, signal)),
+    create: (env: WorkspaceEnv, creation: SessionCreation, installationId: string) =>
+      attempt('5 seconds', (signal) => createDockerWorkspace(env, creation.workspaceId, installationId, signal)),
     list: listDockerWorkspaces,
     inspect: inspectDockerWorkspace,
     renew: renewDockerWorkspace,
@@ -61,7 +61,6 @@ const BACKENDS = {
 };
 
 function backend(env: WorkspaceEnv) {
-  // The binding is an unchecked string at runtime, so an unset or mistyped one fails closed here.
   return Object.hasOwn(BACKENDS, env.WORKSPACE_BACKEND)
     ? Effect.succeed(BACKENDS[env.WORKSPACE_BACKEND])
     : Effect.fail(new WorkspaceError({ reason: 'configuration' }));
@@ -76,37 +75,40 @@ const call = <A>(
 
 /**
  * Recover a lost create receipt before dispatching another create: E2B has no idempotency key. The sandbox is stamped
- * with `catalogId`, the creating Catalog's own ID, which is all the orphan sweep ever lists by.
+ * with `installationId`, this installation's own ID, which is all the orphan sweep ever lists by.
  */
 export function recoverOrProvisionWorkspace(
   env: WorkspaceEnv,
   creation: SessionCreation,
-  catalogId: string,
+  installationId: string,
 ): Effect.Effect<string, WorkspaceError> {
   return Effect.gen(function* () {
     const { recover, create } = yield* backend(env);
 
-    return (yield* recover(env, creation)) ?? (yield* create(env, creation, catalogId));
+    return (yield* recover(env, creation)) ?? (yield* create(env, creation, installationId));
   });
 }
 
 export function provisionWorkspace(
   env: WorkspaceEnv,
   creation: SessionCreation,
-  catalogId: string,
+  installationId: string,
 ): Effect.Effect<string, WorkspaceError> {
-  return Effect.flatMap(backend(env), ({ create }) => create(env, creation, catalogId));
+  return Effect.flatMap(backend(env), ({ create }) => create(env, creation, installationId));
 }
 
 /**
- * Every sandbox stamped with this Catalog's ID, across all pages, or a failure: never part of the list. The stamp is
- * checked here as well, so a provider that ignored the filter can't hand the sweep another Catalog's sandboxes.
+ * Every sandbox stamped with this installation's ID, across all pages, or a failure: never part of the list. The stamp is
+ * checked here as well, so a provider that ignored the filter can't hand the sweep another installation's sandboxes.
  */
-export const listSandboxes = (env: WorkspaceEnv, catalogId: string): Effect.Effect<ListedSandbox[], WorkspaceError> =>
+export const listSandboxes = (
+  env: WorkspaceEnv,
+  installationId: string,
+): Effect.Effect<ListedSandbox[], WorkspaceError> =>
   call(env, '30 seconds', async ({ list }, signal) =>
     // A start time that doesn't parse can't be shown old enough, so that sandbox is left alone.
-    (await list(env, catalogId, signal)).filter(
-      (sandbox) => sandbox.catalogId === catalogId && Number.isFinite(sandbox.startedAt),
+    (await list(env, installationId, signal)).filter(
+      (sandbox) => sandbox.installationId === installationId && Number.isFinite(sandbox.startedAt),
     ),
   );
 

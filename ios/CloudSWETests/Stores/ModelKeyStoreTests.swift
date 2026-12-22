@@ -5,35 +5,48 @@ import Testing
 
 private func makeStore(_ source: ModelCredentialSource = .noKey) -> (SampleService, ModelKeyStore) {
     var state = SampleState()
-    state.modelCredential = Sample.credential(source)
+    state.modelKeys = [.google: source]
     let service = SampleService(state)
     return (service, ModelKeyStore(service: service))
+}
+
+private func google(_ source: ModelCredentialSource) -> Loadable<ModelCredentialStatus> {
+    .loaded(Sample.credential(source, for: .google))
+}
+
+/// Runs `refresh` and cancels it while its request is on the way, as closing the screen that asked does.
+func cancelled(_ service: SampleService, _ route: SampleRoute, _ refresh: @escaping @MainActor () async -> Void) async {
+    let gate = service.holdNext(route)
+    let load = Task { await refresh() }
+    await gate.arrived()
+    load.cancel()
+    await load.value
 }
 
 @Suite(.timeLimit(.minutes(1)))
 struct ModelKeyStoreTests {
     @Test func loadsSavesAndDeletesWithoutKeepingTheKey() async throws {
         let (service, store) = makeStore()
-        #expect(store.status == .loading)
-        #expect(!store.needsKey)
+        #expect(store.status(.google) == .loading)
+        #expect(!store.needsKey(.google))
         await store.refresh()
-        #expect(store.status == .loaded(Sample.credential(.noKey)))
-        #expect(store.needsKey)
+        #expect(store.status(.google) == google(.noKey))
+        #expect(ModelProvider.allCases.allSatisfy(store.needsKey))
 
-        try await store.set("sk-ant-marker")
-        #expect(store.status.value?.source == .known(.client))
-        #expect(!store.needsKey)
-        #expect(service.calls.last == .setModelCredential(.anthropic, keyLength: 13))
+        try await store.set("AIza-marker", for: .google)
+        #expect(store.status(.google) == google(.client))
+        #expect(ModelProvider.allCases.filter(store.needsKey) == [.anthropic, .openai])
+        #expect(service.calls.last == .setModelCredential(.google, keyLength: 11))
         var kept = ""
         dump(store, to: &kept)
         dump(service.state, to: &kept)
         dump(service.calls, to: &kept)
         // The dump reaches the values held, so a kept key would show in it.
         #expect(kept.contains("anthropic"))
-        #expect(!kept.contains("sk-ant-marker"))
-        try await store.delete()
-        #expect(store.status.value?.source == .known(.disabled))
-        #expect(store.needsKey)
+        #expect(!kept.contains("AIza-marker"))
+        try await store.delete(.google)
+        #expect(store.status(.google) == google(.disabled))
+        #expect(store.needsKey(.google))
     }
 
     @Test(arguments: [SampleRoute.setModelCredential, .deleteModelCredential])
@@ -42,45 +55,49 @@ struct ModelKeyStoreTests {
         await store.refresh()
         service.onNext(route, .fail(.noAnswer))
         let error = await serviceError {
-            if route == .setModelCredential { try await store.set("key") } else { try await store.delete() }
+            if route == .setModelCredential {
+                try await store.set("key", for: .google)
+            } else {
+                try await store.delete(.google)
+            }
         }
         #expect(error == .noAnswer)
-        #expect(store.status == .loaded(Sample.credential(.client)))
+        #expect(store.status(.google) == google(.client))
     }
 
     @Test func aFailedRefreshFailsOnlyWithoutAStatus() async {
         let (service, store) = makeStore(.client)
         service.onNext(.modelCredential, .fail(.noAnswer))
-        await store.refresh()
-        #expect(store.status == .failed(.noAnswer))
-        await store.refresh()
+        await store.refresh(.google)
+        #expect(store.status(.google) == .failed(.noAnswer))
+        await cancelled(service, .modelCredential) { await store.refresh(.google) }
+        #expect(store.error == .noAnswer)
+        await store.refresh(.google)
+        #expect(store.error == nil)
         service.onNext(.modelCredential, .fail(.noAnswer))
+        await store.refresh(.google)
+        #expect(store.status(.google) == google(.client))
+        #expect(store.error(.google) == .noAnswer)
+        #expect(store.error(.openai) == nil)
         await store.refresh()
-        #expect(store.status == .loaded(Sample.credential(.client)))
-        #expect(store.failure == .noAnswer)
-        await store.refresh()
-        #expect(store.failure == nil)
+        #expect(store.error == nil)
     }
 
     @Test func aRefreshAnsweredBeforeASaveCannotUndoIt() async throws {
         let (service, store) = makeStore()
         let gate = SampleGate()
         service.onNext(.modelCredential, .holdAnswer(gate))
-        let stale = Task { await store.refresh() }
+        let stale = Task { await store.refresh(.google) }
         await gate.arrived()
-        try await store.set("key")
+        try await store.set("key", for: .google)
         gate.release()
         await stale.value
-        #expect(store.status == .loaded(Sample.credential(.client)))
+        #expect(store.status(.google) == google(.client))
     }
 
     @Test func aCancelledRefreshChangesNothing() async {
         let (service, store) = makeStore()
-        let gate = service.holdNext(.modelCredential)
-        let load = Task { await store.refresh() }
-        await gate.arrived()
-        load.cancel()
-        await load.value
-        #expect(store.status == .loading)
+        await cancelled(service, .modelCredential) { await store.refresh(.google) }
+        #expect(store.status(.google) == .loading)
     }
 }

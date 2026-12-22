@@ -1,7 +1,7 @@
 /**
  * Path: server/test/secret-requests.test.ts
  * Used by: bun run test.
- * Purpose: request_network_secret: the user's value goes to the environment and never into Thread storage, Pi records or SSE; the outcome reaches the agent; the next command gets the placeholder and its sandbox the header that carries the value; a cancellation withdraws a queued outcome.
+ * Purpose: request_network_secret: the user's value goes to the environment and never into a database, Pi record or event; the outcome reaches the agent; the next command gets the placeholder and its sandbox the header that carries the value; a cancellation withdraws a queued outcome.
  */
 
 import assert from 'node:assert/strict';
@@ -89,7 +89,7 @@ test(
 
       assert.deepEqual(headers(), { Authorization: `Token ${SECRET}` });
 
-      // The value is in no client view and no Thread or Pi record.
+      // The value is in no client view and no database.
       const views = [
         JSON.stringify(await rig.session(session.id)),
         JSON.stringify(await rig.snapshot(session.id)),
@@ -98,8 +98,8 @@ test(
       ];
 
       for (const view of views) assert.equal(view.includes(SECRET), false);
-      const stored = await storedText(rig.storage);
-      // The scan finds what the Thread does store, so its miss below means something.
+      const stored = await storedText(rig.dataDir);
+      // The scan finds what the databases do hold, so its miss below means something.
       assert.ok(stored.includes('Use Stripe') && stored.includes('STRIPE_KEY'), 'the scan finds the stored request');
       assert.equal(stored.includes(SECRET), false);
 

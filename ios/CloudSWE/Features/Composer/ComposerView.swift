@@ -19,7 +19,7 @@ struct ComposerView: View {
     @State private var isPickingPhotos = false
     @State private var picked: [PhotosPickerItem] = []
 
-    /// `modelName` and `modelEffort` are what the chip shows, such as "Opus 5.5" and "Medium". Without a
+    /// `modelName` and `modelEffort` are what the chip shows, such as "Opus 5.6" and "Medium". Without a
     /// `placeholder`, the box reads "Reply…", or "Steer the agent…" while the agent runs.
     init(
         model: ComposerModel, context: ComposerContext, modelName: String, modelEffort: String?, placeholder: String? = nil

@@ -6,7 +6,7 @@
   Promises ("no blind re-execution"):
     RunsOnce       the command's process starts at most once
     ExitIsReported the record says `exited` only when the supervisor wrote that exit
-    LostStaysDead  once the record is `lost` or `not_started`, a process that had not started
+    LostStaysDead  once the record is `lost`, a process that had not started
                    never starts, however late its dispatch arrives
     LostIsMarked   a `lost` command's cancel marker is already written, so one that started in
                    the instant before is stopped at its supervisor's next tick
@@ -23,8 +23,9 @@
   refresh judges from an earlier read, and its update keeps the newer heartbeat when another refresh
   saved one first; that is left out here.
 
-  What one step is. The Thread is a Durable Object, so its code between two sandbox calls is one
-  step. Every sandbox call is two: the sandbox acts, then the Thread hears. The supervisor is a
+  What one step is. The server is one process, and SQLite answers it synchronously, so its code
+  between two sandbox calls is one step. Every sandbox call is two: the sandbox acts, then the
+  server hears. The supervisor is a
   separate process, and each of its file operations is a step.
 
   Time is left out, in the hardest direction: a poll may call a command silent whenever it sees
@@ -32,20 +33,23 @@
   no step, which every order here already includes.
 
   Assumed, not checked: Pi never runs one tool call twice at the same moment. A second run only
-  follows a Thread restart, which Crash models. A bash call's identity is random per run, so two
+  follows a restart of the server, which Crash models. A bash call's identity is random per run, so two
   runs at once would dispatch two commands.
+
+  A saved record is on the disk before the server acts on it (`synchronous = FULL` in db/state.ts, and
+  for Pi's file in pi-harness.ts). CommitLost brings back `synchronous = NORMAL`,
+  SQLite's usual setting in this mode, under which a power cut may take the newest commit: the record of a dispatched command
+  went, Pi replayed the call, found no record and ran the command again.
 
   Each switch has a .cfg that sets it alone and must fail. Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-21: the sync before a dispatch now sets headers at the
-  provider (sync.ts, before egress.ts) and still never blocks or repeats the dispatch. background.ts polls through Effect schedules and
-  command-lifecycle.ts bounds the reconcile before admission with an Effect timeout; the reads, writes
-  and their order are the same, so no step or guard changed. Earlier (2026-12-15): reconcileCommand()
-  now keeps the supervisor's whole
-  last report beside the exited record, in the same transaction as before, and a replay reads that
-  back; no step, order or guard changed. background.ts lost only its output slicing, to a file of its
-  own. Earlier (2026-12-14): markNotStarted() now goes through updateOpen(), so the abort is a step
-  of its own after the save, and a cancel that ended the record first wins.
+  Last confirmed against the code on 2026-12-21, when the server left Cloudflare for one process over
+  SQLite. The record and the supervisor's last report are one row, and updateOpen() is a synchronous
+  transaction; the reads, the writes and their order are as before. A silent verdict on a command nobody
+  asked to stop is now confirmed first, by watching for one more heartbeat, as background commands
+  already did: that read is one more ToolRead before ToolSilent, and time is left out, so no step
+  changed. A call aborted before its record is saved saves none, and one aborted later leaves the record as
+  it is, so stopping the server is the same step as a crash.
 *)
 EXTENDS Naturals
 
@@ -53,14 +57,14 @@ CONSTANTS
   Deliveries,            \* how many times the transport may deliver the one dispatch request
   NoLock,                \* bug: the supervisor takes no exclusive lock
   SupervisorChecksFirst, \* bug: the supervisor looks for the cancel marker before its first save
-  LostBeforeMarker,      \* bug: a silent command is marked lost before the cancel marker is written
-  NotStartedOverwrites   \* bug: markNotStarted() writes directly instead of through updateOpen()
+  CommitLost,            \* bug: a power cut may take the record of a command already dispatched
+  LostBeforeMarker       \* bug: a silent command is marked lost before the cancel marker is written
 
 VARIABLES
-  rec,        \* the durable record: none, prepared, running, uncertain, exited, lost, notStarted
+  rec,        \* the durable record: none, prepared, running, uncertain, exited, lost
   cancelReq,  \* record.cancelRequested
   live,       \* Pi still counts the tool call as running, so the command is not an orphan
-  tool,       \* the tool call's own run: none, preparing, aborting, polling, marking, marked, returned
+  tool,       \* the tool call's own run: none, preparing, polling, marking, marked, returned
   tseen,      \* what the tool's poll last read: none, missing, running, exited
   intr,       \* an interruption: idle, marking, polling, remarking, marked
   iseen,      \* what its poll last read
@@ -77,7 +81,7 @@ vars == <<rec, cancelReq, live, tool, tseen, intr, iseen, flying, sup, lock, fil
 
 Procs == 1..Deliveries
 Open == {"prepared", "running", "uncertain"}
-Ended == {"exited", "lost", "notStarted"}
+Ended == {"exited", "lost"}
 
 \* updateOpen(): only an open record changes.
 Update(next) == IF rec \in Open THEN next ELSE rec
@@ -113,28 +117,19 @@ SaveAndDispatch ==
   /\ tool' = "polling"
   /\ UNCHANGED <<cancelReq, live, tseen, intr, iseen, sup, lock, file, marker, child, spawns, gone>>
 
-\* The Thread dies between the save and the send, so nothing was dispatched and nothing ever will be.
+\* The server dies between the save and the send, so nothing was dispatched and nothing ever will be.
 SaveThenCrash ==
   /\ tool = "preparing"
   /\ rec' = "prepared"
   /\ tool' = "none"
   /\ UNCHANGED <<cancelReq, live, tseen, intr, iseen, flying, sup, lock, file, marker, child, spawns, gone>>
 
-\* The call was aborted before dispatch: saveCommand() first, then the abort check in a later step,
-\* so a cancel's interruption can reach the prepared record in between.
-SaveAborted ==
+\* Cancelled while the sandbox was still being synced: no record is saved, so there is nothing to end.
+AbortBeforeSave ==
   /\ tool = "preparing"
-  /\ rec' = "prepared"
-  /\ tool' = "aborting"
-  /\ UNCHANGED <<cancelReq, live, tseen, intr, iseen, flying, sup, lock, file, marker, child, spawns, gone>>
-
-\* markNotStarted(), through updateOpen(): a record the interruption already ended keeps its end.
-MarkNotStarted ==
-  /\ tool = "aborting"
-  /\ rec' = IF NotStartedOverwrites THEN "notStarted" ELSE Update("notStarted")
   /\ tool' = "returned"
   /\ live' = FALSE
-  /\ UNCHANGED <<cancelReq, tseen, intr, iseen, flying, sup, lock, file, marker, child, spawns, gone>>
+  /\ UNCHANGED <<rec, cancelReq, tseen, intr, iseen, flying, sup, lock, file, marker, child, spawns, gone>>
 
 \* pollCommand() reads the progress file.
 ToolRead ==
@@ -196,7 +191,7 @@ ToolReturns ==
   /\ tseen' = "none"
   /\ UNCHANGED <<rec, cancelReq, intr, iseen, flying, sup, lock, file, marker, child, spawns, gone>>
 
-\* The poll throws (a deadline, an abort, an outage): markUncertain(), and the tool call ends.
+\* The poll throws (a deadline, an outage): markUncertain(), and the tool call ends.
 ToolFails ==
   /\ tool \in {"polling", "marking", "marked"}
   /\ rec' = Update("uncertain")
@@ -205,14 +200,36 @@ ToolFails ==
   /\ tseen' = "none"
   /\ UNCHANGED <<cancelReq, intr, iseen, flying, sup, lock, file, marker, child, spawns, gone>>
 
-\* The Thread restarts. What was in memory is gone; Pi will run the tool call again.
+\* A cancel ends the tool call and leaves the record to its interruption, or to the reconciler.
+ToolAborted ==
+  /\ tool \in {"polling", "marking", "marked"}
+  /\ tool' = "returned"
+  /\ live' = FALSE
+  /\ tseen' = "none"
+  /\ UNCHANGED <<rec, cancelReq, intr, iseen, flying, sup, lock, file, marker, child, spawns, gone>>
+
+\* The server restarts, after a crash or because it was told to stop. What was in memory is gone; Pi will run the
+\* tool call again.
 Crash ==
-  /\ tool \in {"preparing", "aborting", "polling", "marking", "marked"} \/ intr # "idle"
+  /\ tool \in {"preparing", "polling", "marking", "marked"} \/ intr # "idle"
   /\ tool' = IF tool = "returned" THEN tool ELSE "none"
   /\ tseen' = "none"
   /\ intr' = "idle"
   /\ iseen' = "none"
   /\ UNCHANGED <<rec, cancelReq, live, flying, sup, lock, file, marker, child, spawns, gone>>
+
+\* The machine loses power and the record with it. The replay finds none and saves another, with an
+\* identity of its own: a new lock, progress file and marker, beside a process that may still run.
+PowerCut ==
+  /\ CommitLost
+  /\ rec = "prepared" /\ tool = "polling"
+  /\ rec' = "none"
+  /\ tool' = "none"
+  /\ tseen' = "none"
+  /\ cancelReq' = FALSE
+  /\ intr' = "idle" /\ iseen' = "none"
+  /\ lock' = FALSE /\ file' = "missing" /\ marker' = FALSE
+  /\ UNCHANGED <<live, flying, sup, child, spawns, gone>>
 
 ---- \* interruptCommand(): a user's cancel at any time, or the reconciler for an orphan
 
@@ -388,9 +405,9 @@ Delete ==
 ----
 
 Next ==
-  \/ Begin \/ SaveAndDispatch \/ SaveThenCrash \/ SaveAborted \/ MarkNotStarted
+  \/ Begin \/ SaveAndDispatch \/ SaveThenCrash \/ AbortBeforeSave
   \/ ToolRead \/ ToolSeesExit \/ ToolSeesBeat \/ ToolSeesDeleted \/ ToolSilent
-  \/ ToolMarkerLands \/ ToolMarksLost \/ ToolReturns \/ ToolFails \/ Crash
+  \/ ToolMarkerLands \/ ToolMarksLost \/ ToolReturns \/ ToolFails \/ ToolAborted \/ Crash \/ PowerCut
   \/ Interrupt \/ IntrMarkerLands \/ IntrRead \/ IntrSeesExit \/ IntrSeesBeat \/ IntrSeesDeleted
   \/ IntrSilent \/ IntrMarksLost \/ IntrDone \/ IntrFails
   \/ Drop \/ Delete
@@ -403,7 +420,7 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
   /\ rec \in {"none"} \cup Open \cup Ended
   /\ cancelReq \in BOOLEAN /\ live \in BOOLEAN
-  /\ tool \in {"none", "preparing", "aborting", "polling", "marking", "marked", "returned"}
+  /\ tool \in {"none", "preparing", "polling", "marking", "marked", "returned"}
   /\ tseen \in {"none", "missing", "running", "exited"}
   /\ intr \in {"idle", "marking", "polling", "remarking", "marked"}
   /\ iseen \in {"none", "missing", "running", "exited"}
@@ -418,7 +435,7 @@ RunsOnce == spawns <= 1
 
 ExitIsReported == rec = "exited" => file = "exited"
 
-LostStaysDead == [][(rec \in {"lost", "notStarted"} /\ child = "never") => child' = "never"]_vars
+LostStaysDead == [][(rec = "lost" /\ child = "never") => child' = "never"]_vars
 
 LostIsMarked == rec = "lost" => (marker \/ gone)
 

@@ -7,9 +7,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { Response as WorkerResponse } from 'miniflare';
-
-import { allowSecret, createSession, gitWorker, send, settled } from './git-env.ts';
+import { allowSecret, createSession, gitServer, send, settled } from './git-env.ts';
 import { FakeGitHub } from './github-fake.ts';
 import { toolResults } from './provider-request.ts';
 import { type Call, storedText } from './rig.ts';
@@ -24,15 +22,15 @@ test(
     // What each host received, latest last.
     const received: { host: string; authorization: string | null; key: string | null }[] = [];
 
-    const worker = await gitWorker(fake, calls, bodies, {}, (request) => {
+    const server = await gitServer(fake, calls, bodies, {}, (request) => {
       const { headers } = request;
       const host = new URL(request.url).hostname;
       received.push({ host, authorization: headers.get('authorization'), key: headers.get('x-api-key') });
 
-      return new WorkerResponse('ok');
+      return new Response('ok');
     });
 
-    const { api } = worker;
+    const { api } = server;
 
     try {
       await api('/v1/environments/dev', 'PUT', {});
@@ -88,12 +86,12 @@ test(
       await run(`curl -sS https://one.test/ -H "Authorization: Bearer ${placeholder}"`);
       assert.deepEqual(received, [{ ...real, authorization: `Bearer ${placeholder}` }]);
 
-      const stored = await storedText(worker.storage);
-      assert.ok(stored.includes('BEARER_KEY'), 'the scan reads the Thread records');
+      const stored = await storedText(server.dataDir);
+      assert.ok(stored.includes('BEARER_KEY'), 'the scan reads the stored records');
 
       for (const body of [stored, ...bodies]) assert.ok(!body.includes('sk-real-'));
     } finally {
-      await worker.close();
+      await server.close();
     }
   },
 );

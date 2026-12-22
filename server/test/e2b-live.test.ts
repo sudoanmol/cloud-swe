@@ -5,13 +5,10 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
-import { CreateSessionResponse, OperationReceipt, Session, Snapshot } from '@cloud-swe/protocol';
+import { OperationReceipt, Session, Snapshot } from '@cloud-swe/protocol';
 import { BackgroundCommand, BackgroundOutput } from '@cloud-swe/protocol/background';
 import { Changes, GitRefs } from '@cloud-swe/protocol/changes';
 import { DirectoryListing, FileContent, FileSearchResult } from '@cloud-swe/protocol/files';
@@ -20,6 +17,7 @@ import type { ToolCall } from '@earendil-works/pi-ai';
 import { Sandbox } from 'e2b';
 import { Effect } from 'effect';
 
+import { registerRepo } from '../src/repos.ts';
 import { dispatchRemoteCommand, readRemoteFile, remoteFileInfo } from '../src/sandbox/remote.ts';
 import { supervisorCommand } from '../src/sandbox/runner.ts';
 import {
@@ -32,11 +30,9 @@ import {
   resumeWorkspace,
   waitForWorkspace,
 } from '../src/workspaces/index.ts';
-import { allowSecret, createSession, gitWorker, send, settled } from './git-env.ts';
-import { answerTitle, modelAnswer } from './model-answer.ts';
+import { allowSecret, createSession, getSession, gitServer, send, settled } from './git-env.ts';
 import { toolResults } from './provider-request.ts';
-import { callApi, headers, type Json, model, runEnded, waitFor } from './rig.ts';
-import { configuredModel, forwardOutbound, runtime } from './runtime.ts';
+import { model, runEnded, waitFor } from './rig.ts';
 import {
   checkDeleteGone,
   checkDeletePaused,
@@ -57,15 +53,19 @@ const env = { E2B_API_KEY: apiKey, WORKSPACE_BACKEND: 'e2b' } as const;
 const run = <Value, Failure>(effect: Effect.Effect<Value, Failure>) => Effect.runPromise(effect);
 const signal = () => AbortSignal.timeout(20_000);
 
-// This run's own Catalog ID, so nothing it lists can be another run's, local dev's or production's sandbox.
-const catalogId = crypto.randomUUID();
+// A server over real sandboxes, with GitHub answering that the App is installed nowhere.
+const cloud = { WORKSPACE_BACKEND: 'e2b', WORKSPACE_TEMPLATES: E2B_TEMPLATE, E2B_API_KEY: apiKey ?? '' };
+const noGitHub = { appSettings: {}, handle: async () => Response.json([]) };
+
+// This run's own installation ID, so nothing it lists can be another run's, local dev's or production's sandbox.
+const installationId = crypto.randomUUID();
 
 /** The E2B sandbox stamped with a workspace's ID, looked up again while E2B's list has not shown it yet. */
-async function sandboxOf(workspaceId: string): Promise<string | undefined> {
+async function sandboxOf(workspaceId: string) {
   for (let attempt = 0; attempt < 40; attempt++) {
     const [found] = await Sandbox.list({ apiKey, query: { metadata: { cloudSweWorkspace: workspaceId } } }).nextItems();
 
-    if (found) return found.sandboxId;
+    if (found) return found;
     // E2B's list takes a moment to show a new sandbox.
     await setTimeout(250);
   }
@@ -79,7 +79,7 @@ const creationFor = (template: string) =>
       operationId: crypto.randomUUID(),
     },
     template,
-    model: { ...configuredModel, effort: 'high' },
+    model: { ...model, effort: 'high' },
     sessionId: crypto.randomUUID(),
     workspaceId: crypto.randomUUID(),
     createdAt: new Date().toISOString(),
@@ -91,7 +91,7 @@ test(
   async () => {
     // The real template, built by bun run --cwd server e2b:template.
     const creation = creationFor(E2B_TEMPLATE);
-    const sandboxId = await run(provisionWorkspace(env, creation, catalogId));
+    const sandboxId = await run(provisionWorkspace(env, creation, installationId));
 
     const workspace = WorkspaceRecord.parse({
       id: creation.workspaceId,
@@ -103,12 +103,12 @@ test(
     try {
       assert.equal(await run(waitForWorkspace(env, sandboxId)), 'running');
       assert.equal(
-        await run(recoverOrProvisionWorkspace(env, creation, catalogId)),
+        await run(recoverOrProvisionWorkspace(env, creation, installationId)),
         sandboxId,
         'a lost create is recovered',
       );
 
-      await checkSandboxListing(env, catalogId, sandboxId);
+      await checkSandboxListing(env, installationId, sandboxId);
       await checkSandboxAdapter(env, workspace);
 
       const home = await remoteFileInfo(env, workspace, '.', signal());
@@ -172,16 +172,16 @@ test(
 );
 
 test('E2B refuses an unknown template with nothing created', { skip: !live, timeout: 60_000 }, async () => {
-  // A Catalog ID of this test's own, so a sandbox listed under it can only be one this refusal made.
-  const refusedCatalog = crypto.randomUUID();
+  // A installation ID of this test's own, so a sandbox listed under it can only be one this refusal made.
+  const refused = crypto.randomUUID();
 
-  await assert.rejects(run(provisionWorkspace(env, creationFor('cloud-swe-no-such-template'), refusedCatalog)), {
+  await assert.rejects(run(provisionWorkspace(env, creationFor('cloud-swe-no-such-template'), refused)), {
     reason: 'refused',
   });
 
   // E2B's list takes up to about half a second to show a new sandbox, so keep looking for three seconds.
   for (let attempt = 0; attempt < 12; attempt++) {
-    const listed = await run(listSandboxes(env, refusedCatalog));
+    const listed = await run(listSandboxes(env, refused));
 
     for (const { sandboxId } of listed) await Sandbox.kill(sandboxId, { apiKey });
     assert.deepEqual(listed, [], 'the refused create made no sandbox');
@@ -191,10 +191,9 @@ test('E2B refuses an unknown template with nothing created', { skip: !live, time
 });
 
 test(
-  'through the Worker, a command survives a pause, and a message resumes the sandbox with its processes',
+  'through the server, a command survives a pause, and a message resumes the sandbox with its processes',
   { skip: !live, timeout: 300_000 },
   async () => {
-    const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-e2b-'));
     const bodies: string[] = [];
     const call = (id: string, name: string, args: ToolCall['arguments']) => ({ id, name, arguments: args });
 
@@ -216,95 +215,37 @@ test(
       ],
     ];
 
-    const mf = runtime(storage, {
-      bindings: {
-        WORKSPACE_BACKEND: 'e2b',
-        WORKSPACE_TEMPLATES: E2B_TEMPLATE,
-        MODEL_ID: model.id,
-        ANTHROPIC_API_KEY: 'fake-key',
-        // Fast enough that a test sees both renewals: three intervals is the deadline of an active run.
-        KEEPALIVE_INTERVAL_SECONDS: '2',
-      },
-      dev: {
-        outboundService: {
-          type: 'fetcher',
-          handler: async (request) => {
-            if (new URL(request.url).hostname !== 'api.anthropic.com') return forwardOutbound(request);
-            const body = await request.text();
-            const titled = answerTitle(body);
-
-            if (titled) return titled;
-            bodies.push(body);
-
-            return modelAnswer(model.id, calls.shift() ?? []);
-          },
-        },
-      },
-    });
-
+    // Fast enough that a test sees both renewals: three intervals is the deadline of an active run.
+    const server = await gitServer(noGitHub, calls, bodies, { ...cloud, KEEPALIVE_INTERVAL_SECONDS: '2' });
+    const { api } = server;
     let sandboxId: string | undefined;
 
     try {
-      const base = await mf.ready;
-      const api = (path: string, init: RequestInit = {}) => fetch(new URL(path, base), { headers, ...init });
-
-      const post = (path: string, body: Record<string, string | typeof model>) =>
-        api(path, { method: 'POST', body: JSON.stringify(body) });
-
-      const created = await post('/v1/sessions', {
-        operationId: crypto.randomUUID(),
-        template: E2B_TEMPLATE,
-        model,
-      });
-
-      assert.equal(created.status, 201, await created.clone().text());
-      const session = CreateSessionResponse.parse(await created.json()).session;
+      const session = await createSession(api, undefined, E2B_TEMPLATE);
       const path = '/v1/sessions/' + session.id;
-
-      const registered = await post(`/test/sessions/${session.id}/repo`, {
-        url: 'https://github.com/octo/live',
-        path: 'repo',
-      });
-
-      assert.equal(registered.status, 204);
+      registerRepo(server.store(session.id), 'https://github.com/octo/live', 'repo', 0);
 
       const message = async (text: string, mode = 'reject') => {
-        const sent = await post(path + '/conversations/1/messages', { operationId: crypto.randomUUID(), text, mode });
+        const sent = await api(path + '/conversations/1/messages', 'POST', {
+          operationId: crypto.randomUUID(),
+          text,
+          mode,
+        });
+
         assert.equal(sent.status, 202, await sent.clone().text());
-      };
-
-      const settled = async () => {
-        for (let attempt = 0; attempt < 300; attempt++) {
-          const current = Session.parse(await (await api(path)).json());
-
-          if (['completed', 'failed'].includes(current.run.kind)) return current;
-          // Poll the live session until its run ends.
-          await setTimeout(500);
-        }
-
-        throw new Error('The run did not settle');
       };
 
       const result = (callId: string) =>
         bodies.flatMap((body) => toolResults(body)).find((tool) => tool.callId === callId);
 
-      let stamp: string | undefined;
-
-      for (let attempt = 0; attempt < 40 && !sandboxId; attempt++) {
-        const [found] = await Sandbox.list({
-          apiKey,
-          query: { metadata: { cloudSweWorkspace: session.workspace.id } },
-        }).nextItems();
-
-        sandboxId = found?.sandboxId;
-        stamp = found?.metadata.cloudSweCatalog;
-
-        // E2B's list takes a moment to show a new sandbox.
-        if (!sandboxId) await setTimeout(250);
-      }
-
-      assert.ok(sandboxId, 'the session has a sandbox');
-      assert.match(stamp ?? '', /^[0-9a-f-]{36}$/, "the Worker stamps its Catalog's ID on the sandbox");
+      const found = await sandboxOf(session.workspace.id);
+      assert.ok(found, 'the session has a sandbox');
+      assert.match(
+        found.metadata.cloudSweInstallation ?? '',
+        /^[0-9a-f-]{36}$/,
+        'the server stamps its own ID on the sandbox',
+      );
+      ({ sandboxId } = found);
 
       await message('Run the long command');
 
@@ -357,7 +298,7 @@ test(
       // The branch only E2B takes: a message resumes the sandbox, and its open command stays open.
       await message('A follow-up while paused', 'followUp');
 
-      const first = await settled();
+      const first = await settled(api, session.id, 150_000);
       assert.equal(first.run.kind, 'completed', JSON.stringify(first.run));
       const long = result('long');
       assert.ok(long);
@@ -391,7 +332,7 @@ test(
       await Sandbox.setTimeout(sandboxId, 60_000, { apiKey }).catch(() => undefined);
       assert.equal((await Sandbox.getInfo(sandboxId, { apiKey })).state, 'paused');
 
-      // No run is active now: a read wakes it through the Catalog and answers with the content.
+      // No run is active now: a read wakes it and answers with the content.
       const woken = FileContent.parse(await read('files/content?path=repo/note.txt'));
       assert.deepEqual(woken, { kind: 'text', path: 'repo/note.txt', size: 7, text: 'edited\n' });
       assert.equal((await Sandbox.getInfo(sandboxId, { apiKey })).state, 'running');
@@ -407,7 +348,7 @@ test(
       calls.push([call('check', 'bash', { command: 'cat repo/note.txt; kill -0 "$(cat sleeper.pid)" && echo alive' })]);
       await message('Check what survived');
 
-      const second = await settled();
+      const second = await settled(api, session.id, 150_000);
       assert.equal(second.run.kind, 'completed', JSON.stringify(second.run));
       const check = result('check');
       assert.ok(check);
@@ -416,8 +357,7 @@ test(
       assert.match(check.output, /alive/);
     } finally {
       if (sandboxId) await Sandbox.kill(sandboxId, { apiKey });
-      await mf.dispose();
-      await rm(storage, { recursive: true, force: true });
+      await server.close();
     }
   },
 );
@@ -428,10 +368,9 @@ test(
   async () => {
     const calls: ToolCall[][] = [];
     const bodies: string[] = [];
-    const settings = { WORKSPACE_BACKEND: 'e2b', WORKSPACE_TEMPLATES: E2B_TEMPLATE };
-    // `runtime`'s App key isn't a real one, so GitHub can't be asked and the rules hold the network secret alone.
-    const worker = await gitWorker({ appSettings: {}, handle: forwardOutbound }, calls, bodies, settings);
-    const { api } = worker;
+    // The App is installed nowhere, so the rules hold the network secret alone.
+    const server = await gitServer(noGitHub, calls, bodies, cloud);
+    const { api } = server;
     let workspaceId: string | undefined;
 
     try {
@@ -464,17 +403,17 @@ test(
       assert.match(output, /chromium-\d+/);
       assert.match(output, /clean/);
 
-      const sandboxId = await sandboxOf(workspaceId);
-      assert.ok(sandboxId, 'the session has a sandbox');
-      assert.equal(await Sandbox.pause(sandboxId, { apiKey }), true);
+      const sandbox = await sandboxOf(workspaceId);
+      assert.ok(sandbox, 'the session has a sandbox');
+      assert.equal(await Sandbox.pause(sandbox.sandboxId, { apiKey }), true);
       // A cached `running` is trusted for up to 15 s.
       await setTimeout(16_000);
       assert.ok((await run(`curl -sS ${url}`)).includes(`Bearer ${value}`), 'the headers survive a pause');
     } finally {
-      const sandboxId = workspaceId === undefined ? undefined : await sandboxOf(workspaceId);
+      const sandbox = workspaceId === undefined ? undefined : await sandboxOf(workspaceId);
 
-      if (sandboxId) await Sandbox.kill(sandboxId, { apiKey });
-      await worker.close();
+      if (sandbox) await Sandbox.kill(sandbox.sandboxId, { apiKey });
+      await server.close();
     }
   },
 );
@@ -483,7 +422,6 @@ test(
   'a background command never keeps a real sandbox awake, survives its pauses, and a stop while paused happens at the next wake-up',
   { skip: !live, timeout: 300_000 },
   async () => {
-    const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-e2b-bg-'));
     // Short, so a run's final tick comes soon after it ends.
     const KEEPALIVE_SECONDS = 20;
     const ticker = 'echo $$ > /tmp/ticker.pid; i=0; while true; do echo tick-$i; i=$((i+1)); sleep 1; done';
@@ -494,46 +432,17 @@ test(
 
     const bodies: string[] = [];
 
-    const mf = runtime(storage, {
-      bindings: {
-        WORKSPACE_BACKEND: 'e2b',
-        WORKSPACE_TEMPLATES: E2B_TEMPLATE,
-        MODEL_ID: model.id,
-        ANTHROPIC_API_KEY: 'k',
-        KEEPALIVE_INTERVAL_SECONDS: String(KEEPALIVE_SECONDS),
-      },
-      dev: {
-        outboundService: {
-          type: 'fetcher',
-          handler: async (request) => {
-            if (new URL(request.url).hostname !== 'api.anthropic.com') return forwardOutbound(request);
-            const body = await request.text();
-            const titled = answerTitle(body);
-
-            if (titled) return titled;
-            bodies.push(body);
-
-            return modelAnswer(model.id, calls.shift() ?? []);
-          },
-        },
-      },
+    const server = await gitServer(noGitHub, calls, bodies, {
+      ...cloud,
+      KEEPALIVE_INTERVAL_SECONDS: String(KEEPALIVE_SECONDS),
     });
 
+    const { api } = server;
     let sandboxId: string | undefined;
 
     try {
-      const base = await mf.ready;
-      const api = (path: string, method?: string, body?: Json) => callApi(base, path, method, body);
-      const read = async () => Session.parse(await (await api(`/v1/sessions/${session.id}`)).json());
-
-      const created = await api('/v1/sessions', 'POST', {
-        operationId: crypto.randomUUID(),
-        template: E2B_TEMPLATE,
-        model,
-      });
-
-      assert.equal(created.status, 201, await created.clone().text());
-      const session = CreateSessionResponse.parse(await created.json()).session;
+      const session = await createSession(api, undefined, E2B_TEMPLATE);
+      const read = () => getSession(api, session.id);
 
       const message = async (text: string) => {
         const path = `/v1/sessions/${session.id}/conversations/${session.activeConversationId}/messages`;
@@ -555,19 +464,8 @@ test(
       const lastTick = (text: string) =>
         Math.max(-1, ...[...text.matchAll(/tick-(\d+)/g)].map((match) => Number(match[1])));
 
-      for (let attempt = 0; !sandboxId; attempt++) {
-        if (attempt === 60) throw new Error('The session never got a sandbox');
-
-        const [found] = await Sandbox.list({
-          apiKey,
-          query: { metadata: { cloudSweWorkspace: session.workspace.id } },
-        }).nextItems();
-
-        sandboxId = found?.sandboxId;
-
-        // E2B lists a new sandbox a moment after creating it; each look is an API call.
-        if (!sandboxId) await setTimeout(1000);
-      }
+      sandboxId = (await sandboxOf(session.workspace.id))?.sandboxId;
+      assert.ok(sandboxId, 'the session has a sandbox');
 
       await message('Start the ticker');
       const afterRun = Date.now();
@@ -634,8 +532,7 @@ test(
       assert.equal(check.stdout.trim(), 'gone');
     } finally {
       if (sandboxId) await Sandbox.kill(sandboxId, { apiKey });
-      await mf.dispose();
-      await rm(storage, { recursive: true, force: true });
+      await server.close();
     }
   },
 );

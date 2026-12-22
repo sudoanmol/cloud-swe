@@ -1,71 +1,95 @@
 import Foundation
 import Observation
 
-/// Whether the server has a model key, for the API key screen, Settings and the new chat. A key passes through to the
-/// server and is never kept; no call returns one. The last status is kept on the phone and shows until the server
-/// answers a different one.
+/// Whether the server has a key for each model provider, for the API key screens, Settings, the pickers and the new
+/// chat. A key passes through to the server and is never kept; no call returns one. The last statuses are kept on the
+/// phone and show until the server answers different ones.
 @Observable
 final class ModelKeyStore {
-    private(set) var status: Loadable<ModelCredentialStatus> = .loading
+    private var statuses: [ModelProvider: Loadable<ModelCredentialStatus>] = [:]
     /// Why the newest refresh failed while a status was showing.
-    private(set) var failure: ServiceError?
+    private var failures: [ModelProvider: ServiceError] = [:]
 
     private let service: any CloudService
     private let kept: KeptAnswers
     /// Counts saves and deletes, so a refresh that started before one doesn't put the older status back.
-    @ObservationIgnored private var changes = 0
+    @ObservationIgnored private var changes: [ModelProvider: Int] = [:]
 
     init(service: any CloudService, kept: KeptAnswers = .none) {
         self.service = service
         self.kept = kept
-        if let status: ModelCredentialStatus = kept.read(.modelKey) { self.status = .loaded(status) }
+        for status in kept.read(.modelKeys, as: [ModelCredentialStatus].self) ?? [] {
+            if let provider = ModelProvider(rawValue: status.provider) { statuses[provider] = .loaded(status) }
+        }
     }
 
-    /// Why the newest refresh failed, whether or not a status is showing.
+    func status(_ provider: ModelProvider) -> Loadable<ModelCredentialStatus> {
+        statuses[provider] ?? .loading
+    }
+
+    /// Why a provider's newest refresh failed, whether or not a status is showing.
+    func error(_ provider: ModelProvider) -> ServiceError? {
+        if case .failed(let error) = status(provider) { error } else { failures[provider] }
+    }
+
+    /// The first provider's failure, for what shows one notice for them all.
     var error: ServiceError? {
-        if case .failed(let error) = status { error } else { failure }
+        ModelProvider.allCases.lazy.compactMap { self.error($0) }.first
     }
 
-    /// The server has no key to use, so a new chat can't start False until the status is known.
-    var needsKey: Bool { status.value?.configured == false }
+    /// The server has no key for the provider, so its models can't run. False until the status is known.
+    func needsKey(_ provider: ModelProvider) -> Bool {
+        status(provider).value?.configured == false
+    }
 
     func refresh() async {
-        if case .failed = status { status = .loading }
-        let seen = changes
-        do {
-            let answer = try await service.modelCredential(.anthropic)
-            guard seen == changes else { return }
-            hold(answer)
-        } catch is CancellationError {
-        } catch {
-            guard seen == changes else { return }
-            if status.value == nil {
-                status = .failed(ServiceError(thrown: error))
-            } else {
-                failure = ServiceError(thrown: error)
+        await withTaskGroup { group in
+            for provider in ModelProvider.allCases {
+                group.addTask { await self.refresh(provider) }
             }
         }
     }
 
-    func set(_ key: String) async throws {
-        let answer = try await service.setModelCredential(.anthropic, SetModelCredentialRequest(key: key))
-        changes += 1
-        hold(answer)
+    func refresh(_ provider: ModelProvider) async {
+        let before = status(provider)
+        if case .failed = before { statuses[provider] = .loading }
+        let seen = changes[provider]
+        do {
+            let answer = try await service.modelCredential(provider)
+            guard seen == changes[provider] else { return }
+            hold(answer, for: provider)
+        } catch is CancellationError {
+            // The screen that asked is gone: show the failure again, so `error` still says there is something to retry.
+            if status(provider) == .loading, before != .loading { statuses[provider] = before }
+        } catch {
+            guard seen == changes[provider] else { return }
+            if status(provider).value == nil {
+                statuses[provider] = .failed(ServiceError(thrown: error))
+            } else {
+                failures[provider] = ServiceError(thrown: error)
+            }
+        }
+    }
+
+    func set(_ key: String, for provider: ModelProvider) async throws {
+        let answer = try await service.setModelCredential(provider, SetModelCredentialRequest(key: key))
+        changes[provider, default: 0] += 1
+        hold(answer, for: provider)
     }
 
     /// Removes the saved key. The server then uses none, not even its own.
-    func delete() async throws {
-        let answer = try await service.deleteModelCredential(.anthropic)
-        changes += 1
-        hold(answer)
+    func delete(_ provider: ModelProvider) async throws {
+        let answer = try await service.deleteModelCredential(provider)
+        changes[provider, default: 0] += 1
+        hold(answer, for: provider)
     }
 
     /// Shows and keeps the answer when it differs from the one showing.
-    private func hold(_ answer: ModelCredentialStatus) {
-        if status != .loaded(answer) {
-            status = .loaded(answer)
-            kept.write(answer, as: .modelKey)
+    private func hold(_ answer: ModelCredentialStatus, for provider: ModelProvider) {
+        if status(provider) != .loaded(answer) {
+            statuses[provider] = .loaded(answer)
+            kept.write(ModelProvider.allCases.compactMap { status($0).value }, as: .modelKeys)
         }
-        if failure != nil { failure = nil }
+        if failures[provider] != nil { failures[provider] = nil }
     }
 }

@@ -161,7 +161,7 @@ const UpdatedBy = z.discriminatedUnion('kind', [
 
 export type UpdatedBy = z.infer<typeof UpdatedBy>;
 
-// Server-only stored shapes, kept in the Credentials DO.
+// Server-only stored shapes.
 const StoredVariable = z.strictObject({ value: VariableValue, updatedAt: Timestamp, updatedBy: UpdatedBy });
 
 const StoredNetworkSecret = z.strictObject({

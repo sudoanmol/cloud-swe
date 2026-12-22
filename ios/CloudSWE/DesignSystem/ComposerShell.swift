@@ -213,8 +213,8 @@ struct DSComposerShell: View {
                 surface: .control,
                 action: onModelTap
             )
-
-            Spacer(minLength: 0)
+            .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             composerIconButton(systemName: "mic", accessibilityLabel: "Voice input", action: onVoiceTap)
 

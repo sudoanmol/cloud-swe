@@ -100,7 +100,7 @@ process.on('SIGTERM', () => stop('cancelled'));
 process.on('SIGINT', () => stop('cancelled'));
 `;
 
-/** `envPath` is the session's env file (sandbox/egress.ts); its values join the command's environment. */
+/** `envPath` is the session's env file (sandbox/sync.ts); its values join the command's environment. */
 export function supervisorCommand(identity: CommandRecord['identity'], input: ShellInput, envPath?: string): string {
   const intent = { identity, ...input, prefix: commandPrefix(identity), envPath };
 

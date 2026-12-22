@@ -8,11 +8,10 @@ import { ENVIRONMENT_LIMITS, SecretName, VariableValue } from '@cloud-swe/protoc
 import { defineTool } from '@earendil-works/pi-durable';
 import { nullable, obj, opt, str } from '@earendil-works/pi-schema';
 
-import { credentialsStub } from '../env.ts';
+import { setVariable } from '../environments.ts';
 import { renderMessage } from '../errors.ts';
 import { deterministicUuid } from '../ids.ts';
-import type { ToolHost } from '../sandbox/host.ts';
-import { requireSession } from '../thread-store.ts';
+import type { SessionStore } from '../session-store.ts';
 import { text } from '../tool-result.ts';
 
 const DESCRIPTION = `Set or remove a normal variable in this session's environment. It is shared with the user and with every session that uses the environment, and it reaches commands started after this call; a process that is already running, such as a dev server, keeps its old value until restarted. Omit value or pass null to remove it. Values are visible to the user and the transcript: never store a production secret. Network secrets can't be set here; ask the user for one.`;
@@ -29,7 +28,7 @@ const parameters = obj({
   ),
 });
 
-export function environmentTool(host: Pick<ToolHost, 'env' | 'storage'>) {
+export function environmentTool(store: SessionStore) {
   return defineTool({
     name: 'set_environment_variable',
     description: DESCRIPTION,
@@ -37,7 +36,7 @@ export function environmentTool(host: Pick<ToolHost, 'env' | 'storage'>) {
     // A receipt written with the change, keyed by this call, makes a replay a no-op that can't undo a newer edit.
     replay: 'safe',
     async execute(args, api) {
-      const session = await requireSession(host.storage);
+      const session = store.requireSession();
 
       if (!session.environment) return text(renderMessage('no_environment'), true);
       const name = SecretName.safeParse(args.name);
@@ -49,7 +48,8 @@ export function environmentTool(host: Pick<ToolHost, 'env' | 'storage'>) {
         return text(`Invalid value: ${parsed.error.issues[0]?.message ?? 'rejected'}`, true);
       const value = parsed ? parsed.data : null;
 
-      const result = await credentialsStub(host.env).setVariable(
+      const result = setVariable(
+        store.db,
         session.environment,
         name.data,
         value,

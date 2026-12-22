@@ -1,6 +1,6 @@
 /**
  * Path: server/src/account.ts
- * Used by: server/src/index.ts.
+ * Used by: server/src/app.ts.
  * Purpose: GET /v1/account (who is signed in, from what sign-in stored) and GET /v1/repositories (every repository the GitHub App's installations reach, newest push first).
  */
 
@@ -8,9 +8,9 @@ import { Account, ListRepositoriesResponse, type Repository } from '@cloud-swe/p
 import { canonicalRepoUrl, repoName } from '@cloud-swe/protocol/git';
 import type { Hono } from 'hono';
 
-import { credentialsStub, type Env } from './env.ts';
 import { apiError, logFault } from './errors.ts';
 import { installationRepositories } from './github.ts';
+import type { Services } from './services.ts';
 
 type Listed = Awaited<ReturnType<typeof installationRepositories>>[number];
 
@@ -45,13 +45,13 @@ function newestFirst(listed: Listed[]): Repository[] {
   return [...byUrl.values()].sort((a, b) => pushed(b) - pushed(a) || a.name.localeCompare(b.name));
 }
 
-export function accountRoutes(app: Hono<{ Bindings: Env }>) {
-  app.get('/v1/account', async (c) => {
+export function accountRoutes(app: Hono, { env, credentials }: Services) {
+  app.get('/v1/account', (c) => {
     // Sign-in stores the profile; without it, nothing here would be true.
-    const identity = await credentialsStub(c.env).githubIdentity();
-    const id = c.env.GITHUB_ALLOWED_USER_ID;
+    const identity = credentials.githubIdentity();
+    const id = env.GITHUB_ALLOWED_USER_ID;
 
-    if (!identity || !id) return apiError('github_identity_missing');
+    if (!identity) return apiError('github_identity_missing');
     c.header('Cache-Control', 'no-store');
 
     return c.json(
@@ -71,7 +71,7 @@ export function accountRoutes(app: Hono<{ Bindings: Env }>) {
     let listed: Listed[];
 
     try {
-      const tokens = await credentialsStub(c.env).everyInstallationToken();
+      const tokens = await credentials.everyInstallationToken();
       listed = (await Promise.all(tokens.map((token) => installationRepositories(token)))).flat();
     } catch (error) {
       logFault('Repository list failed', error instanceof Error ? error : new Error('unknown'));

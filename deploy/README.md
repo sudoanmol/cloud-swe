@@ -1,0 +1,68 @@
+# Running the server
+
+How to deploy the server to a machine of your own, back it up and bring it back. The design is in [`architecture.md`](../docs/architecture.md#running-the-server).
+
+**You need** a Linux machine with systemd that you reach over SSH and that lets you use `sudo` without a password, with `curl`, `python3` and `restic` 0.17 or later installed (`apt install curl python3 restic`, on Debian 13 or Ubuntu 25.04 and newer), on a [Tailscale](https://tailscale.com) network that has HTTPS certificates turned on. The phone joins the same network. Below, `my-server` stands for the machine's SSH name.
+
+## Deploy
+
+```sh
+deploy/deploy.sh my-server          # HEAD, which must be committed
+deploy/deploy.sh my-server 1a2b3c4  # any commit, such as the one before a bad deploy
+```
+
+It sends the commit to `/opt/cloud-swe/releases/<commit>`, installs the Bun version from `.bun-version` and the locked dependencies, restarts the service and waits until it answers. The three newest releases stay. Chats that were running go on after the restart. A database never goes back to an older layout: after a deploy with a new migration, an older commit refuses to start, and one with an older Pi can't be trusted with chats a newer Pi has written. Run a [backup](#backups) before a deploy that changes either.
+
+The first run stops before starting anything, because the settings below don't exist yet. Create them, then deploy again.
+
+- **Address:** `https://<machine>.<tailnet>.ts.net:8787`, on the tailnet only. Funnel can't make this port public.
+- **Log:** `ssh my-server sudo journalctl -u cloud-swe -f`
+- **Stop, start:** `ssh my-server sudo systemctl stop cloud-swe`, then `start`
+- **The app:** put the address in `ios/.server-url`, which Git ignores, and run `ios/scripts/install-on-phone.sh`.
+
+## Settings
+
+Two files on the server, owned by root with mode 600. systemd reads them; the service's user can't.
+
+| File                        | Holds                                                                                                                                                                                                                                                             |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/etc/cloud-swe.env`        | The settings described in [`.env.example`](../.env.example), without `DATA_DIR`. `APP_URL` is the address above                                                                                                                                                   |
+| `/etc/cloud-swe-backup.env` | `RESTIC_REPOSITORY` (for Cloudflare R2, `s3:https://<account ID>.r2.cloudflarestorage.com/<private bucket>`), `RESTIC_PASSWORD`, and the `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` of a token for that bucket alone. Without this file nothing is backed up |
+
+`MASTER_KEY` and `RESTIC_PASSWORD` are in no backup, so keep a copy of both in a password manager. After a change, restart: `ssh my-server sudo systemctl restart cloud-swe`. The GitHub App needs `<APP_URL>/v1/auth/callback/github` on its list of callback URLs.
+
+## Backups
+
+`cloud-swe-backup.timer` runs `backup.py` every hour. It copies each database that changed while the server runs, and sends the copies and the images to an encrypted restic repository. It keeps 48 hourly, 30 daily and 12 weekly backups, so a deleted chat is gone from the last of them after 12 weeks.
+
+- **Did it run?** `ssh my-server systemctl list-timers cloud-swe-backup.timer` and `ssh my-server sudo journalctl -u cloud-swe-backup -n 20`
+- **Run one now:** `ssh my-server sudo systemctl start cloud-swe-backup`
+
+### Restore
+
+On the server, as root (`sudo bash`). On a new machine, deploy to it first. That starts an empty server whose own backups go to the same repository, so take the ID of the backup you want from the list rather than `latest`:
+
+```sh
+systemctl stop cloud-swe cloud-swe-backup.timer cloud-swe-backup
+set -a; . /etc/cloud-swe-backup.env; set +a
+restic snapshots
+restic restore <ID> --target /root/restored
+
+mv /var/lib/cloud-swe /var/lib/cloud-swe.before
+mv /root/restored/var/cache/cloud-swe-backup/data /var/lib/cloud-swe
+mv /root/restored/var/lib/cloud-swe/attachments /var/lib/cloud-swe/
+chown -R cloud-swe:cloud-swe /var/lib/cloud-swe
+systemctl start cloud-swe cloud-swe-backup.timer
+```
+
+With another `MASTER_KEY` than the one the backup was made under, the chats are all there, but every model key and environment has to be entered again.
+
+## A lost phone
+
+Remove it from the tailnet first, in Tailscale's admin console: without the tailnet its sign-in reaches nothing. Then sign every device out, as root on the server:
+
+```sh
+systemctl stop cloud-swe
+sudo -u cloud-swe python3 -c 'import sqlite3; db = sqlite3.connect("/var/lib/cloud-swe/state.db"); db.execute("DELETE FROM auth_sessions"); db.commit()'
+systemctl start cloud-swe
+```

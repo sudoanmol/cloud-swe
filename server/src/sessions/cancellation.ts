@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sessions/cancellation.ts
- * Used by: server/src/sessions/thread.ts.
+ * Used by: server/src/sessions/controller.ts.
  * Purpose: Admits and executes a cancellation: freezes the pending-input scope, aborts the bound Pi task, returns queued user text for the client to restore and keeps withdrawn server-written follow-ups as notices for the model.
  */
 
@@ -8,21 +8,14 @@ import { type CancelRunRequest, CancelRunResponse, type Session } from '@cloud-s
 import { CancelOperation } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import { LiveDoc, type SubmissionId, type TaskId } from '@earendil-works/pi-durable';
-import type { PiHarness } from 'agents/harness/pi';
 
+import { sameRequest } from '../db/state.ts';
 import { failure, logFault, type Result, success } from '../errors.ts';
-import {
-  admitCancellationIntent,
-  hasMessage,
-  hasRewind,
-  readCancellation,
-  readMessage,
-  writeCancellation,
-} from '../thread-store.ts';
-import { sameRequest } from './idempotency.ts';
+import type { LocalPiHarness } from '../pi-harness.ts';
+import { interruptCommands } from '../sandbox/command-lifecycle.ts';
+import type { ToolHost } from '../sandbox/host.ts';
 import { type MessageHost, nativeMessage, pendingMessages } from './messages.ts';
 import { writeNotice } from './notice.ts';
-import { requireConversation } from './pi.ts';
 
 type PendingMessage = Awaited<ReturnType<typeof pendingMessages>>[number];
 
@@ -47,12 +40,11 @@ export async function admitCancellation(
   conversationId: string,
   request: CancelRunRequest,
 ): Promise<Result<Admitted>> {
-  const { storage } = host;
+  const { store } = host;
+  const taken = store.operationKind(request.operationId);
 
-  if ((await hasMessage(storage, request.operationId)) || (await hasRewind(storage, request.operationId)))
-    return failure('operation_conflict');
-
-  const saved = await readCancellation(storage, request.operationId);
+  if (taken && taken !== 'cancel') return failure('operation_conflict');
+  const saved = store.cancellation(request.operationId);
 
   if (saved) {
     if (
@@ -74,7 +66,7 @@ export async function admitCancellation(
   let target = pending.find(({ operation }) => operation.receipt.runId === request.runId);
 
   if (!target && session.run.kind === 'uncertain' && session.run.runId === request.runId) {
-    const operation = await readMessage(storage, session.run.operationId);
+    const operation = store.message(session.run.operationId);
 
     // A settled native input may still own uncertain remote work. Never cancel unconfirmed admission.
     if (operation && (await nativeMessage(host, operation))) {
@@ -112,7 +104,7 @@ export async function admitCancellation(
     state: 'prepared',
   });
 
-  await admitCancellationIntent(storage, operation);
+  store.saveCancellation(operation);
 
   return success<Admitted>({ kind: 'execute', operation });
 }
@@ -120,9 +112,9 @@ export async function admitCancellation(
 type AbortTarget = { kind: 'settled' } | { kind: 'queued'; id: SubmissionId } | { kind: 'running'; id: TaskId };
 
 /** Re-resolve task handovers, but never abort whichever conversation happens to be current later. */
-async function abortInput(harness: PiHarness, conversationId: string, operationId: string): Promise<void> {
+async function abortInput(harness: LocalPiHarness, conversationId: string, operationId: string): Promise<void> {
   const pi = await harness.pi();
-  const conversation = await requireConversation(harness, conversationId);
+  const conversation = await harness.requireConversation(conversationId);
 
   for (let transition = 0; transition < 100; transition++) {
     const target = await pi.commit<AbortTarget>(async (tx) => {
@@ -151,17 +143,12 @@ async function abortInput(harness: PiHarness, conversationId: string, operationI
   throw new Error('Cancellation did not settle');
 }
 
-/**
- * No DO admission gate while joining model/tool interruption: I/O must be allowed to finish. `interrupt` stops the
- * remote commands; it is passed in because importing the sandbox runtime here would keep this module from loading in
- * plain Node, where cancellationScope is tested.
- */
+/** Not under the admission lock: stopping the model and the tools can take a while, and messages may come meanwhile. */
 export async function executeCancellation(
-  host: MessageHost,
+  host: MessageHost & ToolHost,
   operation: CancelOperation,
-  interrupt: (messageIds: readonly string[]) => Promise<boolean>,
 ): Promise<Result<CancelRunResponse>> {
-  const { storage, harness } = host;
+  const { store, harness } = host;
   const { conversationId } = operation.receipt;
   let remoteStopped = false;
 
@@ -173,12 +160,12 @@ export async function executeCancellation(
     // keeps it in the conversation for the next run. It comes before stopping the commands, which can fail: only a
     // retry of this cancellation would write it later, and nothing promises one.
     for (const id of operation.withdrawnSystemIds) {
-      const withdrawn = await readMessage(storage, id);
+      const withdrawn = store.message(id);
 
       if (withdrawn) await writeNotice(harness, conversationId, `withdrawn:${id}`, withdrawn.request.text);
     }
 
-    remoteStopped = await interrupt(operation.messageOperationIds);
+    remoteStopped = await interruptCommands(host, operation.messageOperationIds);
   } catch (error) {
     if (error instanceof Error) logFault('Cancellation failed', error);
 
@@ -187,7 +174,7 @@ export async function executeCancellation(
 
   if (!remoteStopped) return failure('cancel_unconfirmed');
 
-  await writeCancellation(storage, { ...operation, state: 'accepted' });
+  store.saveCancellation({ ...operation, state: 'accepted' });
 
   return success(CancelRunResponse.parse(operation.receipt));
 }

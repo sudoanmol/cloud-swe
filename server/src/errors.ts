@@ -1,6 +1,6 @@
 /**
  * Path: server/src/errors.ts
- * Used by: server/src/{account,auth,credentials,environments,follow-ups,index,polling-job}.ts, server/src/git/changes.ts, server/src/sandbox/files.ts, server/src/sessions/{attachments,background,cancellation,catalog,compaction,conversations,create,deletion,events,file-deletes,messages,routes,sandbox-reads,summary,thread,title,tool-images,transcript,workspace-lifecycle,workspace-ready}.ts, server/src/tools/{environment,questions,secret-requests}.ts, server/src/workspaces/settings.ts.
+ * Used by: server/src/{account,app,attachments,auth,credentials,environments,follow-ups,scheduler}.ts, server/src/git/changes.ts, server/src/sandbox/files.ts, server/src/sessions/{attachment-routes,background,cancellation,compaction,controller,conversations,create,events,list,messages,models,registry,routes,sandbox-reads,title,tool-images,transcript,workspace-ready}.ts, server/src/tools/{environment,questions,secret-requests}.ts, server/src/workspaces/{lifecycle,provision,sweep}.ts.
  * Purpose: The only place API errors are defined: wire code (the key), HTTP status and the message a client shows a person. Add API errors here and nowhere else. Also the Result domain code returns instead of a response, and the rendering of both as responses.
  */
 
@@ -13,10 +13,6 @@ type ErrorParams = Record<string, string | number>;
 
 const API_ERRORS = {
   unauthorized: { status: 401, message: 'You are not signed in. Check your access token and try again.' },
-  api_not_configured: {
-    status: 503,
-    message: "The server's sign-in isn't set up yet. Finish setting it up, then try again.",
-  },
   request_too_large: { status: 413, message: 'That request is too large. Shorten it and try again.' },
   invalid_request: { status: 400, message: "That request wasn't valid. Check it and try again." },
   invalid_cursor: { status: 400, message: 'That page of results is no longer valid. Reload the list and try again.' },
@@ -159,7 +155,7 @@ const API_ERRORS = {
   },
   model_unavailable: {
     status: 503,
-    message: 'No model is ready to use. Add your model API key in settings, then try again.',
+    message: 'Add your {provider} API key in Settings, then try again.',
   },
   message_unconfirmed: {
     status: 503,
@@ -205,18 +201,18 @@ export function fail(code: ApiErrorCode, params?: ErrorParams): never {
 }
 
 /**
- * Logs that something unexpected was thrown, as one object Workers Logs indexes by field. Only the error's class: a
- * message can carry upstream text or a secret.
+ * Logs that something unexpected was thrown, as one line of JSON, since systemd's journal makes an entry of every line.
+ * Only the error's class: a message can carry upstream text or a secret.
  */
 export function logFault(what: string, error: Error, sessionId?: string): void {
-  // oxlint-disable-next-line eslint/no-console -- the Worker's one log sink; Workers Logs indexes an object's fields.
-  console.error({ message: what, error: error.name, sessionId });
+  // oxlint-disable-next-line eslint/no-console -- the server's one log sink.
+  console.error(JSON.stringify({ message: what, error: error.name, sessionId }));
 }
 
 /** Logs an expected operational event the same way, with fields that carry no secret. */
 export function logEvent(what: string, fields: Record<string, string | number>): void {
-  // oxlint-disable-next-line eslint/no-console -- the Worker's one log sink; Workers Logs indexes an object's fields.
-  console.error({ message: what, ...fields });
+  // oxlint-disable-next-line eslint/no-console -- the server's one log sink.
+  console.error(JSON.stringify({ message: what, ...fields }));
 }
 
 export function handleError(error: Error): Response {

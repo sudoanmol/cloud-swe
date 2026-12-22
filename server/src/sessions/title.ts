@@ -1,24 +1,29 @@
 /**
  * Path: server/src/sessions/title.ts
- * Used by: server/src/sessions/thread.ts.
- * Purpose: A session's title from a model: one request to Claude Haiku about the first user message, made beside the run, whose answer replaces the provisional first-line title unless a rename came first.
+ * Used by: server/src/sessions/controller.ts.
+ * Purpose: A session's title from a model: one request to a small model of the session's provider about the first user message, made beside the run, whose answer replaces the provisional first-line title unless a rename came first.
  */
 
-import { SESSION_TITLE_LIMIT } from '@cloud-swe/protocol';
+import { type ModelProvider, SESSION_TITLE_LIMIT } from '@cloud-swe/protocol';
 import { repoName } from '@cloud-swe/protocol/git';
-import type { AssistantMessage } from '@earendil-works/pi-ai';
+import type { AssistantMessage, StreamOptions } from '@earendil-works/pi-ai';
 import { z } from 'zod';
 
 import type { Env } from '../env.ts';
 import { logEvent } from '../errors.ts';
-import { readRepos } from '../repos.ts';
-import type { KvReader } from '../storage.ts';
-import { nameSession, readMessage, readSession } from '../thread-store.ts';
-import { timingSettings } from '../workspaces/settings.ts';
+import { titlePrompt } from '../prompts/index.ts';
+import type { SessionStore } from '../session-store.ts';
 import type { sessionModels } from './models.ts';
 
-/** The title model: small and quick, with enough thinking to find the subject under a long request. */
-const TITLE_MODEL = { provider: 'anthropic', id: 'claude-haiku-5-5', effort: 'medium' } as const;
+/** Each provider's title model: small and quick. A session is titled by the provider it runs on, whose key is there. */
+const TITLE_MODELS = {
+  anthropic: 'claude-haiku-5-5',
+  google: 'gemini-helium',
+  openai: 'gpt-6-luna',
+} as const satisfies Record<ModelProvider, string>;
+
+// Enough thinking to find the subject under a long request.
+const TITLE_EFFORT = 'medium';
 
 // The model reads at most this much of the message, as T3 Code does; a title needs the start, not every detail.
 export const TITLE_INPUT_LIMIT = 8_000;
@@ -32,26 +37,46 @@ const TITLE_MAX_TOKENS = 8_000;
 const TitleAnswer = z.object({ title: z.string() });
 
 // The answer is JSON with one field: asked for plain text, the model sometimes writes its reasoning before the title.
-const TITLE_FORMAT = {
-  type: 'json_schema',
-  schema: {
-    type: 'object',
-    properties: { title: { type: 'string' } },
-    required: ['title'],
-    additionalProperties: false,
-  },
+const SCHEMA = {
+  type: 'object',
+  properties: { title: { type: 'string' } },
+  required: ['title'],
+  additionalProperties: false,
 };
 
-// Pi's request, as far as adding the format needs it.
-const TitlePayload = z.looseObject({ output_config: z.looseObject({}).optional() });
+const Part = z.looseObject({}).optional();
+
+/**
+ * Pi's request with the answer's format added: Pi has no option of its own for it, and each provider names it
+ * differently, beside settings Pi made.
+ */
+const WITH_FORMAT = {
+  anthropic: (payload) => {
+    const request = z.looseObject({ output_config: Part }).parse(payload);
+
+    return { ...request, output_config: { ...request.output_config, format: { type: 'json_schema', schema: SCHEMA } } };
+  },
+  google: (payload) => {
+    const request = z.looseObject({ config: Part }).parse(payload);
+    const format = { responseMimeType: 'application/json', responseJsonSchema: SCHEMA };
+
+    return { ...request, config: { ...request.config, ...format } };
+  },
+  openai: (payload) => {
+    const request = z.looseObject({ text: Part }).parse(payload);
+    const format = { type: 'json_schema', name: 'title', strict: true, schema: SCHEMA };
+
+    return { ...request, text: { ...request.text, format } };
+  },
+} as const satisfies Record<ModelProvider, NonNullable<StreamOptions['onPayload']>>;
 
 export type TitleHost = {
   env: Env;
-  storage: KvReader & Pick<DurableObjectStorage, 'transaction'>;
+  store: SessionStore;
   models: ReturnType<typeof sessionModels>;
-  /** The system prompt, `titlePrompt` from `server/src/prompts/`, passed in so this module runs outside a Worker too. */
-  prompt: string;
-  /** What a rename does after its write: tells open streams and the Catalog's list row. */
+  /** The provider the session's active conversation runs on. */
+  provider: ModelProvider;
+  /** Tells open streams and the list about the new title. */
   changed: () => void;
 };
 
@@ -102,24 +127,23 @@ const answerText = (message: AssistantMessage) =>
  * the provisional title, so the next user message tries again, and is logged as a fixed reason with no model text.
  */
 export async function writeTitle(host: TitleHost): Promise<void> {
-  const session = await readSession(host.storage).catch(() => undefined);
-  const from = session?.titleFrom;
-
-  if (!session || !from) return;
-
-  const fail = (reason: string) => logEvent('Session title not written', { reason, sessionId: session.id });
+  const { store, models, provider } = host;
+  const fail = (reason: string) => logEvent('Session title not written', { reason, sessionId: store.id });
 
   try {
-    const message = await readMessage(host.storage, from);
-    const model = host.models.getModel(TITLE_MODEL.provider, TITLE_MODEL.id);
+    const from = store.session()?.titleFrom;
+
+    if (!from) return;
+    const message = store.message(from);
+    const model = models.getModel(provider, TITLE_MODELS[provider]);
 
     if (!message || !model) return fail(message ? 'no_model' : 'no_message');
-    const base = (await readRepos(host.storage)).find((repo) => repo.base);
+    const base = store.repos().find((repo) => repo.base);
 
-    const answer = await host.models.completeSimple(
+    const answer = await models.completeSimple(
       model,
       {
-        systemPrompt: host.prompt,
+        systemPrompt: titlePrompt,
         messages: [
           {
             role: 'user',
@@ -129,15 +153,10 @@ export async function writeTitle(host: TitleHost): Promise<void> {
         ],
       },
       {
-        reasoning: TITLE_MODEL.effort,
+        reasoning: TITLE_EFFORT,
         maxTokens: TITLE_MAX_TOKENS,
-        signal: AbortSignal.timeout(timingSettings(host.env).titleTimeoutMs),
-        // Pi has no option of its own for the answer's format, so it is added beside the effort Pi set.
-        onPayload: (payload) => {
-          const request = TitlePayload.parse(payload);
-
-          return { ...request, output_config: { ...request.output_config, format: TITLE_FORMAT } };
-        },
+        signal: AbortSignal.timeout(host.env.TITLE_TIMEOUT_MS),
+        onPayload: WITH_FORMAT[provider],
       },
     );
 
@@ -146,7 +165,7 @@ export async function writeTitle(host: TitleHost): Promise<void> {
 
     if (!title) return fail('unusable_answer');
 
-    if (await nameSession(host.storage, from, title)) host.changed();
+    if (store.nameSession(from, title)) host.changed();
   } catch (error) {
     fail(error instanceof Error ? error.name : 'thrown');
   }

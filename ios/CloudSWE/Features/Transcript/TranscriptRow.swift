@@ -172,7 +172,7 @@ nonisolated extension TranscriptRow.RunFailure {
         case .overloaded: self = .transient(message: "The model provider is overloaded.")
         case .rateLimited: self = .transient(message: "The model provider is limiting requests.")
         case .billing:
-            self = .transient(message: "The model provider refused the key's billing. Check your Anthropic account.")
+            self = .transient(message: "The model provider refused the key's billing. Check your account there.")
         case .contextOverflow:
             self = .transient(message: "This chat ran out of room for the model.")
         case .internal, .unknown, nil:

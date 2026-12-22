@@ -1,98 +1,44 @@
 /**
  * Path: server/src/sandbox/host.ts
- * Used by: server/src/git/{clone,tools}.ts, server/src/prompts/index.ts, server/src/sandbox/{background,command-lifecycle,command-records,commands,environment,sync}.ts, server/src/sessions/{background,conversations,keep-alive,projection,sandbox-reads,setup,summary,thread,workspace-ready}.ts, server/src/tools/{background,environment,questions,registry,web-output}.ts.
- * Purpose: What tools reach the session through: its storage, its sandbox binding, and the Pi live doc's tool slots.
+ * Used by: server/src/git/{clone,tools}.ts, server/src/sandbox/{background,command-lifecycle,command-records,commands,environment,sync}.ts, server/src/sessions/{activity,background,cancellation,host,keep-alive,projection,sandbox-reads,setup,workspace-ready}.ts, server/src/tools/{background,registry,scripts,web-output}.ts.
+ * Purpose: What tools reach the session through: its stored rows, its sandbox, the account's credentials, and the Pi live doc's tool slots.
  */
 
-import type { Session } from '@cloud-swe/protocol';
-import { WorkspaceRecord } from '@cloud-swe/protocol/storage';
+import type { WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import { LiveDoc, type ToolExecutionApi } from '@earendil-works/pi-durable';
-import type { PiHarness } from 'agents/harness/pi';
 
-import { catalogStub, type Env } from '../env.ts';
-import type { PollingJob } from '../polling-job.ts';
-import { requireSession } from '../thread-store.ts';
+import type { Credentials } from '../credentials.ts';
+import type { Env } from '../env.ts';
+import type { LocalPiHarness } from '../pi-harness.ts';
+import type { Job } from '../scheduler.ts';
+import type { SessionStore } from '../session-store.ts';
+import type { Workspaces } from '../workspaces/lifecycle.ts';
 
 export type ToolHost = {
   env: Env;
-  storage: DurableObjectStorage;
-  harness: PiHarness;
-  reconciler: PollingJob;
+  store: SessionStore;
+  workspaces: Workspaces;
+  credentials: Credentials;
+  harness: LocalPiHarness;
+  // Stops commands no tool call owns any more (command-lifecycle.ts).
+  reconciler: Job;
 };
 
-export async function toolWorkspace(host: ToolHost): Promise<WorkspaceRecord> {
-  const session = await requireSession(host.storage);
-
-  // workspaceBinding rejects a mismatched session or workspace.
-  return WorkspaceRecord.parse(await catalogStub(host.env).workspaceBinding(session.id, session.workspace.id));
-}
-
-type Woken = { ok: true; workspace: WorkspaceRecord } | { ok: false; reason: 'limit' | 'expired' | 'unavailable' };
-
-/**
- * Client activity, the one path for anything the app opens that needs the sandbox: wakes a stopped sandbox under the
- * cap, runs `work` on it, then sets its deadline to the idle TTL from now. The renew comes after the work because the
- * work's own E2B connect leaves a longer default deadline. A Catalog that can't be reached reads as `unavailable`.
- */
-export async function withClientActivity<T>(
-  host: ToolHost,
-  work: (workspace: WorkspaceRecord) => Promise<T>,
-): Promise<{ ok: true; value: T } | Extract<Woken, { ok: false }>> {
-  const session = await requireSession(host.storage);
-  const catalog = catalogStub(host.env);
-  let woken: Woken;
-
-  try {
-    woken = await catalog.clientActivity(session.id, session.workspace.id);
-  } catch {
-    return { ok: false, reason: 'unavailable' };
-  }
-
-  if (!woken.ok) return woken;
-
-  try {
-    return { ok: true, value: await work(WorkspaceRecord.parse(woken.workspace)) };
-  } finally {
-    // The sandbox keeps the deadline it had when this fails; the answer doesn't depend on it.
-    await catalog.clientActivityDone(session.id, session.workspace.id).catch(() => undefined);
-  }
-}
-
-/**
- * The sandbox's binding only when the provider says it runs right now, for background output and stop, which never wake
- * it. The state is read fresh: the cache can still say `running` for a sandbox that just fell asleep.
- */
-export async function runningWorkspace(
-  host: ToolHost,
-): Promise<{ state: Session['workspace']['state'] | 'unreachable'; workspace?: WorkspaceRecord }> {
-  const session = await requireSession(host.storage);
-
-  try {
-    const found = await catalogStub(host.env).runningWorkspace(session.id, session.workspace.id);
-
-    return { state: found.state, workspace: found.workspace && WorkspaceRecord.parse(found.workspace) };
-  } catch {
-    return { state: 'unreachable' };
-  }
+/** The session's sandbox, resumed if it was stopped. Throws the reason when it can't run. */
+export function toolWorkspace({ store, workspaces }: Pick<ToolHost, 'store' | 'workspaces'>): Promise<WorkspaceRecord> {
+  return workspaces.binding(store.id, store.requireSession().workspace.id);
 }
 
 /** The tool tasks still running in any of the session's conversations: a command one of them owns is not an orphan. */
-export async function liveTaskIds(host: ToolHost): Promise<number[]> {
+export async function liveTaskIds(host: Pick<ToolHost, 'harness'>): Promise<number[]> {
   const pi = await host.harness.pi();
-  const storage = await host.harness.storage();
-  let page = await storage.scanConversations({}, 100, undefined, BG);
-  const conversations = [...page.items];
-
-  while (page.next !== undefined) {
-    page = await storage.scanConversations({}, 100, page.next, BG);
-    conversations.push(...page.items);
-  }
+  const conversations = await host.harness.conversationIds();
 
   return pi.commit(async (tx) => {
     const slots = [];
 
-    for (const { id } of conversations) {
+    for (const id of conversations) {
       const live = await tx.doc(LiveDoc, id);
       slots.push(...(live.tools ?? []), ...(live.nestedTools ?? []));
     }
@@ -112,7 +58,7 @@ export function runBinding(api: ToolExecutionApi) {
     if (!first) throw new Error('Missing native run binding');
 
     return {
-      id: first,
+      inputId: first,
       parentToolCallId: live.nestedTools?.find((slot) => slot.taskId === api.taskId)?.parentCallId ?? null,
     };
   }, BG);

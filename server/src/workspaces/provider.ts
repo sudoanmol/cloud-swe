@@ -11,8 +11,8 @@ import { FileError } from '@earendil-works/pi-durable/env';
 
 type ExecResult = { exitCode: number; stdout: string };
 
-/** A sandbox as its provider lists it. `catalogId` is the Catalog that created it; older sandboxes carry none. */
-export type ListedSandbox = { sandboxId: string; catalogId: string | undefined; startedAt: number };
+/** A sandbox as its provider lists it. `installationId` is the installation that created it, if it carries one. */
+export type ListedSandbox = { sandboxId: string; installationId: string | undefined; startedAt: number };
 
 /**
  * Headers by host, set on every HTTPS request a sandbox sends there and replacing what the request carried. The host is

@@ -2,12 +2,15 @@ node_modules/
 dist/
 *.tsbuildinfo
 .env*
-.dev.vars*
+.data/
 .DS_Store
 !.env.example
 # Local Claude Code state; only the skills link is shared.
 /.claude/*
 !/.claude/skills
+
+# The server the phone's build talks to
+ios/.server-url
 
 # Pictures of the app's screens, taken by ios/scripts/screens.py
 ios/screens/

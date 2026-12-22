@@ -1,37 +1,29 @@
 /**
  * Path: server/test/anthropic-live.test.ts
  * Used by: bun run test.
- * Purpose: Sends the real model through the Worker with the Docker sandbox: a turn that must run a tool, its event stream and usage, a steer sent during a command that joins its run, a rewind the model must continue from, a server it must start with bash_background, and a wrong key's sanitized failure; and asks the real title model for a session title. Runs only with bun run test --anthropic, and is billed.
+ * Purpose: Sends the real model through the server with the Docker sandbox: a turn that must run a tool, its event stream and usage, a steer sent during a command that joins its run, a rewind the model must continue from, a server it must start with bash_background, and a wrong key's sanitized failure. Runs only with bun run test --anthropic, and is billed.
  */
 
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-import { type Session, SESSION_TITLE_LIMIT, type Snapshot } from '@cloud-swe/protocol';
-import { MessageOperation } from '@cloud-swe/protocol/storage';
-import { Request as WorkerRequest, Response as WorkerResponse } from 'miniflare';
+import type { Session, Snapshot } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
-import type { Env } from '../src/env.ts';
-import { registerRepo } from '../src/repos.ts';
 import { failureMessage } from '../src/sessions/failures.ts';
-import { sessionModels } from '../src/sessions/models.ts';
-import { writeTitle } from '../src/sessions/title.ts';
-import { readSession, writeSession } from '../src/thread-store.ts';
 import { sameState, sessionEvents } from './event-stream.ts';
-import { fakeSession, memoryStorage } from './fakes.ts';
 import { type Answer, lifecycleRig } from './lifecycle-rig.ts';
-import { headers, runEnded, sandboxRun, storedText, waitFor } from './rig.ts';
-import { forwardOutbound } from './runtime.ts';
+import { headers, runEnded, storedText, waitFor } from './rig.ts';
+import { sandboxRun } from './sandbox-reader.ts';
+import { realFetch } from './server.ts';
 
-// Billed at cents a run: runs only with MODEL_BACKEND=anthropic, which bun run test --anthropic sets.
-const live = process.env.MODEL_BACKEND === 'anthropic';
+// Billed at cents a run: `bun run test` passes the key only with --anthropic.
+const live = Boolean(process.env.ANTHROPIC_API_KEY);
 const key = process.env.ANTHROPIC_API_KEY ?? '';
 
 /** Sends a model request, whose body the rig has already read, on to the real Anthropic API. */
 const toAnthropic: Answer = (body, request) =>
-  forwardOutbound(new WorkerRequest(request.url, { method: request.method, headers: request.headers, body }));
+  realFetch(request.url, { method: request.method, headers: request.headers, body, signal: request.signal });
 
 const assistantText = (entries: Snapshot['history']['entries']) =>
   entries
@@ -130,9 +122,9 @@ test(
         assert.ok(done.usage.output > before.usage.output, 'output tokens grew');
         assert.ok(done.usage.cost.total > before.usage.cost.total, 'the cost grew');
 
-        const stored = await storedText(rig.storage);
+        const stored = await storedText(rig.dataDir);
         assert.ok(stored.includes('live-check.txt'), 'the scan finds the stored message');
-        assert.equal(stored.includes(key), false, 'no Thread stores the key');
+        assert.equal(stored.includes(key), false, 'no database holds the key');
       });
     } finally {
       await rig.close();
@@ -202,7 +194,7 @@ test(
     /** Sends a message to the conversation and returns what the assistant said in that run. */
     const ask = async (sessionId: string, conversationId: string, text: string) => {
       const before = (await rig.history(sessionId, conversationId)).entries.length;
-      await rig.accepted(await rig.send(sessionId, text, undefined, undefined, conversationId));
+      await rig.accepted(await rig.send(sessionId, text, undefined, [], conversationId));
       const done = await waitFor(() => rig.session(sessionId), runEnded, 240_000);
       assert.equal(done.run.kind, 'completed', JSON.stringify(done.run));
       const entries = (await rig.history(sessionId, conversationId)).entries;
@@ -256,7 +248,7 @@ test(
     const rig = await lifecycleRig();
     const wrong = `sk-ant-api03-wrong-${crypto.randomUUID()}`;
     const answers: { status: number; text: string }[] = [];
-    // Recorded here and asserted after the run: an assert inside the handler fails Miniflare's fetch, not the test.
+    // Recorded here and asserted after the run: an assert inside the handler fails the server's request, not the test.
     const sentKeys: Array<string | null> = [];
 
     rig.setAnswer(async (body, request) => {
@@ -265,7 +257,7 @@ test(
       const text = await response.text();
       answers.push({ status: response.status, text });
 
-      return new WorkerResponse(text, { status: response.status, headers: response.headers });
+      return new Response(text, { status: response.status, headers: response.headers });
     });
 
     try {
@@ -289,7 +281,7 @@ test(
 
       assert.deepEqual(sentKeys, [wrong], "the account's saved key is the one sent");
       const provider = ProviderError.parse(JSON.parse(answers[0]?.text ?? ''));
-      const stored = await storedText(rig.storage);
+      const stored = await storedText(rig.dataDir);
       assert.ok(stored.includes('Say hi'), 'the scan finds the stored message');
 
       const responses = [
@@ -355,64 +347,5 @@ test(
     } finally {
       await rig.close();
     }
-  },
-);
-
-test(
-  'the real title model names a coding request in one short line, without its repository',
-  { skip: !live, timeout: 120_000 },
-  async (t) => {
-    const text = [
-      'hey so the session list in the iOS app sometimes shows the same chat twice after I pull to refresh,',
-      'usually right after a run finishes. I think the cursor paging in the server skips or repeats a row when',
-      'updatedAt changes between pages. Can you find out why and fix it? Use the existing tests as a guide, add one',
-      'that reproduces it, and do not open a PR yet.',
-    ].join(' ');
-
-    const fake = memoryStorage();
-    // SAFETY: the fake answers every storage call these functions make.
-    const storage = fake as never;
-    const operationId = crypto.randomUUID();
-    await writeSession(storage, { ...fakeSession(), title: 'hey so the session list', titleFrom: operationId });
-    await registerRepo(storage, 'https://github.com/sudoanmol/cloud-swe', 'cloud-swe');
-    await fake.put(
-      `message:${operationId}`,
-      MessageOperation.parse({
-        request: { operationId, text, mode: 'reject' },
-        receipt: {
-          operationId,
-          sessionId: crypto.randomUUID(),
-          conversationId: '1',
-          runId: crypto.randomUUID(),
-          action: 'submit_message',
-          status: 'accepted',
-          acceptedAt: new Date().toISOString(),
-        },
-        state: 'accepted',
-      }),
-    );
-
-    const models = sessionModels(
-      async () => key,
-      () => Promise.reject(new Error('no images in a title request')),
-    );
-
-    const prompt = (await readFile(new URL('../src/prompts/title.md', import.meta.url), 'utf8')).trim();
-    let changed = false;
-    // SAFETY: writeTitle reads only the timing bindings from env, all optional.
-    const env = {} as Env;
-    await writeTitle({ env, storage, models, prompt, changed: () => (changed = true) });
-
-    const session = await readSession(storage);
-    const title = session?.title ?? '';
-    // The title itself, in the run's output: the assertions can't judge whether it reads well.
-    t.diagnostic(`title: ${title}`);
-    assert.ok(changed, 'the title was stored');
-    assert.equal(session?.titleFrom, null);
-    assert.ok(title.length > 0 && title.length <= SESSION_TITLE_LIMIT, title);
-    assert.equal(title.includes('\n'), false);
-    assert.notEqual(title, 'hey so the session list', 'the model replaced the provisional title');
-    assert.doesNotMatch(title, /cloud-swe|sudoanmol/i, 'no repository name');
-    assert.doesNotMatch(title, /\bPR\b|pull request/i, 'no incidental instruction');
   },
 );

@@ -6,7 +6,7 @@
 
 import type { WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import { CommandOperation, ShellInput, type ShellProgress } from '@cloud-swe/protocol/tools';
-import { BACKGROUND_CONTEXT as BG, type Context } from '@earendil-works/chord/context';
+import type { Context } from '@earendil-works/chord/context';
 import type { ToolExecutionApi } from '@earendil-works/pi-durable';
 import {
   err,
@@ -18,17 +18,8 @@ import {
 } from '@earendil-works/pi-durable/env';
 import { Effect } from 'effect';
 
-import { requireMessage } from '../thread-store.ts';
 import { hasUnresolvedCommands } from './command-lifecycle.ts';
-import {
-  isOpen,
-  markNotStarted,
-  markUncertain,
-  pollCommand,
-  readCommand,
-  saveCommand,
-  unresolvedReason,
-} from './command-records.ts';
+import { isOpen, markUncertain, pollCommand, readCommand, saveCommand, unresolvedReason } from './command-records.ts';
 import { runBinding, type ToolHost } from './host.ts';
 import { dispatchRemoteCommand } from './remote.ts';
 import { commandPrefix, outputChunk, spilled, supervisorCommand } from './runner.ts';
@@ -36,6 +27,7 @@ import { syncSandbox } from './sync.ts';
 
 type Prepared =
   | { kind: 'blocked' }
+  | { kind: 'aborted' }
   | { kind: 'replay'; operation: CommandOperation }
   | { kind: 'fresh'; operation: CommandOperation; envPath: string | undefined };
 
@@ -44,9 +36,10 @@ async function prepare(
   workspace: WorkspaceRecord,
   api: ToolExecutionApi,
   input: ShellInput,
+  signal: AbortSignal | undefined,
 ): Promise<Prepared> {
   const intent = JSON.stringify(input);
-  const existing = await readCommand(host.storage, api.taskId);
+  const existing = readCommand(host.store, api.taskId);
 
   if (existing) {
     if (existing.intent !== intent || existing.toolCallId !== api.callId) throw new Error('Command intent changed');
@@ -56,15 +49,18 @@ async function prepare(
 
   if (await hasUnresolvedCommands(host)) return { kind: 'blocked' };
 
-  const binding = await runBinding(api);
+  const { inputId, parentToolCallId } = await runBinding(api);
 
-  const native = await (await host.harness.storage()).submission(binding.id, BG);
+  const messageOperationId = await host.harness.operationId(inputId);
 
-  if (!native?.requestId) throw new Error('Missing native input binding');
-  const message = await requireMessage(host.storage, native.requestId);
+  if (!messageOperationId) throw new Error('Missing native input binding');
+  const message = host.store.requireMessage(messageOperationId);
   // Only a fresh command syncs: a replay reattaches to the job it already started. Synced before the record exists, so
   // a slow sync never counts as the command's silence.
   const envPath = await syncSandbox(host, workspace, api);
+
+  // Cancelled, or the server is stopping. With no record, the call that Pi makes again after a restart starts fresh.
+  if (signal?.aborted) return { kind: 'aborted' };
 
   const operation = CommandOperation.parse({
     record: {
@@ -81,14 +77,14 @@ async function prepare(
     },
     nativeTaskId: api.taskId,
     toolCallId: api.callId,
-    parentToolCallId: binding.parentToolCallId,
-    messageOperationId: native.requestId,
+    parentToolCallId,
+    messageOperationId,
     runId: message.receipt.runId,
     intent,
   });
 
-  await saveCommand(host, operation);
-  await host.reconciler.watch();
+  saveCommand(host.store, operation);
+  host.reconciler.watch();
 
   return { kind: 'fresh', operation, envPath };
 }
@@ -166,20 +162,14 @@ export async function executeCommand(
     return err(new ExecutionError('spawn_error', `Invalid ${issue?.path.join('.') || 'command'}: ${issue?.message}`));
   }
 
-  const prepared = await prepare(host, workspace, api, input.data);
+  const prepared = await prepare(host, workspace, api, input.data, context.abortSignal);
 
   if (prepared.kind === 'blocked') return err(new ExecutionError('unknown', unresolvedReason));
+
+  if (prepared.kind === 'aborted') return err(new ExecutionError('aborted', 'Command was not started'));
   const { operation } = prepared;
 
-  if (operation.record.kind === 'not_started') return err(new ExecutionError('aborted', 'Command was not started'));
-
   if (prepared.kind === 'fresh') {
-    if (context.abortSignal?.aborted) {
-      await markNotStarted(host, operation);
-
-      return err(new ExecutionError('aborted', 'Command was not started'));
-    }
-
     try {
       await dispatchRemoteCommand(
         host.env,
@@ -209,7 +199,9 @@ export async function executeCommand(
 
     return exited(progress, options);
   } catch {
-    await markUncertain(host, operation);
+    // Aborted, the command is still known: a cancel has marked the record itself (command-lifecycle.ts), and after a
+    // stop of the server the replayed call finds the job again.
+    if (!context.abortSignal?.aborted) markUncertain(host, operation);
 
     return err(new ExecutionError('unknown', unresolvedReason));
   }

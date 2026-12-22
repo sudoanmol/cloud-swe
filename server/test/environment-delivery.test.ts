@@ -12,20 +12,21 @@ import { SessionId } from '@cloud-swe/protocol';
 import { ListEnvironmentsResponse } from '@cloud-swe/protocol/environments';
 
 import { putEnvironment, setVariable } from '../src/environments.ts';
-import { memoryStorage } from './fakes.ts';
+import { memoryDb } from './fakes.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
-import { type Call, model, sandboxFile, sandboxRun, waitFor } from './rig.ts';
+import { type Call, model, waitFor } from './rig.ts';
+import { sandboxFile, sandboxRun } from './sandbox-reader.ts';
 
-test('an agent edit replayed after a newer client edit changes nothing', async () => {
-  const storage = memoryStorage();
+test('an agent edit replayed after a newer client edit changes nothing', () => {
+  const db = memoryDb();
 
   const session = { kind: 'session', sessionId: SessionId.parse(crypto.randomUUID()) } as const;
-  await putEnvironment(storage, 'dev');
-  await setVariable(storage, 'dev', 'FOO', 'agent', session, 'call-1');
-  await setVariable(storage, 'dev', 'FOO', 'client', { kind: 'client' });
-  const replay = await setVariable(storage, 'dev', 'FOO', 'agent', session, 'call-1');
+  putEnvironment(db, 'dev');
+  setVariable(db, 'dev', 'FOO', 'agent', session, 'call-1');
+  setVariable(db, 'dev', 'FOO', 'client', { kind: 'client' });
+  const replay = setVariable(db, 'dev', 'FOO', 'agent', session, 'call-1');
   assert.ok(!('error' in replay));
   assert.equal(replay.variables.FOO?.value, 'client');
   assert.deepEqual(replay.variables.FOO?.updatedBy, { kind: 'client' });
@@ -97,18 +98,14 @@ test('environment variables reach agent commands', { timeout: 120_000 }, async (
 
     // An edit reaches the next command, but not one that is already running, even across a restart.
     await api('/v1/environments/dev/variables/FOO', 'PUT', { value: 'two' });
-    // Handled now: it fails when the Worker stops below, before anything awaits it.
-    const running = send('second').catch(() => undefined);
-
+    await rig.accepted(await rig.send(session.id, 'second'));
     await waitFor(() => sandboxFile(session.workspace.id, 'started.txt'));
 
     await api('/v1/environments/dev/variables/FOO', 'PUT', { value: 'three' });
-    const writesBeforeRestart = envWrites().length;
+    assert.equal(envWrites().length, 2);
     await rig.restart();
-    await running;
 
-    // Reads start the restarted Thread, which resumes the run and reattaches to command b; then release b.
-    await api(`/v1/sessions/${session.id}`);
+    // The restarted server resumes the run by itself and reattaches to command b; then release b.
     await sandboxRun(session.workspace.id, 'touch release');
     await waitFor(
       () => api(`/v1/sessions/${session.id}`),
@@ -116,8 +113,11 @@ test('environment variables reach agent commands', { timeout: 120_000 }, async (
     );
 
     assert.match(lastOutput(), /B=two/);
-    assert.equal(writesBeforeRestart, 2);
-    assert.equal(envWrites().length, 2, 'a replayed command reattaches without syncing');
+    assert.equal(
+      rig.requests('POST', /\/commands$/).length,
+      2,
+      'the command from before the restart is not sent again',
+    );
 
     await send('third');
     assert.match(lastOutput(), /C=three/);

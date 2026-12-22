@@ -1,11 +1,10 @@
 /**
  * Path: server/src/github.ts
  * Used by: server/src/{account,auth,credentials}.ts, server/src/sandbox/sync.ts.
- * Purpose: The only GitHub REST client, with the reads and responses more than one caller shares. Also lists the App's installations, mints their tokens, lists the repositories they reach and reads the signed-in account. Never logs or returns a token; failures are GitHubError with a status.
+ * Purpose: The only GitHub client, with the reads and responses more than one caller shares. Also trades a sign-in code for a user token, lists the App's installations, mints their tokens, lists the repositories they reach and reads the signed-in account. Never logs or returns a token; failures are GitHubError with a status.
  */
 
 import type { GitIdentity } from '@cloud-swe/protocol/credentials';
-import type { GithubProfile } from 'better-auth/social-providers';
 import { importPKCS8, SignJWT } from 'jose';
 import { z } from 'zod';
 
@@ -99,8 +98,7 @@ export const GITHUB_TOKEN_MARGIN_MS = 15 * 60 * 1000;
 
 type AppEnv = Pick<Env, 'GITHUB_APP_CLIENT_ID' | 'GITHUB_APP_PRIVATE_KEY'>;
 
-async function appJwt(env: AppEnv): Promise<string | undefined> {
-  if (!env.GITHUB_APP_CLIENT_ID || !env.GITHUB_APP_PRIVATE_KEY) return undefined;
+async function appJwt(env: AppEnv): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
 
   // GitHub allows ten minutes at most; the backdated start covers clock drift.
@@ -113,23 +111,23 @@ async function appJwt(env: AppEnv): Promise<string | undefined> {
 }
 
 /**
- * The installation ID of each account the App is installed on, by lower-case login; empty when no App is configured.
+ * The installation ID of each account the App is installed on, by lower-case login.
  * ponytail: the first 100 installations; follow the Link header if one owner ever has more.
  */
 export async function appInstallations(env: AppEnv): Promise<Map<string, number>> {
-  const jwt = await appJwt(env);
-  const listed = jwt ? await githubJson(GitHubInstallations, jwt, 'GET', '/app/installations?per_page=100') : [];
+  const listed = await githubJson(GitHubInstallations, await appJwt(env), 'GET', '/app/installations?per_page=100');
 
   return new Map(listed.flatMap(({ id, account }) => (account?.login ? [[account.login.toLowerCase(), id]] : [])));
 }
 
 /** A token for every repository the installation was given, with all the App's permissions. */
 export async function mintInstallationToken(env: AppEnv, installation: number) {
-  const jwt = await appJwt(env);
-
-  if (!jwt) throw new GitHubError(0, 'The GitHub App is not configured');
-
-  return githubJson(GitHubInstallationToken, jwt, 'POST', `/app/installations/${installation}/access_tokens`);
+  return githubJson(
+    GitHubInstallationToken,
+    await appJwt(env),
+    'POST',
+    `/app/installations/${installation}/access_tokens`,
+  );
 }
 
 const GitHubRepositories = z.object({
@@ -167,12 +165,43 @@ export async function installationRepositories(token: string) {
   return repositories;
 }
 
-const Profile = z.custom<GithubProfile>((value) => GitHubUser.safeParse(value).success);
+export const githubProfile = (userToken: string) => githubJson(GitHubUser, userToken, 'GET', '/user');
 
-export const githubProfile = (userToken: string) => githubJson(Profile, userToken, 'GET', '/user');
+// A refused code is a 200 whose body has an `error` instead of a token.
+const UserToken = z.object({ access_token: z.string().min(1).optional() });
+
+type Exchange = { code: string; verifier: string; redirectUri: string };
+
+/** The user token a sign-in's one-time code is good for, or undefined when GitHub refuses the code. */
+export async function exchangeUserCode(
+  env: Pick<Env, 'GITHUB_APP_CLIENT_ID' | 'GITHUB_APP_CLIENT_SECRET'>,
+  { code, verifier, redirectUri }: Exchange,
+): Promise<string | undefined> {
+  const response = await fetch('https://github.com/login/oauth/access_token', {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'User-Agent': 'cloud-swe' },
+    body: new URLSearchParams({
+      client_id: env.GITHUB_APP_CLIENT_ID,
+      client_secret: env.GITHUB_APP_CLIENT_SECRET,
+      code,
+      code_verifier: verifier,
+      redirect_uri: redirectUri,
+    }),
+    redirect: 'manual',
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => {
+    throw new GitHubError(0, 'GitHub request failed');
+  });
+
+  const parsed = UserToken.safeParse(await response.json().catch(() => null));
+
+  if (!response.ok || !parsed.success) throw new GitHubError(response.status, `GitHub returned ${response.status}`);
+
+  return parsed.data.access_token;
+}
 
 /** The co-author credit always uses the noreply address, so a private email never reaches a repository or sandbox. */
-export function gitIdentity(profile: GithubProfile): GitIdentity {
+export function gitIdentity(profile: z.output<typeof GitHubUser>): GitIdentity {
   return {
     login: profile.login,
     name: profile.name?.trim() || profile.login,

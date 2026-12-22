@@ -9,9 +9,10 @@ import test from 'node:test';
 
 import { ApiError, ListSessionsResponse } from '@cloud-swe/protocol';
 
-import { createSession, gitWorker } from './git-env.ts';
+import { createSession, gitServer } from './git-env.ts';
 import { FakeGitHub } from './github-fake.ts';
-import { sandboxFile, waitFor } from './rig.ts';
+import { waitFor } from './rig.ts';
+import { sandboxFile } from './sandbox-reader.ts';
 
 test(
   'the initial repo is registered with the session, a dot-named repo gets a usable directory, and an unusable one is refused up front',
@@ -19,8 +20,8 @@ test(
   async () => {
     const fake = await FakeGitHub.create();
     await fake.repo('octo', '.github');
-    const worker = await gitWorker(fake);
-    const { api } = worker;
+    const server = await gitServer(fake);
+    const { api } = server;
 
     try {
       const session = await createSession(api, 'https://github.com/octo/.github');
@@ -39,7 +40,7 @@ test(
       const listed = ListSessionsResponse.parse(await (await api('/v1/sessions')).json());
       assert.equal(listed.sessions.length, 1, 'no half-created session is left behind');
     } finally {
-      await worker.close();
+      await server.close();
     }
   },
 );

@@ -49,7 +49,7 @@ Run and fix until clean:
 - `bun run knip`
 - `bun run test`, which runs every contract and integration test inside Docker. Only one checkout can run it at a time: if it refuses to start because another checkout is running it, wait for that run to finish.
 
-Never run `docker compose` directly for tests: it reads the root `.env` and can reach a real, billed E2B account. Never run `bun run test --e2b` unless the user asks. If the change could pass in Docker and still break on a real sandbox (Git access, the model path, other network hops or E2B behavior), say so under **How it was checked** instead.
+Never run `docker compose` directly for tests: it reads the root `.env` and can reach a real, billed E2B account. Never run `bun run test --e2b` unless the user asks. If the change could pass in Docker and still break on a real sandbox (the headers E2B adds outside the sandbox, the model path, other network hops or E2B behavior), say so under **How it was checked** instead.
 
 ## 5. Commit the rest
 
@@ -71,7 +71,7 @@ gh pr create --base main --title "<commit-style title>" --body-file <file>
 - Write **In short** last, then reread it as the owner would, who hasn't seen the code: what is different for them, in two to four plain sentences.
 - **Before you merge** lists only what the owner must do or decide. Write `None.` rather than padding it.
 - **How it was checked** names the exact commands and what they showed, and what only Docker covered.
-- **Before / after**: for an iOS screen, take it with the T3 device tools (`device_screenshot`, or `agent-device screenshot <png>`). Upload images to the PR; never commit them.
+- **Before / after**: for an iOS screen, take it with `agent-device screenshot <png>` (see [`ios/AGENTS.md`](../../../ios/AGENTS.md)). Upload images to the PR; never commit them.
 
 ## 7. Watch CI
 
@@ -83,4 +83,4 @@ On failure, read the logs with `gh run view <run-id> --log-failed`, reproduce lo
 
 ## 8. Report
 
-Reply with the PR URL, the final CI status, and the PR's **Mergeability**, **In short** and **Before you merge** sections as written. Do not merge the PR or remove the worktree: a push to `main` deploys both Workers.
+Reply with the PR URL, the final CI status, and the PR's **Mergeability**, **In short** and **Before you merge** sections as written. Do not merge the PR or remove the worktree.

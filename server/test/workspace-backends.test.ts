@@ -47,7 +47,7 @@ const creation = SessionCreation.parse({
   createdAt: new Date().toISOString(),
 });
 
-const catalog = '0b6f2a8e-3c1d-4e5f-9a7b-8c6d5e4f3a2b';
+const installation = '0b6f2a8e-3c1d-4e5f-9a7b-8c6d5e4f3a2b';
 
 const run = <Value, Failure>(effect: Effect.Effect<Value, Failure>) => Effect.runPromise(effect);
 
@@ -167,18 +167,18 @@ test('an E2B create is refused only when E2B said so, because anything else may 
     throw failure;
   });
 
-  await assert.rejects(run(provisionWorkspace(e2bEnv, creation, catalog)), { reason: 'refused' });
+  await assert.rejects(run(provisionWorkspace(e2bEnv, creation, installation)), { reason: 'refused' });
 
   failure = new AuthenticationError('bad key');
-  await assert.rejects(run(provisionWorkspace(e2bEnv, creation, catalog)), { reason: 'refused' });
+  await assert.rejects(run(provisionWorkspace(e2bEnv, creation, installation)), { reason: 'refused' });
 
   failure = apiError(500);
-  await assert.rejects(run(provisionWorkspace(e2bEnv, creation, catalog)), { reason: 'unavailable' });
+  await assert.rejects(run(provisionWorkspace(e2bEnv, creation, installation)), { reason: 'unavailable' });
 
   failure = new Error('connection dropped');
-  await assert.rejects(run(provisionWorkspace(e2bEnv, creation, catalog)), { reason: 'unavailable' });
+  await assert.rejects(run(provisionWorkspace(e2bEnv, creation, installation)), { reason: 'unavailable' });
 
-  await assert.rejects(run(provisionWorkspace({ WORKSPACE_BACKEND: 'e2b' }, creation, catalog)), {
+  await assert.rejects(run(provisionWorkspace({ WORKSPACE_BACKEND: 'e2b' }, creation, installation)), {
     reason: 'configuration',
   });
 });
@@ -203,26 +203,26 @@ test('E2B recovery never guesses between sandboxes, or treats a failed lookup as
     return { sandboxId: 'sandbox-new' };
   });
 
-  assert.equal(await run(recoverOrProvisionWorkspace(e2bEnv, creation, catalog)), 'sandbox-1');
+  assert.equal(await run(recoverOrProvisionWorkspace(e2bEnv, creation, installation)), 'sandbox-1');
 
   found = [{ sandboxId: 'sandbox-1' }, { sandboxId: 'sandbox-2' }];
-  await assert.rejects(run(recoverOrProvisionWorkspace(e2bEnv, creation, catalog)), { reason: 'uncertain' });
+  await assert.rejects(run(recoverOrProvisionWorkspace(e2bEnv, creation, installation)), { reason: 'uncertain' });
 
   found = [{ sandboxId: 'sandbox-1' }];
   hasNext = true;
-  await assert.rejects(run(recoverOrProvisionWorkspace(e2bEnv, creation, catalog)), { reason: 'uncertain' });
+  await assert.rejects(run(recoverOrProvisionWorkspace(e2bEnv, creation, installation)), { reason: 'uncertain' });
 
   found = apiError(500);
-  await assert.rejects(run(recoverOrProvisionWorkspace(e2bEnv, creation, catalog)), { reason: 'unavailable' });
+  await assert.rejects(run(recoverOrProvisionWorkspace(e2bEnv, creation, installation)), { reason: 'unavailable' });
   assert.equal(creates, 0, 'nothing was created while the lookup was unsure');
 
   found = [];
   hasNext = false;
-  assert.equal(await run(recoverOrProvisionWorkspace(e2bEnv, creation, catalog)), 'sandbox-new');
+  assert.equal(await run(recoverOrProvisionWorkspace(e2bEnv, creation, installation)), 'sandbox-new');
   assert.equal(creates, 1);
 });
 
-test('E2B sandboxes carry their Catalog ID, and a Catalog lists only its own, from every page, or nothing', async (t) => {
+test('E2B sandboxes carry the ID of their installation, which lists only its own, from every page, or nothing', async (t) => {
   let metadata: Record<string, string> | undefined;
 
   t.mock.method(Sandbox, 'create', async (_template: string, opts: { metadata: Record<string, string> }) => {
@@ -231,8 +231,8 @@ test('E2B sandboxes carry their Catalog ID, and a Catalog lists only its own, fr
     return { sandboxId: 'sandbox-new' };
   });
 
-  await run(provisionWorkspace(e2bEnv, creation, catalog));
-  assert.deepEqual(metadata, { cloudSweWorkspace: id, cloudSweCatalog: catalog });
+  await run(provisionWorkspace(e2bEnv, creation, installation));
+  assert.deepEqual(metadata, { cloudSweWorkspace: id, cloudSweInstallation: installation });
 
   const startedAt = new Date('2026-11-01T00:00:00Z');
 
@@ -242,7 +242,7 @@ test('E2B sandboxes carry their Catalog ID, and a Catalog lists only its own, fr
     startedAt: at,
   });
 
-  // The provider's filter is not trusted: another Catalog's, an unstamped and an undatable sandbox are dropped too.
+  // The provider's filter is not trusted: another installation's, an unstamped and an undatable sandbox are dropped too.
   let pages: (ReturnType<typeof listed>[] | Error)[] = [];
   let query: unknown;
 
@@ -265,20 +265,27 @@ test('E2B sandboxes carry their Catalog ID, and a Catalog lists only its own, fr
   });
 
   pages = [
-    [listed('own-1', { cloudSweCatalog: catalog }), listed('foreign', { cloudSweCatalog: crypto.randomUUID() })],
+    [
+      listed('own-1', { cloudSweInstallation: installation }),
+      listed('foreign', { cloudSweInstallation: crypto.randomUUID() }),
+    ],
     [
       listed('unstamped', { cloudSweWorkspace: id }),
-      listed('undated', { cloudSweCatalog: catalog }, new Date('not a date')),
-      listed('own-2', { cloudSweCatalog: catalog }),
+      listed('undated', { cloudSweInstallation: installation }, new Date('not a date')),
+      listed('own-2', { cloudSweInstallation: installation }),
     ],
   ];
   assert.deepEqual(
-    (await run(listSandboxes(e2bEnv, catalog))).map(({ sandboxId }) => sandboxId),
+    (await run(listSandboxes(e2bEnv, installation))).map(({ sandboxId }) => sandboxId),
     ['own-1', 'own-2'],
   );
-  assert.deepEqual(query, { metadata: { cloudSweCatalog: catalog } });
-  assert.equal((await run(listSandboxes(e2bEnv, catalog)))[0]?.startedAt, startedAt.getTime());
+  assert.deepEqual(query, { metadata: { cloudSweInstallation: installation } });
+  assert.equal((await run(listSandboxes(e2bEnv, installation)))[0]?.startedAt, startedAt.getTime());
 
-  pages = [[listed('own-1', { cloudSweCatalog: catalog })], apiError(500)];
-  await assert.rejects(run(listSandboxes(e2bEnv, catalog)), { reason: 'unavailable' }, 'a failed page fails the list');
+  pages = [[listed('own-1', { cloudSweInstallation: installation })], apiError(500)];
+  await assert.rejects(
+    run(listSandboxes(e2bEnv, installation)),
+    { reason: 'unavailable' },
+    'a failed page fails the list',
+  );
 });

@@ -1,11 +1,12 @@
 import SwiftUI
 import UIKit
 
-/// API key: whether the server has a model key and where it comes from, a secure field that replaces it, and
+/// One provider's API key: whether the server has one and where it comes from, a secure field that replaces it, and
 /// removal with a confirmation. Only a key the person saved can be removed: when the server's own key is in use, the
 /// screen says so and offers none, because deleting would turn that key off for the server too. The key goes to the
 /// server and is cleared from the field as soon as the call returns; nothing on this screen keeps it.
 struct APIKeyScreen: View {
+    let provider: ModelProvider
     let store: ModelKeyStore
 
     /// The first-run flow, whose header counts steps. Opened from Settings, a new chat or a chat, it does not.
@@ -26,9 +27,11 @@ struct APIKeyScreen: View {
     @State private var started = false
     @FocusState private var isFieldFocused: Bool
 
-    private static let keyConsole = URL(string: "https://console.anthropic.com/settings/keys")!
-
-    init(store: ModelKeyStore, isOnboarding: Bool = false, draft: String = "", startsSaving: Bool = false) {
+    init(
+        provider: ModelProvider, store: ModelKeyStore, isOnboarding: Bool = false, draft: String = "",
+        startsSaving: Bool = false
+    ) {
+        self.provider = provider
         self.store = store
         self.isOnboarding = isOnboarding
         self.startsSaving = startsSaving
@@ -50,7 +53,7 @@ struct APIKeyScreen: View {
         .background(DSColor.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .task {
-            await store.refresh()
+            await store.refresh(provider)
             guard startsSaving, !started else { return }
             started = true
             await save()
@@ -61,13 +64,13 @@ struct APIKeyScreen: View {
             Button("Remove key", role: .destructive) { Task { await remove() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("New chats won't run until you add another key.")
+            Text("\(provider.displayName) models won't run until you add another key.")
         }
     }
 
     // MARK: State
 
-    private var status: ModelCredentialStatus? { store.status.value }
+    private var status: ModelCredentialStatus? { store.status(provider).value }
 
     /// A key this person saved, which is the only one there is to remove.
     private var hasSavedKey: Bool {
@@ -86,7 +89,7 @@ struct APIKeyScreen: View {
 
             Spacer(minLength: DSSpacing.sm)
 
-            Text(isOnboarding ? "Step 2 of 2" : "Anthropic key")
+            Text(isOnboarding ? "Step 2 of 2" : "\(provider.displayName) key")
                 .font(isOnboarding ? DSType.detail : DSType.bodyStrong)
                 .foregroundStyle(isOnboarding ? DSColor.textSecondary : DSColor.textPrimary)
                 .lineLimit(1)
@@ -125,10 +128,10 @@ struct APIKeyScreen: View {
                 )
                 .accessibilityHidden(true)
 
-            Text("Add your\nAnthropic key")
+            Text("Add your\n\(provider.displayName) key")
                 .dsScreenTitleStyle()
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel("Add your Anthropic key")
+                .accessibilityLabel("Add your \(provider.displayName) key")
         }
     }
 
@@ -155,7 +158,7 @@ struct APIKeyScreen: View {
     }
 
     @ViewBuilder private var field: some View {
-        switch store.status {
+        switch store.status(provider) {
         case .loading:
             ProgressView()
                 .tint(DSColor.accent)
@@ -169,7 +172,7 @@ struct APIKeyScreen: View {
                 )
 
                 DSSecondaryButton("Try again", style: .outlined) {
-                    Task { await store.refresh() }
+                    Task { await store.refresh(provider) }
                 }
             }
 
@@ -251,9 +254,9 @@ struct APIKeyScreen: View {
     }
 
     private var linkRow: some View {
-        Link(destination: Self.keyConsole) {
+        Link(destination: provider.keyPage) {
             HStack(spacing: DSSpacing.sm) {
-                Text("Get a key at console.anthropic.com")
+                Text("Get a key at \(provider.keyPage.host() ?? "")")
                     .font(DSType.detail)
 
                 Image(systemName: "arrow.up.right")
@@ -264,13 +267,13 @@ struct APIKeyScreen: View {
             .frame(minHeight: DSSize.minTapTarget, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel("Get a key at console.anthropic.com")
+        .accessibilityLabel("Get a key at \(provider.keyPage.host() ?? "")")
     }
 
     // MARK: Bottom
 
     @ViewBuilder private var bottomBar: some View {
-        switch store.status {
+        switch store.status(provider) {
         case .loading, .failed:
             EmptyView()
 
@@ -336,7 +339,7 @@ struct APIKeyScreen: View {
         isSaving = true
         failure = nil
         do {
-            try await store.set(key)
+            try await store.set(key, for: provider)
             isReplacing = false
         } catch is CancellationError {
         } catch {
@@ -351,7 +354,7 @@ struct APIKeyScreen: View {
         isRemoving = true
         failure = nil
         do {
-            try await store.delete()
+            try await store.delete(provider)
         } catch is CancellationError {
         } catch {
             failure = AuthCopy.serviceFailure(error)

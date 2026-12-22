@@ -9,11 +9,12 @@ import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
 import { NOTICE_KIND } from '../src/sessions/notice.ts';
-import { workspaceSettings } from '../src/workspaces/settings.ts';
+import { sandboxTtls } from '../src/workspaces/settings.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
-import { commandIdentity, commandProgress, model, waitFor } from './rig.ts';
+import { model, waitFor } from './rig.ts';
+import { commandIdentity, commandProgress } from './sandbox-reader.ts';
 import { DockerTtl } from './sandbox-tools.ts';
 
 const KEEPALIVE = {
@@ -22,7 +23,9 @@ const KEEPALIVE = {
   COMMAND_RECONCILE_MS: '500',
 };
 
-const IDLE_TTL = workspaceSettings(KEEPALIVE).idleTtlSeconds;
+const { active: ACTIVE_TTL, idle: IDLE_TTL } = sandboxTtls({
+  KEEPALIVE_INTERVAL_SECONDS: Number(KEEPALIVE.KEEPALIVE_INTERVAL_SECONDS),
+});
 
 const NOTICE = 'Your previous sandbox was deleted after a long period of inactivity';
 
@@ -57,10 +60,7 @@ test(
         rig.requests('POST', route).map(({ body }) => DockerTtl.parse(JSON.parse(body)).ttlSeconds);
 
       const resumes = await ttls(/\/resume$/);
-      assert.ok(
-        resumes.length >= 3 && resumes.every((ttl) => ttl === workspaceSettings(KEEPALIVE).ttlSeconds),
-        'resumed every second while active',
-      );
+      assert.ok(resumes.length >= 3 && resumes.every((ttl) => ttl === ACTIVE_TTL), 'resumed every second while active');
 
       // The final renewal fails once and is retried by the same job.
       await waitFor(
@@ -173,21 +173,15 @@ test(
   'a deleted sandbox is replaced once, the model gets one notice that clients never see, and retries do not provision twice',
   { timeout: 90_000 },
   async () => {
-    const rig = await lifecycleRig({ SANDBOX_DELETE_AFTER_DAYS: '0.0000579' });
+    const rig = await lifecycleRig();
 
     try {
       const session = await rig.create();
       const oldId = session.workspace.id;
 
-      // The catalog's alarm deletes a sandbox that saw no activity for the configured time.
-      await waitFor(
-        () => rig.boxState(oldId),
-        (state) => state === 'deleted',
-      );
-      await waitFor(
-        () => rig.session(session.id),
-        (s) => s.workspace.state === 'deleted',
-      );
+      await rig.expire(oldId);
+      assert.equal(await rig.boxState(oldId), 'deleted');
+      assert.equal((await rig.session(session.id)).workspace.state, 'deleted');
 
       const operationId = crypto.randomUUID();
 
@@ -247,14 +241,10 @@ test(
 );
 
 test(
-  'an orphaned command is stopped by the reconcile job after a Worker restart, with no client request',
+  'an orphaned command is stopped by the reconcile job after a restart, with no client request',
   { timeout: 90_000 },
   async () => {
-    const reconcileMs = 5_000;
-
     const rig = await lifecycleRig({
-      // The production interval, which leaves a wide gap between ticks for the restart to land in.
-      COMMAND_RECONCILE_MS: String(reconcileMs),
       COMMAND_STOP_MS: '1500',
       COMMAND_SILENCE_MS: '2500',
     });
@@ -263,7 +253,7 @@ test(
       const session = await rig.create();
       let restarted = false;
 
-      // Every stop marker fails until the old Worker is gone, so only the restarted Worker can stop the command.
+      // Every stop marker fails until the old server is gone, so only the restarted server can stop the command.
       rig.setIntercept(({ path, body }) =>
         !restarted && path.endsWith('/file') && body.includes('.cancel')
           ? new Response('sandbox unreachable', { status: 503 })
@@ -291,13 +281,6 @@ test(
 
       assert.equal(cancelled.status, 503, 'the stop marker could not be written, so the command is orphaned');
 
-      // A restart that cuts a job's tick short leaves the Thread asleep until agents' 30 s deadman alarm. So it lands
-      // between ticks: the Thread's alarm then names the next tick, here at least 2 s away, and during a tick the deadman.
-      await waitFor(
-        async () => ((await rig.nextAlarm(session.id)) ?? 0) - Date.now(),
-        (wait) => wait >= 2_000 && wait <= reconcileMs,
-      );
-
       await rig.restart(async () => {
         restarted = true;
       });
@@ -315,7 +298,7 @@ test(
 );
 
 test(
-  'a message for a running sandbox never shows it as starting while the Catalog checks it',
+  'a message for a running sandbox never shows it as starting while the server checks it',
   { timeout: 60_000 },
   async () => {
     const rig = await lifecycleRig();
@@ -352,7 +335,7 @@ test(
 );
 
 test(
-  'a tool call during a run resumes a sandbox the Catalog has seen stopped, instead of failing',
+  'a tool call during a run resumes a sandbox the server has seen stopped, instead of failing',
   { timeout: 60_000 },
   async () => {
     const rig = await lifecycleRig({ SANDBOX_STATE_CACHE_MS: '200' });

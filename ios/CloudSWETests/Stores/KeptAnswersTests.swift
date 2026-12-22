@@ -37,18 +37,18 @@ struct KeptAnswersTests {
         let names = SampleState.chats.environments.map(\.name)
         #expect(!names.isEmpty)
         folder.kept.write(names, as: .environments)
-        folder.kept.write(Sample.credential(.worker), as: .modelKey)
+        folder.kept.write([Sample.credential(.server)], as: .modelKeys)
         #expect(folder.kept.read(.environments, as: [String].self) == names)
-        #expect(folder.kept.read(.modelKey, as: ModelCredentialStatus.self) == Sample.credential(.worker))
+        #expect(folder.kept.read(.modelKeys, as: [ModelCredentialStatus].self) == [Sample.credential(.server)])
         // Nothing was kept under this name, and a file that reads as another type is no answer.
         #expect(folder.kept.read(.account, as: GitHubAccount.self) == nil)
-        #expect(folder.kept.read(.modelKey, as: [String].self) == nil)
+        #expect(folder.kept.read(.modelKeys, as: [String].self) == nil)
 
         folder.kept.forget()
-        #expect(folder.kept.read(.modelKey, as: ModelCredentialStatus.self) == nil)
+        #expect(folder.kept.read(.modelKeys, as: [ModelCredentialStatus].self) == nil)
 
-        KeptAnswers.none.write(Sample.credential(), as: .modelKey)
-        #expect(KeptAnswers.none.read(.modelKey, as: ModelCredentialStatus.self) == nil)
+        KeptAnswers.none.write([Sample.credential()], as: .modelKeys)
+        #expect(KeptAnswers.none.read(.modelKeys, as: [ModelCredentialStatus].self) == nil)
     }
 
     @Test func aWriteAfterForgettingKeepsNothingForTheNextSignIn() {
@@ -56,12 +56,12 @@ struct KeptAnswersTests {
         let ended = folder.kept
         let copy = ended
         ended.forget()
-        copy.write(Sample.credential(), as: .modelKey)
+        copy.write([Sample.credential()], as: .modelKeys)
         // The next sign-in opens the same folder with a value of its own, and finds nothing of the last one.
         let next = KeptAnswers(directory: ended.directory)
-        #expect(next.read(.modelKey, as: ModelCredentialStatus.self) == nil)
-        next.write(Sample.credential(.worker), as: .modelKey)
-        #expect(next.read(.modelKey, as: ModelCredentialStatus.self) == Sample.credential(.worker))
+        #expect(next.read(.modelKeys, as: [ModelCredentialStatus].self) == nil)
+        next.write([Sample.credential(.server)], as: .modelKeys)
+        #expect(next.read(.modelKeys, as: [ModelCredentialStatus].self) == [Sample.credential(.server)])
     }
 }
 
@@ -71,37 +71,37 @@ struct KeptSettingsTests {
     @Test func theModelKeyShowsAtOnceAndChangesOnlyWhenTheServerSaysOtherwise() async throws {
         let folder = KeptFolder()
         var state = SampleState()
-        state.modelCredential = Sample.credential(.noKey)
+        state.modelKeys = [:]
         let service = SampleService(state)
         let first = ModelKeyStore(service: service, kept: folder.kept)
-        #expect(first.status == .loading)
+        #expect(first.status(.google) == .loading)
         await first.refresh()
 
         let second = ModelKeyStore(service: service, kept: folder.kept)
-        #expect(second.status == .loaded(Sample.credential(.noKey)))
-        #expect(second.needsKey)
+        #expect(second.status(.google) == .loaded(Sample.credential(.noKey, for: .google)))
+        #expect(second.needsKey(.google))
         // The same answer redraws nothing.
-        let same = await redraws({ _ = second.status }, during: { await second.refresh() })
+        let same = await redraws({ _ = second.status(.google) }, during: { await second.refresh() })
         #expect(!same)
         // A key saved on another device shows after the next read, and is what the next launch starts with.
-        service.update { $0.modelCredential = Sample.credential(.client) }
-        let different = await redraws({ _ = second.status }, during: { await second.refresh() })
+        service.update { $0.modelKeys[.google] = .client }
+        let different = await redraws({ _ = second.status(.google) }, during: { await second.refresh() })
         #expect(different)
-        #expect(ModelKeyStore(service: service, kept: folder.kept).status == .loaded(Sample.credential(.client)))
+        #expect(ModelKeyStore(service: service, kept: folder.kept).status(.google) == .loaded(Sample.credential(.client, for: .google)))
     }
 
     @Test func aKeySavedHereIsKeptToo() async throws {
         let folder = KeptFolder()
         var state = SampleState()
-        state.modelCredential = Sample.credential(.noKey)
+        state.modelKeys = [:]
         let service = SampleService(state)
         let store = ModelKeyStore(service: service, kept: folder.kept)
         await store.refresh()
-        try await store.set("sk-ant-marker")
+        try await store.set("sk-ant-marker", for: .anthropic)
         let next = ModelKeyStore(service: service, kept: folder.kept)
-        #expect(next.status.value?.source == .known(.client))
+        #expect(next.status(.anthropic).value?.source == .known(.client))
         // The status is kept, never the key.
-        let file = try #require(folder.kept.directory).appending(path: "model-key.json")
+        let file = try #require(folder.kept.directory).appending(path: "model-keys.json")
         #expect(try !String(contentsOf: file, encoding: .utf8).contains("sk-ant-marker"))
     }
 

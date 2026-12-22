@@ -9,11 +9,13 @@ struct NewChatScreen: View {
     @Environment(Navigator.self) private var navigator
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @DefaultModelChoice private var modelChoice
+    @DefaultModelChoice private var storedChoice
 
     @State private var isNamingBranch = false
     @State private var branchText = ""
     @State private var branchProblem: String?
+
+    private var modelChoice: ModelChoice { model.catalogue.offered(storedChoice) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -36,8 +38,8 @@ struct NewChatScreen: View {
                             .foregroundStyle(DSColor.statusError)
                             .padding(.horizontal, DSSpacing.screenMargin)
                     }
-                    if model.modelKey.needsKey {
-                        MissingKeyBanner(action: addKey)
+                    if model.modelKeys.needsKey(modelChoice.provider) {
+                        MissingKeyBanner(provider: modelChoice.provider, action: addKey)
                             .padding(.horizontal, DSSpacing.screenMargin)
                     }
                     // At accessibility sizes a docked composer fills the sheet and covers all of the above.
@@ -66,7 +68,8 @@ struct NewChatScreen: View {
             Button("Default branch") { model.branch = nil }
             Button("Cancel", role: .cancel) {}
         }
-        .task { await model.modelKey.refresh() }
+        .task { await model.catalogue.refresh() }
+        .task { await model.modelKeys.refresh() }
         .task { await model.environments.environments.refresh() }
     }
 
@@ -85,7 +88,7 @@ struct NewChatScreen: View {
 
     private var composer: some View {
         ComposerView(
-            model: model.composer, context: .newChat, modelName: modelChoice.id.displayName,
+            model: model.composer, context: .newChat, modelName: model.catalogue.name(of: modelChoice),
             modelEffort: modelChoice.effort?.displayName, placeholder: "Describe a task…"
         )
         .padding(.horizontal, DSSpacing.dockMargin)
@@ -111,13 +114,14 @@ struct NewChatScreen: View {
 
     /// The API key screen is pushed on the tab, which closes this sheet. The draft and the choices are kept.
     private func addKey() {
-        navigator.open(.apiKey)
+        navigator.open(.apiKey(modelChoice.provider))
     }
 }
 
-/// The missing-key banner: a chat can't start without a model key, and the whole banner is the way to add one.
+/// The missing-key banner: a chat can't start without a key for its model's provider, and the whole banner is the way to add one.
 private struct MissingKeyBanner: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let provider: ModelProvider
     let action: () -> Void
 
     var body: some View {
@@ -129,7 +133,7 @@ private struct MissingKeyBanner: View {
                 Image(systemName: "key")
                     .font(DSType.body)
                     .accessibilityHidden(true)
-                Text("No Anthropic key")
+                Text("No \(provider.displayName) key")
                     .font(DSType.detail)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)

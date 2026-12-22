@@ -15,7 +15,9 @@ final class AppModel {
     /// list tells when a chat is archived.
     let requests: InboxRequests
     let environments: EnvironmentStore
-    let modelKey: ModelKeyStore
+    /// The models the server offers, read when the app opens and each time a picker does.
+    let catalogue: ModelCatalogue
+    let modelKeys: ModelKeyStore
     /// The GitHub login and picture, read when Settings first appears and kept on the phone between launches.
     let account: AccountStore
     /// The repositories the GitHub App reaches, read when the new chat's picker opens.
@@ -37,13 +39,15 @@ final class AppModel {
         sessions = SessionListStore(service: service, kept: kept)
         requests = InboxRequests(service: service, sessions: sessions)
         environments = EnvironmentStore(service: service, kept: kept)
-        modelKey = ModelKeyStore(service: service, kept: kept)
+        catalogue = ModelCatalogue(service: service, kept: kept)
+        modelKeys = ModelKeyStore(service: service, kept: kept)
         account = AccountStore(service: service, kept: kept, fetchAvatar: fetchAvatar)
         repositories = RepositoriesStore(service: service)
         search = SearchModel(store: sessions)
         outbox = Outbox(service: service, directory: outboxDirectory)
         newChat = NewChatModel(
-            environments: environments, modelKey: modelKey, sessions: sessions, outbox: outbox, drafts: drafts)
+            environments: environments, catalogue: catalogue, modelKeys: modelKeys, sessions: sessions, outbox: outbox,
+            drafts: drafts)
         // An explicit sign-out also forgets what this phone kept of the account; a refused token does not, so the
         // messages it left unsent go out after the next sign-in.
         let readState = readState
@@ -65,7 +69,8 @@ final class AppModel {
     /// The chat's model, made the first time the chat is opened.
     func chat(_ id: SessionID) -> ChatModel {
         if let chat = chats[id] { return chat }
-        let chat = ChatModel(id: id, service: service, sessions: sessions, outbox: outbox, drafts: drafts)
+        let chat = ChatModel(
+            id: id, service: service, catalogue: catalogue, sessions: sessions, outbox: outbox, drafts: drafts)
         chats[id] = chat
         return chat
     }
@@ -94,9 +99,10 @@ final class AppModel {
         outbox.retryNow()
         async let lists: Void = sessions.refreshLoaded()
         async let environments: Void = reload(environments.environments)
-        async let key: Void = reloadKey()
+        async let models: Void = reloadModels()
+        async let keys: Void = reloadKeys()
         async let account: Void = reloadAccount()
-        _ = await (lists, environments, key, account)
+        _ = await (lists, environments, models, keys, account)
     }
 
     private func reload<Row: Identifiable & Sendable & Equatable>(_ list: RemoteList<Row>) async {
@@ -107,8 +113,12 @@ final class AppModel {
         if account.error != nil { await account.refresh() }
     }
 
-    private func reloadKey() async {
-        if modelKey.error != nil { await modelKey.refresh() }
+    private func reloadModels() async {
+        if catalogue.error != nil { await catalogue.refresh() }
+    }
+
+    private func reloadKeys() async {
+        if modelKeys.error != nil { await modelKeys.refresh() }
     }
 
     static var outboxDirectory: URL {

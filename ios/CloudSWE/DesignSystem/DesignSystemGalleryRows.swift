@@ -63,7 +63,7 @@ struct DSRowsGalleryView: View {
                         )
                         DSSettingsRow(
                             title: "Default model",
-                            value: "Opus 5.5 · Medium",
+                            value: "Opus 5.6 · High",
                             badgeSystemImage: "star",
                             badgeTone: .model,
                             showsSeparator: true
@@ -148,7 +148,7 @@ struct DSComposerGalleryView: View {
                         DSComposerShell(
                             text: $emptyDraft,
                             placeholder: "Steer the agent…",
-                            modelName: "Opus 5.5",
+                            modelName: "Opus 5.6",
                             modelEffort: "Medium",
                             trailingAction: .stop,
                             onAdd: {},
@@ -173,7 +173,7 @@ struct DSComposerGalleryView: View {
                         DSComposerShell(
                             text: $typedDraft,
                             placeholder: "Steer the agent…",
-                            modelName: "Opus 5.5",
+                            modelName: "Opus 5.6",
                             modelEffort: "Medium",
                             attachments: attachments,
                             trailingAction: .sendEnabled,
@@ -194,7 +194,7 @@ struct DSComposerGalleryView: View {
                     DSComposerShell(
                         text: $voiceDraft,
                         placeholder: "Reply…",
-                        modelName: "Opus 5.5",
+                        modelName: "Opus 5.6",
                         modelEffort: "Medium",
                         mode: .listening(
                             DSVoiceWaveTrack(

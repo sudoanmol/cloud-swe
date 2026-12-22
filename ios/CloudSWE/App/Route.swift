@@ -7,7 +7,7 @@ nonisolated enum Route: Hashable, Sendable {
     /// A chat being started, named by the start's operation ID, until the started chat takes its place
     /// (`Navigator.handOver(starting:to:)`).
     case startingChat(OperationID)
-    case apiKey
+    case apiKey(ModelProvider)
     case environment(name: String)
     /// One tool call's full output, named by its transcript entry.
     case commandOutput(SessionID, EntryID)

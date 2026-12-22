@@ -9,9 +9,8 @@ import test from 'node:test';
 
 import { type Entry, HistoryResponse, type SentMessage } from '@cloud-swe/protocol';
 import type { EntryRecord } from '@earendil-works/pi-durable';
-import type { Response as WorkerResponse } from 'miniflare';
 
-import { USER_MESSAGE_KIND } from '../src/sessions/attachments.ts';
+import { USER_MESSAGE_KIND } from '../src/sessions/image-refs.ts';
 import { sentMessages } from '../src/sessions/sent.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
@@ -96,7 +95,7 @@ function held(rig: Rig) {
 
   rig.setAnswer(
     (body, request) =>
-      new Promise<WorkerResponse>((resolve) => {
+      new Promise<Response>((resolve) => {
         const answer = (calls: Call[] = [], text?: string) =>
           resolve(modelAnswer(model.id, calls, text === undefined ? {} : { text }));
 

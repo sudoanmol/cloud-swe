@@ -8,11 +8,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { ListSessionsResponse, Session } from '@cloud-swe/protocol';
-import type { AgentChange } from '@earendil-works/pi-durable';
-import type { Response as WorkerResponse } from 'miniflare';
 import { z } from 'zod';
 
-import { chooseModel, effortOf } from '../src/sessions/models.ts';
+import { effortOf } from '../src/sessions/models.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
 import { type Call, callApi, type Json, model, waitFor } from './rig.ts';
@@ -34,21 +32,21 @@ test('a session runs at high effort until a PATCH picks another model or effort,
 
   try {
     const session = await rig.create();
-    assert.deepEqual(session.model, { provider: 'anthropic', id: 'claude-sonnet-5-5', effort: 'high' });
+    assert.deepEqual(session.model, { provider: 'anthropic', id: 'claude-sonnet-5-6', effort: 'high' });
 
     await rig.accepted(await rig.send(session.id, 'First'));
     await rig.settled(session.id);
-    assert.deepEqual(requested(rig.bodies.at(-1)), { model: 'claude-sonnet-5-5', effort: 'high' });
+    assert.deepEqual(requested(rig.bodies.at(-1)), { model: 'claude-sonnet-5-6', effort: 'high' });
 
     const patch = (body: Json) => callApi(rig.base(), `/v1/sessions/${session.id}`, 'PATCH', body);
-    const opus = { provider: 'anthropic', id: 'claude-opus-5-5', effort: 'max' };
+    const opus = { provider: 'anthropic', id: 'claude-opus-5-6', effort: 'max' };
     const changed = await patch({ model: opus });
     assert.equal(changed.status, 200, await changed.clone().text());
     assert.deepEqual(Session.parse(await changed.json()).model, opus);
 
     await rig.accepted(await rig.send(session.id, 'Second'));
     await rig.settled(session.id);
-    assert.deepEqual(requested(rig.bodies.at(-1)), { model: 'claude-opus-5-5', effort: 'max' });
+    assert.deepEqual(requested(rig.bodies.at(-1)), { model: 'claude-opus-5-6', effort: 'max' });
 
     // A model without an effort keeps the effort; a title rides along.
     const haiku = await patch({ title: 'Cheaper', model: { provider: 'anthropic', id: 'claude-haiku-5-5' } });
@@ -72,13 +70,13 @@ test('a session runs at high effort until a PATCH picks another model or effort,
     const low = await callApi(rig.base(), '/v1/sessions', 'POST', {
       operationId: crypto.randomUUID(),
       template: 'base',
-      model: { provider: 'anthropic', id: 'claude-opus-5-5', effort: 'low' },
+      model: { provider: 'anthropic', id: 'claude-opus-5-6', effort: 'low' },
       repo: { url: 'https://github.com/Octo/Hello.git' },
     });
 
     assert.equal(low.status, 201, await low.clone().text());
     const created = z.object({ session: Session }).parse(await low.json()).session;
-    assert.deepEqual(created.model, { provider: 'anthropic', id: 'claude-opus-5-5', effort: 'low' });
+    assert.deepEqual(created.model, { provider: 'anthropic', id: 'claude-opus-5-6', effort: 'low' });
 
     const listed = ListSessionsResponse.parse(await (await rig.api('/v1/sessions')).json()).sessions;
     assert.deepEqual(listed.find((summary) => summary.id === created.id)?.baseRepo, {
@@ -97,7 +95,7 @@ test('a model change reaches the next model request of a run already going', { t
 
   rig.setAnswer(
     (body, request) =>
-      new Promise<WorkerResponse>((resolve) => {
+      new Promise<Response>((resolve) => {
         const finish = (calls: Call[] = []) => resolve(modelAnswer(model.id, calls));
         held.push({ body, finish });
         request.signal.addEventListener('abort', () => finish(), { once: true });
@@ -108,42 +106,23 @@ test('a model change reaches the next model request of a run already going', { t
     const session = await rig.create();
     await rig.accepted(await rig.send(session.id, 'Run a command'));
     const first = await waitFor(async () => held[0]);
-    assert.deepEqual(requested(first.body), { model: 'claude-sonnet-5-5', effort: 'high' });
+    assert.deepEqual(requested(first.body), { model: 'claude-sonnet-5-6', effort: 'high' });
 
     // The run is waiting on the model; its tool call comes back after the change.
-    const opus = { provider: 'anthropic', id: 'claude-opus-5-5', effort: 'xhigh' };
+    const opus = { provider: 'anthropic', id: 'claude-opus-5-6', effort: 'xhigh' };
     const changed = await callApi(rig.base(), `/v1/sessions/${session.id}`, 'PATCH', { model: opus });
     assert.equal(changed.status, 200, await changed.clone().text());
     assert.equal((await rig.session(session.id)).run.kind, 'running');
     first.finish([rig.bash('true')]);
 
     const second = await waitFor(async () => held[1]);
-    assert.deepEqual(requested(second.body), { model: 'claude-opus-5-5', effort: 'xhigh' });
+    assert.deepEqual(requested(second.body), { model: 'claude-opus-5-6', effort: 'xhigh' });
     second.finish();
     assert.equal((await rig.settled(session.id)).run.kind, 'completed');
   } finally {
     for (const pending of held) pending.finish();
     await rig.close();
   }
-});
-
-test('a model change without an effort writes the effort the conversation holds', async () => {
-  const written: AgentChange[] = [];
-
-  const fake = {
-    agent: async () => ({ thinkingLevel: 'xhigh' }),
-    configure: async (change: AgentChange) => {
-      written.push(change);
-    },
-  };
-
-  await chooseModel(fake, { provider: 'anthropic', id: 'claude-haiku-5-5' });
-  await chooseModel(fake, { provider: 'anthropic', id: 'claude-haiku-5-5', effort: 'low' });
-
-  assert.deepEqual(written, [
-    { model: { provider: 'anthropic', modelId: 'claude-haiku-5-5' }, thinkingLevel: 'xhigh' },
-    { model: { provider: 'anthropic', modelId: 'claude-haiku-5-5' }, thinkingLevel: 'low' },
-  ]);
 });
 
 test('an effort outside the protocol is corruption, never read as another', () => {

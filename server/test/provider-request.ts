@@ -1,6 +1,6 @@
 /**
  * Path: server/test/provider-request.ts
- * Used by: server/test/{background-recovery.test,background.test,codemode.test,command-recovery.test,e2b-live.test,environment-delivery.test,github-access.test,github-live.test,interaction.test,lifecycle-rig,lifecycle.test,network-secrets.test,rewind.test,secret-requests.test,tools.test,web.test}.ts.
+ * Used by: server/test/{background-recovery.test,background.test,codemode.test,command-recovery.test,e2b-live.test,environment-delivery.test,github-access.test,github-live.test,interaction.test,killed-server,lifecycle-rig,lifecycle.test,network-secrets.test,rewind.test,secret-requests.test,tools.test,web.test}.ts.
  * Purpose: Reads tool results out of a captured model request, for tests that assert what the model was told.
  */
 

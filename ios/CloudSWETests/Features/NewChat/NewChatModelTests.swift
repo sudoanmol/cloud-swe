@@ -20,8 +20,8 @@ final class NewChatRig {
         outbox = Outbox(service: service, directory: directory, sleep: sleep)
         defaults = try #require(UserDefaults(suiteName: suite))
         model = NewChatModel(
-            environments: EnvironmentStore(service: service), modelKey: ModelKeyStore(service: service),
-            sessions: SessionListStore(service: service, now: { Sample.now }), outbox: outbox, drafts: drafts,
+            environments: EnvironmentStore(service: service), catalogue: ModelCatalogue(service: service),
+            modelKeys: ModelKeyStore(service: service), sessions: SessionListStore(service: service, now: { Sample.now }), outbox: outbox, drafts: drafts,
             defaults: defaults)
         navigator.follow(model)
     }
@@ -81,8 +81,8 @@ struct NewChatModelTests {
         #expect(rig.created.count == 1)
         #expect(request.environment == "staging")
         #expect(request.repo == InitialRepo(url: "https://github.com/sudoanmol/cloud-swe", branch: "main"))
-        // The effort is sent even for the default: the server's own default is high.
-        #expect(request.model == ModelChoice(id: .opus, effort: .medium))
+        // The model and effort on screen are sent even when they are the defaults.
+        #expect(request.model == Sample.opus(.high))
 
         let message = try #require(rig.sent.first)
         #expect(message.request.text == "Add a retry.")
@@ -121,16 +121,27 @@ struct NewChatModelTests {
 
     @Test func startsWithTheStoredModel() async throws {
         let rig = try NewChatRig()
-        rig.defaults.set(ModelID.sonnet.rawValue, forKey: SettingsDefaults.modelKey)
+        rig.defaults.set("claude-sonnet-5-6", forKey: SettingsDefaults.modelKey)
         rig.defaults.set(ThinkingEffort.xhigh.rawValue, forKey: SettingsDefaults.effortKey)
         try await rig.send()
-        #expect(rig.created.first?.model == ModelChoice(id: .sonnet, effort: .xhigh))
+        #expect(rig.created.first?.model == Sample.sonnet(.xhigh))
         #expect(rig.created.first?.repo == nil)
         #expect(rig.created.first?.environment == nil)
     }
 
-    @Test func anUnknownStoredModelFallsBackToTheDefault() {
-        #expect(ModelChoice(storedModel: "claude-9", storedEffort: "extreme") == ModelChoice(id: .opus, effort: .medium))
+    @Test func aStoredModelTheServerDroppedStartsOnTheProvidersFirstAtTheSameEffort() async throws {
+        let rig = try NewChatRig()
+        rig.defaults.set("claude-sonnet-5-5", forKey: SettingsDefaults.modelKey)
+        rig.defaults.set(ThinkingEffort.low.rawValue, forKey: SettingsDefaults.effortKey)
+        await rig.model.catalogue.refresh()
+        try await rig.send()
+        #expect(rig.created.first?.model == Sample.opus(.low))
+    }
+
+    @Test func withoutAKnownStoredModelStartsOnOpusAtHigh() throws {
+        let start = Sample.opus(.high)
+        #expect(try ModelChoice(defaults: NewChatRig().defaults) == start)
+        #expect(ModelChoice(storedProvider: "mistral", storedModel: "large", storedEffort: "extreme") == start)
     }
 
     @Test func anotherRepositoryStartsAtItsDefaultBranch() throws {
@@ -142,14 +153,16 @@ struct NewChatModelTests {
         #expect(rig.model.branch == nil)
     }
 
-    @Test func withoutAModelKeyNothingIsCreatedAndTheDraftStays() async throws {
-        var state = SampleState.chats
-        state.modelCredential = Sample.credential(.disabled)
-        let rig = try NewChatRig(state)
-        await rig.model.modelKey.refresh()
+    /// The sample account has an Anthropic key only.
+    @Test func withoutAKeyForItsProviderNothingIsCreatedAndTheDraftStays() async throws {
+        let rig = try NewChatRig()
+        rig.defaults.set("google", forKey: SettingsDefaults.providerKey)
+        rig.defaults.set("gemini-4-carbon", forKey: SettingsDefaults.modelKey)
+        await rig.model.modelKeys.refresh()
         rig.model.composer.text = "Add a retry."
         rig.model.composer.send(in: .newChat)
         try await waitUntil { rig.model.composer.notice != nil }
+        #expect(rig.model.composer.notice == "Add your Google API key to start a chat.")
         #expect(rig.model.composer.text == "Add a retry.")
         #expect(rig.created.isEmpty)
     }

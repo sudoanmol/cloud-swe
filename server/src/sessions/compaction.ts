@@ -1,6 +1,6 @@
 /**
  * Path: server/src/sessions/compaction.ts
- * Used by: server/src/sessions/{projection,thread}.ts.
+ * Used by: server/src/sessions/{controller,projection}.ts.
  * Purpose: Starts a conversation's compaction, and projects Pi's live compaction task and newest compaction failure onto the session, with fixed safe messages only.
  */
 
@@ -8,18 +8,17 @@ import type { Session } from '@cloud-swe/protocol';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import { estimateMessageTokens } from '@earendil-works/pi-ai/utils/estimate';
 import { type ContextView, DEFAULT_COMPACTION_POLICY, LiveDoc } from '@earendil-works/pi-durable';
-import type { PiHarness } from 'agents/harness/pi';
 
 import { failure, type Result, success } from '../errors.ts';
+import type { LocalPiHarness } from '../pi-harness.ts';
 import { failureFromDetail } from './failures.ts';
-import { requireConversation } from './pi.ts';
 
 /** The conversation's running compaction and its newest compaction failure. */
 export async function compactionState(
-  harness: PiHarness,
+  harness: LocalPiHarness,
   conversationId: string,
 ): Promise<Pick<Session, 'compaction' | 'compactionFailure'>> {
-  const conversation = await requireConversation(harness, conversationId);
+  const conversation = await harness.requireConversation(conversationId);
 
   // A document draft does not outlive its transaction, so copy out plain values.
   const live = await conversation.commit(async (tx) => {
@@ -64,13 +63,13 @@ function messageTokens(view: ContextView): number {
 
 /** Starts compacting the conversation. Pi summarizes while it keeps working. */
 export async function startCompaction(
-  harness: PiHarness,
+  harness: LocalPiHarness,
   conversationId: string,
   instructions: string | undefined,
 ): Promise<Result<null>> {
   if ((await compactionState(harness, conversationId)).compaction) return failure('compaction_running');
 
-  const conversation = await requireConversation(harness, conversationId);
+  const conversation = await harness.requireConversation(conversationId);
 
   if (messageTokens(await conversation.context(BG)) < MIN_COMPACT_TOKENS) return failure('nothing_to_compact');
   await conversation.compact(instructions, BG);

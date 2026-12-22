@@ -2,24 +2,19 @@
   "name": "server",
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev -c wrangler.jsonc -c wrangler.codemode.jsonc --env-file ../.env",
+    "dev": "bun --watch --env-file=../.env src/index.ts",
+    "start": "bun src/index.ts",
     "typecheck": "bun check",
-    "build:test": "wrangler deploy -c wrangler.codemode.jsonc --dry-run --outdir dist/codemode && wrangler deploy --dry-run --outdir dist",
-    "test": "bun ../scripts/server-test.mjs",
-    "deploy": "wrangler deploy -c wrangler.codemode.jsonc --minify && wrangler deploy --minify",
-    "e2b:template": "bun --env-file=../.env scripts/e2b-template.ts",
-    "cf-typegen": "wrangler types --env-interface CloudflareBindings"
+    "test": "bun test --parallel --timeout 60000 ./test",
+    "e2b:template": "bun --env-file=../.env scripts/e2b-template.ts"
   },
   "dependencies": {
     "@cloud-swe/protocol": "workspace:*",
-    "@earendil-works/chord": "1.10.0",
-    "@earendil-works/pi-ai": "1.10.0",
-    "@earendil-works/pi-codemode": "1.10.0",
-    "@earendil-works/pi-durable": "1.10.0",
-    "@earendil-works/pi-schema": "1.10.0",
-    "@earendil-works/pi-telemetry": "1.10.0",
-    "agents": "0.36.2",
-    "better-auth": "1.7.30",
+    "@earendil-works/chord": "1.11.0",
+    "@earendil-works/pi-ai": "1.11.0",
+    "@earendil-works/pi-codemode": "1.11.0",
+    "@earendil-works/pi-durable": "1.11.0",
+    "@earendil-works/pi-schema": "1.11.0",
     "e2b": "2.68.0",
     "effect": "4.2.1",
     "hono": "5.0.3",
@@ -27,8 +22,6 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261211.1",
-    "miniflare": "5.20261208.1",
-    "wrangler": "4.173.1"
+    "@types/bun": "1.4.5"
   }
 }

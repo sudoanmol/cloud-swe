@@ -30,7 +30,6 @@ export const OpenCommandRecord = z.discriminatedUnion('kind', [
 
 export const CommandRecord = z.discriminatedUnion('kind', [
   ...OpenCommandRecord.options,
-  z.strictObject({ kind: z.literal('not_started'), identity: CommandIdentity, reason: z.string().min(1) }),
   z.strictObject({
     ...commandOutput,
     kind: z.literal('exited'),

@@ -1,7 +1,7 @@
 /**
  * Path: server/src/sandbox/command-lifecycle.ts
- * Used by: server/src/sandbox/commands.ts, server/src/sessions/{background,keep-alive,projection,thread,workspace-ready}.ts, server/src/tools/{background,registry}.ts.
- * Purpose: Ends remote commands truthfully: interrupting them, finding what blocks a session, and the durable job that stops orphans no live Pi tool call owns.
+ * Used by: server/src/sandbox/commands.ts, server/src/sessions/{background,cancellation,controller,host,keep-alive,projection,workspace-ready}.ts, server/src/tools/{background,registry,scripts}.ts.
+ * Purpose: Ends remote commands truthfully: interrupting them, finding what blocks a session, and the job that stops orphans no live Pi tool call owns.
  */
 
 import type { Session } from '@cloud-swe/protocol';
@@ -9,14 +9,13 @@ import type { WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import type { CommandOperation } from '@cloud-swe/protocol/tools';
 import { Effect } from 'effect';
 
-import { PollingJob } from '../polling-job.ts';
-import { timingSettings } from '../workspaces/settings.ts';
+import { Job } from '../scheduler.ts';
 import { endBackgroundOfDeletedSandbox } from './background.ts';
 import {
-  commandOperations,
   isOpen,
   markLost,
   markUncertain,
+  openCommands,
   pollCommand,
   requestInterruption,
   deletedReason,
@@ -31,7 +30,7 @@ export async function interruptCommand(
   workspace: WorkspaceRecord,
   initial: CommandOperation,
 ): Promise<boolean> {
-  const operation = await requestInterruption(host, initial);
+  const operation = requestInterruption(host, initial);
 
   if (!isOpen(operation)) return true;
 
@@ -49,14 +48,14 @@ export async function interruptCommand(
 
     return !isOpen(stopped);
   } catch {
-    await markUncertain(host, operation);
+    markUncertain(host, operation);
 
     return false;
   }
 }
 
 export async function interruptCommands(host: ToolHost, messageIds: readonly string[]): Promise<boolean> {
-  const commands = (await commandOperations(host)).filter((op) => messageIds.includes(op.messageOperationId));
+  const commands = openCommands(host.store).filter((op) => messageIds.includes(op.messageOperationId));
 
   if (commands.length === 0) return true;
   const workspace = await toolWorkspace(host);
@@ -68,7 +67,7 @@ export async function interruptCommands(host: ToolHost, messageIds: readonly str
 // Open commands are read first: almost always there are none, and then no conversation's live state is scanned. A record
 // is saved only once Pi owns its task, so reading the records before the owners can't take a new one for an orphan.
 async function commandBlocker(host: ToolHost) {
-  const operations = await commandOperations(host);
+  const operations = openCommands(host.store);
 
   if (operations.length === 0) return undefined;
   const owned = await liveTaskIds(host);
@@ -86,9 +85,9 @@ export async function assertResolvedCommands(host: ToolHost): Promise<void> {
   if (await hasUnresolvedCommands(host)) throw new Error(unresolvedReason);
 }
 
-// Called outside DO admission locks. Pi has already moved on from these, so stop them and never start a replacement.
+// Called outside any admission. Pi has already moved on from these, so stop them and never start a replacement.
 async function reconcileCommands(host: ToolHost): Promise<void> {
-  const operations = await commandOperations(host);
+  const operations = openCommands(host.store);
 
   if (operations.length === 0) return;
   const owned = await liveTaskIds(host);
@@ -103,15 +102,15 @@ async function reconcileCommands(host: ToolHost): Promise<void> {
  * The sandbox was deleted, so every open command's process is gone, background ones included. They end now,
  * truthfully. Returns whether a background command ended, which no Pi commit reports.
  */
-export async function endCommandsOfDeletedSandbox(host: ToolHost): Promise<boolean> {
-  await Promise.all((await commandOperations(host)).map((op) => markLost(host, op, deletedReason)));
+export function endCommandsOfDeletedSandbox(host: ToolHost): boolean {
+  for (const operation of openCommands(host.store)) markLost(host, operation, deletedReason);
 
   return endBackgroundOfDeletedSandbox(host);
 }
 
 /**
  * Resolve orphans before admitting new work, without letting a slow sandbox hold the request open.
- * Whatever is still unresolved keeps blocking admission, and the Thread's reconcile job retries it.
+ * Whatever is still unresolved keeps blocking admission, and the session's reconcile job retries it.
  */
 export const reconcileWithin = (host: ToolHost, ms: number): Promise<void> =>
   Effect.tryPromise(() => reconcileCommands(host)).pipe(Effect.timeout(ms), Effect.ignore, Effect.runPromise);
@@ -130,22 +129,22 @@ export async function commandRunState(host: ToolHost): Promise<Session['run'] | 
 }
 
 /**
- * Stops commands Pi no longer owns from a durable job, so no read route has to. It keeps checking while a command is
- * open: a running command still owned by Pi stays open. No Pi commit follows a command it closes, so `changed` tells
- * the session's streams and its list row.
+ * Stops commands Pi no longer owns, so no read route has to. It keeps checking while a command is open: a running
+ * command still owned by Pi stays open. No Pi commit follows a command it closes, so `changed` tells the session's
+ * streams and its list row.
  */
-export const commandReconciler = (host: () => ToolHost, changed: () => void) =>
-  new PollingJob({
-    capability: 'command-reconciler',
-    job: 'reconcile',
+export const commandReconciler = (env: ToolHost['env'], host: () => ToolHost, changed: () => void) =>
+  new Job({
+    name: 'command-reconciler',
     async step() {
-      const before = (await commandOperations(host())).length;
+      const { store } = host();
+      const before = openCommands(store).length;
       await reconcileCommands(host());
-      const open = (await commandOperations(host())).length;
+      const open = openCommands(store).length;
 
       if (open !== before) changed();
 
       return open > 0;
     },
-    everyMs: () => timingSettings(host().env).commandReconcileMs,
+    everyMs: env.COMMAND_RECONCILE_MS,
   });
