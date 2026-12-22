@@ -399,6 +399,7 @@ const FIXTURES = new Map<string, Sample>([
     ],
   ],
   ['SecretRequest', [SecretRequest, secretRequest]],
+  ['SecretRequest.saved', [SecretRequest, { ...secretRequest, saved: true }]],
   [
     'EnvironmentView',
     [

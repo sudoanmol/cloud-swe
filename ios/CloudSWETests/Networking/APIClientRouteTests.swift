@@ -117,9 +117,9 @@ nonisolated private let routeCases: [RouteCase] = [
     ) { try await $0.answerQuestion(QuestionID("q1"), in: sid, .decline) == fixture("Question.declined.json") },
     RouteCase(
         name: "answer a secret request", method: "POST", target: "\(routes)/secret-requests/r1",
-        body: .json(#"{ "value": "sk-1", "hosts": ["api.example.com"] }"#), reply: .fixture("SecretRequest.json")
+        body: .json(#"{ "value": "sk-1" }"#), reply: .fixture("SecretRequest.json")
     ) {
-        try await $0.answerSecretRequest(SecretRequestID("r1"), in: sid, .provide(value: "sk-1", hosts: ["api.example.com"]))
+        try await $0.answerSecretRequest(SecretRequestID("r1"), in: sid, .provide(value: "sk-1"))
             == fixture("SecretRequest.json")
     },
 
@@ -210,10 +210,10 @@ nonisolated private let routeCases: [RouteCase] = [
     ) { try await $0.deleteVariable("TOKEN", in: "dev") == fixture("EnvironmentView.json") },
     RouteCase(
         name: "set a network secret", method: "PUT", target: "/v1/environments/dev/network-secrets/STRIPE",
-        body: .json(#"{ "value": "sk", "hosts": ["api.stripe.com"], "header": "Authorization", "format": "Bearer {key}" }"#),
+        body: .json(#"{ "value": "sk" }"#),
         reply: .fixture("EnvironmentView.json")
     ) {
-        try await $0.setNetworkSecret("STRIPE", in: "dev", SetNetworkSecretRequest(value: "sk", hosts: ["api.stripe.com"]))
+        try await $0.setNetworkSecret("STRIPE", in: "dev", SetNetworkSecretRequest(value: "sk"))
             == fixture("EnvironmentView.json")
     },
     RouteCase(

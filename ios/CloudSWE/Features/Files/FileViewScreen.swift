@@ -212,10 +212,9 @@ private struct FileTitle: View {
 }
 
 nonisolated enum FileViewText {
-    /// "Lines 42–46 · from the chat", or "Line 42 · from the chat".
+    /// "Lines 42–46", or "Line 42".
     static func linesChip(_ lines: ClosedRange<Int>) -> String {
-        let range = lines.count == 1 ? "Line \(lines.lowerBound)" : "Lines \(lines.lowerBound)–\(lines.upperBound)"
-        return "\(range) · from the chat"
+        lines.count == 1 ? "Line \(lines.lowerBound)" : "Lines \(lines.lowerBound)–\(lines.upperBound)"
     }
 
     /// "214 KB", in the binary units the server's limit is set in.

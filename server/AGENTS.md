@@ -19,6 +19,7 @@ Each flag below swaps one double for the real service, refuses to start without 
 - `--e2b`: real sandboxes, billed; the suite deletes them. Needs `E2B_API_KEY` and the `cloud-swe` template (`bun run --cwd server e2b:template`). To try a template change, build it under another name (`bun run --cwd server e2b:template <name>`) and pass `E2B_TEMPLATE=<name>`, so sessions keep the live one until you're done; then delete it. `server/test/sandbox-live.ts` holds the adapter checks E2B must pass.
 - `--github`: real GitHub on the public scratch repository `sudoanmol/cloud-swe-e2e`. Free, and it closes its PR and deletes its branches even when it fails. Needs `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_PRIVATE_KEY`.
 - `--anthropic`, `--google`, `--openai`: that provider's real models, billed. Each runs its cases in `server/test/provider-live.test.ts`, and `--anthropic` also `anthropic-live.test.ts` (on `claude-sonnet-5-6`); every other test keeps the scripted model. They need `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` and `OPENAI_API_KEY`: a live test runs exactly when its key reaches the tests.
+- `--e2b --github --anthropic` together also run the real model in a real sandbox (`server/test/github-live.test.ts`): it pushes, asks for a key's site, uses the key and loses it once it's deleted. About $0.05 of model use. Run it after changing `server/src/prompts/environment.md` or the `request_network_secret` description.
 
 ## Models
 

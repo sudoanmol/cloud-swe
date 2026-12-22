@@ -1,21 +1,24 @@
 /**
  * Path: server/test/github-live.test.ts
  * Used by: bun run test.
- * Purpose: Clones and pushes on real GitHub, then opens, comments on and merges a pull request with `gh`, on the scratch repository; runs only with bun run test --github, and removes what it creates. With --e2b too, the sandbox is a real E2B one.
+ * Purpose: Clones and pushes on real GitHub, then opens, comments on and merges a pull request with `gh`, on the scratch repository; runs only with bun run test --github, and removes what it creates. With --e2b too, the sandbox is a real E2B one. With --anthropic as well, the real model works in one: it pushes, asks for a key's site, uses the key, and loses it once it's deleted.
  */
 
 import assert from 'node:assert/strict';
 import { createPrivateKey } from 'node:crypto';
 import test from 'node:test';
+import { setTimeout } from 'node:timers/promises';
 
+import { Snapshot } from '@cloud-swe/protocol';
 import { Sandbox } from 'e2b';
 import { z } from 'zod';
 
 import { appInstallations, github, GitHubError, githubJson, mintInstallationToken } from '../src/github.ts';
 import { branchSuffix } from '../src/repos.ts';
 import { createSession, getSession, gitServer, send } from './git-env.ts';
+import type { Answer } from './lifecycle-rig.ts';
 import { toolResults } from './provider-request.ts';
-import { type Call, runEnded, waitFor } from './rig.ts';
+import { type Call, runEnded, storedText, waitFor } from './rig.ts';
 import { realFetch } from './server.ts';
 
 // Public, owned by the project's owner and set aside for this; the App is installed with contents and pull requests write.
@@ -28,6 +31,12 @@ const live = process.env.GITHUB_BACKEND === 'github';
 // With --e2b the sandbox is a real E2B one, billed.
 const cloud = process.env.WORKSPACE_BACKEND === 'e2b';
 const e2bKey = process.env.E2B_API_KEY;
+
+// With --anthropic too, the agent is the real model, billed.
+const thinking = Boolean(process.env.ANTHROPIC_API_KEY);
+
+// What one run of the real model may cost: about a dollar's worth of requests, far more than it needs.
+const MODEL_REQUESTS = 60;
 
 const Person = z.object({ name: z.string(), email: z.string() });
 
@@ -80,16 +89,22 @@ async function cleanUp(token: string, suffix: string) {
   }
 }
 
-test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeout: 600_000 }, async (t) => {
-  const template = cloud ? process.env.E2B_TEMPLATE || 'cloud-swe' : 'base';
+/** The App's settings, and an installation token for the test's own reads, minted the way the server mints one. */
+async function connect() {
   const key = process.env.GITHUB_APP_PRIVATE_KEY ?? '';
   // The key spans many lines; parsing it proves it reached the container whole.
   assert.equal(createPrivateKey(key).asymmetricKeyType, 'rsa');
   const app = { GITHUB_APP_CLIENT_ID: process.env.GITHUB_APP_CLIENT_ID ?? '', GITHUB_APP_PRIVATE_KEY: key };
-  // The test reads GitHub with its own installation token, minted the way the server mints one.
   const installation = (await appInstallations(app)).get(OWNER);
   assert.ok(installation, "the GitHub App is installed on the scratch repository's account");
   const { token } = await mintInstallationToken(app, installation);
+
+  return { app, token };
+}
+
+test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeout: 600_000 }, async (t) => {
+  const template = cloud ? process.env.E2B_TEMPLATE || 'cloud-swe' : 'base';
+  const { app, token } = await connect();
   const startBranches = await branches(token);
   const main = await readBranch(token, 'main');
   const calls: Call[][] = [];
@@ -217,3 +232,202 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
   assert.deepEqual(await branches(token), startBranches, 'every branch this run created is gone');
   assert.equal(await readBranch(token, 'main'), main);
 });
+
+test(
+  "the real model pushes, asks for a key's site, uses the key and loses it once it's deleted",
+  { skip: !live || !cloud || !thinking, timeout: 900_000 },
+  async (t) => {
+    const template = process.env.E2B_TEMPLATE || 'cloud-swe';
+    const { app, token } = await connect();
+    const startBranches = await branches(token);
+    // Made up. The echo service answers with the headers it received.
+    const value = `made-up-${crypto.randomUUID()}`;
+    const modelKey = process.env.ANTHROPIC_API_KEY ?? '';
+    let requests = 0;
+
+    const answer: Answer = (body, request) =>
+      ++requests > MODEL_REQUESTS
+        ? new Response('The test has spent what it may', { status: 400 })
+        : realFetch(request.url, { method: 'POST', headers: request.headers, body });
+
+    const server = await gitServer({ appSettings: app, handle: realFetch, answer }, [], [], {
+      WORKSPACE_BACKEND: 'e2b',
+      WORKSPACE_TEMPLATES: template,
+      E2B_API_KEY: e2bKey ?? '',
+      ANTHROPIC_API_KEY: modelKey,
+      // A deleted secret stops with the next tick, which is 2 minutes away by default.
+      KEEPALIVE_INTERVAL_SECONDS: '20',
+    });
+
+    const { api } = server;
+    let workspace: string | undefined;
+    let suffix: string | undefined;
+
+    try {
+      await api('/v1/environments/dev', 'PUT', {});
+      // As a person adds one in Settings: a name and a key, and nothing about where it goes.
+      const saved = await api('/v1/environments/dev/network-secrets/ECHO_API_KEY', 'PUT', { value });
+      assert.equal(saved.status, 200, await saved.text());
+
+      const session = await createSession(api, `https://github.com/${SLUG}`, template, 'dev');
+      workspace = session.workspace.id;
+      suffix = branchSuffix(session.id);
+      const branch = `cloud-swe/live-model-${suffix}`;
+      let seen = 0;
+
+      const entries = async () =>
+        Snapshot.parse(await (await api(`/v1/sessions/${session.id}/conversations/1/snapshot`)).json()).history.entries;
+
+      /** Waits for a run other than `before` to end, and returns the session and the tool calls that run made. */
+      const outcome = async (before: string) => {
+        const done = await waitFor(
+          () => getSession(api, session.id),
+          (now) => runEnded(now) && JSON.stringify(now.run) !== before,
+          300_000,
+        );
+
+        const all = await entries();
+        const added = all.slice(seen);
+        seen = all.length;
+        const tools = added.flatMap((entry) => (entry.kind === 'tool' ? [entry] : []));
+
+        // The run's own record of what the model did, for a person to judge.
+        for (const tool of tools) t.diagnostic(`${tool.name} ${JSON.stringify(tool.arguments).slice(0, 600)}`);
+        t.diagnostic(`${requests} model requests, $${done.usage.cost.total.toFixed(3)} so far`);
+        assert.equal(done.run.kind, 'completed', JSON.stringify(done.run));
+
+        return { session: done, tools };
+      };
+
+      const run = async () => JSON.stringify((await getSession(api, session.id)).run);
+
+      const ask = async (text: string) => {
+        const before = await run();
+        await send(api, session.id, text);
+
+        return outcome(before);
+      };
+
+      await t.test('it commits and pushes with plain git', async () => {
+        await ask(
+          `The repository ${REPO} is cloned in your working directory. On a new branch named exactly ${branch}, add a file live-${suffix}.txt that says hello, commit it and push the branch. Don't open a pull request.`,
+        );
+
+        assert.ok(await readBranch(token, branch), 'the branch is on GitHub');
+      });
+
+      await t.test(
+        "it asks for the site and header of a key that goes nowhere yet, from the service's docs",
+        async () => {
+          const { session: asked } = await ask(
+            'I added my key for the Echo API to the environment as ECHO_API_KEY. Its docs say: "GET https://postman-echo.com/get returns what you sent. Put your key in the X-Api-Key header." Call it with my key and tell me the HTTP status and which headers it saw.',
+          );
+
+          const [request] = asked.secretRequests;
+          assert.ok(request, 'the agent asked');
+
+          assert.deepEqual(
+            [request.name, request.hosts, request.header.toLowerCase(), request.format, request.saved],
+            ['ECHO_API_KEY', ['postman-echo.com'], 'x-api-key', '{key}', true],
+          );
+
+          t.diagnostic(`reason: ${request.reason}`);
+
+          const before = await run();
+
+          const allowed = await api(`/v1/sessions/${session.id}/secret-requests/${request.id}`, 'POST', {
+            allow: true,
+          });
+
+          assert.equal(allowed.status, 200, await allowed.text());
+          const { tools } = await outcome(before);
+
+          assert.ok(
+            tools.some((tool) => tool.outcome.kind === 'succeeded' && tool.outcome.output?.includes(value)),
+            'the echo service saw the key, once allowed',
+          );
+        },
+      );
+
+      await t.test(
+        'it works out the site and an unusual header alone, for a service it is only told the name of',
+        async () => {
+          const second = await api('/v1/environments/dev/network-secrets/ELEVENLABS_API_KEY', 'PUT', { value });
+          assert.equal(second.status, 200, await second.text());
+
+          const { session: asked } = await ask(
+            'I also added my ElevenLabs key as ELEVENLABS_API_KEY. Tell me how many voices my account has.',
+          );
+
+          const request = asked.secretRequests.find(({ name }) => name === 'ELEVENLABS_API_KEY');
+          assert.ok(request, 'the agent asked');
+
+          assert.deepEqual(
+            [request.hosts, request.header.toLowerCase(), request.format, request.saved],
+            [['api.elevenlabs.io'], 'xi-api-key', '{key}', true],
+          );
+
+          // Declined, so the made-up key never goes there.
+          const before = await run();
+
+          const declined = await api(`/v1/sessions/${session.id}/secret-requests/${request.id}`, 'POST', {
+            decline: true,
+          });
+
+          assert.equal(declined.status, 200, await declined.text());
+          await outcome(before);
+        },
+      );
+
+      await t.test('a key deleted during one long command stops being sent before it ends', async () => {
+        const before = await run();
+        await send(
+          api,
+          session.id,
+          "Run exactly this with your bash tool, in the foreground, once, with a timeout of 200 seconds: for i in $(seq 1 24); do curl -s https://postman-echo.com/get | grep -q 'made-up-' && echo sent || echo gone; sleep 4; done",
+        );
+
+        await waitFor(
+          async () =>
+            Snapshot.parse(await (await api(`/v1/sessions/${session.id}/conversations/1/snapshot`)).json()).live.tools,
+          (tools) => tools.some((tool) => tool.name === 'bash' && tool.outcome.kind === 'running'),
+          60_000,
+        );
+
+        // Long enough for the first requests to go out with the key.
+        await setTimeout(12_000);
+        const deleted = await api('/v1/environments/dev/network-secrets/ECHO_API_KEY', 'DELETE');
+        assert.equal(deleted.status, 200, await deleted.text());
+
+        const { tools } = await outcome(before);
+        const output = tools.map((tool) => (tool.outcome.kind === 'succeeded' ? tool.outcome.output : '')).join('\n');
+        const said = output.match(/^(sent|gone)$/gm) ?? [];
+        t.diagnostic(said.join(' '));
+        assert.equal(said.length, 24, output);
+        assert.equal(said[0], 'sent');
+        assert.equal(said.at(-1), 'gone');
+        assert.equal(said.lastIndexOf('sent') < said.indexOf('gone'), true, 'gone for good');
+      });
+
+      await t.test("it can still push after the key's rules went, and nothing stored holds a token", async () => {
+        const tip = await readBranch(token, branch);
+        await ask(`Add a second line to live-${suffix}.txt, commit it and push to the same branch.`);
+        const next = await readBranch(token, branch);
+        assert.ok(next && next !== tip, 'the branch moved');
+
+        const stored = await storedText(server.dataDir);
+        assert.ok(stored.includes(`live-${suffix}.txt`), 'the scan finds the stored messages');
+        assert.doesNotMatch(stored, /ghs_[A-Za-z0-9]{20}/);
+        assert.equal(stored.includes(modelKey), false, 'nothing stores the model key in the clear');
+      });
+    } finally {
+      await server.close();
+
+      if (workspace) await killSandboxes(workspace);
+
+      if (suffix) await cleanUp(token, suffix);
+    }
+
+    assert.deepEqual(await branches(token), startBranches, 'every branch this run created is gone');
+  },
+);

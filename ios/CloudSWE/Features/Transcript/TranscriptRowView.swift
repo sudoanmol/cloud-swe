@@ -396,9 +396,7 @@ private struct UncertainCard: View {
             .padding(.horizontal, DSSpacing.md)
             .background(DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
 
-            Text(
-                "The sandbox couldn't be reached, so it's not known whether this command finished. Nothing new runs until it is."
-            )
+            Text("Couldn't reach the sandbox. Nothing new runs until this is known.")
             .font(DSType.footnote)
             .foregroundStyle(DSColor.textSecondary)
             .padding(.horizontal, DSSpacing.md)

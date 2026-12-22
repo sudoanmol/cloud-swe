@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Sign in: the brand, its tagline and the one way in, GitHub. A sheet that closes without a code is not a failure
+/// Sign in: the brand and the one way in, GitHub. A sheet that closes without a code is not a failure
 /// but is said plainly, because GitHub sometimes keeps the person on its own page instead of sending them back; any
 /// other failure shows its plain message above the button, whose label becomes "Try again".
 struct SignInScreen: View {
@@ -15,9 +15,6 @@ struct SignInScreen: View {
     @State private var failure: String?
     @State private var notice: String?
     @State private var started = false
-
-    private static let tagline =
-        "Hand off a task. It codes in a cloud sandbox and comes back with a pull request."
 
     init(auth: any Authenticating, notice: String? = nil, startsSigningIn: Bool = false) {
         self.auth = auth
@@ -70,12 +67,6 @@ struct SignInScreen: View {
             Text("Cloud SWE")
                 .dsWordmarkStyle()
                 .multilineTextAlignment(.center)
-
-            Text(Self.tagline)
-                .font(DSType.body)
-                .foregroundStyle(DSColor.textTertiary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 300)
         }
         .padding(.horizontal, DSSpacing.xxl)
         .frame(maxWidth: .infinity)

@@ -18,7 +18,7 @@ Each input has its own receipt/app run ID, even when Pi handles several in one g
 
 - **Model keys:** `PUT /v1/credentials/models/:provider` with `{ "key": "…" }`, `GET` for metadata, `DELETE` to disable access, the fallback in the server's settings included. Open chats use a new key from their next model request.
 - **Account:** `GET /v1/account` answers from the GitHub identity that sign-in stored, plus `GITHUB_ALLOWED_USER_ID`. `GET /v1/repositories` asks for one installation token per account the App is installed on, from the same cache and failure memory as a sandbox's, and reads `GET /installation/repositories` with each; no token reaches a response or log.
-- **Environments** (`src/environments.ts`): each is one sealed record. Network secrets are write-only; a placeholder `cloudswe_ph_<NAME>_<32 hex>` is made on first set and kept on update. `sandboxView` (variables and placeholders) and `networkHeaders` (finished headers) are the only two functions that return values. `set_environment_variable` lets the agent set or remove a variable, safe to replay through receipts keyed by its tool call.
+- **Environments** (`src/environments.ts`): each is one sealed record. Network secrets are write-only; a placeholder `cloudswe_ph_<NAME>_<32 hex>` is made on first set and kept on update. `PUT` takes only the key; `requestNetworkAccess` decides whether an agent's request needs the user, and applies a new header for allowed hosts at once. `sandboxView` (variables and placeholders) and `networkHeaders` (finished headers) are the only two functions that return values. `set_environment_variable` lets the agent set or remove a variable, safe to replay through receipts keyed by its tool call.
 
 All of these are `no-store`.
 

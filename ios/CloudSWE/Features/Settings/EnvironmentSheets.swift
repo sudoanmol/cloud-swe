@@ -69,8 +69,6 @@ struct VariableEditorSheet: View {
         .confirmationDialog("Delete \(name)?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
             Button("Delete variable", role: .destructive) { delete() }
             Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The agent won't see it anymore.")
         }
     }
 
@@ -133,8 +131,6 @@ struct NetworkSecretEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var name: String
-    @State private var hostsText: String
-    @State private var headerText: String
     @State private var value = ""
     @State private var isSaving = false
     @State private var showsProblems = false
@@ -145,11 +141,7 @@ struct NetworkSecretEditorSheet: View {
         self.environment = environment
         self.key = key
         self.store = store
-        let held = key.flatMap { store.environment(named: environment)?.networkSecrets[$0] }
         _name = State(initialValue: key ?? "")
-        _hostsText = State(initialValue: held.map { EnvironmentRules.hostsText($0.hosts) } ?? "")
-        let header = held.map { SecretHeader(name: $0.header, format: $0.format) } ?? .standard
-        _headerText = State(initialValue: header.text)
     }
 
     var body: some View {
@@ -175,25 +167,11 @@ struct NetworkSecretEditorSheet: View {
                 }
 
                 SettingsTextField(
-                    title: "Hosts",
-                    prompt: "api.stripe.com",
-                    text: $hostsText,
-                    accessibilityLabel: "Hosts"
-                )
-
-                SettingsTextField(
-                    title: "Value",
-                    prompt: key == nil ? "Value" : "New value",
+                    title: "Key",
+                    prompt: key == nil ? "Paste the key" : "Paste the new key",
                     text: $value,
                     isSecure: true,
-                    accessibilityLabel: "Secret value"
-                )
-
-                SettingsTextField(
-                    title: "Header",
-                    prompt: SecretHeader.standard.text,
-                    text: $headerText,
-                    accessibilityLabel: "Header"
+                    accessibilityLabel: "Secret key"
                 )
             }
 
@@ -209,26 +187,18 @@ struct NetworkSecretEditorSheet: View {
             Button("Delete secret", role: .destructive) { delete() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Its value is gone for good. Add it again with a new one.")
+            Text("This can't be undone.")
         }
-    }
-
-    private var hosts: [String] {
-        EnvironmentRules.hosts(from: hostsText)
     }
 
     private var validationProblem: String? {
         (key == nil ? EnvironmentRules.secretNameProblem(name) : nil)
-            ?? EnvironmentRules.hostsProblem(hosts)
-            ?? EnvironmentRules.headerProblem(headerText)
             ?? EnvironmentRules.secretValueProblem(value)
     }
 
     private var shownProblem: String? {
         if showsProblems { return validationProblem }
         if key == nil, !name.isEmpty, let problem = EnvironmentRules.secretNameProblem(name) { return problem }
-        if !hostsText.isEmpty, let problem = EnvironmentRules.hostsProblem(hosts) { return problem }
-        if let problem = EnvironmentRules.headerProblem(headerText) { return problem }
         if !value.isEmpty, let problem = EnvironmentRules.secretValueProblem(value) { return problem }
         return nil
     }
@@ -236,13 +206,13 @@ struct NetworkSecretEditorSheet: View {
     private func save() {
         showsProblems = true
         serverError = nil
-        guard validationProblem == nil, let header = SecretHeader(headerText) else { return }
+        guard validationProblem == nil else { return }
 
         isSaving = true
 
         Task {
             do {
-                try await store.setNetworkSecret(name, value: value, hosts: hosts, header: header, in: environment)
+                try await store.setNetworkSecret(name, value: value, in: environment)
                 value = ""
                 dismiss()
             } catch {

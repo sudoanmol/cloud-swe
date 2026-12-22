@@ -56,7 +56,7 @@ test('two answers at once return the first decision, which reaches the agent onc
   };
 
   const answers = await Promise.all([
-    answerSecretRequest(host, id, { value: 'review-dummy-key', hosts: ['api.example.test'] }),
+    answerSecretRequest(host, id, { value: 'review-dummy-key' }),
     answerSecretRequest(host, id, { decline: true }),
   ]);
 

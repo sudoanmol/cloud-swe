@@ -60,6 +60,7 @@ struct FixtureDecodingTests {
         "RunState.uncertain": RunState.self,
         "SearchSessionsResponse": SearchSessionsResponse.self,
         "SecretRequest": SecretRequest.self,
+        "SecretRequest.saved": SecretRequest.self,
         "Session": Session.self,
         "SessionEvent.entries": SessionEvent.self,
         "SessionEvent.live": SessionEvent.self,

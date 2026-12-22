@@ -36,9 +36,18 @@ function environmentSection(store: SessionStore): string | undefined {
 
   if (networkSecrets.length === 0) return lines.join('\n');
 
-  const secrets = networkSecrets.map((secret) => `- \`${secret.name}\`: ${secret.hosts.join(', ')}`);
+  const secrets = networkSecrets.map(
+    (secret) =>
+      `- \`${secret.name}\`: ${secret.hosts.length > 0 ? `${secret.hosts.join(', ')} (\`${secret.header}\`)` : 'no host yet'}`,
+  );
 
-  return [...lines, 'Network secrets and the hosts they work for:', ...secrets, '', environmentNotes.trim()].join('\n');
+  return [
+    ...lines,
+    'Network secrets, the hosts they work for and the header each goes in:',
+    ...secrets,
+    '',
+    environmentNotes.trim(),
+  ].join('\n');
 }
 
 /** Both are re-rendered before each request, so an edit to the session's environment shows on the next one. */

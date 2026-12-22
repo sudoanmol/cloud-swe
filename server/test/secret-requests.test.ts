@@ -18,10 +18,10 @@ import { type Call, model, storedText, waitFor } from './rig.ts';
 const HOST = 'api.fakeprovider.test';
 const SECRET = 'sk-requested-real-value';
 
-const ask = (name: string, format?: string) => ({
+const ask = (name: string, change: { header?: string; format?: string } = {}) => ({
   id: crypto.randomUUID(),
   name: 'request_network_secret',
-  arguments: { name, hosts: [HOST], reason: 'To call the provider in the tests', ...(format && { format }) },
+  arguments: { name, hosts: [HOST], reason: 'To call the provider in the tests', ...change },
 });
 
 /** A rig whose model follows a script, with the sandbox double's header updates kept. */
@@ -47,10 +47,10 @@ test(
       const session = await rig.create('dev');
       const path = `/v1/sessions/${session.id}`;
 
-      const answer = (id: string, body: Record<string, string | string[]> | { decline: true }) =>
+      const answer = (id: string, body: Record<string, string | string[] | true>) =>
         rig.api(`${path}/secret-requests/${id}`, body);
 
-      script.push([ask('STRIPE_KEY', 'Token {key}')], []);
+      script.push([ask('STRIPE_KEY', { format: 'Token {key}' })], []);
       await rig.accepted(await rig.send(session.id, 'Use Stripe'));
       const asked = await rig.settled(session.id);
       assert.match(toolResults(rig.bodies.at(-1) ?? '').at(-1)?.output ?? '', /sent to the user/);
@@ -61,12 +61,12 @@ test(
       assert.equal(request.format, 'Token {key}');
 
       assert.equal((await answer(crypto.randomUUID(), { decline: true })).status, 404);
-      assert.equal((await answer(request.id, { value: SECRET })).status, 400);
-      assert.equal((await answer(request.id, { value: SECRET, hosts: ['github.com'] })).status, 400);
+      assert.equal((await answer(request.id, { value: SECRET, hosts: ['evil.test'] })).status, 400);
+      assert.equal((await answer(request.id, { allow: true })).status, 400, 'a key nobody has entered');
 
       // The outcome starts a run; its first command sees the placeholder, and its requests get the value.
       script.push([rig.bash('echo "K=$STRIPE_KEY"')], []);
-      const provided = await answer(request.id, { value: SECRET, hosts: [HOST] });
+      const provided = await answer(request.id, { value: SECRET });
       assert.equal(provided.status, 200, await provided.clone().text());
       assert.equal(SecretRequest.parse(await provided.json()).state, 'provided');
       await waitFor(
@@ -104,10 +104,14 @@ test(
       assert.equal(stored.includes(SECRET), false);
 
       // A decline is delivered too.
-      script.push([ask('OTHER_KEY')], []);
+      script.push([ask('SAME_HEADER_KEY')], [ask('OTHER_KEY', { header: 'X-Other-Key' })], []);
       await rig.accepted(await rig.send(session.id, 'Another one'));
-      const second = (await rig.settled(session.id)).secretRequests.find(({ name }) => name === 'OTHER_KEY');
+      const { secretRequests } = await rig.settled(session.id);
+      assert.deepEqual(secretRequests.map(({ name }) => name).sort(), ['OTHER_KEY', 'STRIPE_KEY']);
+      const second = secretRequests.find(({ name }) => name === 'OTHER_KEY');
       assert.ok(second);
+      // A host's header holds one key, so that one was refused before the user saw it.
+      assert.match(rig.bodies.at(-2) ?? '', /Another network secret already goes to that host in the same header/);
       const beforeDecline = rig.bodies.length;
       assert.equal((await answer(second.id, { decline: true })).status, 200);
       await waitFor(
@@ -117,7 +121,7 @@ test(
       assert.match(rig.bodies.at(-1) ?? '', /declined to provide the network secret OTHER_KEY/);
 
       // Cancelling withdraws a queued outcome instead of starting a run for it.
-      script.push([ask('CANCEL_KEY')], []);
+      script.push([ask('CANCEL_KEY', { header: 'X-Other-Key' })], []);
       await rig.accepted(await rig.send(session.id, 'Ask third'));
       const third = (await rig.settled(session.id)).secretRequests.find(({ name }) => name === 'CANCEL_KEY');
       assert.ok(third);
@@ -160,6 +164,59 @@ test(
       assert.equal(result?.isError, true);
       assert.match(result?.output ?? '', /no environment/);
       assert.deepEqual(settled.secretRequests, []);
+    } finally {
+      await rig.close();
+    }
+  },
+);
+
+test(
+  'a key saved in Settings is sent nowhere until the user allows the host the agent found, and the agent fixes its header alone',
+  { timeout: 120_000 },
+  async () => {
+    const { rig, script, headers } = await secretRig();
+    const output = () => toolResults(rig.bodies.at(-1) ?? '').at(-1)?.output ?? '';
+
+    try {
+      await rig.api('/v1/environments/dev/network-secrets/SAVED_KEY', { value: SECRET }, 'PUT');
+      const session = await rig.create('dev');
+
+      script.push([rig.bash('echo "K=$SAVED_KEY"')], [ask('SAVED_KEY')], []);
+      await rig.accepted(await rig.send(session.id, 'Use the key'));
+      const [request] = (await rig.settled(session.id)).secretRequests;
+      assert.match(rig.bodies[0] ?? '', /SAVED_KEY`: no host yet/);
+      assert.match(rig.bodies[1] ?? '', /K=cloudswe_ph_SAVED_KEY_/);
+      assert.equal(headers(), undefined);
+      assert.ok(request);
+      assert.deepEqual([request.saved, request.hosts], [true, [HOST]]);
+
+      const path = `/v1/sessions/${session.id}/secret-requests/${request.id}`;
+      assert.equal((await rig.api(path, { value: 'another' })).status, 400, 'the card has no field for a key');
+      script.push([rig.bash('true')], []);
+      const asked = rig.bodies.length;
+      assert.equal((await rig.api(path, { allow: true })).status, 200);
+      await waitFor(
+        () => rig.bodies.length,
+        (count) => count >= asked + 2,
+      );
+      await rig.settled(session.id);
+      assert.match(rig.bodies[asked] ?? '', /allowed the network secret SAVED_KEY for api\.fakeprovider\.test/);
+      assert.deepEqual(headers(), { Authorization: `Bearer ${SECRET}` });
+
+      // The API wants another header: no card, and the next command's requests carry it.
+      script.push([ask('SAVED_KEY', { header: 'X-Api-Key' })], [rig.bash('true')], []);
+      await rig.accepted(await rig.send(session.id, 'It was refused'));
+      assert.equal((await rig.settled(session.id)).secretRequests.length, 1);
+      assert.deepEqual(headers(), { 'X-Api-Key': SECRET });
+      assert.match(rig.bodies.at(-1) ?? '', /SAVED_KEY`: api\.fakeprovider\.test \(`X-Api-Key: \{key\}`\)/);
+
+      // A header that servers send back would show the key to the agent.
+      script.push([ask('SAVED_KEY', { header: 'Origin' })], []);
+      await rig.accepted(await rig.send(session.id, 'Try another'));
+      await rig.settled(session.id);
+      assert.match(output(), /Invalid header: Use a header made for keys/);
+
+      for (const body of rig.bodies) assert.equal(body.includes(SECRET), false);
     } finally {
       await rig.close();
     }

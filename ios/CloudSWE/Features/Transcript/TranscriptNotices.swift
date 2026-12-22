@@ -72,11 +72,13 @@ struct FailureBlock: View {
                     .foregroundStyle(DSColor.textPrimary)
                     .accessibilityAddTraits(.isHeader)
             }
-            Text(message)
-                .font(DSType.detail)
-                .foregroundStyle(DSColor.textSecondary)
-                .lineSpacing(3)
-                .padding(.leading, Self.iconWidth + DSSpacing.sm)
+            if let message {
+                Text(message)
+                    .font(DSType.detail)
+                    .foregroundStyle(DSColor.textSecondary)
+                    .lineSpacing(3)
+                    .padding(.leading, Self.iconWidth + DSSpacing.sm)
+            }
             HStack(spacing: DSSpacing.sm) { buttons }
                 .padding(.leading, Self.iconWidth + DSSpacing.sm)
         }
@@ -91,12 +93,12 @@ struct FailureBlock: View {
         }
     }
 
-    private var message: String {
+    /// What the title and the buttons don't already say.
+    private var message: String? {
         switch failure {
         case .transient(let message): message
-        case .key: "Add a working key, then try again."
-        case .refused:
-            "The blocked message stays in this chat, so trying again may be declined too. A new chat starts clean."
+        case .key: nil
+        case .refused: "The blocked message stays in this chat, so trying again may be declined too."
         }
     }
 

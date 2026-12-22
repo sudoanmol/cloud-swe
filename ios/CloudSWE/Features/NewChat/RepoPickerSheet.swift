@@ -46,12 +46,12 @@ struct RepoPickerSheet: View {
     }
 
     /// The recent repositories the field keeps.
-    private func recentMatches(_ filter: RepoQuery) -> [RecentRepo] {
-        RecentRepo.list(from: sessions.chats.rows + sessions.archived.rows).filter { filter.matches($0.repo) }
+    private func recentMatches(_ filter: RepoQuery) -> [RepoChoice] {
+        RepoChoice.recent(from: sessions.chats.rows + sessions.archived.rows).filter { filter.matches($0) }
     }
 
     /// The reachable repositories the field keeps, less the ones `Recent` already shows.
-    private func repositoryMatches(_ filter: RepoQuery, besides recent: [RecentRepo]) -> [AccessibleRepository] {
+    private func repositoryMatches(_ filter: RepoQuery, besides recent: [RepoChoice]) -> [AccessibleRepository] {
         let shown = Set(recent.map(\.id))
         return AccessibleRepository.matching(filter, in: repositories.repositories.rows).filter { !shown.contains($0.id) }
     }
@@ -139,14 +139,14 @@ struct RepoPickerSheet: View {
         reachable(others)
         if !filter.isEmpty, filter.pasted == nil, recent.isEmpty, others.isEmpty,
             repositories.repositories.state.value != nil {
-            Text("No repository matches. Paste a GitHub URL or owner/repo to use another.")
+            Text("No repository matches")
                 .font(DSType.footnote)
                 .foregroundStyle(DSColor.textSecondary)
                 .padding(.horizontal, DSSpacing.lg)
         }
     }
 
-    @ViewBuilder private func recents(_ repos: [RecentRepo], filter: RepoQuery) -> some View {
+    @ViewBuilder private func recents(_ repos: [RepoChoice], filter: RepoQuery) -> some View {
         switch sessions.chats.state {
         case .loading:
             if filter.isEmpty {
@@ -166,13 +166,12 @@ struct RepoPickerSheet: View {
         case .loaded:
             if !repos.isEmpty {
                 section("Recent") {
-                    ForEach(repos) { recent in
+                    ForEach(repos) { repo in
                         RepoRow(
-                            title: recent.repo.title,
-                            subtitle: "\(recent.repo.owner) · \(recent.age(now: sessions.now()))",
-                            systemImage: "folder", isSelected: selection?.id == recent.id,
-                            showsSeparator: recent.id != repos.last?.id
-                        ) { choose(recent.repo) }
+                            title: repo.title, subtitle: repo.owner,
+                            systemImage: "folder", isSelected: selection?.id == repo.id,
+                            showsSeparator: repo.id != repos.last?.id
+                        ) { choose(repo) }
                     }
                 }
             }
@@ -193,7 +192,7 @@ struct RepoPickerSheet: View {
             VStack(alignment: .leading, spacing: DSSpacing.sm) {
                 DSBannerCard(
                     "Couldn't load your repositories",
-                    subtitle: "\(error.settingsMessage) You can still paste a GitHub URL or pick a recent one.",
+                    subtitle: error.settingsMessage,
                     style: .error(systemImage: "exclamationmark.triangle"))
                 DSSecondaryButton("Try again", style: .outlined) {
                     Task { await list.refresh() }
@@ -201,7 +200,7 @@ struct RepoPickerSheet: View {
             }
         case .loaded(let all):
             if all.isEmpty {
-                Text("The GitHub App can't reach any repositories yet. Paste a GitHub URL or owner/repo to use one.")
+                Text("The GitHub App can't reach any repositories yet.")
                     .font(DSType.footnote)
                     .foregroundStyle(DSColor.textSecondary)
                     .padding(.horizontal, DSSpacing.lg)

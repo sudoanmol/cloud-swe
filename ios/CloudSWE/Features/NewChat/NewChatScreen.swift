@@ -133,7 +133,7 @@ private struct MissingKeyBanner: View {
                 Image(systemName: "key")
                     .font(DSType.body)
                     .accessibilityHidden(true)
-                Text("Add your \(provider.displayName) API key to start a chat")
+                Text("No \(provider.displayName) key")
                     .font(DSType.detail)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
