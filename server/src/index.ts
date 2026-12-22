@@ -20,13 +20,15 @@ const app = createApp(services);
 // Loopback only: Tailscale terminates https and forwards to it, so nothing outside the tailnet can reach the API.
 const server = Bun.serve({ hostname: '127.0.0.1', port: env.PORT, fetch: app.fetch });
 
+services.start();
+
 let stopping = false;
 
 async function stop() {
   if (stopping) return;
   stopping = true;
   await server.stop();
-  services.close();
+  await services.close();
 }
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => void stop());

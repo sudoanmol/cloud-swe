@@ -1,7 +1,7 @@
 /**
  * Path: protocol/src/storage.ts
  * Used by: the @cloud-swe/protocol/storage package export.
- * Purpose: Durable Object record schemas, each its kind's own shape rather than a public API schema. Never sent to clients.
+ * Purpose: The schemas of the server's stored records, each its kind's own shape rather than a public API schema. Never sent to clients.
  */
 
 import { z } from 'zod';
@@ -165,12 +165,6 @@ export const RewindOperation = z.object({
 
 export type RewindOperation = z.infer<typeof RewindOperation>;
 
-// A conversation's newest admitted message (key `currentMessage`) or cancellation (key `currentCancellation`), by
-// conversation ID, so a run or a cancellation in one conversation never reads or overwrites another's.
-export const ConversationPointers = z.object({ conversations: z.record(z.string(), OperationId) });
-
-export type ConversationPointers = z.infer<typeof ConversationPointers>;
-
 // One file of an attachment on disk, whose name comes from the attachment's ID: its type, its size, and the hash that
 // tells a retry's bytes from other bytes.
 const StoredImageFile = z.strictObject({
@@ -209,8 +203,14 @@ export const HistoryPosition = z.strictObject({
 
 export type HistoryPosition = z.infer<typeof HistoryPosition>;
 
-// One element of the session's repository list, which is stored as an array under one key.
-export const StoredRepo = z.object({ url: z.string(), path: z.string(), base: z.boolean() });
+// One element of the session's repository list. `cloning` is the Pi task of the git_clone call that registered it, until
+// that call ends: a replay of it then knows the registration is its own.
+export const StoredRepo = z.object({
+  url: z.string(),
+  path: z.string(),
+  base: z.boolean(),
+  cloning: z.int().optional(),
+});
 
 export type StoredRepo = z.infer<typeof StoredRepo>;
 

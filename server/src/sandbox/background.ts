@@ -10,18 +10,19 @@ import type { ShellInput, ShellProgress } from '@cloud-swe/protocol/tools';
 import type { ToolExecutionApi } from '@earendil-works/pi-durable';
 import { Effect, Schedule } from 'effect';
 
-import { catalogStub } from '../env.ts';
+import { decode, encode } from '../db/state.ts';
 import { deterministicUuid } from '../ids.ts';
-import { type KvLister, type KvReader, listParsed, readParsed } from '../storage.ts';
-import { requireSession } from '../thread-store.ts';
+import type { SessionStore } from '../session-store.ts';
 import { timingSettings } from '../workspaces/settings.ts';
 import {
   advance,
   isOpenRecord,
   judge,
+  nextBeat,
   type OpenRecord,
   type ProgressLimits,
   readProgress,
+  sandboxDeleted,
   silentReason,
   stoppingLimits,
   watchingLimits,
@@ -36,45 +37,42 @@ type Row = StoredBackgroundCommand;
 
 type OpenRow = Row & { record: OpenRecord };
 
-const PREFIX = 'background:';
-
-const key = (id: string) => PREFIX + id;
-
 const deletedSandboxReason = 'The sandbox was deleted, which ended this command; it was not restarted';
 
 const unconfirmedReason = "Its start couldn't be confirmed, so it may not have run; it was not retried";
 
 const notStartedReason = 'Cancelled before it started';
 
-/** Reads until the supervisor reports past `from`, or `backgroundConfirmMs` pass; undefined if it never does. */
-function nextBeat(
-  host: ToolHost,
-  workspace: WorkspaceRecord,
-  identity: OpenRecord['identity'],
-  from: ShellProgress | null,
-): Promise<ShellProgress | undefined> {
-  const last = from?.kind === 'running' ? from.heartbeat : -1;
-
-  return Effect.promise(() => readProgress(host, workspace, identity)).pipe(
-    Effect.map((next) => (next && (next.kind === 'exited' || next.heartbeat > last) ? next : undefined)),
-    Effect.delay('250 millis'),
-    Effect.repeat({ until: Boolean, schedule: Schedule.during(timingSettings(host.env).backgroundConfirmMs) }),
-    Effect.runPromise,
-  );
-}
-
 const isOpenRow = (row: Row): row is OpenRow => isOpenRecord(row.record);
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
-export const readBackground = (storage: KvReader, id: string) => readParsed(storage, key(id), StoredBackgroundCommand);
+export function readBackground(store: SessionStore, id: string): Row | undefined {
+  const row = store.db.sql
+    .query<{ record: string }, [string, string]>(
+      'SELECT record FROM background_commands WHERE session_id = ? AND id = ?',
+    )
+    .get(store.id, id);
+
+  return row ? decode(StoredBackgroundCommand, row.record) : undefined;
+}
+
+function saveBackground(store: SessionStore, row: Row) {
+  store.db.sql
+    .query(
+      `INSERT INTO background_commands (session_id, id, record) VALUES (?, ?, ?)
+       ON CONFLICT (session_id, id) DO UPDATE SET record = excluded.record`,
+    )
+    .run(store.id, row.id, encode(StoredBackgroundCommand, row));
+}
 
 /** Every background command the session keeps, newest start first. */
-export async function listBackground(storage: KvLister): Promise<Row[]> {
-  const rows = await listParsed(storage, PREFIX, StoredBackgroundCommand);
-
-  return rows.toSorted((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
-}
+export const listBackground = (store: SessionStore): Row[] =>
+  store.db.sql
+    .query<{ record: string }, [string]>('SELECT record FROM background_commands WHERE session_id = ?')
+    .all(store.id)
+    .map(({ record }) => decode(StoredBackgroundCommand, record))
+    .toSorted((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
 
 const preview = (command: string) =>
   command.length <= BACKGROUND_LIMITS.commandPreview
@@ -113,38 +111,37 @@ export function backgroundCommandView(row: Row): BackgroundCommand {
 }
 
 /** The commands that were running in the sandbox `workspaceId`, which its deletion ends or ended. */
-export const backgroundOfDeletedSandbox = async (storage: KvLister, workspaceId: string) =>
-  (await listBackground(storage)).filter(
+export const backgroundOfDeletedSandbox = (store: SessionStore, workspaceId: string) =>
+  listBackground(store).filter(
     (row) =>
       row.record.identity.workspaceId === workspaceId &&
       (isOpenRow(row) || (row.record.kind === 'lost' && row.record.reason === deletedSandboxReason)),
   );
 
-const listOpenBackground = async (storage: KvLister): Promise<OpenRow[]> =>
-  (await listBackground(storage)).filter(isOpenRow);
+const listOpenBackground = (store: SessionStore): OpenRow[] => listBackground(store).filter(isOpenRow);
 
-export async function backgroundProjection(storage: KvLister): Promise<BackgroundCommand[]> {
-  return (await listBackground(storage)).map(backgroundCommandView);
-}
+export const backgroundProjection = (store: SessionStore): BackgroundCommand[] =>
+  listBackground(store).map(backgroundCommandView);
 
 /** Keeps the newest ended commands, so the list `Session` carries stays bounded. */
-async function prune(tx: DurableObjectTransaction) {
-  const ended = (await listBackground(tx)).filter((row) => !isOpenRow(row));
+function prune(store: SessionStore) {
+  const ended = listBackground(store).filter((row) => !isOpenRow(row));
   const byEnd = ended.toSorted((a, b) => (b.endedAt ?? '').localeCompare(a.endedAt ?? '') || b.id.localeCompare(a.id));
 
-  for (const row of byEnd.slice(BACKGROUND_LIMITS.ended)) await tx.delete(key(row.id));
+  for (const { id } of byEnd.slice(BACKGROUND_LIMITS.ended))
+    store.db.sql.query('DELETE FROM background_commands WHERE session_id = ? AND id = ?').run(store.id, id);
 }
 
-/** Changes an open command atomically. An ended or missing one is returned as it is: an end is final. */
-async function update(host: ToolHost, id: string, change: (current: OpenRow) => Row): Promise<Row | undefined> {
-  return host.storage.transaction(async (tx) => {
-    const current = await readBackground(tx, id);
+/** Changes an open command as one write. An ended or missing one is returned as it is: an end is final. */
+function update({ store }: Pick<ToolHost, 'store'>, id: string, change: (current: OpenRow) => Row): Row | undefined {
+  return store.transaction(() => {
+    const current = readBackground(store, id);
 
     if (!current || !isOpenRow(current)) return current;
-    const next = StoredBackgroundCommand.parse(change(current));
-    await tx.put(key(id), next);
+    const next = change(current);
+    saveBackground(store, next);
 
-    if (!isOpenRow(next)) await prune(tx);
+    if (!isOpenRow(next)) prune(store);
 
     return next;
   });
@@ -155,6 +152,9 @@ const lost = (current: OpenRow, reason: string, now: number): Row => {
 
   return { ...current, record: { kind: 'lost', identity, output, outputBytes, reason }, endedAt: iso(now) };
 };
+
+const endWithSandbox = (host: Pick<ToolHost, 'store'>, id: string) =>
+  update(host, id, (current) => lost(current, deletedSandboxReason, Date.now()));
 
 export type StartResult =
   | { kind: 'started' | 'replayed'; row: Row }
@@ -173,9 +173,9 @@ export async function startBackground(
   input: ShellInput,
   { signal, blocked }: { signal: AbortSignal | undefined; blocked: () => Promise<boolean> },
 ): Promise<StartResult> {
-  const session = await requireSession(host.storage);
-  const id = await deterministicUuid(`background:${session.id}:${api.conversationId}:${api.callId}`);
-  const existing = await readBackground(host.storage, id);
+  const { store } = host;
+  const id = await deterministicUuid(`background:${store.id}:${api.conversationId}:${api.callId}`);
+  const existing = readBackground(store, id);
 
   if (existing) {
     const current = isOpenRow(existing)
@@ -215,11 +215,9 @@ export async function startBackground(
   });
 
   // Counted and saved in one transaction, so parallel starts can't pass the limit together.
-  const saved = await host.storage.transaction(async (tx) => {
-    const running = await listOpenBackground(tx);
-
-    if (running.length >= BACKGROUND_LIMITS.running) return false;
-    await tx.put(key(id), row);
+  const saved = store.transaction(() => {
+    if (listOpenBackground(store).length >= BACKGROUND_LIMITS.running) return false;
+    saveBackground(store, row);
 
     return true;
   });
@@ -227,7 +225,7 @@ export async function startBackground(
   if (!saved) return { kind: 'limit' };
 
   if (signal?.aborted) {
-    const ended = await update(host, id, (current) => ({
+    const ended = update(host, id, (current) => ({
       ...current,
       record: { kind: 'not_started', identity: current.record.identity, reason: notStartedReason },
       endedAt: iso(Date.now()),
@@ -271,7 +269,7 @@ async function refreshBackground(
   id: string,
   limits: ProgressLimits = watchingLimits(host.env),
 ): Promise<Refreshed> {
-  const row = await readBackground(host.storage, id);
+  const row = readBackground(host.store, id);
 
   if (!row || !isOpenRow(row)) return { row, progress: null, changed: false };
   let progress: ShellProgress | null;
@@ -279,12 +277,9 @@ async function refreshBackground(
   try {
     progress = await readProgress(host, workspace, row.record.identity);
   } catch (error) {
-    const state = await catalogStub(host.env).workspaceState(workspace.sessionId, workspace.id, true);
+    if (!(await sandboxDeleted(host, workspace))) throw error;
 
-    if (state !== 'deleted') throw error;
-    const ended = await update(host, id, (current) => lost(current, deletedSandboxReason, Date.now()));
-
-    return { row: ended, progress: null, changed: true };
+    return { row: endWithSandbox(host, id), progress: null, changed: true };
   }
 
   // A stop asked for while the sandbox slept, or whose marker didn't arrive, is sent again until the command ends.
@@ -311,13 +306,8 @@ async function refreshBackground(
       verdict = { kind: 'silent' };
 
       // A deleted sandbox answers a read as a missing file, so ask before calling the command silent.
-      const state = await catalogStub(host.env).workspaceState(workspace.sessionId, workspace.id, true);
-
-      if (state === 'deleted') {
-        const ended = await update(host, id, (current) => lost(current, deletedSandboxReason, Date.now()));
-
-        return { row: ended, progress: null, changed: true };
-      }
+      if (await sandboxDeleted(host, workspace))
+        return { row: endWithSandbox(host, id), progress: null, changed: true };
     }
   }
 
@@ -325,7 +315,7 @@ async function refreshBackground(
   if (verdict.kind === 'silent') await writeCancelMarker(host, workspace, row.record.identity);
 
   // Judged from the row read above; a refresh running alongside may have saved newer progress since.
-  const next = await update(host, id, (current) => {
+  const next = update(host, id, (current) => {
     const checked = { ...current, checkedAt: iso(now) };
 
     switch (verdict.kind) {
@@ -360,7 +350,7 @@ function settle(
 ): Promise<Row | undefined> {
   return Effect.tryPromise(() => refreshBackground(host, workspace, id, limits)).pipe(
     Effect.map(({ row }) => row),
-    Effect.catch(() => Effect.promise(() => readBackground(host.storage, id))),
+    Effect.catch(() => Effect.sync(() => readBackground(host.store, id))),
     Effect.repeat({
       until: (row) => !row || !isOpenRow(row) || done(row),
       schedule: Schedule.upTo(Schedule.spaced('100 millis'), { duration: ms }),
@@ -380,7 +370,7 @@ export async function backgroundOutput(
   workspace: WorkspaceRecord | undefined,
   id: string,
 ): Promise<Output | undefined> {
-  const row = await readBackground(host.storage, id);
+  const row = readBackground(host.store, id);
 
   if (!row) return undefined;
 
@@ -396,7 +386,7 @@ export async function backgroundOutput(
       return { row: live.row, live: true, window: live.progress.output, outputBytes: live.progress.outputBytes };
   }
 
-  const current = (await readBackground(host.storage, id)) ?? row;
+  const current = readBackground(host.store, id) ?? row;
   const saved = 'output' in current.record ? current.record : { output: '', outputBytes: 0 };
 
   return { row: current, live: false, window: saved.output, outputBytes: saved.outputBytes };
@@ -404,7 +394,7 @@ export async function backgroundOutput(
 
 /** Refreshes every open command, as a keep-alive tick does. Returns whether any changed state. */
 export async function refreshOpenBackground(host: ToolHost, workspace: WorkspaceRecord): Promise<boolean> {
-  const open = await listOpenBackground(host.storage);
+  const open = listOpenBackground(host.store);
 
   const changed = await Promise.all(
     open.map((row) =>
@@ -429,21 +419,21 @@ export const requestStop = (host: ToolHost, id: string, by: 'agent' | 'user') =>
     record: { ...current.record, cancelRequested: true },
   }));
 
+/** How long a stop waits to be confirmed: the stop limit, and a moment for the supervisor's last save. */
+export const stopWaitMs = (env: ToolHost['env']) => stoppingLimits(env).frozenMs + 3_000;
+
 /**
  * Stops a command now: marks the stop, writes its cancel marker, and waits up to 8 seconds for the supervisor to
  * confirm. The supervisor signals the whole process group. An unconfirmed stop stays `running`, and a later refresh
  * finishes it.
  */
-/** How long a stop waits to be confirmed: the stop limit, and a moment for the supervisor's last save. */
-export const stopWaitMs = (env: ToolHost['env']) => stoppingLimits(env).frozenMs + 3_000;
-
 export async function stopBackground(
   host: ToolHost,
   workspace: WorkspaceRecord,
   id: string,
   by: 'agent' | 'user',
 ): Promise<Row | undefined> {
-  const marked = await requestStop(host, id, by);
+  const marked = requestStop(host, id, by);
 
   if (!marked || !isOpenRow(marked)) return marked;
 
@@ -458,11 +448,10 @@ export async function stopBackground(
 }
 
 /** The sandbox was deleted or replaced, so every open command's process is gone. They end now, truthfully. */
-export async function endBackgroundOfDeletedSandbox(host: ToolHost): Promise<boolean> {
-  const open = await listOpenBackground(host.storage);
-  const now = Date.now();
+export function endBackgroundOfDeletedSandbox(host: Pick<ToolHost, 'store'>): boolean {
+  const open = listOpenBackground(host.store);
 
-  await Promise.all(open.map((row) => update(host, row.id, (current) => lost(current, deletedSandboxReason, now))));
+  for (const { id } of open) endWithSandbox(host, id);
 
   return open.length > 0;
 }

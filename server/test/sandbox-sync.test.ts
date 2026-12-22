@@ -8,9 +8,10 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
+import { deleteNetworkSecret, putEnvironment, setNetworkSecret, setVariable } from '../src/environments.ts';
 import { otherAccountNote, resyncSandbox, syncSandbox } from '../src/sandbox/sync.ts';
 import type { HostHeaders } from '../src/workspaces/provider.ts';
-import { fakeSession, memoryStorage } from './fakes.ts';
+import { storedSession } from './fakes.ts';
 
 const ROOT = '/workspace/00000000-0000-4000-8000-000000000000';
 const HOUR = 3_600_000;
@@ -24,10 +25,6 @@ async function turns(count: number) {
 }
 
 type World = {
-  variables: { FOO?: string; GH_TOKEN?: string };
-  /** Changes with the network secrets, which are `headers`. */
-  revision: string;
-  headers: HostHeaders;
   /** The accounts the App is installed on, or 'down' while GitHub can't be asked. */
   installed: string[] | 'down';
   paused: boolean;
@@ -37,16 +34,38 @@ type World = {
   github: Promise<void>;
 };
 
-/** A session whose Credentials and Catalog are the plain fields of `world`, and whose sandbox records what it is sent. */
-function syncRig(t: TestContext, { app = true, base = 'octo' }: { app?: boolean; base?: string } = {}) {
+/** A session whose environment, GitHub access and sandbox state follow `world`, and whose sandbox records what it is sent. */
+function syncRig(
+  t: TestContext,
+  { app = true, base = 'octo', variable = 'FOO' }: { app?: boolean; base?: string; variable?: string } = {},
+) {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
-  const session = fakeSession();
-  const workspace = { id: session.workspace.id, sessionId: session.id, provider: 'docker', sandboxId: 'test' };
+  const store = storedSession();
+  const workspace = { id: store.requireSession().workspace.id, sessionId: store.id };
+  const record = { ...workspace, provider: 'docker', sandboxId: 'test' };
+  store.saveRepos([{ url: `https://github.com/${base}/hello`, path: 'hello', base: true }]);
+
+  /** Edits the environment: its one variable and its one network secret. */
+  const edit = (value: string, key = 'real') => {
+    t.mock.timers.tick(1);
+    setVariable(store.db, 'dev', variable, value, { kind: 'client' });
+    setNetworkSecret(store.db, 'dev', 'KEY', {
+      value: key,
+      hosts: ['api.example.test'],
+      header: 'Authorization',
+      format: 'Bearer {key}',
+    });
+  };
+
+  const deleteSecret = () => {
+    t.mock.timers.tick(1);
+    deleteNetworkSecret(store.db, 'dev', 'KEY');
+  };
+
+  putEnvironment(store.db, 'dev');
+  edit('first');
 
   const world: World = {
-    variables: { FOO: 'first' },
-    revision: 'one',
-    headers: SECRET_HEADERS,
     installed: ['octo'],
     paused: false,
     failing: false,
@@ -62,8 +81,6 @@ function syncRig(t: TestContext, { app = true, base = 'octo' }: { app?: boolean;
   let token: { account: string; token: string; expiresAt: number } | undefined;
 
   const credentials = {
-    sandboxView: async () => ({ variables: world.variables, placeholders: { KEY: 'ph' }, revision: world.revision }),
-    networkHeaders: async () => world.headers,
     githubAccess: async (owner: string | null) => {
       await world.github;
 
@@ -86,25 +103,16 @@ function syncRig(t: TestContext, { app = true, base = 'octo' }: { app?: boolean;
       DOCKER_SANDBOX_URL: 'http://sandbox.test',
       DOCKER_SANDBOX_TOKEN: 'dummy-test-token',
       ...(app && { GITHUB_APP_CLIENT_ID: 'id', GITHUB_APP_PRIVATE_KEY: 'key' }),
-      CREDENTIALS: { idFromName: () => 'personal', get: () => credentials },
-      CATALOG: {
-        idFromName: () => 'account',
-        get: () => ({
-          workspaceState: async () => (world.paused ? 'stopped' : 'running'),
-          workspaceBinding: async () => {
-            if (world.paused) throw new Error('The session workspace is stopped');
+    },
+    store,
+    credentials,
+    workspaces: {
+      binding: async () => {
+        if (world.paused) throw new Error('The session workspace is stopped');
 
-            return workspace;
-          },
-        }),
+        return record;
       },
     },
-    storage: memoryStorage(
-      new Map<string, unknown>([
-        ['session', session],
-        ['repos', [{ url: `https://github.com/${base}/hello`, path: 'hello', base: true }]],
-      ]),
-    ),
   };
 
   t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
@@ -121,7 +129,7 @@ function syncRig(t: TestContext, { app = true, base = 'octo' }: { app?: boolean;
 
     if (path.endsWith('/file')) {
       if (world.fileFails) return new Response('down', { status: 503 });
-      files.push(body.content);
+      files.push(body.content.replace(/cloudswe_ph_KEY_[0-9a-f]+/, 'ph'));
 
       return Response.json({ written: true });
     }
@@ -135,16 +143,18 @@ function syncRig(t: TestContext, { app = true, base = 'octo' }: { app?: boolean;
 
   return {
     world,
+    edit,
+    deleteSecret,
     files,
     headers,
     warnings,
     calls: () => calls,
     wait: (ms: number) => t.mock.timers.tick(ms),
-    // SAFETY: sync.ts uses only the host, workspace and API members above, and validates its stored records itself.
-    sync: (id: string = workspace.id) => syncSandbox(host as never, { ...workspace, id } as never, api as never),
+    // SAFETY: sync.ts uses only the host, workspace and API members above.
+    sync: (id: string = workspace.id) => syncSandbox(host as never, { ...record, id } as never, api as never),
     // SAFETY: as for sync.
     resync: () => resyncSandbox(host as never),
-    note: (url: string) => otherAccountNote(host.storage, url),
+    note: (url: string) => otherAccountNote(store, url),
   };
 }
 
@@ -162,7 +172,8 @@ test('parallel syncs apply one change once, an unchanged one makes no call, and 
   await rig.resync();
   assert.equal(rig.calls(), quiet);
 
-  Object.assign(rig.world, { variables: { FOO: 'second' }, revision: 'two', failing: true });
+  rig.edit('second');
+  rig.world.failing = true;
   assert.equal(await rig.sync(), paths[0], 'the command still gets the file it had');
   assert.deepEqual(rig.warnings, ['environment_stale']);
   rig.world.failing = false;
@@ -202,9 +213,9 @@ test('the session acts for the base repository owner, or for another account unt
   const rig = syncRig(t, { base: 'company' });
   await rig.sync();
   assert.deepEqual(rig.headers.at(-1)?.['github.com'], basic('token-1'));
-  assert.match((await rig.note('https://github.com/company/hello')) ?? '', /acts on GitHub for octo, .* on company/);
-  assert.equal(await rig.note('https://github.com/octo/hello'), undefined);
-  assert.equal(await rig.note('https://gitlab.com/company/hello'), undefined);
+  assert.match(rig.note('https://github.com/company/hello') ?? '', /acts on GitHub for octo, .* on company/);
+  assert.equal(rig.note('https://github.com/octo/hello'), undefined);
+  assert.equal(rig.note('https://gitlab.com/company/hello'), undefined);
 
   rig.world.installed = ['octo', 'company'];
   rig.wait(59_000);
@@ -213,7 +224,7 @@ test('the session acts for the base repository owner, or for another account unt
   rig.wait(2000);
   await rig.sync();
   assert.deepEqual(rig.headers.at(-1)?.['github.com'], basic('token-2'));
-  assert.equal(await rig.note('https://github.com/company/hello'), undefined);
+  assert.equal(rig.note('https://github.com/company/hello'), undefined);
 });
 
 test('network secrets go in while GitHub is down, and the token follows once it is back', async (t) => {
@@ -234,7 +245,7 @@ test('a deleted secret stops being sent with no command starting, with the App o
     await t.test(app ? 'App' : 'no App', async (t) => {
       const rig = syncRig(t, { app });
       await rig.sync();
-      Object.assign(rig.world, { revision: 'two', headers: {} });
+      rig.deleteSecret();
       await rig.resync();
       assert.equal(rig.headers.length, 2);
       assert.equal(rig.headers[1]?.['api.example.test'], undefined);
@@ -248,26 +259,21 @@ test('a sync that fails halfway ends before the next starts, so an older key nev
   Object.assign(rig.world, { fileFails: true, github: release.promise });
   const first = rig.sync();
   await turns(50);
-  Object.assign(rig.world, {
-    fileFails: false,
-    github: Promise.resolve(),
-    revision: 'two',
-    headers: { 'api.example.test': { 'x-key': 'new' } },
-  });
+  rig.edit('first', 'new');
+  Object.assign(rig.world, { fileFails: false, github: Promise.resolve() });
   const second = rig.sync();
   await turns(50);
   release.resolve();
   await Promise.all([first, second]);
   await turns(50);
-  assert.deepEqual(rig.headers.at(-1)?.['api.example.test'], { 'x-key': 'new' });
+  assert.deepEqual(rig.headers.at(-1)?.['api.example.test'], { Authorization: 'Bearer new' });
 });
 
 test("a GitHub token of the user's own is left alone on the API, and without an App there is nothing to add", async (t) => {
   await t.test('own token', async (t) => {
-    const rig = syncRig(t);
-    rig.world.variables = { GH_TOKEN: 'mine' };
+    const rig = syncRig(t, { variable: 'GH_TOKEN' });
     await rig.sync();
-    assert.deepEqual(rig.files, ['{"GH_TOKEN":"mine","KEY":"ph"}']);
+    assert.deepEqual(rig.files, ['{"GH_TOKEN":"first","KEY":"ph"}']);
     assert.deepEqual(rig.headers, [{ 'github.com': basic('token-1'), ...SECRET_HEADERS }]);
   });
 

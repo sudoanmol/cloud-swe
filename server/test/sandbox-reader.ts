@@ -1,6 +1,6 @@
 /**
  * Path: server/test/sandbox-reader.ts
- * Used by: server/test/lifecycle-rig.ts.
+ * Used by: server/test/workspace.test.ts.
  * Purpose: The Docker sandbox double as a test reads it, past the server: files, supervisor progress, scripts of its own, and the sandboxes to delete afterwards.
  */
 

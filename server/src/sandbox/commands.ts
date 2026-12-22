@@ -6,7 +6,7 @@
 
 import type { WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import { CommandOperation, ShellInput, type ShellProgress } from '@cloud-swe/protocol/tools';
-import { BACKGROUND_CONTEXT as BG, type Context } from '@earendil-works/chord/context';
+import type { Context } from '@earendil-works/chord/context';
 import type { ToolExecutionApi } from '@earendil-works/pi-durable';
 import {
   err,
@@ -18,7 +18,6 @@ import {
 } from '@earendil-works/pi-durable/env';
 import { Effect } from 'effect';
 
-import { requireMessage } from '../thread-store.ts';
 import { hasUnresolvedCommands } from './command-lifecycle.ts';
 import {
   isOpen,
@@ -46,7 +45,7 @@ async function prepare(
   input: ShellInput,
 ): Promise<Prepared> {
   const intent = JSON.stringify(input);
-  const existing = await readCommand(host.storage, api.taskId);
+  const existing = readCommand(host.store, api.taskId);
 
   if (existing) {
     if (existing.intent !== intent || existing.toolCallId !== api.callId) throw new Error('Command intent changed');
@@ -58,10 +57,10 @@ async function prepare(
 
   const binding = await runBinding(api);
 
-  const native = await (await host.harness.storage()).submission(binding.id, BG);
+  const messageOperationId = await host.harness.operationId(binding.id);
 
-  if (!native?.requestId) throw new Error('Missing native input binding');
-  const message = await requireMessage(host.storage, native.requestId);
+  if (!messageOperationId) throw new Error('Missing native input binding');
+  const message = host.store.requireMessage(messageOperationId);
   // Only a fresh command syncs: a replay reattaches to the job it already started. Synced before the record exists, so
   // a slow sync never counts as the command's silence.
   const envPath = await syncSandbox(host, workspace, api);
@@ -82,13 +81,13 @@ async function prepare(
     nativeTaskId: api.taskId,
     toolCallId: api.callId,
     parentToolCallId: binding.parentToolCallId,
-    messageOperationId: native.requestId,
+    messageOperationId,
     runId: message.receipt.runId,
     intent,
   });
 
-  await saveCommand(host, operation);
-  await host.reconciler.watch();
+  saveCommand(host.store, operation);
+  host.reconciler.watch();
 
   return { kind: 'fresh', operation, envPath };
 }
@@ -175,7 +174,7 @@ export async function executeCommand(
 
   if (prepared.kind === 'fresh') {
     if (context.abortSignal?.aborted) {
-      await markNotStarted(host, operation);
+      markNotStarted(host, operation);
 
       return err(new ExecutionError('aborted', 'Command was not started'));
     }
@@ -209,7 +208,7 @@ export async function executeCommand(
 
     return exited(progress, options);
   } catch {
-    await markUncertain(host, operation);
+    markUncertain(host, operation);
 
     return err(new ExecutionError('unknown', unresolvedReason));
   }

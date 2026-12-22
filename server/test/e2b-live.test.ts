@@ -58,7 +58,7 @@ const run = <Value, Failure>(effect: Effect.Effect<Value, Failure>) => Effect.ru
 const signal = () => AbortSignal.timeout(20_000);
 
 // This run's own Catalog ID, so nothing it lists can be another run's, local dev's or production's sandbox.
-const catalogId = crypto.randomUUID();
+const installationId = crypto.randomUUID();
 
 /** The E2B sandbox stamped with a workspace's ID, looked up again while E2B's list has not shown it yet. */
 async function sandboxOf(workspaceId: string): Promise<string | undefined> {
@@ -91,7 +91,7 @@ test(
   async () => {
     // The real template, built by bun run --cwd server e2b:template.
     const creation = creationFor(E2B_TEMPLATE);
-    const sandboxId = await run(provisionWorkspace(env, creation, catalogId));
+    const sandboxId = await run(provisionWorkspace(env, creation, installationId));
 
     const workspace = WorkspaceRecord.parse({
       id: creation.workspaceId,
@@ -103,12 +103,12 @@ test(
     try {
       assert.equal(await run(waitForWorkspace(env, sandboxId)), 'running');
       assert.equal(
-        await run(recoverOrProvisionWorkspace(env, creation, catalogId)),
+        await run(recoverOrProvisionWorkspace(env, creation, installationId)),
         sandboxId,
         'a lost create is recovered',
       );
 
-      await checkSandboxListing(env, catalogId, sandboxId);
+      await checkSandboxListing(env, installationId, sandboxId);
       await checkSandboxAdapter(env, workspace);
 
       const home = await remoteFileInfo(env, workspace, '.', signal());
@@ -297,7 +297,7 @@ test(
         }).nextItems();
 
         sandboxId = found?.sandboxId;
-        stamp = found?.metadata.cloudSweCatalog;
+        stamp = found?.metadata.cloudSweInstallation;
 
         // E2B's list takes a moment to show a new sandbox.
         if (!sandboxId) await setTimeout(250);

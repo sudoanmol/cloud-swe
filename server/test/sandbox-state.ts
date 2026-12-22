@@ -1,7 +1,7 @@
 /**
  * Path: server/test/sandbox-state.ts
  * Used by: server/test/{sandbox-tools,sandbox}.ts.
- * Purpose: The Docker sandbox double lifecycle state: per-workspace deadline, stop, resume, delete and the list by creating Catalog.
+ * Purpose: The Docker sandbox double lifecycle state: per-workspace deadline, stop, resume, delete and the list by creating installation.
  */
 
 import { connect, disconnect } from './sandbox-network.ts';
@@ -17,13 +17,13 @@ type Box = {
   deadline: number;
   ttl: number;
   pids: Set<number>;
-  catalogId: string | undefined;
+  installationId: string | undefined;
   startedAt: number;
 };
 
 const boxes = new Map<string, Box>();
 
-export function create(id: string, catalogId: string | undefined, internet: string | undefined) {
+export function create(id: string, installationId: string | undefined, internet: string | undefined) {
   if (!boxes.has(id)) {
     connect(id, internet);
     boxes.set(id, {
@@ -31,16 +31,16 @@ export function create(id: string, catalogId: string | undefined, internet: stri
       deadline: Date.now() + DEFAULT_TTL_SECONDS * 1000,
       ttl: DEFAULT_TTL_SECONDS,
       pids: new Set(),
-      catalogId,
+      installationId,
       startedAt: Date.now(),
     });
   }
 }
 
-/** Like E2B's list filtered by metadata: the boxes one Catalog created. */
-export function list(catalogId: string) {
+/** Like E2B's list filtered by metadata: the boxes one installation created. */
+export function list(installationId: string) {
   return [...boxes].flatMap(([id, box]) =>
-    box.catalogId === catalogId ? [{ id, catalogId, startedAt: box.startedAt }] : [],
+    box.installationId === installationId ? [{ id, installationId, startedAt: box.startedAt }] : [],
   );
 }
 

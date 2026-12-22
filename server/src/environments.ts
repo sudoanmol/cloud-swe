@@ -1,6 +1,6 @@
 /**
  * Path: server/src/environments.ts
- * Used by: server/src/app.ts.
+ * Used by: server/src/app.ts, server/src/sandbox/sync.ts.
  * Purpose: Account environments (variables, write-only network secrets, agent receipts), each one sealed record, and the /v1/environments routes. No response carries a network value or placeholder.
  */
 

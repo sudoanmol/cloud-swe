@@ -95,7 +95,7 @@ test(
 
     try {
       const recorded = await rig.create();
-      const orphan = await rig.unrecordedBox(rig.catalogId());
+      const orphan = await rig.unrecordedBox(rig.installationId());
       const foreign = await rig.unrecordedBox(crypto.randomUUID());
       const unstamped = await rig.unrecordedBox();
 
@@ -164,7 +164,7 @@ test(
       );
 
       const session = await rig.create();
-      const orphan = await rig.unrecordedBox(rig.catalogId());
+      const orphan = await rig.unrecordedBox(rig.installationId());
       unrecorded.add(orphan);
 
       await waitFor(

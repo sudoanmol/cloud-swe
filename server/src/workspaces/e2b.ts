@@ -29,9 +29,9 @@ type E2BEnv = Pick<Env, 'E2B_API_KEY'>;
 // E2B has no idempotency key on create, so a lost create is found again by this metadata.
 const WORKSPACE_METADATA = 'cloudSweWorkspace';
 
-// The Catalog that created the sandbox. Production, local dev and test runs share one E2B account, each with its own
-// Catalog, so the orphan sweep lists only sandboxes carrying its own Catalog's ID.
-const CATALOG_METADATA = 'cloudSweCatalog';
+// The installation that created the sandbox. Production, local dev and test runs share one E2B account, each with an ID
+// of its own, so the orphan sweep lists only the sandboxes that carry its own.
+const INSTALLATION_METADATA = 'cloudSweInstallation';
 
 function apiKey(env: E2BEnv): string {
   if (!env.E2B_API_KEY) throw new WorkspaceError({ reason: 'configuration' });
@@ -42,14 +42,14 @@ function apiKey(env: E2BEnv): string {
 export function createE2BSandbox(
   env: E2BEnv,
   creation: SessionCreation,
-  catalogId: string,
+  installationId: string,
 ): Effect.Effect<string, WorkspaceError> {
   return Effect.tryPromise((signal) =>
     Sandbox.create(creation.template, {
       apiKey: apiKey(env),
       signal,
       timeoutMs: IDLE_TTL_SECONDS * 1000,
-      metadata: { [WORKSPACE_METADATA]: creation.workspaceId, [CATALOG_METADATA]: catalogId },
+      metadata: { [WORKSPACE_METADATA]: creation.workspaceId, [INSTALLATION_METADATA]: installationId },
       lifecycle: { onTimeout: 'pause', autoResume: false },
     }),
   ).pipe(
@@ -86,14 +86,18 @@ export async function findE2BSandbox(
   return matches[0]?.sandboxId ?? null;
 }
 
-/** Running and paused sandboxes stamped with this Catalog's ID, every page. A failed page fails the whole list. */
-export async function listE2BSandboxes(env: E2BEnv, catalogId: string, signal: AbortSignal): Promise<ListedSandbox[]> {
-  const pages = Sandbox.list({ apiKey: apiKey(env), query: { metadata: { [CATALOG_METADATA]: catalogId } } });
+/** Running and paused sandboxes stamped with this installation's ID, every page. A failed page fails the whole list. */
+export async function listE2BSandboxes(
+  env: E2BEnv,
+  installationId: string,
+  signal: AbortSignal,
+): Promise<ListedSandbox[]> {
+  const pages = Sandbox.list({ apiKey: apiKey(env), query: { metadata: { [INSTALLATION_METADATA]: installationId } } });
   const listed: ListedSandbox[] = [];
 
   while (pages.hasNext)
     for (const { sandboxId, metadata, startedAt } of await pages.nextItems({ signal }))
-      listed.push({ sandboxId, catalogId: metadata[CATALOG_METADATA], startedAt: startedAt.getTime() });
+      listed.push({ sandboxId, installationId: metadata[INSTALLATION_METADATA], startedAt: startedAt.getTime() });
 
   return listed;
 }
@@ -147,9 +151,8 @@ export async function inspectE2BSandbox(
 export function e2bSandbox(env: E2BEnv, sandboxId: string): SandboxApi {
   type Client = Awaited<ReturnType<typeof connectE2BSandbox>>;
 
-  // A Worker can't hold a connection between requests, so each call connects. That also resumes a paused sandbox, so a
-  // command being polled continues after E2B pauses the sandbox at its plan's limit. Callers must therefore only reach
-  // the sandbox when it may run: a run's tools and keep-alive, a message admitted past the cap, or stopping orphans.
+  // Each call connects, because connecting resumes a paused sandbox: a command being polled continues after E2B pauses
+  // the sandbox at its plan's limit. Callers must therefore only reach the sandbox when it may run: a run's tools and keep-alive, a message admitted past the cap, or stopping orphans.
   async function on<Result>(signal: AbortSignal, call: (client: Client) => Promise<Result>): Promise<Result> {
     try {
       return await call(await connectE2BSandbox(env, sandboxId, signal));

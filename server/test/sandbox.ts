@@ -53,7 +53,7 @@ createServer(async (request, response) => {
   const url = new URL(request.url ?? '/', 'http://sandbox');
 
   if (request.method === 'GET' && url.pathname === '/workspaces') {
-    const listed = DockerListed.parse(boxes.list(url.searchParams.get('catalogId') ?? ''));
+    const listed = DockerListed.parse(boxes.list(url.searchParams.get('installationId') ?? ''));
     response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(listed));
 
     return;
@@ -94,9 +94,9 @@ createServer(async (request, response) => {
 
   try {
     if (request.method === 'PUT' && !action) {
-      const { catalogId } = DockerCreate.parse(JSON.parse((await body(request)) || '{}'));
+      const { installationId } = DockerCreate.parse(JSON.parse((await body(request)) || '{}'));
       await mkdir(root, { recursive: true, mode: 0o700 });
-      boxes.create(id.data, catalogId, Internet.parse(request.headers['x-test-internet']));
+      boxes.create(id.data, installationId, Internet.parse(request.headers['x-test-internet']));
     } else await access(root, constants.R_OK | constants.W_OK);
   } catch {
     response.writeHead(request.method === 'PUT' ? 503 : 404).end();

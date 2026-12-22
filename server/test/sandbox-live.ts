@@ -47,21 +47,21 @@ export async function checkDeleteGone(env: WorkspaceEnv, sandboxId: string): Pro
 }
 
 /**
- * The orphan sweep's view of a provider: a Catalog's listing holds the sandbox stamped with its ID, with its real start
- * time, and another Catalog's listing doesn't. Only lists; it never deletes.
+ * The orphan sweep's view of a provider: an installation's listing holds the sandbox stamped with its ID, with its real start
+ * time, and another installation's listing doesn't. Only lists; it never deletes.
  */
 export async function checkSandboxListing(
   env: Parameters<typeof listSandboxes>[0],
-  catalogId: string,
+  installationId: string,
   sandboxId: string,
 ): Promise<void> {
-  const list = (catalog: string) => Effect.runPromise(listSandboxes(env, catalog));
-  let listed = await list(catalogId);
+  const list = (installation: string) => Effect.runPromise(listSandboxes(env, installation));
+  let listed = await list(installationId);
 
   // E2B's list takes up to about half a second to show a new sandbox.
   for (let attempt = 0; listed.length === 0 && attempt < 40; attempt++) {
     await setTimeout(250);
-    listed = await list(catalogId);
+    listed = await list(installationId);
   }
 
   assert.deepEqual(
@@ -69,7 +69,7 @@ export async function checkSandboxListing(
     [sandboxId],
   );
   assert.ok(Math.abs(Date.now() - (listed[0]?.startedAt ?? 0)) < 600_000, 'the listing carries the start time');
-  assert.deepEqual(await list(crypto.randomUUID()), [], 'another Catalog sees none of these sandboxes');
+  assert.deepEqual(await list(crypto.randomUUID()), [], 'another installation sees none of these sandboxes');
 }
 
 export async function commandExited(

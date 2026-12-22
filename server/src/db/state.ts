@@ -1,6 +1,6 @@
 /**
  * Path: server/src/db/state.ts
- * Used by: server/src/{attachments,auth,credentials,environments,services}.ts.
+ * Used by: server/src/{attachments,auth,credentials,environments,services,session-store}.ts, server/src/sandbox/{background,command-records,sync}.ts, server/src/workspaces/{lifecycle,provision,store,sweep}.ts.
  * Purpose: The main SQLite database (state.db): opening and migrating it, transactions, and JSON and sealed columns.
  */
 

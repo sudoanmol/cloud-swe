@@ -84,7 +84,7 @@ export async function testServer(overrides: Settings = {}, outbound: Outbound = 
 
   const stop = async () => {
     await running.server.stop(true);
-    running.services.close();
+    await running.services.close();
   };
 
   return {

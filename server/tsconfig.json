@@ -23,9 +23,17 @@
     "test/account.test.ts",
     "test/attachment-files.test.ts",
     "test/auth.test.ts",
+    "test/background-records.test.ts",
     "test/database.test.ts",
     "test/environments.test.ts",
+    "test/errors.test.ts",
+    "test/git-repos.test.ts",
     "test/models.test.ts",
-    "test/errors.test.ts"
+    "test/sandbox-sync.test.ts",
+    "test/scheduler.test.ts",
+    "test/supervisor.test.ts",
+    "test/workspace-backends.test.ts",
+    "test/workspace-store.test.ts",
+    "test/workspace.test.ts"
   ]
 }

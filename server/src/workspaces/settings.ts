@@ -1,6 +1,6 @@
 /**
  * Path: server/src/workspaces/settings.ts
- * Used by: server/src/auth.ts, server/src/sandbox/{background,command-lifecycle,command-records}.ts, server/src/sessions/{create,keep-alive,sandbox-reads,thread,title,workspace-lifecycle,workspace-ready}.ts, server/src/workspaces/e2b.ts.
+ * Used by: server/src/auth.ts, server/src/sandbox/{background,command-lifecycle,command-records}.ts, server/src/sessions/{create,keep-alive,sandbox-reads,thread,title,workspace-lifecycle,workspace-ready}.ts, server/src/workspaces/{e2b,lifecycle,provision,sweep}.ts.
  * Purpose: The optional lifecycle and timing numbers from the environment, parsed once with their production defaults.
  */
 
@@ -42,7 +42,7 @@ const Timing = z.object({
   COMMAND_SILENCE_MS: positiveMs(15_000),
   COMMAND_STOP_MS: positiveMs(5_000),
   COMMAND_RECONCILE_MS: positiveMs(5_000),
-  BACKGROUND_CONFIRM_MS: positiveMs(2_000),
+  COMMAND_CONFIRM_MS: positiveMs(2_000),
   BACKGROUND_START_WAIT_MS: positiveMs(5_000),
   SIGN_IN_CODE_TTL_SECONDS: z.coerce.number().positive().default(SIGN_IN_CODE_TTL_SECONDS),
   DELIVERY_INTERVAL_MS: positiveMs(15_000),
@@ -61,7 +61,7 @@ export function timingSettings(env: TimingEnv) {
     commandSilenceMs: settings.COMMAND_SILENCE_MS,
     commandStopMs: settings.COMMAND_STOP_MS,
     commandReconcileMs: settings.COMMAND_RECONCILE_MS,
-    backgroundConfirmMs: settings.BACKGROUND_CONFIRM_MS,
+    commandConfirmMs: settings.COMMAND_CONFIRM_MS,
     backgroundStartWaitMs: settings.BACKGROUND_START_WAIT_MS,
     signInCodeTtlSeconds: settings.SIGN_IN_CODE_TTL_SECONDS,
     deliveryIntervalMs: settings.DELIVERY_INTERVAL_MS,

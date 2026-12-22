@@ -13,8 +13,8 @@ import { TestClock } from 'effect/testing';
 
 import { inspectWorkspace, provisionWorkspace, waitForWorkspace } from '../src/workspaces/index.ts';
 import { timingSettings, workspaceSettings } from '../src/workspaces/settings.ts';
-import { sandboxLedger } from './rig.ts';
 import { checkDeleteGone, checkDeletePaused, checkSandboxAdapter, checkSandboxListing } from './sandbox-live.ts';
+import { sandboxLedger } from './sandbox-reader.ts';
 
 const sandboxId = 'fa879d6e-bd71-48df-a621-f070c8df45da';
 
@@ -83,20 +83,20 @@ test(
     } satisfies Parameters<typeof inspectWorkspace>[0];
 
     const input = creation();
-    const catalogId = crypto.randomUUID();
+    const installationId = crypto.randomUUID();
     const sandboxes = sandboxLedger();
     sandboxes.add(input.workspaceId);
 
     try {
       assert.equal(await Effect.runPromise(inspectWorkspace(config, input.workspaceId)), 'deleted', 'not provisioned');
-      assert.equal(await Effect.runPromise(provisionWorkspace(config, input, catalogId)), input.workspaceId);
+      assert.equal(await Effect.runPromise(provisionWorkspace(config, input, installationId)), input.workspaceId);
       assert.equal(
-        await Effect.runPromise(provisionWorkspace(config, input, catalogId)),
+        await Effect.runPromise(provisionWorkspace(config, input, installationId)),
         input.workspaceId,
         'provisioning is idempotent',
       );
       assert.equal(await Effect.runPromise(inspectWorkspace(config, input.workspaceId)), 'running');
-      await checkSandboxListing(config, catalogId, input.workspaceId);
+      await checkSandboxListing(config, installationId, input.workspaceId);
       await assert.rejects(Effect.runPromise(inspectWorkspace(config, 'not-a-workspace-id')), {
         _tag: 'WorkspaceError',
         reason: 'invalid_response',
@@ -142,7 +142,7 @@ test('the run deadline is three keep-alive intervals, and nonsense settings are 
     commandSilenceMs: 15_000,
     commandStopMs: 5_000,
     commandReconcileMs: 5_000,
-    backgroundConfirmMs: 2_000,
+    commandConfirmMs: 2_000,
     backgroundStartWaitMs: 5_000,
     signInCodeTtlSeconds: 60,
     deliveryIntervalMs: 15_000,

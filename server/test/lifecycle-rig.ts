@@ -166,16 +166,16 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
       return response.status === 404 ? 'deleted' : DockerWorkspaceInfo.parse(await response.json()).state;
     },
     /** The Catalog's own ID, as its first sandbox create sent it to the double. */
-    catalogId: () =>
-      DockerCreate.parse(JSON.parse(rig.requests('PUT', /^\/workspaces\/[^/]+$/)[0]?.body ?? '')).catalogId,
-    /** A sandbox made straight in the double, which no workspace entry points to, stamped with `catalogId` if given. */
-    unrecordedBox: async (catalogId?: string) => {
+    installationId: () =>
+      DockerCreate.parse(JSON.parse(rig.requests('PUT', /^\/workspaces\/[^/]+$/)[0]?.body ?? '')).installationId,
+    /** A sandbox made straight in the double, which no workspace entry points to, stamped with `installationId` if given. */
+    unrecordedBox: async (installationId?: string) => {
       const id = crypto.randomUUID();
 
       const response = await fetch(new URL(`/workspaces/${id}`, process.env.DOCKER_SANDBOX_URL), {
         method: 'PUT',
         headers: { Authorization: 'Bearer ' + process.env.DOCKER_SANDBOX_TOKEN, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ catalogId }),
+        body: JSON.stringify({ installationId }),
       });
 
       assert.equal(response.status, 200);

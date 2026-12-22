@@ -8,18 +8,16 @@ import type { WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import type { ToolExecutionApi } from '@earendil-works/pi-durable';
 import { z } from 'zod';
 
-import { credentialsStub } from '../env.ts';
+import { oneAtATime } from '../concurrency.ts';
+import { encode } from '../db/state.ts';
+import { networkHeaders, sandboxView } from '../environments.ts';
 import { GITHUB_TOKEN_MARGIN_MS } from '../github.ts';
 import { sha256 } from '../ids.ts';
-import { readRepos } from '../repos.ts';
+import type { SessionStore } from '../session-store.ts';
 import { quote } from '../shell.ts';
-import { type KvReader, oneAtATime } from '../storage.ts';
-import { requireSession } from '../thread-store.ts';
 import type { HostHeaders } from '../workspaces/provider.ts';
 import { type ToolHost, toolWorkspace } from './host.ts';
 import { platformPath, runRemoteCommand, sandboxRoot, setRemoteHeaders, writeRemoteFile } from './remote.ts';
-
-const KEY = 'sandboxSync';
 
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
 
@@ -57,8 +55,9 @@ const GITHUB_URL = /^https:\/\/github\.com\/([^/]+)\//;
 
 const ownerOf = (url: string) => GITHUB_URL.exec(url)?.[1]?.toLowerCase() ?? null;
 
-// Regenerable: an unreadable row counts as none, and the sandbox is synced again.
-const readSync = async (storage: KvReader) => SandboxSync.safeParse(await storage.get(KEY)).data;
+// Regenerable: an unreadable record counts as none, and the sandbox is synced again.
+const readSync = (store: SessionStore): SandboxSync | undefined =>
+  SandboxSync.safeParse(JSON.parse(store.sandboxSync() ?? 'null')).data;
 
 const appConfigured = ({ env }: Pick<ToolHost, 'env'>) =>
   Boolean(env.GITHUB_APP_CLIENT_ID && env.GITHUB_APP_PRIVATE_KEY);
@@ -96,7 +95,7 @@ async function askGitHub(
   api: ToolExecutionApi | undefined,
 ): Promise<{ headers: HostHeaders; github: GitHubState } | undefined> {
   try {
-    const access = await credentialsStub(host.env).githubAccess(baseOwner);
+    const access = await host.credentials.githubAccess(baseOwner);
     const askSoon = Date.now() + OTHER_ACCOUNT_MS;
 
     if (!access) return { headers: {}, github: { baseOwner, account: null, expiresAt: 0, askAgainAt: askSoon } };
@@ -126,18 +125,16 @@ async function syncHeaders(
   github: GitHubState | undefined,
   api: ToolExecutionApi | undefined,
 ): Promise<GitHubState | undefined> {
-  const baseOwner = ownerOf((await readRepos(host.storage)).find((repo) => repo.base)?.url ?? '');
+  const baseOwner = ownerOf(host.store.repos().find((repo) => repo.base)?.url ?? '');
   const app = appConfigured(host);
   const due = app && (github?.baseOwner !== baseOwner || Date.now() >= github.askAgainAt);
 
   if (!secretsChanged && !due) return github;
 
-  const [asked, secretHeaders] = await Promise.all([
-    app ? askGitHub(host, baseOwner, ownToken, api) : undefined,
-    environment ? credentialsStub(host.env).networkHeaders(environment) : {},
-  ]);
+  const asked = app ? await askGitHub(host, baseOwner, ownToken, api) : undefined;
 
   if (!secretsChanged && (!asked || sameToken(asked.github, github))) return asked?.github ?? github;
+  const secretHeaders = environment ? networkHeaders(host.store.db, environment) : {};
   // Without GitHub's answer the network secrets still go in, and the next command asks it again.
   await setRemoteHeaders(host.env, workspace, { ...asked?.headers, ...secretHeaders });
 
@@ -150,10 +147,10 @@ async function apply(
   known: SandboxSync | undefined,
   api: ToolExecutionApi | undefined,
 ): Promise<SandboxSync | undefined> {
-  const { environment } = await requireSession(host.storage);
+  const { environment } = host.store.requireSession();
 
   const { variables, placeholders, revision } = environment
-    ? await credentialsStub(host.env).sandboxView(environment)
+    ? sandboxView(host.store.db, environment)
     : { variables: {}, placeholders: {}, revision: '' };
 
   // A GitHub token of the user's own wins. A header would replace it, so the API hosts then get none.
@@ -184,13 +181,13 @@ async function apply(
 }
 
 async function syncOnce(host: ToolHost, workspace: WorkspaceRecord, api: ToolExecutionApi | undefined) {
-  const stored = await readSync(host.storage);
+  const stored = readSync(host.store);
   let applied = stored?.workspaceId === workspace.id ? stored : undefined;
 
   try {
     const next = await apply(host, workspace, applied, api);
 
-    if (next && JSON.stringify(next) !== JSON.stringify(applied)) await host.storage.put(KEY, SandboxSync.parse(next));
+    if (next && JSON.stringify(next) !== JSON.stringify(applied)) host.store.saveSandboxSync(encode(SandboxSync, next));
     applied = next;
   } catch {
     // Normal work never waits on this: the command runs anyway, and the next fresh command tries again.
@@ -205,14 +202,14 @@ async function syncOnce(host: ToolHost, workspace: WorkspaceRecord, api: ToolExe
 }
 
 // Parallel commands in one session apply one change once: each waits for the one before, then finds it applied.
-const syncInTurn = oneAtATime();
+const syncInTurn = oneAtATime<SessionStore>();
 
 /**
  * Run just before a fresh command's dispatch, with its `api` for warnings. Returns the env file path for its supervisor,
  * if the sandbox has one.
  */
 export const syncSandbox = (host: ToolHost, workspace: WorkspaceRecord, api?: ToolExecutionApi) =>
-  syncInTurn(host.storage, () => syncOnce(host, workspace, api));
+  syncInTurn(host.store, () => syncOnce(host, workspace, api));
 
 /**
  * From each keep-alive tick and after a client read wakes the sandbox: syncs a sandbox that was synced before, with no
@@ -221,8 +218,8 @@ export const syncSandbox = (host: ToolHost, workspace: WorkspaceRecord, api?: To
  * fresh command syncs first anyway.
  */
 export async function resyncSandbox(host: ToolHost): Promise<void> {
-  const applied = await readSync(host.storage);
-  const { workspace } = await requireSession(host.storage);
+  const applied = readSync(host.store);
+  const { workspace } = host.store.requireSession();
 
   if (applied?.workspaceId !== workspace.id) return;
 
@@ -237,9 +234,9 @@ export async function resyncSandbox(host: ToolHost): Promise<void> {
  * Why a GitHub repository may be out of reach, for a clone that failed: a sandbox acts for one account at a time, and
  * GitHub answers "not found" for a private repository of any other. Undefined when `url` belongs to that account.
  */
-export async function otherAccountNote(storage: KvReader, url: string): Promise<string | undefined> {
+export function otherAccountNote(store: SessionStore, url: string): string | undefined {
   const owner = ownerOf(url);
-  const github = (await readSync(storage))?.github;
+  const github = readSync(store)?.github;
 
   if (!owner || !github || github.account === owner) return undefined;
 

@@ -1,6 +1,6 @@
 /**
  * Path: server/src/env.ts
- * Used by: server/src/{credentials,github,index,services}.ts, server/src/git/clone.ts, server/src/prompts/index.ts, server/src/sandbox/{background,command-records,host,remote,sync}.ts, server/src/sessions/{attachments,catalog,create,deletion,file-deletes,keep-alive,routes,summary,thread,title,workspace-lifecycle,workspace-ready}.ts, server/src/tools/{environment,secret-requests}.ts, server/src/workspaces/{docker,e2b,index,settings}.ts.
+ * Used by: server/src/{credentials,github,index,services}.ts, server/src/prompts/index.ts, server/src/sandbox/{host,remote}.ts, server/src/sessions/{attachments,catalog,create,deletion,file-deletes,keep-alive,routes,summary,thread,title,workspace-lifecycle,workspace-ready}.ts, server/src/tools/{environment,secret-requests}.ts, server/src/workspaces/{docker,e2b,index,lifecycle,provision,settings,sweep}.ts.
  * Purpose: The server's settings, read from the process environment once at startup, where a missing or malformed one stops it.
  */
 
@@ -49,7 +49,7 @@ const Env = z.object({
   COMMAND_SILENCE_MS: optional,
   COMMAND_STOP_MS: optional,
   COMMAND_RECONCILE_MS: optional,
-  BACKGROUND_CONFIRM_MS: optional,
+  COMMAND_CONFIRM_MS: optional,
   BACKGROUND_START_WAIT_MS: optional,
   SIGN_IN_CODE_TTL_SECONDS: optional,
   DELIVERY_INTERVAL_MS: optional,

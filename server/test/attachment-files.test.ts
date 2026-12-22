@@ -16,6 +16,7 @@ import { ATTACHMENT_LIMITS, Attachment } from '@cloud-swe/protocol/attachments';
 import { UNSENT_UPLOAD_LIMIT } from '@cloud-swe/protocol/storage';
 
 import { Attachments } from '../src/attachments.ts';
+import { fakeSession, storedSession } from './fakes.ts';
 import { gif, jpeg, png, webp } from './images.ts';
 import { type TestServer, testServer, token } from './server.ts';
 
@@ -76,12 +77,7 @@ function chunked(size: number) {
 
 const errorCode = async (response: Response) => ApiError.parse(await response.json()).error.code;
 
-function newSession(server: TestServer) {
-  const id = crypto.randomUUID();
-  server.services().db.sql.query('INSERT INTO sessions (id) VALUES (?)').run(id);
-
-  return id;
-}
+const newSession = (server: TestServer) => storedSession(fakeSession(), server.services().db).id;
 
 const folder = (server: TestServer, sessionId = '') => join(server.dataDir, 'attachments', sessionId);
 

@@ -11,7 +11,7 @@
  */
 export const MIGRATIONS = [
   `
-  -- Account-wide values: the GitHub identity as JSON, and each provider's model key, sealed.
+  -- Account-wide values: this installation's ID, the GitHub identity as JSON, and each provider's model key, sealed.
   CREATE TABLE kv (
     key TEXT PRIMARY KEY,
     value BLOB NOT NULL
@@ -39,8 +39,77 @@ export const MIGRATIONS = [
     sealed BLOB NOT NULL
   ) STRICT, WITHOUT ROWID;
 
+  -- pending_notice is server-written context the next message carries to the model. sandbox_sync is what was last applied
+  -- to the session's sandbox.
   CREATE TABLE sessions (
-    id TEXT PRIMARY KEY
+    id TEXT PRIMARY KEY,
+    record TEXT NOT NULL,
+    repos TEXT NOT NULL DEFAULT '[]',
+    sandbox_sync TEXT,
+    pending_notice TEXT
+  ) STRICT, WITHOUT ROWID;
+
+  -- What a client or the server asked of a session, each once: an operation ID names one message, cancellation or
+  -- rewind. The highest seq of a kind in a conversation is its current one.
+  CREATE TABLE operations (
+    seq INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('message', 'cancel', 'rewind')),
+    conversation_id TEXT NOT NULL,
+    record TEXT NOT NULL,
+    UNIQUE (session_id, id)
+  ) STRICT;
+
+  CREATE INDEX operations_current ON operations (session_id, kind, conversation_id, seq);
+
+  -- The shell commands of tool calls, by Pi task. ended is the supervisor's last report of one that exited.
+  CREATE TABLE commands (
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    task_id INTEGER NOT NULL,
+    open INTEGER NOT NULL,
+    record TEXT NOT NULL,
+    ended TEXT,
+    PRIMARY KEY (session_id, task_id)
+  ) STRICT, WITHOUT ROWID;
+
+  CREATE INDEX commands_open ON commands (session_id) WHERE open;
+
+  CREATE TABLE background_commands (
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    record TEXT NOT NULL,
+    PRIMARY KEY (session_id, id)
+  ) STRICT, WITHOUT ROWID;
+
+  -- The tables below outlive their session. A creation is kept so that a late retry of one whose session was deleted
+  -- since (deleted_at) can't make it again.
+  CREATE TABLE creations (
+    operation_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL UNIQUE,
+    record TEXT NOT NULL,
+    deleted_at TEXT
+  ) STRICT, WITHOUT ROWID;
+
+  -- The one creation that replaces each deleted sandbox.
+  CREATE TABLE replacements (
+    old_workspace_id TEXT PRIMARY KEY,
+    record TEXT NOT NULL
+  ) STRICT, WITHOUT ROWID;
+
+  -- Workspaces that may have a sandbox but no row in workspaces yet, and since when they have held a slot for it.
+  CREATE TABLE provisioning (
+    workspace_id TEXT PRIMARY KEY,
+    since INTEGER NOT NULL
+  ) STRICT, WITHOUT ROWID;
+
+  -- Every sandbox ever made, never removed, so a sandbox at the provider with no row here is known to be an orphan.
+  CREATE TABLE workspaces (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL AS (record ->> 'sessionId'),
+    sandbox_id TEXT NOT NULL AS (record ->> 'sandboxId'),
+    state TEXT NOT NULL AS (record ->> 'state'),
+    record TEXT NOT NULL
   ) STRICT, WITHOUT ROWID;
 
   -- unsent_order is set while no message names the attachment, and says which of those is oldest.

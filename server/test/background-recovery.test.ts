@@ -19,7 +19,7 @@ import { type Call, model, sandboxFile, sandboxRun, waitFor } from './rig.ts';
 const FAST_BG = {
   COMMAND_SILENCE_MS: '2500',
   COMMAND_STOP_MS: '1500',
-  BACKGROUND_CONFIRM_MS: '800',
+  COMMAND_CONFIRM_MS: '800',
   BACKGROUND_START_WAIT_MS: '1500',
   SANDBOX_STATE_CACHE_MS: '200',
 };

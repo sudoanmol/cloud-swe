@@ -1,6 +1,6 @@
 /**
  * Path: server/src/errors.ts
- * Used by: server/src/{account,app,attachments,auth,credentials,environments,follow-ups,polling-job}.ts, server/src/git/changes.ts, server/src/sandbox/files.ts, server/src/sessions/{attachment-routes,attachments,background,cancellation,catalog,compaction,conversations,create,deletion,events,file-deletes,messages,routes,sandbox-reads,summary,thread,title,tool-images,transcript,workspace-lifecycle,workspace-ready}.ts, server/src/tools/{environment,questions,secret-requests}.ts, server/src/workspaces/settings.ts.
+ * Used by: server/src/{account,app,attachments,auth,credentials,environments,follow-ups,polling-job,scheduler}.ts, server/src/git/changes.ts, server/src/sandbox/files.ts, server/src/sessions/{attachment-routes,attachments,background,cancellation,catalog,compaction,conversations,create,deletion,events,file-deletes,messages,routes,sandbox-reads,summary,thread,title,tool-images,transcript,workspace-lifecycle,workspace-ready}.ts, server/src/tools/{environment,questions,secret-requests}.ts, server/src/workspaces/{lifecycle,provision,settings,sweep}.ts.
  * Purpose: The only place API errors are defined: wire code (the key), HTTP status and the message a client shows a person. Add API errors here and nowhere else. Also the Result domain code returns instead of a response, and the rendering of both as responses.
  */
 
@@ -193,17 +193,17 @@ export function fail(code: ApiErrorCode, params?: ErrorParams): never {
 }
 
 /**
- * Logs that something unexpected was thrown, as one object Workers Logs indexes by field. Only the error's class: a
- * message can carry upstream text or a secret.
+ * Logs that something unexpected was thrown, as one object. Only the error's class: a message can carry upstream text
+ * or a secret.
  */
 export function logFault(what: string, error: Error, sessionId?: string): void {
-  // oxlint-disable-next-line eslint/no-console -- the Worker's one log sink; Workers Logs indexes an object's fields.
+  // oxlint-disable-next-line eslint/no-console -- the server's one log sink.
   console.error({ message: what, error: error.name, sessionId });
 }
 
 /** Logs an expected operational event the same way, with fields that carry no secret. */
 export function logEvent(what: string, fields: Record<string, string | number>): void {
-  // oxlint-disable-next-line eslint/no-console -- the Worker's one log sink; Workers Logs indexes an object's fields.
+  // oxlint-disable-next-line eslint/no-console -- the server's one log sink.
   console.error({ message: what, ...fields });
 }
 

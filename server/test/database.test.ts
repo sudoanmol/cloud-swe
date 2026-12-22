@@ -49,7 +49,7 @@ test('a sealed value opens only under its own name and key, unchanged', () => {
 test('the database keeps its rows when reopened, undoes a failed change, and refuses a newer one', () =>
   withFolder((folder) => {
     const path = join(folder, 'state.db');
-    const add = (db: StateDb, id: string) => db.sql.query('INSERT INTO sessions (id) VALUES (?)').run(id);
+    const add = (db: StateDb, id: string) => db.sql.query("INSERT INTO sessions (id, record) VALUES (?, '{}')").run(id);
     const ids = (db: StateDb) => db.sql.query<{ id: string }, []>('SELECT id FROM sessions').all();
     let db = new StateDb(path, KEY);
     db.transaction(() => add(db, 'kept'));
