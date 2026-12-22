@@ -1,21 +1,18 @@
 /**
  * Path: server/test/github-live.test.ts
  * Used by: bun run test.
- * Purpose: Clones and pushes on real GitHub through the Worker's proxy, then opens, comments on and merges a pull request with `gh`, on the scratch repository; runs only with bun run test --github, removes what it creates and reports how many requests GitHub answered with 429. With --e2b too, the sandbox is a real E2B one that reaches the Worker through a quick tunnel.
+ * Purpose: Clones and pushes on real GitHub, then opens, comments on and merges a pull request with `gh`, on the scratch repository; runs only with bun run test --github, and removes what it creates. With --e2b too, the sandbox is a real E2B one.
  */
 
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { createPrivateKey } from 'node:crypto';
-import { promises as dns } from 'node:dns';
 import test from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 
 import { Sandbox } from 'e2b';
 import { z } from 'zod';
 
-import { branchSuffix } from '../src/git/repos.ts';
 import { appInstallations, github, GitHubError, githubJson, mintInstallationToken } from '../src/github.ts';
+import { branchSuffix } from '../src/repos.ts';
 import { createSession, getSession, gitWorker, send } from './git-env.ts';
 import { toolResults } from './provider-request.ts';
 import { type Call, runEnded, waitFor } from './rig.ts';
@@ -26,11 +23,9 @@ const OWNER = 'sudoanmol';
 const REPO = 'cloud-swe-e2e';
 const SLUG = `${OWNER}/${REPO}`;
 
-const PORT = 8806;
-
 const live = process.env.GITHUB_BACKEND === 'github';
 
-// With --e2b the sandbox is a real E2B one, billed, and it reaches this container's Worker through a quick tunnel.
+// With --e2b the sandbox is a real E2B one, billed.
 const cloud = process.env.WORKSPACE_BACKEND === 'e2b';
 const e2bKey = process.env.E2B_API_KEY;
 
@@ -68,80 +63,6 @@ async function readBranch(token: string, name: string) {
   }
 }
 
-/**
- * A cloudflared quick tunnel to the Worker: no account, a new trycloudflare.com hostname each run, no uptime guarantee.
- * It runs inside the test container, so it ends with it at the latest.
- */
-async function quickTunnel() {
-  const metrics = 'http://127.0.0.1:20241';
-
-  const child = spawn(
-    'cloudflared',
-    ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${PORT}`, '--metrics', metrics.slice('http://'.length)],
-    { stdio: 'ignore' },
-  );
-
-  try {
-    // /ready answers 200 once a connection to Cloudflare's edge is registered.
-    await waitFor(
-      () =>
-        fetch(metrics + '/ready').then(
-          (response) => response.ok,
-          () => false,
-        ),
-      Boolean,
-      60_000,
-    );
-
-    const { hostname } = z
-      .object({ hostname: z.string().min(1) })
-      .parse(await (await fetch(metrics + '/quicktunnel')).json());
-
-    return { url: `https://${hostname}`, close: () => child.kill() };
-  } catch (error) {
-    child.kill();
-    throw error;
-  }
-}
-
-/**
- * Waits until Cloudflare's edge routes the new hostname to the Worker, which answers an unsigned request with 401, and
- * returns the seconds it took. A clone sent before that gets the edge's error, and the creation clone is not retried.
- */
-async function routed(url: string) {
-  // A lookup made before Cloudflare publishes the hostname is remembered as "no such name" for a minute by whichever
-  // resolver was asked, this machine's and the public ones over HTTPS alike (measured: 63 s on 8.8.8.8, while the
-  // record existed after 5). The zone's own nameservers cache nothing, so ask them until the record exists.
-  const { hostname } = new URL(url);
-  const zone = new dns.Resolver({ timeout: 2000, tries: 1 });
-  const names = await dns.resolveNs(hostname.split('.').slice(-2).join('.'));
-  zone.setServers((await Promise.all(names.map((name) => dns.resolve4(name)))).flat());
-
-  await waitFor(
-    () =>
-      zone.resolve4(hostname).then(
-        () => true,
-        () => false,
-      ),
-    Boolean,
-    60_000,
-  );
-
-  for (let seconds = 0; seconds < 60; seconds++) {
-    if (
-      (await fetch(`${url}/v1/sessions`).then(
-        (response) => response.status,
-        () => 0,
-      )) === 401
-    )
-      return seconds;
-    // The quick tunnel has no readiness signal, so poll it.
-    await setTimeout(1000);
-  }
-
-  throw new Error('The quick tunnel never reached the Worker');
-}
-
 /** Kills the E2B sandboxes of an app workspace, found by the metadata the server gives them. */
 async function killSandboxes(workspaceId: string) {
   const found = await Sandbox.list({
@@ -160,6 +81,7 @@ async function cleanUp(token: string, suffix: string) {
 }
 
 test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeout: 600_000 }, async (t) => {
+  const template = cloud ? process.env.E2B_TEMPLATE || 'cloud-swe' : 'base';
   const key = process.env.GITHUB_APP_PRIVATE_KEY ?? '';
   // The key spans many lines; parsing it proves it reached the container whole.
   assert.equal(createPrivateKey(key).asymmetricKeyType, 'rsa');
@@ -172,37 +94,14 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
   const main = await readBranch(token, 'main');
   const calls: Call[][] = [];
   const bodies: string[] = [];
-  // What the Worker sent to GitHub, by host: github.com is the Git proxy, api.github.com is `gh` through /net.
-  const sent = new Map<string, { requests: number; limited: number }>();
-
-  const handle = async (request: Parameters<typeof forwardOutbound>[0]) => {
-    const response = await forwardOutbound(request);
-    const host = new URL(request.url).hostname;
-    const count = sent.get(host) ?? { requests: 0, limited: 0 };
-    sent.set(host, { requests: count.requests + 1, limited: count.limited + (response.status === 429 ? 1 : 0) });
-
-    return response;
-  };
-
-  let tunnel: Awaited<ReturnType<typeof quickTunnel>> | undefined;
   let worker: Awaited<ReturnType<typeof gitWorker>> | undefined;
   let workspace: string | undefined;
   let suffix: string | undefined;
 
   try {
-    tunnel = cloud ? await quickTunnel() : undefined;
-
-    const template = tunnel ? 'cloud-swe' : 'base';
-
-    // `gh` needs the egress daemon, which the plain Docker double can't run.
-    const settings: Record<string, string> = tunnel
-      ? { WORKSPACE_BACKEND: 'e2b', WORKSPACE_TEMPLATES: template, PUBLIC_URL: tunnel.url }
-      : { DOCKER_SANDBOX_URL: process.env.GITHUB_SANDBOX_URL ?? '', DOCKER_SANDBOX_ROOT: '1' };
-
-    worker = await gitWorker({ appSettings: app, handle }, PORT, calls, bodies, settings);
+    const settings: Record<string, string> = cloud ? { WORKSPACE_BACKEND: 'e2b', WORKSPACE_TEMPLATES: template } : {};
+    worker = await gitWorker({ appSettings: app, handle: forwardOutbound }, calls, bodies, settings);
     const { api } = worker;
-
-    if (tunnel) t.diagnostic(`the tunnel reached the Worker after ${await routed(tunnel.url)} s`);
     const session = await createSession(api, `https://github.com/${SLUG}`, template);
     workspace = session.workspace.id;
     suffix = branchSuffix(session.id);
@@ -224,10 +123,10 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
     const bash = (command: string) => agent('bash', { command });
     const branchTip = () => readBranch(token, branch);
 
-    await t.test('a session created with the repository clones it through the proxy', async () => {
+    await t.test('a session created with the repository clones it', async () => {
       const head = await bash(
-        // On a timeout, ls-remote shows whether the proxy answers at all.
-        `(timeout 90 sh -c 'until [ -f ${REPO}/README.md ]; do sleep 1; done' || { git ls-remote cloud-swe::https://github.com/${SLUG} HEAD; exit 1; }) && git -C ${REPO} rev-parse HEAD`,
+        // On a timeout, ls-remote shows how GitHub answers.
+        `(timeout 90 sh -c 'until [ -f ${REPO}/README.md ]; do sleep 1; done' || { git ls-remote https://github.com/${SLUG} HEAD; exit 1; }) && git -C ${REPO} rev-parse HEAD`,
       );
 
       assert.equal(head.isError, false, head.output);
@@ -304,23 +203,8 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
       assert.equal(deleted.isError, false, deleted.output);
       assert.equal(await readBranch(token, base), null);
     });
-
-    if (tunnel) {
-      const { url } = tunnel;
-
-      await t.test("through the tunnel, a request without this run's random token is refused", async () => {
-        // The token the rig used before it became random, which this repository still shows.
-        for (const authorization of [undefined, 'Bearer integration-test-personal-token']) {
-          const response = await fetch(`${url}/v1/sessions`, { headers: authorization ? { authorization } : {} });
-          assert.equal(response.status, 401);
-        }
-      });
-    }
   } finally {
-    for (const [host, { requests, limited }] of sent)
-      t.diagnostic(`${host}: ${requests} requests, ${limited} answered 429`);
     await worker?.close();
-    tunnel?.close();
 
     if (cloud && workspace) await killSandboxes(workspace);
 

@@ -52,13 +52,37 @@ nonisolated extension ServiceError {
     }
 }
 
+/// The request header a network secret goes in, written as one line: `Authorization: Bearer {key}`. `{base64}` stands
+/// for the secret's Base64 instead, as HTTP Basic wants of `user:password`.
+nonisolated struct SecretHeader: Hashable, Sendable {
+    let name: String
+    let format: String
+
+    static let standard = SecretHeader(name: EnvironmentLimits.defaultHeader, format: EnvironmentLimits.defaultFormat)
+
+    var text: String { "\(name): \(format)" }
+
+    init(name: String, format: String) {
+        self.name = name
+        self.format = format
+    }
+
+    /// Nil unless `text` is a header name and a value that holds the secret once.
+    init?(_ text: String) {
+        guard let match = text.wholeMatch(of: /\s*([!#$%&'*+.^_`|~0-9A-Za-z-]{1,64})\s*:\s*([\x20-\x7e]{1,64}?)\s*/),
+            match.2.matches(of: /\{key\}|\{base64\}/).count == 1
+        else { return nil }
+        self.init(name: String(match.1), format: String(match.2))
+    }
+}
+
 /// The rules a name, value or host must pass, copied from `protocol/src/environments.ts` so a field can say what is
 /// wrong before a round trip. The server checks every one again and its message wins.
 nonisolated enum EnvironmentRules {
     /// Names the platform puts in every agent command, so a variable can't shadow them.
     static let reservedNames: Set<String> = [
         "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "SSL_CERT_FILE", "HTTPLIB2_CA_CERTS", "DENO_CERT",
-        "PATH", "HOME", "USER", "SHELL", "PWD",
+        "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH", "PATH", "HOME", "USER", "SHELL", "PWD",
     ]
 
     // MARK: Names
@@ -110,7 +134,7 @@ nonisolated enum EnvironmentRules {
         if value.isEmpty { return "Enter the secret's value." }
 
         if value.utf16.count > EnvironmentLimits.networkSecretLength {
-            return "That value is too long. Use 8,192 characters or fewer."
+            return "That value is too long. Use 2,048 characters or fewer."
         }
 
         if value.contains("\n") || value.contains("\r") || value.contains("\0") {
@@ -118,6 +142,14 @@ nonisolated enum EnvironmentRules {
         }
 
         return nil
+    }
+
+    // MARK: Header
+
+    static func headerProblem(_ text: String) -> String? {
+        guard SecretHeader(text) == nil else { return nil }
+
+        return "Write the header with {key} where the secret goes, as in \(SecretHeader.standard.text)."
     }
 
     // MARK: Hosts

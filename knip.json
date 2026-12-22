@@ -1,7 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignore": ["tools/oxlint/anti-slop/**", ".agents/**", "ios/CloudSWE/CodeViewer/CodeViewer.bundle/**"],
-  "ignoreBinaries": ["gitleaks", "cloudflared"],
+  "ignoreBinaries": ["gitleaks", "openssl"],
   "workspaces": {
     ".": {
       "entry": ["scripts/*.mjs", "tools/oxlint/cloud-swe/index.ts", "tools/oxlint/cloud-swe/*.test.ts"]

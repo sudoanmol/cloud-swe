@@ -134,6 +134,7 @@ struct NetworkSecretEditorSheet: View {
 
     @State private var name: String
     @State private var hostsText: String
+    @State private var headerText: String
     @State private var value = ""
     @State private var isSaving = false
     @State private var showsProblems = false
@@ -147,6 +148,8 @@ struct NetworkSecretEditorSheet: View {
         let held = key.flatMap { store.environment(named: environment)?.networkSecrets[$0] }
         _name = State(initialValue: key ?? "")
         _hostsText = State(initialValue: held.map { EnvironmentRules.hostsText($0.hosts) } ?? "")
+        let header = held.map { SecretHeader(name: $0.header, format: $0.format) } ?? .standard
+        _headerText = State(initialValue: header.text)
     }
 
     var body: some View {
@@ -185,6 +188,13 @@ struct NetworkSecretEditorSheet: View {
                     isSecure: true,
                     accessibilityLabel: "Secret value"
                 )
+
+                SettingsTextField(
+                    title: "Header",
+                    prompt: SecretHeader.standard.text,
+                    text: $headerText,
+                    accessibilityLabel: "Header"
+                )
             }
 
             if let problem = shownProblem {
@@ -210,6 +220,7 @@ struct NetworkSecretEditorSheet: View {
     private var validationProblem: String? {
         (key == nil ? EnvironmentRules.secretNameProblem(name) : nil)
             ?? EnvironmentRules.hostsProblem(hosts)
+            ?? EnvironmentRules.headerProblem(headerText)
             ?? EnvironmentRules.secretValueProblem(value)
     }
 
@@ -217,6 +228,7 @@ struct NetworkSecretEditorSheet: View {
         if showsProblems { return validationProblem }
         if key == nil, !name.isEmpty, let problem = EnvironmentRules.secretNameProblem(name) { return problem }
         if !hostsText.isEmpty, let problem = EnvironmentRules.hostsProblem(hosts) { return problem }
+        if let problem = EnvironmentRules.headerProblem(headerText) { return problem }
         if !value.isEmpty, let problem = EnvironmentRules.secretValueProblem(value) { return problem }
         return nil
     }
@@ -224,13 +236,13 @@ struct NetworkSecretEditorSheet: View {
     private func save() {
         showsProblems = true
         serverError = nil
-        guard validationProblem == nil else { return }
+        guard validationProblem == nil, let header = SecretHeader(headerText) else { return }
 
         isSaving = true
 
         Task {
             do {
-                try await store.setNetworkSecret(name, value: value, hosts: hosts, in: environment)
+                try await store.setNetworkSecret(name, value: value, hosts: hosts, header: header, in: environment)
                 value = ""
                 dismiss()
             } catch {

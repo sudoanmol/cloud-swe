@@ -1,11 +1,10 @@
 /**
  * Path: server/test/rig.ts
- * Used by: server/test/{account.test,anthropic-live.test,archive.test,attachments.test,auth.test,background-recovery.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,credentials.test,delta-stream.test,e2b-live.test,egress.test,ended-run.test,environment-delivery.test,environments.test,git-clone-access.test,git-env,git-proxy.test,github-live.test,held-rig,initial-repo.test,interaction.test,lifecycle-rig,lifecycle.test,long-response.test,messages.test,model-answer,model-choice.test,model-errors.test,native-content.test,network-proxy.test,rewind.test,sandbox-cap.test,sandbox-reads.test,sandbox-sweep.test,secret-requests.test,sent-marks.test,session-delete.test,session-list.test,session-search.test,session-title.test,sessions.test,sse-disconnect.test,tool-events.test,tool-images.test,tools.test,transcript.test,two-clients.test,withdraw-input.test,workspace.test}.ts.
+ * Used by: server/test/{account.test,anthropic-live.test,archive.test,attachments.test,auth.test,background-recovery.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,credentials.test,delta-stream.test,e2b-live.test,ended-run.test,environment-delivery.test,environments.test,git-env,github-access.test,github-live.test,held-rig,initial-repo.test,interaction.test,lifecycle-rig,lifecycle.test,long-response.test,messages.test,model-answer,model-choice.test,model-errors.test,native-content.test,network-secrets.test,rewind.test,sandbox-cap.test,sandbox-reads.test,sandbox-sweep.test,secret-requests.test,sent-marks.test,session-delete.test,session-list.test,session-search.test,session-title.test,sessions.test,sse-disconnect.test,tool-events.test,tool-images.test,tools.test,transcript.test,two-clients.test,withdraw-input.test,workspace.test}.ts.
  * Purpose: What every Worker test shares: the test account and model, a deadline-based wait that fails loudly, and readers of the sandbox double and stored Threads.
  */
 
 import { readdir } from 'node:fs/promises';
-import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { mock } from 'node:test';
@@ -224,23 +223,4 @@ function blobText(value: Uint8Array): string[] {
   }
 
   return texts;
-}
-
-/** A raw HTTP call, so hop-by-hop headers and the body's last bytes are under the test's control. */
-export function raw(base: URL, path: string, headers: Record<string, string>, method = 'GET') {
-  return new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }>(
-    (resolve, reject) => {
-      const call = httpRequest(new URL(path, base), { method, headers }, (response) => {
-        const chunks: Buffer[] = [];
-        response.on('data', (chunk: Buffer) => chunks.push(chunk));
-        response.on('end', () =>
-          resolve({ status: response.statusCode ?? 0, headers: response.headers, body: Buffer.concat(chunks) }),
-        );
-        response.on('error', reject);
-      });
-
-      call.on('error', reject);
-      call.end();
-    },
-  );
 }

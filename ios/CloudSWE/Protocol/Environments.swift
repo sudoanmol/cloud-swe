@@ -8,16 +8,20 @@ nonisolated enum EnvironmentLimits {
     static let environments = 20
     static let variables = 50
     static let networkSecrets = 20
-    static let hosts = 10
+    /// Across all of an environment's network secrets, not for each one.
+    static let hosts = 8
     static let hostLength = 253
     static let secretNameLength = 128
     /// A variable's value in UTF-8 bytes.
     static let variableBytes = 4096
-    static let networkSecretLength = 8192
+    /// Also the longest header, which what `format` adds counts towards.
+    static let networkSecretLength = 2048
     /// An environment name is lowercase letters, digits and dashes, starts with a letter or digit, and is this long.
     static let nameLength = 40
     /// The header a network secret goes in when none is given.
     static let defaultHeader = "Authorization"
+    /// What that header holds when nothing else is said, with `{key}` where the secret goes.
+    static let defaultFormat = "Bearer {key}"
     /// Hosts a network secret can never be sent to: GitHub's and the package registries.
     static let excludedHosts: Set<String> = [
         "github.com", "api.github.com", "uploads.github.com", "codeload.github.com",
@@ -43,6 +47,7 @@ nonisolated struct EnvironmentView: Hashable, Sendable, Codable, Identifiable {
     struct NetworkSecret: Hashable, Sendable, Codable {
         let hosts: [String]
         let header: String
+        let format: String
         let updatedAt: Date
     }
 
@@ -106,6 +111,7 @@ nonisolated struct SetNetworkSecretRequest: Hashable, Sendable, Encodable {
     var value: String
     var hosts: [String]
     var header: String = EnvironmentLimits.defaultHeader
+    var format: String = EnvironmentLimits.defaultFormat
 }
 
 /// The agent's request for a network secret: the name, the hosts it asked for, the header and its reason. Never a value.
@@ -120,6 +126,7 @@ nonisolated struct SecretRequest: Hashable, Sendable, Codable, Identifiable {
     /// What the agent asked for. Show them plainly: an injected agent could ask for a hostile host.
     let hosts: [String]
     let header: String
+    let format: String
     let reason: String
     let state: Open<State>
     /// What the user confirmed, possibly edited.

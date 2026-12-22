@@ -29,10 +29,10 @@ import {
   saveCommand,
   unresolvedReason,
 } from './command-records.ts';
-import { syncSandbox } from './egress.ts';
 import { runBinding, type ToolHost } from './host.ts';
 import { dispatchRemoteCommand } from './remote.ts';
 import { commandPrefix, outputChunk, spilled, supervisorCommand } from './runner.ts';
+import { syncSandbox } from './sync.ts';
 
 type Prepared =
   | { kind: 'blocked' }

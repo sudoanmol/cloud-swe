@@ -13,7 +13,13 @@ import test from 'node:test';
 import { ApiError, CreateSessionResponse } from '@cloud-swe/protocol';
 import { ENVIRONMENT_LIMITS, EnvironmentView, ListEnvironmentsResponse } from '@cloud-swe/protocol/environments';
 
-import { deleteEnvironment, putEnvironment, setNetworkSecret, setVariable } from '../src/environments.ts';
+import {
+  deleteEnvironment,
+  networkHeaders,
+  putEnvironment,
+  setNetworkSecret,
+  setVariable,
+} from '../src/environments.ts';
 import { memoryStorage } from './fakes.ts';
 import { callApi, type Json, sandboxLedger } from './rig.ts';
 import { configuredModel, runtime } from './runtime.ts';
@@ -34,17 +40,17 @@ test('environment counts and variable/secret caps are enforced without blocking 
   assert.ok(!('error' in (await setVariable(storage, 'dev', 'V0', 'y', { kind: 'client' }))));
 
   for (let index = 0; index < ENVIRONMENT_LIMITS.networkSecrets; index++) {
-    const res = await setNetworkSecret(storage, undefined, 'dev', `N${index}`, {
+    const res = await setNetworkSecret(storage, 'dev', `N${index}`, {
       value: SECRET,
       hosts: ['api.openai.com'],
-      header: 'Authorization',
+      header: `x-key-${index}`,
     });
 
     assert.ok(!('error' in res), `N${index}`);
   }
 
   assert.deepEqual(
-    await setNetworkSecret(storage, undefined, 'dev', 'OVER_SECRET', {
+    await setNetworkSecret(storage, 'dev', 'OVER_SECRET', {
       value: SECRET,
       hosts: ['api.openai.com'],
       header: 'Authorization',
@@ -61,12 +67,37 @@ test('environment counts and variable/secret caps are enforced without blocking 
   assert.ok(!('error' in (await putEnvironment(storage, 'e-over'))));
 });
 
+test('network secrets become one header each, and stop at the hosts a sandbox can have and at a header in use', async () => {
+  const storage = memoryStorage();
+  await putEnvironment(storage, 'dev');
+
+  const set = (name: string, hosts: string[], header = 'Authorization', format?: string) =>
+    setNetworkSecret(storage, 'dev', name, { value: 'user:pass', hosts, header, format });
+
+  await set('BEARER', ['a.test', 'b.test']);
+  await set('BARE', ['a.test'], 'x-api-key');
+  await set('BASIC', ['c.test'], 'Authorization', 'Basic {base64}');
+  assert.deepEqual(await networkHeaders(storage, 'dev'), {
+    'a.test': { Authorization: 'Bearer user:pass', 'x-api-key': 'user:pass' },
+    'b.test': { Authorization: 'Bearer user:pass' },
+    'c.test': { Authorization: `Basic ${btoa('user:pass')}` },
+  });
+
+  assert.deepEqual(await set('OTHER', ['b.test', 'd.test'], 'authorization'), { error: 'network_header_conflict' });
+
+  const more = Array.from({ length: ENVIRONMENT_LIMITS.hosts - 3 }, (_, index) => `more-${index}.test`);
+  assert.ok(!('error' in (await set('MORE', more))));
+  assert.deepEqual(await set('OVER', ['over.test']), { error: 'network_host_limit' });
+  // Replacing a secret counts it once, so its hosts can move at the limit.
+  assert.ok(!('error' in (await set('BASIC', ['over.test']))));
+});
+
 test(
   'environments: CRUD, conflicts, row size, session binding and write-only network secrets',
   { timeout: 90_000 },
   async (t) => {
     const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-env-'));
-    const mf = runtime(storage, { bindings: { PUBLIC_URL: 'https://cloud-swe.example.com' } });
+    const mf = runtime(storage);
     const sandboxes = sandboxLedger();
     // Every response body this test sees, checked at the end for the network value and any placeholder.
     const seen: string[] = [];
@@ -162,7 +193,7 @@ test(
           assert.equal(await code(await api(path, 'PUT', body)), 'invalid_request', path);
         }
 
-        for (const host of ['github.com', 'registry.npmjs.org', '127.0.0.1', 'cloud-swe.example.com']) {
+        for (const host of ['github.com', 'registry.npmjs.org', '127.0.0.1']) {
           const response = await api('/v1/environments/dev/network-secrets/KEY', 'PUT', { value: 'v', hosts: [host] });
           assert.equal(await code(response), 'invalid_host', host);
         }

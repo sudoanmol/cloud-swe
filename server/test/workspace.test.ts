@@ -144,17 +144,12 @@ test('the run deadline is three keep-alive intervals, and nonsense settings are 
     commandReconcileMs: 5_000,
     backgroundConfirmMs: 2_000,
     backgroundStartWaitMs: 5_000,
-    gitRetryDelaysMs: [2_000, 4_000, 8_000, 16_000, 30_000],
     signInCodeTtlSeconds: 60,
     deliveryIntervalMs: 15_000,
     sseHeartbeatMs: 15_000,
     titleTimeoutMs: 30_000,
   });
 
-  assert.deepEqual(
-    timingSettings({ COMMAND_SILENCE_MS: '2500', GIT_RETRY_DELAYS_MS: '50, 100, 150' }).gitRetryDelaysMs,
-    [50, 100, 150],
-  );
+  assert.equal(timingSettings({ COMMAND_SILENCE_MS: '2500' }).commandSilenceMs, 2500);
   assert.throws(() => timingSettings({ COMMAND_SILENCE_MS: '0' }));
-  assert.throws(() => timingSettings({ GIT_RETRY_DELAYS_MS: 'abc' }));
 });

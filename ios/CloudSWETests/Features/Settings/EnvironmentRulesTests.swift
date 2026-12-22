@@ -47,8 +47,25 @@ import Testing
         #expect(EnvironmentRules.secretValueProblem("a\nb") != nil)
         #expect(EnvironmentRules.secretValueProblem("a\rb") != nil)
         #expect(EnvironmentRules.secretValueProblem("a\0b") != nil)
-        #expect(EnvironmentRules.secretValueProblem(String(repeating: "a", count: 8_192)) == nil)
-        #expect(EnvironmentRules.secretValueProblem(String(repeating: "a", count: 8_193)) != nil)
+        #expect(EnvironmentRules.secretValueProblem(String(repeating: "a", count: 2_048)) == nil)
+        #expect(EnvironmentRules.secretValueProblem(String(repeating: "a", count: 2_049)) != nil)
+    }
+
+    // MARK: Header
+
+    @Test(arguments: [
+        ("Authorization: Bearer {key}", "Authorization", "Bearer {key}"),
+        ("X-Api-Key:{key}", "X-Api-Key", "{key}"),
+        ("  Authorization : Basic {base64} ", "Authorization", "Basic {base64}"),
+    ])
+    func aHeaderLineNamesTheHeaderAndWhereTheSecretGoes(text: String, name: String, format: String) {
+        #expect(SecretHeader(text) == SecretHeader(name: name, format: format))
+        #expect(EnvironmentRules.headerProblem(text) == nil)
+    }
+
+    @Test(arguments: ["", "Authorization", "Authorization: Bearer", "Bearer {key}", "A B: {key}", "X: {key} {key}"])
+    func aHeaderLineWithoutANameOrTheSecretIsRefused(text: String) {
+        #expect(EnvironmentRules.headerProblem(text) != nil)
     }
 
     // MARK: Hosts
@@ -73,9 +90,9 @@ import Testing
     }
 
     @Test func hostListEnforcesCapUniquenessAndLength() {
-        let hosts = (0..<10).map { "api\($0).example.com" }
+        let hosts = (0..<8).map { "api\($0).example.com" }
         #expect(EnvironmentRules.hostsProblem(hosts) == nil)
-        #expect(EnvironmentRules.hostsProblem(hosts + ["api10.example.com"]) != nil)
+        #expect(EnvironmentRules.hostsProblem(hosts + ["api8.example.com"]) != nil)
         #expect(EnvironmentRules.hostsProblem(["api.stripe.com", "api.stripe.com"]) != nil)
 
         let label = String(repeating: "a", count: 63)

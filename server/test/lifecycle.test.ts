@@ -343,8 +343,7 @@ test(
       await rig.accepted(await sending);
       await rig.settled(session.id);
 
-      // A Git or network token is refused with 503 for a sandbox that is `starting`, so a call in flight (the initial
-      // clone, a background command's fetch) must not see that state just because a message arrived.
+      // The sandbox is up while the first clone runs in it, so a message that arrives must not show it as `starting`.
       assert.equal(during, 'running');
     } finally {
       await rig.close();

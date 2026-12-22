@@ -82,10 +82,11 @@ struct RequestEncodingTests {
         try expect(SetVariableRequest(value: "postgres://localhost/dev"), #"{ "value": "postgres://localhost/dev" }"#)
         try expect(
             SetNetworkSecretRequest(value: "sk-test", hosts: ["api.openai.com"]),
-            #"{ "value": "sk-test", "hosts": ["api.openai.com"], "header": "Authorization" }"#)
+            #"{ "value": "sk-test", "hosts": ["api.openai.com"], "header": "Authorization", "format": "Bearer {key}" }"#)
         try expect(
-            SetNetworkSecretRequest(value: "k", hosts: ["a.example.com", "b.example.com"], header: "X-Api-Key"),
-            #"{ "value": "k", "hosts": ["a.example.com", "b.example.com"], "header": "X-Api-Key" }"#)
+            SetNetworkSecretRequest(value: "k", hosts: ["a.example.com", "b.example.com"], header: "X-Api-Key",
+                format: "{key}"),
+            #"{ "value": "k", "hosts": ["a.example.com", "b.example.com"], "header": "X-Api-Key", "format": "{key}" }"#)
     }
 
     @Test func cloudSWEEncoderWritesDeterministicBytesWithoutEscapingSlashes() throws {

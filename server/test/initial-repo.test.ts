@@ -19,7 +19,7 @@ test(
   async () => {
     const fake = await FakeGitHub.create();
     await fake.repo('octo', '.github');
-    const worker = await gitWorker(fake, 8796);
+    const worker = await gitWorker(fake);
     const { api } = worker;
 
     try {

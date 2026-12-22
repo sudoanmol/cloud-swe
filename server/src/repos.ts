@@ -1,13 +1,13 @@
 /**
- * Path: server/src/git/repos.ts
- * Used by: server/src/git/{access,clone,tools}.ts, server/src/prompts/index.ts, server/src/sessions/{projection,sandbox-reads,thread,title,workspace-ready}.ts.
+ * Path: server/src/repos.ts
+ * Used by: server/src/git/{clone,tools}.ts, server/src/prompts/index.ts, server/src/sandbox/sync.ts, server/src/sessions/{projection,sandbox-reads,title,workspace-ready}.ts.
  * Purpose: The session's repository inventory in Thread storage, and the session's short ID that ends its suggested branch names.
  */
 
 import { StoredRepo } from '@cloud-swe/protocol/storage';
 import { z } from 'zod';
 
-import { type KvReader, type KvWriter, readParsed } from '../storage.ts';
+import { type KvReader, type KvWriter, readParsed } from './storage.ts';
 
 const KEY = 'repos';
 
@@ -44,7 +44,7 @@ export async function unregisterRepo(storage: KvReader & KvWriter, url: string):
   await storage.put(KEY, next);
 }
 
-/** Base is context only: it changes no authorization. */
+/** The base repository's owner is the account the sandbox acts for on GitHub, from the next sync on (sandbox/sync.ts). */
 export async function setBaseRepo(storage: KvReader & KvWriter, url: string): Promise<void> {
   const repos = await readRepos(storage);
 

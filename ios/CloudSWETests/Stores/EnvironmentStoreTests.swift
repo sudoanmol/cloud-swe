@@ -65,10 +65,11 @@ struct EnvironmentStoreTests {
         let secret = try #require(store.environment(named: "dev")?.networkSecrets["OPENAI_API_KEY"])
         #expect(secret.hosts == ["api.openai.com"])
         #expect(secret.header == "Authorization")
+        #expect(secret.format == "Bearer {key}")
         #expect(
             service.mutations.last
                 == .setNetworkSecret(
-                    "OPENAI_API_KEY", environment: "dev", hosts: ["api.openai.com"], header: "Authorization",
+                    "OPENAI_API_KEY", environment: "dev", hosts: ["api.openai.com"], header: .standard,
                     valueLength: 13))
         var kept = ""
         dump(store.environments.rows, to: &kept)
@@ -78,6 +79,27 @@ struct EnvironmentStoreTests {
         #expect(!kept.contains("hidden-marker"))
         try await store.deleteNetworkSecret("OPENAI_API_KEY", in: "dev")
         #expect(store.environment(named: "dev")?.networkSecrets.isEmpty == true)
+    }
+
+    @Test func aSecretKeepsItsHeaderAndIsRefusedOverTheHostLimitOrInAHeaderInUse() async throws {
+        let (_, store) = makeStore()
+        await store.environments.refresh()
+        let header = try #require(SecretHeader("X-Api-Key: {key}"))
+        try await store.setNetworkSecret("FIRST", value: "v", hosts: ["one.example.com"], header: header, in: "dev")
+        let kept = try #require(store.environment(named: "dev")?.networkSecrets["FIRST"])
+        #expect(SecretHeader(name: kept.header, format: kept.format) == header)
+
+        let conflict = await serviceError {
+            let same = SecretHeader(name: "x-api-key", format: "{key}")
+            try await store.setNetworkSecret("SECOND", value: "v", hosts: ["one.example.com"], header: same, in: "dev")
+        }
+        #expect(conflict == .refusal(.networkHeaderConflict))
+
+        let limit = await serviceError {
+            let more = (0..<EnvironmentLimits.hosts).map { "more\($0).example.com" }
+            try await store.setNetworkSecret("THIRD", value: "v", hosts: more, in: "dev")
+        }
+        #expect(limit == .refusal(.networkHostLimit))
     }
 
     @Test(arguments: [

@@ -21,7 +21,7 @@ import { z } from 'zod';
 import { credentialsStub, type Env } from './env.ts';
 import * as environments from './environments.ts';
 import { apiError } from './errors.ts';
-import { appInstallations, mintInstallationToken } from './github.ts';
+import { appInstallations, GITHUB_TOKEN_MARGIN_MS, mintInstallationToken } from './github.ts';
 import { readParsed } from './storage.ts';
 
 export function credentialRoutes(app: Hono<{ Bindings: Env }>) {
@@ -41,9 +41,6 @@ export function credentialRoutes(app: Hono<{ Bindings: Env }>) {
   });
 }
 
-/** A cached token is replaced this long before it expires, so whatever receives it can finish with it. */
-const TOKEN_MARGIN_MS = 15 * 60 * 1000;
-
 /**
  * How long the list of accounts the App is installed on is kept, so a new installation shows up, and how long any failed
  * lookup is, so callers fail fast while GitHub is failing instead of asking again.
@@ -52,10 +49,6 @@ const GITHUB_MEMORY_MS = 30_000;
 
 /** A GitHub lookup that fails with GitHub's own error. */
 const ask = <T>(lookup: () => Promise<T>) => Effect.tryPromise({ try: lookup, catch: (error) => error });
-
-/** The installations on the accounts of `owners`, in their order. */
-const idsOf = (byLogin: Map<string, number>, owners: string[]) =>
-  owners.flatMap((owner) => byLogin.get(owner.toLowerCase()) ?? []);
 
 const AuthEntry = z.object({ value: z.string(), expiresAt: z.number().nullable() });
 
@@ -80,7 +73,7 @@ export class Credentials extends DurableObject<Env> {
       capacity: 100,
       timeToLive: Exit.match({
         onFailure: () => GITHUB_MEMORY_MS,
-        onSuccess: ({ expires_at }) => Date.parse(expires_at) - Date.now() - TOKEN_MARGIN_MS,
+        onSuccess: ({ expires_at }) => Date.parse(expires_at) - Date.now() - GITHUB_TOKEN_MARGIN_MS,
       }),
     }),
   );
@@ -114,44 +107,38 @@ export class Credentials extends DurableObject<Env> {
     return this.modelStatus();
   }
 
-  /** The tokens of the installations `pick` chooses among the accounts the App is installed on. */
-  private installationTokens(pick: (byLogin: Map<string, number>) => Iterable<number>): Promise<string[]> {
+  /** For the repository list: one token per account the App is installed on; empty when it is installed nowhere. */
+  everyInstallationToken(): Promise<string[]> {
     return this.installations.pipe(
       Effect.flatMap((byLogin) =>
-        Effect.forEach(new Set(pick(byLogin)), (id) => Cache.get(this.tokens, id), { concurrency: 'unbounded' }),
+        Effect.forEach(byLogin.values(), (id) => Cache.get(this.tokens, id), { concurrency: 'unbounded' }),
       ),
       Effect.map((minted) => minted.map(({ token }) => token)),
       Effect.runPromise,
     );
   }
 
-  /** For the repository list: one token per account the App is installed on; empty when it is installed nowhere. */
-  everyInstallationToken(): Promise<string[]> {
-    return this.installationTokens((byLogin) => byLogin.values());
-  }
-
   /**
-   * For the Git proxy. A token for every repository the App was given on `owner`'s account, or undefined when it is
-   * not installed there, so other owners' public repositories go anonymously.
+   * For a sandbox, which acts on GitHub for one account: `owner`'s if the App is installed there, else the signed-in
+   * account's, else any. The token covers every repository the App was given on that account, and reads every public
+   * one. Null when the App is installed nowhere.
    */
-  async githubToken(owner: string): Promise<string | undefined> {
-    const [token] = await this.installationTokens((byLogin) => idsOf(byLogin, [owner]));
+  async githubAccess(owner: string | null): Promise<{ account: string; token: string; expiresAt: number } | null> {
+    const login = (await this.githubIdentity())?.login.toLowerCase();
 
-    return token;
-  }
+    return this.installations.pipe(
+      Effect.flatMap((byLogin) => {
+        const account = [owner, login, ...byLogin.keys()].find((name) => name && byLogin.has(name));
+        const id = account && byLogin.get(account);
 
-  /**
-   * For a GitHub API call from a sandbox, which must carry some token: the installation of the first of `owners` that
-   * has one, else the signed-in account's, else any. Undefined only when the App is installed nowhere.
-   */
-  async githubApiToken(owners: string[]): Promise<string | undefined> {
-    const login = (await this.githubIdentity())?.login;
+        if (!account || !id) return Effect.succeed(null);
 
-    const [token] = await this.installationTokens((byLogin) =>
-      [...idsOf(byLogin, login ? [...owners, login] : owners), ...byLogin.values()].slice(0, 1),
+        return Cache.get(this.tokens, id).pipe(
+          Effect.map(({ token, expires_at }) => ({ account, token, expiresAt: Date.parse(expires_at) })),
+        );
+      }),
+      Effect.runPromise,
     );
-
-    return token;
   }
 
   async githubIdentity(): Promise<GitIdentity | undefined> {
@@ -258,8 +245,8 @@ export class Credentials extends DurableObject<Env> {
     if (pending.length > 0) await this.ctx.storage.setAlarm(Math.min(...pending));
   }
 
-  // Environments, in ./environments.ts. Only sandboxView and networkSwaps leave this DO with values, for the sandbox
-  // sync and the network proxy; the views clients get never carry a network value or placeholder.
+  // Environments, in ./environments.ts. Only sandboxView and networkHeaders leave this DO with values, for the sandbox
+  // sync; the views clients get never carry a network value or placeholder.
   listEnvironments() {
     return environments.listEnvironments(this.ctx.storage);
   }
@@ -281,9 +268,7 @@ export class Credentials extends DurableObject<Env> {
   }
 
   setNetworkSecret(environment: string, name: string, secret: z.output<typeof SetNetworkSecretRequest>) {
-    const ownHost = this.env.PUBLIC_URL ? new URL(this.env.PUBLIC_URL).hostname : undefined;
-
-    return environments.setNetworkSecret(this.ctx.storage, ownHost, environment, name, secret);
+    return environments.setNetworkSecret(this.ctx.storage, environment, name, secret);
   }
 
   deleteNetworkSecret(environment: string, name: string) {
@@ -294,8 +279,8 @@ export class Credentials extends DurableObject<Env> {
     return environments.sandboxView(this.ctx.storage, environment);
   }
 
-  networkSwaps(environment: string, host: string) {
-    return environments.networkSwaps(this.ctx.storage, environment, host);
+  networkHeaders(environment: string) {
+    return environments.networkHeaders(this.ctx.storage, environment);
   }
 
   promptView(environment: string) {

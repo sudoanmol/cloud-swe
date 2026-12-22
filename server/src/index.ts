@@ -13,8 +13,6 @@ import { credentialRoutes } from './credentials.ts';
 import type { Env } from './env.ts';
 import { environmentRoutes } from './environments.ts';
 import { apiError, handleError } from './errors.ts';
-import { gitProxyRoutes } from './git/proxy.ts';
-import { networkProxyRoutes } from './sandbox/network-proxy.ts';
 import { ATTACHMENT_PATH, attachmentUpload, ORIGINAL_PATH, sessionRoutes } from './sessions/routes.ts';
 
 export { Credentials } from './credentials.ts';
@@ -27,12 +25,6 @@ export { SessionThread as SessionThreadV2 } from './sessions/thread.ts';
 const app = new Hono<{ Bindings: Env }>();
 
 app.onError(handleError);
-
-// Sandboxes carry a per-session capability token, not a signed-in session, and push packs larger than the body limit.
-gitProxyRoutes(app);
-
-// The egress daemon carries the session's network capability, and streams request bodies of any size.
-networkProxyRoutes(app);
 
 // An image upload has its own body limit, larger than the global one, so it comes first; still behind sign-in.
 app.put(ATTACHMENT_PATH, requireAuthSetup, requireSignIn, ...attachmentUpload('model'));

@@ -167,14 +167,8 @@ export function e2bSandbox(env: E2BEnv, sandboxId: string): SandboxApi {
   return {
     readText: async (path, signal) => FileContent.parse({ content: (await read(path, signal)).toString() }).content,
     readBytes: read,
-    write: (path, content, signal, user) =>
+    write: (path, content, signal) =>
       on(signal, async (client) => {
-        if (user === 'root') {
-          await client.files.write(path, content, { signal, user });
-
-          return;
-        }
-
         try {
           await client.files.write(path, content, { signal });
         } catch (error) {
@@ -210,10 +204,10 @@ export function e2bSandbox(env: E2BEnv, sandboxId: string): SandboxApi {
         const handle = await client.commands.run(command, { background: true, timeoutMs: 0, signal });
         await handle.disconnect();
       }),
-    exec: (command, user, timeoutMs, signal) =>
+    exec: (command, timeoutMs, signal) =>
       on(signal, async (client) => {
         try {
-          const { exitCode, stdout } = await client.commands.run(command, { user, timeoutMs, signal });
+          const { exitCode, stdout } = await client.commands.run(command, { timeoutMs, signal });
 
           return { exitCode, stdout };
         } catch (error) {
@@ -221,6 +215,13 @@ export function e2bSandbox(env: E2BEnv, sandboxId: string): SandboxApi {
           if (error instanceof CommandExitError) return { exitCode: error.exitCode, stdout: error.stdout };
           throw error;
         }
+      }),
+    // Replaces the sandbox's whole network configuration, of which we set nothing else. New connections get the headers
+    // at once; one already open keeps the old ones.
+    setHeaders: (headers, signal) =>
+      on(signal, async (client) => {
+        const rules = Object.entries(headers).map(([host, values]) => [host, [{ transform: { headers: values } }]]);
+        await client.updateNetwork({ rules: Object.fromEntries(rules) }, { signal });
       }),
   };
 }

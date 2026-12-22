@@ -5,13 +5,12 @@
  */
 
 import { catalogStub } from '../env.ts';
-import { refreshGitAccessIfNeeded } from '../git/access.ts';
 import { PollingJob } from '../polling-job.ts';
 import { refreshOpenBackground } from '../sandbox/background.ts';
 import { endCommandsOfDeletedSandbox } from '../sandbox/command-lifecycle.ts';
 import { commandOperations } from '../sandbox/command-records.ts';
-import { refreshNetworkAccessIfNeeded } from '../sandbox/egress.ts';
 import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
+import { resyncSandbox } from '../sandbox/sync.ts';
 import { requireSession } from '../thread-store.ts';
 import { workspaceSettings } from '../workspaces/settings.ts';
 
@@ -41,10 +40,8 @@ async function keepAliveTick(host: ToolHost, changed: () => void): Promise<boole
 
   if (state !== 'running') return false;
 
-  // On the final tick too: the sandbox then runs at most IDLE_TTL_SECONDS, less than the refresh margin, so its token outlives it.
-  await refreshNetworkAccessIfNeeded(host);
-
-  if (active) await refreshGitAccessIfNeeded(host);
+  // On the final tick too: the sandbox then runs at most IDLE_TTL_SECONDS, less than the token's margin, so its GitHub token outlives it.
+  await resyncSandbox(host);
 
   // Every tick, the final one included, while the sandbox runs anyway: background commands are refreshed only when
   // something reads the sandbox, and after the run nothing does. A failed refresh waits for the next look.
