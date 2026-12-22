@@ -34,15 +34,23 @@ const API_ERRORS = {
     status: 409,
     message: 'That name is already used by the other kind of secret in this environment. Pick another name.',
   },
-  invalid_host: { status: 400, message: "Network secrets can't be sent to that host. Use the API's own host name." },
+  network_secret_unfit: {
+    status: 400,
+    message:
+      "That key is too long for a request header, or has characters one can't carry. Check that it's the whole key and nothing else.",
+  },
+  network_secret_missing: {
+    status: 409,
+    message: 'That key is no longer in the environment. Decline this request, and the agent can ask you for the key.',
+  },
   network_host_limit: {
     status: 409,
-    message: `An environment's network secrets can cover ${ENVIRONMENT_LIMITS.hosts} hosts in all. Store the key that matters least as a normal secret instead, which the agent can read.`,
+    message: `An environment's network secrets can cover ${ENVIRONMENT_LIMITS.hosts} hosts in all. Store the key that matters least as a variable instead, which the agent can read.`,
   },
   network_header_conflict: {
     status: 409,
     message:
-      'Another network secret already goes to that host in the same header. Replace that one, or store this key as a normal secret, which the agent can read.',
+      'Another network secret already goes to that host in the same header. Replace that one, or store this key as a variable, which the agent can read.',
   },
   no_environment: {
     status: 409,

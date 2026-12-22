@@ -11,7 +11,7 @@ import {
   SetModelCredentialRequest,
   StoredModelCredential,
 } from '@cloud-swe/protocol/credentials';
-import type { SetNetworkSecretRequest, UpdatedBy } from '@cloud-swe/protocol/environments';
+import type { NetworkAccess, UpdatedBy } from '@cloud-swe/protocol/environments';
 import { StoredSignInCode } from '@cloud-swe/protocol/storage';
 import { DurableObject } from 'cloudflare:workers';
 import { Cache, Effect, Exit } from 'effect';
@@ -267,8 +267,12 @@ export class Credentials extends DurableObject<Env> {
     return environments.setVariable(this.ctx.storage, environment, name, value, by, receiptId);
   }
 
-  setNetworkSecret(environment: string, name: string, secret: z.output<typeof SetNetworkSecretRequest>) {
-    return environments.setNetworkSecret(this.ctx.storage, environment, name, secret);
+  setNetworkSecret(environment: string, name: string, change: environments.NetworkSecretChange) {
+    return environments.setNetworkSecret(this.ctx.storage, environment, name, change);
+  }
+
+  requestNetworkAccess(environment: string, name: string, access: NetworkAccess, newKey: boolean) {
+    return environments.requestNetworkAccess(this.ctx.storage, environment, name, access, newKey);
   }
 
   deleteNetworkSecret(environment: string, name: string) {

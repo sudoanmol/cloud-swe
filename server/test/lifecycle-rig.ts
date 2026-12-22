@@ -119,7 +119,11 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
   let mf = runtime(storage, { bindings: Object.fromEntries(bindings), dev });
   let base = await mf.ready;
 
-  const api = (path: string, body?: Record<string, string | string[]> | AnswerQuestionRequest, method = 'POST') =>
+  const api = (
+    path: string,
+    body?: Record<string, string | string[] | true> | AnswerQuestionRequest,
+    method = 'POST',
+  ) =>
     fetch(new URL(path, base), {
       method: body ? method : 'GET',
       headers,

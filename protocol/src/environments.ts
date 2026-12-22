@@ -90,10 +90,16 @@ export const Hostname = z
 const HEADER_NAME_LENGTH = 64;
 
 // An RFC 7230 token.
-export const HeaderName = z
-  .string()
-  .regex(new RegExp(`^[!#$%&'*+.^_\`|~0-9A-Za-z-]{1,${HEADER_NAME_LENGTH}}$`))
-  .default('Authorization');
+export const HeaderName = z.string().regex(new RegExp(`^[!#$%&'*+.^_\`|~0-9A-Za-z-]{1,${HEADER_NAME_LENGTH}}$`));
+
+/**
+ * A header an agent may have a key put in: one made for keys, by its name. Others are refused because many servers send
+ * them back (`Origin`, `X-Request-Id`, `Idempotency-Key`), which would show the key to the agent.
+ */
+export const KeyHeaderName = HeaderName.refine(
+  (name) => /auth|key|token|secret|password|credential/i.test(name) && !/idempotency|websocket/i.test(name),
+  'Use a header made for keys, such as Authorization or X-Api-Key',
+);
 
 /**
  * What the header says around the key: `{key}` stands for the key, `{base64}` for its Base64, as HTTP Basic wants of
@@ -132,11 +138,13 @@ export const NetworkSecretValue = z
   .max(ENVIRONMENT_LIMITS.networkSecretLength)
   .refine((value) => !/[\r\n\0]/.test(value), 'Value must not contain line breaks or NUL');
 
-export const SecretHosts = z
+// None until an agent has asked for its hosts and the user has allowed them.
+const AllowedHosts = z
   .array(Hostname)
-  .min(1)
   .max(ENVIRONMENT_LIMITS.hosts)
   .refine((hosts) => new Set(hosts).size === hosts.length, 'Hosts must be unique');
+
+export const SecretHosts = AllowedHosts.min(1);
 
 // What the sandbox holds instead of a network secret's value; SDKs accept it as a key.
 const Placeholder = z
@@ -156,7 +164,7 @@ const StoredVariable = z.strictObject({ value: VariableValue, updatedAt: Timesta
 const StoredNetworkSecret = z.strictObject({
   value: NetworkSecretValue,
   placeholder: Placeholder,
-  hosts: SecretHosts,
+  hosts: AllowedHosts,
   header: HeaderName,
   format: HeaderFormat.optional(),
   updatedAt: Timestamp,
@@ -180,7 +188,7 @@ export const EnvironmentView = z.strictObject({
   variables: z.record(SecretName, StoredVariable),
   networkSecrets: z.record(
     SecretName,
-    z.strictObject({ hosts: SecretHosts, header: z.string(), format: z.string(), updatedAt: Timestamp }),
+    z.strictObject({ hosts: AllowedHosts, header: z.string(), format: z.string(), updatedAt: Timestamp }),
   ),
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -202,22 +210,26 @@ export const SetVariableRequest = z.strictObject({ value: VariableValue });
 
 const HEADER_VALUE = new RegExp(`^[\\x20-\\x7e]{1,${ENVIRONMENT_LIMITS.networkSecretLength}}$`);
 
-export const SetNetworkSecretRequest = z
-  .strictObject({
-    value: NetworkSecretValue,
-    hosts: SecretHosts,
-    header: HeaderName,
-    format: HeaderFormat.optional(),
-  })
-  .refine((secret) => HEADER_VALUE.test(headerValue(secret)), 'The key is too long for a header, or not plain text');
+/** Whether the key fits its header, which is plain text and which the format's own text counts towards. */
+export const fitsHeader = (secret: HeaderParts) => HEADER_VALUE.test(headerValue(secret));
 
-export type SetNetworkSecretRequest = z.input<typeof SetNetworkSecretRequest>;
+/** A key added or replaced in Settings. The agent works out where it goes, and a replaced one keeps going there. */
+export const SetNetworkSecretRequest = z.strictObject({ value: NetworkSecretValue });
+
+/** Where an agent wants a secret sent. An absent header or format keeps what the secret has, or its default. */
+export const NetworkAccess = z.strictObject({
+  hosts: SecretHosts,
+  header: KeyHeaderName.optional(),
+  format: HeaderFormat.optional(),
+});
+
+export type NetworkAccess = z.infer<typeof NetworkAccess>;
 
 export const SECRET_REQUEST_LIMITS = { reason: 1000 } as const;
 
 /**
- * The agent's request for a network secret. Only metadata: the value goes straight from the answer to the environment.
- * `hosts` are what the agent asked for; `confirmedHosts` are what the user confirmed, possibly edited.
+ * The agent's request to send a network secret to `hosts`. Only metadata: a key goes straight from the answer to the
+ * environment. With `saved` the environment already holds the key, so the user only allows the hosts.
  */
 export const SecretRequest = z.strictObject({
   id: z.uuid(),
@@ -226,9 +238,9 @@ export const SecretRequest = z.strictObject({
   hosts: SecretHosts,
   header: z.string().min(1).max(HEADER_NAME_LENGTH),
   format: z.string(),
+  saved: z.literal(true).optional(),
   reason: z.string().min(1).max(SECRET_REQUEST_LIMITS.reason),
   state: z.enum(['pending', 'provided', 'declined']),
-  confirmedHosts: SecretHosts.optional(),
   createdAt: Timestamp,
   decidedAt: Timestamp.optional(),
 });
@@ -237,21 +249,29 @@ export type SecretRequest = z.infer<typeof SecretRequest>;
 
 export const SecretRequestParams = z.strictObject({ sessionId: SessionId, requestId: z.uuid() });
 
-// The user enters the value and confirms the hosts, which the client shows plainly; or declines.
+// The client shows the hosts plainly; the user enters the key, allows a saved one, or declines.
 export const AnswerSecretRequest = z.union([
-  z.strictObject({ value: NetworkSecretValue, hosts: SecretHosts }),
+  z.strictObject({ value: NetworkSecretValue }),
+  z.strictObject({ allow: z.literal(true) }),
   z.strictObject({ decline: z.literal(true) }),
 ]);
 
 export type AnswerSecretRequest = z.infer<typeof AnswerSecretRequest>;
 
 /** How a decided request reads to the model. Names and hosts only. */
-export function secretRequestMessage(
-  request: Pick<SecretRequest, 'name' | 'state' | 'hosts' | 'confirmedHosts'>,
-): string {
-  if (request.state === 'declined') {
-    return `The user declined to provide the network secret ${request.name}. Don't ask for it again unless they bring it up.`;
+export function secretRequestMessage({
+  name,
+  state,
+  hosts,
+  saved,
+}: Pick<SecretRequest, 'name' | 'state' | 'hosts' | 'saved'>): string {
+  const to = hosts.join(', ');
+
+  if (state === 'declined') {
+    return `The user declined to ${saved ? `allow the network secret ${name} for ${to}` : `provide the network secret ${name}`}. Don't ask for it again unless they bring it up.`;
   }
 
-  return `The user stored the network secret ${request.name} for ${(request.confirmedHosts ?? request.hosts).join(', ')}. Commands you start from now on have ${request.name} set to a placeholder; use it exactly like the real key.`;
+  return saved
+    ? `The user allowed the network secret ${name} for ${to}. Commands you start from now on can use it there; use it exactly like the real key.`
+    : `The user stored the network secret ${name} for ${to}. Commands you start from now on have ${name} set to a placeholder; use it exactly like the real key.`;
 }

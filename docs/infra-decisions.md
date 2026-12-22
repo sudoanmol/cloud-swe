@@ -137,8 +137,8 @@ Anthropic's [legal page](https://code.claude.com/docs/en/legal-and-compliance) s
 
 **How an agent gets a network secret:**
 
-1. The agent asks for one.
-2. The client shows the request, and the user sends the value.
+1. The agent asks for one, with the API's hosts and header.
+2. The client shows the hosts, and the user enters the key, or only allows the hosts when the environment holds the key already.
 3. It's added to the environment automatically.
 4. E2B puts it in the header once the request has left the VM. The sandbox only ever has a placeholder.
 
@@ -146,8 +146,10 @@ Dropped on 2026-10-31: the four-layer proposal, including default install harden
 
 **Decisions on the details:**
 
-- **Setting a network secret:** you can set one in an environment yourself, or the agent can suggest one when a session needs it. Either way you assess it and enter the value. The agent never reads the value, though it can still use the secret on the hosts you confirmed.
-- **Allowed domains:** the agent suggests them, the client shows them plainly and you confirm. Otherwise an injected agent could ask for your Stripe key with `allowed domain: evil.com`.
+- **Setting a network secret:** you can add a key in Settings yourself, or the agent can ask for one when a session needs it. The agent never reads the value, though it can still use the secret on the hosts you allowed.
+- **The user only ever enters the key** (2026-12-21, the owner's words: "I dont want to deal with hosts or headers. I only want to enter the key and want the agent to figure out everything underneath"). A key added in Settings goes nowhere until an agent asks for its hosts and the user allows them.
+- **Allowed hosts:** the agent finds them, the client shows them plainly and you allow or decline them; you don't edit them. Otherwise an injected agent could send your Stripe key to `evil.com`. A host stays allowed for that environment, and deleting the secret takes it back.
+- **The header is the agent's job alone.** It can change for hosts you've allowed without asking. It must be a header made for keys, by its name, because servers send others (`Origin`, `X-Request-Id`, `Idempotency-Key`) back in their answers.
 - **Redaction:** none for normal secrets. The agent can read and edit them, so its view can't be hidden. Treat them as visible to the model and transcript, and only use dev-only values. Anything sensitive that travels in a header should be a network secret. A database password can't be one, so this is the remaining exposure.
 - **Edits across sessions:** shared. The client shows one current value, with a record of which session changed it. A new value applies to later commands, so a dev server that's already running keeps the old one until restarted.
 - **Storage:** encrypted in the `Credentials` DO. Network secret values can't be read back through the API, even by the client after sending them, like the model key.
@@ -183,9 +185,9 @@ It replaces the design of 2026-11-03: a daemon in the VM that answered for the s
 
 - **Every API key is a network secret by default.** Only when an environment runs out of hosts does the key that matters least become a normal secret. The owner's words: that is for keys they "wouldn't mind if those get leaked".
 - **8 hosts per environment,** in all its network secrets together. E2B allows 10 per sandbox and GitHub takes 2, kept free even without the App, so an environment means the same everywhere.
-- **One key per host and header.** Two secrets that would set the same header on the same host are refused when saved.
+- **One key per host and header.** Two secrets that would set the same header on the same host are refused when the agent asks, before you see a card. So is going over 8 hosts. A key that goes nowhere yet uses none.
 - **A header is at most 2,048 characters** of plain text, whatever the format adds included.
-- **Hosts are exact,** from the list the user confirmed. A network secret may not name GitHub's hosts, package registries or the Worker's own host.
+- **Hosts are exact,** from the list the user allowed. A network secret may not name GitHub's hosts or package registries.
 - **E2B's file and network calls are not in its logs; command text is.** So a value never goes into a command.
 
 **What it doesn't cover:** a process in the VM can use a key on its hosts during the session, and a host that repeats request headers in its answer gives the key away. Allowed hosts must be trusted.

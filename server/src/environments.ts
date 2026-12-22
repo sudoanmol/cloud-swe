@@ -10,8 +10,10 @@ import {
   ENVIRONMENT_LIMITS,
   EnvironmentParams,
   EnvironmentView,
+  fitsHeader,
   headerValue,
   ListEnvironmentsResponse,
+  type NetworkAccess,
   PutEnvironmentRequest,
   SecretParams,
   SetNetworkSecretRequest,
@@ -144,47 +146,118 @@ export async function setVariable(
   });
 }
 
-/**
- * Mints the placeholder on first set and keeps it on update, so running processes keep a working key. A host's header
- * holds one key, and a sandbox can have headers for a limited number of hosts, so both are refused here, where the
- * person saving the key can choose which one to give up.
- */
+/** What changes about a secret. Absent parts stay as they are, and hosts are only added. */
+export type NetworkSecretChange = Partial<NetworkAccess> & { value?: string };
+
+type NetworkSecret = StoredEnvironment['networkSecrets'][string];
+
+/** `existing` after a change. `value` is absent while nobody has entered the key. */
+function merged(existing: NetworkSecret | undefined, { value, hosts = [], header, format }: NetworkSecretChange) {
+  // A format belongs to the header it was given for.
+  const keepsFormat = header === undefined || header === existing?.header;
+
+  return {
+    value: value ?? existing?.value,
+    hosts: [...new Set([...(existing?.hosts ?? []), ...hosts])],
+    header: header ?? existing?.header ?? 'Authorization',
+    format: format ?? (keepsFormat ? existing?.format : undefined),
+  };
+}
+
+/** The secret `name` after `change`, or why it can't be stored. */
+function changedSecret({ variables, networkSecrets }: StoredEnvironment, name: string, change: NetworkSecretChange) {
+  const existing = networkSecrets[name];
+  const others = Object.entries(networkSecrets).flatMap(([other, secret]) => (other === name ? [] : [secret]));
+  const next = merged(existing, change);
+  const refuse = (error: ApiErrorCode) => ({ error });
+
+  if (variables[name]) return refuse('secret_name_conflict');
+
+  if (!existing && others.length >= ENVIRONMENT_LIMITS.networkSecrets) return refuse('environment_limit');
+
+  // A host's header holds one key.
+  const taken = others.some(
+    (other) =>
+      other.header.toLowerCase() === next.header.toLowerCase() && other.hosts.some((host) => next.hosts.includes(host)),
+  );
+
+  if (taken) return refuse('network_header_conflict');
+
+  // A sandbox can have headers for a limited number of hosts.
+  if (new Set([...next.hosts, ...others.flatMap((other) => other.hosts)]).size > ENVIRONMENT_LIMITS.hosts)
+    return refuse('network_host_limit');
+
+  if (next.value !== undefined && !fitsHeader({ ...next, value: next.value })) return refuse('network_secret_unfit');
+
+  return next;
+}
+
+/** Adds or changes a secret. The placeholder stays on a change, so a running process keeps a working key. */
 export async function setNetworkSecret(
   storage: KvReader & KvWriter,
   environment: string,
   name: string,
-  { value, hosts, header, format }: z.output<typeof SetNetworkSecretRequest>,
+  change: NetworkSecretChange,
 ): Promise<EnvironmentResult> {
   const stored = await read(storage, environment);
 
   if (!stored) return { error: 'environment_not_found' };
+  const next = changedSecret(stored, name, change);
 
-  if (stored.variables[name]) return { error: 'secret_name_conflict' };
-  const existing = stored.networkSecrets[name];
+  if ('error' in next) return next;
+  const { value } = next;
 
-  if (!existing && Object.keys(stored.networkSecrets).length >= ENVIRONMENT_LIMITS.networkSecrets) {
-    return { error: 'environment_limit' };
-  }
+  if (value === undefined) return { error: 'network_secret_missing' };
+  const updatedAt = new Date().toISOString();
 
-  const others = Object.entries(stored.networkSecrets).flatMap(([other, secret]) => (other === name ? [] : [secret]));
-
-  const taken = others.some(
-    (other) => other.header.toLowerCase() === header.toLowerCase() && other.hosts.some((host) => hosts.includes(host)),
-  );
-
-  if (taken) return { error: 'network_header_conflict' };
-
-  if (new Set([...hosts, ...others.flatMap((other) => other.hosts)]).size > ENVIRONMENT_LIMITS.hosts)
-    return { error: 'network_host_limit' };
-
-  const now = new Date().toISOString();
-  const placeholder = existing?.placeholder ?? `cloudswe_ph_${name}_${hex(crypto.getRandomValues(new Uint8Array(16)))}`;
+  const placeholder =
+    stored.networkSecrets[name]?.placeholder ??
+    `cloudswe_ph_${name}_${hex(crypto.getRandomValues(new Uint8Array(16)))}`;
 
   return write(storage, {
     ...stored,
-    networkSecrets: { ...stored.networkSecrets, [name]: { value, placeholder, hosts, header, format, updatedAt: now } },
-    updatedAt: now,
+    networkSecrets: { ...stored.networkSecrets, [name]: { ...next, value, placeholder, updatedAt } },
+    updatedAt,
   });
+}
+
+type AccessAnswer =
+  | { error: ApiErrorCode }
+  // The user has allowed every host already, so nothing waits for them. `changed` says whether the header did.
+  | { ask: false; changed: boolean }
+  // The user has to allow `hosts`, and to enter the key unless it is `saved`.
+  | { ask: true; saved: boolean; hosts: string[]; header: string; format: string };
+
+/**
+ * An agent asks for a secret to be sent somewhere. Another header for hosts the user has allowed applies at once; a new
+ * host, a missing key or a `newKey` needs the user. What can't be stored is refused here, before the user is asked.
+ */
+export async function requestNetworkAccess(
+  storage: KvReader & KvWriter,
+  environment: string,
+  name: string,
+  access: NetworkAccess,
+  newKey: boolean,
+): Promise<AccessAnswer> {
+  const stored = await read(storage, environment);
+
+  if (!stored) return { error: 'environment_not_found' };
+  const next = changedSecret(stored, name, access);
+
+  if ('error' in next) return next;
+  const { header, format = defaultFormat(header) } = next;
+  const existing = newKey ? undefined : stored.networkSecrets[name];
+
+  if (!existing) return { ask: true, saved: false, hosts: access.hosts, header, format };
+  const hosts = access.hosts.filter((host) => !existing.hosts.includes(host));
+
+  if (hosts.length > 0) return { ask: true, saved: true, hosts, header, format };
+  const changed = header !== existing.header || format !== (existing.format ?? defaultFormat(existing.header));
+
+  // What it would refuse was refused above.
+  if (changed) await setNetworkSecret(storage, environment, name, access);
+
+  return { ask: false, changed };
 }
 
 export async function deleteNetworkSecret(
@@ -224,13 +297,15 @@ export async function networkHeaders(storage: KvReader, environment: string): Pr
   return headers;
 }
 
-/** Names only, for the agent's prompt. */
+/** For the agent's prompt: names, and where each network secret goes. No value and no placeholder. */
 export async function promptView(storage: KvReader, environment: string) {
   const stored = await read(storage, environment);
 
   return {
     variables: Object.keys(stored?.variables ?? {}),
-    networkSecrets: Object.entries(stored?.networkSecrets ?? {}).map(([name, { hosts }]) => ({ name, hosts })),
+    networkSecrets: Object.entries(stored?.networkSecrets ?? {}).map(
+      ([name, { hosts, header, format = defaultFormat(header) }]) => ({ name, hosts, header: `${header}: ${format}` }),
+    ),
   };
 }
 
@@ -295,14 +370,8 @@ export function environmentRoutes(app: Hono<{ Bindings: Env }>) {
     const store = credentialsStub(c.env);
 
     if (c.req.method === 'DELETE') return respond(c, await store.deleteNetworkSecret(name, key));
-    const parsed = SetNetworkSecretRequest.safeParse(await c.req.json().catch(() => null));
+    const secret = await body(c, SetNetworkSecretRequest);
 
-    if (!parsed.success) {
-      return apiError(
-        parsed.error.issues.some((issue) => issue.path[0] === 'hosts') ? 'invalid_host' : 'invalid_request',
-      );
-    }
-
-    return respond(c, await store.setNetworkSecret(name, key, parsed.data));
+    return secret ? respond(c, await store.setNetworkSecret(name, key, secret)) : apiError('invalid_request');
   });
 }

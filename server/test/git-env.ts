@@ -4,6 +4,7 @@
  * Purpose: A Worker wired to the fake GitHub (or the real one), plus session helpers for the Git tests.
  */
 
+import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -125,4 +126,26 @@ export async function send(api: Api, sessionId: string, text: string) {
 
 export function settled(api: Api, sessionId: string) {
   return waitFor(() => getSession(api, sessionId), runEnded);
+}
+
+/** Puts `access`'s key in the session's environment as a person does: the agent asks for its hosts, they enter the key. */
+export async function allowSecret(
+  api: Api,
+  calls: Call[][],
+  sessionId: string,
+  { value, ...access }: { name: string; value: string; hosts: string[]; header?: string; format?: string },
+) {
+  const id = crypto.randomUUID();
+  calls.push([{ id, name: 'request_network_secret', arguments: { ...access, reason: 'The test calls it' } }], []);
+  await send(api, sessionId, `Ask for ${access.name}`);
+  const { run, secretRequests } = await settled(api, sessionId);
+  const request = secretRequests.find(({ name, state }) => name === access.name && state === 'pending');
+  assert.ok(request, `${access.name} was asked for`);
+  const answer = await api(`/v1/sessions/${sessionId}/secret-requests/${request.id}`, 'POST', { value });
+  assert.equal(answer.status, 200, await answer.text());
+  // The outcome starts a run of its own, which must not take the next scripted call.
+  await waitFor(
+    () => getSession(api, sessionId),
+    (session) => runEnded(session) && JSON.stringify(session.run) !== JSON.stringify(run),
+  );
 }

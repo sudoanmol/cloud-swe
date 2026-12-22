@@ -9,7 +9,7 @@ import test from 'node:test';
 
 import { Response as WorkerResponse } from 'miniflare';
 
-import { createSession, gitWorker, send, settled } from './git-env.ts';
+import { allowSecret, createSession, gitWorker, send, settled } from './git-env.ts';
 import { FakeGitHub } from './github-fake.ts';
 import { toolResults } from './provider-request.ts';
 import { type Call, storedText } from './rig.ts';
@@ -34,15 +34,16 @@ test(
 
     const { api } = worker;
 
-    const secret = (name: string, body: Record<string, string | string[]>) =>
-      api(`/v1/environments/dev/network-secrets/${name}`, 'PUT', body);
-
     try {
       await api('/v1/environments/dev', 'PUT', {});
-      await secret('BEARER_KEY', { value: 'sk-real-one', hosts: ['one.test'] });
-      await secret('CUSTOM_KEY', { value: 'sk-real-two', hosts: ['one.test'], header: 'X-Api-Key' });
-      await secret('BARE_KEY', { value: 'sk-real-three', hosts: ['two.test'], format: '{key}' });
       const session = await createSession(api, undefined, 'base', 'dev');
+
+      for (const secret of [
+        { name: 'BEARER_KEY', value: 'sk-real-one', hosts: ['one.test'] },
+        { name: 'CUSTOM_KEY', value: 'sk-real-two', hosts: ['one.test'], header: 'X-Api-Key' },
+        { name: 'BARE_KEY', value: 'sk-real-three', hosts: ['two.test'], format: '{key}' },
+      ])
+        await allowSecret(api, calls, session.id, secret);
 
       const run = async (command: string) => {
         calls.push([{ id: crypto.randomUUID(), name: 'bash', arguments: { command } }]);
@@ -78,7 +79,7 @@ test(
         { host: 'other.test', authorization: `Bearer ${placeholder}`, key: null },
       ]);
 
-      await secret('BEARER_KEY', { value: 'sk-real-new', hosts: ['one.test'] });
+      await api('/v1/environments/dev/network-secrets/BEARER_KEY', 'PUT', { value: 'sk-real-new' });
       const again = 'echo "[$BEARER_KEY]"; curl -sS https://one.test/ -H "Authorization: Bearer $BEARER_KEY"';
       assert.ok((await run(again)).includes(placeholder), 'a new value keeps the placeholder');
       assert.deepEqual(received, [{ ...real, authorization: 'Bearer sk-real-new' }]);
