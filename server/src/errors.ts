@@ -1,6 +1,6 @@
 /**
  * Path: server/src/errors.ts
- * Used by: server/src/{account,auth,credentials,environments,follow-ups,index,polling-job}.ts, server/src/git/changes.ts, server/src/sandbox/files.ts, server/src/sessions/{attachments,background,cancellation,catalog,compaction,conversations,create,deletion,events,file-deletes,messages,routes,sandbox-reads,summary,thread,title,tool-images,transcript,workspace-lifecycle,workspace-ready}.ts, server/src/tools/{environment,questions,secret-requests}.ts, server/src/workspaces/settings.ts.
+ * Used by: server/src/{account,app,attachments,auth,credentials,environments,follow-ups,polling-job}.ts, server/src/git/changes.ts, server/src/sandbox/files.ts, server/src/sessions/{attachment-routes,attachments,background,cancellation,catalog,compaction,conversations,create,deletion,events,file-deletes,messages,routes,sandbox-reads,summary,thread,title,tool-images,transcript,workspace-lifecycle,workspace-ready}.ts, server/src/tools/{environment,questions,secret-requests}.ts, server/src/workspaces/settings.ts.
  * Purpose: The only place API errors are defined: wire code (the key), HTTP status and the message a client shows a person. Add API errors here and nowhere else. Also the Result domain code returns instead of a response, and the rendering of both as responses.
  */
 
@@ -13,10 +13,6 @@ type ErrorParams = Record<string, string | number>;
 
 const API_ERRORS = {
   unauthorized: { status: 401, message: 'You are not signed in. Check your access token and try again.' },
-  api_not_configured: {
-    status: 503,
-    message: "The server's sign-in isn't set up yet. Finish setting it up, then try again.",
-  },
   request_too_large: { status: 413, message: 'That request is too large. Shorten it and try again.' },
   invalid_request: { status: 400, message: "That request wasn't valid. Check it and try again." },
   invalid_cursor: { status: 400, message: 'That page of results is no longer valid. Reload the list and try again.' },

@@ -7,10 +7,8 @@
     "skipLibCheck": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "types": ["@cloudflare/workers-types", "node"],
-    "lib": ["ESNext", "DOM"],
-    "jsx": "react-jsx",
-    "jsxImportSource": "hono/jsx",
+    "types": ["bun"],
+    "lib": ["ESNext"],
     "noImplicitOverride": true,
     "noImplicitReturns": true,
     "noUncheckedIndexedAccess": true,
@@ -18,5 +16,16 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
     "verbatimModuleSyntax": true
-  }
+  },
+  "include": [
+    "src/index.ts",
+    "scripts",
+    "test/account.test.ts",
+    "test/attachment-files.test.ts",
+    "test/auth.test.ts",
+    "test/database.test.ts",
+    "test/environments.test.ts",
+    "test/models.test.ts",
+    "test/errors.test.ts"
+  ]
 }

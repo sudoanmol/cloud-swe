@@ -13,7 +13,6 @@ nonisolated struct ApiError: Hashable, Sendable, Codable {
 /// Every code the server lists in `ApiErrorCode`. Read through `Open`, so a code added later still decodes.
 nonisolated enum ApiErrorCode: String, Hashable, Sendable, Codable, CaseIterable {
     case unauthorized
-    case apiNotConfigured = "api_not_configured"
     case requestTooLarge = "request_too_large"
     case invalidRequest = "invalid_request"
     case invalidCursor = "invalid_cursor"

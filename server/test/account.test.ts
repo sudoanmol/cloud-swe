@@ -5,37 +5,30 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import test from 'node:test';
 
 import { ApiError } from '@cloud-swe/protocol';
 import { Account, ListRepositoriesResponse } from '@cloud-swe/protocol/account';
-import { type Request as WorkerRequest, Response as WorkerResponse } from 'miniflare';
 
 import { FakeGitHub } from './github-fake.ts';
 import { callApi, printed } from './rig.ts';
-import { runtime, type RuntimeOptions } from './runtime.ts';
+import { type Outbound, testServer } from './server.ts';
 
-/** A Worker on fresh storage, stopped and deleted when `run` ends. */
-async function withWorker(options: RuntimeOptions, run: (base: URL) => Promise<void>) {
-  const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-account-'));
-  const mf = runtime(storage, options);
+const profile = { login: 'octo', name: 'Octo Cat', email: '42+octo@users.noreply.github.com' };
+
+/** A server whose GitHub is `fake`, closed when `run` ends. */
+async function withGitHub(fake: FakeGitHub, run: (base: string) => Promise<void>) {
+  const outbound: Outbound = (request) => fake.handle(request);
+  const server = await testServer(fake.appSettings, outbound);
 
   try {
-    await run(await mf.ready);
+    server.services().credentials.setGitHubIdentity(profile);
+    await run(server.url('/'));
   } finally {
-    await mf.dispose();
-    await rm(storage, { recursive: true, force: true });
+    await server.close();
   }
 }
-
-/** A Worker whose GitHub is `fake`. */
-const onFake = (fake: FakeGitHub): RuntimeOptions => ({
-  bindings: fake.appSettings,
-  dev: { outboundService: { type: 'fetcher', handler: (request: WorkerRequest) => fake.handle(request) } },
-});
 
 async function refusal(response: Response) {
   return { status: response.status, code: ApiError.parse(await response.json()).error.code };
@@ -56,7 +49,7 @@ test('account and repositories: signed-in profile, multi-installation pagination
     fake.notInstalled.add('hidden');
     fake.repositoriesPerPage = 2;
 
-    await withWorker(onFake(fake), async (base) => {
+    await withGitHub(fake, async (base) => {
       const account = await callApi(base, '/v1/account');
       assert.equal(account.status, 200);
       assert.equal(account.headers.get('Cache-Control'), 'no-store');
@@ -116,16 +109,16 @@ test('account and repositories: signed-in profile, multi-installation pagination
 });
 
 test('missing GitHub profile is 409, and an uninstalled App returns an empty repository list', async () => {
-  const credentialsSwitch = {
-    outboundService: { type: 'fetcher' as const, handler: () => new WorkerResponse('up') },
-  };
+  const server = await testServer();
 
-  await withWorker({ credentialsSwitch }, async (base) => {
-    assert.deepEqual(await refusal(await callApi(base, '/v1/account')), {
+  try {
+    assert.deepEqual(await refusal(await callApi(server.url('/'), '/v1/account')), {
       status: 409,
       code: 'github_identity_missing',
     });
-  });
+  } finally {
+    await server.close();
+  }
 
   const fake = await FakeGitHub.create();
 
@@ -133,7 +126,7 @@ test('missing GitHub profile is 409, and an uninstalled App returns an empty rep
     await fake.repo('octo', 'app');
     fake.notInstalled.add('octo');
 
-    await withWorker(onFake(fake), async (base) => {
+    await withGitHub(fake, async (base) => {
       assert.deepEqual(await (await callApi(base, '/v1/repositories')).json(), { repositories: [] });
     });
   } finally {

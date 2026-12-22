@@ -171,16 +171,15 @@ export const ConversationPointers = z.object({ conversations: z.record(z.string(
 
 export type ConversationPointers = z.infer<typeof ConversationPointers>;
 
-// One file of an attachment in R2: its object key, type, size, and the MD5 R2 computed, which tells a retry's bytes
-// from other bytes.
+// One file of an attachment on disk, whose name comes from the attachment's ID: its type, its size, and the hash that
+// tells a retry's bytes from other bytes.
 const StoredImageFile = z.strictObject({
-  key: z.string().min(1),
   mediaType: ImageMediaType,
   bytes: z.int().positive(),
-  md5: z.string().regex(/^[0-9a-f]{32}$/),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
 });
 
-// An attachment (key `attachment:<attachmentId>`): its files, each set when uploaded, and whether a message has named
+// An attachment: its files, each set when uploaded, and whether a message has named
 // it. A sent attachment stays for the session's life, since every later model request fetches it again. A tool's image
 // is one too, sent from the start. `withheld` is the note the model gets in place of an image it would refuse; an
 // upload is checked before it is stored, so its note is always null.
@@ -197,17 +196,6 @@ export type StoredImageFile = z.infer<typeof StoredImageFile>;
 
 // Attachments no message has named that a session keeps; a new one past it removes the oldest. Four messages' worth.
 export const UNSENT_UPLOAD_LIMIT = 4 * ATTACHMENT_LIMITS.perMessage;
-
-// The IDs of the session's unsent attachments, oldest first (key `uploads`).
-export const StoredUploads = z.object({ ids: z.array(AttachmentId).max(UNSENT_UPLOAD_LIMIT) });
-
-export type StoredUploads = z.infer<typeof StoredUploads>;
-
-// R2 keys of evicted or duplicate attachment files still owed a delete (key `pending-file-deletes`). A key leaves
-// once R2 confirms its delete, so the list is normally empty or absent.
-export const StoredFileDeletes = z.object({ keys: z.array(z.string().min(1)) });
-
-export type StoredFileDeletes = z.infer<typeof StoredFileDeletes>;
 
 // A history cursor: bound to one conversation, so it is refused on another.
 export const HistoryPosition = z.strictObject({
@@ -338,15 +326,6 @@ export const StoredBackgroundCommand = z.object({
 });
 
 export type StoredBackgroundCommand = z.infer<typeof StoredBackgroundCommand>;
-
-// The app's sign-in code, kept in the Credentials DO until it is exchanged once or expires.
-export const StoredSignInCode = z.object({
-  codeChallenge: z.string(),
-  token: z.string(),
-  expiresAt: z.number().nonnegative(),
-});
-
-export type StoredSignInCode = z.infer<typeof StoredSignInCode>;
 
 // Projections: the public shape of each stored record. Each names the fields it passes, so a stored-only field never
 // reaches a client, and a public schema change fails here rather than in storage.

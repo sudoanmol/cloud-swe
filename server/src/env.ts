@@ -1,82 +1,72 @@
 /**
  * Path: server/src/env.ts
- * Used by: server/src/{account,auth,credentials,environments,github,index}.ts, server/src/git/clone.ts, server/src/prompts/index.ts, server/src/sandbox/{background,command-records,host,remote,sync}.ts, server/src/sessions/{attachments,catalog,create,deletion,file-deletes,keep-alive,routes,summary,thread,title,workspace-lifecycle,workspace-ready}.ts, server/src/tools/{environment,secret-requests}.ts, server/src/workspaces/{docker,e2b,index,settings}.ts.
- * Purpose: The Worker bindings, and the one place Durable Object stubs are looked up, so a name decides whose data a call reaches in one place.
+ * Used by: server/src/{credentials,github,index,services}.ts, server/src/git/clone.ts, server/src/prompts/index.ts, server/src/sandbox/{background,command-records,host,remote,sync}.ts, server/src/sessions/{attachments,catalog,create,deletion,file-deletes,keep-alive,routes,summary,thread,title,workspace-lifecycle,workspace-ready}.ts, server/src/tools/{environment,secret-requests}.ts, server/src/workspaces/{docker,e2b,index,settings}.ts.
+ * Purpose: The server's settings, read from the process environment once at startup, where a missing or malformed one stops it.
  */
 
-import type { CodemodeSandbox } from './codemode.ts';
-import type { Credentials } from './credentials.ts';
-import type { Catalog } from './sessions/catalog.ts';
-import type { SessionThread } from './sessions/thread.ts';
+import { z } from 'zod';
 
-// The personal account's single name; per-user names must come from verified server identity.
-const ACCOUNT = 'personal';
+import { MasterKey } from './db/vault.ts';
 
-export interface Env {
-  CODEMODE: DurableObjectNamespace<CodemodeSandbox>;
-  CREDENTIALS: DurableObjectNamespace<Credentials>;
-  CATALOG: DurableObjectNamespace<Catalog>;
-  THREADS: DurableObjectNamespace<SessionThread>;
-  // Image attachments' files, under `<sessionId>/<attachmentId>/`.
-  ATTACHMENTS: R2Bucket;
-  // ATTACHMENTS' public base URL (no trailing slash); the model fetches each model copy from it by its key.
-  ATTACHMENTS_PUBLIC_URL?: string;
-  // Signs sessions. Only the GitHub account with GITHUB_ALLOWED_USER_ID may sign in.
-  BETTER_AUTH_SECRET?: string;
-  GITHUB_ALLOWED_USER_ID?: string;
+const required = z.string().min(1);
+
+const optional = z.string().optional();
+
+const Env = z.object({
+  // Where state.db, the sessions' own databases and the image attachments are kept.
+  DATA_DIR: required,
+  // Encrypts every stored key and secret (db/vault.ts). Losing it means entering them all again.
+  MASTER_KEY: MasterKey,
+  // The https address clients reach the server at. GitHub's sign-in callback is under it.
+  APP_URL: z.url().transform((url) => url.replace(/\/$/, '')),
+  PORT: z.coerce.number().int().min(0).max(65_535).default(8787),
+  // Only the GitHub account with this ID may sign in.
+  GITHUB_ALLOWED_USER_ID: required,
   // The GitHub App: OAuth sign-in (client ID and secret) and installation tokens (client ID and PKCS#8 private key).
-  GITHUB_APP_CLIENT_ID?: string;
-  GITHUB_APP_CLIENT_SECRET?: string;
-  GITHUB_APP_PRIVATE_KEY?: string;
-  // The sign-in token relay off Cloudflare (server/relay/github-token.ts): its https base URL and its key.
-  GITHUB_TOKEN_RELAY_URL?: string;
-  GITHUB_TOKEN_RELAY_KEY?: string;
+  GITHUB_APP_CLIENT_ID: required,
+  GITHUB_APP_CLIENT_SECRET: required,
+  GITHUB_APP_PRIVATE_KEY: required,
   // `docker` is the test double inside `bun run test`; everything else runs on E2B.
-  WORKSPACE_BACKEND: 'docker' | 'e2b';
+  WORKSPACE_BACKEND: z.enum(['docker', 'e2b']).default('e2b'),
   // Comma-separated E2B template names sessions may request.
-  WORKSPACE_TEMPLATES: string;
-  // Optional numbers, read through workspaces/settings.ts.
-  MAX_SANDBOXES?: string;
-  SANDBOX_DELETE_AFTER_DAYS?: string;
-  KEEPALIVE_INTERVAL_SECONDS?: string;
-  // Optional timing overrides (production defaults live in workspaces/settings.ts); tests shorten these.
-  SANDBOX_STATE_CACHE_MS?: string;
-  COMMAND_SILENCE_MS?: string;
-  COMMAND_STOP_MS?: string;
-  COMMAND_RECONCILE_MS?: string;
-  BACKGROUND_CONFIRM_MS?: string;
-  BACKGROUND_START_WAIT_MS?: string;
-  SIGN_IN_CODE_TTL_SECONDS?: string;
-  DELIVERY_INTERVAL_MS?: string;
-  SSE_HEARTBEAT_MS?: string;
-  TITLE_TIMEOUT_MS?: string;
-  // How often an attachment file R2 failed to delete is tried again, read in sessions/file-deletes.ts.
-  FILE_CLEANUP_INTERVAL_SECONDS?: string;
-  // Read through sessions/deletion.ts: days an archived session is kept, and seconds between deletion retries.
-  ARCHIVE_RETENTION_DAYS?: string;
-  SESSION_DELETE_RETRY_SECONDS?: string;
-  DOCKER_SANDBOX_URL?: string;
-  DOCKER_SANDBOX_TOKEN?: string;
-  E2B_API_KEY?: string;
-  ANTHROPIC_API_KEY?: string;
-  // Enables the web_search and web_fetch tools; used in the Worker only.
-  FIRECRAWL_API_KEY?: string;
-  // The Worker's public https base URL (no trailing slash). Sign-in callbacks use it.
-  PUBLIC_URL?: string;
-  MODEL_ID: string;
+  WORKSPACE_TEMPLATES: required,
+  // The default model for a session that names none; one of MODEL_IDS.
+  MODEL_ID: required,
+  // Each provider's key while no client has set one (credentials.ts).
+  ANTHROPIC_API_KEY: optional,
+  GEMINI_API_KEY: optional,
+  OPENAI_API_KEY: optional,
+  E2B_API_KEY: optional,
+  DOCKER_SANDBOX_URL: optional,
+  DOCKER_SANDBOX_TOKEN: optional,
+  // Enables the web_search and web_fetch tools; never enters a sandbox.
+  FIRECRAWL_API_KEY: optional,
+  // Optional numbers, read with their production defaults through workspaces/settings.ts; tests shorten the timings.
+  MAX_SANDBOXES: optional,
+  SANDBOX_DELETE_AFTER_DAYS: optional,
+  KEEPALIVE_INTERVAL_SECONDS: optional,
+  SANDBOX_STATE_CACHE_MS: optional,
+  COMMAND_SILENCE_MS: optional,
+  COMMAND_STOP_MS: optional,
+  COMMAND_RECONCILE_MS: optional,
+  BACKGROUND_CONFIRM_MS: optional,
+  BACKGROUND_START_WAIT_MS: optional,
+  SIGN_IN_CODE_TTL_SECONDS: optional,
+  DELIVERY_INTERVAL_MS: optional,
+  SSE_HEARTBEAT_MS: optional,
+  TITLE_TIMEOUT_MS: optional,
+  ARCHIVE_RETENTION_DAYS: optional,
+  SESSION_DELETE_RETRY_SECONDS: optional,
+});
+
+export type Env = z.output<typeof Env>;
+
+/** Reads the settings; a blank one counts as unset. Throws with the names of the bad ones, never their values. */
+export function readEnv(source: Readonly<Record<string, string | undefined>>): Env {
+  const parsed = Env.safeParse(Object.fromEntries(Object.entries(source).filter(([, value]) => value?.trim())));
+
+  if (parsed.success) return parsed.data;
+  const names = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
+
+  throw new Error(`Missing or malformed settings: ${[...names].join(', ')}`);
 }
-
-/** PUBLIC_URL without a trailing slash. */
-export function publicUrl(env: { PUBLIC_URL: string }): string;
-export function publicUrl(env: Pick<Env, 'PUBLIC_URL'>): string | undefined;
-export function publicUrl(env: Pick<Env, 'PUBLIC_URL'>) {
-  return env.PUBLIC_URL?.replace(/\/$/, '');
-}
-
-export const catalogStub = (env: Pick<Env, 'CATALOG'>) => env.CATALOG.get(env.CATALOG.idFromName(ACCOUNT));
-
-export const credentialsStub = (env: Pick<Env, 'CREDENTIALS'>) =>
-  env.CREDENTIALS.get(env.CREDENTIALS.idFromName(ACCOUNT));
-
-export const threadStub = (env: Pick<Env, 'THREADS'>, sessionId: string) =>
-  env.THREADS.get(env.THREADS.idFromName(sessionId));

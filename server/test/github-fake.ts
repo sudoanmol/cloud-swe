@@ -12,7 +12,6 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 import { jwtVerify } from 'jose';
-import { type Request as WorkerRequest, Response as WorkerResponse } from 'miniflare';
 
 const run = promisify(execFile);
 
@@ -25,8 +24,7 @@ const identity = {
 
 type Json = string | number | boolean | null | undefined | Json[] | { [key: string]: Json };
 
-const json = (body: Json, status = 200) =>
-  new WorkerResponse(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const json = (body: Json, status = 200) => Response.json(body, { status });
 
 const notFound = () => json({ message: 'Not Found' }, 404);
 
@@ -46,7 +44,7 @@ export class FakeGitHub {
   private readonly owners: string[] = [];
   private readonly keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
 
-  /** Worker bindings for this fake's GitHub App. */
+  /** The server's settings for this fake's GitHub App. */
   get appSettings() {
     return {
       GITHUB_APP_CLIENT_ID: 'fake-client-id',
@@ -80,7 +78,7 @@ export class FakeGitHub {
   }
 
   /** The account the request's token acts for, in any spelling GitHub accepts: `Bearer`, `token` or Git's `Basic`. */
-  private actor(request: WorkerRequest) {
+  private actor(request: Request) {
     const [, scheme, value = ''] = /^(Bearer|token|Basic) (.+)$/.exec(request.headers.get('Authorization') ?? '') ?? [];
     const sent = scheme === 'Basic' ? atob(value).replace('x-access-token:', '') : value;
 
@@ -152,14 +150,14 @@ export class FakeGitHub {
     return this.calls.filter((call) => pattern.test(call)).length;
   }
 
-  handle(request: WorkerRequest): Promise<WorkerResponse> {
+  handle(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
     return url.hostname === 'github.com' ? this.smartHttp(request, url) : this.api(request, url);
   }
 
   /** The App's own endpoints accept only a JWT signed with its key. An installation's ID is its account's position. */
-  private async app(request: WorkerRequest, url: URL): Promise<WorkerResponse | undefined> {
+  private async app(request: Request, url: URL): Promise<Response | undefined> {
     const minting = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(url.pathname);
 
     if (!minting && url.pathname !== '/app/installations') return undefined;
@@ -191,7 +189,7 @@ export class FakeGitHub {
     return json({ token, expires_at: new Date(Date.now() + this.tokenLifeMs).toISOString() }, 201);
   }
 
-  private async api(request: WorkerRequest, url: URL): Promise<WorkerResponse> {
+  private async api(request: Request, url: URL): Promise<Response> {
     const app = await this.app(request, url);
 
     if (app) return app;
@@ -207,7 +205,7 @@ export class FakeGitHub {
       return json({ data: { viewer: { login: 'cloud-swe[bot]' } } });
     }
 
-    let response: WorkerResponse;
+    let response: Response;
 
     if (request.method === 'GET' && url.pathname === '/installation/repositories') {
       response = this.installationRepositories(actor, url);
@@ -223,18 +221,18 @@ export class FakeGitHub {
     if (!lost) return response;
     lost.used = true;
 
-    return new WorkerResponse('lost', { status: 502 });
+    return new Response('lost', { status: 502 });
   }
 
   /** The one repository call a sandbox's `gh` makes in the Docker tests: read a branch. */
-  private async route(method: string, url: URL): Promise<WorkerResponse> {
+  private async route(method: string, url: URL): Promise<Response> {
     const [, owner, name, ref] = /^\/repos\/([^/]+)\/([^/]+)\/git\/ref\/heads\/(.+)$/.exec(url.pathname) ?? [];
     const sha = method === 'GET' && owner && name && ref ? await this.sha(owner, name, ref) : undefined;
 
     return sha ? json({ object: { sha } }) : notFound();
   }
 
-  private async smartHttp(request: WorkerRequest, url: URL): Promise<WorkerResponse> {
+  private async smartHttp(request: Request, url: URL): Promise<Response> {
     const [, owner, repo] = /^\/([^/]+)\/([^/]+?)(?:\.git)?\//.exec(url.pathname) ?? [];
     const actor = this.actor(request);
     const pushing = `${url.pathname}${url.search}`.endsWith('git-receive-pack');
@@ -242,8 +240,8 @@ export class FakeGitHub {
     // GitHub hides a private repository from another account's token, and asks a request without a good one to sign in.
     if (owner && owner !== actor && (pushing || this.privateRepos.has(`${owner}/${repo}`)))
       return actor
-        ? new WorkerResponse('Repository not found.', { status: 404 })
-        : new WorkerResponse('auth required', { status: 401 });
+        ? new Response('Repository not found.', { status: 404 })
+        : new Response('auth required', { status: 401 });
 
     const body = Buffer.from(await request.arrayBuffer());
 
@@ -283,6 +281,6 @@ export class FakeGitHub {
       else if (name) headers[name] = value.join(': ');
     }
 
-    return new WorkerResponse(output.subarray(split + 4), { status, headers });
+    return new Response(output.subarray(split + 4), { status, headers });
   }
 }

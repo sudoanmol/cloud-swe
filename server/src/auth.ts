@@ -1,191 +1,150 @@
 /**
  * Path: server/src/auth.ts
- * Used by: server/src/index.ts.
- * Purpose: Better Auth sign-in through the GitHub App, for one GitHub account only, handed to a browser or, with PKCE, to the app. Sessions live in the Credentials DO.
+ * Used by: server/src/app.ts.
+ * Purpose: Sign-in through the GitHub App, for one GitHub account only, handed to a browser or, with PKCE, to the app. Sessions are bearer tokens stored by their hash.
  */
 
 import { createHash, randomBytes } from 'node:crypto';
 
-import {
-  APP_REDIRECT_URI,
-  AppSignInQuery,
-  AuthToken,
-  ExchangeSignInCodeRequest,
-  LoginQuery,
-} from '@cloud-swe/protocol/credentials';
-import { betterAuth } from 'better-auth';
-import { bearer, genericOAuth } from 'better-auth/plugins';
+import { APP_REDIRECT_URI, AuthToken, ExchangeSignInCodeRequest, LoginQuery } from '@cloud-swe/protocol/credentials';
 import type { Context, Hono } from 'hono';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 
-import { credentialsStub, type Env, publicUrl } from './env.ts';
-import { apiError } from './errors.ts';
-import { githubProfile, gitIdentity } from './github.ts';
+import { decode } from './db/state.ts';
+import { apiError, logEvent } from './errors.ts';
+import { exchangeUserCode, GitHubError, githubProfile, gitIdentity } from './github.ts';
 import { sameSecret } from './ids.ts';
+import type { Services } from './services.ts';
 import { timingSettings } from './workspaces/settings.ts';
 
 const BASE_PATH = '/v1/auth';
 
+const CALLBACK_PATH = `${BASE_PATH}/callback/github`;
+
+const DAY_MS = 86_400_000;
+
+/** A session ends this long after its last use, counted by the day. */
+const SESSION_MS = 30 * DAY_MS;
+
+/** How long GitHub's page may stay open before its answer is refused. */
+const SIGN_IN_SECONDS = 600;
+
 /**
- * Where Better Auth sends an app sign-in once GitHub accepts it. No browser ever loads it: the GitHub callback below
- * turns that redirect into the app's. It travels inside Better Auth's encrypted state cookie, so the browser can
- * neither read nor change the challenge it carries.
+ * The sign-in under way, sealed in a cookie of the browser that started it: GitHub's answer counts only in that
+ * browser, and nothing is stored until it does. `__Host-` makes the browser keep it to this exact https host.
  */
-const APP_CALLBACK_PATH = `${BASE_PATH}/app-callback`;
+const COOKIE = '__Host-cloud-swe-sign-in';
 
-const SignInRedirect = z.object({ url: z.url() });
+const PendingSignIn = z.object({
+  state: z.string(),
+  // The verifier for GitHub's own PKCE check, and the app's challenge when the app is signing in.
+  verifier: z.string(),
+  appChallenge: z.string().optional(),
+  expiresAt: z.number(),
+});
 
-// The relay serves GitHub's own path (server/relay/github-token.ts).
-const RELAY_PATH = '/login/oauth/access_token';
+const CallbackQuery = z.object({ code: z.string().min(1), state: z.string().min(1) });
 
-const REQUIRED = [
-  'BETTER_AUTH_SECRET',
-  'GITHUB_ALLOWED_USER_ID',
-  'GITHUB_APP_CLIENT_ID',
-  'GITHUB_APP_CLIENT_SECRET',
-  'GITHUB_APP_PRIVATE_KEY',
-  'GITHUB_TOKEN_RELAY_URL',
-  'GITHUB_TOKEN_RELAY_KEY',
-  'PUBLIC_URL',
-] satisfies (keyof Env)[];
+const secret = () => randomBytes(32).toString('base64url');
 
-type Configured = Env & Required<Pick<Env, (typeof REQUIRED)[number]>>;
+const hash = (value: string) => createHash('sha256').update(value).digest('base64url');
 
-// The relay gets the key and the app's client secret, so a relay address that isn't https counts as not set up.
-const secureRelay = (url = '') => URL.canParse(url) && new URL(url).protocol === 'https:';
+function createSession({ db }: Services, githubId: string): string {
+  const token = secret();
+  const now = Date.now();
+  db.sql.query('DELETE FROM auth_sessions WHERE expires_at <= ?').run(now);
+  db.sql
+    .query('INSERT INTO auth_sessions (token_hash, github_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
+    .run(hash(token), githubId, now, now + SESSION_MS);
 
-const configured = (env: Env): env is Configured =>
-  REQUIRED.every((name) => Boolean(env[name])) && secureRelay(env.GITHUB_TOKEN_RELAY_URL);
+  return token;
+}
 
-/** Every route behind it needs sign-in set up, so an unset secret is one clear error instead of a failure later. */
-export async function requireAuthSetup(c: Context<{ Bindings: Env }>, next: () => Promise<void>) {
-  if (!configured(c.env)) return apiError('api_not_configured');
+const bearer = (c: Context) => /^Bearer (\S+)$/i.exec(c.req.header('Authorization') ?? '')?.[1];
 
+/** Whether the token belongs to a live session of the allowed account; changing the ID locks out older sessions. */
+function signedIn({ db, env }: Services, token: string): boolean {
+  const now = Date.now();
+
+  const session = db.sql
+    .query<{ github_id: string; expires_at: number }, [string]>(
+      'SELECT github_id, expires_at FROM auth_sessions WHERE token_hash = ?',
+    )
+    .get(hash(token));
+
+  if (!session || session.expires_at <= now || session.github_id !== env.GITHUB_ALLOWED_USER_ID) return false;
+
+  // At most one write a day, however often the token is used.
+  if (session.expires_at < now + SESSION_MS - DAY_MS) {
+    db.sql.query('UPDATE auth_sessions SET expires_at = ? WHERE token_hash = ?').run(now + SESSION_MS, hash(token));
+  }
+
+  return true;
+}
+
+export const requireSignIn = (services: Services) => async (c: Context, next: () => Promise<void>) => {
+  const token = bearer(c);
+
+  if (!token || !signedIn(services, token)) return apiError('unauthorized');
   await next();
 
   return undefined;
+};
+
+/** The allowed account's ID once GitHub confirms it is the one signing in; undefined for anyone else or a spent code. */
+async function confirmedAccount({ env, credentials }: Services, code: string, verifier: string) {
+  const userToken = await exchangeUserCode(env, { code, verifier, redirectUri: env.APP_URL + CALLBACK_PATH });
+
+  if (userToken === undefined) return undefined;
+  // GitHub's token is used for this one read and never kept.
+  const profile = await githubProfile(userToken);
+
+  if (String(profile.id) !== env.GITHUB_ALLOWED_USER_ID) return undefined;
+  credentials.setGitHubIdentity(gitIdentity(profile));
+
+  return String(profile.id);
 }
 
-function createAuth(env: Configured) {
-  const credentials = () => credentialsStub(env);
+/** Stores a one-time code for the app and returns it. The session is made only when the app exchanges it. */
+function createCode({ db, env }: Services, githubId: string, codeChallenge: string): string {
+  const code = secret();
+  const now = Date.now();
+  db.sql.query('DELETE FROM sign_in_codes WHERE expires_at <= ?').run(now);
+  db.sql
+    .query('INSERT INTO sign_in_codes (code_hash, code_challenge, github_id, expires_at) VALUES (?, ?, ?, ?)')
+    .run(hash(code), codeChallenge, githubId, now + timingSettings(env).signInCodeTtlSeconds * 1000);
 
-  return betterAuth({
-    baseURL: publicUrl(env),
-    basePath: BASE_PATH,
-    secret: env.BETTER_AUTH_SECRET,
-    secondaryStorage: {
-      get: (key) => credentials().authGet(key),
-      set: (key, value, ttl) => credentials().authSet(key, value, ttl),
-      delete: (key) => credentials().authDelete(key),
-      getAndDelete: (key) => credentials().authGetAndDelete(key),
-      increment: (key, ttl) => credentials().authIncrement(key, ttl),
-    },
-    session: { expiresIn: 30 * 24 * 60 * 60 },
-    // Only the allowed account has a session.
-    user: { additionalFields: { githubId: { type: 'string' } } },
-    // Only OAuth state goes in a cookie. GitHub's user token is used once below and never kept.
-    account: { storeStateStrategy: 'cookie', storeAccountCookie: false },
-    advanced: { ipAddress: { ipAddressHeaders: ['cf-connecting-ip'] } },
-    plugins: [
-      bearer(),
-      // GitHub refuses the code exchange from Cloudflare's addresses in bursts (429s), so only that request goes through
-      // the relay on another host. The provider keeps the ID `github`, so the callback stays /v1/auth/callback/github.
-      genericOAuth({
-        config: [
-          {
-            providerId: 'github',
-            name: 'GitHub',
-            clientId: env.GITHUB_APP_CLIENT_ID,
-            clientSecret: env.GITHUB_APP_CLIENT_SECRET,
-            authorizationUrl: 'https://github.com/login/oauth/authorize',
-            tokenUrl: `${env.GITHUB_TOKEN_RELAY_URL.replace(/\/$/, '')}${RELAY_PATH}`,
-            tokenEndpointAuth: { method: 'client_secret_post' },
-            authorizationHeaders: { Authorization: `Bearer ${env.GITHUB_TOKEN_RELAY_KEY}` },
-            // The one place an account is accepted: anyone else gets no user and no session.
-            async getUserInfo(tokens) {
-              if (!tokens.accessToken) return null;
-              const profile = await githubProfile(tokens.accessToken).catch(() => undefined);
-
-              if (!profile || String(profile.id) !== env.GITHUB_ALLOWED_USER_ID) return null;
-              const identity = gitIdentity(profile);
-              await credentials().setGitHubIdentity(identity);
-
-              return { id: String(profile.id), name: identity.name, email: identity.email, emailVerified: true };
-            },
-            // Better Auth drops a profile field marked `input: false`, so githubId stays settable.
-            mapProfileToUser: (profile) => ({ githubId: String(profile.id) }),
-          },
-        ],
-      }),
-    ],
-  });
+  return code;
 }
 
-let instance: ReturnType<typeof createAuth> | undefined;
+/** Spends the code, whether or not the verifier is right, and returns the session token it was good for. */
+function exchangeCode(services: Services, code: string, verifier: string): string | undefined {
+  const row = services.db.sql
+    .query<{ code_challenge: string; github_id: string; expires_at: number }, [string]>(
+      'DELETE FROM sign_in_codes WHERE code_hash = ? RETURNING code_challenge, github_id, expires_at',
+    )
+    .get(hash(code));
 
-/** requireAuthSetup runs before every route that signs in, so this only narrows the type. */
-function setUp(env: Env): Configured {
-  if (!configured(env)) throw new Error('Sign-in is not set up');
+  if (!row || row.expires_at <= Date.now() || !sameSecret(hash(verifier), row.code_challenge)) return undefined;
 
-  return env;
-}
-
-/** A Worker's bindings don't change while its isolate lives, so one instance serves every request. */
-const auth = (env: Env) => (instance ??= createAuth(setUp(env)));
-
-/** The session, only when it still belongs to the allowed account; changing the ID locks out older sessions. */
-async function allowedSession(env: Env, headers: Headers) {
-  const session = await auth(env).api.getSession({ headers });
-
-  return session?.user.githubId === setUp(env).GITHUB_ALLOWED_USER_ID ? session : null;
-}
-
-export async function requireSignIn(c: Context<{ Bindings: Env }>, next: () => Promise<void>) {
-  if (!(await allowedSession(c.env, c.req.raw.headers))) return apiError('unauthorized');
-
-  await next();
-
-  return undefined;
+  return createSession(services, row.github_id);
 }
 
 /**
- * Turns Better Auth's successful redirect to APP_CALLBACK_PATH into the app's redirect with a one-time code for the
- * session it just created. The session cookie is read back through the same allowed-account check as every request,
- * and is not passed on: the app holds the only copy of the session, not the sign-in sheet's browser.
+ * Open GET /v1/auth/login in a browser. GitHub then returns to the callback, which shows the token a client sends as
+ * `Authorization: Bearer <token>`. The app adds a PKCE challenge to the login query (RFC 8252 and RFC 7636), gets a code
+ * at APP_REDIRECT_URI instead, and trades it with its verifier at POST /v1/auth/exchange.
  */
-async function appRedirect(env: Env, signedIn: Response, callback: URL) {
-  const challenge = AppSignInQuery.shape.code_challenge.safeParse(callback.searchParams.get('code_challenge'));
+export function authRoutes(app: Hono, services: Services) {
+  const { env, db } = services;
 
-  const cookie = signedIn.headers
-    .getSetCookie()
-    .map((line) => line.split(';')[0])
-    .join('; ');
-
-  const session = await allowedSession(env, new Headers({ cookie }));
-
-  if (!challenge.success || !session) return apiError('unauthorized');
-  const code = randomBytes(32).toString('base64url');
-  await credentialsStub(env).storeSignInCode(code, {
-    codeChallenge: challenge.data,
-    token: session.session.token,
-    expiresAt: Date.now() + timingSettings(env).signInCodeTtlSeconds * 1000,
+  app.use(`${BASE_PATH}/*`, async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-store');
   });
 
-  return new Response(null, {
-    status: 302,
-    headers: { Location: `${APP_REDIRECT_URI}?${new URLSearchParams({ code })}`, 'Cache-Control': 'no-store' },
-  });
-}
-
-/**
- * Open GET /v1/auth/login in a browser. GitHub then returns to /v1/auth/token, which shows the token a client sends
- * as `Authorization: Bearer <token>`. The app adds a PKCE challenge to the login query (RFC 8252 and RFC 7636), gets a
- * code at APP_REDIRECT_URI instead, and trades it with its verifier at POST /v1/auth/exchange. Better Auth serves the
- * rest of /v1/auth/*, such as sign-out.
- */
-export function authRoutes(app: Hono<{ Bindings: Env }>) {
-  app.get(`${BASE_PATH}/login`, async (c) => {
-    const env = setUp(c.env);
+  app.get(`${BASE_PATH}/login`, (c) => {
     const query = LoginQuery.safeParse(c.req.query());
 
     if (!query.success) return apiError('invalid_request');
@@ -193,37 +152,57 @@ export function authRoutes(app: Hono<{ Bindings: Env }>) {
 
     if (appSignIn && appSignIn.redirect_uri !== APP_REDIRECT_URI) return apiError('invalid_redirect');
 
-    const callbackURL = appSignIn
-      ? `${publicUrl(env)}${APP_CALLBACK_PATH}?${new URLSearchParams({ code_challenge: appSignIn.code_challenge })}`
-      : `${publicUrl(env)}${BASE_PATH}/token`;
+    const pending = {
+      state: secret(),
+      verifier: secret(),
+      appChallenge: appSignIn?.code_challenge,
+      expiresAt: Date.now() + SIGN_IN_SECONDS * 1000,
+    };
 
-    const response = await auth(env).api.signInSocial({
-      body: { provider: 'github', callbackURL },
-      asResponse: true,
+    setCookie(c, COOKIE, Buffer.from(db.vault.seal(COOKIE, JSON.stringify(pending))).toString('base64url'), {
+      path: '/',
+      secure: true,
+      httpOnly: true,
+      sameSite: 'Lax',
+      maxAge: SIGN_IN_SECONDS,
     });
 
-    const headers = new Headers(response.headers);
-    headers.set('Location', SignInRedirect.parse(await response.json()).url);
-    headers.delete('Content-Type');
-
-    return new Response(null, { status: 302, headers });
+    return c.redirect(
+      `https://github.com/login/oauth/authorize?${new URLSearchParams({
+        client_id: env.GITHUB_APP_CLIENT_ID,
+        redirect_uri: env.APP_URL + CALLBACK_PATH,
+        state: pending.state,
+        code_challenge: hash(pending.verifier),
+        code_challenge_method: 'S256',
+      })}`,
+    );
   });
 
-  app.get(`${BASE_PATH}/token`, async (c) => {
-    const session = await allowedSession(c.env, c.req.raw.headers);
+  app.get(CALLBACK_PATH, async (c) => {
+    const query = CallbackQuery.safeParse(c.req.query());
+    const pending = pendingSignIn(services, getCookie(c, COOKIE));
+    deleteCookie(c, COOKIE, { path: '/', secure: true });
 
-    if (!session) return apiError('unauthorized');
-    c.header('Cache-Control', 'no-store');
+    // GitHub also returns here with an error instead of a code, when the person declines.
+    if (!query.success || !pending || !sameSecret(query.data.state, pending.state)) return apiError('unauthorized');
+    let githubId: string | undefined;
 
-    return c.json(AuthToken.parse({ token: session.session.token }));
-  });
+    try {
+      githubId = await confirmedAccount(services, query.data.code, pending.verifier);
+    } catch (error) {
+      if (!(error instanceof GitHubError)) throw error;
+      logEvent('GitHub sign-in failed', { status: error.status });
 
-  app.get(`${BASE_PATH}/callback/github`, async (c) => {
-    const response = await auth(c.env).handler(c.req.raw);
-    const location = response.headers.get('Location');
-    const target = location === null ? undefined : new URL(location, c.req.url);
+      return apiError('github_unavailable');
+    }
 
-    return target?.pathname === APP_CALLBACK_PATH ? appRedirect(c.env, response, target) : response;
+    if (githubId === undefined) return apiError('unauthorized');
+
+    if (pending.appChallenge === undefined)
+      return c.json(AuthToken.parse({ token: createSession(services, githubId) }));
+    const code = createCode(services, githubId, pending.appChallenge);
+
+    return c.redirect(`${APP_REDIRECT_URI}?${new URLSearchParams({ code })}`);
   });
 
   // No bearer token yet: the code and verifier are the proof. Every failure is the same error, so none tells an
@@ -232,18 +211,27 @@ export function authRoutes(app: Hono<{ Bindings: Env }>) {
     const parsed = ExchangeSignInCodeRequest.safeParse(await c.req.json().catch(() => null));
 
     if (!parsed.success) return apiError('invalid_request');
-    const { code, codeVerifier } = parsed.data;
-    const row = await credentialsStub(c.env).takeSignInCode(code);
-    const challenge = createHash('sha256').update(codeVerifier).digest('base64url');
+    const token = exchangeCode(services, parsed.data.code, parsed.data.codeVerifier);
 
-    if (!row || row.expiresAt <= Date.now() || !sameSecret(challenge, row.codeChallenge)) {
-      return apiError('invalid_sign_in_code');
-    }
-
-    c.header('Cache-Control', 'no-store');
-
-    return c.json(AuthToken.parse({ token: row.token }));
+    return token === undefined ? apiError('invalid_sign_in_code') : c.json(AuthToken.parse({ token }));
   });
 
-  app.on(['GET', 'POST'], `${BASE_PATH}/*`, (c) => auth(c.env).handler(c.req.raw));
+  app.post(`${BASE_PATH}/sign-out`, (c) => {
+    db.sql.query('DELETE FROM auth_sessions WHERE token_hash = ?').run(hash(bearer(c) ?? ''));
+
+    return c.body(null, 204);
+  });
+}
+
+/** The sign-in this browser started, or undefined when there is none, it is too old, or its cookie was changed. */
+function pendingSignIn({ db }: Services, cookie: string | undefined) {
+  if (!cookie) return undefined;
+
+  try {
+    const pending = decode(PendingSignIn, db.vault.open(COOKIE, Buffer.from(cookie, 'base64url')));
+
+    return pending.expiresAt > Date.now() ? pending : undefined;
+  } catch {
+    return undefined;
+  }
 }

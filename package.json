@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "bun run --cwd server dev",
     "test": "bun scripts/test.mjs",
-    "test:inside": "bun test ./tools/oxlint/cloud-swe && bun run --cwd protocol test && bun run --cwd server build:test && bun run --cwd server test",
+    "test:inside": "bun test ./tools/oxlint/cloud-swe && bun run --cwd protocol test && bun run --cwd server test",
     "typecheck": "bun run --cwd protocol typecheck && bun run --cwd server typecheck && bun check -p tools && bun run --cwd ios/web typecheck",
     "fmt": "bun fmt",
     "fmt:check": "bun fmt --check",

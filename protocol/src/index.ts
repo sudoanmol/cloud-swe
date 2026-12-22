@@ -47,7 +47,6 @@ export const TemplateName = z
 
 export const ApiErrorCode = z.enum([
   'unauthorized',
-  'api_not_configured',
   'request_too_large',
   'invalid_request',
   'invalid_cursor',

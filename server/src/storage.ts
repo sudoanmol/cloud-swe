@@ -1,6 +1,6 @@
 /**
  * Path: server/src/storage.ts
- * Used by: server/src/{credentials,environments,follow-ups,repos,thread-store}.ts, server/src/git/clone.ts, server/src/sandbox/{background,command-records,sync}.ts, server/src/sessions/{attachments,catalog-store,cut-requests,title}.ts, server/src/tools/{questions,secret-requests}.ts.
+ * Used by: server/src/{follow-ups,repos,thread-store}.ts, server/src/git/clone.ts, server/src/sandbox/{background,command-records,sync}.ts, server/src/sessions/{attachments,catalog-store,cut-requests,title}.ts, server/src/tools/{questions,secret-requests}.ts.
  * Purpose: The key-value shapes Durable Object storage and its transactions both satisfy, parsed reads over them, and work done one at a time per Thread.
  */
 
