@@ -92,7 +92,26 @@ nonisolated extension ServiceError {
                 (409, "You have reached the limit for environments or their secrets. Remove one, then try again.")
             case .secretNameConflict:
                 (409, "That name is already used by the other kind of secret in this environment. Pick another name.")
-            case .invalidHost: (400, "Network secrets can't be sent to that host. Use the API's own host name.")
+            case .networkSecretUnfit:
+                (
+                    400,
+                    "That key is too long for a request header, or has characters one can't carry. Check that it's the whole key and nothing else."
+                )
+            case .networkSecretMissing:
+                (
+                    409,
+                    "That key is no longer in the environment. Decline this request, and the agent can ask you for the key."
+                )
+            case .networkHostLimit:
+                (
+                    409,
+                    "An environment's network secrets can cover \(EnvironmentLimits.hosts) hosts in all. Store the key that matters least as a variable instead, which the agent can read."
+                )
+            case .networkHeaderConflict:
+                (
+                    409,
+                    "Another network secret already goes to that host in the same header. Replace that one, or store this key as a variable, which the agent can read."
+                )
             case .sessionNotFound: (404, "That session doesn't exist. It may have been removed.")
             case .operationNotFound: (404, "We couldn't find that action. Check its ID and try again.")
             case .questionNotFound: (404, "That question doesn't exist. It may have been removed.")

@@ -13,7 +13,14 @@ import test from 'node:test';
 import { ApiError, CreateSessionResponse } from '@cloud-swe/protocol';
 import { ENVIRONMENT_LIMITS, EnvironmentView, ListEnvironmentsResponse } from '@cloud-swe/protocol/environments';
 
-import { deleteEnvironment, putEnvironment, setNetworkSecret, setVariable } from '../src/environments.ts';
+import {
+  deleteEnvironment,
+  networkHeaders,
+  putEnvironment,
+  requestNetworkAccess,
+  setNetworkSecret,
+  setVariable,
+} from '../src/environments.ts';
 import { memoryStorage } from './fakes.ts';
 import { callApi, type Json, sandboxLedger } from './rig.ts';
 import { configuredModel, runtime } from './runtime.ts';
@@ -34,17 +41,17 @@ test('environment counts and variable/secret caps are enforced without blocking 
   assert.ok(!('error' in (await setVariable(storage, 'dev', 'V0', 'y', { kind: 'client' }))));
 
   for (let index = 0; index < ENVIRONMENT_LIMITS.networkSecrets; index++) {
-    const res = await setNetworkSecret(storage, undefined, 'dev', `N${index}`, {
+    const res = await setNetworkSecret(storage, 'dev', `N${index}`, {
       value: SECRET,
       hosts: ['api.openai.com'],
-      header: 'Authorization',
+      header: `x-key-${index}`,
     });
 
     assert.ok(!('error' in res), `N${index}`);
   }
 
   assert.deepEqual(
-    await setNetworkSecret(storage, undefined, 'dev', 'OVER_SECRET', {
+    await setNetworkSecret(storage, 'dev', 'OVER_SECRET', {
       value: SECRET,
       hosts: ['api.openai.com'],
       header: 'Authorization',
@@ -61,12 +68,94 @@ test('environment counts and variable/secret caps are enforced without blocking 
   assert.ok(!('error' in (await putEnvironment(storage, 'e-over'))));
 });
 
+test('network secrets become one header each, and stop at the hosts a sandbox can have and at a header in use', async () => {
+  const storage = memoryStorage();
+  await putEnvironment(storage, 'dev');
+
+  const set = (name: string, hosts: string[], header = 'Authorization', format?: string) =>
+    setNetworkSecret(storage, 'dev', name, { value: 'user:pass', hosts, header, format });
+
+  await set('BEARER', ['a.test', 'b.test']);
+  await set('BARE', ['a.test'], 'x-api-key');
+  await set('BASIC', ['c.test'], 'Authorization', 'Basic {base64}');
+  assert.deepEqual(await networkHeaders(storage, 'dev'), {
+    'a.test': { Authorization: 'Bearer user:pass', 'x-api-key': 'user:pass' },
+    'b.test': { Authorization: 'Bearer user:pass' },
+    'c.test': { Authorization: `Basic ${btoa('user:pass')}` },
+  });
+
+  assert.deepEqual(await set('OTHER', ['b.test', 'd.test'], 'authorization'), { error: 'network_header_conflict' });
+
+  const more = Array.from({ length: ENVIRONMENT_LIMITS.hosts - 3 }, (_, index) => `more-${index}.test`);
+  assert.ok(!('error' in (await set('MORE', more))));
+  assert.deepEqual(await set('OVER', ['over.test']), { error: 'network_host_limit' });
+  // A secret's own hosts count once, so it can change at the limit.
+  assert.ok(!('error' in (await set('BASIC', ['c.test']))));
+  // One that goes nowhere yet takes none.
+  assert.ok(!('error' in (await setNetworkSecret(storage, 'dev', 'UNUSED', { value: 'v' }))));
+});
+
+test('a key saved without hosts goes nowhere until they are allowed, and only a new host or key needs the user', async () => {
+  const storage = memoryStorage();
+  await putEnvironment(storage, 'dev');
+  const headers = () => networkHeaders(storage, 'dev');
+
+  const ask = (hosts: string[], change: { header?: string; format?: string } = {}, newKey = false) =>
+    requestNetworkAccess(storage, 'dev', 'KEY', { hosts, ...change }, newKey);
+
+  const bearer = { header: 'Authorization', format: 'Bearer {key}' };
+  assert.deepEqual(await ask(['a.test']), { ask: true, saved: false, hosts: ['a.test'], ...bearer });
+
+  await setNetworkSecret(storage, 'dev', 'KEY', { value: 'one' });
+  assert.deepEqual(await headers(), {});
+  assert.deepEqual(await ask(['a.test']), { ask: true, saved: true, hosts: ['a.test'], ...bearer });
+  assert.deepEqual(await headers(), {}, 'asking alone allows nothing');
+
+  await setNetworkSecret(storage, 'dev', 'KEY', { hosts: ['a.test'], ...bearer });
+  assert.deepEqual(await headers(), { 'a.test': { Authorization: 'Bearer one' } });
+  assert.deepEqual(await ask(['a.test']), { ask: false, changed: false });
+
+  // Another header for an allowed host applies at once, and stays when nothing is said about it.
+  assert.deepEqual(await ask(['a.test'], { header: 'X-Api-Key' }), { ask: false, changed: true });
+  assert.deepEqual(await headers(), { 'a.test': { 'X-Api-Key': 'one' } });
+
+  // Only the host the user hasn't allowed is asked for, and the header isn't touched until they do.
+  const bare = { header: 'X-Api-Key', format: '{key}' };
+  assert.deepEqual(await ask(['a.test', 'b.test']), { ask: true, saved: true, hosts: ['b.test'], ...bare });
+  assert.deepEqual(await ask(['b.test'], bearer), { ask: true, saved: true, hosts: ['b.test'], ...bearer });
+  assert.deepEqual(await headers(), { 'a.test': { 'X-Api-Key': 'one' } });
+  assert.deepEqual(await ask(['a.test'], {}, true), { ask: true, saved: false, hosts: ['a.test'], ...bare });
+
+  // A new key goes to every host the name has, so the user is shown all of them.
+  assert.deepEqual(await ask(['b.test'], {}, true), { ask: true, saved: false, hosts: ['a.test', 'b.test'], ...bare });
+
+  // The same header in other letters is the same header, and keeps its format.
+  assert.deepEqual(await ask(['a.test'], { format: 'Token {key}' }), { ask: false, changed: true });
+  assert.deepEqual(await ask(['a.test'], { header: 'x-api-key' }), { ask: false, changed: false });
+  assert.deepEqual(await ask(['a.test'], { format: '{key}' }), { ask: false, changed: true });
+
+  // A key replaced in Settings keeps going where it went.
+  await setNetworkSecret(storage, 'dev', 'KEY', { value: 'two' });
+  assert.deepEqual(await headers(), { 'a.test': { 'X-Api-Key': 'two' } });
+
+  // Allowing a key deleted since the request stores nothing.
+  assert.deepEqual(await setNetworkSecret(storage, 'dev', 'GONE', { hosts: ['c.test'] }), {
+    error: 'network_secret_missing',
+  });
+
+  // What can't be stored is refused before the user is asked.
+  await setNetworkSecret(storage, 'dev', 'OTHER', { value: 'v', hosts: ['a.test'], ...bearer });
+  assert.deepEqual(await ask(['a.test'], bearer), { error: 'network_header_conflict' });
+  const many = Array.from({ length: ENVIRONMENT_LIMITS.hosts }, (_, index) => `more-${index}.test`);
+  assert.deepEqual(await ask(many), { error: 'network_host_limit' });
+});
+
 test(
   'environments: CRUD, conflicts, row size, session binding and write-only network secrets',
   { timeout: 90_000 },
   async (t) => {
     const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-env-'));
-    const mf = runtime(storage, { bindings: { PUBLIC_URL: 'https://cloud-swe.example.com' } });
+    const mf = runtime(storage);
     const sandboxes = sandboxLedger();
     // Every response body this test sees, checked at the end for the network value and any placeholder.
     const seen: string[] = [];
@@ -103,38 +192,21 @@ test(
         assert.deepEqual(EnvironmentView.parse(variable.json()).variables.DATABASE_URL?.updatedBy, { kind: 'client' });
 
         assert.equal(
-          await code(
-            await api('/v1/environments/dev/network-secrets/DATABASE_URL', 'PUT', {
-              value: 'v',
-              hosts: ['api.openai.com'],
-            }),
-          ),
+          await code(await api('/v1/environments/dev/network-secrets/DATABASE_URL', 'PUT', { value: 'v' })),
           'secret_name_conflict',
         );
 
-        const secret = await api('/v1/environments/dev/network-secrets/OPENAI_API_KEY', 'PUT', {
-          value: SECRET,
-          hosts: ['api.openai.com'],
-        });
-
-        const view = EnvironmentView.parse(secret.json());
-        assert.deepEqual(view.networkSecrets.OPENAI_API_KEY?.hosts, ['api.openai.com']);
-        assert.equal(view.networkSecrets.OPENAI_API_KEY?.header, 'Authorization');
+        const secret = await api('/v1/environments/dev/network-secrets/OPENAI_API_KEY', 'PUT', { value: SECRET });
+        assert.deepEqual(EnvironmentView.parse(secret.json()).networkSecrets.OPENAI_API_KEY?.hosts, []);
 
         assert.equal(
           await code(await api('/v1/environments/dev/variables/OPENAI_API_KEY', 'PUT', { value: 'x' })),
           'secret_name_conflict',
         );
 
-        await api('/v1/environments/dev/network-secrets/OPENAI_API_KEY', 'PUT', {
-          value: SECRET + '-2',
-          hosts: ['api.openai.com', 'api.other.example'],
-          header: 'x-api-key',
-        });
-
         const [listed] = ListEnvironmentsResponse.parse((await api('/v1/environments')).json()).environments;
         assert.equal(listed?.variables.DATABASE_URL?.value, 'postgres://dev');
-        assert.equal(listed?.networkSecrets.OPENAI_API_KEY?.header, 'x-api-key');
+        assert.equal(listed?.networkSecrets.OPENAI_API_KEY?.header, 'Authorization');
 
         assert.deepEqual(
           EnvironmentView.parse((await api('/v1/environments/dev/variables/DATABASE_URL', 'DELETE')).json()).variables,
@@ -157,15 +229,17 @@ test(
           ['/v1/environments/Dev', {}],
           ['/v1/environments/dev/variables/PATH', { value: 'x' }],
           ['/v1/environments/dev/variables/OK', { value: 'a\0b' }],
-          ['/v1/environments/dev/network-secrets/KEY', { value: 'a\nb', hosts: ['api.openai.com'] }],
+          ['/v1/environments/dev/network-secrets/KEY', { value: 'a\nb' }],
+          // Only an agent's request says where a key goes.
+          ['/v1/environments/dev/network-secrets/KEY', { value: 'v', hosts: ['api.openai.com'] }],
         ] satisfies [string, Json][]) {
           assert.equal(await code(await api(path, 'PUT', body)), 'invalid_request', path);
         }
 
-        for (const host of ['github.com', 'registry.npmjs.org', '127.0.0.1', 'cloud-swe.example.com']) {
-          const response = await api('/v1/environments/dev/network-secrets/KEY', 'PUT', { value: 'v', hosts: [host] });
-          assert.equal(await code(response), 'invalid_host', host);
-        }
+        assert.equal(
+          await code(await api('/v1/environments/dev/network-secrets/KEY', 'PUT', { value: 'clé' })),
+          'network_secret_unfit',
+        );
 
         const [dev] = ListEnvironmentsResponse.parse((await api('/v1/environments')).json()).environments;
         assert.deepEqual(dev?.variables, {});

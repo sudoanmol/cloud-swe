@@ -319,6 +319,13 @@ struct TranscriptLayoutTests {
             + "bring it up."
         #expect(SecretRequestOutcomes.isOutcome(stored))
         #expect(SecretRequestOutcomes.pair(for: declined) == .init(question: "STRIPE_KEY", answer: "Declined"))
+        let allowed = "The user allowed the network secret STRIPE_KEY for x.com, y.com. Commands you start from now on can "
+            + "use it there; use it exactly like the real key."
+        #expect(
+            SecretRequestOutcomes.pair(for: allowed) == .init(question: "STRIPE_KEY", answer: "Allowed for x.com, y.com"))
+        let refused = "The user declined to allow the network secret STRIPE_KEY for x.com. Don't ask for it again unless "
+            + "they bring it up."
+        #expect(SecretRequestOutcomes.pair(for: refused) == .init(question: "STRIPE_KEY", answer: "Declined"))
         #expect(SecretRequestOutcomes.pair(for: "The user stored the network secret STRIPE_KEY for me.") == nil)
         #expect(!SecretRequestOutcomes.isOutcome("The user stored the network secret in the wrong place, fix it."))
         #expect(!SecretRequestOutcomes.isOutcome("Add a retry."))

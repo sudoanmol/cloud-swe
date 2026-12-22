@@ -220,16 +220,20 @@ nonisolated enum Sample {
         Question(id: id, questions: items, createdAt: createdAt, state: state)
     }
 
+    /// How most APIs take a key.
+    static let header = "Authorization"
+    static let format = "Bearer {key}"
+
     static func secretRequest(
         id: SecretRequestID = SecretRequestID(Sample.uuid(200)), environment: String = "staging",
         name: String = "STRIPE_API_KEY", hosts: [String] = ["api.stripe.com"],
-        reason: String = "To call Stripe's test API from the checkout route.", state: SecretRequest.State = .pending,
+        saved: Bool? = nil, reason: String = "To call Stripe's test API from the checkout route.",
+        state: SecretRequest.State = .pending,
         createdAt: Date = Sample.ago(minutes: 2)
     ) -> SecretRequest {
         SecretRequest(
-            id: id, environment: environment, name: name, hosts: hosts, header: EnvironmentLimits.defaultHeader,
-            reason: reason, state: Open(state), confirmedHosts: state == .provided ? hosts : nil, createdAt: createdAt,
-            decidedAt: state == .pending ? nil : now)
+            id: id, environment: environment, name: name, hosts: hosts, header: header, format: format, saved: saved,
+            reason: reason, state: Open(state), createdAt: createdAt, decidedAt: state == .pending ? nil : now)
     }
 
     static func todo(
@@ -299,7 +303,7 @@ nonisolated enum Sample {
     }
 
     static func networkSecret(_ hosts: [String], at date: Date = Sample.ago(days: 3)) -> EnvironmentView.NetworkSecret {
-        .init(hosts: hosts, header: EnvironmentLimits.defaultHeader, updatedAt: date)
+        .init(hosts: hosts, header: header, format: format, updatedAt: date)
     }
 
     static func environment(
@@ -310,6 +314,7 @@ nonisolated enum Sample {
         secrets: [String: EnvironmentView.NetworkSecret] = [
             "STRIPE_API_KEY": Sample.networkSecret(["api.stripe.com"]),
             "SENTRY_AUTH_TOKEN": Sample.networkSecret(["sentry.io", "us.sentry.io"]),
+            "OPENAI_API_KEY": Sample.networkSecret([]),
         ], at date: Date = Sample.ago(days: 20)
     ) -> EnvironmentView {
         EnvironmentView(name: name, variables: variables, networkSecrets: secrets, createdAt: date, updatedAt: date)

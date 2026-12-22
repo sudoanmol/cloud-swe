@@ -1,6 +1,6 @@
 /**
  * Path: server/src/github.ts
- * Used by: server/src/{account,auth,credentials}.ts.
+ * Used by: server/src/{account,auth,credentials}.ts, server/src/sandbox/sync.ts.
  * Purpose: The only GitHub REST client, with the reads and responses more than one caller shares. Also lists the App's installations, mints their tokens, lists the repositories they reach and reads the signed-in account. Never logs or returns a token; failures are GitHubError with a status.
  */
 
@@ -90,6 +90,12 @@ const GitHubInstallations = z.array(
 );
 
 const GitHubInstallationToken = z.object({ token: z.string().min(1), expires_at: z.iso.datetime() });
+
+/**
+ * An installation token, which lasts an hour, is replaced this long before it expires, so whatever holds it can finish.
+ * The token cache and the sandbox's copy share the margin: once the copy is due, the cache has a new one.
+ */
+export const GITHUB_TOKEN_MARGIN_MS = 15 * 60 * 1000;
 
 type AppEnv = Pick<Env, 'GITHUB_APP_CLIENT_ID' | 'GITHUB_APP_PRIVATE_KEY'>;
 

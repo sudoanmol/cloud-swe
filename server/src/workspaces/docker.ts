@@ -13,7 +13,7 @@ import { z } from 'zod';
 
 import type { Env } from '../env.ts';
 import { isRefusal, WorkspaceError } from './errors.ts';
-import { boundedBytes, type ListedSandbox, type RemoteUser, type SandboxApi, statusError } from './provider.ts';
+import { boundedBytes, type HostHeaders, type ListedSandbox, type SandboxApi, statusError } from './provider.ts';
 
 export const DockerWorkspaceInfo = z.strictObject({
   provider: z.literal('docker'),
@@ -39,8 +39,9 @@ type Method = 'GET' | 'PUT' | 'POST' | 'DELETE';
 type Body =
   | { ttlSeconds: number }
   | { catalogId: string }
-  | { path: string; content?: string; user?: RemoteUser }
-  | { command: string; user?: RemoteUser; timeoutMs?: number };
+  | { path: string; content?: string }
+  | { command: string; timeoutMs?: number }
+  | { headers: HostHeaders };
 
 async function dockerFetch(
   env: DockerEnv,
@@ -161,8 +162,8 @@ export function dockerSandbox(env: DockerEnv, sandboxId: string): SandboxApi {
 
       return bytes;
     },
-    write: async (path, content, signal, user) => {
-      await request(FileWritten, '/file', signal, { path, content, user });
+    write: async (path, content, signal) => {
+      await request(FileWritten, '/file', signal, { path, content });
     },
     mkdir: async (path, signal) => {
       await request(FileWritten, '/directory', signal, { path });
@@ -171,7 +172,9 @@ export function dockerSandbox(env: DockerEnv, sandboxId: string): SandboxApi {
     dispatch: async (command, signal) => {
       await request(CommandDispatched, '/commands', signal, { command });
     },
-    exec: async (command, user, timeoutMs, signal) =>
-      request(DockerExecResult, '/exec', signal, { command, user, timeoutMs }),
+    exec: async (command, timeoutMs, signal) => request(DockerExecResult, '/exec', signal, { command, timeoutMs }),
+    setHeaders: async (headers, signal) => {
+      await request(FileWritten, '/headers', signal, { headers });
+    },
   };
 }

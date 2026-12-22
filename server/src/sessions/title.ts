@@ -11,7 +11,7 @@ import { z } from 'zod';
 
 import type { Env } from '../env.ts';
 import { logEvent } from '../errors.ts';
-import { readRepos } from '../git/repos.ts';
+import { readRepos } from '../repos.ts';
 import type { KvReader } from '../storage.ts';
 import { nameSession, readMessage, readSession } from '../thread-store.ts';
 import { timingSettings } from '../workspaces/settings.ts';

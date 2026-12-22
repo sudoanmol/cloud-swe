@@ -7,7 +7,7 @@ Rules for the whole repo. Read the docs below before starting; they hold everyth
 | [`docs/architecture.md`](docs/architecture.md)       | Design, security boundaries, decisions and implementation status. The authority on them         |
 | [`docs/mvp.md`](docs/mvp.md)                         | Delivery scope, priorities and the feature checklist                                            |
 | [`docs/effect.md`](docs/effect.md)                   | Where Effect is used, and how                                                                   |
-| [`docs/infra-decisions.md`](docs/infra-decisions.md) | Decisions and test results on credentials, secrets, port URLs, providers and the Git proxy      |
+| [`docs/infra-decisions.md`](docs/infra-decisions.md) | Decisions and test results on credentials, secrets, port URLs, providers and GitHub access      |
 | [`docs/network-secrets.md`](docs/network-secrets.md) | A plain-language walkthrough of the network-secret swap. Explains the design; doesn't decide it |
 
 **Keep them current, in the same change.** Record each decision in [Decisions](docs/architecture.md#decisions) with a date, and update status and scope rows when implementation lands. If a section goes stale, fix it rather than adding a contradicting note. Don't create other design docs. Package READMEs (`protocol/README.md`, `server/README.md`) describe their code's contracts only.
@@ -54,12 +54,12 @@ The usual miss is a change that works where it was tested and is missing elsewhe
 Never cross these. The reasoning is in [`docs/architecture.md`](docs/architecture.md).
 
 - **No platform credentials in a sandbox:** no Git or model credential enters its files, env vars, commands or template. Normal secrets from the session's chosen environment may. Sessions run Pi only, so no Claude credential enters a sandbox. See the credential tiers in [`docs/infra-decisions.md`](docs/infra-decisions.md).
-- **Network-secret values never enter a sandbox:** the sandbox holds only placeholders, and the Worker's `/net` route swaps the value in. The daemon config's network token is a capability scoped to one sandbox, not a credential.
+- **Network-secret values never enter a sandbox:** the sandbox holds only placeholders, and E2B sets the real header outside it, from rules the Worker sends. A value never goes into a command, a file or a log.
 - **No blind re-execution:** an unknown command outcome is not success. A replayed shell tool may reattach to its saved job by ID, which is why the `bash` wrapper is `replay: 'safe'`; it must never run the command again. Never rerun a command because a request failed.
 - **One authority per engine session:** never let two runtimes drive the same conversation.
 - **Keys stay put:** no API returns a stored key, and no platform credential or network secret reaches a log, result or Pi record. Normal secrets are visible to the agent, so they may.
 - **The attachments bucket is public:** an object's random key is its only protection, so no API, log, result or Pi record carries a key or bucket address, and nothing but attachment files goes in the bucket.
-- **Real sandboxes cost money:** `bun run test --e2b` is billed, at cents a run. Docker is enough for most changes, including small ones to what runs in a sandbox. Run live tests only when the user asks, and list what's left afterwards. Suggest one when a change could pass in Docker and still break on a cloud sandbox, such as the Git proxy, the model path, other network hops or provider behavior. Never create snapshots automatically.
+- **Real sandboxes cost money:** `bun run test --e2b` is billed, at cents a run. Docker is enough for most changes, including small ones to what runs in a sandbox. Run live tests only when the user asks, and list what's left afterwards. Suggest one when a change could pass in Docker and still break on a cloud sandbox, such as GitHub access, header rules, the template, the model path, other network hops or provider behavior. Never create snapshots automatically.
 - **Real test chats run on Sonnet 5.5** (12 Dec, the owner's words: "Use sonnet from now on for your testing. Its the best cost efficient intelligent model for testing purposes. Opus will get a bit expensive for throwaway tests in the long run", and "Dont switch models mid chat btw", "TO not break prompt cache"): when testing the app against a real server, pick Sonnet 5.5 in New chat, and never change the model inside a chat that has started. The app has no delete for a chat, so archive each test chat afterwards (the server deletes it when its retention ends) and say which.
 - **Never run `docker compose` directly for tests:** Compose reads the root `.env`, where `WORKSPACE_BACKEND` and the real provider keys send live tests to a real, billed account. Use `bun run test`, which forces Docker. For a single test file, set `WORKSPACE_BACKEND=docker E2B_API_KEY=` in the same command and confirm with `docker compose config` first. If tests reached E2B, list the account's sandboxes and report what's left.
 
@@ -80,7 +80,7 @@ Never cross these. The reasoning is in [`docs/architecture.md`](docs/architectur
 
 - `cloud-swe/file-header` has no fixer: after moving a file or changing an import, rewrite the `Used by:` line by hand; `bun run lint` prints the expected text.
 - A subagent's isolated worktree starts at `main`, not at your branch: have it `git reset --hard <your tip>` before it reads or edits anything.
-- Each checkout builds its own `cloud-swe-tests-<hash>-sandbox` image, which all four Compose services run, so delete it when you remove a worktree.
+- Each checkout builds its own `cloud-swe-tests-<hash>-sandbox` image, which every Compose service runs, so delete it when you remove a worktree.
 - Never list `.env` names with `cut -d= -f1`: `GITHUB_APP_PRIVATE_KEY` spans many lines, and `cut` prints the lines without an `=` in full.
 - Killing `scripts/test.mjs` skips its `finally`, so its Compose containers keep running and the next `bun run test` anywhere refuses to start. Let the tests container finish (`docker logs -f`), then `docker rm -f` that project's containers and `docker network rm` its network.
 - `git clean -fdx` deletes `.husky/_`, and commits then skip every hook without a word: run `bun x husky` to bring it back.

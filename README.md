@@ -9,7 +9,7 @@ A personal coding agent you can run from anywhere. Sessions run [Pi](https://git
 ```mermaid
 flowchart TD
     Client["iOS app"]
-    Worker["Cloudflare Worker<br/>sign-in, API, Git proxy"]
+    Worker["Cloudflare Worker<br/>sign-in, API"]
     Thread["Thread Durable Object<br/>one per session: Pi loop, history, questions"]
     Keys["Credentials Durable Object<br/>API keys, GitHub tokens"]
     Models["Model provider"]
@@ -21,8 +21,7 @@ flowchart TD
     Thread --> Keys
     Thread -- "model calls" --> Models
     Thread -- "files and commands" --> Sandbox
-    Sandbox -- "Git and gh, no token in the sandbox" --> Worker
-    Worker -- "adds a short-lived token" --> GitHub
+    Sandbox -- "Git and gh; E2B adds the token on the way out" --> GitHub
 
 ```
 

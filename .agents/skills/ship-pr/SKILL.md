@@ -49,7 +49,7 @@ Run and fix until clean:
 - `bun run knip`
 - `bun run test`, which runs every contract and integration test inside Docker. Only one checkout can run it at a time: if it refuses to start because another checkout is running it, wait for that run to finish.
 
-Never run `docker compose` directly for tests: it reads the root `.env` and can reach a real, billed E2B account. Never run `bun run test --e2b` unless the user asks. If the change could pass in Docker and still break on a real sandbox (the Git proxy, the model path, other network hops or E2B behavior), say so under **How it was checked** instead.
+Never run `docker compose` directly for tests: it reads the root `.env` and can reach a real, billed E2B account. Never run `bun run test --e2b` unless the user asks. If the change could pass in Docker and still break on a real sandbox (Git access, the model path, other network hops or E2B behavior), say so under **How it was checked** instead.
 
 ## 5. Commit the rest
 

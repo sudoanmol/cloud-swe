@@ -31,7 +31,7 @@ nonisolated enum SampleCall: Hashable, Sendable {
     case events(ConversationRef, StreamResume)
     case answerQuestion(QuestionID, SessionID, AnswerQuestionRequest)
     /// `hosts` is nil for a decline.
-    case answerSecretRequest(SecretRequestID, SessionID, hosts: [String]?, valueLength: Int)
+    case answerSecretRequest(SecretRequestID, SessionID, isDeclined: Bool, valueLength: Int)
     case backgroundOutput(BackgroundCommandID, SessionID, BackgroundOutputQuery)
     case stopBackgroundCommand(BackgroundCommandID, SessionID)
     case files(SessionID, FilePathQuery)
@@ -46,7 +46,7 @@ nonisolated enum SampleCall: Hashable, Sendable {
     case deleteEnvironment(String)
     case setVariable(String, environment: String, SetVariableRequest)
     case deleteVariable(String, environment: String)
-    case setNetworkSecret(String, environment: String, hosts: [String], header: String, valueLength: Int)
+    case setNetworkSecret(String, environment: String, valueLength: Int)
     case deleteNetworkSecret(String, environment: String)
     case account
     case repositories

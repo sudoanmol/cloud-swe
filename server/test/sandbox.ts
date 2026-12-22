@@ -4,18 +4,23 @@
  * Purpose: The Docker sandbox double service, started by compose.yaml, mimicking E2B provisioning and its pause lifecycle.
  */
 
-import { access, chown, constants, mkdir } from 'node:fs/promises';
+import { access, constants, mkdir } from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
 
 import { WorkspaceId } from '@cloud-swe/protocol';
+import { z } from 'zod';
 
 import { DockerCreate, DockerListed, DockerWorkspaceInfo } from '../src/workspaces/docker.ts';
+import { startNetwork } from './sandbox-network.ts';
 import * as boxes from './sandbox-state.ts';
 import { DockerTtl, sandboxTools } from './sandbox-tools.ts';
 
 const token = process.env.DOCKER_SANDBOX_TOKEN;
 
 if (!token) throw new Error('DOCKER_SANDBOX_TOKEN required');
+
+// Where a test's sandboxes find their internet; the real one without it.
+const Internet = z.url().optional();
 
 async function body(request: IncomingMessage) {
   let text = '';
@@ -24,6 +29,8 @@ async function body(request: IncomingMessage) {
 
   return text;
 }
+
+await startNetwork();
 
 createServer(async (request, response) => {
   if (request.headers.authorization !== `Bearer ${token}`) {
@@ -52,7 +59,7 @@ createServer(async (request, response) => {
     return;
   }
 
-  const operation = /^\/workspaces\/([^/]+)\/(file|bytes|info|directory|commands|exec)$/.exec(url.pathname);
+  const operation = /^\/workspaces\/([^/]+)\/(file|bytes|info|directory|commands|exec|headers)$/.exec(url.pathname);
   const operationId = WorkspaceId.safeParse(operation?.[1]);
 
   if (operation && operationId.success) {
@@ -89,10 +96,7 @@ createServer(async (request, response) => {
     if (request.method === 'PUT' && !action) {
       const { catalogId } = DockerCreate.parse(JSON.parse((await body(request)) || '{}'));
       await mkdir(root, { recursive: true, mode: 0o700 });
-
-      // The egress double runs as root; its user work runs as uid 1000.
-      if (process.getuid?.() === 0) await chown(root, 1000, 1000);
-      boxes.create(id.data, catalogId);
+      boxes.create(id.data, catalogId, Internet.parse(request.headers['x-test-internet']));
     } else await access(root, constants.R_OK | constants.W_OK);
   } catch {
     response.writeHead(request.method === 'PUT' ? 503 : 404).end();

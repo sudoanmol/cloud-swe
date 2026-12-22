@@ -37,7 +37,8 @@
 
   Each switch has a .cfg that sets it alone and must fail. Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-21: background.ts polls through Effect schedules and
+  Last confirmed against the code on 2026-12-21: the sync before a dispatch now sets headers at the
+  provider (sync.ts, before egress.ts) and still never blocks or repeats the dispatch. background.ts polls through Effect schedules and
   command-lifecycle.ts bounds the reconcile before admission with an Effect timeout; the reads, writes
   and their order are the same, so no step or guard changed. Earlier (2026-12-15): reconcileCommand()
   now keeps the supervisor's whole

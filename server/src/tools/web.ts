@@ -4,7 +4,6 @@
  * Purpose: Native Pi tools web_search and web_fetch, over the Firecrawl client: arguments, rendering and output limits. The key never reaches a sandbox, a result or a log.
  */
 
-import { ENVIRONMENT_LIMITS } from '@cloud-swe/protocol/environments';
 import type { JsonValue } from '@earendil-works/chord/json';
 import type { ToolRegistration } from '@earendil-works/pi-durable';
 import { arr, bool, int, map, obj, oneOf, opt, type Static, str, unknown } from '@earendil-works/pi-schema';
@@ -38,7 +37,7 @@ const SearchParameters = obj({
     }),
   ),
   includeDomains: opt(
-    arr(str({ maxLength: ENVIRONMENT_LIMITS.hostLength }), {
+    arr(str({ maxLength: 253 }), {
       maxItems: 10,
       description: 'Hostnames to restrict results to.',
     }),

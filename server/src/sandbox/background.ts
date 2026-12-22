@@ -27,10 +27,10 @@ import {
   watchingLimits,
   writeCancelMarker,
 } from './command-records.ts';
-import { syncSandbox } from './egress.ts';
 import type { ToolHost } from './host.ts';
 import { dispatchRemoteCommand } from './remote.ts';
 import { supervisorCommand } from './runner.ts';
+import { syncSandbox } from './sync.ts';
 
 type Row = StoredBackgroundCommand;
 

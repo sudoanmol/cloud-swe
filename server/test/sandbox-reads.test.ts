@@ -43,7 +43,7 @@ const SETUP = [
 test('files and changes are read from a running sandbox, inside the workspace only', { timeout: 120_000 }, async () => {
   const fake = await FakeGitHub.create();
   await fake.repo('octo', 'hello');
-  const worker = await gitWorker(fake, 8812);
+  const worker = await gitWorker(fake);
   let workspace = '';
 
   const read = async (path: string, status = 200) => {

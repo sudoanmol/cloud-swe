@@ -3,57 +3,6 @@ import Testing
 
 @testable import CloudSWE
 
-@Suite("RequestHostRules")
-struct RequestHostRulesTests {
-    @Test(arguments: ["api.stripe.com", "sentry.io", "us.sentry.io", "a-b.example.co.uk", "v2.api-1.test.dev"])
-    func validHostsPass(_ host: String) {
-        #expect(RequestHostRules.singleHostProblem(host) == nil)
-        #expect(RequestHostRules.hostsProblem([host]) == nil)
-    }
-
-    @Test(arguments: [
-        "", "API.stripe.com", "localhost", "api.localhost", "127.0.0.1", "10.0.0.1",
-        "api.stripe.com:443", "https://api.stripe.com", "*.stripe.com", "-bad.example.com",
-        "bad-.example.com", "singlelabel", "bad..example.com", "has space.com",
-    ])
-    func invalidHostsAreRefused(_ host: String) {
-        #expect(RequestHostRules.singleHostProblem(host) != nil)
-        #expect(RequestHostRules.hostsProblem([host]) != nil)
-    }
-
-    @Test(arguments: Array(EnvironmentLimits.excludedHosts))
-    func excludedHostsAreRefused(_ host: String) {
-        #expect(RequestHostRules.singleHostProblem(host) != nil)
-        #expect(RequestHostRules.newHostProblem(host, existing: ["api.stripe.com"]) != nil)
-    }
-
-    @Test func hostListEnforcesNonEmptyUniqueAndCap() {
-        #expect(RequestHostRules.hostsProblem([]) != nil)
-        #expect(RequestHostRules.hostsProblem(["api.stripe.com", "api.stripe.com"]) != nil)
-
-        let ten = (1...EnvironmentLimits.hosts).map { "h\($0).example.com" }
-        #expect(RequestHostRules.hostsProblem(ten) == nil)
-        #expect(RequestHostRules.newHostProblem("extra.example.com", existing: ten) != nil)
-        #expect(RequestHostRules.hostsProblem(ten + ["extra.example.com"]) != nil)
-    }
-
-    @Test func hostLengthLimitEnforced() {
-        let tooLong = String(repeating: "a", count: 250) + ".com"
-        #expect(tooLong.utf8.count > EnvironmentLimits.hostLength)
-        #expect(RequestHostRules.singleHostProblem(tooLong) != nil)
-    }
-
-    @Test func secretValueRules() {
-        #expect(RequestHostRules.secretValueProblem("test-value-123") == nil)
-        #expect(RequestHostRules.secretValueProblem("") != nil)
-        #expect(RequestHostRules.secretValueProblem("line1\nline2") != nil)
-        #expect(RequestHostRules.secretValueProblem("line1\rline2") != nil)
-        #expect(RequestHostRules.secretValueProblem("null\0byte") != nil)
-        #expect(RequestHostRules.secretValueProblem(String(repeating: "a", count: EnvironmentLimits.networkSecretLength)) == nil)
-        #expect(RequestHostRules.secretValueProblem(String(repeating: "a", count: EnvironmentLimits.networkSecretLength + 1)) != nil)
-    }
-}
-
 @Suite("QuestionDraft")
 struct QuestionDraftTests {
     @Test func singleSelectSwapsBetweenOptionAndCustomText() {
@@ -295,17 +244,11 @@ struct RequestsModelTests {
         #expect(!model.isWaitingForConnection(question.id))
     }
 
-    @Test func secretRequestSavesWithEditedHostsAndWipesValue() async throws {
-        let secret = Sample.secretRequest(hosts: ["api.stripe.com", "evil.example.com"])
+    @Test func secretRequestSavesAndWipesValue() async throws {
+        let secret = Sample.secretRequest(hosts: ["files.stripe.com"])
         let (session, service, model) = makeRig(secretRequests: [secret])
-
-        model.updateSecretDraft(for: secret) { draft in
-            draft.removeHost("evil.example.com")
-            draft.newHostText = "files.stripe.com"
-            let added = draft.commitNewHost()
-            #expect(added)
-            draft.value = "test-placeholder-value"
-        }
+        #expect(model.saveSecret(secret) == nil, "nothing is sent without a key")
+        model.updateSecretDraft(for: secret) { $0.value = "test-placeholder-value" }
 
         let task = try #require(model.saveSecret(secret))
         await task.value
@@ -317,7 +260,23 @@ struct RequestsModelTests {
         let updated = try await service.session(session.id)
         let stored = try #require(updated.secretRequests.first(where: { $0.id == secret.id }))
         #expect(stored.state.known == .provided)
-        #expect(stored.confirmedHosts == ["api.stripe.com", "files.stripe.com"])
+        #expect(try secretHosts(service, "STRIPE_API_KEY") == ["api.stripe.com", "files.stripe.com"])
+    }
+
+    @Test func aSavedKeyIsAllowedWithoutEnteringIt() async throws {
+        let secret = Sample.secretRequest(name: "OPENAI_API_KEY", hosts: ["api.openai.com"], saved: true)
+        let (_, service, model) = makeRig(secretRequests: [secret])
+        #expect(try secretHosts(service, "OPENAI_API_KEY") == [])
+
+        let task = try #require(model.saveSecret(secret))
+        await task.value
+
+        #expect(model.pendingItems(questions: [], secretRequests: [secret]).isEmpty)
+        #expect(try secretHosts(service, "OPENAI_API_KEY") == ["api.openai.com"])
+    }
+
+    private func secretHosts(_ service: SampleService, _ name: String) throws -> [String]? {
+        try service.state.environment("staging").networkSecrets[name]?.hosts
     }
 
     @Test func decliningSecretWipesTypedValueImmediately() async throws {
@@ -355,15 +314,15 @@ struct RequestsModelTests {
 
         let calls = service.calls(to: .answerSecretRequest)
         #expect(calls.count == 2)
-        #expect(Set(calls).count == 1, "the same hosts and the same value length both times")
+        #expect(Set(calls).count == 1, "the same value length both times")
         #expect(model.secretDraft(for: secret).value.isEmpty)
         #expect(model.pendingItems(questions: [], secretRequests: [secret]).isEmpty)
     }
 
-    @Test func aRefusedHostKeepsTheDraftAndShowsTheMessage() async throws {
+    @Test func aRefusedKeyKeepsTheDraftAndShowsTheMessage() async throws {
         let secret = Sample.secretRequest()
         let (_, service, model) = makeRig(secretRequests: [secret])
-        service.onNext(.answerSecretRequest, .fail(.refusal(.invalidHost)))
+        service.onNext(.answerSecretRequest, .fail(.refusal(.networkSecretUnfit)))
         model.updateSecretDraft(for: secret) { $0.value = "kept-for-another-try" }
 
         let first = try #require(model.saveSecret(secret))
@@ -373,8 +332,8 @@ struct RequestsModelTests {
         #expect(model.secretDraft(for: secret).value == "kept-for-another-try")
         #expect(!model.pendingItems(questions: [], secretRequests: [secret]).isEmpty)
 
-        // Editing the hosts clears the message; the next tap sends again.
-        model.updateSecretDraft(for: secret) { $0.removeHost("api.stripe.com") }
+        // Editing the key clears the message; the next tap sends again.
+        model.updateSecretDraft(for: secret) { $0.value = "another-key" }
         #expect(model.submission(for: secret.id) == .idle)
     }
 
@@ -411,6 +370,22 @@ struct RequestsModelTests {
         await task.value
 
         #expect(service.calls(to: .answerSecretRequest).count == 2, "the decline went again after the person left")
+        #expect(model.pendingItems(questions: [], secretRequests: [secret]).isEmpty)
+    }
+
+    @Test func anAllowKeepsSendingAfterTheChatIsLeft() async throws {
+        let secret = Sample.secretRequest(name: "OPENAI_API_KEY", hosts: ["api.openai.com"], saved: true)
+        let gate = SampleGate()
+        let (_, service, model) = makeRig(secretRequests: [secret], sleep: { _ in try await gate.pass() })
+        service.onNext(.answerSecretRequest, .fail(.noAnswer))
+
+        let task = try #require(model.saveSecret(secret))
+        await gate.arrived()
+        model.leave()
+        gate.release()
+        await task.value
+
+        #expect(service.calls(to: .answerSecretRequest).count == 2, "an allow holds no key, so it goes again")
         #expect(model.pendingItems(questions: [], secretRequests: [secret]).isEmpty)
     }
 

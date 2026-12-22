@@ -23,6 +23,7 @@
         "api.openai.com"
       ],
       "header": "Authorization",
+      "format": "Bearer {key}",
       "updatedAt": "2026-11-16T09:30:00.000Z"
     }
   },

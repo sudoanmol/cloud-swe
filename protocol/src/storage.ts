@@ -7,7 +7,7 @@
 import { z } from 'zod';
 
 import { ATTACHMENT_LIMITS, ImageMediaType } from './attachments.ts';
-import { EnvironmentName, SecretName, SecretRequest } from './environments.ts';
+import { defaultFormat, EnvironmentName, SecretName, SecretRequest } from './environments.ts';
 import { BranchName, Repo } from './git.ts';
 import {
   AttachmentId,
@@ -221,23 +221,6 @@ export const HistoryPosition = z.strictObject({
 
 export type HistoryPosition = z.infer<typeof HistoryPosition>;
 
-// Only the SHA-256 of the per-session Git capability token is stored.
-// `installed` turns true once the sandbox's git config is known to hold the token. Until then the token is valid, since
-// the write may have landed, but it never counts as the sandbox's current one.
-const GitToken = z.object({
-  hash: z.string().regex(/^[0-9a-f]{64}$/),
-  expiresAt: z.number().nonnegative(),
-  installed: z.boolean(),
-});
-
-// Every unexpired token stays valid, newest last, so a Git command that started under any of them can finish. Bounded.
-export const GIT_TOKEN_LIMIT = 16;
-
-// Bound to the sandbox it was written into: a token copied out of a replaced sandbox is refused.
-export const GitAccess = z.object({ workspaceId: WorkspaceId, tokens: z.array(GitToken).min(1).max(GIT_TOKEN_LIMIT) });
-
-export type GitAccess = z.infer<typeof GitAccess>;
-
 // One element of the session's repository list, which is stored as an array under one key.
 export const StoredRepo = z.object({ url: z.string(), path: z.string(), base: z.boolean() });
 
@@ -293,9 +276,10 @@ export const StoredSecretRequest = z.object({
     name: SecretName,
     hosts: z.array(z.string()),
     header: z.string(),
+    format: z.string().optional(),
+    saved: z.literal(true).optional(),
     reason: z.string(),
     state: z.enum(['pending', 'provided', 'declined']),
-    confirmedHosts: z.array(z.string()).optional(),
     createdAt: Timestamp,
     decidedAt: Timestamp.optional(),
   }),
@@ -370,7 +354,7 @@ export type StoredSignInCode = z.infer<typeof StoredSignInCode>;
 export const questionView = (question: StoredQuestion['question']): Question => Question.parse(question);
 
 export const secretRequestView = (request: StoredSecretRequest['request']): SecretRequest =>
-  SecretRequest.parse(request);
+  SecretRequest.parse({ format: defaultFormat(request.header), ...request });
 
 export const repoView = ({ url, path, base }: StoredRepo): Repo => Repo.parse({ url, path, base });
 

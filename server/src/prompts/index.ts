@@ -5,7 +5,7 @@
  */
 
 import { credentialsStub } from '../env.ts';
-import { branchSuffix } from '../git/repos.ts';
+import { branchSuffix } from '../repos.ts';
 import type { ToolHost } from '../sandbox/host.ts';
 import { requireSession } from '../thread-store.ts';
 import environmentNotes from './environment.md';
@@ -37,9 +37,18 @@ async function environmentSection(host: Pick<ToolHost, 'env' | 'storage'>): Prom
 
   if (networkSecrets.length === 0) return lines.join('\n');
 
-  const secrets = networkSecrets.map((secret) => `- \`${secret.name}\`: ${secret.hosts.join(', ')}`);
+  const secrets = networkSecrets.map(
+    (secret) =>
+      `- \`${secret.name}\`: ${secret.hosts.length > 0 ? `${secret.hosts.join(', ')} (\`${secret.header}\`)` : 'no host yet'}`,
+  );
 
-  return [...lines, 'Network secrets and the hosts they work for:', ...secrets, '', environmentNotes.trim()].join('\n');
+  return [
+    ...lines,
+    'Network secrets, the hosts they work for and the header each goes in:',
+    ...secrets,
+    '',
+    environmentNotes.trim(),
+  ].join('\n');
 }
 
 /** Both are re-rendered before each request, so an edit to the session's environment shows on the next one. */

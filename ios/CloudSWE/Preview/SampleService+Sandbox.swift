@@ -32,8 +32,9 @@ nonisolated extension SampleService {
     ) async throws -> SecretRequest {
         let call: SampleCall =
             switch request {
-            case .provide(let value, let hosts): .answerSecretRequest(id, session, hosts: hosts, valueLength: value.count)
-            case .decline: .answerSecretRequest(id, session, hosts: nil, valueLength: 0)
+            case .provide(let value): .answerSecretRequest(id, session, isDeclined: false, valueLength: value.count)
+            case .allow: .answerSecretRequest(id, session, isDeclined: false, valueLength: 0)
+            case .decline: .answerSecretRequest(id, session, isDeclined: true, valueLength: 0)
             }
         return try await answer(call) { box in
             let held = try box.state.session(session)
@@ -41,16 +42,16 @@ nonisolated extension SampleService {
                 throw ServiceError.refusal(.secretRequestNotFound)
             }
             guard secret.state.known == .pending else { return secret }
-            var confirmed: [String]?
-            if case .provide(let value, let hosts) = request {
+            if request != .decline {
+                let value: String? = if case .provide(let value) = request { value } else { nil }
+                guard (value == nil) == (secret.saved == true) else { throw ServiceError.refusal(.invalidRequest) }
                 _ = try box.state.saveNetworkSecret(
-                    secret.name, in: secret.environment, value: value, hosts: hosts, header: secret.header)
-                confirmed = hosts
+                    secret.name, in: secret.environment, value: value, hosts: secret.hosts)
             }
             let decided = SecretRequest(
                 id: secret.id, environment: secret.environment, name: secret.name, hosts: secret.hosts,
-                header: secret.header, reason: secret.reason,
-                state: Open(confirmed == nil ? .declined : .provided), confirmedHosts: confirmed,
+                header: secret.header, format: secret.format, saved: secret.saved, reason: secret.reason,
+                state: Open(request == .decline ? .declined : .provided),
                 createdAt: secret.createdAt, decidedAt: box.now)
             _ = try box.change(session) { draft in
                 draft.secretRequests = draft.secretRequests.map { $0.id == id ? decided : $0 }

@@ -52,13 +52,13 @@ nonisolated extension ServiceError {
     }
 }
 
-/// The rules a name, value or host must pass, copied from `protocol/src/environments.ts` so a field can say what is
+/// The rules a name or value must pass, copied from `protocol/src/environments.ts` so a field can say what is
 /// wrong before a round trip. The server checks every one again and its message wins.
 nonisolated enum EnvironmentRules {
     /// Names the platform puts in every agent command, so a variable can't shadow them.
     static let reservedNames: Set<String> = [
         "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "SSL_CERT_FILE", "HTTPLIB2_CA_CERTS", "DENO_CERT",
-        "PATH", "HOME", "USER", "SHELL", "PWD",
+        "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH", "PATH", "HOME", "USER", "SHELL", "PWD",
     ]
 
     // MARK: Names
@@ -110,7 +110,7 @@ nonisolated enum EnvironmentRules {
         if value.isEmpty { return "Enter the secret's value." }
 
         if value.utf16.count > EnvironmentLimits.networkSecretLength {
-            return "That value is too long. Use 8,192 characters or fewer."
+            return "That value is too long. Use 2,048 characters or fewer."
         }
 
         if value.contains("\n") || value.contains("\r") || value.contains("\0") {
@@ -122,59 +122,9 @@ nonisolated enum EnvironmentRules {
 
     // MARK: Hosts
 
-    static func hostsProblem(_ hosts: [String]) -> String? {
-        if hosts.isEmpty { return "Add at least one host." }
-
-        if hosts.count > EnvironmentLimits.hosts {
-            return "Use \(EnvironmentLimits.hosts) hosts or fewer."
-        }
-
-        if Set(hosts).count != hosts.count { return "Each host can only appear once." }
-
-        for host in hosts {
-            if EnvironmentLimits.excludedHosts.contains(host) {
-                return "A network secret can't be sent to \(host). Use the API's own host name."
-            }
-
-            if !isHostName(host) { return "Use a lowercase host name such as api.example.com." }
-        }
-
-        return nil
-    }
-
-    /// A lowercase DNS name with at least one dot: no IP literal, port, wildcard, localhost or excluded host.
-    static func isHostName(_ host: String) -> Bool {
-        guard !host.isEmpty, host.utf8.count <= EnvironmentLimits.hostLength else { return false }
-
-        guard
-            host.wholeMatch(
-                of: /[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+/
-            ) != nil
-        else { return false }
-
-        let labels = host.split(separator: ".")
-        guard labels.count >= 2, let last = labels.last else { return false }
-
-        // A numeric final label is an IPv4 literal; no top-level domain is numeric.
-        if last.wholeMatch(of: /[0-9]+/) != nil { return false }
-
-        return last != "localhost"
-    }
-
-    /// Splits a comma- or whitespace-separated field. Case is kept, so an uppercase host is shown as the problem it is.
-    static func hosts(from text: String) -> [String] {
-        text.split(whereSeparator: \.isWhitespace).flatMap { part in
-            part.split(separator: ",").map(String.init)
-        }
-    }
-
-    static func hostsText(_ hosts: [String]) -> String {
-        hosts.joined(separator: ", ")
-    }
-
     /// "Only sent to api.stripe.com", "Only sent to sentry.io and 1 more".
     static func hostsSummary(_ hosts: [String]) -> String {
-        guard let first = hosts.first else { return "Sent to no hosts" }
+        guard let first = hosts.first else { return "Not sent anywhere yet" }
 
         if hosts.count == 1 { return "Only sent to \(first)" }
 

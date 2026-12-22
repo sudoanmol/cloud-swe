@@ -61,15 +61,10 @@ struct EnvironmentStoreTests {
         await store.environments.refresh()
         // The planted variable proves the search below can find a value.
         try await store.setVariable("PLANTED", to: "visible-marker", in: "dev")
-        try await store.setNetworkSecret("OPENAI_API_KEY", value: "hidden-marker", hosts: ["api.openai.com"], in: "dev")
+        try await store.setNetworkSecret("OPENAI_API_KEY", value: "hidden-marker", in: "dev")
         let secret = try #require(store.environment(named: "dev")?.networkSecrets["OPENAI_API_KEY"])
-        #expect(secret.hosts == ["api.openai.com"])
-        #expect(secret.header == "Authorization")
-        #expect(
-            service.mutations.last
-                == .setNetworkSecret(
-                    "OPENAI_API_KEY", environment: "dev", hosts: ["api.openai.com"], header: "Authorization",
-                    valueLength: 13))
+        #expect(secret.hosts.isEmpty, "it goes nowhere until an agent asks")
+        #expect(service.mutations.last == .setNetworkSecret("OPENAI_API_KEY", environment: "dev", valueLength: 13))
         var kept = ""
         dump(store.environments.rows, to: &kept)
         dump(service.state, to: &kept)
@@ -78,6 +73,13 @@ struct EnvironmentStoreTests {
         #expect(!kept.contains("hidden-marker"))
         try await store.deleteNetworkSecret("OPENAI_API_KEY", in: "dev")
         #expect(store.environment(named: "dev")?.networkSecrets.isEmpty == true)
+    }
+
+    @Test func aReplacedKeyKeepsGoingWhereItWent() async throws {
+        let (_, store) = makeStore()
+        await store.environments.refresh()
+        try await store.setNetworkSecret("STRIPE_API_KEY", value: "new", in: "staging")
+        #expect(store.environment(named: "staging")?.networkSecrets["STRIPE_API_KEY"]?.hosts == ["api.stripe.com"])
     }
 
     @Test(arguments: [
@@ -96,7 +98,7 @@ struct EnvironmentStoreTests {
             case .setVariable: try await store.setVariable("A", to: "1", in: "dev")
             case .deleteVariable: try await store.deleteVariable("NODE_ENV", in: "dev")
             case .setNetworkSecret:
-                try await store.setNetworkSecret("T", value: "v", hosts: ["api.stripe.com"], in: "dev")
+                try await store.setNetworkSecret("T", value: "v", in: "dev")
             default: try await store.deleteNetworkSecret("STRIPE_API_KEY", in: "staging")
             }
         }

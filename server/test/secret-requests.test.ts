@@ -1,7 +1,7 @@
 /**
  * Path: server/test/secret-requests.test.ts
  * Used by: bun run test.
- * Purpose: request_network_secret: the user's value goes to the environment and never into Thread storage, Pi records or SSE; the outcome reaches the agent; the next command gets the placeholder and the proxy swaps it; a cancellation withdraws a queued outcome.
+ * Purpose: request_network_secret: the user's value goes to the environment and never into Thread storage, Pi records or SSE; the outcome reaches the agent; the next command gets the placeholder and its sandbox the header that carries the value; a cancellation withdraws a queued outcome.
  */
 
 import assert from 'node:assert/strict';
@@ -13,69 +13,44 @@ import { SecretRequest } from '@cloud-swe/protocol/environments';
 import { lifecycleRig } from './lifecycle-rig.ts';
 import { modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
-import { type Call, raw, storedText, waitFor, model } from './rig.ts';
-import { rootSetup } from './runtime.ts';
+import { type Call, model, storedText, waitFor } from './rig.ts';
 
 const HOST = 'api.fakeprovider.test';
 const SECRET = 'sk-requested-real-value';
 
-const ask = (name: string) => ({
+const ask = (name: string, change: { header?: string; format?: string } = {}) => ({
   id: crypto.randomUUID(),
   name: 'request_network_secret',
-  arguments: { name, hosts: [HOST], reason: 'To call the provider in the tests' },
+  arguments: { name, hosts: [HOST], reason: 'To call the provider in the tests', ...change },
 });
 
-/** A rig whose model follows a script, with the root setup answered and the daemon's config kept. */
+/** A rig whose model follows a script, with the sandbox double's header updates kept. */
 async function secretRig() {
-  // The intercept below answers the daemon's root setup, so the plain double counts as one with root.
-  const rig = await lifecycleRig({ DOCKER_SANDBOX_ROOT: '1' });
+  const rig = await lifecycleRig();
   const script: Call[][] = [];
-  let egress: { token: string } | undefined;
-
   rig.setAnswer(() => modelAnswer(model.id, script.shift() ?? []));
-
-  rig.setIntercept(async (request) => {
-    if (request.host === HOST) {
-      return new Response(request.authorization === `Bearer ${SECRET}` ? 'real-key' : 'wrong-key');
-    }
-
-    const setup = rootSetup(request.method, request.path, request.body);
-
-    if (!setup) return undefined;
-    egress = setup.egress ?? egress;
-
-    if (request.path.endsWith('/file')) return Response.json(setup.reply);
-
-    // The env file's own move needs no root; run that line for real, so commands see the placeholder.
-    const moveEnv = String(setup.body.command)
-      .split('\n')
-      .find((line) => line.includes('.cloud-swe/env.json.next'));
-
-    const id = request.path.split('/')[2] ?? '';
-    await rig.sandbox(id, '/exec', JSON.stringify({ command: moveEnv, timeoutMs: 30_000 }));
-
-    return Response.json(setup.reply);
-  });
-
   await rig.api('/v1/environments/dev', {}, 'PUT');
 
-  return { rig, script, token: () => egress?.token };
+  /** The headers the sandbox's requests to HOST get now. */
+  const headers = () => JSON.parse(rig.requests('POST', /\/headers$/).at(-1)?.body ?? '{}').headers?.[HOST];
+
+  return { rig, script, headers };
 }
 
 test(
   'requested network secrets reach the environment, require an environment, and withdraw on cancel',
   { timeout: 120_000 },
   async () => {
-    const { rig, script, token } = await secretRig();
+    const { rig, script, headers } = await secretRig();
 
     try {
       const session = await rig.create('dev');
       const path = `/v1/sessions/${session.id}`;
 
-      const answer = (id: string, body: Record<string, string | string[]> | { decline: true }) =>
+      const answer = (id: string, body: Record<string, string | string[] | true>) =>
         rig.api(`${path}/secret-requests/${id}`, body);
 
-      script.push([ask('STRIPE_KEY')], []);
+      script.push([ask('STRIPE_KEY', { format: 'Token {key}' })], []);
       await rig.accepted(await rig.send(session.id, 'Use Stripe'));
       const asked = await rig.settled(session.id);
       assert.match(toolResults(rig.bodies.at(-1) ?? '').at(-1)?.output ?? '', /sent to the user/);
@@ -83,14 +58,15 @@ test(
       assert.equal(request?.state, 'pending');
       assert.deepEqual(request.hosts, [HOST]);
       assert.equal(request.header, 'Authorization');
+      assert.equal(request.format, 'Token {key}');
 
       assert.equal((await answer(crypto.randomUUID(), { decline: true })).status, 404);
-      assert.equal((await answer(request.id, { value: SECRET })).status, 400);
-      assert.equal((await answer(request.id, { value: SECRET, hosts: ['github.com'] })).status, 400);
+      assert.equal((await answer(request.id, { value: SECRET, hosts: ['evil.test'] })).status, 400);
+      assert.equal((await answer(request.id, { allow: true })).status, 400, 'a key nobody has entered');
 
-      // The outcome starts a run; its first command sees the placeholder, and the proxy swaps it.
+      // The outcome starts a run; its first command sees the placeholder, and its requests get the value.
       script.push([rig.bash('echo "K=$STRIPE_KEY"')], []);
-      const provided = await answer(request.id, { value: SECRET, hosts: [HOST] });
+      const provided = await answer(request.id, { value: SECRET });
       assert.equal(provided.status, 200, await provided.clone().text());
       assert.equal(SecretRequest.parse(await provided.json()).state, 'provided');
       await waitFor(
@@ -111,14 +87,7 @@ test(
       const repeat = await answer(request.id, { decline: true });
       assert.equal(SecretRequest.parse(await repeat.json()).state, 'provided');
 
-      const reply = await raw(rig.base(), `/net/${session.id}/${HOST}/echo`, {
-        'x-cloud-swe-network-token': token() ?? '',
-        'x-cloud-swe-nonce': '0'.repeat(32),
-        Authorization: `Bearer ${placeholder}`,
-      });
-
-      // The body ends with the 17-byte trailer.
-      assert.equal(reply.body.subarray(0, -17).toString(), 'real-key');
+      assert.deepEqual(headers(), { Authorization: `Token ${SECRET}` });
 
       // The value is in no client view and no Thread or Pi record.
       const views = [
@@ -135,10 +104,14 @@ test(
       assert.equal(stored.includes(SECRET), false);
 
       // A decline is delivered too.
-      script.push([ask('OTHER_KEY')], []);
+      script.push([ask('SAME_HEADER_KEY')], [ask('OTHER_KEY', { header: 'X-Other-Key' })], []);
       await rig.accepted(await rig.send(session.id, 'Another one'));
-      const second = (await rig.settled(session.id)).secretRequests.find(({ name }) => name === 'OTHER_KEY');
+      const { secretRequests } = await rig.settled(session.id);
+      assert.deepEqual(secretRequests.map(({ name }) => name).sort(), ['OTHER_KEY', 'STRIPE_KEY']);
+      const second = secretRequests.find(({ name }) => name === 'OTHER_KEY');
       assert.ok(second);
+      // A host's header holds one key, so that one was refused before the user saw it.
+      assert.match(rig.bodies.at(-2) ?? '', /Another network secret already goes to that host in the same header/);
       const beforeDecline = rig.bodies.length;
       assert.equal((await answer(second.id, { decline: true })).status, 200);
       await waitFor(
@@ -148,7 +121,7 @@ test(
       assert.match(rig.bodies.at(-1) ?? '', /declined to provide the network secret OTHER_KEY/);
 
       // Cancelling withdraws a queued outcome instead of starting a run for it.
-      script.push([ask('CANCEL_KEY')], []);
+      script.push([ask('CANCEL_KEY', { header: 'X-Other-Key' })], []);
       await rig.accepted(await rig.send(session.id, 'Ask third'));
       const third = (await rig.settled(session.id)).secretRequests.find(({ name }) => name === 'CANCEL_KEY');
       assert.ok(third);
@@ -191,6 +164,59 @@ test(
       assert.equal(result?.isError, true);
       assert.match(result?.output ?? '', /no environment/);
       assert.deepEqual(settled.secretRequests, []);
+    } finally {
+      await rig.close();
+    }
+  },
+);
+
+test(
+  'a key saved in Settings is sent nowhere until the user allows the host the agent found, and the agent fixes its header alone',
+  { timeout: 120_000 },
+  async () => {
+    const { rig, script, headers } = await secretRig();
+    const output = () => toolResults(rig.bodies.at(-1) ?? '').at(-1)?.output ?? '';
+
+    try {
+      await rig.api('/v1/environments/dev/network-secrets/SAVED_KEY', { value: SECRET }, 'PUT');
+      const session = await rig.create('dev');
+
+      script.push([rig.bash('echo "K=$SAVED_KEY"')], [ask('SAVED_KEY')], []);
+      await rig.accepted(await rig.send(session.id, 'Use the key'));
+      const [request] = (await rig.settled(session.id)).secretRequests;
+      assert.match(rig.bodies[0] ?? '', /SAVED_KEY`: no host yet/);
+      assert.match(rig.bodies[1] ?? '', /K=cloudswe_ph_SAVED_KEY_/);
+      assert.equal(headers(), undefined);
+      assert.ok(request);
+      assert.deepEqual([request.saved, request.hosts], [true, [HOST]]);
+
+      const path = `/v1/sessions/${session.id}/secret-requests/${request.id}`;
+      assert.equal((await rig.api(path, { value: 'another' })).status, 400, 'the card has no field for a key');
+      script.push([rig.bash('true')], []);
+      const asked = rig.bodies.length;
+      assert.equal((await rig.api(path, { allow: true })).status, 200);
+      await waitFor(
+        () => rig.bodies.length,
+        (count) => count >= asked + 2,
+      );
+      await rig.settled(session.id);
+      assert.match(rig.bodies[asked] ?? '', /allowed the network secret SAVED_KEY for api\.fakeprovider\.test/);
+      assert.deepEqual(headers(), { Authorization: `Bearer ${SECRET}` });
+
+      // The API wants another header: no card, and the next command's requests carry it.
+      script.push([ask('SAVED_KEY', { header: 'X-Api-Key' })], [rig.bash('true')], []);
+      await rig.accepted(await rig.send(session.id, 'It was refused'));
+      assert.equal((await rig.settled(session.id)).secretRequests.length, 1);
+      assert.deepEqual(headers(), { 'X-Api-Key': SECRET });
+      assert.match(rig.bodies.at(-1) ?? '', /SAVED_KEY`: api\.fakeprovider\.test \(`X-Api-Key: \{key\}`\)/);
+
+      // A header that servers send back would show the key to the agent.
+      script.push([ask('SAVED_KEY', { header: 'Origin' })], []);
+      await rig.accepted(await rig.send(session.id, 'Try another'));
+      await rig.settled(session.id);
+      assert.match(output(), /Invalid header: Use a header made for keys/);
+
+      for (const body of rig.bodies) assert.equal(body.includes(SECRET), false);
     } finally {
       await rig.close();
     }

@@ -32,7 +32,6 @@ Three behaviours differ. Parallel callers of a GitHub token share one lookup ins
 Left alone, because Effect made the code longer or changed what it does:
 
 - **`Result` early returns** in `sessions/`: about 20 lines. Each storage read would need an `Effect.promise`, Thread RPC needs plain data, and a throw inside the admission gate resets the Durable Object.
-- **The Git proxy's 429 retry:** a list of delays, a log line per wait and a body to cancel are one plain loop.
 - **`AbortSignal.any` with a timeout** in `firecrawl.ts` and `environment.ts`: `runPromise` rejects when its signal aborts, where both return a failure value.
 - **`summaryWriter`'s chain:** a semaphore starts free work in the same tick, and merging a burst of changes into one write depends on it starting a tick later.
 - **`singleFlight`:** 14 lines, and its callers need a synchronous `has`.

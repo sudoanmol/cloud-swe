@@ -1,22 +1,18 @@
 /**
  * Path: server/test/runtime.ts
- * Used by: server/test/{account.test,anthropic-live.test,auth.test,credentials.test,e2b-live.test,egress.test,environments.test,git-env,github-live.test,lifecycle-rig,messages.test,network-proxy.test,rig,secret-requests.test,session-list.test,sessions.test,sse-disconnect.test,tool-images.test}.ts.
+ * Used by: server/test/{account.test,anthropic-live.test,auth.test,credentials.test,e2b-live.test,environments.test,git-env,github-live.test,lifecycle-rig,messages.test,rig,session-list.test,sessions.test,sse-disconnect.test,tool-images.test}.ts.
  * Purpose: Starts the built Worker in Miniflare with test bindings and a signed-in client.
  */
 
 import { randomBytes } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
-import { ReadableStream as NodeReadableStream } from 'node:stream/web';
-import { setTimeout } from 'node:timers/promises';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 
 import { Miniflare, type MiniflareOptions, type Request as WorkerRequest, Response as WorkerResponse } from 'miniflare';
 
 const template = 'base';
 
-/**
- * The signed-in test account's bearer token, which the test entry registers. Random for each test process, so a Worker a
- * tunnel exposes (bun run test --e2b --github) accepts no token written in this repository.
- */
+/** The signed-in test account's bearer token, which the test entry registers. */
 export const token = randomBytes(32).toString('hex');
 
 /** The model the Worker is configured with when a test sets no MODEL_ID. */
@@ -253,43 +249,6 @@ export async function forwardOutbound(request: WorkerRequest) {
   return new WorkerResponse(body, { status: response.status, headers });
 }
 
-/**
- * A 200 whose body sends `chunks` and then fails. Miniflare ends a broken handler body cleanly, so the cut is made real: a
- * declared length the body never reaches, on a connection that closes after it, ends early for the Worker.
- */
-export function cutResponse(chunks: readonly string[]) {
-  let sent = 0;
-
-  const body = new NodeReadableStream<Uint8Array>({
-    async pull(controller) {
-      const chunk = chunks[sent++];
-
-      if (chunk === undefined) controller.error(new Error('upstream died'));
-      else controller.enqueue(new TextEncoder().encode(chunk));
-      await setTimeout(50);
-    },
-  });
-
-  return new WorkerResponse(body, { status: 200, headers: { 'Content-Length': '1000000', Connection: 'close' } });
-}
-
-/**
- * A root-only egress setup request (the daemon config write or its apply), which the plain double can't run: its parsed
- * body and the daemon config it carries. Undefined for any other request.
- */
-export function rootSetup(method: string, path: string, text: string) {
-  if (method !== 'POST' || !/\/(file|exec)$/.test(path)) return undefined;
-  const body = JSON.parse(text);
-
-  if (body.user !== 'root') return undefined;
-
-  return {
-    body,
-    egress: String(body.path).endsWith('egress.json.next') ? JSON.parse(body.content) : undefined,
-    reply: path.endsWith('/exec') ? { exitCode: 0, stdout: 'applied\n' } : { written: true },
-  };
-}
-
 type WorkerDev = MiniflareOptions['workers'][number]['dev'];
 
 export type RuntimeOptions = {
@@ -299,7 +258,7 @@ export type RuntimeOptions = {
   dev?: WorkerDev;
   /** When set, the account Credentials DO runs in its own Worker, and fails while this fetcher answers 'down'. */
   credentialsSwitch?: WorkerDev;
-  /** Listen on all interfaces so a sandbox container can call the Worker (the Git proxy tests). */
+  /** Listen on all interfaces so a sandbox container can call the Worker (the Git tests). */
   listen?: { host: string; port: number };
   workers?: MiniflareOptions['workers'];
 };

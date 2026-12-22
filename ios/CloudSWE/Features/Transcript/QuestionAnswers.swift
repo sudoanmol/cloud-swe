@@ -65,33 +65,45 @@ nonisolated extension Entry {
 /// `secretRequestMessage` in `protocol/src/environments.ts`. It names the secret and its hosts, so it is matched by
 /// its fixed start and end.
 nonisolated enum SecretRequestOutcomes {
-    static let storedPrefix = "The user stored the network secret "
-    static let storedSuffix = "use it exactly like the real key."
-    static let declinedPrefix = "The user declined to provide the network secret "
-    static let declinedSuffix = "Don't ask for it again unless they bring it up."
+    private struct Outcome {
+        let prefix: String
+        let suffix: String
+        /// What the transcript says before the hosts; nil for a decline, which names none.
+        let shown: String?
+    }
+
+    private static let use = "use it exactly like the real key."
+    private static let leave = "Don't ask for it again unless they bring it up."
+
+    private static let outcomes = [
+        Outcome(prefix: "The user stored the network secret ", suffix: use, shown: "Saved for "),
+        Outcome(prefix: "The user allowed the network secret ", suffix: use, shown: "Allowed for "),
+        Outcome(prefix: "The user declined to provide the network secret ", suffix: leave, shown: nil),
+        Outcome(prefix: "The user declined to allow the network secret ", suffix: leave, shown: nil),
+    ]
+
+    private static func outcome(of text: String) -> Outcome? {
+        outcomes.first { text.hasPrefix($0.prefix) && text.hasSuffix($0.suffix) }
+    }
 
     /// Whether a user message is one the server wrote when a secret request was answered or declined.
     static func isOutcome(_ text: String) -> Bool {
-        (text.hasPrefix(storedPrefix) && text.hasSuffix(storedSuffix))
-            || (text.hasPrefix(declinedPrefix) && text.hasSuffix(declinedSuffix))
+        outcome(of: text) != nil
     }
 
     /// What the transcript shows for an outcome, drawn like an answer: the secret's name over "Saved for" its hosts,
-    /// or "Declined". The text is written for the agent ("Commands you start from now on…"), so the person never
-    /// sees it as their own message. Nil for any other text.
+    /// "Allowed for" them, or "Declined". The text is written for the agent ("Commands you start from now on…"), so the
+    /// person never sees it as their own message. Nil for any other text.
     static func pair(for text: String) -> QuestionAnswers.Pair? {
-        guard isOutcome(text) else { return nil }
-        if text.hasPrefix(declinedPrefix) {
-            let rest = text.dropFirst(declinedPrefix.count)
-            guard let end = rest.range(of: ". Don't ask") else { return nil }
-            return .init(question: String(rest[..<end.lowerBound]), answer: "Declined")
-        }
-        // A secret's name is an environment variable's and a host has no spaces, so " for " ends the name.
-        let rest = text.dropFirst(storedPrefix.count)
-        guard let name = rest.range(of: " for "), let end = rest.range(of: ". Commands you start"),
-            name.upperBound <= end.lowerBound
-        else { return nil }
-        return .init(
-            question: String(rest[..<name.lowerBound]), answer: "Saved for " + rest[name.upperBound..<end.lowerBound])
+        guard let outcome = outcome(of: text) else { return nil }
+        // Neither a secret's name nor a host has a space, so the first sentence is "NAME" or "NAME for HOSTS".
+        let rest = text.dropFirst(outcome.prefix.count)
+        guard let end = rest.range(of: ". ") else { return nil }
+        let sentence = rest[..<end.lowerBound]
+        let hosts = sentence.range(of: " for ")
+        let name = String(sentence[..<(hosts?.lowerBound ?? sentence.endIndex)])
+        guard let shown = outcome.shown else { return .init(question: name, answer: "Declined") }
+        guard let hosts else { return nil }
+        return .init(question: name, answer: shown + sentence[hosts.upperBound...])
     }
 }

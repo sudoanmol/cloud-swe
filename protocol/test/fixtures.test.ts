@@ -132,6 +132,7 @@ const secretRequest = {
   name: 'OPENAI_API_KEY',
   hosts: ['api.openai.com'],
   header: 'Authorization',
+  format: 'Bearer {key}',
   reason: 'To call the model in the integration tests',
   state: 'pending',
   createdAt: at,
@@ -387,6 +388,7 @@ const FIXTURES = new Map<string, Sample>([
     ],
   ],
   ['SecretRequest', [SecretRequest, secretRequest]],
+  ['SecretRequest.saved', [SecretRequest, { ...secretRequest, saved: true }]],
   [
     'EnvironmentView',
     [
@@ -397,7 +399,9 @@ const FIXTURES = new Map<string, Sample>([
           DATABASE_URL: { value: 'postgres://localhost/dev', updatedAt: at, updatedBy: { kind: 'client' } },
           API_HOST: { value: 'localhost:8787', updatedAt: later, updatedBy: { kind: 'session', sessionId } },
         },
-        networkSecrets: { OPENAI_API_KEY: { hosts: ['api.openai.com'], header: 'Authorization', updatedAt: at } },
+        networkSecrets: {
+          OPENAI_API_KEY: { hosts: ['api.openai.com'], header: 'Authorization', format: 'Bearer {key}', updatedAt: at },
+        },
         createdAt: at,
         updatedAt: at,
       },

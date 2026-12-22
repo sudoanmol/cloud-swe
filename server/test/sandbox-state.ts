@@ -4,6 +4,8 @@
  * Purpose: The Docker sandbox double lifecycle state: per-workspace deadline, stop, resume, delete and the list by creating Catalog.
  */
 
+import { connect, disconnect } from './sandbox-network.ts';
+
 // Lifecycle of the Docker test double, mirroring an E2B pause: a deadline that ignores activity, stop freezes processes
 // and keeps the disk, resume continues them after a short `starting` phase and only ever raises a running deadline,
 // delete is final.
@@ -21,8 +23,9 @@ type Box = {
 
 const boxes = new Map<string, Box>();
 
-export function create(id: string, catalogId: string | undefined) {
-  if (!boxes.has(id))
+export function create(id: string, catalogId: string | undefined, internet: string | undefined) {
+  if (!boxes.has(id)) {
+    connect(id, internet);
     boxes.set(id, {
       state: 'running',
       deadline: Date.now() + DEFAULT_TTL_SECONDS * 1000,
@@ -31,6 +34,7 @@ export function create(id: string, catalogId: string | undefined) {
       catalogId,
       startedAt: Date.now(),
     });
+  }
 }
 
 /** Like E2B's list filtered by metadata: the boxes one Catalog created. */
@@ -104,6 +108,7 @@ export function remove(id: string) {
 
   if (!box) return;
   signal(box, 'SIGKILL');
+  disconnect(id);
   boxes.delete(id);
 }
 

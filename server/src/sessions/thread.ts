@@ -28,12 +28,9 @@ import { DurableObject } from 'cloudflare:workers';
 import { catalogStub, credentialsStub, type Env } from '../env.ts';
 import { type ApiFailure, failure, respond, type Result, success } from '../errors.ts';
 import type { FollowUpHost } from '../follow-ups.ts';
-import { gitCapability, refreshGitAccessIfNeeded } from '../git/access.ts';
-import { readRepos } from '../git/repos.ts';
 import { PollingJob } from '../polling-job.ts';
 import { titlePrompt } from '../prompts/index.ts';
 import { commandReconciler, interruptCommands, reconcileWithin } from '../sandbox/command-lifecycle.ts';
-import { networkAuthorization } from '../sandbox/egress.ts';
 import { environment } from '../sandbox/environment.ts';
 import type { ToolHost } from '../sandbox/host.ts';
 import { changeSession, hasMessage, readMessage, readSession, requireSession } from '../thread-store.ts';
@@ -214,9 +211,6 @@ export class SessionThread extends DurableObject<Env> {
         (modelReady ? await readyWorkspace(this.host) : undefined);
 
       if (blocked) return blocked;
-
-      // Writes a file, which resumes a paused E2B sandbox, so only after the cap check above.
-      if (modelReady) await refreshGitAccessIfNeeded(this.host);
     }
 
     await reconcileWithin(this.host, RECONCILE_BEFORE_ADMISSION_MS);
@@ -391,24 +385,6 @@ export class SessionThread extends DurableObject<Env> {
 
     // The same path as a client message: a stopped sandbox resumes and the keep-alive starts.
     return (await this.admit(conversationId, request, true)).ok;
-  }
-
-  /** Private RPC for the Git proxy: whether this capability token may reach GitHub now. */
-  authorizeGit(token: string) {
-    return gitCapability(this.host, token);
-  }
-
-  /**
-   * Private RPC for the network proxy: whether this token may use the session's network secrets, which ones, and the
-   * base repository, whose owner a GitHub call that names no account acts for.
-   */
-  async authorizeNetwork(token: string) {
-    const authorization = await networkAuthorization(this.host, token);
-
-    if (!authorization.ok) return authorization;
-    const base = (await readRepos(this.ctx.storage)).find((repo) => repo.base);
-
-    return { ...authorization, baseRepo: base?.url ?? null };
   }
 
   /** Whether this Thread holds a session, without starting Pi: an upload checks it before writing to R2. */

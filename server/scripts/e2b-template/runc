@@ -1,0 +1,31 @@
+#!/bin/bash
+# Path: server/scripts/e2b-template/runc, installed as /usr/bin/runc.
+# Used by: server/scripts/e2b-template.ts.
+# Purpose: Lets containers use network secrets and GitHub: gives each one the sandbox's certificates before the real runc starts it, `docker build` steps included. They go under /dev, so no image layer keeps them, and a variable the image or the user set is left alone.
+
+args=("$@")
+bundle=
+
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case "${args[i]}" in
+    --bundle | -b) bundle="${args[i + 1]}" ;;
+    --bundle=*) bundle="${args[i]#*=}" ;;
+  esac
+done
+
+config="$bundle/config.json"
+
+if [ -n "$bundle" ] && [ -f "$config" ]; then
+  changed=$(jq -c --arg ca /dev/sandbox-ca.crt --arg wgetrc /dev/sandbox-wgetrc '
+    .mounts += [
+      {destination: $ca, type: "bind", source: "/etc/ssl/certs/ca-certificates.crt", options: ["bind", "ro"]},
+      {destination: $wgetrc, type: "bind", source: "/etc/sandbox-wgetrc", options: ["bind", "ro"]}
+    ]
+    # The official curl image points curl at a list of its own, which would hide ours.
+    | (.process.env // [] | map(select(. != "CURL_CA_BUNDLE=/cacert.pem"))) as $env
+    | ({SSL_CERT_FILE: $ca, CURL_CA_BUNDLE: $ca, GIT_SSL_CAINFO: $ca, REQUESTS_CA_BUNDLE: $ca, NODE_EXTRA_CA_CERTS: $ca, WGETRC: $wgetrc}
+        | to_entries | map(select(.key as $name | any($env[]; startswith($name + "=")) | not) | "\(.key)=\(.value)")) as $added
+    | .process.env = $env + $added' "$config") && [ -n "$changed" ] && printf '%s' "$changed" > "$config"
+fi
+
+exec /usr/bin/runc.real "$@"
