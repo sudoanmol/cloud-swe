@@ -116,8 +116,18 @@ test('header names are RFC 7230 tokens, and an agent may only name one made for 
   for (const header of ['Authorization', 'x-api-key', 'X-Figma-Token', 'X-Auth-Token', 'PRIVATE-TOKEN'])
     assert.ok(ok(KeyHeaderName, header), header);
 
-  // Servers send these back, which would show the key to the agent.
-  for (const header of ['Origin', 'X-Request-Id', 'User-Agent', 'Idempotency-Key', 'Sec-WebSocket-Key'])
+  // Servers send these back or store them, which would show the key to the agent.
+  for (const header of [
+    'Origin',
+    'X-Request-Id',
+    'User-Agent',
+    'Idempotency-Key',
+    'Sec-WebSocket-Key',
+    'x-amz-meta-key',
+    'X-Goog-Meta-Auth',
+    'X-Bz-Info-key',
+    'X-Object-Meta-Token',
+  ])
     assert.equal(ok(KeyHeaderName, header), false, header);
 
   for (const header of ['', 'a b', 'x:y', 'a'.repeat(65), 'x\r\ny'])

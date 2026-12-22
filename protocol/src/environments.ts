@@ -96,10 +96,12 @@ export const HeaderName = z.string().regex(new RegExp(`^[!#$%&'*+.^_\`|~0-9A-Za-
 
 /**
  * A header an agent may have a key put in: one made for keys, by its name. Others are refused because many servers send
- * them back (`Origin`, `X-Request-Id`, `Idempotency-Key`), which would show the key to the agent.
+ * them back (`Origin`, `X-Request-Id`, `Idempotency-Key`) or store them with an upload (`x-amz-meta-key`), which would
+ * show the key to the agent.
  */
 export const KeyHeaderName = HeaderName.refine(
-  (name) => /auth|key|token|secret|password|credential/i.test(name) && !/idempotency|websocket/i.test(name),
+  (name) =>
+    /auth|key|token|secret|password|credential/i.test(name) && !/idempotency|websocket|-(meta|info)-/i.test(name),
   'Use a header made for keys, such as Authorization or X-Api-Key',
 );
 
