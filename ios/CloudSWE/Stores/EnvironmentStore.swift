@@ -66,10 +66,10 @@ final class EnvironmentStore {
 
     /// Adds or replaces a network secret. The value passes through to the server and is not kept.
     func setNetworkSecret(
-        _ key: String, value: String, hosts: [String], header: String = EnvironmentLimits.defaultHeader,
-        in environment: String
+        _ key: String, value: String, hosts: [String], header: SecretHeader = .standard, in environment: String
     ) async throws {
-        let request = SetNetworkSecretRequest(value: value, hosts: hosts, header: header)
+        let request = SetNetworkSecretRequest(
+            value: value, hosts: hosts, header: header.name, format: header.format)
         hold(try await service.setNetworkSecret(key, in: environment, request))
     }
 

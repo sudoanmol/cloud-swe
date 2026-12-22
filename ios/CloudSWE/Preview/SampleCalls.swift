@@ -46,7 +46,7 @@ nonisolated enum SampleCall: Hashable, Sendable {
     case deleteEnvironment(String)
     case setVariable(String, environment: String, SetVariableRequest)
     case deleteVariable(String, environment: String)
-    case setNetworkSecret(String, environment: String, hosts: [String], header: String, valueLength: Int)
+    case setNetworkSecret(String, environment: String, hosts: [String], header: SecretHeader, valueLength: Int)
     case deleteNetworkSecret(String, environment: String)
     case account
     case repositories

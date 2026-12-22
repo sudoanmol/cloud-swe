@@ -228,7 +228,7 @@ nonisolated enum Sample {
     ) -> SecretRequest {
         SecretRequest(
             id: id, environment: environment, name: name, hosts: hosts, header: EnvironmentLimits.defaultHeader,
-            reason: reason, state: Open(state), confirmedHosts: state == .provided ? hosts : nil, createdAt: createdAt,
+            format: EnvironmentLimits.defaultFormat, reason: reason, state: Open(state), confirmedHosts: state == .provided ? hosts : nil, createdAt: createdAt,
             decidedAt: state == .pending ? nil : now)
     }
 
@@ -299,7 +299,9 @@ nonisolated enum Sample {
     }
 
     static func networkSecret(_ hosts: [String], at date: Date = Sample.ago(days: 3)) -> EnvironmentView.NetworkSecret {
-        .init(hosts: hosts, header: EnvironmentLimits.defaultHeader, updatedAt: date)
+        .init(
+            hosts: hosts, header: EnvironmentLimits.defaultHeader, format: EnvironmentLimits.defaultFormat,
+            updatedAt: date)
     }
 
     static func environment(

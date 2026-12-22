@@ -58,12 +58,13 @@ nonisolated extension SampleService {
     func setNetworkSecret(
         _ key: String, in environment: String, _ request: SetNetworkSecretRequest
     ) async throws -> EnvironmentView {
+        let header = SecretHeader(name: request.header, format: request.format)
         let call = SampleCall.setNetworkSecret(
-            key, environment: environment, hosts: request.hosts, header: request.header,
+            key, environment: environment, hosts: request.hosts, header: header,
             valueLength: request.value.count)
         return try await answer(call) { box in
             try box.state.saveNetworkSecret(
-                key, in: environment, value: request.value, hosts: request.hosts, header: request.header)
+                key, in: environment, value: request.value, hosts: request.hosts, header: header)
         }
     }
 
@@ -134,7 +135,7 @@ nonisolated extension SampleState {
 
     /// Keeps a network secret's name, hosts and header. The value is checked and dropped.
     mutating func saveNetworkSecret(
-        _ key: String, in name: String, value: String, hosts: [String], header: String
+        _ key: String, in name: String, value: String, hosts: [String], header: SecretHeader
     ) throws -> EnvironmentView {
         let now = now
         return try changeEnvironment(name) { variables, secrets in
@@ -148,7 +149,15 @@ nonisolated extension SampleState {
             if secrets[key] == nil, secrets.count >= EnvironmentLimits.networkSecrets {
                 throw ServiceError.refusal(.environmentLimit)
             }
-            secrets[key] = .init(hosts: hosts, header: header, updatedAt: now)
+            let others = secrets.filter { $0.key != key }.values
+            let sameHeader = others.filter { $0.header.lowercased() == header.name.lowercased() }
+            if !Set(sameHeader.flatMap(\.hosts)).isDisjoint(with: hosts) {
+                throw ServiceError.refusal(.networkHeaderConflict)
+            }
+            if Set(hosts + others.flatMap(\.hosts)).count > EnvironmentLimits.hosts {
+                throw ServiceError.refusal(.networkHostLimit)
+            }
+            secrets[key] = .init(hosts: hosts, header: header.name, format: header.format, updatedAt: now)
         }
     }
 }

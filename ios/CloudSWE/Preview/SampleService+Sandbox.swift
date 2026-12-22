@@ -44,12 +44,13 @@ nonisolated extension SampleService {
             var confirmed: [String]?
             if case .provide(let value, let hosts) = request {
                 _ = try box.state.saveNetworkSecret(
-                    secret.name, in: secret.environment, value: value, hosts: hosts, header: secret.header)
+                    secret.name, in: secret.environment, value: value, hosts: hosts,
+                    header: SecretHeader(name: secret.header, format: secret.format))
                 confirmed = hosts
             }
             let decided = SecretRequest(
                 id: secret.id, environment: secret.environment, name: secret.name, hosts: secret.hosts,
-                header: secret.header, reason: secret.reason,
+                header: secret.header, format: secret.format, reason: secret.reason,
                 state: Open(confirmed == nil ? .declined : .provided), confirmedHosts: confirmed,
                 createdAt: secret.createdAt, decidedAt: box.now)
             _ = try box.change(session) { draft in

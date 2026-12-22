@@ -31,10 +31,10 @@ struct RequestHostRulesTests {
         #expect(RequestHostRules.hostsProblem([]) != nil)
         #expect(RequestHostRules.hostsProblem(["api.stripe.com", "api.stripe.com"]) != nil)
 
-        let ten = (1...EnvironmentLimits.hosts).map { "h\($0).example.com" }
-        #expect(RequestHostRules.hostsProblem(ten) == nil)
-        #expect(RequestHostRules.newHostProblem("extra.example.com", existing: ten) != nil)
-        #expect(RequestHostRules.hostsProblem(ten + ["extra.example.com"]) != nil)
+        let most = (1...EnvironmentLimits.hosts).map { "h\($0).example.com" }
+        #expect(RequestHostRules.hostsProblem(most) == nil)
+        #expect(RequestHostRules.newHostProblem("extra.example.com", existing: most) != nil)
+        #expect(RequestHostRules.hostsProblem(most + ["extra.example.com"]) != nil)
     }
 
     @Test func hostLengthLimitEnforced() {

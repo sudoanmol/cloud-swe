@@ -53,6 +53,7 @@ private enum RequestsGallery {
                     name: "STRIPE_API_KEY",
                     hosts: ["api.stripe.com", "files.stripe.com"],
                     header: "X-Stripe-Key",
+                    format: "{key}",
                     reason: "To call Stripe's test API from the checkout route.",
                     state: Open(.pending),
                     confirmedHosts: nil,

@@ -136,16 +136,16 @@ struct SecretRequestCard: View {
 
     private func hostsSection(draft: SecretDraft, isSending: Bool) -> some View {
         let hostProblem = draft.hostInputError ?? RequestHostRules.hostsProblem(draft.hosts)
-        let showsHeader = request.header != EnvironmentLimits.defaultHeader
+        let header = SecretHeader(name: request.header, format: request.format)
 
         return VStack(alignment: .leading, spacing: DSSpacing.sm) {
             HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
                 Text("Only sent to")
                     .dsSectionHeaderStyle()
 
-                if showsHeader {
+                if header != .standard {
                     Spacer(minLength: DSSpacing.sm)
-                    Text("Header: \(request.header)")
+                    Text(header.text)
                         .font(DSType.codeSmall)
                         .foregroundStyle(DSColor.textSecondary)
                         .lineLimit(1)

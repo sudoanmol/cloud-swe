@@ -23,6 +23,8 @@ nonisolated enum ApiErrorCode: String, Hashable, Sendable, Codable, CaseIterable
     case environmentLimit = "environment_limit"
     case secretNameConflict = "secret_name_conflict"
     case invalidHost = "invalid_host"
+    case networkHostLimit = "network_host_limit"
+    case networkHeaderConflict = "network_header_conflict"
     case noEnvironment = "no_environment"
     case unknownModel = "unknown_model"
     case unsupportedProvider = "unsupported_provider"

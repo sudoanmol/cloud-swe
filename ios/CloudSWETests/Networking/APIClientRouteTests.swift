@@ -210,7 +210,7 @@ nonisolated private let routeCases: [RouteCase] = [
     ) { try await $0.deleteVariable("TOKEN", in: "dev") == fixture("EnvironmentView.json") },
     RouteCase(
         name: "set a network secret", method: "PUT", target: "/v1/environments/dev/network-secrets/STRIPE",
-        body: .json(#"{ "value": "sk", "hosts": ["api.stripe.com"], "header": "Authorization" }"#),
+        body: .json(#"{ "value": "sk", "hosts": ["api.stripe.com"], "header": "Authorization", "format": "Bearer {key}" }"#),
         reply: .fixture("EnvironmentView.json")
     ) {
         try await $0.setNetworkSecret("STRIPE", in: "dev", SetNetworkSecretRequest(value: "sk", hosts: ["api.stripe.com"]))

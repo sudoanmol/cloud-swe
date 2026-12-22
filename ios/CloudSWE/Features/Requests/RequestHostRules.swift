@@ -42,7 +42,7 @@ nonisolated enum RequestHostRules {
     static func secretValueProblem(_ value: String) -> String? {
         if value.isEmpty { return "Enter the secret's value." }
         if value.utf16.count > EnvironmentLimits.networkSecretLength {
-            return "That value is too long. Use 8,192 characters or fewer."
+            return "That value is too long. Use 2,048 characters or fewer."
         }
         if value.contains("\n") || value.contains("\r") || value.contains("\0") {
             return "A secret's value can't contain line breaks or null characters."
