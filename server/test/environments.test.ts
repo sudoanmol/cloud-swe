@@ -126,6 +126,14 @@ test('a key saved without hosts goes nowhere until they are allowed, and only a 
   assert.deepEqual(await headers(), { 'a.test': { 'X-Api-Key': 'one' } });
   assert.deepEqual(await ask(['a.test'], {}, true), { ask: true, saved: false, hosts: ['a.test'], ...bare });
 
+  // A new key goes to every host the name has, so the user is shown all of them.
+  assert.deepEqual(await ask(['b.test'], {}, true), { ask: true, saved: false, hosts: ['a.test', 'b.test'], ...bare });
+
+  // The same header in other letters is the same header, and keeps its format.
+  assert.deepEqual(await ask(['a.test'], { format: 'Token {key}' }), { ask: false, changed: true });
+  assert.deepEqual(await ask(['a.test'], { header: 'x-api-key' }), { ask: false, changed: false });
+  assert.deepEqual(await ask(['a.test'], { format: '{key}' }), { ask: false, changed: true });
+
   // A key replaced in Settings keeps going where it went.
   await setNetworkSecret(storage, 'dev', 'KEY', { value: 'two' });
   assert.deepEqual(await headers(), { 'a.test': { 'X-Api-Key': 'two' } });

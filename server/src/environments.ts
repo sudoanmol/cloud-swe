@@ -153,14 +153,14 @@ type NetworkSecret = StoredEnvironment['networkSecrets'][string];
 
 /** `existing` after a change. `value` is absent while nobody has entered the key. */
 function merged(existing: NetworkSecret | undefined, { value, hosts = [], header, format }: NetworkSecretChange) {
-  // A format belongs to the header it was given for.
-  const keepsFormat = header === undefined || header === existing?.header;
+  const sameHeader = header === undefined || header.toLowerCase() === existing?.header.toLowerCase();
 
   return {
     value: value ?? existing?.value,
     hosts: [...new Set([...(existing?.hosts ?? []), ...hosts])],
-    header: header ?? existing?.header ?? 'Authorization',
-    format: format ?? (keepsFormat ? existing?.format : undefined),
+    header: sameHeader ? (existing?.header ?? 'Authorization') : header,
+    // A format belongs to the header it was given for.
+    format: format ?? (sameHeader ? existing?.format : undefined),
   };
 }
 
@@ -225,7 +225,7 @@ type AccessAnswer =
   | { error: ApiErrorCode }
   // The user has allowed every host already, so nothing waits for them. `changed` says whether the header did.
   | { ask: false; changed: boolean }
-  // The user has to allow `hosts`, and to enter the key unless it is `saved`.
+  // The user has to allow `hosts`, every one the answer lets the key go to, and to enter the key unless it is `saved`.
   | { ask: true; saved: boolean; hosts: string[]; header: string; format: string };
 
 /**
@@ -248,7 +248,8 @@ export async function requestNetworkAccess(
   const { header, format = defaultFormat(header) } = next;
   const existing = newKey ? undefined : stored.networkSecrets[name];
 
-  if (!existing) return { ask: true, saved: false, hosts: access.hosts, header, format };
+  // A new key also goes to the hosts the name already has.
+  if (!existing) return { ask: true, saved: false, hosts: next.hosts, header, format };
   const hosts = access.hosts.filter((host) => !existing.hosts.includes(host));
 
   if (hosts.length > 0) return { ask: true, saved: true, hosts, header, format };
