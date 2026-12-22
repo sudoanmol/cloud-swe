@@ -63,7 +63,8 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-21: with Pi 1.10 an input is still queued, placed and settled the same way,
+  Last confirmed against the code on 2026-12-21: admission in thread.ts no longer writes a Git token into the sandbox,
+  which was never a step here. With Pi 1.10 an input is still queued, placed and settled the same way,
   and a failed run still keeps the inputs behind it by default. The Thread changed only how it watches Pi's commits and
   how many entries a stream reads, neither of them a step here. Earlier (2026-12-15): a cancel names a run ID, and admitCancellation finds its target
   among the pending inputs. A target Pi placed, or the earlier run, takes every pending input with it (CancelAdmit); a

@@ -1,6 +1,6 @@
 /**
  * Path: server/test/fakes.ts
- * Used by: server/test/{anthropic-live.test,catalog-store.test,cut-requests.test,deletion-teardown.test,egress-sync.test,environment-delivery.test,environments.test,git-access.test,message-records.test,network-proxy.test,secret-answer-race.test,server-units.test,supervisor.test}.ts.
+ * Used by: server/test/{anthropic-live.test,catalog-store.test,cut-requests.test,deletion-teardown.test,environment-delivery.test,environments.test,git-repos.test,message-records.test,sandbox-sync.test,secret-answer-race.test,server-units.test,supervisor.test}.ts.
  * Purpose: In-memory stand-ins for Durable Object storage and a stored session, for tests that run without a Worker.
  */
 

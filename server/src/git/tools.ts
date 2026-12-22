@@ -9,12 +9,13 @@ import { ShellInput } from '@cloud-swe/protocol/tools';
 import { defineTool, type ToolRegistration } from '@earendil-works/pi-durable';
 import { obj, opt, str } from '@earendil-works/pi-schema';
 
+import { registerRepo, setBaseRepo, unregisterRepo } from '../repos.ts';
 import { readCommand } from '../sandbox/command-records.ts';
 import { executeCommand } from '../sandbox/commands.ts';
 import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
+import { otherAccountNote } from '../sandbox/sync.ts';
 import { text } from '../tool-result.ts';
 import { creditsCoAuthor, prepareClone } from './clone.ts';
-import { registerRepo, setBaseRepo, unregisterRepo } from './repos.ts';
 
 const CLONE_TIMEOUT_SECONDS = 600;
 
@@ -32,7 +33,7 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
     name: 'git_clone',
     description:
       'Clone a public or private GitHub repository, or any public https repository, into the sandbox and register it for this session. ' +
-      'GitHub clones, fetches and pushes use the session proxy, so do not configure credentials.',
+      "GitHub access is already set up, so do not configure credentials. Private repositories work only for the account the session acts for, the base repository's owner.",
     parameters: cloneSchema,
     // The clone is idempotent: an existing checkout is skipped, and the command reattaches by task.
     replay: 'safe',
@@ -96,12 +97,6 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
 
       const clone = await planned();
 
-      if (!clone) {
-        await release(true);
-
-        return text('Git access is unavailable on this server', true);
-      }
-
       let output = '';
 
       const result = await executeCommand(
@@ -127,8 +122,14 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
 
       await release(failed);
 
-      if (!result.ok || result.value.exitCode !== 0)
-        return text(`Clone failed${result.ok ? '' : ': ' + result.error.message}\n${output}`, true);
+      if (!result.ok || result.value.exitCode !== 0) {
+        const why = failed ? await otherAccountNote(host.storage, url.data) : undefined;
+
+        return text(
+          `Clone failed${result.ok ? '' : ': ' + result.error.message}\n${output}\n${why ?? ''}`.trim(),
+          true,
+        );
+      }
 
       const note = creditsCoAuthor(clone.script) ? '' : ' Nobody has signed in yet, so commits have no co-author.';
 

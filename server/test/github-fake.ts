@@ -1,6 +1,6 @@
 /**
  * Path: server/test/github-fake.ts
- * Used by: server/test/{account.test,egress.test,git-clone-access.test,git-env,git-proxy.test,initial-repo.test,sandbox-reads.test}.ts.
+ * Used by: server/test/{account.test,git-env,github-access.test,initial-repo.test,network-secrets.test,sandbox-reads.test}.ts.
  * Purpose: A fake GitHub backed by real git repositories, for the Git integration tests.
  */
 
@@ -13,7 +13,6 @@ import { promisify } from 'node:util';
 
 import { jwtVerify } from 'jose';
 import { type Request as WorkerRequest, Response as WorkerResponse } from 'miniflare';
-import { z } from 'zod';
 
 const run = promisify(execFile);
 
@@ -23,26 +22,6 @@ const identity = {
   GIT_COMMITTER_NAME: 'Fixture',
   GIT_COMMITTER_EMAIL: 'fixture@example.com',
 };
-
-type Pull = {
-  number: number;
-  title: string;
-  state: 'open' | 'closed';
-  merged: boolean;
-  head: string;
-  sha: string;
-  base: string;
-};
-
-// Every field the fake reads from a request body; anything else is ignored.
-const Body = z.object({
-  title: z.string().optional(),
-  head: z.string().optional(),
-  base: z.string().optional(),
-  sha: z.string().optional(),
-});
-
-type Body = z.infer<typeof Body>;
 
 type Json = string | number | boolean | null | undefined | Json[] | { [key: string]: Json };
 
@@ -58,14 +37,13 @@ const notFound = () => json({ message: 'Not Found' }, 404);
 export class FakeGitHub {
   // Accounts the fake GitHub App is not installed on. Every other account that has a repository is installed.
   readonly notInstalled = new Set<string>();
-  // The account each minted token was for, in order.
-  readonly minted: string[] = [];
+  // Each minted token with the account it is for, in order. One in `expired` is refused, as after its hour.
+  readonly minted: { owner: string; token: string }[] = [];
+  readonly expired = new Set<string>();
+  tokenLifeMs = 3_600_000;
   // The account whose token each GraphQL request carried.
   readonly graphql: string[] = [];
   private readonly owners: string[] = [];
-  // Requests to the App's own endpoints; while `appDown`, each is answered with a 500.
-  appRequests = 0;
-  appDown = false;
   private readonly keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
 
   /** Worker bindings for this fake's GitHub App. */
@@ -76,9 +54,6 @@ export class FakeGitHub {
     };
   }
   readonly calls: string[] = [];
-  readonly gitCalls: string[] = [];
-  readonly gitAuth: (string | null)[] = [];
-  readonly pulls = new Map<number, Pull>();
   readonly privateRepos = new Set<string>();
   // Each repository as `owner/repo`, in creation order, with its push time; null when it was never pushed.
   readonly pushedAt = new Map<string, string | null>();
@@ -86,8 +61,6 @@ export class FakeGitHub {
   repositoriesPerPage = 100;
   // Applies the matching "METHOD path" call, then answers 502 once, as if the response were lost.
   readonly lose: { pattern: RegExp; used: boolean }[] = [];
-  redirectGit = false;
-  refuseGit = 0;
   readonly root: string;
 
   private constructor(root: string) {
@@ -106,16 +79,12 @@ export class FakeGitHub {
     return run('git', ['-C', this.bare(owner, repo), ...args], { env: { ...process.env, ...identity } });
   }
 
-  /** The token of the App's installation on `owner`, covering every repository there. */
-  installationToken(owner: string) {
-    return `ghs_fake_installation_token_${owner}`;
-  }
-
-  /** The account the request's token acts for, in either spelling GitHub accepts (`Bearer` or `token`). */
+  /** The account the request's token acts for, in any spelling GitHub accepts: `Bearer`, `token` or Git's `Basic`. */
   private actor(request: WorkerRequest) {
-    const sent = /^(?:Bearer|token) (.+)$/.exec(request.headers.get('Authorization') ?? '')?.[1];
+    const [, scheme, value = ''] = /^(Bearer|token|Basic) (.+)$/.exec(request.headers.get('Authorization') ?? '') ?? [];
+    const sent = scheme === 'Basic' ? atob(value).replace('x-access-token:', '') : value;
 
-    return this.owners.find((owner) => this.installationToken(owner) === sent);
+    return this.expired.has(sent) ? undefined : this.minted.find(({ token }) => token === sent)?.owner;
   }
 
   /** A bare repo whose `main` has one commit. */
@@ -179,10 +148,6 @@ export class FakeGitHub {
     }
   }
 
-  async hasTag(owner: string, repo: string, tag: string) {
-    return (await this.git(owner, repo, 'tag', '-l', tag)).stdout.trim() === tag;
-  }
-
   count(pattern: RegExp) {
     return this.calls.filter((call) => pattern.test(call)).length;
   }
@@ -195,12 +160,9 @@ export class FakeGitHub {
 
   /** The App's own endpoints accept only a JWT signed with its key. An installation's ID is its account's position. */
   private async app(request: WorkerRequest, url: URL): Promise<WorkerResponse | undefined> {
-    const token = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(url.pathname);
+    const minting = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(url.pathname);
 
-    if (!token && url.pathname !== '/app/installations') return undefined;
-    this.appRequests++;
-
-    if (this.appDown) return json({ message: 'Server Error' }, 500);
+    if (!minting && url.pathname !== '/app/installations') return undefined;
     const jwt = request.headers.get('Authorization')?.replace('Bearer ', '') ?? '';
 
     try {
@@ -209,7 +171,7 @@ export class FakeGitHub {
       return json({ message: 'Bad JWT' }, 401);
     }
 
-    if (!token) {
+    if (!minting) {
       return json(
         this.owners.flatMap((login, index) =>
           this.notInstalled.has(login) ? [] : [{ id: index + 1, account: { login } }],
@@ -217,18 +179,16 @@ export class FakeGitHub {
       );
     }
 
-    const owner = this.owners[Number(token[1]) - 1];
+    const owner = this.owners[Number(minting[1]) - 1];
 
     if (!owner || this.notInstalled.has(owner)) return notFound();
 
     // A token limited to some repositories would name them in the body.
     if ((await request.text()) !== '') return json({ message: 'Unexpected body' }, 422);
-    this.minted.push(owner);
+    const token = `ghs_fake_installation_token_${owner}_${this.minted.length}`;
+    this.minted.push({ owner, token });
 
-    return json(
-      { token: this.installationToken(owner), expires_at: new Date(Date.now() + 3_600_000).toISOString() },
-      201,
-    );
+    return json({ token, expires_at: new Date(Date.now() + this.tokenLifeMs).toISOString() }, 201);
   }
 
   private async api(request: WorkerRequest, url: URL): Promise<WorkerResponse> {
@@ -252,8 +212,7 @@ export class FakeGitHub {
     if (request.method === 'GET' && url.pathname === '/installation/repositories') {
       response = this.installationRepositories(actor, url);
     } else if (url.pathname.startsWith(`/repos/${actor}/`)) {
-      const body = request.method === 'GET' ? {} : Body.parse(await request.json().catch(() => ({})));
-      response = await this.route(request.method, url, body);
+      response = await this.route(request.method, url);
     } else {
       // An installation's token reaches only its own account's repositories.
       return notFound();
@@ -267,86 +226,24 @@ export class FakeGitHub {
     return new WorkerResponse('lost', { status: 502 });
   }
 
-  /** The REST calls a sandbox's `gh` makes in the Docker tests: read a branch, open a pull request and merge it. */
-  private async route(method: string, url: URL, body: Body): Promise<WorkerResponse> {
-    const repo = /^\/repos\/([^/]+)\/([^/]+)(\/.*)$/.exec(url.pathname);
+  /** The one repository call a sandbox's `gh` makes in the Docker tests: read a branch. */
+  private async route(method: string, url: URL): Promise<WorkerResponse> {
+    const [, owner, name, ref] = /^\/repos\/([^/]+)\/([^/]+)\/git\/ref\/heads\/(.+)$/.exec(url.pathname) ?? [];
+    const sha = method === 'GET' && owner && name && ref ? await this.sha(owner, name, ref) : undefined;
 
-    if (!repo?.[1] || !repo[2] || !repo[3]) return notFound();
-    const [, owner, name, rest] = repo;
-    const ref = /^\/git\/ref\/heads\/(.+)$/.exec(rest);
-
-    if (method === 'GET' && ref?.[1]) {
-      const sha = await this.sha(owner, name, ref[1]);
-
-      return sha ? json({ object: { sha } }) : notFound();
-    }
-
-    const pull = (value: Pull) => ({
-      number: value.number,
-      html_url: `https://github.com/${owner}/${name}/pull/${value.number}`,
-      title: value.title,
-      state: value.state,
-      merged: value.merged,
-      body: '',
-      head: { sha: value.sha, ref: value.head },
-      base: { ref: value.base },
-    });
-
-    if (rest === '/pulls' && method === 'POST') {
-      const created: Pull = {
-        number: this.pulls.size + 1,
-        title: body.title ?? '',
-        state: 'open',
-        merged: false,
-        head: body.head ?? '',
-        sha: 'a'.repeat(40),
-        base: body.base ?? '',
-      };
-
-      this.pulls.set(created.number, created);
-
-      return json(pull(created), 201);
-    }
-
-    const merge = /^\/pulls\/(\d+)\/merge$/.exec(rest);
-    const found = merge?.[1] ? this.pulls.get(Number(merge[1])) : undefined;
-
-    if (found && method === 'PUT') {
-      if (found.state !== 'open' || body.sha !== found.sha) return json({ message: 'Head branch was modified' }, 409);
-      found.merged = true;
-      found.state = 'closed';
-
-      return json({ merged: true, sha: 'b'.repeat(40) });
-    }
-
-    return notFound();
+    return sha ? json({ object: { sha } }) : notFound();
   }
 
   private async smartHttp(request: WorkerRequest, url: URL): Promise<WorkerResponse> {
-    this.gitCalls.push(`${request.method} ${url.pathname}${url.search}`);
-    this.gitAuth.push(request.headers.get('Authorization'));
+    const [, owner, repo] = /^\/([^/]+)\/([^/]+?)(?:\.git)?\//.exec(url.pathname) ?? [];
+    const actor = this.actor(request);
+    const pushing = `${url.pathname}${url.search}`.endsWith('git-receive-pack');
 
-    if (this.refuseGit > 0) {
-      this.refuseGit--;
-
-      return new WorkerResponse('rate limited', { status: 429 });
-    }
-
-    if (this.redirectGit) {
-      return new WorkerResponse(null, { status: 302, headers: { Location: 'https://evil.example/x' } });
-    }
-
-    const [, owner, repo] = /^\/([^/]+)\/([^/]+)\.git\//.exec(url.pathname) ?? [];
-    const expected = 'Basic ' + Buffer.from(`x-access-token:${this.installationToken(owner ?? '')}`).toString('base64');
-
-    if (
-      owner &&
-      repo &&
-      this.privateRepos.has(`${owner}/${repo}`) &&
-      request.headers.get('Authorization') !== expected
-    ) {
-      return new WorkerResponse('auth required', { status: 401 });
-    }
+    // GitHub hides a private repository from another account's token, and asks a request without a good one to sign in.
+    if (owner && owner !== actor && (pushing || this.privateRepos.has(`${owner}/${repo}`)))
+      return actor
+        ? new WorkerResponse('Repository not found.', { status: 404 })
+        : new WorkerResponse('auth required', { status: 401 });
 
     const body = Buffer.from(await request.arrayBuffer());
 

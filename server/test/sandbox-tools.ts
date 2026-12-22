@@ -6,7 +6,7 @@
 
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { chown, mkdir, open, realpath, stat } from 'node:fs/promises';
+import { mkdir, open, realpath, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { basename, dirname, resolve } from 'node:path';
 
@@ -14,6 +14,7 @@ import { FileBytes, FileContent, MAX_FILE_BYTES, RemoteFileInfo } from '@cloud-s
 import { z } from 'zod';
 
 import { DockerExecResult } from '../src/workspaces/docker.ts';
+import { networkEnv, setHeaders } from './sandbox-network.ts';
 import { track } from './sandbox-state.ts';
 
 // The Worker's own bounds on what it accepts back.
@@ -22,15 +23,18 @@ const TEXT_LIMIT = FileContent.shape.content.maxLength ?? 0;
 
 const DockerPath = z.strictObject({ path: z.string().min(1).max(4096) });
 
-// `root` exists only on the egress double, which runs as root and spawns user commands as uid 1000.
-const DockerUser = z.literal('root').optional();
+export const DockerCommand = z.strictObject({ command: z.string().min(1).max(100_000) });
 
-export const DockerCommand = z.strictObject({ command: z.string().min(1).max(100_000), user: DockerUser });
+// E2B's limits: hosts with headers per sandbox, and a header value's length.
+const DockerHeaders = z.strictObject({
+  headers: z
+    .record(z.string(), z.record(z.string(), z.string().max(2048)))
+    .refine((headers) => Object.keys(headers).length <= 10),
+});
 
 const DockerFileWrite = z.strictObject({
   path: z.string().min(1).max(4096),
   content: z.string().max(MAX_FILE_BYTES),
-  user: DockerUser,
 });
 
 const DockerExec = DockerCommand.extend({ timeoutMs: z.number().int().positive().max(60_000) });
@@ -60,12 +64,7 @@ async function filePath(root: string, id: string, input: string, writing = false
 
   if (path !== root && !path.startsWith(root + '/')) throw new Error('Path outside workspace');
 
-  if (writing) {
-    const made = await mkdir(dirname(path), { recursive: true });
-
-    // Each new directory, from the first one created down to the parent.
-    for (let dir = dirname(path); made && dir.length >= made.length; dir = dirname(dir)) await own(dir);
-  }
+  if (writing) await mkdir(dirname(path), { recursive: true });
 
   const parent = path === root ? root : await realpath(dirname(path));
 
@@ -74,31 +73,15 @@ async function filePath(root: string, id: string, input: string, writing = false
   return path;
 }
 
-// The egress double runs as root, like E2B's control plane, and runs user work as uid 1000, like E2B's `user`. The
-// plain double runs as that user already and refuses root operations.
-const isRoot = process.getuid?.() === 0;
-
-const USER = { uid: 1000, gid: 1000 };
-
-function spawnAs(user: 'root' | undefined, home: string) {
-  if (user === 'root' && !isRoot) throw new Error('Root operations need the egress double');
-
-  const env = { PATH: process.env.PATH, HOME: user === 'root' ? '/root' : home };
-
-  return isRoot && !user ? { env, ...USER } : { env };
-}
-
-/** Files the server writes for the user stay the user's, as on E2B. */
-async function own(path: string) {
-  if (isRoot) await chown(path, USER.uid, USER.gid);
-}
+// Never the service's own environment, which holds its control-plane token.
+const commandEnv = (id: string, home: string) => ({ PATH: process.env.PATH, HOME: home, ...networkEnv(id) });
 
 /** Runs a short command to its end, like E2B's commands.run. */
-async function exec(root: string, input: ReturnType<typeof DockerExec.parse>) {
+async function exec(id: string, root: string, input: ReturnType<typeof DockerExec.parse>) {
   const child = spawn('bash', ['-lc', input.command], {
-    cwd: input.user === 'root' ? '/' : root,
+    cwd: root,
     stdio: ['ignore', 'pipe', 'ignore'],
-    ...spawnAs(input.user, root),
+    env: commandEnv(id, root),
   });
 
   let stdout = '';
@@ -130,14 +113,13 @@ export async function sandboxTools(
   await stat(root);
 
   if (route === 'commands' && request.method === 'POST') {
-    const { command, user } = DockerCommand.parse(JSON.parse(await boundedBody(request)));
+    const { command } = DockerCommand.parse(JSON.parse(await boundedBody(request)));
 
     const child = spawn('bash', ['-lc', command], {
       cwd: root,
       detached: true,
       stdio: 'ignore',
-      // Never inherit the sandbox service's control-plane capability token.
-      ...spawnAs(user, root),
+      env: commandEnv(id, root),
     });
 
     await new Promise<void>((done, fail) => {
@@ -152,8 +134,15 @@ export async function sandboxTools(
   }
 
   if (route === 'exec' && request.method === 'POST') {
-    const result = await exec(root, DockerExec.parse(JSON.parse(await boundedBody(request))));
+    const result = await exec(id, root, DockerExec.parse(JSON.parse(await boundedBody(request))));
     response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result));
+
+    return;
+  }
+
+  if (route === 'headers' && request.method === 'POST') {
+    setHeaders(id, DockerHeaders.parse(JSON.parse(await boundedBody(request))).headers);
+    response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ written: true }));
 
     return;
   }
@@ -162,7 +151,6 @@ export async function sandboxTools(
     const input = DockerPath.parse(JSON.parse(await boundedBody(request)));
     const path = await filePath(root, id, input.path, true);
     await mkdir(path, { recursive: true, mode: 0o700 });
-    await own(path);
     response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ written: true }));
 
     return;
@@ -170,11 +158,7 @@ export async function sandboxTools(
 
   if (route === 'file' && request.method === 'POST') {
     const input = DockerFileWrite.parse(JSON.parse(await boundedBody(request)));
-    spawnAs(input.user, root);
-    // Root writes platform files outside the workspace, such as /etc/cloud-swe.
-    const path = input.user === 'root' ? resolve('/', input.path) : await filePath(root, id, input.path, true);
-
-    if (input.user === 'root') await mkdir(dirname(path), { recursive: true });
+    const path = await filePath(root, id, input.path, true);
     const file = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW);
 
     try {
@@ -182,8 +166,6 @@ export async function sandboxTools(
     } finally {
       await file.close();
     }
-
-    if (!input.user) await own(path);
 
     response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ written: true }));
 

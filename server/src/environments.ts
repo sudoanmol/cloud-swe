@@ -6,9 +6,11 @@
 
 import type { ApiErrorCode } from '@cloud-swe/protocol';
 import {
+  defaultFormat,
   ENVIRONMENT_LIMITS,
   EnvironmentParams,
   EnvironmentView,
+  headerValue,
   ListEnvironmentsResponse,
   PutEnvironmentRequest,
   SecretParams,
@@ -24,13 +26,15 @@ import { credentialsStub, type Env } from './env.ts';
 import { apiError } from './errors.ts';
 import { hex } from './ids.ts';
 import { type KvLister, type KvReader, type KvWriter, listParsed, readParsed } from './storage.ts';
+import type { HostHeaders } from './workspaces/provider.ts';
 
 type EnvironmentResult = EnvironmentView | { error: ApiErrorCode };
 
-/** What a sandbox may hold: variable values and network-secret placeholders, never a network value. */
-type SandboxView = { variables: Record<string, string>; placeholders: Record<string, string>; hosts: string[] };
-
-type NetworkSwap = { header: string; placeholder: string; value: string };
+/**
+ * What a sandbox may hold: variable values and network-secret placeholders, never a network value. `revision` changes
+ * whenever `networkHeaders` would.
+ */
+type SandboxView = { variables: Record<string, string>; placeholders: Record<string, string>; revision: string };
 
 const PREFIX = 'env:';
 
@@ -41,10 +45,12 @@ function view(stored: StoredEnvironment): EnvironmentView {
     name: stored.name,
     variables: stored.variables,
     networkSecrets: Object.fromEntries(
-      Object.entries(stored.networkSecrets).map(([name, { hosts, header, updatedAt }]) => [
-        name,
-        { hosts, header, updatedAt },
-      ]),
+      Object.entries(stored.networkSecrets).map(
+        ([name, { hosts, header, format = defaultFormat(header), updatedAt }]) => [
+          name,
+          { hosts, header, format, updatedAt },
+        ],
+      ),
     ),
     createdAt: stored.createdAt,
     updatedAt: stored.updatedAt,
@@ -139,17 +145,16 @@ export async function setVariable(
 }
 
 /**
- * Mints the placeholder on first set and keeps it on update, so running processes keep a working key. `ownHost` is the
- * Worker's own host name, which a secret may not name: the proxy would route back into the Worker.
+ * Mints the placeholder on first set and keeps it on update, so running processes keep a working key. A host's header
+ * holds one key, and a sandbox can have headers for a limited number of hosts, so both are refused here, where the
+ * person saving the key can choose which one to give up.
  */
 export async function setNetworkSecret(
   storage: KvReader & KvWriter,
-  ownHost: string | undefined,
   environment: string,
   name: string,
-  { value, hosts, header }: z.output<typeof SetNetworkSecretRequest>,
+  { value, hosts, header, format }: z.output<typeof SetNetworkSecretRequest>,
 ): Promise<EnvironmentResult> {
-  if (ownHost && hosts.includes(ownHost)) return { error: 'invalid_host' };
   const stored = await read(storage, environment);
 
   if (!stored) return { error: 'environment_not_found' };
@@ -161,12 +166,23 @@ export async function setNetworkSecret(
     return { error: 'environment_limit' };
   }
 
+  const others = Object.entries(stored.networkSecrets).flatMap(([other, secret]) => (other === name ? [] : [secret]));
+
+  const taken = others.some(
+    (other) => other.header.toLowerCase() === header.toLowerCase() && other.hosts.some((host) => hosts.includes(host)),
+  );
+
+  if (taken) return { error: 'network_header_conflict' };
+
+  if (new Set([...hosts, ...others.flatMap((other) => other.hosts)]).size > ENVIRONMENT_LIMITS.hosts)
+    return { error: 'network_host_limit' };
+
   const now = new Date().toISOString();
   const placeholder = existing?.placeholder ?? `cloudswe_ph_${name}_${hex(crypto.getRandomValues(new Uint8Array(16)))}`;
 
   return write(storage, {
     ...stored,
-    networkSecrets: { ...stored.networkSecrets, [name]: { value, placeholder, hosts, header, updatedAt: now } },
+    networkSecrets: { ...stored.networkSecrets, [name]: { value, placeholder, hosts, header, format, updatedAt: now } },
     updatedAt: now,
   });
 }
@@ -193,23 +209,19 @@ export async function sandboxView(storage: KvReader, environment: string): Promi
   return {
     variables: Object.fromEntries(Object.entries(stored?.variables ?? {}).map(([name, { value }]) => [name, value])),
     placeholders: Object.fromEntries(secrets.map(([name, { placeholder }]) => [name, placeholder])),
-    hosts: [...new Set(secrets.flatMap(([, secret]) => secret.hosts))].toSorted(),
+    revision: JSON.stringify(secrets.map(([name, { updatedAt }]) => [name, updatedAt])),
   };
 }
 
-/** The swaps for a request to `host`, or null when no network secret allows it. */
-export async function networkSwaps(
-  storage: KvReader,
-  environment: string,
-  host: string,
-): Promise<NetworkSwap[] | null> {
+/** Every network secret as the header it goes in, by host. */
+export async function networkHeaders(storage: KvReader, environment: string): Promise<HostHeaders> {
   const stored = await read(storage, environment);
+  const headers: HostHeaders = {};
 
-  const swaps = Object.values(stored?.networkSecrets ?? {})
-    .filter((secret) => secret.hosts.includes(host))
-    .map(({ header, placeholder, value }) => ({ header, placeholder, value }));
+  for (const secret of Object.values(stored?.networkSecrets ?? {}))
+    for (const host of secret.hosts) headers[host] = { ...headers[host], [secret.header]: headerValue(secret) };
 
-  return swaps.length > 0 ? swaps : null;
+  return headers;
 }
 
 /** Names only, for the agent's prompt. */

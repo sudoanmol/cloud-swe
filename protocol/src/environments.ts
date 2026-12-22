@@ -12,13 +12,15 @@ export const ENVIRONMENT_LIMITS = {
   environments: 20,
   variables: 50,
   networkSecrets: 20,
-  hosts: 10,
+  // Across all of an environment's network secrets: a sandbox can have headers for 10 hosts, and GitHub takes two.
+  hosts: 8,
   hostLength: 253,
   secretNameLength: 128,
   // Agent mutation receipts kept per environment, newest first.
   receipts: 200,
   variableBytes: 4096,
-  networkSecretLength: 8192,
+  // Also the longest header value a sandbox's provider takes, which the key's format counts towards.
+  networkSecretLength: 2048,
 } as const;
 
 export const EnvironmentName = z
@@ -28,16 +30,20 @@ export const EnvironmentName = z
 
 export type EnvironmentName = z.infer<typeof EnvironmentName>;
 
-// Set by the platform in every agent command, so a secret can't shadow them.
-export const TRUST_VARS = [
+const RESERVED_NAMES = new Set([
+  // Set in every sandbox (server/scripts/e2b-template/sandbox-ca.sh), so a secret can't shadow them.
   'NODE_EXTRA_CA_CERTS',
   'REQUESTS_CA_BUNDLE',
   'SSL_CERT_FILE',
   'HTTPLIB2_CA_CERTS',
   'DENO_CERT',
-] as const;
-
-const RESERVED_NAMES = new Set<string>([...TRUST_VARS, 'PATH', 'HOME', 'USER', 'SHELL', 'PWD']);
+  'GRPC_DEFAULT_SSL_ROOTS_FILE_PATH',
+  'PATH',
+  'HOME',
+  'USER',
+  'SHELL',
+  'PWD',
+]);
 
 export const SecretName = z
   .string()
@@ -45,9 +51,8 @@ export const SecretName = z
   .refine((name) => !name.startsWith('CLOUD_SWE_') && !RESERVED_NAMES.has(name), 'That name is reserved');
 
 /**
- * Hosts a network secret may never be sent to through the proxy. GitHub's are the platform's own: Git goes through the
- * Git proxy and the API hosts carry the GitHub App's token. Package registries stay off the proxy so installs never
- * depend on it.
+ * Hosts a network secret may never be sent to. GitHub's are the platform's own and carry the GitHub App's token. A
+ * package registry would get the key with every install.
  */
 export const EXCLUDED_HOSTS = new Set([
   'github.com',
@@ -90,6 +95,32 @@ export const HeaderName = z
   .regex(new RegExp(`^[!#$%&'*+.^_\`|~0-9A-Za-z-]{1,${HEADER_NAME_LENGTH}}$`))
   .default('Authorization');
 
+/**
+ * What the header says around the key: `{key}` stands for the key, `{base64}` for its Base64, as HTTP Basic wants of
+ * `user:password`. The platform writes the whole header, so it must know this. Absent means `defaultFormat`.
+ */
+export const HeaderFormat = z
+  .string()
+  .max(64)
+  .regex(/^[\x20-\x7e]*$/)
+  .refine(
+    (format) => format.split(/\{key\}|\{base64\}/).length === 2,
+    'Use {key} or {base64} once, as in Bearer {key}',
+  );
+
+/** How most APIs take a key: as a bearer token in `Authorization`, and bare in a header of their own. */
+export const defaultFormat = (header: string) => (header.toLowerCase() === 'authorization' ? 'Bearer {key}' : '{key}');
+
+type HeaderParts = { value: string; header: string; format?: string | undefined };
+
+/** The header's whole value, with the key in it. */
+export function headerValue({ value, header, format = defaultFormat(header) }: HeaderParts): string {
+  // Functions, so a `$&` in a key is not a pattern.
+  return format
+    .replace('{key}', () => value)
+    .replace('{base64}', () => btoa(String.fromCharCode(...new TextEncoder().encode(value))));
+}
+
 export const VariableValue = z
   .string()
   .refine((value) => new TextEncoder().encode(value).length <= ENVIRONMENT_LIMITS.variableBytes, 'Value is too long')
@@ -127,6 +158,7 @@ const StoredNetworkSecret = z.strictObject({
   placeholder: Placeholder,
   hosts: SecretHosts,
   header: HeaderName,
+  format: HeaderFormat.optional(),
   updatedAt: Timestamp,
 });
 
@@ -148,7 +180,7 @@ export const EnvironmentView = z.strictObject({
   variables: z.record(SecretName, StoredVariable),
   networkSecrets: z.record(
     SecretName,
-    z.strictObject({ hosts: SecretHosts, header: z.string(), updatedAt: Timestamp }),
+    z.strictObject({ hosts: SecretHosts, header: z.string(), format: z.string(), updatedAt: Timestamp }),
   ),
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -168,11 +200,16 @@ export const PutEnvironmentRequest = z.strictObject({});
 
 export const SetVariableRequest = z.strictObject({ value: VariableValue });
 
-export const SetNetworkSecretRequest = z.strictObject({
-  value: NetworkSecretValue,
-  hosts: SecretHosts,
-  header: HeaderName,
-});
+const HEADER_VALUE = new RegExp(`^[\\x20-\\x7e]{1,${ENVIRONMENT_LIMITS.networkSecretLength}}$`);
+
+export const SetNetworkSecretRequest = z
+  .strictObject({
+    value: NetworkSecretValue,
+    hosts: SecretHosts,
+    header: HeaderName,
+    format: HeaderFormat.optional(),
+  })
+  .refine((secret) => HEADER_VALUE.test(headerValue(secret)), 'The key is too long for a header, or not plain text');
 
 export type SetNetworkSecretRequest = z.input<typeof SetNetworkSecretRequest>;
 
@@ -188,6 +225,7 @@ export const SecretRequest = z.strictObject({
   name: SecretName,
   hosts: SecretHosts,
   header: z.string().min(1).max(HEADER_NAME_LENGTH),
+  format: z.string(),
   reason: z.string().min(1).max(SECRET_REQUEST_LIMITS.reason),
   state: z.enum(['pending', 'provided', 'declined']),
   confirmedHosts: SecretHosts.optional(),
@@ -208,7 +246,9 @@ export const AnswerSecretRequest = z.union([
 export type AnswerSecretRequest = z.infer<typeof AnswerSecretRequest>;
 
 /** How a decided request reads to the model. Names and hosts only. */
-export function secretRequestMessage(request: SecretRequest): string {
+export function secretRequestMessage(
+  request: Pick<SecretRequest, 'name' | 'state' | 'hosts' | 'confirmedHosts'>,
+): string {
   if (request.state === 'declined') {
     return `The user declined to provide the network secret ${request.name}. Don't ask for it again unless they bring it up.`;
   }

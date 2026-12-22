@@ -39,7 +39,7 @@ async function inCheckout(env: ToolsEnv, workspace: WorkspaceRecord, repo: strin
     parts.join(`\nprintf '\\n%s\\n' ${nonce}\n`),
   ].join('\n');
 
-  const { stdout } = await runRemoteCommand(env, workspace, script, undefined, TIMEOUT_MS);
+  const { stdout } = await runRemoteCommand(env, workspace, script, TIMEOUT_MS);
 
   return stdout.split(`\n${nonce}\n`);
 }

@@ -1,72 +1,78 @@
 /**
  * Path: server/test/git-env.ts
- * Used by: server/test/{egress.test,git-clone-access.test,git-proxy.test,github-live.test,initial-repo.test,sandbox-reads.test}.ts.
- * Purpose: A Worker wired to the fake GitHub (or the real one), plus session and sandbox token helpers for the Git tests.
+ * Used by: server/test/{e2b-live.test,github-access.test,github-live.test,initial-repo.test,network-secrets.test,sandbox-reads.test}.ts.
+ * Purpose: A Worker wired to the fake GitHub (or the real one), plus session helpers for the Git tests.
  */
 
 import { mkdtemp, rm } from 'node:fs/promises';
-import { hostname, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout } from 'node:timers/promises';
 
 import { CreateSessionResponse, Session } from '@cloud-swe/protocol';
-import type { Request as WorkerRequest } from 'miniflare';
+import type { Request as WorkerRequest, Response as WorkerResponse } from 'miniflare';
 
 import { FakeGitHub } from './github-fake.ts';
 import { answerTitle, modelAnswer } from './model-answer.ts';
-import { type Call, callApi, type Json, model, runEnded, sandboxFile, sandboxLedger, waitFor } from './rig.ts';
+import { type Call, callApi, type Json, model, runEnded, sandboxLedger, waitFor } from './rig.ts';
 import { forwardOutbound, runtime } from './runtime.ts';
+import { sandboxInternet } from './sandbox-internet.ts';
 
 /**
  * One Worker with a GitHub, a scripted model and the real Docker sandbox. `calls` holds one tool round per model turn.
- * The GitHub is the fake, or the real one's App settings with `forwardOutbound` as its handler.
+ * The GitHub is the fake, or the real one's App settings with `forwardOutbound` as its handler. With the fake, a sandbox
+ * command reaches only it and `elsewhere`, which answers for every other host.
  */
 export async function gitWorker(
-  fake: Pick<FakeGitHub, 'appSettings' | 'handle'>,
-  port: number,
+  fake: Pick<FakeGitHub, 'handle'> & { appSettings: Record<string, string> },
   calls: Call[][] = [],
   bodies: string[] = [],
   settings: Record<string, string> = {},
+  elsewhere?: (request: WorkerRequest) => WorkerResponse,
 ) {
   const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-git-'));
   const sandboxes = sandboxLedger();
 
-  const start = () =>
-    runtime(storage, {
-      bindings: {
-        MODEL_ID: model.id,
-        ANTHROPIC_API_KEY: 'fake-key',
-        PUBLIC_URL: `http://${hostname()}:${port}`,
-        ...fake.appSettings,
-        ...settings,
-      },
-      dev: {
-        outboundService: {
-          type: 'fetcher',
-          handler: async (request: WorkerRequest) => {
-            const host = new URL(request.url).hostname;
+  const internet =
+    fake instanceof FakeGitHub
+      ? await sandboxInternet((request) =>
+          elsewhere && !/(^|\.)github\.com$/.test(new URL(request.url).hostname)
+            ? elsewhere(request)
+            : fake.handle(request),
+        )
+      : undefined;
 
-            if (host === 'api.anthropic.com') {
-              const body = await request.text();
-              const titled = answerTitle(body);
+  const mf = runtime(storage, {
+    bindings: {
+      MODEL_ID: model.id,
+      ANTHROPIC_API_KEY: 'fake-key',
+      ...fake.appSettings,
+      ...settings,
+    },
+    dev: {
+      outboundService: {
+        type: 'fetcher',
+        handler: async (request: WorkerRequest) => {
+          const host = new URL(request.url).hostname;
 
-              if (titled) return titled;
-              bodies.push(body);
+          if (host === 'api.anthropic.com') {
+            const body = await request.text();
+            const titled = answerTitle(body);
 
-              return modelAnswer(model.id, calls.shift() ?? []);
-            }
+            if (titled) return titled;
+            bodies.push(body);
 
-            if (host === 'api.github.com' || host === 'github.com') return fake.handle(request);
-            sandboxes.note(request.method, request.url, request.headers.get('authorization'));
+            return modelAnswer(model.id, calls.shift() ?? []);
+          }
 
-            return forwardOutbound(request);
-          },
+          if (host === 'api.github.com' || host === 'github.com') return fake.handle(request);
+          sandboxes.note(request.method, request.url, request.headers.get('authorization'));
+
+          return forwardOutbound(internet ? internet.connected(request) : request);
         },
       },
-      listen: { host: '0.0.0.0', port },
-    });
+    },
+  });
 
-  let mf = start();
   const base = await mf.ready;
 
   const api = (path: string, method?: string, body?: Json) => callApi(base, path, method, body);
@@ -79,41 +85,22 @@ export async function gitWorker(
     close: async () => {
       await mf.dispose();
       await sandboxes.deleteAll();
+      internet?.close();
       await rm(storage, { recursive: true, force: true });
 
       if (fake instanceof FakeGitHub) await rm(fake.root, { recursive: true, force: true });
-    },
-    /** Stops the Worker, runs `whileDown` against its stored files, and starts it again on the same port. */
-    restart: async (whileDown: () => Promise<void>) => {
-      await mf.dispose();
-      await whileDown();
-
-      // The old process can hold the fixed port for a moment, and the new one then exits on start.
-      for (let attempt = 0; ; attempt++) {
-        mf = start();
-
-        try {
-          await mf.ready;
-
-          return;
-        } catch (error) {
-          await mf.dispose().catch(() => undefined);
-
-          if (attempt === 20) throw error;
-          await setTimeout(250);
-        }
-      }
     },
   };
 }
 
 type Api = Awaited<ReturnType<typeof gitWorker>>['api'];
 
-export async function createSession(api: Api, repo?: string, template = 'base') {
+export async function createSession(api: Api, repo?: string, template = 'base', environment?: string) {
   const request = {
     operationId: crypto.randomUUID(),
     template,
     model,
+    ...(environment && { environment }),
   };
 
   const created = await api('/v1/sessions', 'POST', repo ? { ...request, repo: { url: repo } } : request);
@@ -138,9 +125,4 @@ export async function send(api: Api, sessionId: string, text: string) {
 
 export function settled(api: Api, sessionId: string) {
   return waitFor(() => getSession(api, sessionId), runEnded);
-}
-
-/** The capability token the sandbox's Git config sends to the proxy. */
-export async function gitToken(workspaceId: string): Promise<string> {
-  return /Bearer ([0-9a-f]{64})/.exec((await sandboxFile(workspaceId, '.cloud-swe/git.config')) ?? '')?.[1] ?? '';
 }

@@ -14,7 +14,7 @@ import { Request as WorkerRequest, Response as WorkerResponse } from 'miniflare'
 import { z } from 'zod';
 
 import type { Env } from '../src/env.ts';
-import { registerRepo } from '../src/git/repos.ts';
+import { registerRepo } from '../src/repos.ts';
 import { failureMessage } from '../src/sessions/failures.ts';
 import { sessionModels } from '../src/sessions/models.ts';
 import { writeTitle } from '../src/sessions/title.ts';

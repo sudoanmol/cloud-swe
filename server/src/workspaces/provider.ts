@@ -1,6 +1,6 @@
 /**
  * Path: server/src/workspaces/provider.ts
- * Used by: server/src/sandbox/remote.ts, server/src/workspaces/{docker,e2b,index}.ts.
+ * Used by: server/src/environments.ts, server/src/sandbox/{remote,sync}.ts, server/src/workspaces/{docker,e2b,index}.ts.
  * Purpose: The file and command interface each sandbox provider implements, and the helpers the providers share.
  */
 
@@ -9,22 +9,27 @@ import { Buffer } from 'node:buffer';
 import type { RemoteFileInfo } from '@cloud-swe/protocol/tools';
 import { FileError } from '@earendil-works/pi-durable/env';
 
-// Platform setup outside the agent's commands, such as the network-secret daemon, runs as root.
-export type RemoteUser = 'root' | undefined;
-
 type ExecResult = { exitCode: number; stdout: string };
 
 /** A sandbox as its provider lists it. `catalogId` is the Catalog that created it; older sandboxes carry none. */
 export type ListedSandbox = { sandboxId: string; catalogId: string | undefined; startedAt: number };
 
+/**
+ * Headers by host, set on every HTTPS request a sandbox sends there and replacing what the request carried. The host is
+ * exact, or `*.` and a domain for every name under it; an exact one wins.
+ */
+export type HostHeaders = Record<string, Record<string, string>>;
+
 export interface SandboxApi {
   readText(path: string, signal: AbortSignal): Promise<string>;
   readBytes(path: string, signal: AbortSignal): Promise<Uint8Array>;
-  write(path: string, content: string, signal: AbortSignal, user: RemoteUser): Promise<void>;
+  write(path: string, content: string, signal: AbortSignal): Promise<void>;
   mkdir(path: string, signal: AbortSignal): Promise<void>;
   info(path: string, signal: AbortSignal): Promise<ReturnType<typeof RemoteFileInfo.parse>>;
   dispatch(command: string, signal: AbortSignal): Promise<void>;
-  exec(command: string, user: RemoteUser, timeoutMs: number, signal: AbortSignal): Promise<ExecResult>;
+  exec(command: string, timeoutMs: number, signal: AbortSignal): Promise<ExecResult>;
+  /** Replaces every host's headers at once. They live at the provider, so nothing in the sandbox can read them. */
+  setHeaders(headers: HostHeaders, signal: AbortSignal): Promise<void>;
 }
 
 export async function boundedBytes(body: ReadableStream<Uint8Array>, limit: number): Promise<Buffer> {

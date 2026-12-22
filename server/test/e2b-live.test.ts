@@ -1,7 +1,7 @@
 /**
  * Path: server/test/e2b-live.test.ts
  * Used by: bun run test.
- * Purpose: Exercises the real E2B adapter and its lifecycle, the network token's refusal while a real sandbox is paused, and a background command across pauses and a stop while paused; runs only with bun run test --e2b, and is billed.
+ * Purpose: Exercises the real E2B adapter and its lifecycle, a network secret's header on a real sandbox before and after a pause, and a background command across pauses and a stop while paused; runs only with bun run test --e2b, and is billed.
  */
 
 import assert from 'node:assert/strict';
@@ -19,9 +19,7 @@ import { SessionCreation, WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import type { ToolCall } from '@earendil-works/pi-ai';
 import { Sandbox } from 'e2b';
 import { Effect } from 'effect';
-import { Response as WorkerResponse } from 'miniflare';
 
-import { EGRESS_PATHS, NONCE_HEADER, TOKEN_HEADER } from '../src/sandbox/egress-daemon.ts';
 import { dispatchRemoteCommand, readRemoteFile, remoteFileInfo } from '../src/sandbox/remote.ts';
 import { supervisorCommand } from '../src/sandbox/runner.ts';
 import {
@@ -34,6 +32,7 @@ import {
   resumeWorkspace,
   waitForWorkspace,
 } from '../src/workspaces/index.ts';
+import { createSession, gitWorker, send, settled } from './git-env.ts';
 import { answerTitle, modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
 import { callApi, headers, type Json, model, runEnded, waitFor } from './rig.ts';
@@ -50,6 +49,10 @@ import {
 // Billed: runs only with WORKSPACE_BACKEND=e2b, and every sandbox it creates is deleted.
 const live = process.env.WORKSPACE_BACKEND === 'e2b';
 const apiKey = process.env.E2B_API_KEY;
+
+// Another template than the live one, to try a change to it first.
+const E2B_TEMPLATE = process.env.E2B_TEMPLATE || 'cloud-swe';
+
 const env = { E2B_API_KEY: apiKey, WORKSPACE_BACKEND: 'e2b' } as const;
 const run = <Value, Failure>(effect: Effect.Effect<Value, Failure>) => Effect.runPromise(effect);
 const signal = () => AbortSignal.timeout(20_000);
@@ -87,7 +90,7 @@ test(
   { skip: !live, timeout: 300_000 },
   async () => {
     // The real template, built by bun run --cwd server e2b:template.
-    const creation = creationFor('cloud-swe');
+    const creation = creationFor(E2B_TEMPLATE);
     const sandboxId = await run(provisionWorkspace(env, creation, catalogId));
 
     const workspace = WorkspaceRecord.parse({
@@ -216,7 +219,7 @@ test(
     const mf = runtime(storage, {
       bindings: {
         WORKSPACE_BACKEND: 'e2b',
-        WORKSPACE_TEMPLATES: 'cloud-swe',
+        WORKSPACE_TEMPLATES: E2B_TEMPLATE,
         MODEL_ID: model.id,
         ANTHROPIC_API_KEY: 'fake-key',
         // Fast enough that a test sees both renewals: three intervals is the deadline of an active run.
@@ -250,7 +253,7 @@ test(
 
       const created = await post('/v1/sessions', {
         operationId: crypto.randomUUID(),
-        template: 'cloud-swe',
+        template: E2B_TEMPLATE,
         model,
       });
 
@@ -420,110 +423,58 @@ test(
 );
 
 test(
-  'a paused E2B sandbox refuses its network token without waking, and a message restores it',
-  { skip: !live, timeout: 300_000 },
+  "a real sandbox's requests get the network secret and the browser and certificates its template promises, before and after a pause",
+  { skip: !live, timeout: 180_000 },
   async () => {
-    const storage = await mkdtemp(join(tmpdir(), 'cloud-swe-e2b-net-'));
-    const host = 'api.fakeprovider.test';
-    const calls = [[{ id: 'sync', name: 'bash', arguments: { command: 'true' } }]];
-
-    const mf = runtime(storage, {
-      bindings: {
-        WORKSPACE_BACKEND: 'e2b',
-        WORKSPACE_TEMPLATES: 'cloud-swe',
-        MODEL_ID: model.id,
-        ANTHROPIC_API_KEY: 'k',
-      },
-      dev: {
-        outboundService: {
-          type: 'fetcher',
-          handler: async (request) => {
-            const { hostname } = new URL(request.url);
-
-            if (hostname === host) return new WorkerResponse('ok');
-
-            return hostname === 'api.anthropic.com'
-              ? (answerTitle(await request.text()) ?? modelAnswer(model.id, calls.shift() ?? []))
-              : forwardOutbound(request);
-          },
-        },
-      },
-    });
-
-    let sandboxId: string | undefined;
+    const calls: ToolCall[][] = [];
+    const bodies: string[] = [];
+    const settings = { WORKSPACE_BACKEND: 'e2b', WORKSPACE_TEMPLATES: E2B_TEMPLATE };
+    // `runtime`'s App key isn't a real one, so GitHub can't be asked and the rules hold the network secret alone.
+    const worker = await gitWorker({ appSettings: {}, handle: forwardOutbound }, calls, bodies, settings);
+    const { api } = worker;
     let workspaceId: string | undefined;
 
     try {
-      const base = await mf.ready;
-      const api = (path: string, method?: string, body?: Json) => callApi(base, path, method, body);
+      // An echo service answers with the headers it received. The value is made up.
+      const value = 'sk-made-up-value';
       await api('/v1/environments/dev', 'PUT', {});
-      await api('/v1/environments/dev/network-secrets/KEY', 'PUT', { value: 'sk-live-value', hosts: [host] });
+      await api('/v1/environments/dev/network-secrets/KEY', 'PUT', { value, hosts: ['postman-echo.com'] });
+      const session = await createSession(api, undefined, E2B_TEMPLATE, 'dev');
+      workspaceId = session.workspace.id;
 
-      const created = await api('/v1/sessions', 'POST', {
-        operationId: crypto.randomUUID(),
-        template: 'cloud-swe',
-        environment: 'dev',
-        model,
-      });
+      const run = async (command: string) => {
+        calls.push([{ type: 'toolCall', id: crypto.randomUUID(), name: 'bash', arguments: { command } }]);
+        await send(api, session.id, 'Run it');
+        assert.equal((await settled(api, session.id)).run.kind, 'completed');
 
-      assert.equal(created.status, 201, await created.clone().text());
-      const session = CreateSessionResponse.parse(await created.json()).session;
-
-      // A fresh command syncs the environment, which installs the daemon and its config with the token.
-      const message = async (text: string) => {
-        const sent = await api(
-          `/v1/sessions/${session.id}/conversations/${session.activeConversationId}/messages`,
-          'POST',
-          {
-            operationId: crypto.randomUUID(),
-            text,
-          },
-        );
-
-        assert.equal(sent.status, 202, await sent.clone().text());
-        const { runId } = OperationReceipt.parse(await sent.json());
-
-        const ended = await waitFor(
-          async () => Session.parse(await (await api(`/v1/sessions/${session.id}`)).json()),
-          (current) => runEnded(current) && 'runId' in current.run && current.run.runId === runId,
-          120_000,
-        );
-
-        assert.equal(ended.run.kind, 'completed', JSON.stringify(ended.run));
+        return toolResults(bodies.at(-1) ?? '').at(-1)?.output ?? '';
       };
 
-      await message('Sync the environment');
-      workspaceId = session.workspace.id;
-      sandboxId = await sandboxOf(workspaceId);
+      const url = 'https://postman-echo.com/get';
+
+      const requests = [
+        `curl -sS ${url} -H "Authorization: Bearer $KEY"`,
+        `node -e "fetch('${url}').then((r) => r.text()).then(console.log)"`,
+        `python3 -c "import urllib.request as u; print(u.urlopen(u.Request('${url}', headers={'User-Agent': 'curl'})).read())"`,
+      ];
+
+      const checks = [...requests, 'ls "$PLAYWRIGHT_BROWSERS_PATH"', 'grep -rl sk-made-up "$HOME" /tmp || echo clean'];
+      const output = await run(checks.join('; echo; '));
+      assert.equal(output.split(`Bearer ${value}`).length - 1, requests.length, output);
+      assert.match(output, /chromium-\d+/);
+      assert.match(output, /clean/);
+
+      const sandboxId = await sandboxOf(workspaceId);
       assert.ok(sandboxId, 'the session has a sandbox');
-
-      // The agent can read the token with sudo; this is that copy, used from outside.
-      const sandbox = await Sandbox.connect(sandboxId, { apiKey });
-      const { token } = JSON.parse(await sandbox.files.read(EGRESS_PATHS.config, { user: 'root' }));
-
-      const net = async () =>
-        (
-          await fetch(new URL(`/net/${session.id}/${host}/echo`, base), {
-            headers: { [TOKEN_HEADER]: token, [NONCE_HEADER]: 'ab'.repeat(16) },
-          })
-        ).status;
-
-      assert.equal(await net(), 200);
-
       assert.equal(await Sandbox.pause(sandboxId, { apiKey }), true);
       // A cached `running` is trusted for up to 15 s.
-      await waitFor(net, (status) => status === 401);
-      assert.equal((await Sandbox.getInfo(sandboxId, { apiKey })).state, 'paused', 'refusing never resumed it');
-
-      await message('Resume');
-      assert.equal(await net(), 200);
+      await setTimeout(16_000);
+      assert.ok((await run(`curl -sS ${url}`)).includes(`Bearer ${value}`), 'the headers survive a pause');
     } finally {
-      // A lookup that failed above is tried again, so a sandbox that listed late is still deleted.
-      sandboxId ??= workspaceId === undefined ? undefined : await sandboxOf(workspaceId);
+      const sandboxId = workspaceId === undefined ? undefined : await sandboxOf(workspaceId);
 
       if (sandboxId) await Sandbox.kill(sandboxId, { apiKey });
-      await mf.dispose();
-      await rm(storage, { recursive: true, force: true });
+      await worker.close();
     }
   },
 );
@@ -546,7 +497,7 @@ test(
     const mf = runtime(storage, {
       bindings: {
         WORKSPACE_BACKEND: 'e2b',
-        WORKSPACE_TEMPLATES: 'cloud-swe',
+        WORKSPACE_TEMPLATES: E2B_TEMPLATE,
         MODEL_ID: model.id,
         ANTHROPIC_API_KEY: 'k',
         KEEPALIVE_INTERVAL_SECONDS: String(KEEPALIVE_SECONDS),
@@ -577,7 +528,7 @@ test(
 
       const created = await api('/v1/sessions', 'POST', {
         operationId: crypto.randomUUID(),
-        template: 'cloud-swe',
+        template: E2B_TEMPLATE,
         model,
       });
 

@@ -1,7 +1,7 @@
 /**
  * Path: server/src/ids.ts
- * Used by: server/src/{auth,environments,follow-ups}.ts, server/src/git/access.ts, server/src/sandbox/{background,egress}.ts, server/src/tools/{environment,questions,secret-requests}.ts.
- * Purpose: Hashes, random capability tokens, constant-time secret comparisons and deterministic UUIDs, so a replayed tool call or a repeated decision names the same record and message operation.
+ * Used by: server/src/{auth,environments,follow-ups}.ts, server/src/sandbox/{background,sync}.ts, server/src/tools/{environment,questions,secret-requests}.ts.
+ * Purpose: Hashes, constant-time secret comparisons and deterministic UUIDs, so a replayed tool call or a repeated decision names the same record and message operation.
  */
 
 import { Buffer } from 'node:buffer';
@@ -15,9 +15,6 @@ const digest = async (text: string) =>
 export async function sha256(text: string): Promise<string> {
   return hex(await digest(text));
 }
-
-/** 256 random bits as hex: a capability a sandbox holds for one session. */
-export const randomToken = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 
 /** Compares two secrets in constant time. */
 export function sameSecret(given: string, expected: string): boolean {

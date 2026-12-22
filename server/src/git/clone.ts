@@ -1,7 +1,7 @@
 /**
  * Path: server/src/git/clone.ts
  * Used by: server/src/git/tools.ts, server/src/sessions/setup.ts.
- * Purpose: Builds the sandbox script that clones a registered repo, makes the app's bot the commit author and credits the signed-in account as co-author, prepares Git access for it, and registers and starts the repo requested at session creation.
+ * Purpose: Builds the sandbox script that clones a registered repo, makes the app's bot the commit author and credits the signed-in account as co-author, and registers and starts the repo requested at session creation.
  */
 
 import type { GitIdentity } from '@cloud-swe/protocol/credentials';
@@ -10,12 +10,12 @@ import type { WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import type { z } from 'zod';
 
 import { credentialsStub } from '../env.ts';
+import { registerRepo } from '../repos.ts';
 import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
 import { dispatchRemoteCommand, sandboxRoot } from '../sandbox/remote.ts';
+import { syncSandbox } from '../sandbox/sync.ts';
 import { quote } from '../shell.ts';
 import type { KvReader, KvWriter } from '../storage.ts';
-import { ensureGitAccess, GIT_HELPER } from './access.ts';
-import { registerRepo } from './repos.ts';
 
 /** GitHub links commits to the app's bot through this address; the number is the bot account's user ID. */
 const BOT_NAME = 'cloud-swe[bot]';
@@ -35,35 +35,28 @@ function coAuthorHook(identity: GitIdentity): string {
 }
 
 /**
- * Everything is single-quoted and inputs are already validated by the protocol schemas. The global include holds the
- * session's remote helper, and a GitHub checkout's `origin` names it, so every later `git fetch` and `git push` there
- * goes through the session's proxy while `git remote -v` still shows github.com, which is where `gh` looks.
+ * Everything is single-quoted and inputs are already validated by the protocol schemas. Git needs no credentials set up:
+ * the sandbox's provider adds the GitHub App's token to every request to github.com (sandbox/sync.ts).
  * Cloning is skipped when the checkout exists, so a replay or a retry is harmless; a clone that is still running or was
  * killed leaves no checkout.
  * The hook keeps the co-author credit on every commit, whatever command the agent commits with. It is also registered as
  * a config-defined hook (Git 2.54+), which still runs when a tool such as husky moves `core.hooksPath`; when both run,
  * `addIfDifferent` adds the line once.
  */
-export function cloneScript(input: CloneTarget & { configPath: string; identity?: GitIdentity }): string {
+export function cloneScript(input: CloneTarget & { identity?: GitIdentity }): string {
   const path = quote(input.path);
   const hooks = `${input.path}/.git/hooks`;
-  // Other hosts are public and cloned directly.
-  const helper = input.url.startsWith('https://github.com/') ? `remote.origin.vcs ${GIT_HELPER}` : undefined;
 
   return [
     'set -e',
-    // Replaces only this include, never the other includes the sandbox's global config holds.
-    `git config --global --fixed-value --replace-all include.path ${quote(input.configPath)} ${quote(input.configPath)}`,
     `if [ ! -d ${path}/.git ]; then`,
     // Cloned beside the checkout and moved into place whole, so a clone still running never looks done.
     `  mkdir -p -- "$(dirname -- ${path})"`,
     `  staging=$(mktemp -d ${quote(input.path + '.cloning.')}XXXXXX)`,
     `  trap 'rm -rf "$staging"' EXIT`,
-    `  GIT_TERMINAL_PROMPT=0 git clone${helper ? ` -c ${helper.replace(' ', '=')}` : ''}${input.branch ? ' --branch ' + quote(input.branch) : ''} -- ${quote(input.url)} "$staging"`,
+    `  GIT_TERMINAL_PROMPT=0 git clone${input.branch ? ' --branch ' + quote(input.branch) : ''} -- ${quote(input.url)} "$staging"`,
     `  [ -d ${path}/.git ] || mv -T "$staging" ${path}`,
     'fi',
-    // Also a checkout made before the helper existed.
-    ...(helper ? [`git -C ${path} config ${helper}`] : []),
     `git -C ${path} config user.name ${quote(BOT_NAME)}`,
     `git -C ${path} config user.email ${quote(BOT_EMAIL)}`,
     ...(input.identity
@@ -79,23 +72,14 @@ export function cloneScript(input: CloneTarget & { configPath: string; identity?
   ].join('\n');
 }
 
-/**
- * Makes the sandbox's Git access current and builds the clone command and the directory it runs in; undefined when Git
- * access is unavailable.
- */
+/** The clone command and the directory it runs in. */
 export async function prepareClone(host: ToolHost, workspace: WorkspaceRecord, target: CloneTarget) {
-  const root = await sandboxRoot(host.env, workspace);
-  let configPath: string;
+  const [root, identity] = await Promise.all([
+    sandboxRoot(host.env, workspace),
+    credentialsStub(host.env).githubIdentity(),
+  ]);
 
-  try {
-    configPath = await ensureGitAccess(host, workspace, root);
-  } catch {
-    return undefined;
-  }
-
-  const identity = await credentialsStub(host.env).githubIdentity();
-
-  return { root, script: cloneScript({ ...target, configPath, identity }) };
+  return { root, script: cloneScript({ ...target, identity }) };
 }
 
 type Repo = z.output<typeof InitialRepo>;
@@ -110,7 +94,7 @@ function directory(repo: Repo): string {
 }
 
 /**
- * Registration is the session's inventory and the agent's context, not the proxy's authorization; it joins the
+ * Registration is the session's inventory and the agent's context, not an authorization; it joins the
  * transaction that writes the session so the session never exists without its repository.
  */
 export async function registerInitialRepo(storage: KvReader & KvWriter, repo: Repo): Promise<void> {
@@ -125,15 +109,15 @@ export async function startInitialClone(host: ToolHost, repo: Repo): Promise<voi
   try {
     const workspace = await toolWorkspace(host);
     const clone = await prepareClone(host, workspace, { url: repo.url, path: directory(repo), branch: repo.branch });
+    // A private repository needs the GitHub App's token in place first.
+    await syncSandbox(host, workspace);
 
-    if (clone) {
-      await dispatchRemoteCommand(
-        host.env,
-        workspace,
-        `cd ${quote(clone.root)}\n${clone.script}`,
-        AbortSignal.timeout(10_000),
-      );
-    }
+    await dispatchRemoteCommand(
+      host.env,
+      workspace,
+      `cd ${quote(clone.root)}\n${clone.script}`,
+      AbortSignal.timeout(10_000),
+    );
   } catch {
     // The repo stays registered; the agent can clone it with git_clone.
   }

@@ -59,6 +59,8 @@ export const ApiErrorCode = z.enum([
   // One name can't be both a variable and a network secret in an environment.
   'secret_name_conflict',
   'invalid_host',
+  'network_host_limit',
+  'network_header_conflict',
   // The agent's environment tool on a session created without an environment.
   'no_environment',
   'unknown_model',
@@ -492,8 +494,6 @@ export type RewindRequest = z.infer<typeof RewindRequest>;
 export type RewindReceipt = z.infer<typeof RewindReceipt>;
 
 export type PageQuery = z.infer<typeof PageQuery>;
-
-export type ListSessionsQuery = z.infer<typeof ListSessionsQuery>;
 
 export type Snapshot = z.infer<typeof Snapshot>;
 

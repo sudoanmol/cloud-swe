@@ -89,7 +89,7 @@ export async function listDirectory(
     list('! -type d'),
   ].join('\n');
 
-  const { stdout } = await runRemoteCommand(env, workspace, script, undefined, TIMEOUT_MS);
+  const { stdout } = await runRemoteCommand(env, workspace, script, TIMEOUT_MS);
 
   if (!stdout.startsWith('ok\n')) return failure('path_not_found');
   const found = entries(stdout.slice(3).split('\0'), path);
@@ -122,7 +122,7 @@ export async function searchFiles(
     'printf \'status\\t%s\\0\' "${PIPESTATUS[0]}"',
   ].join('\n');
 
-  const { stdout } = await runRemoteCommand(env, workspace, script, undefined, TIMEOUT_MS);
+  const { stdout } = await runRemoteCommand(env, workspace, script, TIMEOUT_MS);
   const records = stdout.split('\0').filter((record) => record !== '');
   const timedOut = records.at(-1) === 'status\t124';
 
@@ -166,7 +166,7 @@ export async function readFileText(
     `head -c ${FILE_LIMITS.textBytes + 1} -- "$real" | base64 -w 0`,
   ].join('\n');
 
-  const { stdout } = await runRemoteCommand(env, workspace, script, undefined, TIMEOUT_MS);
+  const { stdout } = await runRemoteCommand(env, workspace, script, TIMEOUT_MS);
   const [header = '', encoded = ''] = stdout.split('\n');
   const [status, size = ''] = header.split('\t');
 

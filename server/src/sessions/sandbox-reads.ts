@@ -8,12 +8,11 @@ import type { ChangesQuery } from '@cloud-swe/protocol/changes';
 import type { WorkspaceRecord } from '@cloud-swe/protocol/storage';
 
 import { failure, logFault, type Result } from '../errors.ts';
-import { refreshGitAccessIfNeeded } from '../git/access.ts';
 import { readChanges, readRefs } from '../git/changes.ts';
-import { readRepos } from '../git/repos.ts';
-import { refreshNetworkAccessIfNeeded } from '../sandbox/egress.ts';
+import { readRepos } from '../repos.ts';
 import { listDirectory, readFileText, searchFiles } from '../sandbox/files.ts';
 import { type ToolHost, withClientActivity } from '../sandbox/host.ts';
+import { renewGitHubAccess } from '../sandbox/sync.ts';
 import { requireSession } from '../thread-store.ts';
 import { sandboxLimitParams } from '../workspaces/settings.ts';
 
@@ -56,14 +55,12 @@ function run(host: ToolHost, workspace: WorkspaceRecord, read: SandboxRead): Pro
  * idle TTL from then. A deleted sandbox is never replaced here. Each read is one command in the sandbox and keeps it
  * billed, so a client must not poll these.
  *
- * A wake after a long pause can find the network and Git tokens expired, and the processes it resumed still use them,
- * so a token near expiry is renewed alongside the read. A renewal that fails never fails the read.
+ * A wake after a long pause can find the GitHub token expired, and the processes it resumed still use it, so a token
+ * near expiry is renewed alongside the read. A renewal that fails never fails the read.
  */
 export async function sandboxRead(host: ToolHost, read: SandboxRead): Promise<Result<unknown>> {
   const done = await withClientActivity(host, async (workspace) => {
-    const renewed = Promise.all([refreshNetworkAccessIfNeeded(host), refreshGitAccessIfNeeded(host)]).catch(
-      () => undefined,
-    );
+    const renewed = renewGitHubAccess(host).catch(() => undefined);
 
     try {
       return await run(host, workspace, read);

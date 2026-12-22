@@ -108,7 +108,6 @@ export async function checkSandboxAdapter(env: ToolsEnv, workspace: WorkspaceRec
     env,
     workspace,
     'pwd -P; printf \'a\\0\' | head -z -n 1 | base64 -w 0; true | false; echo " ${PIPESTATUS[1]}"',
-    undefined,
     10_000,
   );
 

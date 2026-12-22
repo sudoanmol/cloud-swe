@@ -20,6 +20,7 @@ function pendingRequest() {
     name: 'KEY',
     hosts: ['api.example.test'],
     header: 'Authorization',
+    format: 'Bearer {key}',
     reason: 'Call the API',
     state: 'pending',
     createdAt: new Date().toISOString(),

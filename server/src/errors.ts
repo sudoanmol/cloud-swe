@@ -1,10 +1,11 @@
 /**
  * Path: server/src/errors.ts
- * Used by: server/src/{account,auth,credentials,environments,follow-ups,index,polling-job}.ts, server/src/git/{changes,proxy}.ts, server/src/sandbox/files.ts, server/src/sessions/{attachments,background,cancellation,catalog,compaction,conversations,create,deletion,events,file-deletes,messages,routes,sandbox-reads,summary,thread,title,tool-images,transcript,workspace-lifecycle,workspace-ready}.ts, server/src/tools/{environment,questions,secret-requests}.ts, server/src/workspaces/settings.ts.
+ * Used by: server/src/{account,auth,credentials,environments,follow-ups,index,polling-job}.ts, server/src/git/changes.ts, server/src/sandbox/files.ts, server/src/sessions/{attachments,background,cancellation,catalog,compaction,conversations,create,deletion,events,file-deletes,messages,routes,sandbox-reads,summary,thread,title,tool-images,transcript,workspace-lifecycle,workspace-ready}.ts, server/src/tools/{environment,questions,secret-requests}.ts, server/src/workspaces/settings.ts.
  * Purpose: The only place API errors are defined: wire code (the key), HTTP status and the message a client shows a person. Add API errors here and nowhere else. Also the Result domain code returns instead of a response, and the rendering of both as responses.
  */
 
 import { ApiError, type ApiErrorCode } from '@cloud-swe/protocol';
+import { ENVIRONMENT_LIMITS } from '@cloud-swe/protocol/environments';
 import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 
@@ -34,6 +35,15 @@ const API_ERRORS = {
     message: 'That name is already used by the other kind of secret in this environment. Pick another name.',
   },
   invalid_host: { status: 400, message: "Network secrets can't be sent to that host. Use the API's own host name." },
+  network_host_limit: {
+    status: 409,
+    message: `An environment's network secrets can cover ${ENVIRONMENT_LIMITS.hosts} hosts in all. Store the key that matters least as a normal secret instead, which the agent can read.`,
+  },
+  network_header_conflict: {
+    status: 409,
+    message:
+      'Another network secret already goes to that host in the same header. Replace that one, or store this key as a normal secret, which the agent can read.',
+  },
   no_environment: {
     status: 409,
     message: 'This session has no environment. Start a session with an environment to store secrets.',

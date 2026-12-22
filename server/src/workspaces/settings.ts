@@ -1,6 +1,6 @@
 /**
  * Path: server/src/workspaces/settings.ts
- * Used by: server/src/auth.ts, server/src/git/proxy.ts, server/src/sandbox/{background,command-lifecycle,command-records}.ts, server/src/sessions/{create,keep-alive,sandbox-reads,thread,title,workspace-lifecycle,workspace-ready}.ts, server/src/workspaces/e2b.ts.
+ * Used by: server/src/auth.ts, server/src/sandbox/{background,command-lifecycle,command-records}.ts, server/src/sessions/{create,keep-alive,sandbox-reads,thread,title,workspace-lifecycle,workspace-ready}.ts, server/src/workspaces/e2b.ts.
  * Purpose: The optional lifecycle and timing numbers from the environment, parsed once with their production defaults.
  */
 
@@ -35,29 +35,6 @@ export function workspaceSettings(env: Pick<Env, keyof z.input<typeof Settings>>
   };
 }
 
-const DEFAULT_GIT_RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 30_000] as const;
-
-const DelayList = z
-  .string()
-  .optional()
-  .transform((raw, ctx): readonly number[] => {
-    if (raw === undefined) return DEFAULT_GIT_RETRY_DELAYS_MS;
-
-    const parts = raw
-      .split(',')
-      .map((item) => item.trim())
-      .filter(Boolean)
-      .map(Number);
-
-    if (parts.length === 0 || parts.some((ms) => !Number.isInteger(ms) || ms <= 0)) {
-      ctx.addIssue({ code: 'custom', message: 'GIT_RETRY_DELAYS_MS must be comma-separated positive integers' });
-
-      return z.NEVER;
-    }
-
-    return parts;
-  });
-
 const positiveMs = (fallback: number) => z.coerce.number().int().positive().default(fallback);
 
 const Timing = z.object({
@@ -67,7 +44,6 @@ const Timing = z.object({
   COMMAND_RECONCILE_MS: positiveMs(5_000),
   BACKGROUND_CONFIRM_MS: positiveMs(2_000),
   BACKGROUND_START_WAIT_MS: positiveMs(5_000),
-  GIT_RETRY_DELAYS_MS: DelayList,
   SIGN_IN_CODE_TTL_SECONDS: z.coerce.number().positive().default(SIGN_IN_CODE_TTL_SECONDS),
   DELIVERY_INTERVAL_MS: positiveMs(15_000),
   SSE_HEARTBEAT_MS: positiveMs(15_000),
@@ -87,7 +63,6 @@ export function timingSettings(env: TimingEnv) {
     commandReconcileMs: settings.COMMAND_RECONCILE_MS,
     backgroundConfirmMs: settings.BACKGROUND_CONFIRM_MS,
     backgroundStartWaitMs: settings.BACKGROUND_START_WAIT_MS,
-    gitRetryDelaysMs: settings.GIT_RETRY_DELAYS_MS,
     signInCodeTtlSeconds: settings.SIGN_IN_CODE_TTL_SECONDS,
     deliveryIntervalMs: settings.DELIVERY_INTERVAL_MS,
     sseHeartbeatMs: settings.SSE_HEARTBEAT_MS,

@@ -8,7 +8,7 @@ import type { Session, SessionSummarySource } from '@cloud-swe/protocol';
 import { repoView, sessionView } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 
-import { readRepos } from '../git/repos.ts';
+import { readRepos } from '../repos.ts';
 import { backgroundProjection } from '../sandbox/background.ts';
 import { commandRunState } from '../sandbox/command-lifecycle.ts';
 import { commandOperations } from '../sandbox/command-records.ts';

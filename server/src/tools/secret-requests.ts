@@ -6,13 +6,16 @@
 
 import {
   type AnswerSecretRequest,
+  defaultFormat,
   ENVIRONMENT_LIMITS,
+  HeaderFormat,
   HeaderName,
   SECRET_REQUEST_LIMITS,
   SecretHosts,
   SecretName,
   type SecretRequest,
   secretRequestMessage,
+  SetNetworkSecretRequest,
 } from '@cloud-swe/protocol/environments';
 import { secretRequestView, StoredSecretRequest } from '@cloud-swe/protocol/storage';
 import { defineTool } from '@earendil-works/pi-durable';
@@ -45,7 +48,10 @@ const DESCRIPTION = `Ask the user for a network secret: an API key that the plat
 Usage notes:
 - This returns at once. The user enters the value and confirms the hosts, and the outcome arrives later as a message. Keep working on anything that doesn't depend on it; once you can't go further without it, end your turn.
 - Name the env var the code reads, such as OPENAI_API_KEY, and the exact API hosts it is sent to, such as api.openai.com. Never a wildcard, an IP, GitHub or a package registry.
-- header is the request header that carries the key (default Authorization). The key must travel in a header; one in a query or body can't be used.
+- header is the request header that carries the key (default Authorization), and format is what that header holds, with {key} where the key goes. Check the API's docs: the platform writes the whole header, so a wrong format is refused as a bad key.
+- For HTTP Basic, use the format "Basic {base64}" and say in the reason that the value to enter is user:password.
+- The key must travel in a header; one in a query or body, or used to sign requests, can't be a network secret.
+- One host takes one key per header, and an environment's network secrets cover ${ENVIRONMENT_LIMITS.hosts} hosts in all.
 - You never see the value: once stored, the env var holds a placeholder that works like the real key on the confirmed hosts.`;
 
 const parameters = obj({
@@ -58,6 +64,12 @@ const parameters = obj({
     { minItems: 1, maxItems: ENVIRONMENT_LIMITS.hosts },
   ),
   header: opt(str({ description: 'The header that carries the key; default Authorization' })),
+  format: opt(
+    str({
+      description:
+        'What the header holds, such as "Token {key}"; default "Bearer {key}" for Authorization and "{key}" for any other header',
+    }),
+  ),
   reason: str({
     description: 'Why the task needs it, shown to the user',
     maxLength: SECRET_REQUEST_LIMITS.reason,
@@ -82,6 +94,7 @@ export function secretRequestTool(host: Pick<FollowUpHost, 'storage'>) {
       const name = SecretName.safeParse(args.name);
       const hosts = SecretHosts.safeParse(args.hosts);
       const header = HeaderName.safeParse(args.header);
+      const format = HeaderFormat.optional().safeParse(args.format);
       const reason = args.reason.trim();
 
       if (!name.success) return text(`Invalid name: ${issue(name.error)}`, true);
@@ -89,6 +102,8 @@ export function secretRequestTool(host: Pick<FollowUpHost, 'storage'>) {
       if (!hosts.success) return text(`Invalid hosts: ${issue(hosts.error)}`, true);
 
       if (!header.success) return text(`Invalid header: ${issue(header.error)}`, true);
+
+      if (!format.success) return text(`Invalid format: ${issue(format.error)}`, true);
 
       if (!reason) return text('Give a reason the user can judge', true);
       const id = await deterministicUuid('secret-request:' + api.callId);
@@ -109,6 +124,7 @@ export function secretRequestTool(host: Pick<FollowUpHost, 'storage'>) {
             name: name.data,
             hosts: hosts.data,
             header: header.data,
+            format: format.data ?? defaultFormat(header.data),
             reason,
             state: 'pending',
             createdAt: new Date().toISOString(),
@@ -150,14 +166,15 @@ async function decide(host: SecretAnswerHost, id: string, answer: AnswerSecretRe
   if (stored.request.state === 'pending') {
     const { request } = stored;
     const decidedAt = new Date().toISOString();
-    let next: SecretRequest = { ...request, state: 'declined', decidedAt };
+    let next: StoredSecretRequest['request'] = { ...request, state: 'declined', decidedAt };
 
     if ('value' in answer) {
-      const result = await credentialsStub(host.env).setNetworkSecret(request.environment, request.name, {
-        value: answer.value,
-        hosts: answer.hosts,
-        header: request.header,
-      });
+      const { header, format } = request;
+      const secret = SetNetworkSecretRequest.safeParse({ ...answer, header, format });
+
+      // The key alone was checked with the answer; here it is checked in its header, where it can still be too long.
+      if (!secret.success) return apiError('invalid_request');
+      const result = await credentialsStub(host.env).setNetworkSecret(request.environment, request.name, secret.data);
 
       if ('error' in result) return apiError(result.error);
       next = { ...request, state: 'provided', confirmedHosts: answer.hosts, decidedAt };
