@@ -23,11 +23,12 @@
     server/src/sessions/messages.ts      submitMessage, messageState, admissionRefusal
     server/src/sessions/cancellation.ts  admitCancellation, executeCancellation
     server/src/follow-ups.ts             send, deliverAll (the delivery job)
-    server/src/sessions/thread.ts        admit, cancel, deliverFollowUp and the admission gate
-    server/src/thread-store.ts           the stored intents
+    server/src/sessions/controller.ts    admit, cancelRun, deliverFollowUp and the admission lock
+    server/src/session-store.ts          the stored intents
 
-  What one step is. Admission runs under the Thread's gate, so nothing else is admitted until
-  it ends, but the Thread can still restart in the middle. Pi is modelled only by what this code
+  What one step is. Admission runs under the session's lock (the gate here), so nothing else is
+  admitted until it ends, but the server can still restart in the middle. What was saved survives
+  that, a power cut included: see CommitLost in Commands.tla. Pi is modelled only by what this code
   relies on: an input is queued, then placed in front of the agent, then done, and it can be
   aborted until it is done. A run that fails with a model error settles the inputs it placed and
   leaves the ones queued behind it waiting (Pi's default `afterFailedRun: 'keep'`): nothing places
@@ -63,25 +64,26 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-21: admission in thread.ts no longer writes a Git token into the sandbox,
-  which was never a step here. With Pi 1.10 an input is still queued, placed and settled the same way,
-  and a failed run still keeps the inputs behind it by default. The Thread changed only how it watches Pi's commits and
-  how many entries a stream reads, neither of them a step here. Earlier (2026-12-15): a cancel names a run ID, and admitCancellation finds its target
-  among the pending inputs. A target Pi placed, or the earlier run, takes every pending input with it (CancelAdmit); a
-  waiting target is withdrawn alone (CancelQueued, cancellationScope); a run that failed is no target, so its cancel
-  is refused as run_not_active and the inputs behind it stay. Until this date CancelAdmit froze every pending input
-  whenever any was pending, which let a cancel take the inputs waiting behind a failed run. A refused message's images
-  go back among the unsent uploads on any attempt, outside this model. Earlier (2026-12-14): messageState reads Pi's
-  run (LiveDoc.run) with its retry, and with nothing placed reports a waiting input as running only while that run
-  exists, else the run that ended (ReadsRunning); with no current-message pointer it still reports that ended run.
-  RunFails models a failed run's queued inputs, which ended-run.test.ts replays. Admission refuses an operation ID a
-  cancel or rewind took before waking the sandbox, which is the same refusal earlier. Earlier (2026-12-12): the
-  title, the steer mark and the ended run read or write only fields no guard here reads.
+  Last confirmed against the code on 2026-12-21, when the server left Cloudflare for one process over
+  SQLite. The Durable Object's gate is a lock per session (`admission` in controller.ts), held over the
+  same code, and a cancel still executes outside it. "The newest message" is a query instead of a saved
+  pointer, so a withdrawn message no longer needs the pointer moved back. With Pi 1.11 an input is
+  still queued, placed and settled the same way, and a failed run still keeps the inputs behind it.
+  Earlier (2026-12-15): a cancel names a run ID, and admitCancellation finds its target among the
+  pending inputs. A target Pi placed, or the earlier run, takes every pending input with it
+  (CancelAdmit); a waiting target is withdrawn alone (CancelQueued, cancellationScope); a run that
+  failed is no target, so its cancel is refused as run_not_active and the inputs behind it stay. A
+  refused message's images go back among the unsent uploads on any attempt, outside this model.
+  Earlier (2026-12-14): messageState reads Pi's run (LiveDoc.run) with its retry, and with nothing
+  placed reports a waiting input as running only while that run exists, else the run that ended
+  (ReadsRunning). RunFails models a failed run's queued inputs, which ended-run.test.ts replays.
+  Admission refuses an operation ID a cancel or rewind took before waking the sandbox, which is the
+  same refusal earlier.
 *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
-  MaxCrashes,           \* Thread restarts allowed in one behaviour
+  MaxCrashes,           \* server restarts allowed in one behaviour
   MaxFails,             \* times the cancel's command interruption may fail to confirm
   ClientForgetsMessage, \* the client stops retrying a message it never got a receipt for
   ClientForgetsCancel,  \* the client stops retrying a cancel it never got an answer to
@@ -91,7 +93,7 @@ CONSTANTS
 Msgs == {"U", "A"}
 
 VARIABLES
-  intent,     \* the Thread's stored intent per message: none, prepared, accepted
+  intent,     \* the session's stored intent per message: none, prepared, accepted
   pi,         \* Pi's own record of the input: none, queued, placed, done, aborted
   seen,       \* the agent has had the input in front of it
   submits,    \* how many times the input was handed to Pi
@@ -386,7 +388,8 @@ CancelAccept ==
   /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, sender, busy, answered, delivered, admitted,
                  scope, restored, notice, crashes, fails, failedRun>>
 
----- \* The Thread restarts: what was in memory is gone.
+---- \* The server restarts: what was in memory is gone. At its start it goes on with every session that
+---- \* has a run, an open command or an outcome to deliver, which is why MarkDelivered stays fair.
 
 Crash ==
   /\ crashes < MaxCrashes

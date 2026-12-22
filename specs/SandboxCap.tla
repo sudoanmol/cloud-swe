@@ -1,17 +1,20 @@
 ---- MODULE SandboxCap ----
 (*
-  A model of the MAX_SANDBOXES cap in the Catalog Durable Object.
+  A model of the MAX_SANDBOXES cap.
 
-  Promise: the provider never runs more than Max of this Catalog's sandboxes at once.
+  Promise: the provider never runs more than Max of this server's sandboxes at once.
 
   Code it stands for:
-    server/src/sessions/create.ts              admission, provisioning, the provisioning marker
-    server/src/sessions/workspace-lifecycle.ts inspect, resume, keep-alive, client activity, the delete sweep
-    server/src/sessions/catalog-store.ts       runningCount (what the cap counts)
+    server/src/sessions/create.ts      the admission of a session's sandbox
+    server/src/workspaces/provision.ts a replacement's admission, provisioning, the provisioning marker
+    server/src/workspaces/lifecycle.ts inspect, resume, keep-alive, client activity
+    server/src/workspaces/sweep.ts     the delete sweep
+    server/src/workspaces/store.ts     runningCount (what the cap counts), changeWorkspace, adoptWorkspace
 
-  What one step is. A Durable Object delivers no other event while it waits on its own storage,
-  so a run of code between two provider calls is one step here. A provider call is always two:
-  the provider acts, then the Catalog hears about it. Anything may happen in between.
+  What one step is. The server is one process, and SQLite answers it synchronously, so nothing else
+  runs in the code between two provider calls: that code is one step here. A provider call is always
+  two: the provider acts, then the server hears about it. Anything may happen in between, a restart
+  of the server included (Restart), which forgets every call in flight and keeps every row.
 
   Left out:
     - Time. "Idle for 7 days" and "a marker a day old" are steps that may happen whenever their
@@ -19,6 +22,8 @@
     - A replacement sandbox. It is admitted like a creation, so a spare box stands for it.
     - A create that times out and lands later, making a second sandbox for one creation.
     - The orphan sweep, the 15 s state cache, and an inspect that fails (it writes nothing).
+    - A session's deletion, which hands its sandbox to the sweep whatever is in flight. A resume under
+      way at that moment may land, and the sandbox then runs uncounted until that same sweep deletes it.
     - The provider's `starting` state. inspect() writes it as running with no cap check, and wake()
       skips claim() for it; here it is live = running, which a resume reads the same way.
 
@@ -34,30 +39,32 @@
   SandboxCap.cfg takes about half a minute with two boxes (12 million states). Three boxes with
   Max = 2 take far longer; run them by hand.
 
-  Last confirmed against the code on 2026-12-14. No change to create.ts, workspace-lifecycle.ts or
-  catalog-store.ts since 2026-12-03; two steps were made to match the code: ResumeApply checks the
-  cap for a resume that read the box stopped only when its entry is stored stopped, as takeSlot()
-  does (it was stricter), and RenewSend also covers the final keep-alive tick, which renews an entry
-  stored stopped. Earlier (2026-12-03): client activity wakes a stopped sandbox through resume(),
-  under the cap, reads, then renews its deadline (RenewSend, RenewLands).
+  Last confirmed against the code on 2026-12-21, when the server left Cloudflare for one process over
+  SQLite. The Catalog's alarm became an hourly job and its input gate the synchronous transactions
+  above; every guard and the order of every write stayed. Restart is new: a Durable Object could be
+  evicted in the same way, and no model said so. Earlier (2026-12-14): ResumeApply checks the cap for a
+  resume that read the box stopped only when its entry is stored stopped, as takeSlot() does, and
+  RenewSend also covers the final keep-alive tick, which renews an entry stored stopped. Earlier
+  (2026-12-03): client activity wakes a stopped sandbox through resume(), under the cap, reads, then
+  renews its deadline (RenewSend, RenewLands).
 *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
   Boxes,                 \* sandboxes, one per session
   Max,                   \* MAX_SANDBOXES
-  KeepAliveUncapped,     \* bug: a keep-alive tick resumes a sandbox the Catalog saw stop, with no cap check
+  KeepAliveUncapped,     \* bug: a keep-alive tick resumes a sandbox the server saw stop, with no cap check
   SweptResumeGoesOn,     \* bug: a resume goes to the provider though the sweep claimed its entry meanwhile
   ExpiredMarkerTrusted,  \* bug: a retry skips the cap check because of a marker too old to count
   StaleInspectWrites,    \* bug: an inspect writes `stopped` though a resume overlapped it
   ResumeCountsUnchecked, \* bug: a resume that read `running` counts a stopped entry again with no cap check
-  LateRequests,          \* guess: a resume the Catalog gave up on may still land at the provider
+  LateRequests,          \* guess: a resume the server gave up on may still land at the provider
   SandboxCallResumes,    \* E2B: a run's or an app read's call resumes its paused sandbox, unasked
   RenewResumes           \* guess: a deadline renew resumes a paused sandbox, as connecting does
 
 VARIABLES
   live,    \* the provider's truth: none, running, stopped (paused), deleted
-  stored,  \* the Catalog's workspace entry: absent, running, stopped, deleted
+  stored,  \* the sandbox's row: absent, running, stopped, deleted
   marker,  \* the provisioning marker: none, held, expired (the key is there but no longer counts)
   create,  \* where a creation is: idle, calling, landed, lost, done
   resume,  \* where a resume is: idle, inspect, read, room, roomRunning, await, failInspect, failRead
@@ -76,11 +83,11 @@ vars == <<live, stored, marker, create, resume, rsnap, rseen, req, keep, probe, 
 \* runningCount(): entries stored as running, plus markers younger than a day.
 CountedIn(st, b) == st[b] = "running" \/ marker[b] = "held"
 
-\* atCapacity(storage, env, except)
+\* atCapacity(db, env, except)
 FullIn(st, except) == Cardinality({b \in Boxes \ except : CountedIn(st, b)}) >= Max
 Full(except) == FullIn(stored, except)
 
-\* WorkspaceLifecycle.patch(): a deleted entry never comes back.
+\* changeWorkspace(): a deleted entry never comes back.
 Put(st, b, s) == IF st[b] = "deleted" THEN st ELSE [st EXCEPT ![b] = s]
 
 \* takeSlot(): a stopped entry gave its slot up, so it counts again only while the cap has room.
@@ -118,7 +125,7 @@ Init ==
   /\ sweep = [b \in Boxes |-> "idle"]
   /\ renew = [b \in Boxes |-> "idle"]
 
----- \* Creation: create.ts
+---- \* Creation: create.ts and provision.ts
 
 \* admitCreation() writes the intent and its marker together; provision() re-checks after a refusal.
 Admit(b) ==
@@ -195,9 +202,9 @@ Expire(b) ==
   /\ live' = [live EXCEPT ![b] = "deleted"]
   /\ UNCHANGED <<renew, stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
-\* e2bSandbox(): every call connects, and connecting resumes. The Thread makes these calls for a
+\* e2bSandbox(): every call connects, and connecting resumes. The server makes these calls for a
 \* run's tools and command polls, with a binding it got while the sandbox ran, and for the app's
-\* reads: background output right after the Catalog's fresh look found it running, and files and
+\* reads: background output right after a fresh look found it running, and files and
 \* changes right after client activity woke it. The step needs no run, so it covers an idle
 \* session's read too.
 SandboxCall(b) ==
@@ -396,7 +403,7 @@ RenewLands(b) ==
   /\ renew' = [renew EXCEPT ![b] = "idle"]
   /\ UNCHANGED <<stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
----- \* sweep(): claims the entry as deleted, then deletes at the provider
+---- \* sweepSandboxes(): claims the entry as deleted, then deletes at the provider
 
 \* A sandbox idle past the limit has long since paused, and nothing has marked it active lately.
 SweepClaim(b) ==
@@ -415,20 +422,39 @@ SweepLands(b) ==
   /\ sweep' = [sweep EXCEPT ![b] = "idle"]
   /\ UNCHANGED <<renew, stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen>>
 
+---- \* The server restarts
+
+\* Every call in flight is forgotten, and every row stays. A creation under way kept its marker, so its
+\* retry is RetryLost. A claimed delete is saved as pending, so the next sweep does it: SweepLands. A
+\* resume had its entry written as running before the call went out, so it is counted either way.
+Restart ==
+  /\ create' = [b \in Boxes |-> IF create[b] \in {"calling", "landed"} THEN "lost" ELSE create[b]]
+  /\ resume' = [b \in Boxes |-> "idle"]
+  /\ rsnap' = [b \in Boxes |-> "absent"]
+  /\ rseen' = [b \in Boxes |-> "none"]
+  /\ req' = [b \in Boxes |-> IF req[b] = "flying" /\ LateRequests THEN "flying" ELSE "none"]
+  /\ keep' = [b \in Boxes |-> "idle"]
+  /\ probe' = [b \in Boxes |-> "idle"]
+  /\ psnap' = [b \in Boxes |-> "absent"]
+  /\ pseen' = [b \in Boxes |-> "none"]
+  /\ renew' = [b \in Boxes |-> "idle"]
+  /\ UNCHANGED <<live, stored, marker, sweep>>
+
 ----
 
 Next ==
-  \E b \in Boxes :
-    \/ Admit(b) \/ CreateLands(b) \/ CreateOk(b) \/ CreateRefused(b) \/ CreateLost(b)
-    \/ RetryLost(b) \/ MarkerExpires(b)
-    \/ AutoStop(b) \/ Expire(b) \/ SandboxCall(b)
-    \/ InspectRead(b) \/ InspectApply(b)
-    \/ ResumeStart(b) \/ ResumeRead(b) \/ ResumeApply(b) \/ ResumeRoom(b) \/ ResumeRoomRunning(b)
-    \/ ReqLands(b)
-    \/ ResumeOk(b) \/ ResumeExpired(b) \/ ResumeFails(b) \/ FailRead(b) \/ FailApply(b)
-    \/ KeepSend(b) \/ KeepLands(b) \/ KeepOk(b) \/ KeepFails(b)
-    \/ SweepClaim(b) \/ SweepLands(b)
-    \/ RenewSend(b) \/ RenewLands(b)
+  \/ Restart
+  \/ \E b \in Boxes :
+      \/ Admit(b) \/ CreateLands(b) \/ CreateOk(b) \/ CreateRefused(b) \/ CreateLost(b)
+      \/ RetryLost(b) \/ MarkerExpires(b)
+      \/ AutoStop(b) \/ Expire(b) \/ SandboxCall(b)
+      \/ InspectRead(b) \/ InspectApply(b)
+      \/ ResumeStart(b) \/ ResumeRead(b) \/ ResumeApply(b) \/ ResumeRoom(b) \/ ResumeRoomRunning(b)
+      \/ ReqLands(b)
+      \/ ResumeOk(b) \/ ResumeExpired(b) \/ ResumeFails(b) \/ FailRead(b) \/ FailApply(b)
+      \/ KeepSend(b) \/ KeepLands(b) \/ KeepOk(b) \/ KeepFails(b)
+      \/ SweepClaim(b) \/ SweepLands(b)
+      \/ RenewSend(b) \/ RenewLands(b)
 
 Spec == Init /\ [][Next]_vars
 
