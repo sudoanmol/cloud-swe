@@ -52,31 +52,7 @@ nonisolated extension ServiceError {
     }
 }
 
-/// The request header a network secret goes in, written as one line: `Authorization: Bearer {key}`. `{base64}` stands
-/// for the secret's Base64 instead, as HTTP Basic wants of `user:password`.
-nonisolated struct SecretHeader: Hashable, Sendable {
-    let name: String
-    let format: String
-
-    static let standard = SecretHeader(name: EnvironmentLimits.defaultHeader, format: EnvironmentLimits.defaultFormat)
-
-    var text: String { "\(name): \(format)" }
-
-    init(name: String, format: String) {
-        self.name = name
-        self.format = format
-    }
-
-    /// Nil unless `text` is a header name and a value that holds the secret once.
-    init?(_ text: String) {
-        guard let match = text.wholeMatch(of: /\s*([!#$%&'*+.^_`|~0-9A-Za-z-]{1,64})\s*:\s*([\x20-\x7e]{1,64}?)\s*/),
-            match.2.matches(of: /\{key\}|\{base64\}/).count == 1
-        else { return nil }
-        self.init(name: String(match.1), format: String(match.2))
-    }
-}
-
-/// The rules a name, value or host must pass, copied from `protocol/src/environments.ts` so a field can say what is
+/// The rules a name or value must pass, copied from `protocol/src/environments.ts` so a field can say what is
 /// wrong before a round trip. The server checks every one again and its message wins.
 nonisolated enum EnvironmentRules {
     /// Names the platform puts in every agent command, so a variable can't shadow them.
@@ -144,69 +120,11 @@ nonisolated enum EnvironmentRules {
         return nil
     }
 
-    // MARK: Header
-
-    static func headerProblem(_ text: String) -> String? {
-        guard SecretHeader(text) == nil else { return nil }
-
-        return "Write the header with {key} where the secret goes, as in \(SecretHeader.standard.text)."
-    }
-
     // MARK: Hosts
-
-    static func hostsProblem(_ hosts: [String]) -> String? {
-        if hosts.isEmpty { return "Add at least one host." }
-
-        if hosts.count > EnvironmentLimits.hosts {
-            return "Use \(EnvironmentLimits.hosts) hosts or fewer."
-        }
-
-        if Set(hosts).count != hosts.count { return "Each host can only appear once." }
-
-        for host in hosts {
-            if EnvironmentLimits.excludedHosts.contains(host) {
-                return "A network secret can't be sent to \(host). Use the API's own host name."
-            }
-
-            if !isHostName(host) { return "Use a lowercase host name such as api.example.com." }
-        }
-
-        return nil
-    }
-
-    /// A lowercase DNS name with at least one dot: no IP literal, port, wildcard, localhost or excluded host.
-    static func isHostName(_ host: String) -> Bool {
-        guard !host.isEmpty, host.utf8.count <= EnvironmentLimits.hostLength else { return false }
-
-        guard
-            host.wholeMatch(
-                of: /[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+/
-            ) != nil
-        else { return false }
-
-        let labels = host.split(separator: ".")
-        guard labels.count >= 2, let last = labels.last else { return false }
-
-        // A numeric final label is an IPv4 literal; no top-level domain is numeric.
-        if last.wholeMatch(of: /[0-9]+/) != nil { return false }
-
-        return last != "localhost"
-    }
-
-    /// Splits a comma- or whitespace-separated field. Case is kept, so an uppercase host is shown as the problem it is.
-    static func hosts(from text: String) -> [String] {
-        text.split(whereSeparator: \.isWhitespace).flatMap { part in
-            part.split(separator: ",").map(String.init)
-        }
-    }
-
-    static func hostsText(_ hosts: [String]) -> String {
-        hosts.joined(separator: ", ")
-    }
 
     /// "Only sent to api.stripe.com", "Only sent to sentry.io and 1 more".
     static func hostsSummary(_ hosts: [String]) -> String {
-        guard let first = hosts.first else { return "Sent to no hosts" }
+        guard let first = hosts.first else { return "Not sent anywhere yet" }
 
         if hosts.count == 1 { return "Only sent to \(first)" }
 

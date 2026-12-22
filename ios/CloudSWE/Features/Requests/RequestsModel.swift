@@ -152,40 +152,9 @@ nonisolated struct QuestionDraft: Hashable, Sendable {
 /// outbox, and wiped as soon as submission finishes or the request is dismissed.
 nonisolated struct SecretDraft: Hashable, Sendable {
     var value: String = ""
-    var hosts: [String]
-    var isAddingHost: Bool = false
-    var newHostText: String = ""
-    var hostInputError: String?
-
-    init(hosts: [String]) {
-        self.hosts = hosts
-    }
-
-    mutating func removeHost(_ host: String) {
-        hosts.removeAll { $0 == host }
-        hostInputError = nil
-    }
-
-    @discardableResult
-    mutating func commitNewHost() -> Bool {
-        let trimmed = newHostText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let problem = RequestHostRules.newHostProblem(trimmed, existing: hosts) {
-            hostInputError = problem
-            return false
-        }
-        hosts.append(trimmed)
-        newHostText = ""
-        hostInputError = nil
-        isAddingHost = false
-        return true
-    }
-
-    var validationProblem: String? {
-        RequestHostRules.hostsProblem(hosts) ?? RequestHostRules.secretValueProblem(value)
-    }
 
     var canSave: Bool {
-        validationProblem == nil
+        EnvironmentRules.secretValueProblem(value) == nil
     }
 
     mutating func wipeValue() {
@@ -216,7 +185,7 @@ nonisolated enum RequestSubmission: Hashable, Sendable {
     }
 }
 
-/// Manages drafts, host editing, validation, and single-flight submission for a session's docked requests.
+/// Manages drafts, validation, and single-flight submission for a session's docked requests.
 ///
 /// An answer that gets no reply (no connection, a timeout, an unconfirmed 503) is sent again with the same body until
 /// the server answers: both routes are idempotent by request, so a repeat returns the first answer. Any other error
@@ -341,7 +310,7 @@ final class RequestsModel {
     // MARK: - Secret Draft Access
 
     func secretDraft(for request: SecretRequest) -> SecretDraft {
-        secretDrafts[request.id] ?? SecretDraft(hosts: request.hosts)
+        secretDrafts[request.id] ?? SecretDraft()
     }
 
     func updateSecretDraft(for request: SecretRequest, _ edit: (inout SecretDraft) -> Void) {
@@ -403,17 +372,18 @@ final class RequestsModel {
         }
     }
 
-    /// Saves the secret straight to the server (never through the outbox) and wipes the local value on success.
-    /// A send with no answer goes again with the same value; any other error leaves the draft for another try.
+    /// Saves the typed key straight to the server (never through the outbox) and wipes the local value on success, or
+    /// allows the key the environment holds. A send with no answer goes again with the same value; any other error leaves
+    /// the draft for another try.
     @discardableResult
     func saveSecret(_ request: SecretRequest) -> Task<Void, Never>? {
         let draft = secretDraft(for: request)
-        guard draft.canSave else { return nil }
-        let value = draft.value
-        let hosts = draft.hosts
+        let isSaved = request.saved == true
+        guard isSaved || draft.canSave else { return nil }
+        let answer: AnswerSecretRequest = isSaved ? .allow : .provide(value: draft.value)
         return send(key: "s:\(request.id.rawValue)", action: .save, requestID: request.id.rawValue) {
             [id = request.id] service, session in
-            _ = try await service.answerSecretRequest(id, in: session, .provide(value: value, hosts: hosts))
+            _ = try await service.answerSecretRequest(id, in: session, answer)
         } resolved: { model in
             model.secretDrafts[request.id]?.wipeValue()
             model.secretDrafts.removeValue(forKey: request.id)

@@ -58,13 +58,9 @@ nonisolated extension SampleService {
     func setNetworkSecret(
         _ key: String, in environment: String, _ request: SetNetworkSecretRequest
     ) async throws -> EnvironmentView {
-        let header = SecretHeader(name: request.header, format: request.format)
-        let call = SampleCall.setNetworkSecret(
-            key, environment: environment, hosts: request.hosts, header: header,
-            valueLength: request.value.count)
+        let call = SampleCall.setNetworkSecret(key, environment: environment, valueLength: request.value.count)
         return try await answer(call) { box in
-            try box.state.saveNetworkSecret(
-                key, in: environment, value: request.value, hosts: request.hosts, header: header)
+            try box.state.saveNetworkSecret(key, in: environment, value: request.value)
         }
     }
 
@@ -133,31 +129,34 @@ nonisolated extension SampleState {
         return changed
     }
 
-    /// Keeps a network secret's name, hosts and header. The value is checked and dropped.
+    /// Keeps a network secret's name and adds the hosts it may go to. The value is checked and dropped; nil allows the one
+    /// the environment holds.
     mutating func saveNetworkSecret(
-        _ key: String, in name: String, value: String, hosts: [String], header: SecretHeader
+        _ key: String, in name: String, value: String?, hosts: [String] = []
     ) throws -> EnvironmentView {
         let now = now
         return try changeEnvironment(name) { variables, secrets in
-            guard !hosts.isEmpty, hosts.count <= EnvironmentLimits.hosts, hosts.allSatisfy(Sample.isSecretHost) else {
-                throw ServiceError.refusal(.invalidHost)
+            let held = secrets[key]
+            if let value {
+                guard Sample.isSecretName(key), EnvironmentRules.secretValueProblem(value) == nil else {
+                    throw ServiceError.refusal(.invalidRequest)
+                }
+            } else if held == nil {
+                throw ServiceError.refusal(.networkSecretMissing)
             }
-            guard Sample.isSecretName(key), !value.isEmpty, value.count <= EnvironmentLimits.networkSecretLength,
-                !value.contains(where: \.isNewline)
-            else { throw ServiceError.refusal(.invalidRequest) }
             if variables[key] != nil { throw ServiceError.refusal(.secretNameConflict) }
-            if secrets[key] == nil, secrets.count >= EnvironmentLimits.networkSecrets {
+            if held == nil, secrets.count >= EnvironmentLimits.networkSecrets {
                 throw ServiceError.refusal(.environmentLimit)
             }
-            let others = secrets.filter { $0.key != key }.values
-            let sameHeader = others.filter { $0.header.lowercased() == header.name.lowercased() }
-            if !Set(sameHeader.flatMap(\.hosts)).isDisjoint(with: hosts) {
-                throw ServiceError.refusal(.networkHeaderConflict)
-            }
-            if Set(hosts + others.flatMap(\.hosts)).count > EnvironmentLimits.hosts {
+            let known = held?.hosts ?? []
+            let allowed = known + hosts.filter { !known.contains($0) }
+            let others = secrets.filter { $0.key != key }.values.flatMap(\.hosts)
+            if Set(allowed + others).count > EnvironmentLimits.hosts {
                 throw ServiceError.refusal(.networkHostLimit)
             }
-            secrets[key] = .init(hosts: hosts, header: header.name, format: header.format, updatedAt: now)
+            secrets[key] = .init(
+                hosts: allowed, header: held?.header ?? Sample.header, format: held?.format ?? Sample.format,
+                updatedAt: now)
         }
     }
 }
@@ -165,12 +164,6 @@ nonisolated extension SampleState {
 nonisolated extension Sample {
     static func isSecretName(_ name: String) -> Bool {
         name.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_]{0,127}/) != nil
-    }
-
-    /// A lowercase DNS name that isn't an address or one of the hosts the proxy never takes.
-    static func isSecretHost(_ host: String) -> Bool {
-        host.wholeMatch(of: /([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]*[a-z][a-z0-9-]*/) != nil
-            && !EnvironmentLimits.excludedHosts.contains(host)
     }
 }
 #endif

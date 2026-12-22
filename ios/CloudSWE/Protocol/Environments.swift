@@ -10,7 +10,6 @@ nonisolated enum EnvironmentLimits {
     static let networkSecrets = 20
     /// Across all of an environment's network secrets, not for each one.
     static let hosts = 8
-    static let hostLength = 253
     static let secretNameLength = 128
     /// A variable's value in UTF-8 bytes.
     static let variableBytes = 4096
@@ -18,16 +17,6 @@ nonisolated enum EnvironmentLimits {
     static let networkSecretLength = 2048
     /// An environment name is lowercase letters, digits and dashes, starts with a letter or digit, and is this long.
     static let nameLength = 40
-    /// The header a network secret goes in when none is given.
-    static let defaultHeader = "Authorization"
-    /// What that header holds when nothing else is said, with `{key}` where the secret goes.
-    static let defaultFormat = "Bearer {key}"
-    /// Hosts a network secret can never be sent to: GitHub's and the package registries.
-    static let excludedHosts: Set<String> = [
-        "github.com", "api.github.com", "uploads.github.com", "codeload.github.com",
-        "objects.githubusercontent.com", "raw.githubusercontent.com", "registry.npmjs.org", "pypi.org",
-        "files.pythonhosted.org", "index.crates.io", "proxy.golang.org", "jsr.io", "npm.jsr.io",
-    ]
 }
 
 /// `SECRET_REQUEST_LIMITS`.
@@ -45,6 +34,7 @@ nonisolated struct EnvironmentView: Hashable, Sendable, Codable, Identifiable {
     }
 
     struct NetworkSecret: Hashable, Sendable, Codable {
+        /// Where the person has allowed it to go; empty until an agent has asked.
         let hosts: [String]
         let header: String
         let format: String
@@ -109,12 +99,10 @@ nonisolated struct SetVariableRequest: Hashable, Sendable, Encodable {
 /// `PUT /v1/environments/:name/network-secrets/:key`.
 nonisolated struct SetNetworkSecretRequest: Hashable, Sendable, Encodable {
     var value: String
-    var hosts: [String]
-    var header: String = EnvironmentLimits.defaultHeader
-    var format: String = EnvironmentLimits.defaultFormat
 }
 
-/// The agent's request for a network secret: the name, the hosts it asked for, the header and its reason. Never a value.
+/// The agent's request to send a network secret to some hosts: the name, the hosts, the header and its reason. Never a
+/// value.
 nonisolated struct SecretRequest: Hashable, Sendable, Codable, Identifiable {
     enum State: String, Hashable, Sendable, Codable, CaseIterable {
         case pending, provided, declined
@@ -127,27 +115,29 @@ nonisolated struct SecretRequest: Hashable, Sendable, Codable, Identifiable {
     let hosts: [String]
     let header: String
     let format: String
+    /// True when the environment already holds the key, so the person only allows the hosts.
+    let saved: Bool?
     let reason: String
     let state: Open<State>
-    /// What the user confirmed, possibly edited.
-    let confirmedHosts: [String]?
     let createdAt: Date
     let decidedAt: Date?
 }
 
-/// `POST /v1/sessions/:sessionId/secret-requests/:requestId`: the value and the confirmed hosts, or a decline.
+/// `POST /v1/sessions/:sessionId/secret-requests/:requestId`: the key, leave to send the saved one, or a decline.
 nonisolated enum AnswerSecretRequest: Hashable, Sendable, Encodable {
-    case provide(value: String, hosts: [String])
+    case provide(value: String)
+    case allow
     case decline
 
-    private enum CodingKeys: String, CodingKey { case value, hosts, decline }
+    private enum CodingKeys: String, CodingKey { case value, allow, decline }
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case .provide(let value, let hosts):
+        case .provide(let value):
             try container.encode(value, forKey: .value)
-            try container.encode(hosts, forKey: .hosts)
+        case .allow:
+            try container.encode(true, forKey: .allow)
         case .decline:
             try container.encode(true, forKey: .decline)
         }

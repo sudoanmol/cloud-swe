@@ -252,7 +252,7 @@ struct InboxRequestsTests {
         #expect(inbox.count == 0)
         #expect(
             service.calls(to: .answerSecretRequest) == [
-                .answerSecretRequest(secret.id, session.id, hosts: nil, valueLength: 0)
+                .answerSecretRequest(secret.id, session.id, isDeclined: true, valueLength: 0)
             ])
     }
 }

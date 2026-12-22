@@ -173,7 +173,7 @@ struct EnvironmentScreen: View {
 
     private func secretsSection(_ environment: EnvironmentView) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            DSSectionHeader("Network secrets · write-only")
+            DSSectionHeader("Secrets · the agent can't read these")
                 .padding(.bottom, DSSpacing.sm)
 
             DSGroupedCard {
