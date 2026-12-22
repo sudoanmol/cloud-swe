@@ -84,10 +84,16 @@ nonisolated extension SampleService {
         try await answer(.repositories) { box in ListRepositoriesResponse(repositories: box.state.repositories) }
     }
 
-    // MARK: The model key
+    // MARK: The models and their keys
+
+    func models() async throws -> ListModelsResponse {
+        try await answer(.models) { box in
+            Sample.models(configured: Set(ModelProvider.allCases.filter { box.state.credential($0).configured }))
+        }
+    }
 
     func modelCredential(_ provider: ModelProvider) async throws -> ModelCredentialStatus {
-        try await answer(.modelCredential(provider)) { box in box.state.modelCredential }
+        try await answer(.modelCredential(provider)) { box in box.state.credential(provider) }
     }
 
     /// The key is checked for being there, then forgotten.
@@ -98,15 +104,15 @@ nonisolated extension SampleService {
             guard !request.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw ServiceError.refusal(.invalidRequest)
             }
-            box.state.modelCredential = Sample.credential(.client)
-            return box.state.modelCredential
+            box.state.modelKeys[provider] = .client
+            return box.state.credential(provider)
         }
     }
 
     func deleteModelCredential(_ provider: ModelProvider) async throws -> ModelCredentialStatus {
         try await answer(.deleteModelCredential(provider)) { box in
-            box.state.modelCredential = Sample.credential(.disabled)
-            return box.state.modelCredential
+            box.state.modelKeys[provider] = .disabled
+            return box.state.credential(provider)
         }
     }
 }

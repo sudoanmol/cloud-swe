@@ -180,7 +180,7 @@ private struct ComposerGalleryScreen: View {
             .overlay(alignment: .bottom) {
                 ComposerView(
                     model: rig.model, context: rig.context,
-                    modelName: ModelID(rawValue: session.model.id)?.displayName ?? session.model.id,
+                    modelName: "Opus 5.6",
                     modelEffort: session.model.effort.known?.displayName)
                     .padding(.horizontal, DSSpacing.dockMargin)
                     .padding(.bottom, DSSpacing.xxl)

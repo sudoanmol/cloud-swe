@@ -178,7 +178,11 @@ nonisolated extension APIClient {
         try await send(Call(.get, ["v1", "repositories"]))
     }
 
-    // MARK: The model key
+    // MARK: The models and their keys
+
+    func models() async throws -> ListModelsResponse {
+        try await send(Call(.get, ["v1", "models"]))
+    }
 
     private static func credentialPath(_ provider: ModelProvider) -> [String] {
         ["v1", "credentials", "models", provider.rawValue]

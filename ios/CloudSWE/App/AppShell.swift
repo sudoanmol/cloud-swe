@@ -23,8 +23,8 @@ struct AppShell: View {
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
                 stack(.settings) {
                     SettingsScreen(
-                        environmentStore: app.environments, modelKeyStore: app.modelKey, accountStore: app.account,
-                        auth: app.auth)
+                        environmentStore: app.environments, catalogue: app.catalogue, modelKeys: app.modelKeys,
+                        accountStore: app.account, auth: app.auth)
                 }
             }
             Tab(value: AppTab.search, role: .search) {
@@ -45,6 +45,8 @@ struct AppShell: View {
         }
         // The badge is right from the first frame and after the app has been away.
         .task { await requests.refresh(ifOlderThan: InboxRequests.refreshAfter) }
+        // The composers name their models from it.
+        .task { await app.catalogue.refresh() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await requests.refresh(ifOlderThan: InboxRequests.refreshAfter) } }
         }
@@ -85,9 +87,9 @@ struct AppShell: View {
             RepoPicker(model: app.newChat, repositories: app.repositories)
         case .sheet(.modelPicker):
             if let chat = chatPickingModel {
-                ChatModelPicker(chat: chat)
+                ChatModelPicker(chat: chat, catalogue: app.catalogue, keys: app.modelKeys)
             } else {
-                DefaultModelPickerSheet()
+                DefaultModelPickerSheet(catalogue: app.catalogue, keys: app.modelKeys)
             }
         case .sheet(.todos(let id)):
             if let store = app.chat(id).store { TodosSheet(store: store) }
@@ -128,8 +130,8 @@ private struct RouteScreen: View {
             ChatHost(app: app, chat: app.chat(id))
         case .startingChat(let id):
             StartingChatHost(app: app, id: id)
-        case .apiKey:
-            APIKeyScreen(store: app.modelKey)
+        case .apiKey(let provider):
+            APIKeyScreen(provider: provider, store: app.modelKeys)
                 .toolbarVisibility(.hidden, for: .tabBar)
         case .environment(let name):
             EnvironmentScreen(store: app.environments, name: name)
@@ -227,13 +229,15 @@ private struct RepoPicker: View {
 /// The model picker in a chat: the choice is the chat's model, changed on the server as it is picked.
 private struct ChatModelPicker: View {
     let chat: ChatModel
+    let catalogue: ModelCatalogue
+    let keys: ModelKeyStore
 
     var body: some View {
         ModelPickerSheet(
             choice: Binding {
-                chat.modelChoice ?? ModelChoice(id: .opus, effort: nil)
+                chat.modelChoice
             } set: { choice in
-                chat.pick(choice)
-            })
+                if let choice { chat.pick(choice) }
+            }, catalogue: catalogue, keys: keys)
     }
 }

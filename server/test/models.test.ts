@@ -34,7 +34,7 @@ test("a provider's key rotates, survives a restart, and once deleted doesn't fal
 
   try {
     assert.equal((await fetch(server.url(keyPath('anthropic')))).status, 401);
-    assert.equal(await status('anthropic'), 'worker');
+    assert.equal(await status('anthropic'), 'server');
     assert.equal(await status('google'), 'none', 'a blank setting is no key');
     assert.equal((await call(server, keyPath('openai'), 'PUT', { key: ' ' })).status, 400);
     const unknown = await call(server, keyPath('mistral'));

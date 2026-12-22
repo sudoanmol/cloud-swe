@@ -34,7 +34,7 @@ enum StartingChatGallery {
             text: "Pushes fail on GitHub 429s. Add a retry with backoff to the proxy push path and cover it with a test.",
             images: images, thumbnails: Dictionary(uniqueKeysWithValues: images.map { ($0.id, thumbnail) })
                 .compactMapValues(\.self),
-            folder: "cloud-swe", model: ModelChoice(id: .opus, effort: .medium))
+            folder: "cloud-swe", modelName: "Opus 5.6", modelEffort: "Medium")
     }
 }
 #endif

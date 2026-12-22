@@ -19,7 +19,8 @@ final class NewChatModel {
     private(set) var inFlight: OperationID?
 
     @ObservationIgnored let environments: EnvironmentStore
-    @ObservationIgnored let modelKey: ModelKeyStore
+    @ObservationIgnored let catalogue: ModelCatalogue
+    @ObservationIgnored let modelKeys: ModelKeyStore
     @ObservationIgnored let sessions: SessionListStore
     @ObservationIgnored let outbox: Outbox
     /// The chat being started, from Send until the next start: the starting screen draws it, and hands over to the
@@ -45,11 +46,12 @@ final class NewChatModel {
         }))
 
     init(
-        environments: EnvironmentStore, modelKey: ModelKeyStore, sessions: SessionListStore, outbox: Outbox,
-        drafts: ComposerDrafts, defaults: UserDefaults = .standard
+        environments: EnvironmentStore, catalogue: ModelCatalogue, modelKeys: ModelKeyStore, sessions: SessionListStore,
+        outbox: Outbox, drafts: ComposerDrafts, defaults: UserDefaults = .standard
     ) {
         self.environments = environments
-        self.modelKey = modelKey
+        self.catalogue = catalogue
+        self.modelKeys = modelKeys
         self.sessions = sessions
         self.outbox = outbox
         self.drafts = drafts
@@ -70,10 +72,10 @@ final class NewChatModel {
     func start(_ submission: ComposerSubmission) async throws {
         // The composer is disabled while a chat starts; this keeps a second message from making a second session.
         guard inFlight == nil else { throw CancellationError() }
-        if modelKey.needsKey { throw Self.missingKey }
+        let model = catalogue.offered(ModelChoice(defaults: defaults))
+        if modelKeys.needsKey(model.provider) { throw Self.missingKey(model.provider) }
         defer { inFlight = nil }
 
-        let model = ModelChoice(defaults: defaults)
         let request = CreateSessionRequest(
             operationId: .random(), environment: environment,
             repo: repo.map { InitialRepo(url: $0.url, branch: branch) }, model: model)
@@ -83,7 +85,8 @@ final class NewChatModel {
         inFlight = id
         starting = StartingChat(
             id: id, text: submission.text, images: submission.images, thumbnails: thumbnails(of: submission),
-            folder: repo?.title, model: model, session: reused)
+            folder: repo?.title, modelName: catalogue.name(of: model), modelEffort: model.effort?.displayName,
+            session: reused)
         onStarting?(id)
 
         var session: Session
@@ -158,6 +161,9 @@ final class NewChatModel {
         environment = nil
     }
 
-    private static let missingKey = ServiceError.api(
-        code: .known(.modelUnavailable), message: "Add your Anthropic API key to start a chat.", status: 503)
+    private static func missingKey(_ provider: ModelProvider) -> ServiceError {
+        .api(
+            code: .known(.modelUnavailable), message: "Add your \(provider.displayName) API key to start a chat.",
+            status: 503)
+    }
 }

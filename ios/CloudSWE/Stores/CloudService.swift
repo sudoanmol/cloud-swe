@@ -116,7 +116,8 @@ nonisolated protocol CloudService: ConversationFeed {
     func account() async throws -> AccountResponse
     func repositories() async throws -> ListRepositoriesResponse
 
-    // The model key. No call ever returns a stored key.
+    // The models and each provider's key. No call ever returns a stored key.
+    func models() async throws -> ListModelsResponse
     func modelCredential(_ provider: ModelProvider) async throws -> ModelCredentialStatus
     func setModelCredential(_ provider: ModelProvider, _ request: SetModelCredentialRequest) async throws -> ModelCredentialStatus
     func deleteModelCredential(_ provider: ModelProvider) async throws -> ModelCredentialStatus

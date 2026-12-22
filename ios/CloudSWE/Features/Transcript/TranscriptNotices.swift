@@ -94,7 +94,7 @@ struct FailureBlock: View {
     private var message: String {
         switch failure {
         case .transient(let message): message
-        case .key: "Add a working Anthropic key, then try again."
+        case .key: "Add a working key, then try again."
         case .refused:
             "The blocked message stays in this chat, so trying again may be declined too. A new chat starts clean."
         }

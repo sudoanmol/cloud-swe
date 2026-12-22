@@ -78,7 +78,7 @@ export class Credentials {
     this.db.sql.query('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)').run(key, value);
   }
 
-  private model(provider: ModelProvider): { source: 'client' | 'worker' | 'disabled' | 'none'; key?: string } {
+  private model(provider: ModelProvider): { source: 'client' | 'server' | 'disabled' | 'none'; key?: string } {
     const name = modelKeyName(provider);
     const sealed = this.value(name);
 
@@ -90,7 +90,7 @@ export class Credentials {
 
     const key = this.env[FALLBACK[provider]]?.trim();
 
-    return key ? { source: 'worker', key } : { source: 'none' };
+    return key ? { source: 'server', key } : { source: 'none' };
   }
 
   modelKey(provider: ModelProvider): string | undefined {
@@ -103,7 +103,7 @@ export class Credentials {
     return ModelCredentialStatus.parse({
       provider,
       source,
-      configured: source === 'client' || source === 'worker',
+      configured: source === 'client' || source === 'server',
     });
   }
 

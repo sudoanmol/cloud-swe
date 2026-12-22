@@ -38,9 +38,20 @@ nonisolated enum AuthCopy {
     /// The key states the field can't show by itself: the server's own key is in use, or none is.
     static func keySource(_ source: ModelCredentialSource?) -> String? {
         switch source {
-        case .worker: "Using the server's key."
-        case .disabled: "Your key was removed, so new chats won't run until you add one."
+        case .server: "Using the server's key."
+        case .disabled: "Your key was removed, so these models won't run until you add one."
         case .client, .noKey, nil: nil
+        }
+    }
+}
+
+nonisolated extension ModelProvider {
+    /// Where the provider hands out API keys.
+    var keyPage: URL {
+        switch self {
+        case .anthropic: URL(string: "https://platform.claude.com/settings/keys")!
+        case .google: URL(string: "https://aistudio.google.com/apikey")!
+        case .openai: URL(string: "https://platform.openai.com/api-keys")!
         }
     }
 }

@@ -125,11 +125,11 @@ struct NavigatorTests {
         navigator.open(.chat(chat))
         navigator.open(.changes(chat))
         navigator.tab = .settings
-        navigator.open(.apiKey)
+        navigator.open(.apiKey(.google))
 
         navigator.leave(chat: chat)
 
         #expect(navigator.paths[.chats] == [.chat(other)])
-        #expect(navigator.paths[.settings] == [.apiKey], "the screen on top elsewhere stays")
+        #expect(navigator.paths[.settings] == [.apiKey(.google)], "the screen on top elsewhere stays")
     }
 }

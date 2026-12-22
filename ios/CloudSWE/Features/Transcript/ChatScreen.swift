@@ -482,12 +482,18 @@ struct ChatScreen<Composer: View, Requests: View, Menu: View>: View {
             edit: isIdle ? beginEdit : nil,
             quote: quote,
             retry: retry,
-            updateKey: { navigator.open(.apiKey) },
+            updateKey: updateKey,
             newChat: { navigator.present(.newChat) },
             image: { ref in try await images.image(ref) },
             takeBack: steering.takeBack,
             discard: steering.discard,
             toggle: toggle)
+    }
+
+    /// Opens the key of the provider the chat's model runs on.
+    private func updateKey() {
+        guard let provider = store.session.flatMap({ ModelProvider(rawValue: $0.model.provider) }) else { return }
+        navigator.open(.apiKey(provider))
     }
 
     /// "Try again" on a failed run sends the person's message that started it again, as a new message, or "Try

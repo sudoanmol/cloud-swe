@@ -31,7 +31,7 @@ nonisolated struct Workspace: Hashable, Sendable, Codable {
 /// The model and effort the next model request uses.
 nonisolated struct SessionModel: Hashable, Sendable, Codable {
     let provider: String
-    /// A `ModelID` raw value, or one a newer server offers.
+    /// One the server lists in `GET /v1/models`, or listed when the chat was last changed.
     let id: String
     let effort: Open<ThinkingEffort>
 }

@@ -377,7 +377,7 @@ Reviewed 2026-10-31 from source and docs at each default branch; nothing was run
 
 ## Immediate actions, separate from these decisions
 
-- [ ] Generate a new GitHub App private key, because most of the current key's lines leaked into a session transcript. Update `.env` and `/etc/cloud-swe.env` on the server.
+- [ ] Delete the old GitHub App private key, because most of its lines leaked into a session transcript. The server has a new key since 2026-12-21; give local `.env` files one of their own first.
 - [x] Revoke the old PAT (you reported this done).
 - [x] Delete `cloud-swe/proxy-test-58c7d61b` on `bubbles` (you reported this done).
 

@@ -86,8 +86,8 @@ struct StartingChatScreen: View {
                     .padding(.horizontal, DSSpacing.md)
             }
             DSComposerShell(
-                text: .constant(""), placeholder: "Steer the agent…", modelName: starting.model.id.displayName,
-                modelEffort: starting.model.effort?.displayName, trailingAction: .sendDisabled, onAdd: {},
+                text: .constant(""), placeholder: "Steer the agent…", modelName: starting.modelName,
+                modelEffort: starting.modelEffort, trailingAction: .sendDisabled, onAdd: {},
                 onModelTap: {}, onVoiceTap: {}, onTrailingAction: {}
             )
             .disabled(true)

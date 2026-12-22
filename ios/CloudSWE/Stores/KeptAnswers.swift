@@ -2,8 +2,8 @@ import Foundation
 import os
 
 /// The server's last answers to what the first screens read, kept on the phone so they open with them instead of
-/// placeholders: the Chats list's first page, the account and its picture, whether a model key is saved, and the
-/// environments' names. A store shows its kept answer at once, asks the server as before, and changes what it shows
+/// placeholders: the Chats list's first page, the account and its picture, the models it offers, which providers have a
+/// key, and the environments' names. A store shows its kept answer at once, asks the server as before, and changes what it shows
 /// and keeps only when the answer differs.
 ///
 /// No secret is kept: not the model key, and not a variable's value, so an environment's own screen waits for the
@@ -20,7 +20,10 @@ nonisolated struct KeptAnswers: Sendable {
         case chats
         case account
         case picture
-        case modelKey = "model-key"
+        /// The models each provider offers, as `ListModelsResponse`.
+        case models
+        /// Where each provider's key comes from, as `[ModelCredentialStatus]`.
+        case modelKeys = "model-keys"
         /// The names only, as `[String]`.
         case environments
     }

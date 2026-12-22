@@ -15,7 +15,7 @@ export type SetModelCredentialRequest = z.infer<typeof SetModelCredentialRequest
 
 export const ModelCredentialStatus = z.discriminatedUnion('source', [
   z.strictObject({ provider: ModelProvider, source: z.literal('client'), configured: z.literal(true) }),
-  z.strictObject({ provider: ModelProvider, source: z.literal('worker'), configured: z.literal(true) }),
+  z.strictObject({ provider: ModelProvider, source: z.literal('server'), configured: z.literal(true) }),
   z.strictObject({ provider: ModelProvider, source: z.literal('disabled'), configured: z.literal(false) }),
   z.strictObject({ provider: ModelProvider, source: z.literal('none'), configured: z.literal(false) }),
 ]);

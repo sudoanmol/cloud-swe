@@ -1,29 +1,24 @@
 import Foundation
 
-/// The model providers a session may use. Requests only; `Session.model.provider` is a plain string.
-nonisolated enum ModelProvider: String, Hashable, Sendable, Codable, CaseIterable {
+/// The model providers the app has a key screen for, in the server's order. Requests only: a response names its provider
+/// with a plain string, because a newer server may use one this app doesn't know.
+nonisolated enum ModelProvider: String, Hashable, Sendable, Codable, CaseIterable, Identifiable {
     case anthropic
-}
-
-/// The models a session may run, in the picker's order (`MODEL_IDS`). Requests only: `Session.model.id` is a plain
-/// string, because a newer server may run one this app doesn't list.
-nonisolated enum ModelID: String, Hashable, Sendable, Codable, CaseIterable, Identifiable {
-    case opus = "claude-opus-5-6"
-    case sonnet = "claude-sonnet-5-6"
-    case haiku = "claude-haiku-5-5"
+    case google
+    case openai
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .opus: "Opus 5.6"
-        case .sonnet: "Sonnet 5.6"
-        case .haiku: "Haiku 5.5"
+        case .anthropic: "Anthropic"
+        case .google: "Google"
+        case .openai: "OpenAI"
         }
     }
 }
 
-/// How hard the model thinks. All three models take all five; there is no "off".
+/// How hard the model thinks. A model takes some of these (`ListModelsResponse.Model.efforts`); there is no "off".
 nonisolated enum ThinkingEffort: String, Hashable, Sendable, Codable, CaseIterable, Identifiable {
     case low
     case medium
@@ -50,9 +45,13 @@ nonisolated enum ThinkingEffort: String, Hashable, Sendable, Codable, CaseIterab
 /// A model choice as the app sends it, at creation or in `PATCH /v1/sessions/:sessionId`. Without an effort, creation
 /// uses `ThinkingEffort.default` and a change keeps the session's effort.
 nonisolated struct ModelChoice: Hashable, Sendable, Codable {
-    var provider: ModelProvider = .anthropic
-    var id: ModelID
+    var provider: ModelProvider
+    /// One the server lists for that provider in `GET /v1/models`.
+    var id: String
     var effort: ThinkingEffort?
+
+    /// What a new chat starts on until the person picks another default.
+    static let standard = ModelChoice(provider: .anthropic, id: "claude-opus-5-6", effort: .default)
 }
 
 /// `GET /v1/models`: every provider in the picker's order. Providers and efforts are plain strings, because a newer
@@ -73,5 +72,10 @@ nonisolated struct ListModelsResponse: Hashable, Sendable, Codable {
         /// What a chat may fill before it is compacted.
         let contextWindow: Int
         let efforts: [String]
+
+        /// "Opus 5.6" for "Claude Opus 5.6": the pickers name the provider above its models.
+        var displayName: String {
+            name.hasPrefix("Claude ") ? String(name.dropFirst("Claude ".count)) : name
+        }
     }
 }

@@ -31,7 +31,13 @@ private enum AuthGallery {
                 keyScreen(.client)
             },
             GalleryEntry("api-key", state: "server-key", title: "API key") {
-                keyScreen(.worker)
+                keyScreen(.server)
+            },
+            GalleryEntry("api-key", state: "google", title: "API key") {
+                APIKeyScreen(provider: .google, store: ModelKeyStore(service: SampleService(SampleState())))
+            },
+            GalleryEntry("api-key", state: "openai", title: "API key") {
+                APIKeyScreen(provider: .openai, store: ModelKeyStore(service: SampleService(SampleState())))
             },
             GalleryEntry("api-key", state: "saving", title: "API key") {
                 savingKeyScreen()
@@ -49,7 +55,8 @@ private enum AuthGallery {
     }
 
     private static func keyScreen(_ source: ModelCredentialSource) -> some View {
-        APIKeyScreen(store: ModelKeyStore(service: keyService(source)), isOnboarding: source == .noKey)
+        APIKeyScreen(
+            provider: .anthropic, store: ModelKeyStore(service: keyService(source)), isOnboarding: source == .noKey)
     }
 
     /// A save that never answers, so the button keeps its spinner.
@@ -57,7 +64,8 @@ private enum AuthGallery {
         let service = keyService(.noKey)
         _ = service.holdNext(.setModelCredential)
         return APIKeyScreen(
-            store: ModelKeyStore(service: service), isOnboarding: true, draft: "sk-ant-api03-gallery", startsSaving: true)
+            provider: .anthropic, store: ModelKeyStore(service: service), isOnboarding: true,
+            draft: "sk-ant-api03-gallery", startsSaving: true)
     }
 
     /// A save with no connection, which clears the field and shows the server's message.
@@ -65,12 +73,13 @@ private enum AuthGallery {
         let service = keyService(.noKey)
         service.onEvery(.setModelCredential, .fail(.noAnswer))
         return APIKeyScreen(
-            store: ModelKeyStore(service: service), isOnboarding: true, draft: "sk-ant-api03-gallery", startsSaving: true)
+            provider: .anthropic, store: ModelKeyStore(service: service), isOnboarding: true,
+            draft: "sk-ant-api03-gallery", startsSaving: true)
     }
 
     private static func keyService(_ source: ModelCredentialSource) -> SampleService {
         var state = SampleState()
-        state.modelCredential = Sample.credential(source)
+        state.modelKeys[.anthropic] = source
         return SampleService(state)
     }
 
@@ -78,14 +87,14 @@ private enum AuthGallery {
     private static func loadingKeyScreen() -> some View {
         let service = keyService(.noKey)
         _ = service.holdNext(.modelCredential)
-        return APIKeyScreen(store: ModelKeyStore(service: service), isOnboarding: true)
+        return APIKeyScreen(provider: .anthropic, store: ModelKeyStore(service: service), isOnboarding: true)
     }
 
     /// The status couldn't be read, so the field offers Try again.
     private static func loadFailedKeyScreen() -> some View {
         let service = keyService(.noKey)
         service.onEvery(.modelCredential, .fail(.noAnswer))
-        return APIKeyScreen(store: ModelKeyStore(service: service), isOnboarding: true)
+        return APIKeyScreen(provider: .anthropic, store: ModelKeyStore(service: service), isOnboarding: true)
     }
 }
 

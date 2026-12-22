@@ -22,11 +22,16 @@ final class ChatModel {
     @ObservationIgnored private(set) var listed: SessionSummary?
 
     @ObservationIgnored private let service: any CloudService
+    @ObservationIgnored private let catalogue: ModelCatalogue
     @ObservationIgnored private let sessions: SessionListStore
 
-    init(id: SessionID, service: any CloudService, sessions: SessionListStore, outbox: Outbox, drafts: ComposerDrafts) {
+    init(
+        id: SessionID, service: any CloudService, catalogue: ModelCatalogue, sessions: SessionListStore, outbox: Outbox,
+        drafts: ComposerDrafts
+    ) {
         self.id = id
         self.service = service
+        self.catalogue = catalogue
         self.sessions = sessions
         composer = ComposerModel(key: .session(id), drafts: drafts, target: .chat(outbox: outbox, service: service))
         menu = ChatMenuModel(store: sessions, service: service)
@@ -69,22 +74,26 @@ final class ChatModel {
     /// What the composer's chip shows: the pick in flight, or the session's model.
     var modelChoice: ModelChoice? {
         if let pickedModel { return pickedModel }
-        guard let model = store?.session?.model, let id = ModelID(rawValue: model.id) else { return nil }
-        return ModelChoice(id: id, effort: model.effort.known)
+        guard let model = store?.session?.model, let provider = ModelProvider(rawValue: model.provider) else {
+            return nil
+        }
+        return ModelChoice(provider: provider, id: model.id, effort: model.effort.known)
     }
 
-    /// The chip's words. A model this build doesn't list shows its raw name.
+    /// The chip's words.
     var modelName: String {
-        modelChoice?.id.displayName ?? store?.session?.model.id ?? ""
+        if let pickedModel { return catalogue.name(of: pickedModel) }
+        return store?.session.map { catalogue.name(ofModel: $0.model.id, from: $0.model.provider) } ?? ""
     }
 
     var modelEffort: String? {
         (modelChoice?.effort ?? store?.session?.model.effort.known)?.displayName
     }
 
-    /// Changes the chat's model. A refusal puts the old one back and says why above the composer.
+    /// Changes the chat's model, once the session says which one it is on. A refusal puts the old one back and says why
+    /// above the composer.
     func pick(_ choice: ModelChoice) {
-        guard choice != modelChoice else { return }
+        guard store?.session != nil, choice != modelChoice else { return }
         pickedModel = choice
         Task {
             do {

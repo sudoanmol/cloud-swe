@@ -57,7 +57,7 @@ enum SearchPhase {
 /// One search result as its row shows it.
 nonisolated struct SearchRowContent: Hashable, Sendable {
     var title: String
-    /// Where the chat stands, or the stretch of its newest message that matched.
+    /// Where the chat stands, or the stretch of a message that matched.
     var detail: String
     var statusTone: DSStatusTone?
     var isRunning: Bool
@@ -91,7 +91,7 @@ nonisolated struct SearchRowContent: Hashable, Sendable {
         case .preview(let snippet):
             let plain = PreviewText.plain(snippet)
             detail = [isArchived ? state : nil, plain].compactMap(\.self).joined(separator: " · ")
-            matched = "matched in the newest message"
+            matched = "matched in a message"
         case .repo:
             let repository = chat.baseRepo.map { Self.repository($0.name, showing: words) }
             detail = [state, repository.map { "in \($0)" }].compactMap(\.self).joined(separator: " · ")

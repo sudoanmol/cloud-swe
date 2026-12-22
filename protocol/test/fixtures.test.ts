@@ -141,7 +141,7 @@ const secretRequest = {
 
 const credentialStatuses = {
   client: { provider: 'anthropic', source: 'client', configured: true },
-  worker: { provider: 'anthropic', source: 'worker', configured: true },
+  server: { provider: 'anthropic', source: 'server', configured: true },
   disabled: { provider: 'anthropic', source: 'disabled', configured: false },
   none: { provider: 'anthropic', source: 'none', configured: false },
 };

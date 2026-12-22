@@ -7,7 +7,7 @@ nonisolated struct SampleAttachmentKey: Hashable, Sendable {
 }
 
 /// Everything `SampleService` answers from, as plain protocol values. `SampleState()` is an empty account with a saved
-/// model key; `SampleBoards.swift` holds the filled ones the sample screens show.
+/// Anthropic key; `SampleBoards.swift` holds the filled ones the sample screens show.
 nonisolated struct SampleState: Sendable {
     /// The list rows, main and archived mixed. A row without a session in `sessions` gets a plain one when read.
     var summaries: [SessionSummary] = []
@@ -17,7 +17,8 @@ nonisolated struct SampleState: Sendable {
     /// A conversation's live layer; empty when missing.
     var live: [ConversationRef: LiveState] = [:]
     var environments: [EnvironmentView] = []
-    var modelCredential = Sample.credential()
+    /// Where each provider's key comes from. One left out has none.
+    var modelKeys: [ModelProvider: ModelCredentialSource] = [.anthropic: .client]
     var account = Sample.account()
     /// What `GET /v1/repositories` answers, newest push first.
     var repositories = Sample.repositories
@@ -36,6 +37,14 @@ nonisolated struct SampleState: Sendable {
     var snapshotEntries = HistoryLimits.page
     /// The time mutations are stamped with.
     var now = Sample.now
+
+    func credential(_ provider: ModelProvider) -> ModelCredentialStatus {
+        Sample.credential(modelKeys[provider] ?? .noKey, for: provider)
+    }
+
+    func hasKey(for model: SessionModel) -> Bool {
+        ModelProvider(rawValue: model.provider).map { credential($0).configured } ?? false
+    }
 
     /// Adds a session with its list row and the active conversation's entries.
     mutating func add(
@@ -131,7 +140,7 @@ nonisolated extension ServiceError {
             case .sandboxDeleted:
                 (409, "This session's sandbox was deleted after a long time asleep. Send a message to start a new one.")
             case .sandboxUnreachable: (503, "We couldn't reach the sandbox service. Try again in a moment.")
-            case .modelUnavailable: (503, "No model is ready to use. Add your model API key in settings, then try again.")
+            case .modelUnavailable: (503, "Add your API key in Settings, then try again.")
             default: (500, "Something went wrong on our side. Try again in a moment.")
             }
         return .api(code: Open(code), message: message, status: status)

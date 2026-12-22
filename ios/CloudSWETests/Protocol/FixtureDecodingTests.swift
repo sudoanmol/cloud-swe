@@ -44,7 +44,7 @@ struct FixtureDecodingTests {
         "ModelCredentialStatus.client": ModelCredentialStatus.self,
         "ModelCredentialStatus.disabled": ModelCredentialStatus.self,
         "ModelCredentialStatus.none": ModelCredentialStatus.self,
-        "ModelCredentialStatus.worker": ModelCredentialStatus.self,
+        "ModelCredentialStatus.server": ModelCredentialStatus.self,
         "OperationReceipt": OperationReceipt.self,
         "Question.answered": Question.self,
         "Question.declined": Question.self,

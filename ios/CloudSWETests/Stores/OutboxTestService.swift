@@ -108,7 +108,7 @@ actor OutboxTestService: CloudService {
             id: id,
             title: nil,
             activeConversationId: ConversationID("1"),
-            model: SessionModel(provider: "anthropic", id: ModelID.sonnet.rawValue, effort: .known(.medium)),
+            model: SessionModel(provider: "anthropic", id: "claude-sonnet-5-6", effort: .known(.medium)),
             workspace: Workspace(id: WorkspaceID("22222222-2222-4222-8222-222222222222"), state: .known(.running)),
             environment: nil,
             run: .idle,
@@ -212,6 +212,7 @@ actor OutboxTestService: CloudService {
     func deleteNetworkSecret(_ key: String, in environment: String) async throws -> EnvironmentView { fatalError("Unused in Outbox") }
     func account() async throws -> AccountResponse { fatalError("Unused in Outbox") }
     func repositories() async throws -> ListRepositoriesResponse { fatalError("Unused in Outbox") }
+    func models() async throws -> ListModelsResponse { fatalError("Unused in Outbox") }
     func modelCredential(_ provider: ModelProvider) async throws -> ModelCredentialStatus { fatalError("Unused in Outbox") }
     func setModelCredential(_ provider: ModelProvider, _ request: SetModelCredentialRequest) async throws -> ModelCredentialStatus { fatalError("Unused in Outbox") }
     func deleteModelCredential(_ provider: ModelProvider) async throws -> ModelCredentialStatus { fatalError("Unused in Outbox") }

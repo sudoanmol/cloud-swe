@@ -1,18 +1,18 @@
 import SwiftUI
 
-/// Settings: who is signed in, the model key and default model, GitHub access, environments, appearance, and sign
+/// Settings: who is signed in, each provider's key and the default model, GitHub access, environments, appearance, and sign
 /// out. Every row is real: it opens its screen, asks for a name or writes the stored choice.
 struct SettingsScreen: View {
     let environmentStore: EnvironmentStore
-    let modelKeyStore: ModelKeyStore
+    let catalogue: ModelCatalogue
+    let modelKeys: ModelKeyStore
     let accountStore: AccountStore
     let auth: any Authenticating
 
     @Environment(Navigator.self) private var navigator
     @Environment(\.openURL) private var openURL
 
-    @AppStorage(SettingsDefaults.modelKey) private var defaultModel = SettingsDefaults.model
-    @AppStorage(SettingsDefaults.effortKey) private var defaultEffort = SettingsDefaults.effort
+    @DefaultModelChoice private var storedChoice
     @AppStorage(SettingsAppearance.storageKey) private var appearance = SettingsAppearance.defaultValue
 
     @State private var isConfirmingSignOut = false
@@ -20,12 +20,14 @@ struct SettingsScreen: View {
 
     init(
         environmentStore: EnvironmentStore,
-        modelKeyStore: ModelKeyStore,
+        catalogue: ModelCatalogue,
+        modelKeys: ModelKeyStore,
         accountStore: AccountStore,
         auth: any Authenticating
     ) {
         self.environmentStore = environmentStore
-        self.modelKeyStore = modelKeyStore
+        self.catalogue = catalogue
+        self.modelKeys = modelKeys
         self.accountStore = accountStore
         self.auth = auth
     }
@@ -70,31 +72,35 @@ struct SettingsScreen: View {
             DSSectionHeader("Model")
 
             DSGroupedCard {
-                Button {
-                    navigator.open(.apiKey)
-                } label: {
-                    DSSettingsRow(
-                        title: "Anthropic key",
-                        value: keyValue,
-                        badgeSystemImage: "key",
-                        badgeTone: .key,
-                        showsSeparator: true
-                    )
+                ForEach(ModelProvider.allCases) { provider in
+                    Button {
+                        navigator.open(.apiKey(provider))
+                    } label: {
+                        DSSettingsRow(
+                            title: "\(provider.displayName) key",
+                            value: keyValue(provider),
+                            badgeSystemImage: "key",
+                            badgeTone: .key,
+                            showsSeparator: true
+                        )
+                    }
+                    .buttonStyle(DSPressButtonStyle(.row))
+                    .redacted(reason: modelKeys.status(provider) == .loading ? .placeholder : [])
                 }
-                .buttonStyle(DSPressButtonStyle(.row))
-                .redacted(reason: keyIsLoading ? .placeholder : [])
 
                 Button {
                     navigator.present(.modelPicker)
                 } label: {
-                    DSSettingsRow(
-                        title: "Default model",
-                        value: SettingsDefaults.summary(model: defaultModel, effort: defaultEffort),
-                        badgeSystemImage: "star",
-                        badgeTone: .model
-                    )
+                    // The longer names, such as "Gemini 4 Carbon · Medium", go below the title instead of being cut.
+                    ViewThatFits(in: .horizontal) {
+                        DSSettingsRow(
+                            title: "Default model", value: defaultModel, badgeSystemImage: "star", badgeTone: .model)
+                        DSSettingsRow(
+                            title: "Default model", subtitle: defaultModel, badgeSystemImage: "star", badgeTone: .model)
+                    }
                 }
                 .buttonStyle(DSPressButtonStyle(.row))
+                .redacted(reason: catalogue.answer == .loading ? .placeholder : [])
             }
             .padding(.horizontal, DSSpacing.screenMargin)
         }
@@ -229,13 +235,14 @@ struct SettingsScreen: View {
         environmentStore.names.map { String($0.count) } ?? ""
     }
 
-    private var keyIsLoading: Bool {
-        if case .loading = modelKeyStore.status { return true }
-        return false
+    /// "Opus 5.6 · High".
+    private var defaultModel: String {
+        let choice = catalogue.offered(storedChoice)
+        return [catalogue.name(of: choice), choice.effort?.displayName].compactMap(\.self).joined(separator: " · ")
     }
 
-    private var keyValue: String {
-        switch modelKeyStore.status {
+    private func keyValue(_ provider: ModelProvider) -> String {
+        switch modelKeys.status(provider) {
         case .loading:
             "Added"
         case .failed:
@@ -244,7 +251,7 @@ struct SettingsScreen: View {
             switch status.source.known {
             case .client:
                 "Added"
-            case .worker:
+            case .server:
                 "Server key"
             case .disabled:
                 "Off"
@@ -261,16 +268,16 @@ struct SettingsScreen: View {
         if let error = environmentStore.environments.error { return error }
         if let error = accountStore.error { return error }
 
-        if case .failed(let error) = modelKeyStore.status { return error }
-        return modelKeyStore.failure
+        return modelKeys.error ?? catalogue.error
     }
 
     /// The account is read once and kept for the session; pull to refresh reads it again.
     @MainActor private func load(refreshingAccount: Bool = false) async {
         async let environments: Void = environmentStore.environments.refresh()
-        async let key: Void = modelKeyStore.refresh()
+        async let models: Void = catalogue.refresh()
+        async let keys: Void = modelKeys.refresh()
         async let account: Void = refreshingAccount ? accountStore.refresh() : accountStore.load()
-        _ = await (environments, key, account)
+        _ = await (environments, models, keys, account)
     }
 }
 
