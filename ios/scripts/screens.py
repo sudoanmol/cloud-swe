@@ -4,8 +4,8 @@
 # dependencies = ["pillow"]
 # ///
 # Path: ios/scripts/screens.py
-# Used by: none; run by hand (ios/scripts/screens.py <simulator udid> [sheet ...]).
-# Purpose: Photographs the app's screens from the gallery and joins them into labelled sheets in ios/screens/ of the main checkout, all of them or only the sheets named. The Simulator must be booted with your build installed.
+# Used by: none; run by hand (ios/scripts/screens.py <simulator udid> <built CloudSWE.app> [sheet ...]).
+# Purpose: Installs a build on a booted Simulator, photographs the app's screens from the gallery and joins them into labelled sheets in ios/screens/ of the main checkout, all of them or only the sheets named.
 
 import datetime
 import pathlib
@@ -35,15 +35,22 @@ SHEETS = {
 }
 # These draw in a web view, which takes longer to show its first page.
 SLOW = {"changes", "file-view"}
+# Settings the app keeps between installs, so whatever ran before would show in the pictures.
+DEFAULTS = ["-defaultModel", "claude-opus-5-5", "-defaultEffort", "medium"]
 
 
 def run(*command: str) -> str:
     return subprocess.run(command, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
 
 
+def installed(udid: str) -> str:
+    """Where the app is installed, which changes with every install."""
+    return run("xcrun", "simctl", "get_app_container", udid, APP)
+
+
 def photograph(udid: str, entry: str, folder: pathlib.Path) -> Image.Image:
     screen, state = entry.split("/")
-    arguments = ["-screen", screen, "-state", state, "-theme", "light"]
+    arguments = ["-screen", screen, "-state", state, "-theme", "light", *DEFAULTS]
     run("agent-device", "open", APP, "--relaunch", "--udid", udid, *(x for a in arguments for x in ("--launch-args", a)))
     time.sleep(8 if screen in SLOW else 1.5)
     file = folder / f"{screen}--{state}.png"
@@ -53,9 +60,9 @@ def photograph(udid: str, entry: str, folder: pathlib.Path) -> Image.Image:
 
 
 def main() -> None:
-    if len(sys.argv) < 2 or set(sys.argv[2:]) - SHEETS.keys():
-        sys.exit(f"usage: screens.py <simulator udid> [sheet ...]\nsheets: {', '.join(SHEETS)}")
-    udid, names = sys.argv[1], sys.argv[2:] or list(SHEETS)
+    if len(sys.argv) < 3 or not sys.argv[2].endswith(".app") or set(sys.argv[3:]) - SHEETS.keys():
+        sys.exit(f"usage: screens.py <simulator udid> <built CloudSWE.app> [sheet ...]\nsheets: {', '.join(SHEETS)}")
+    udid, app, names = sys.argv[1], sys.argv[2], sys.argv[3:] or list(SHEETS)
     here = str(pathlib.Path(__file__).parent)
     # The pictures are git-ignored, so they live in the one checkout every worktree shares.
     shared = pathlib.Path(run("git", "-C", here, "rev-parse", "--path-format=absolute", "--git-common-dir")).parent
@@ -63,10 +70,20 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     taken = f"{run('git', '-C', here, 'describe', '--always', '--dirty')}, {datetime.date.today()}"
 
+    # Claims the Simulator before installing, so this never replaces the build another agent is looking at.
+    claim = ["agent-device", "open", "com.apple.Preferences", "--udid", udid]
+    if (claimed := subprocess.run(claim, check=False, capture_output=True, text=True, stdin=subprocess.DEVNULL)).returncode:
+        sys.exit(claimed.stderr or claimed.stdout)
     try:
+        run("xcrun", "simctl", "install", udid, app)
+        build = installed(udid)
+        # From the home screen, or the first picture has a link back to Settings.
+        run("agent-device", "home")
         with tempfile.TemporaryDirectory() as folder:
             for name in names:
                 images = [photograph(udid, entry, pathlib.Path(folder)) for entry in SHEETS[name]]
+                if installed(udid) != build:
+                    sys.exit(f"Another build was installed while {name} was photographed, so it was not saved.")
                 sheet = Image.new("RGB", (sum(i.width + 12 for i in images), HEIGHT + 26), "white")
                 draw, x = ImageDraw.Draw(sheet), 0
                 for entry, image in zip(SHEETS[name], images):

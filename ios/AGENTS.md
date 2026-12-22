@@ -34,7 +34,7 @@ xcodebuild test -project ios/CloudSWE.xcodeproj -scheme CloudSWE -destination id
 `ios/screens/` in the main checkout holds a sheet per part of the app (`sign-in.png`, `chat-running.png`), four screens each, labelled with the gallery entry, the commit and the date (21 Dec, the owner's words: "preserve these sheets in a git ignored folder in the repo so it doesnt have to be made again", "keep it updated when things changes").
 
 - **Look there first** when you need to see the app as it is. A label with an old commit may no longer match: check `git log <commit>.. -- ios/CloudSWE`.
-- **After a merge that changes a screen,** retake its sheets from `main`, with your build installed on the Simulator: `ios/scripts/screens.py <udid> chat-running chat-done`. A sheet takes about half a minute, all of them about six.
+- **After a merge that changes a screen,** retake its sheets from a build of `main`: `ios/scripts/screens.py <udid> <scratch>/dd/Build/Products/Debug-iphonesimulator/CloudSWE.app chat-running chat-done`. It installs the build itself, and stops if another agent holds the Simulator or installs over it. A sheet takes about half a minute, all of them about six.
 - **A new screen** gets its gallery entry added to `SHEETS` in the script.
 
 ## Lessons
