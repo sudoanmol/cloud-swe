@@ -323,7 +323,7 @@ struct DSFilterChipBar<Chips: View>: View {
 // MARK: - Dropdown / Metadata Chip
 
 /// Tappable pill chip with optional leading icon, optional secondary label, and trailing chevron
-/// (`cloud-swe ⌄`, `Opus 5.5 Medium ⌄`, `Changes ⌄`, `retry-429 → origin/main ⌄`).
+/// (`cloud-swe ⌄`, `Opus 5.6 Medium ⌄`, `Changes ⌄`, `retry-429 → origin/main ⌄`).
 struct DSDropdownChip: View {
     enum Surface {
         /// Translucent control fill inside the composer (`surfaceControl`).

@@ -21,14 +21,14 @@ nonisolated enum SettingsAppearance: String, CaseIterable, Identifiable, Sendabl
 }
 
 /// The defaults a new chat starts with. The model picker writes the same two keys, so Settings and New chat
-/// always show one choice. A new chat starts on Opus 5.5 at Medium effort.
+/// always show one choice. A new chat starts on Opus 5.6 at Medium effort.
 nonisolated enum SettingsDefaults {
     static let modelKey = "defaultModel"
     static let effortKey = "defaultEffort"
     static let model = ModelID.opus.rawValue
     static let effort = ThinkingEffort.medium.rawValue
 
-    /// "Opus 5.5 · Medium", or the stored raw value when a newer server names a model this build doesn't know.
+    /// "Opus 5.6 · Medium", or the stored raw value when a newer server names a model this build doesn't know.
     static func summary(model: String, effort: String) -> String {
         let modelName = ModelID(rawValue: model)?.displayName ?? model
 

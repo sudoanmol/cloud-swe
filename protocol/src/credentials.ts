@@ -6,7 +6,8 @@
 
 import { z } from 'zod';
 
-const ModelProvider = z.literal('anthropic');
+import { ModelProvider } from './models.ts';
+
 export const ModelCredentialParams = z.strictObject({ provider: ModelProvider });
 export const SetModelCredentialRequest = z.strictObject({ key: z.string().trim().min(1).max(8192) });
 

@@ -4,7 +4,13 @@
  * Purpose: The MAX_SANDBOXES cap, and the admission of a session creation or sandbox replacement against it, persisting its intent before any side effect. Also provisions the admitted sandbox. Safe to repeat.
  */
 
-import { type CreateSessionRequest, DEFAULT_EFFORT, ModelId, TemplateName } from '@cloud-swe/protocol';
+import {
+  type CreateSessionRequest,
+  DEFAULT_EFFORT,
+  ModelChoice,
+  ModelProvider,
+  TemplateName,
+} from '@cloud-swe/protocol';
 import { SessionCreation, WorkspaceEntry } from '@cloud-swe/protocol/storage';
 import type { z } from 'zod';
 
@@ -41,6 +47,11 @@ export async function atCapacity(
 /** A replacement that is not admitted; the Thread turns it into the message's error. */
 export type ReplacementRefusal = { ok: false; reason: 'limit' | 'unavailable' };
 
+/** The configured default model, whose provider is the one that lists it. */
+const configuredModel = (id: string): ModelChoice | undefined =>
+  ModelProvider.options.map((provider) => ModelChoice.safeParse({ provider, id })).find((parsed) => parsed.success)
+    ?.data;
+
 const newCreation = (
   intent: Pick<z.input<typeof SessionCreation>, 'request' | 'template' | 'model'>,
   sessionId: string,
@@ -74,10 +85,10 @@ export async function admitCreation(
 
   if (!template.success || !templates.includes(template.data)) return apiError('unknown_template');
   // The request schema allows only the listed models; the configured default must be one of them too.
-  const id = ModelId.safeParse(request.model?.id ?? env.MODEL_ID);
+  const requested = request.model ?? configuredModel(env.MODEL_ID);
 
-  if (!id.success) return apiError('unknown_model');
-  const model = { provider: 'anthropic', id: id.data, effort: request.model?.effort ?? DEFAULT_EFFORT };
+  if (!requested) return apiError('unknown_model');
+  const model = { ...requested, effort: requested.effort ?? DEFAULT_EFFORT };
 
   // The only product limit. Its caller corrected the stored count against the provider first if it looked full.
   if (await atCapacity(storage, env)) return sandboxLimitError(env);

@@ -58,7 +58,7 @@ const session = {
   id,
   title: null,
   activeConversationId: '1',
-  model: { provider: 'anthropic', id: 'claude-sonnet-5-5', effort: 'high' },
+  model: { provider: 'anthropic', id: 'claude-sonnet-5-6', effort: 'high' },
   workspace: { id, state: 'running' },
   environment: null,
   run: { kind: 'idle' },
@@ -75,7 +75,7 @@ const session = {
 };
 
 test('creation rejects credentials and a client-chosen workspace', () => {
-  const request = { operationId: id, template: 'base', model: { provider: 'anthropic', id: 'claude-sonnet-5-5' } };
+  const request = { operationId: id, template: 'base', model: { provider: 'anthropic', id: 'claude-sonnet-5-6' } };
   assert.ok(CreateSessionRequest.safeParse(request).success);
 
   for (const extra of [{ token: 'secret' }, { workspaceId: id }]) {
@@ -150,7 +150,7 @@ test('a session stored before model-written titles still reads, with no title pe
   const stored = {
     id: crypto.randomUUID(),
     runtime: { conversationId: '1' },
-    model: { provider: 'anthropic', id: 'claude-sonnet-5-5', effort: 'medium' },
+    model: { provider: 'anthropic', id: 'claude-sonnet-5-6', effort: 'medium' },
     workspace: { id: crypto.randomUUID() },
     environment: null,
     title: 'Fix the flaky keep-alive test',

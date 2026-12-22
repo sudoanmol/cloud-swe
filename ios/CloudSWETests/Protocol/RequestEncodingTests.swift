@@ -23,7 +23,7 @@ struct RequestEncodingTests {
         try expect(full, #"""
             { "operationId": "\#(operation)", "template": "cloud-swe", "environment": "dev",
               "repo": { "url": "https://github.com/octo/hello", "branch": "main" },
-              "model": { "provider": "anthropic", "id": "claude-opus-5-5", "effort": "medium" } }
+              "model": { "provider": "anthropic", "id": "claude-opus-5-6", "effort": "medium" } }
             """#)
         let noBranch = CreateSessionRequest(operationId: operation, repo: InitialRepo(url: "https://github.com/octo/hello"))
         try expect(noBranch, #"{ "operationId": "\#(operation)", "repo": { "url": "https://github.com/octo/hello" } }"#)
@@ -36,7 +36,7 @@ struct RequestEncodingTests {
             #"{ "model": { "provider": "anthropic", "id": "claude-haiku-5-5" } }"#)
         try expect(
             UpdateSessionRequest(title: "T", model: ModelChoice(id: .sonnet, effort: .xhigh)),
-            #"{ "title": "T", "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "effort": "xhigh" } }"#)
+            #"{ "title": "T", "model": { "provider": "anthropic", "id": "claude-sonnet-5-6", "effort": "xhigh" } }"#)
     }
 
     @Test func submitMessage() throws {

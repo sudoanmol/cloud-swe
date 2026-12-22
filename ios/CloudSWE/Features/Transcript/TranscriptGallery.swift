@@ -214,7 +214,7 @@ private struct GalleryChat: View {
             quote: { _ in }, steering: composer.steering(in: context), clock: { Sample.now },
             place: TranscriptPlace(expanded: expanded),
             composer: {
-                ComposerView(model: composer, context: context, modelName: "Opus 5.5", modelEffort: "Medium")
+                ComposerView(model: composer, context: context, modelName: "Opus 5.6", modelEffort: "Medium")
             },
             requests: { EmptyView() }, menu: { Button("Rename") {} }
         )

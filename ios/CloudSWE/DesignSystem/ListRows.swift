@@ -102,7 +102,7 @@ struct DSSettingsRow: View {
                 }
 
                 // The value and the chevron sit closer to each other than the icon does to the title, which leaves a
-                // value such as "Opus 5.5 · Medium" its full width on the narrowest phone.
+                // value such as "Opus 5.6 · Medium" its full width on the narrowest phone.
                 HStack(spacing: DSSpacing.sm) {
                     if dynamicTypeSize.isAccessibilitySize {
                         VStack(alignment: .leading, spacing: DSSpacing.xs) {

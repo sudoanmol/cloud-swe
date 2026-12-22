@@ -59,7 +59,7 @@ nonisolated private let routeCases: [RouteCase] = [
     },
     RouteCase(
         name: "rename a session", method: "PATCH", target: "/v1/sessions/s1",
-        body: .json(#"{ "title": "Fix it", "model": { "provider": "anthropic", "id": "claude-opus-5-5", "effort": "medium" } }"#),
+        body: .json(#"{ "title": "Fix it", "model": { "provider": "anthropic", "id": "claude-opus-5-6", "effort": "medium" } }"#),
         reply: .fixture("Session.json")
     ) {
         let change = UpdateSessionRequest(title: "Fix it", model: ModelChoice(id: .opus, effort: .medium))

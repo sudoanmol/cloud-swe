@@ -8,16 +8,16 @@ nonisolated enum ModelProvider: String, Hashable, Sendable, Codable, CaseIterabl
 /// The models a session may run, in the picker's order (`MODEL_IDS`). Requests only: `Session.model.id` is a plain
 /// string, because a newer server may run one this app doesn't list.
 nonisolated enum ModelID: String, Hashable, Sendable, Codable, CaseIterable, Identifiable {
-    case opus = "claude-opus-5-5"
-    case sonnet = "claude-sonnet-5-5"
+    case opus = "claude-opus-5-6"
+    case sonnet = "claude-sonnet-5-6"
     case haiku = "claude-haiku-5-5"
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .opus: "Opus 5.5"
-        case .sonnet: "Sonnet 5.5"
+        case .opus: "Opus 5.6"
+        case .sonnet: "Sonnet 5.6"
         case .haiku: "Haiku 5.5"
         }
     }

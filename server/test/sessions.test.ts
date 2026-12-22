@@ -143,7 +143,7 @@ test(
           assert.equal(CreateSessionResponse.parse(await response.json()).session.id, session.id);
         }
 
-        const conflict = await create({ ...intent, model: { ...model, id: 'claude-opus-5-5' } });
+        const conflict = await create({ ...intent, model: { ...model, id: 'claude-opus-5-6' } });
         assert.equal(conflict.status, 409);
         assert.equal(ApiError.parse(await conflict.json()).error.code, 'operation_conflict');
         const simultaneous = CreateSessionRequest.parse({ ...intent, operationId: crypto.randomUUID() });

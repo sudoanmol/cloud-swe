@@ -24,6 +24,7 @@ import {
   CreateSessionResponse,
   Entry,
   HistoryResponse,
+  ListModelsResponse,
   ListSessionsResponse,
   OperationReceipt,
   RewindReceipt,
@@ -177,7 +178,7 @@ const session = Session.parse({
   id: sessionId,
   title: 'Fix the login bug',
   activeConversationId: '1',
-  model: { provider: 'anthropic', id: 'claude-sonnet-5-5', effort: 'high' },
+  model: { provider: 'anthropic', id: 'claude-sonnet-5-6', effort: 'high' },
   workspace: { id: workspaceId, state: 'running' },
   environment: 'dev',
   run: runStates.running,
@@ -444,6 +445,40 @@ const FIXTURES = new Map<string, Sample>([
         query: 'login',
         matches: [{ name: 'login.ts', path: 'hello/src/login.ts', kind: 'file', size: 61 }],
         truncated: false,
+      },
+    ],
+  ],
+  [
+    'ListModelsResponse',
+    [
+      ListModelsResponse,
+      {
+        providers: [
+          {
+            provider: 'anthropic',
+            configured: true,
+            models: [
+              {
+                id: 'claude-sonnet-5-6',
+                name: 'Claude Sonnet 5.6',
+                contextWindow: 500_000,
+                efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+              },
+            ],
+          },
+          {
+            provider: 'google',
+            configured: false,
+            models: [
+              {
+                id: 'gemini-4-carbon',
+                name: 'Gemini 4 Carbon',
+                contextWindow: 500_000,
+                efforts: ['low', 'medium', 'high'],
+              },
+            ],
+          },
+        ],
       },
     ],
   ],

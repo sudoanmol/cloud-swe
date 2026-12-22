@@ -384,7 +384,7 @@ test(
         const receipt = OperationReceipt.parse(await first.json());
         await rig.settled(session.id);
 
-        await switchModel('claude-opus-5-5');
+        await switchModel('claude-opus-5-6');
         const ran = rig.bodies.length;
         const retried = await message(rig, session.id, sent);
         assert.equal(retried.status, 202, await retried.clone().text());
