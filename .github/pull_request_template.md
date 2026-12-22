@@ -18,9 +18,9 @@ Plain words and short sentences. Define a technical term the first time it appea
 ## Before you merge
 
 <!--
-What the reviewer must do or decide, as a checklist: new env vars (also in .env.example), new Worker secrets
-(`wrangler secret put <NAME>`), an E2B template rebuild (`bun run --cwd server e2b:template`), a live test to run
-(`bun run test --e2b`), a decision only they can make. A merge to main deploys both Workers.
+What the reviewer must do or decide, as a checklist: new env vars (also in .env.example, and in
+/etc/cloud-swe.env on the server), an E2B template rebuild (`bun run --cwd server e2b:template`), a live test to run
+(`bun run test --e2b`), a decision only they can make. A merge deploys nothing by itself: deploy/ says how.
 -->
 
 - [ ]

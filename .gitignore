@@ -2,7 +2,7 @@ node_modules/
 dist/
 *.tsbuildinfo
 .env*
-.dev.vars*
+.data/
 .DS_Store
 !.env.example
 # Local Claude Code state; only the skills link is shared.

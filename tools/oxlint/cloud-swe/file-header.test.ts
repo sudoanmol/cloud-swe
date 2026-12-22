@@ -10,11 +10,11 @@ const problems = (text: string, actual: string[] = []) =>
   headerProblems({ path: 'a/b.ts', text, importers: new Set(actual), exists: (path) => path !== 'a/gone.ts' });
 
 test('used-by lists expand braces and ignore the words around paths', () => {
-  assert.deepEqual(listedPaths('server/src/{a,b}.ts, c/d.ts (the proxy calls it), wrangler.jsonc.'), [
+  assert.deepEqual(listedPaths('server/src/{a,b}.ts, c/d.ts (the proxy calls it), compose.yaml.'), [
     'server/src/a.ts',
     'server/src/b.ts',
     'c/d.ts',
-    'wrangler.jsonc',
+    'compose.yaml',
   ]);
 });
 

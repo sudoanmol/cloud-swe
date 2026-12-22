@@ -1,16 +1,12 @@
 import { defineRule } from '@oxlint/plugins';
 
-// Only these create a session's first conversation; everything else follows the active one, which a rewind moves.
-const CREATORS = [
-  '/server/src/sessions/pi.ts',
-  '/server/src/sessions/setup.ts',
-  '/server/src/sessions/catalog-store.ts',
-];
+// Only this creates a session's first conversation; everything else follows the active one, which a rewind moves.
+const CREATOR = '/server/src/sessions/setup.ts';
 
 export const noFirstConversationRule = defineRule({
   meta: { type: 'problem', docs: { description: 'Read the active conversation instead of FIRST_CONVERSATION.' } },
   create(context) {
-    if (CREATORS.some((path) => context.filename.endsWith(path))) return {};
+    if (context.filename.endsWith(CREATOR)) return {};
 
     return {
       ImportSpecifier(node) {
