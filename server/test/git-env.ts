@@ -13,6 +13,7 @@ import { CreateSessionResponse, Session } from '@cloud-swe/protocol';
 import type { Request as WorkerRequest, Response as WorkerResponse } from 'miniflare';
 
 import { FakeGitHub } from './github-fake.ts';
+import type { Answer } from './lifecycle-rig.ts';
 import { answerTitle, modelAnswer } from './model-answer.ts';
 import { type Call, callApi, type Json, model, runEnded, sandboxLedger, waitFor } from './rig.ts';
 import { forwardOutbound, runtime } from './runtime.ts';
@@ -21,10 +22,10 @@ import { sandboxInternet } from './sandbox-internet.ts';
 /**
  * One Worker with a GitHub, a scripted model and the real Docker sandbox. `calls` holds one tool round per model turn.
  * The GitHub is the fake, or the real one's App settings with `forwardOutbound` as its handler. With the fake, a sandbox
- * command reaches only it and `elsewhere`, which answers for every other host.
+ * command reaches only it and `elsewhere`, which answers for every other host. `answer` replaces the scripted model.
  */
 export async function gitWorker(
-  fake: Pick<FakeGitHub, 'handle'> & { appSettings: Record<string, string> },
+  fake: Pick<FakeGitHub, 'handle'> & { appSettings: Record<string, string>; answer?: Answer },
   calls: Call[][] = [],
   bodies: string[] = [],
   settings: Record<string, string> = {},
@@ -61,6 +62,8 @@ export async function gitWorker(
 
             if (titled) return titled;
             bodies.push(body);
+
+            if (fake.answer) return fake.answer(body, request);
 
             return modelAnswer(model.id, calls.shift() ?? []);
           }
