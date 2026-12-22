@@ -26,9 +26,16 @@ The code the agent runs doesn't change. `new OpenAI()` reads `OPENAI_API_KEY` an
                        our Worker sets the rules ───┘  before a command, when something changed
 ```
 
-## Step 1: you save a key
+## Step 1: you save a key, and the agent finds out where it goes
 
-A network secret has a name, a value, the hosts it may go to, and the header it goes in. The header is written with `{key}` where the value belongs:
+You only ever enter the key. It gets there in one of two ways:
+
+- **The agent asks for it.** A card in the chat shows the key's name, why the agent needs it, and the hosts it would go to. You paste the key.
+- **You add it in Settings,** with a name and nothing else. It's kept, but goes nowhere yet: the prompt tells the agent it has "no host yet". When an agent needs it, the same card asks you to allow the hosts, with no key to enter.
+
+Think of posting a letter. The **host** is the address: which company gets the key. The **header** is the slot in their door: the named line of the request where that company looks for it. A wrong address could give the key to a stranger, so you approve it. A wrong slot only means the key isn't found, so the agent picks it and can correct it without asking you.
+
+The agent finds both in the API's docs and calls `request_network_secret`. The header is written with `{key}` where the value belongs:
 
 | The API's docs ask for          | Header          | Format           |
 | ------------------------------- | --------------- | ---------------- |
@@ -36,7 +43,7 @@ A network secret has a name, a value, the hosts it may go to, and the header it 
 | `x-api-key: sk-…`               | `x-api-key`     | `{key}`          |
 | `Authorization: Basic dXNlcjo…` | `Authorization` | `Basic {base64}` |
 
-The first is the default. `{base64}` is for HTTP Basic, where the value is `user:password`.
+The first is the default. `{base64}` is for HTTP Basic, where the value is `user:password`. The header must be one made for keys, by its name. Many servers send others back in their answer, such as `Origin`, and a tricked agent could read the key there.
 
 The Worker stores the value in the `Credentials` Durable Object, next to a placeholder it makes up once and keeps, even when you change the value. A placeholder is a random string: sent anywhere without the rule, it's a wrong key.
 
@@ -79,6 +86,7 @@ Hosts without a rule are untouched, and their traffic stays encrypted all the wa
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | The placeholder                        | Nothing. It's a random string.                                                                              |
 | The rules                              | Nothing. They live at E2B, outside the VM, and changing them needs our E2B account key.                     |
+| Asking for another host                | Nothing until you allow it on the card. Decline a site you don't know.                                      |
 | The hosts with a rule                  | Use the key there while the session lasts, for example to spend your OpenAI credits. It can't read the key. |
 | An allowed host that repeats a request | Read the key, if that host prints request headers in its answer. So allow only hosts you trust.             |
 
@@ -96,12 +104,12 @@ What changed when we moved to E2B on 2026-12-21: **E2B now holds the finished he
 | HTTPS on a port other than 443                                | No header is added there, and none on plain `http://`, so a key never goes unencrypted |
 | A program with a fixed list of certificates (Python `stripe`) | Point its own setting at `$SSL_CERT_FILE`                                              |
 
-A normal secret is visible to the agent and in the transcript, so use one only for a key you could live with leaking.
+A normal secret is a **variable** in the app. It's visible to the agent and in the transcript, so use one only for a key you could live with leaking.
 
 ## Where to read the code
 
 1. [`protocol/src/environments.ts`](../protocol/src/environments.ts): the limits, `HeaderFormat` and `headerValue`.
-2. [`server/src/environments.ts`](../server/src/environments.ts): `setNetworkSecret`, `sandboxView` (what the sandbox may hold) and `networkHeaders` (what E2B gets).
+2. [`server/src/environments.ts`](../server/src/environments.ts): `requestNetworkAccess` (what an agent's request needs from you), `setNetworkSecret`, `sandboxView` (what the sandbox may hold) and `networkHeaders` (what E2B gets). The tool is [`server/src/tools/secret-requests.ts`](../server/src/tools/secret-requests.ts).
 3. [`server/src/sandbox/sync.ts`](../server/src/sandbox/sync.ts): the env file, the rules and GitHub's token.
 4. [`server/src/workspaces/e2b.ts`](../server/src/workspaces/e2b.ts): `setHeaders`.
 

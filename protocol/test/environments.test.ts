@@ -11,14 +11,16 @@ import {
   AnswerSecretRequest,
   EnvironmentName,
   EnvironmentView,
+  fitsHeader,
   HeaderFormat,
   HeaderName,
+  KeyHeaderName,
+  NetworkAccess,
   headerValue,
   Hostname,
   NetworkSecretValue,
   SecretName,
   SecretRequest,
-  SetNetworkSecretRequest,
   StoredEnvironment,
   VariableValue,
 } from '../src/environments.ts';
@@ -106,13 +108,27 @@ test('hosts are lowercase DNS names, never IPs, ports, wildcards, localhost or e
   }
 
   for (const hosts of [[], ['api.openai.com', 'api.openai.com'], Array.from({ length: 9 }, (_, i) => `h${i}.com`)]) {
-    assert.equal(SetNetworkSecretRequest.safeParse({ value: 'sk', hosts }).success, false);
+    assert.equal(NetworkAccess.safeParse({ hosts }).success, false);
   }
 });
 
-test('header names are RFC 7230 tokens defaulting to Authorization', () => {
-  assert.equal(HeaderName.parse(undefined), 'Authorization');
-  assert.ok(ok(HeaderName, 'x-api-key'));
+test('header names are RFC 7230 tokens, and an agent may only name one made for keys', () => {
+  for (const header of ['Authorization', 'x-api-key', 'X-Figma-Token', 'X-Auth-Token', 'PRIVATE-TOKEN'])
+    assert.ok(ok(KeyHeaderName, header), header);
+
+  // Servers send these back or store them, which would show the key to the agent.
+  for (const header of [
+    'Origin',
+    'X-Request-Id',
+    'User-Agent',
+    'Idempotency-Key',
+    'Sec-WebSocket-Key',
+    'x-amz-meta-key',
+    'X-Goog-Meta-Auth',
+    'X-Bz-Info-key',
+    'X-Object-Meta-Token',
+  ])
+    assert.equal(ok(KeyHeaderName, header), false, header);
 
   for (const header of ['', 'a b', 'x:y', 'a'.repeat(65), 'x\r\ny'])
     assert.equal(ok(HeaderName, header), false, header);
@@ -137,8 +153,7 @@ test("a format names the key once, and the whole header is what the platform's p
   assert.equal(headerValue({ ...secret, header: 'X-Api-Key' }), 'user:p$&ss');
   assert.equal(headerValue({ ...secret, format: 'Basic {base64}' }), `Basic ${btoa('user:p$&ss')}`);
 
-  const fits = (value: string, format?: string) =>
-    SetNetworkSecretRequest.safeParse({ value, hosts: ['api.openai.com'], format }).success;
+  const fits = (value: string, format?: string) => fitsHeader({ value, header: 'Authorization', format });
 
   assert.ok(fits('a'.repeat(2048), '{key}'));
   assert.equal(fits('a'.repeat(2048)), false, 'Bearer counts too');
@@ -218,10 +233,12 @@ test('client views and secret requests never carry secret values or placeholders
 
   assert.ok(SecretRequest.safeParse(request).success);
   assert.equal(SecretRequest.safeParse({ ...request, value: 'sk' }).success, false);
-  assert.ok(AnswerSecretRequest.safeParse({ value: 'sk', hosts: ['api.stripe.com'] }).success);
-  assert.ok(AnswerSecretRequest.safeParse({ decline: true }).success);
 
-  for (const bad of [{ value: 'sk' }, { value: 'a\nb', hosts: ['api.stripe.com'] }, { decline: false }, {}]) {
+  for (const answer of [{ value: 'sk' }, { allow: true }, { decline: true }])
+    assert.ok(AnswerSecretRequest.safeParse(answer).success, JSON.stringify(answer));
+
+  // The hosts are the request's own: an answer can't name others.
+  for (const bad of [{ value: 'sk', hosts: ['api.stripe.com'] }, { value: 'a\nb' }, { decline: false }, {}]) {
     assert.equal(AnswerSecretRequest.safeParse(bad).success, false, JSON.stringify(bad));
   }
 });

@@ -83,7 +83,7 @@ test('an answer racing an in-flight Credentials call returns the first decision,
     keyWasStored = true;
   });
 
-  const providing = answerSecretRequest(host, request.id, { value: 'review-dummy-key', hosts: request.hosts });
+  const providing = answerSecretRequest(host, request.id, { value: 'review-dummy-key' });
   await entered.promise;
   const declining = answerSecretRequest(host, request.id, { decline: true });
   release.resolve();
@@ -94,7 +94,6 @@ test('an answer racing an in-flight Credentials call returns the first decision,
   assert.equal(declined.state, 'provided', 'the later decline returns the first decision');
   assert.equal(keyWasStored, true);
   assert.equal(stored().request.state, 'provided');
-  assert.deepEqual(stored().request.confirmedHosts, request.hosts);
   assert.equal(stored().delivered, true);
   assert.equal(admitted.size, 1);
   assert.equal(attempts.length, 1);

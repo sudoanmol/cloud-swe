@@ -160,7 +160,7 @@ test('a request being decided or delivered counts as work until it settles', asy
   const CREDENTIALS = { idFromName: () => 'personal', get: () => ({ setNetworkSecret: credentials.wait }) } as never;
 
   assert.equal(requestsWorking(saving), false);
-  const answer = { value: 'dummy-key', hosts: ['api.openai.com'] };
+  const answer = { value: 'dummy-key' };
   const decision = answerSecretRequest({ ...quiet, storage: saving, env: { CREDENTIALS } }, id, answer);
   await credentials.waiting;
   assert.equal(requestsWorking(saving), true);

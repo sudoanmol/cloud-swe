@@ -4,6 +4,7 @@
  * Purpose: A Worker wired to the fake GitHub (or the real one), plus session helpers for the Git tests.
  */
 
+import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +13,7 @@ import { CreateSessionResponse, Session } from '@cloud-swe/protocol';
 import type { Request as WorkerRequest, Response as WorkerResponse } from 'miniflare';
 
 import { FakeGitHub } from './github-fake.ts';
+import type { Answer } from './lifecycle-rig.ts';
 import { answerTitle, modelAnswer } from './model-answer.ts';
 import { type Call, callApi, type Json, model, runEnded, sandboxLedger, waitFor } from './rig.ts';
 import { forwardOutbound, runtime } from './runtime.ts';
@@ -20,10 +22,10 @@ import { sandboxInternet } from './sandbox-internet.ts';
 /**
  * One Worker with a GitHub, a scripted model and the real Docker sandbox. `calls` holds one tool round per model turn.
  * The GitHub is the fake, or the real one's App settings with `forwardOutbound` as its handler. With the fake, a sandbox
- * command reaches only it and `elsewhere`, which answers for every other host.
+ * command reaches only it and `elsewhere`, which answers for every other host. `answer` replaces the scripted model.
  */
 export async function gitWorker(
-  fake: Pick<FakeGitHub, 'handle'> & { appSettings: Record<string, string> },
+  fake: Pick<FakeGitHub, 'handle'> & { appSettings: Record<string, string>; answer?: Answer },
   calls: Call[][] = [],
   bodies: string[] = [],
   settings: Record<string, string> = {},
@@ -60,6 +62,8 @@ export async function gitWorker(
 
             if (titled) return titled;
             bodies.push(body);
+
+            if (fake.answer) return fake.answer(body, request);
 
             return modelAnswer(model.id, calls.shift() ?? []);
           }
@@ -125,4 +129,26 @@ export async function send(api: Api, sessionId: string, text: string) {
 
 export function settled(api: Api, sessionId: string) {
   return waitFor(() => getSession(api, sessionId), runEnded);
+}
+
+/** Puts `access`'s key in the session's environment as a person does: the agent asks for its hosts, they enter the key. */
+export async function allowSecret(
+  api: Api,
+  calls: Call[][],
+  sessionId: string,
+  { value, ...access }: { name: string; value: string; hosts: string[]; header?: string; format?: string },
+) {
+  const id = crypto.randomUUID();
+  calls.push([{ id, name: 'request_network_secret', arguments: { ...access, reason: 'The test calls it' } }], []);
+  await send(api, sessionId, `Ask for ${access.name}`);
+  const { run, secretRequests } = await settled(api, sessionId);
+  const request = secretRequests.find(({ name, state }) => name === access.name && state === 'pending');
+  assert.ok(request, `${access.name} was asked for`);
+  const answer = await api(`/v1/sessions/${sessionId}/secret-requests/${request.id}`, 'POST', { value });
+  assert.equal(answer.status, 200, await answer.text());
+  // The outcome starts a run of its own, which must not take the next scripted call.
+  await waitFor(
+    () => getSession(api, sessionId),
+    (session) => runEnded(session) && JSON.stringify(session.run) !== JSON.stringify(run),
+  );
 }

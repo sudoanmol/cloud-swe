@@ -51,66 +51,11 @@ import Testing
         #expect(EnvironmentRules.secretValueProblem(String(repeating: "a", count: 2_049)) != nil)
     }
 
-    // MARK: Header
-
-    @Test(arguments: [
-        ("Authorization: Bearer {key}", "Authorization", "Bearer {key}"),
-        ("X-Api-Key:{key}", "X-Api-Key", "{key}"),
-        ("  Authorization : Basic {base64} ", "Authorization", "Basic {base64}"),
-    ])
-    func aHeaderLineNamesTheHeaderAndWhereTheSecretGoes(text: String, name: String, format: String) {
-        #expect(SecretHeader(text) == SecretHeader(name: name, format: format))
-        #expect(EnvironmentRules.headerProblem(text) == nil)
-    }
-
-    @Test(arguments: ["", "Authorization", "Authorization: Bearer", "Bearer {key}", "A B: {key}", "X: {key} {key}"])
-    func aHeaderLineWithoutANameOrTheSecretIsRefused(text: String) {
-        #expect(EnvironmentRules.headerProblem(text) != nil)
-    }
-
     // MARK: Hosts
 
-    @Test(arguments: [
-        [],
-        ["API.stripe.com"],
-        ["localhost"],
-        ["api.localhost"],
-        ["127.0.0.1"],
-        ["api.stripe.com:443"],
-        ["https://api.stripe.com"],
-        ["*.stripe.com"],
-        ["api..stripe.com"],
-        ["-api.stripe.com"],
-        ["api-.stripe.com"],
-        ["github.com"],
-        ["pypi.org"],
-    ])
-    func invalidHostsAreRefused(_ hosts: [String]) {
-        #expect(EnvironmentRules.hostsProblem(hosts) != nil)
-    }
-
-    @Test func hostListEnforcesCapUniquenessAndLength() {
-        let hosts = (0..<8).map { "api\($0).example.com" }
-        #expect(EnvironmentRules.hostsProblem(hosts) == nil)
-        #expect(EnvironmentRules.hostsProblem(hosts + ["api8.example.com"]) != nil)
-        #expect(EnvironmentRules.hostsProblem(["api.stripe.com", "api.stripe.com"]) != nil)
-
-        let label = String(repeating: "a", count: 63)
-        let long = [label, label, label, label].joined(separator: ".")
-        #expect(long.utf8.count > EnvironmentLimits.hostLength)
-        #expect(EnvironmentRules.hostsProblem([long]) != nil)
-    }
-
-    @Test func aHostFieldSplitsOnCommasAndWhitespaceAndRoundTrips() {
-        let text = "api.stripe.com, sentry.io\nus.sentry.io  \t api.example.com"
-        #expect(
-            EnvironmentRules.hosts(from: text) == [
-                "api.stripe.com", "sentry.io", "us.sentry.io", "api.example.com",
-            ]
-        )
-        #expect(EnvironmentRules.hosts(from: "api.stripe.com,, ") == ["api.stripe.com"])
-
-        let hosts = ["sentry.io", "us.sentry.io"]
-        #expect(EnvironmentRules.hosts(from: EnvironmentRules.hostsText(hosts)) == hosts)
+    @Test func aSecretSaysWhereItGoes() {
+        #expect(EnvironmentRules.hostsSummary([]) == "Not sent anywhere yet")
+        #expect(EnvironmentRules.hostsSummary(["sentry.io"]) == "Only sent to sentry.io")
+        #expect(EnvironmentRules.hostsSummary(["sentry.io", "us.sentry.io"]) == "Only sent to sentry.io and 1 more")
     }
 }

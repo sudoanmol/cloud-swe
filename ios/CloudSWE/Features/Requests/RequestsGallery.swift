@@ -46,27 +46,12 @@ private enum RequestsGallery {
                     }
                 }
             },
-            GalleryEntry("requests", state: "secret-editing-hosts", title: "Secret request") {
-                let secret = SecretRequest(
-                    id: SecretRequestID(Sample.uuid(201)),
-                    environment: "staging",
-                    name: "STRIPE_API_KEY",
-                    hosts: ["api.stripe.com", "files.stripe.com"],
-                    header: "X-Stripe-Key",
-                    format: "{key}",
-                    reason: "To call Stripe's test API from the checkout route.",
-                    state: Open(.pending),
-                    confirmedHosts: nil,
-                    createdAt: Sample.ago(minutes: 2),
-                    decidedAt: nil
-                )
-                return RequestsGalleryHost(secretRequests: [secret]) { rig in
-                    rig.model.updateSecretDraft(for: secret) { draft in
-                        draft.value = "test-placeholder"
-                        draft.isAddingHost = true
-                        draft.newHostText = "uploads.stripe.com"
-                    }
-                }
+            GalleryEntry("requests", state: "secret-saved", title: "Secret request") {
+                RequestsGalleryHost(secretRequests: [
+                    Sample.secretRequest(
+                        name: "OPENAI_API_KEY", hosts: ["api.openai.com"], saved: true,
+                        reason: "To write the product descriptions the seed script asks for.")
+                ])
             },
             GalleryEntry("requests", state: "sending", title: "Chat question") {
                 let question = singleItemQuestion

@@ -1,6 +1,6 @@
 /**
  * Path: server/test/lifecycle-rig.ts
- * Used by: server/test/{anthropic-live.test,archive.test,attachments.test,background-recovery.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,credentials.test,delta-stream.test,environment-delivery.test,event-frames.test,github-access.test,held-rig,interaction.test,lifecycle.test,long-response.test,messages.test,model-choice.test,model-errors.test,native-content.test,queue-full.test,rewind.test,sandbox-cap.test,sandbox-sweep.test,sandbox-wake.test,secret-requests.test,sent-marks.test,session-delete.test,session-list.test,session-search.test,session-title.test,sse-disconnect.test,tool-events.test,tool-images.test,tools.test,transcript.test,two-clients.test,web.test}.ts.
+ * Used by: server/test/{anthropic-live.test,archive.test,attachments.test,background-recovery.test,background.test,codemode.test,command-outage.test,command-recovery.test,compaction.test,controls.test,credentials.test,delta-stream.test,environment-delivery.test,event-frames.test,git-env,github-access.test,github-live.test,held-rig,interaction.test,lifecycle.test,long-response.test,messages.test,model-choice.test,model-errors.test,native-content.test,queue-full.test,rewind.test,sandbox-cap.test,sandbox-sweep.test,sandbox-wake.test,secret-requests.test,sent-marks.test,session-delete.test,session-list.test,session-search.test,session-title.test,sse-disconnect.test,tool-events.test,tool-images.test,tools.test,transcript.test,two-clients.test,web.test}.ts.
  * Purpose: A Worker with an interceptable sandbox and model, for lifecycle tests.
  */
 
@@ -119,7 +119,11 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
   let mf = runtime(storage, { bindings: Object.fromEntries(bindings), dev });
   let base = await mf.ready;
 
-  const api = (path: string, body?: Record<string, string | string[]> | AnswerQuestionRequest, method = 'POST') =>
+  const api = (
+    path: string,
+    body?: Record<string, string | string[] | true> | AnswerQuestionRequest,
+    method = 'POST',
+  ) =>
     fetch(new URL(path, base), {
       method: body ? method : 'GET',
       headers,

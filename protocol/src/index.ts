@@ -56,9 +56,9 @@ export const ApiErrorCode = z.enum([
   'environment_not_found',
   // ENVIRONMENT_LIMITS: too many environments, variables or network secrets.
   'environment_limit',
-  // One name can't be both a variable and a network secret in an environment.
-  'secret_name_conflict',
-  'invalid_host',
+  'secret_name_conflict', // One name can't be both a variable and a network secret in an environment.
+  'network_secret_unfit',
+  'network_secret_missing',
   'network_host_limit',
   'network_header_conflict',
   // The agent's environment tool on a session created without an environment.

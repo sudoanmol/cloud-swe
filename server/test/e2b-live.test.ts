@@ -32,7 +32,7 @@ import {
   resumeWorkspace,
   waitForWorkspace,
 } from '../src/workspaces/index.ts';
-import { createSession, gitWorker, send, settled } from './git-env.ts';
+import { allowSecret, createSession, gitWorker, send, settled } from './git-env.ts';
 import { answerTitle, modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
 import { callApi, headers, type Json, model, runEnded, waitFor } from './rig.ts';
@@ -438,9 +438,9 @@ test(
       // An echo service answers with the headers it received. The value is made up.
       const value = 'sk-made-up-value';
       await api('/v1/environments/dev', 'PUT', {});
-      await api('/v1/environments/dev/network-secrets/KEY', 'PUT', { value, hosts: ['postman-echo.com'] });
       const session = await createSession(api, undefined, E2B_TEMPLATE, 'dev');
       workspaceId = session.workspace.id;
+      await allowSecret(api, calls, session.id, { name: 'KEY', value, hosts: ['postman-echo.com'] });
 
       const run = async (command: string) => {
         calls.push([{ type: 'toolCall', id: crypto.randomUUID(), name: 'bash', arguments: { command } }]);

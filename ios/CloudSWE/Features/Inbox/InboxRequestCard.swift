@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// One card of the Inbox's `Needs you` section: a secret request with `Enter secret` and `Decline`, or a question
+/// One card of the Inbox's `Needs you` section: a secret request with `Enter key` (or `Review`, for a key already saved) and `Decline`, or a question
 /// with `Answer`. Both primaries open the chat where the request waits; `Decline` answers it through the store.
 struct InboxRequestCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -97,7 +97,7 @@ struct InboxRequestCard: View {
     private var headline: Text {
         switch item.request {
         case .secret(let secret):
-            Text("Needs \(Text(secret.name).font(DSType.codeStrong))")
+            Text("\(secret.saved == true ? "Send" : "Needs") \(Text(secret.name).font(DSType.codeStrong))")
         case .question(let question):
             Text(question.questions.first?.question ?? InboxFormat.title(of: item.session))
         }
@@ -108,7 +108,7 @@ struct InboxRequestCard: View {
         switch item.request {
         case .secret(let secret):
             guard !secret.hosts.isEmpty else { return Text(chat) }
-            return Text("\(chat) · for \(Text(secret.hosts.joined(separator: ", ")).font(DSType.codeSmall))")
+            return Text("\(chat) · \(secret.saved == true ? "to" : "for") \(Text(secret.hosts.joined(separator: ", ")).font(DSType.codeSmall))")
         case .question:
             // Not the run's state: asking a question ends the run, so the server calls it completed ("finished")
             // while the agent waits for the answer, and the card is itself the news that it waits.
@@ -117,7 +117,8 @@ struct InboxRequestCard: View {
     }
 
     private var primaryTitle: String {
-        secret == nil ? "Answer" : "Enter secret"
+        guard let secret else { return "Answer" }
+        return secret.saved == true ? "Review" : "Enter key"
     }
 
     private var badge: some View {
