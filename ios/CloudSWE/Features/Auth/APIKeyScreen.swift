@@ -8,7 +8,7 @@ import UIKit
 struct APIKeyScreen: View {
     let store: ModelKeyStore
 
-    /// The first-run flow, which opens on a large title. Elsewhere the bar has the title.
+    /// The first-run flow, whose header counts steps. Opened from Settings, a new chat or a chat, it does not.
     private let isOnboarding: Bool
 
     /// Saves the draft as the screen appears, for the gallery's saving and failed states.
@@ -86,13 +86,11 @@ struct APIKeyScreen: View {
 
             Spacer(minLength: DSSpacing.sm)
 
-            if !isOnboarding {
-                Text("Anthropic key")
-                    .font(DSType.bodyStrong)
-                    .foregroundStyle(DSColor.textPrimary)
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-            }
+            Text(isOnboarding ? "Step 2 of 2" : "Anthropic key")
+                .font(isOnboarding ? DSType.detail : DSType.bodyStrong)
+                .foregroundStyle(isOnboarding ? DSColor.textSecondary : DSColor.textPrimary)
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
 
             Spacer(minLength: DSSpacing.sm)
 
@@ -107,9 +105,10 @@ struct APIKeyScreen: View {
     // MARK: Content
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.xxxl) {
-            if isOnboarding { heading }
+        VStack(alignment: .leading, spacing: 0) {
+            heading
             keySection
+                .padding(.top, DSSpacing.xxxl)
         }
         .padding(.horizontal, DSSpacing.screenMargin)
         .padding(.top, DSSpacing.xxxl)
@@ -130,15 +129,17 @@ struct APIKeyScreen: View {
                 .dsScreenTitleStyle()
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel("Add your Anthropic key")
-                .accessibilityAddTraits(.isHeader)
         }
     }
 
     private var keySection: some View {
         VStack(alignment: .leading, spacing: DSSpacing.md) {
+            Text("API KEY")
+                .dsSectionHeaderStyle()
+
             field
 
-            if status != nil, !hasSavedKey { linkRow }
+            linkRow
 
             if let failure {
                 DSBannerCard(failure, style: .error(systemImage: "exclamationmark.triangle"))

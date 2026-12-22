@@ -58,6 +58,8 @@ struct SettingsScreen: View {
         .confirmationDialog("Sign out?", isPresented: $isConfirmingSignOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { auth.signOut() }
             Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("You'll need to sign in with GitHub again.")
         }
     }
 
@@ -65,6 +67,8 @@ struct SettingsScreen: View {
 
     private var modelSection: some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            DSSectionHeader("Model")
+
             DSGroupedCard {
                 Button {
                     navigator.open(.apiKey)
@@ -99,6 +103,8 @@ struct SettingsScreen: View {
 
     private var sandboxSection: some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            DSSectionHeader("GitHub & sandbox")
+
             DSGroupedCard {
                 Button {
                     if let url = URL(string: "https://github.com/settings/installations") {
@@ -107,6 +113,7 @@ struct SettingsScreen: View {
                 } label: {
                     DSSettingsRow(
                         title: "GitHub access",
+                        value: "Manage",
                         badgeSystemImage: "folder",
                         badgeTone: .repo,
                         showsSeparator: true
