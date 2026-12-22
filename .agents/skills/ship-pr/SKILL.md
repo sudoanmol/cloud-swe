@@ -83,4 +83,4 @@ On failure, read the logs with `gh run view <run-id> --log-failed`, reproduce lo
 
 ## 8. Report
 
-Reply with the PR URL, the final CI status, and the PR's **Mergeability**, **In short** and **Before you merge** sections as written. Do not merge the PR or remove the worktree: a push to `main` deploys both Workers.
+Reply with the PR URL, the final CI status, and the PR's **Mergeability**, **In short** and **Before you merge** sections as written. Do not merge the PR or remove the worktree.
