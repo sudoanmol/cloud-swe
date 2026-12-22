@@ -332,13 +332,13 @@ struct ToolDetailActions {
     var openLink: (URL) -> Void
 }
 
-/// A step whose content is a file or a diff, drawn by the code viewer.
 nonisolated extension ToolDetail {
     /// The code viewer this step opens in. A step that returned images has none: an image read's text is empty, and
     /// the viewer would show that empty file in place of the image.
     var viewer: ToolDetailViewer? { images.isEmpty ? ToolDetailViewer(content) : nil }
 }
 
+/// A step whose content is a file or a diff, drawn by the code viewer.
 nonisolated enum ToolDetailViewer: Hashable, Sendable {
     case file(path: String, text: String, label: String)
     case diff(CodeDiffFile)
