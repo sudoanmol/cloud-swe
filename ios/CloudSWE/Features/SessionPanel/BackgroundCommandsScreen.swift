@@ -61,7 +61,7 @@ struct BackgroundCommandsScreen: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if !model.running.isEmpty {
-                        section("Running · \(model.running.count)", commands: model.running, running: true)
+                        section("Running", commands: model.running, running: true)
                     }
                     if !model.ended.isEmpty {
                         section("Ended", commands: model.ended, running: false)

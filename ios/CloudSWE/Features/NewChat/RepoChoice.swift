@@ -48,35 +48,15 @@ nonisolated struct RepoChoice: Hashable, Sendable, Identifiable {
     }
 }
 
-/// A repository of an earlier chat, for the picker's `Recent` list.
-nonisolated struct RecentRepo: Hashable, Sendable, Identifiable {
-    let repo: RepoChoice
-    let usedAt: Date
-
-    var id: String { repo.id }
-
-    /// Each base repository of these chats once, the most recently used first.
-    static func list(from chats: [SessionSummary]) -> [RecentRepo] {
+nonisolated extension RepoChoice {
+    /// Each base repository of these chats once, the most recently used first, for the picker's `Recent` list.
+    static func recent(from chats: [SessionSummary]) -> [RepoChoice] {
         var seen = Set<String>()
         return chats.sorted { $0.updatedAt > $1.updatedAt }.compactMap { chat in
             guard let base = chat.baseRepo else { return nil }
             let repo = RepoChoice(url: base.url, name: base.name)
-            return seen.insert(repo.id).inserted ? RecentRepo(repo: repo, usedAt: chat.updatedAt) : nil
+            return seen.insert(repo.id).inserted ? repo : nil
         }
-    }
-
-    /// When it was used: `used 1m ago`, `used 2h ago`, `used last week`, `used in October`.
-    func age(now: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
-        let seconds = now.timeIntervalSince(usedAt)
-        let day: TimeInterval = 86_400
-        if seconds < 60 { return "used just now" }
-        if seconds < 3_600 { return "used \(Int(seconds / 60))m ago" }
-        if seconds < day { return "used \(Int(seconds / 3_600))h ago" }
-        if seconds < 7 * day { return "used \(Int(seconds / day))d ago" }
-        if seconds < 14 * day { return "used last week" }
-        var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).month(.wide)
-        if !calendar.isDate(usedAt, equalTo: now, toGranularity: .year) { style = style.year() }
-        return "used in \(usedAt.formatted(style))"
     }
 }
 

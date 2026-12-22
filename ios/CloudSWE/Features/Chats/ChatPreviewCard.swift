@@ -22,11 +22,6 @@ struct ChatPreviewCard: View {
             Text(ChatText.preview(chat))
                 .font(DSType.detail)
                 .foregroundStyle(DSColor.textPrimary)
-            if chat.preview != nil {
-                Text("Newest message")
-                    .font(DSType.footnote)
-                    .foregroundStyle(DSColor.textTertiary)
-            }
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, DSSpacing.lg)

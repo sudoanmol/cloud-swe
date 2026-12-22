@@ -22,6 +22,8 @@ This file holds only what applies everywhere. Each folder below has its own rule
 | [`server/AGENTS.md`](server/AGENTS.md)     | `server/`, the TLA+ models in `specs/`, any test flag | Server code, the real-service test flags, writing tests and models, server lessons |
 | [`ios/AGENTS.md`](ios/AGENTS.md)           | `ios/`, and right after merging a change to it        | Design system, building, the Simulator, the owner's iPhone, iOS lessons            |
 
+**Pictures of the app's screens** are in `ios/screens/` of the main checkout, `~/Developer/cloud-swe-rewrite` (git-ignored, so a worktree has none). Look there before you photograph the app, and retake a sheet when you change a screen on it: [Pictures of the screens](ios/AGENTS.md#pictures-of-the-screens).
+
 **When you add a rule or a lesson** (21 Dec, the owner's words: "global AGENTS.md only has global rules"), pick its file first:
 
 - **About one folder:** that folder's `AGENTS.md`, even when you found it while working somewhere else.

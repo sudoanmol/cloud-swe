@@ -41,13 +41,6 @@ struct SearchScreen: View {
         .task(id: model.query) { await model.queryChanged() }
         .refreshable { await store.searchResults?.results.refresh() }
         .searchTabTitle("Search")
-        .toolbar {
-            if case .results(let search) = phase {
-                ToolbarItem(placement: .largeSubtitle) {
-                    SearchCount(search: search)
-                }
-            }
-        }
     }
 
     @ViewBuilder private func results(_ search: SessionSearch) -> some View {
@@ -59,28 +52,8 @@ struct SearchScreen: View {
                     navigator.open(.chat(result.session.id))
                 }
             }
-        } header: {
-            DSSectionHeader("Chats", alignment: .flush)
-                .listRowInsets(EdgeInsets())
         }
         NextPageRow(list: search.results)
-    }
-}
-
-/// `4 chats match “retry”`, with a `+` while there are more pages.
-private struct SearchCount: View {
-    let search: SessionSearch
-
-    var body: some View {
-        let count = search.results.rows.count
-        let more = search.results.hasMore
-        let noun = count == 1 && !more ? "chat matches" : "chats match"
-        Text("\(count)\(more ? "+" : "") \(noun) \(Text("“\(search.query)”").fontWeight(.semibold))")
-            .font(DSType.detail)
-            .foregroundStyle(DSColor.textSecondary)
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 }
 

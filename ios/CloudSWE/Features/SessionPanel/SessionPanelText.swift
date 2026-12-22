@@ -88,20 +88,20 @@ nonisolated enum SessionPanelText {
         }
     }
 
-    /// The row's status line: `Running · 12m`, `Finished · exit 0 · 2m ago`, `Lost · we can't tell if it finished`.
+    /// The row's status line: `12m` while it runs, `Exit 0 · 2m ago`, `Lost · we can't tell if it finished`. The section
+    /// says whether it runs.
     static func commandLine(_ command: BackgroundCommand, asleep: Bool, now: Date) -> String {
         switch command.state {
         case .starting:
             return "Starting"
         case .running(let stopping):
             if stopping { return asleep ? "Stopping when the sandbox wakes" : "Stopping" }
-            return "Running · \(elapsed(now.timeIntervalSince(command.startedAt)))"
+            return elapsed(now.timeIntervalSince(command.startedAt))
         case .exited(let exited):
             let ended = ChatAge.elapsed(since: exited.endedAt, now: now).phrase()
             if exited.termination.known == .stopped { return "Stopped · \(ended)" }
             if exited.termination.known == .timeout { return "Timed out · \(ended)" }
-            let word = exited.exitCode == 0 ? "Finished" : "Failed"
-            return "\(word) · exit \(exited.exitCode) · \(ended)"
+            return "Exit \(exited.exitCode) · \(ended)"
         case .lost(let lost):
             return "Lost · \(lost.reason)"
         case .unknown:
