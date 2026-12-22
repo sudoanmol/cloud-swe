@@ -67,8 +67,8 @@ nonisolated enum Sample {
         let efforts = ThinkingEffort.allCases.map(\.rawValue)
         let listed: [(ModelProvider, [(id: String, name: String, window: Int, efforts: Int)])] = [
             (.anthropic, [
-                ("claude-opus-5-6", "Claude Opus 5.6", 400_000, 5), ("claude-sonnet-5-6", "Claude Sonnet 5.6", 400_000, 5),
-                ("claude-haiku-5-5", "Claude Haiku 5.5", 400_000, 5),
+                ("claude-opus-5-6", "Claude Opus 5.6", 400_000, 5), ("claude-fable-5-2", "Claude Fable 5.2", 400_000, 5),
+                ("claude-sonnet-5-6", "Claude Sonnet 5.6", 400_000, 5), ("claude-haiku-5-5", "Claude Haiku 5.5", 400_000, 5),
             ]),
             (.google, [
                 ("gemini-4-carbon", "Gemini 4 Carbon", 400_000, 3), ("gemini-helium", "Gemini Helium", 400_000, 4),

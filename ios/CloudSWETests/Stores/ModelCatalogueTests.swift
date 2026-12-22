@@ -10,7 +10,7 @@ struct ModelCatalogueTests {
         #expect(catalogue.name(of: Sample.opus()) == "claude-opus-5-6")
         await catalogue.refresh()
         #expect(catalogue.groups.map(\.provider) == [.anthropic, .google, .openai])
-        #expect(catalogue.groups.map(\.models.count) == [3, 3, 2])
+        #expect(catalogue.groups.map(\.models.count) == [4, 3, 2])
         #expect(catalogue.name(of: Sample.opus()) == "Opus 5.6")
         #expect(catalogue.name(of: Sample.carbon()) == "Gemini 4 Carbon")
         // A chat can still run on a model the server has dropped, or on a provider this app doesn't know.
@@ -35,6 +35,8 @@ struct ModelCatalogueTests {
         #expect(catalogue.offered(dropped) == dropped)
         await catalogue.refresh()
         #expect(catalogue.offered(dropped) == Sample.carbon(.high))
+        let replaced = ModelChoice(provider: .anthropic, id: "claude-sonnet-5-5", effort: .medium)
+        #expect(catalogue.offered(replaced) == Sample.opus(.medium))
         #expect(catalogue.efforts(for: dropped).isEmpty)
         #expect(catalogue.offered(Sample.sonnet(.max)) == Sample.sonnet(.max))
         #expect(catalogue.offered(Sample.carbon()) == Sample.carbon())

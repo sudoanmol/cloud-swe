@@ -10,9 +10,10 @@ export const ModelProvider = z.enum(['anthropic', 'google', 'openai']);
 
 export type ModelProvider = z.infer<typeof ModelProvider>;
 
-// The models a session may use, in the picker's order. A newer server may offer more.
+// The models a session may use, in the picker's order. A newer server may offer more. The app moves a saved choice that
+// is gone from here to its provider's first model.
 export const MODEL_IDS = {
-  anthropic: ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'],
+  anthropic: ['claude-opus-5-6', 'claude-fable-5-2', 'claude-sonnet-5-6', 'claude-haiku-5-5'],
   google: ['gemini-4-carbon', 'gemini-helium', 'gemini-4-neon'],
   openai: ['gpt-6.3-astra', 'gpt-6.2-sol'],
 } as const satisfies Record<ModelProvider, readonly string[]>;
