@@ -1,0 +1,46 @@
+# One backup of the server's data, started by cloud-swe-backup.timer. Installed by deploy/install.sh.
+[Unit]
+Description=Cloud SWE backup
+Wants=network-online.target
+After=network-online.target
+# Until the backup's own settings exist there is nowhere to send one.
+ConditionPathExists=/etc/cloud-swe-backup.env
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/cloud-swe/current/deploy/backup.py
+# RESTIC_REPOSITORY, RESTIC_PASSWORD, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. Root-only (mode 600).
+EnvironmentFile=/etc/cloud-swe-backup.env
+Environment=DATA_DIR=/var/lib/cloud-swe STAGE_DIR=/var/cache/cloud-swe-backup/data
+Environment=RESTIC_CACHE_DIR=/var/cache/cloud-swe-backup/restic
+User=cloud-swe
+Group=cloud-swe
+CacheDirectory=cloud-swe-backup
+CacheDirectoryMode=0700
+UMask=0077
+# Reading a database in use needs its -shm file, which SQLite may have to create.
+ReadWritePaths=/var/lib/cloud-swe
+Nice=10
+TimeoutStartSec=30min
+
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+MemoryMax=1G
+LimitCORE=0

@@ -1,0 +1,11 @@
+# An hourly backup. A run missed while the machine was off happens at the next boot.
+[Unit]
+Description=Cloud SWE backup, hourly
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
