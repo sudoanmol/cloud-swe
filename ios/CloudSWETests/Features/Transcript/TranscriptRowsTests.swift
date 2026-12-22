@@ -13,6 +13,7 @@ struct TranscriptRowsTests {
         var session = Sample.session(run: .completed("run-1"))
         var steers: [TranscriptSteer] = []
         var expanded: Set<String> = []
+        var streamed: [EntryID: Date] = [:]
         var nextID = 1_000
 
         mutating func id() -> EntryID {
@@ -22,8 +23,16 @@ struct TranscriptRowsTests {
 
         func date(_ id: EntryID) -> Date { SampleStress.start.addingTimeInterval(Double(id.rawValue) ?? 0) }
 
+        /// When the message streaming now started, which it keeps as it streams, or a new one's own time, as the
+        /// server's messages have. One that has committed is over, so the next starts anew.
+        var streamStart: Date {
+            if let start = live.message?.createdAt, !streamed.values.contains(start) { return start }
+            return date(EntryID(String(nextID + 1)))
+        }
+
         func rows(from rows: TranscriptRows) -> [TranscriptRow] {
-            rows.rows(entries: entries, live: live, session: session, steers: steers, expanded: expanded)
+            rows.rows(
+                entries: entries, live: live, session: session, steers: steers, expanded: expanded, streamed: streamed)
         }
     }
 
@@ -44,7 +53,7 @@ struct TranscriptRowsTests {
     /// One change a chat can see: an entry landing, an outcome changing, the live layer moving, the run changing,
     /// a row opened, an older page, a rewind, a steer.
     private static func step(_ chat: inout Chat, _ dice: inout Dice, _ kept: [TranscriptRow]) {
-        switch Int.random(in: 0..<20, using: &dice) {
+        switch Int.random(in: 0..<21, using: &dice) {
         case 0:
             let id = chat.id()
             chat.entries.append(Sample.user("Prompt \(id.rawValue)", id: id, at: chat.date(id)))
@@ -76,10 +85,19 @@ struct TranscriptRowsTests {
                 tool.name, outcome: outcomes.randomElement(using: &dice) ?? .pending, id: chat.entries[index].id,
                 at: chat.entries[index].createdAt)
         case 10:
-            chat.live = Sample.live("Streaming \(Int.random(in: 0..<50, using: &dice))", tools: [])
+            chat.live = Sample.live(
+                "Streaming \(Int.random(in: 0..<50, using: &dice))", tools: [], at: chat.streamStart)
+        case 19:
+            // The streaming message commits: its entry lands under the same start time, marked as streamed. The live
+            // layer drops it in the next event, or already has. A message commits once.
+            guard let message = chat.live.message, !chat.streamed.values.contains(message.createdAt) else { return }
+            let id = chat.id()
+            chat.entries.append(Sample.assistant("Streamed \(id.rawValue)", id: id, at: message.createdAt))
+            chat.streamed[id] = message.createdAt
+            if Bool.random(using: &dice) { chat.live = .idle }
         case 11:
             chat.live = LiveState(
-                message: .init(createdAt: SampleStress.start, content: [.reasoning("**Live** thought.")]),
+                message: .init(createdAt: chat.streamStart, content: [.reasoning("**Live** thought.")]),
                 tools: [Sample.toolActivity(outcome: .running(output: nil), callID: "toolu_live")], toolsTruncated: false)
         case 12:
             // The live layer still holds a call whose entry has landed.
@@ -135,6 +153,12 @@ struct TranscriptRowsTests {
             let fresh = chat.rows(from: TranscriptRows())
             guard rows == fresh else {
                 Issue.record("seed \(seed), step \(step): kept rows differ from a build from nothing")
+                return
+            }
+            // Two rows under one ID is an answer shown twice, or a row SwiftUI leaves out.
+            let repeated = Dictionary(grouping: rows, by: \.id).filter { $0.value.count > 1 }.keys.sorted()
+            guard repeated.isEmpty else {
+                Issue.record("seed \(seed), step \(step): more than one row is called \(repeated)")
                 return
             }
         }

@@ -1,9 +1,10 @@
 /**
  * Path: server/src/storage.ts
  * Used by: server/src/{credentials,environments,follow-ups,thread-store}.ts, server/src/git/{access,clone,repos}.ts, server/src/sandbox/{background,command-records,egress}.ts, server/src/sessions/{attachments,catalog-store,cut-requests,title}.ts, server/src/tools/{questions,secret-requests}.ts.
- * Purpose: The key-value shapes Durable Object storage and its transactions both satisfy, and parsed reads over them.
+ * Purpose: The key-value shapes Durable Object storage and its transactions both satisfy, parsed reads over them, and work done one at a time per Thread.
  */
 
+import { Effect, Semaphore } from 'effect';
 import type { z } from 'zod';
 
 // Callers keep their atomicity by passing a transaction, and tests can use a Map.
@@ -40,4 +41,16 @@ export async function listParsed<S extends z.ZodType>(
   const rows = await storage.list<unknown>({ prefix });
 
   return [...rows.values()].map((raw) => schema.parse(raw));
+}
+
+/** Runs work one at a time for each Thread, named by its storage: a call waits for the one before it, failed or not. */
+export function oneAtATime() {
+  const locks = new WeakMap<KvReader, Semaphore.Semaphore>();
+
+  return <T>(storage: KvReader, work: () => Promise<T>): Promise<T> => {
+    const lock = locks.get(storage) ?? Semaphore.makeUnsafe(1);
+    locks.set(storage, lock);
+
+    return Effect.runPromise(lock.withPermit(Effect.promise(work)));
+  };
 }

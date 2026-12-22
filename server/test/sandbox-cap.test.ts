@@ -320,19 +320,40 @@ test(
       const first = await rig.create();
       const id = first.workspace.id;
       const resumes = () => rig.requests('POST', new RegExp(`^/workspaces/${id}/resume$`)).length;
+      let answered = 0;
+
+      rig.setIntercept(async ({ method, path }, forward) => {
+        const response = await forward();
+
+        if (method === 'POST' && path === `/workspaces/${id}/resume`) answered += 1;
+
+        return response;
+      });
+
       await rig.accepted(await rig.send(first.id, 'go', undefined, rig.bash('sleep 15')));
       await waitFor(
         async () => rig.requests('POST', /\/commands$/).length,
         (count) => count >= 1,
       );
 
-      // Act right after a tick, so the command has started and the next tick is a whole interval away.
-      const ticks = resumes();
-      await waitFor(resumes, (count) => count > ticks);
+      // Act right after a tick, so the command has started and the next tick is a whole interval away. The tick must be
+      // answered, not only sent: one still on its way would start the sandbox again after the stop below.
+      const ticks = answered;
+      await waitFor(
+        () => answered,
+        (count) => count > ticks,
+      );
 
       // The sandbox pauses mid-run, and a creation at the full cap finds it stopped and takes its slot.
       await rig.sandbox(id, '/stop', '{}');
-      const second = await rig.create();
+
+      // The Catalog may still be recording the tick. It then distrusts the `stopped` it reads and refuses, so ask again.
+      const second = await waitFor(async () => {
+        const response = await rig.createResponse();
+
+        return response.ok ? CreateSessionResponse.parse(await response.json()).session : undefined;
+      });
+
       const before = resumes();
 
       // A quiet period of two ticks: neither may resume the sandbox past the cap.
@@ -415,7 +436,8 @@ test(
 );
 
 test('a resume the delete sweep overtakes never resumes the claimed sandbox', { timeout: 60_000 }, async () => {
-  const rig = await lifecycleRig({ SANDBOX_DELETE_AFTER_DAYS: '0.0000231' });
+  // The production delete limit: the sweep comes only when the test makes the sandbox idle past it.
+  const rig = await lifecycleRig();
 
   try {
     const first = await rig.create();
@@ -449,12 +471,18 @@ test('a resume the delete sweep overtakes never resumes the claimed sandbox', { 
 
     try {
       const waking = rig.send(first.id, 'wake up');
+      await waitFor(() => inspected, Boolean);
+
+      // Only while the read is held does the sandbox fall idle past the delete limit, so the sweep always overtakes it.
+      await rig.expire(id);
       await waitFor(() => deleting, Boolean);
       releaseInspect();
 
-      // The message gets a new sandbox, and the claimed one is never resumed.
+      // The message gets a new sandbox, and the claimed one is never resumed. Only the claimed one is checked: the new
+      // sandbox's first keep-alive tick resumes it whenever the run is still going, which load decides.
       await rig.accepted(await waking);
-      assert.equal(rig.requests('POST', /\/resume$/).length, 0);
+      assert.deepEqual(rig.log.filter(resumeOf(id)), [], 'no resume reached the claimed sandbox');
+      assert.equal(await rig.boxState(id), 'stopped', 'the claimed sandbox stays stopped until its delete ends');
       assert.equal(rig.requests('PUT', /^\/workspaces\/[^/]+$/).length, 2);
       assert.notEqual((await rig.session(first.id)).workspace.id, id);
     } finally {

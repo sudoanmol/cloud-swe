@@ -30,7 +30,7 @@ function step(record: EntryRecord): Step | undefined {
 }
 
 /**
- * How each message the person sent among `records` reached the agent, by entry ID.
+ * How each message the person sent among `records`, in ID order, reached the agent, by entry ID.
  *
  * The entry's kind and data are fixed when the request is admitted, before Pi decides where the message goes, so
  * `steered` is read from where Pi placed it. Pi places a queued input in one of two ways. A running generation places
@@ -42,7 +42,7 @@ function step(record: EntryRecord): Step | undefined {
  * a `followUp` is only placed at a final answer, and a `steer` to an idle chat by the request's commit.
  *
  * `earlier` reads the records before an entry, newest first, for a message whose step before it is not among
- * `records`: the first entry of a history page, or one kept just after a compaction's cut.
+ * `records`: the first entry of a history page, or of the window a stream reads.
  */
 export async function sentMessages(
   records: readonly EntryRecord[],
@@ -51,8 +51,7 @@ export async function sentMessages(
   const marks = new Map<number, SentMessage>();
   let last: Step | undefined;
 
-  // In ID order: a head marker comes first in Pi's view but was written after the entries it keeps.
-  for (const record of [...records].sort((a, b) => Number(a.id) - Number(b.id))) {
+  for (const record of records) {
     const operationId = sentBy(record);
 
     if (operationId !== undefined) {

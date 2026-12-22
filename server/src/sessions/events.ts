@@ -44,18 +44,24 @@ export type Sent = {
 
 const id = (record: EntryRecord) => Number(record.id);
 
-const newestOf = (records: readonly EntryRecord[]) => (records.length === 0 ? undefined : Math.max(...records.map(id)));
+const newestOf = (records: readonly EntryRecord[]) => {
+  const last = records.at(-1);
+
+  return last && id(last);
+};
 
 /**
- * The committed entries a client holding everything up to `newest` lacks, in transcript order, or undefined when
- * appending them can't express the change. Pi's view puts a head marker (compaction or reset) in front of the entries it
- * keeps and drops the rest, so a marker newer than the client's newest has rewritten its tail.
+ * How much of the transcript Pi's view holds: at least two history pages, so that the calls of the oldest tool results a
+ * snapshot shows, and an entry a resuming client names a whole page back, are both in it.
+ */
+export const STREAM_WINDOW = { min: 2 * HISTORY_PAGE_LIMIT, max: 3 * HISTORY_PAGE_LIMIT };
+
+/**
+ * The committed entries a client holding everything up to `newest` lacks, in transcript order, or undefined when one
+ * `entries` event can't bring it there.
  */
 function missing(records: readonly EntryRecord[], newest: number | undefined) {
   if (newest === undefined) return records.length > HISTORY_PAGE_LIMIT ? undefined : records;
-  const [first] = records;
-
-  if (first?.head !== undefined && id(first) > newest) return undefined;
 
   if (!records.some((record) => id(record) === newest)) return undefined;
   const fresh = records.filter((record) => id(record) > newest);
@@ -65,9 +71,9 @@ function missing(records: readonly EntryRecord[], newest: number | undefined) {
 
 /** The oldest entry a client with this view's bounded tail holds; when it holds none, the next one to commit. */
 function floorOf(records: readonly EntryRecord[], newest: number | undefined) {
-  const kept = records.slice(-HISTORY_PAGE_LIMIT).filter((record) => record.head === undefined);
+  const [oldest] = records.slice(-HISTORY_PAGE_LIMIT);
 
-  return Math.min(...kept.map(id), (newest ?? 0) + 1);
+  return oldest ? id(oldest) : (newest ?? 0) + 1;
 }
 
 /** Tool tasks whose remote outcome differs between two frames. */
@@ -81,7 +87,7 @@ const encode = (event: SessionEvent, newest?: number | null) =>
 
 /** A snapshot for a connection that holds nothing usable: the start without a cursor, and every reset. */
 function snapshot(state: ConversationState) {
-  const newest = newestOf(state.records.slice(-HISTORY_PAGE_LIMIT));
+  const newest = newestOf(state.records);
 
   const sent: Sent = {
     newest,
@@ -121,7 +127,6 @@ export function step(sent: Sent | undefined, state: ConversationState, heartbeat
   const changed = state.records.filter(
     (record) =>
       held !== undefined &&
-      record.head === undefined &&
       record.byTaskId !== undefined &&
       tasks.has(record.byTaskId) &&
       id(record) >= floor &&
@@ -171,7 +176,7 @@ export function events(
     Effect.gen(function* () {
       // The stream's scope owns the watch, so a cancelled response body stops it too.
       const watch = yield* Effect.acquireRelease(
-        Effect.promise(() => conversation.watch(BG)),
+        Effect.promise(() => conversation.watch(BG, STREAM_WINDOW)),
         (watch) => Effect.promise(() => watch.stop()),
       );
 
@@ -190,7 +195,7 @@ export function events(
             wake = () => void Queue.offerUnsafe(queue, 'change');
             watch.start(async () => void Queue.offerUnsafe(queue, 'change'));
             const end = yield* Effect.promise(() => watch.closed);
-            logEvent('Session event watch ended', { reason: end.reason });
+            logEvent('Session event watch ended', { reason: end.kind });
             Queue.endUnsafe(queue);
           }),
         { bufferSize: 1, strategy: 'sliding' },

@@ -125,7 +125,7 @@ nonisolated private struct SampleAgent {
             guard await stream(words, { [.text($0)] }) else { return false }
             service.box.withLock { box in
                 guard (try? box.state.session(conversation.session))?.run == .running(run) else { return }
-                box.commit([Sample.assistant(words, id: box.state.nextEntryID, at: box.now)], to: conversation)
+                box.commit([Sample.assistant(words, id: box.state.nextEntryID, at: started(box))], to: conversation)
                 _ = box.absorb(.live(.empty), in: conversation)
                 box.publish(.live(.empty), to: conversation)
             }
@@ -140,7 +140,7 @@ nonisolated private struct SampleAgent {
             guard await stream(answer, { [.text($0)] }) else { return false }
             return service.box.withLock { box in
                 guard (try? box.state.session(conversation.session))?.run == .running(run) else { return false }
-                box.commit([Sample.assistant(answer, id: box.state.nextEntryID, at: box.now)], to: conversation)
+                box.commit([Sample.assistant(answer, id: box.state.nextEntryID, at: started(box))], to: conversation)
                 _ = box.absorb(.live(.empty), in: conversation)
                 box.publish(.live(.empty), to: conversation)
                 let now = box.now
@@ -178,7 +178,7 @@ nonisolated private struct SampleAgent {
             guard (try? box.state.session(conversation.session))?.run == .running(run) else { return }
             let blocks = zip(calls, ids).map { ContentBlock.ToolCall(toolCallId: $1, name: $0.name, arguments: $0.arguments) }
             let message = Sample.assistant(
-                nil, reasoning: lastThought(box), calls: blocks, id: box.state.nextEntryID, at: box.now)
+                nil, reasoning: lastThought(box), calls: blocks, id: box.state.nextEntryID, at: started(box))
             box.commit([message], to: conversation)
             let running = LiveState(message: nil, tools: tools, toolsTruncated: false)
             _ = box.absorb(.live(running), in: conversation)
@@ -195,6 +195,11 @@ nonisolated private struct SampleAgent {
             live(LiveState(message: nil, tools: Array(tools.dropFirst(index + 1)), toolsTruncated: false))
         }
         return isRunning
+    }
+
+    /// When the message streaming now started: its entry carries that time, as the server's does.
+    private func started(_ box: SampleBox) -> Date {
+        box.state.live[conversation]?.message?.createdAt ?? box.now
     }
 
     /// The reasoning streaming now, which commits with the message it belongs to.

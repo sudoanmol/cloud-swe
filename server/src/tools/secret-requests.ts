@@ -15,14 +15,14 @@ import {
   secretRequestMessage,
 } from '@cloud-swe/protocol/environments';
 import { secretRequestView, StoredSecretRequest } from '@cloud-swe/protocol/storage';
-import { Type } from '@earendil-works/pi-ai';
 import { defineTool } from '@earendil-works/pi-durable';
+import { arr, obj, opt, str } from '@earendil-works/pi-schema';
 
 import { credentialsStub, type Env } from '../env.ts';
 import { apiError, renderMessage } from '../errors.ts';
 import { type FollowUpHost, followUps, newestEntry, tracked } from '../follow-ups.ts';
 import { deterministicUuid } from '../ids.ts';
-import type { KvLister } from '../storage.ts';
+import { type KvLister, oneAtATime } from '../storage.ts';
 import { requireSession } from '../thread-store.ts';
 import { text } from '../tool-result.ts';
 
@@ -48,17 +48,17 @@ Usage notes:
 - header is the request header that carries the key (default Authorization). The key must travel in a header; one in a query or body can't be used.
 - You never see the value: once stored, the env var holds a placeholder that works like the real key on the confirmed hosts.`;
 
-const parameters = Type.Object({
-  name: Type.String({
+const parameters = obj({
+  name: str({
     description: 'The env var name the code reads, such as OPENAI_API_KEY',
     maxLength: ENVIRONMENT_LIMITS.secretNameLength,
   }),
-  hosts: Type.Array(
-    Type.String({ description: 'An exact API host, such as api.openai.com', maxLength: ENVIRONMENT_LIMITS.hostLength }),
+  hosts: arr(
+    str({ description: 'An exact API host, such as api.openai.com', maxLength: ENVIRONMENT_LIMITS.hostLength }),
     { minItems: 1, maxItems: ENVIRONMENT_LIMITS.hosts },
   ),
-  header: Type.Optional(Type.String({ description: 'The header that carries the key; default Authorization' })),
-  reason: Type.String({
+  header: opt(str({ description: 'The header that carries the key; default Authorization' })),
+  reason: str({
     description: 'Why the task needs it, shown to the user',
     maxLength: SECRET_REQUEST_LIMITS.reason,
   }),
@@ -133,28 +133,14 @@ export const deliverSecretAnswers = (host: FollowUpHost) => requests.deliverAll(
 export const dropCutSecretRequests = requests.dropCut;
 
 // Per Thread: an answer waits for the one before it, whose Credentials call lets other requests in before it decides.
-const answering = new WeakMap<FollowUpHost['storage'], Promise<unknown>>();
+const answerInTurn = oneAtATime();
 
 /**
  * The first answer wins. A value goes straight to the environment and is never written here; the stored request keeps
  * only the confirmed hosts. A refused delivery is left to the delivery job.
  */
-export function answerSecretRequest(
-  host: SecretAnswerHost,
-  id: string,
-  answer: AnswerSecretRequest,
-): Promise<Response> {
-  const decided = (answering.get(host.storage) ?? Promise.resolve()).then(() =>
-    tracked(host.storage, () => decide(host, id, answer)),
-  );
-
-  answering.set(
-    host.storage,
-    decided.catch(() => undefined),
-  );
-
-  return decided;
-}
+export const answerSecretRequest = (host: SecretAnswerHost, id: string, answer: AnswerSecretRequest) =>
+  answerInTurn(host.storage, () => tracked(host.storage, () => decide(host, id, answer)));
 
 async function decide(host: SecretAnswerHost, id: string, answer: AnswerSecretRequest): Promise<Response> {
   let stored = await requests.read(host.storage, id);

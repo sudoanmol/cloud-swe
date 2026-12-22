@@ -4,8 +4,6 @@
  * Purpose: Ends remote commands truthfully: interrupting them, finding what blocks a session, and the durable job that stops orphans no live Pi tool call owns.
  */
 
-import { setTimeout as sleep } from 'node:timers/promises';
-
 import type { Session } from '@cloud-swe/protocol';
 import type { WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import type { CommandOperation } from '@cloud-swe/protocol/tools';
@@ -115,9 +113,8 @@ export async function endCommandsOfDeletedSandbox(host: ToolHost): Promise<boole
  * Resolve orphans before admitting new work, without letting a slow sandbox hold the request open.
  * Whatever is still unresolved keeps blocking admission, and the Thread's reconcile job retries it.
  */
-export async function reconcileWithin(host: ToolHost, ms: number): Promise<void> {
-  await Promise.race([reconcileCommands(host).catch(() => undefined), sleep(ms)]);
-}
+export const reconcileWithin = (host: ToolHost, ms: number): Promise<void> =>
+  Effect.tryPromise(() => reconcileCommands(host)).pipe(Effect.timeout(ms), Effect.ignore, Effect.runPromise);
 
 export async function commandRunState(host: ToolHost): Promise<Session['run'] | undefined> {
   const operation = await commandBlocker(host);

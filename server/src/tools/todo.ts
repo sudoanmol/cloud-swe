@@ -6,8 +6,8 @@
 
 import { Todo, TODO_LIMITS, TodoStatus } from '@cloud-swe/protocol/interaction';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
-import { StringEnum, type Static, Type } from '@earendil-works/pi-ai';
 import { type ConversationId, defineDoc, defineTool, type Harness } from '@earendil-works/pi-durable';
+import { arr, int, obj, oneOf, opt, type Static, str } from '@earendil-works/pi-schema';
 
 import { text } from '../tool-result.ts';
 
@@ -30,16 +30,16 @@ const TodoDoc = defineDoc<TodoState>({
 const ACTIONS = ['create', 'update', 'list', 'get', 'delete', 'clear'] as const;
 const STATUSES = [...TodoStatus.options, 'deleted'] as const;
 
-const parameters = Type.Object({
-  action: StringEnum(ACTIONS),
-  id: Type.Optional(Type.Integer({ minimum: 1 })),
-  subject: Type.Optional(Type.String({ maxLength: TODO_LIMITS.subject })),
-  description: Type.Optional(Type.String({ maxLength: TODO_LIMITS.description })),
-  activeForm: Type.Optional(Type.String({ maxLength: TODO_LIMITS.activeForm })),
-  status: Type.Optional(StringEnum(STATUSES)),
-  blockedBy: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }), { maxItems: TODO_LIMITS.tasks })),
-  addBlockedBy: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }), { maxItems: TODO_LIMITS.tasks })),
-  removeBlockedBy: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }), { maxItems: TODO_LIMITS.tasks })),
+const parameters = obj({
+  action: oneOf(ACTIONS),
+  id: opt(int({ minimum: 1 })),
+  subject: opt(str({ maxLength: TODO_LIMITS.subject })),
+  description: opt(str({ maxLength: TODO_LIMITS.description })),
+  activeForm: opt(str({ maxLength: TODO_LIMITS.activeForm })),
+  status: opt(oneOf(STATUSES)),
+  blockedBy: opt(arr(int({ minimum: 1 }), { maxItems: TODO_LIMITS.tasks })),
+  addBlockedBy: opt(arr(int({ minimum: 1 }), { maxItems: TODO_LIMITS.tasks })),
+  removeBlockedBy: opt(arr(int({ minimum: 1 }), { maxItems: TODO_LIMITS.tasks })),
 });
 
 type Action = Static<typeof parameters>;

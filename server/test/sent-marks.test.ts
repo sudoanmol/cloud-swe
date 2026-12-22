@@ -1,7 +1,7 @@
 /**
  * Path: server/test/sent-marks.test.ts
  * Used by: bun run test.
- * Purpose: Pure unit coverage of sentMessages() plus one end-to-end check that Pi stamps steered vs new-turn marks across restart and history pagination, and that a steer whose tool round a compaction summarized away still reads steered.
+ * Purpose: Pure unit coverage of sentMessages() plus one end-to-end check that Pi stamps steered vs new-turn marks across restart and history pagination.
  */
 
 import assert from 'node:assert/strict';
@@ -46,7 +46,7 @@ function record(
   return entry as never;
 }
 
-test('sentMessages derives steered marks from Pi placement, page boundaries and out-of-order head markers', async () => {
+test('sentMessages derives steered marks from Pi placement, page boundaries and past head markers', async () => {
   const op1 = crypto.randomUUID();
   const op2 = crypto.randomUUID();
   const op3 = crypto.randomUUID();
@@ -56,9 +56,8 @@ test('sentMessages derives steered marks from Pi placement, page boundaries and 
   // Entry 2: toolResult, Entry 3: model-only notice (ignored), Entry 4: steer placed by task -> steered: true
   // Entry 5: server-written answer (not USER_MESSAGE_KIND) -> unmarked
   // Entry 6: assistant final answer, Entry 7: follow-up/late steer placed by task -> steered: false
-  // Entry 8: head marker listed out of order at the front (must be sorted by ID)
+  // Entry 8: compaction marker, which carries no mark
   const records = [
-    record(8, { kind: 'pi.head' }),
     record(1, { role: 'user', operationId: op1 }),
     record(2, { role: 'toolResult' }),
     record(3, { kind: 'cloud-swe.notice' }),
@@ -66,6 +65,7 @@ test('sentMessages derives steered marks from Pi placement, page boundaries and 
     record(5, { role: 'user', kind: 'pi.message' }),
     record(6, { role: 'assistant' }),
     record(7, { role: 'user', operationId: op3, byTaskId: 10 }),
+    record(8, { role: 'user', kind: 'pi.compaction' }),
   ];
 
   const marks = await sentMessages(records, async () => []);
@@ -115,12 +115,6 @@ function held(rig: Rig) {
 }
 
 const toolRound = (): Call[] => [{ id: crypto.randomUUID(), name: 'todo', arguments: {} }];
-
-async function send(rig: Rig, sessionId: string, text: string, mode: 'reject' | 'steer' | 'followUp' = 'reject') {
-  const path = `/v1/sessions/${sessionId}/conversations/1/messages`;
-
-  return rig.accepted(await rig.api(path, { operationId: crypto.randomUUID(), text, mode }));
-}
 
 const userMessage = (entries: readonly Entry[], text: string) => {
   const found = entries.find(
@@ -194,50 +188,3 @@ test(
     }
   },
 );
-
-test('a steer whose tool round a compaction summarized away still reads steered', { timeout: 120_000 }, async () => {
-  const rig = await lifecycleRig();
-  const model = held(rig);
-
-  try {
-    const session = await rig.create();
-    // Sizes in Pi's estimate (3.5 characters a token): the steer and the answer after it pass the 20k tokens a
-    // summary keeps only together, so the cut falls right at the steer, and the whole chat is over the 40k a manual
-    // compaction needs.
-    await send(rig, session.id, `Read this first ${'lorem '.repeat(10_600)}`);
-    await model.request(0);
-    const steer = await send(rig, session.id, `Keep this steer ${'ipsum '.repeat(3_400)}`, 'steer');
-
-    (await model.request(0)).answer(toolRound());
-    const next = await model.request(1);
-    assert.match(next.body, /Keep this steer/, 'the run went on with the steer');
-    next.answer([], `Done ${'dolor '.repeat(10_500)}`);
-    await rig.settled(session.id);
-
-    const compacted = await rig.api(`/v1/sessions/${session.id}/conversations/1/compact`, {});
-    assert.equal(compacted.status, 202, await compacted.clone().text());
-    const summary = await model.request(2);
-    assert.match(summary.body, /context summarization assistant/);
-    summary.answer();
-    await waitFor(
-      () => rig.session(session.id),
-      (s) => s.compaction === null && s.compactionFailure === null,
-    );
-
-    // The context now starts at the summary, then the steer: the tool round before it is only in the summary.
-    const context = (await rig.snapshot(session.id)).history.entries;
-    assert.equal(context[0]?.kind === 'native' && context[0].nativeKind, 'pi.compaction');
-    assert.equal(
-      context.some((entry) => entry.kind === 'message' && entry.role === 'user' && entry.sent?.steered === false),
-      false,
-      'the first message was summarized away',
-    );
-
-    const expected = { operationId: steer.operationId, steered: true };
-    assert.deepEqual(sentOf(context, 'Keep this steer'), expected);
-    assert.deepEqual(sentOf((await rig.history(session.id)).entries, 'Keep this steer'), expected);
-  } finally {
-    model.release();
-    await rig.close();
-  }
-});

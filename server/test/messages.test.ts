@@ -158,13 +158,14 @@ test(
 
       assert.ok(priced);
 
-      const cost = calculateCost(priced, {
+      const { totalFromProvider, ...cost } = calculateCost(priced, {
         ...usage,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       });
 
       assert.equal(session.usage.totalTokens, 0);
       assert.ok(cost.total > 0);
+      assert.equal(totalFromProvider, false, 'the catalog price, as SessionUsage says');
       assert.deepEqual(completed.usage, { ...usage, cost });
 
       assert.deepEqual(

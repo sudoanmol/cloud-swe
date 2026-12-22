@@ -187,11 +187,13 @@ test(
       assert.ok(fake.gitAuth.every((header) => header === null));
       assert.deepEqual(fake.minted, []);
 
-      // One token, minted without a repository list, serves both of the account's private repositories.
-      for (const repo of ['hello', 'second']) {
-        const installed = await createSession(api, `https://github.com/octo/${repo}`);
-        await waitFor(() => sandboxFile(installed.workspace.id, `${repo}/README`));
-      }
+      // One token, minted without a repository list, serves both of the account's private repositories, asked for at once.
+      await Promise.all(
+        ['hello', 'second'].map(async (repo) => {
+          const installed = await createSession(api, `https://github.com/octo/${repo}`);
+          await waitFor(() => sandboxFile(installed.workspace.id, `${repo}/README`));
+        }),
+      );
 
       assert.deepEqual(fake.minted, ['octo']);
     } finally {

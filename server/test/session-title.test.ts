@@ -10,6 +10,7 @@ import { setTimeout } from 'node:timers/promises';
 
 import { ListSessionsResponse, SESSION_TITLE_LIMIT } from '@cloud-swe/protocol';
 import type { Response as WorkerResponse } from 'miniflare';
+import { z } from 'zod';
 
 import { cleanTitle, TITLE_INPUT_LIMIT, titleRequest } from '../src/sessions/title.ts';
 import { lifecycleRig } from './lifecycle-rig.ts';
@@ -94,6 +95,22 @@ test(
           'provisional until the answer',
         );
         assert.equal(titledMessage(rig.titleBodies.at(-1) ?? ''), text, 'the model reads the whole message');
+
+        const { output_config: output } = z
+          .object({
+            output_config: z.object({
+              effort: z.string(),
+              format: z.object({ type: z.string(), schema: z.object({ required: z.array(z.string()) }) }),
+            }),
+          })
+          .parse(JSON.parse(rig.titleBodies.at(-1) ?? ''));
+
+        assert.equal(
+          output.format.type,
+          'json_schema',
+          'the answer is JSON, so no reasoning can come before the title',
+        );
+        assert.deepEqual(output.format.schema.required, ['title']);
 
         held[0]?.();
         const generated = generatedTitle(text);
@@ -218,7 +235,8 @@ test(
   'a title request that hangs is given up at its timeout, keeps the first line, and the next message retries',
   { timeout: 120_000 },
   async () => {
-    const rig = await lifecycleRig({ TITLE_TIMEOUT_MS: '500' });
+    // Long enough for the request to reach the model double first, so the timeout always ends a request that hangs.
+    const rig = await lifecycleRig({ TITLE_TIMEOUT_MS: '2000' });
     const held: Array<() => void> = [];
 
     // Never answers on its own: only the timeout ends the request.
@@ -248,6 +266,9 @@ test(
       await setTimeout(500);
       assert.equal((await rig.session(session.id)).title, 'Profile the slow search page');
 
+      // The retry must land however slow the machine is, so it runs with the production timeout: one short limit
+      // would also end a healthy answer that load slowed past it.
+      await rig.restart(undefined, { TITLE_TIMEOUT_MS: undefined });
       rig.setTitleAnswer(undefined);
       await rig.accepted(await rig.send(session.id, 'Start with the database queries'));
       await waitFor(

@@ -154,10 +154,20 @@ test(
       assert.equal(turns.length, 1, 'the turn is requested once, after the summary');
       assert.match(turns[0] ?? '', new RegExp(SUMMARY));
 
-      // The summary is Pi's context marker, not a message the person wrote: it comes first, as a native entry.
+      // The summary is Pi's context marker, not a message the person wrote: a native entry, between the message that
+      // set the compaction off and its answer. What it summarizes stays in the transcript above it.
       const compacted = Snapshot.parse(await (await api(`${pathOf(threshold)}/conversations/1/snapshot`)).json());
-      const head = compacted.history.entries[0];
-      assert.equal(head?.kind === 'native' && head.nativeKind, 'pi.compaction');
+
+      // Pi also writes the run's system prompt after the marker, which no client shows.
+      const shown = compacted.history.entries
+        .map((entry) => (entry.kind === 'native' ? entry.nativeKind : entry.kind))
+        .filter((kind) => kind !== 'pi.system');
+
+      assert.deepEqual(shown.slice(-3), ['message', 'pi.compaction', 'message']);
+      assert.ok(
+        compacted.history.entries.some((entry) => entry.id === bulkTwo.id),
+        'a summarized message stays in the snapshot',
+      );
       assert.ok(
         !compacted.history.entries.some(
           (entry) => entry.kind === 'message' && JSON.stringify(entry.content).includes(SUMMARY),

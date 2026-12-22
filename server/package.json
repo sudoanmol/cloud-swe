@@ -13,21 +13,23 @@
   },
   "dependencies": {
     "@cloud-swe/protocol": "workspace:*",
-    "@earendil-works/chord": "1.4.0",
-    "@earendil-works/pi-ai": "1.4.0",
-    "@earendil-works/pi-codemode": "1.4.0",
-    "@earendil-works/pi-durable": "1.4.0",
-    "agents": "0.32.0",
-    "better-auth": "^1.7.14",
-    "e2b": "2.62.0",
-    "effect": "4.1.0",
-    "hono": "^4.13.14",
-    "jose": "^6.2.14",
-    "zod": "^4.6.7"
+    "@earendil-works/chord": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-codemode": "1.10.0",
+    "@earendil-works/pi-durable": "1.10.0",
+    "@earendil-works/pi-schema": "1.10.0",
+    "@earendil-works/pi-telemetry": "1.10.0",
+    "agents": "0.36.2",
+    "better-auth": "1.7.30",
+    "e2b": "2.68.0",
+    "effect": "4.2.1",
+    "hono": "5.0.3",
+    "jose": "6.3.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261028.1",
-    "miniflare": "5.20261023.2-beta",
-    "wrangler": "^4.110.0"
+    "@cloudflare/workers-types": "5.20261211.1",
+    "miniflare": "5.20261208.1",
+    "wrangler": "4.173.1"
   }
 }

@@ -25,11 +25,11 @@ Check the task against the immediate priorities in `docs/mvp.md`. If it is V1 or
   cp "$(git worktree list --porcelain | awk 'NR==1 {print $2}')/.env" .env
   ```
 
-- Run `bun install`.
+- Run `bun install`, then `bun install --frozen-lockfile --cwd ios/web`: `ios/web` is its own project, and lint and typecheck fail without its packages.
 
 ## 3. Implement
 
-Read `AGENTS.md` and the docs it points to (`docs/architecture.md`, `docs/mvp.md`, `docs/effect.md`, `docs/infra-decisions.md`) for the area you touch, then make the change. Keep to the task.
+Read `AGENTS.md`, the `AGENTS.md` of each folder you touch (`protocol/`, `server/`, `ios/`), and the docs they point to (`docs/architecture.md`, `docs/mvp.md`, `docs/effect.md`, `docs/infra-decisions.md`) for the area you touch, then make the change. Keep to the task.
 
 Keep notes for the PR description as you go, because they are hard to rebuild at the end: each decision and the options you rejected, anything out of scope you noticed (for **Still to do**), limits you chose to accept, and anything the owner must do before merging. For a visible change, capture the before state now, ahead of your first edit.
 
@@ -47,7 +47,7 @@ Run and fix until clean:
 - `bun run typecheck`
 - `bun run fmt:check` (fix with `bun run fmt`)
 - `bun run knip`
-- `bun run test`, which runs every contract and integration test inside Docker. Each checkout gets its own Compose project, so parallel worktrees don't collide.
+- `bun run test`, which runs every contract and integration test inside Docker. Only one checkout can run it at a time: if it refuses to start because another checkout is running it, wait for that run to finish.
 
 Never run `docker compose` directly for tests: it reads the root `.env` and can reach a real, billed E2B account. Never run `bun run test --e2b` unless the user asks. If the change could pass in Docker and still break on a real sandbox (the Git proxy, the model path, other network hops or E2B behavior), say so under **How it was checked** instead.
 

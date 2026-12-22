@@ -72,6 +72,13 @@ const signedInEntry = `
     async storedDeletion(sessionId) {
       return (await this.ctx.storage.get('deleted:' + sessionId)) ?? null;
     }
+
+    // Test-only: what the passing of time does to a sandbox, now: it is idle past the delete limit, and the sweep wakes.
+    async expireWorkspace(workspaceId) {
+      const key = 'workspace:' + workspaceId;
+      await this.ctx.storage.put(key, { ...(await this.ctx.storage.get(key)), lastActiveAt: new Date(0).toISOString() });
+      await this.ctx.storage.setAlarm(Date.now());
+    }
   }
 
   // Test-only: counts a Thread's calls to the Catalog and Credentials objects, by method.
@@ -115,6 +122,12 @@ const signedInEntry = `
       console.error('${PRINT_CONTROL}');
     }
 
+    // Test-only: when the Thread's alarm fires next, or null. While Lifecycle drives a job's tick it holds agents' 30 s
+    // deadman alarm instead of the next tick's time.
+    nextAlarm() {
+      return this.ctx.storage.getAlarm();
+    }
+
     // Test-only: records a checkout the agent made itself as the session's base repository, as a clone would.
     async registerTestRepo({ url, path }) {
       await this.ctx.storage.put('repos', [{ url, path, base: true }]);
@@ -136,8 +149,10 @@ const signedInEntry = `
   const printTest = new RegExp('^/test/sessions/([^/]+)/print$');
   const seedPreparedTest = new RegExp('^/test/sessions/([^/]+)/seed-prepared-message$');
   const repoTest = new RegExp('^/test/sessions/([^/]+)/repo$');
+  const alarmTest = new RegExp('^/test/sessions/([^/]+)/alarm$');
 
   const deletionTest = new RegExp('^/test/deletions/([^/]+)$');
+  const expireTest = new RegExp('^/test/workspaces/([^/]+)/expire$');
 
   const user = { id: '42', name: 'Octo Cat', email: '42+octo@users.noreply.github.com', githubId: '42' };
 
@@ -185,6 +200,10 @@ const signedInEntry = `
         return new Response(null, { status: 204 });
       }
 
+      const alarm = alarmTest.exec(pathname);
+
+      if (alarm) return Response.json({ alarm: await env.THREADS.get(env.THREADS.idFromName(alarm[1])).nextAlarm() });
+
       if (pathname === '/test/stub-calls') return Response.json(stubCalls);
       const deletion = deletionTest.exec(pathname);
 
@@ -192,6 +211,14 @@ const signedInEntry = `
         const catalog = env.CATALOG.get(env.CATALOG.idFromName('personal'));
 
         return Response.json(await catalog.storedDeletion(deletion[1]));
+      }
+
+      const expire = expireTest.exec(pathname);
+
+      if (expire) {
+        await env.CATALOG.get(env.CATALOG.idFromName('personal')).expireWorkspace(expire[1]);
+
+        return new Response(null, { status: 204 });
       }
 
       if (pathname === '/test/r2-deletes') {
@@ -291,7 +318,8 @@ export function runtime(
     GITHUB_TOKEN_RELAY_KEY: 'unused-in-most-tests',
     PUBLIC_URL: 'http://127.0.0.1',
     ATTACHMENTS_PUBLIC_URL: 'https://attachments.test',
-    WORKSPACE_TEMPLATES: `other,${template}`,
+    // The first is what a session without a template gets, so it must be one E2B really has.
+    WORKSPACE_TEMPLATES: `${template},other`,
     MODEL_ID: configuredModel.id,
     // Docker unless a test asks otherwise: --e2b must reach a real provider only from tests written for one.
     WORKSPACE_BACKEND: 'docker',

@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { Snapshot } from '@cloud-swe/protocol';
+import type { Entry, Snapshot } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { type Held, sessionEvents } from './event-stream.ts';
@@ -171,7 +171,7 @@ test(
   },
 );
 
-test('compaction resets the stream with a snapshot that matches the server', { timeout: 120_000 }, async () => {
+test('compaction adds its marker to the stream and takes nothing away', { timeout: 120_000 }, async () => {
   const rig = await lifecycleRig();
 
   rig.setAnswer((body) =>
@@ -192,10 +192,19 @@ test('compaction resets the stream with a snapshot that matches the server', { t
     assert.equal(compacted.status, 202);
 
     const deadline = Date.now() + 10_000;
-    let reset;
+    const isMarker = (entry: Entry) => entry.kind === 'native' && entry.nativeKind === 'pi.compaction';
+    let marked;
 
-    while (!reset) reset = (await stream.readBefore(deadline, 'a reset snapshot')).event.kind === 'snapshot';
+    while (!marked) {
+      const { event } = await stream.readBefore(deadline, "the compaction's marker");
+      marked = event.kind === 'entries' && event.entries.some(isMarker);
+    }
+
     await converge(stream, () => rig.snapshot(session.id));
+    assert.equal(stream.received.filter(({ event }) => event.kind === 'snapshot').length, 1, 'no reset');
+    const { entries } = (await rig.snapshot(session.id)).history;
+    assert.equal(entries.filter((entry) => entry.kind === 'message').length, 6);
+    assert.equal(entries.findIndex(isMarker), entries.length - 1);
     await stream.close();
   } finally {
     await rig.close();
@@ -296,7 +305,17 @@ test(
       assert.equal(after['catalog.workspaceState'] ?? 0, before['catalog.workspaceState'] ?? 0);
       assert.equal(callsTo(after, 'credentials.'), callsTo(before, 'credentials.'), JSON.stringify({ before, after }));
 
-      await converge(stream, () => rig.snapshot(session.id));
+      await stream.until((state) => state.session.run.kind === 'completed');
+      const { history } = await converge(stream, () => rig.snapshot(session.id));
+
+      // The app keeps a streamed answer on one row by this: the saved entry carries the live message's start time.
+      const starts = new Set(stream.received.flatMap(({ state }) => state.live.message?.createdAt ?? []));
+      const saved = history.entries.filter((entry) => entry.kind === 'message' && entry.role === 'assistant');
+      assert.deepEqual(
+        [...starts],
+        saved.map(({ createdAt }) => createdAt),
+      );
+
       const quiet = (await calls(rig, session.id))['catalog.workspaceState'] ?? 0;
 
       // Within one 4 s heartbeat a frame reads the sandbox state, then sends the session; 12 s leaves room for load.

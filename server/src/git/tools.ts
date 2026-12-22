@@ -6,8 +6,8 @@
 
 import { BranchName, defaultRepoPath, RepoPath, RepoUrl } from '@cloud-swe/protocol/git';
 import { ShellInput } from '@cloud-swe/protocol/tools';
-import { Type } from '@earendil-works/pi-ai';
 import { defineTool, type ToolRegistration } from '@earendil-works/pi-durable';
+import { obj, opt, str } from '@earendil-works/pi-schema';
 
 import { readCommand } from '../sandbox/command-records.ts';
 import { executeCommand } from '../sandbox/commands.ts';
@@ -21,10 +21,10 @@ const CLONE_TIMEOUT_SECONDS = 600;
 // Set while a git_clone call that registered its repository runs, so a replay of it knows the registration is its own.
 const addedKey = (taskId: number) => `git-clone-added:${taskId}`;
 
-const cloneSchema = Type.Object({
-  url: Type.String({ description: 'https URL of the repository, e.g. https://github.com/owner/repo' }),
-  branch: Type.Optional(Type.String({ description: 'Branch to check out; the default branch if omitted' })),
-  path: Type.Optional(Type.String({ description: 'Directory to clone into; defaults to the repository name' })),
+const cloneSchema = obj({
+  url: str({ description: 'https URL of the repository, e.g. https://github.com/owner/repo' }),
+  branch: opt(str({ description: 'Branch to check out; the default branch if omitted' })),
+  path: opt(str({ description: 'Directory to clone into; defaults to the repository name' })),
 });
 
 export function repoTools(host: ToolHost): ToolRegistration[] {
@@ -139,7 +139,7 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
   const setBase = defineTool({
     name: 'git_set_base_repo',
     description: "Choose which registered repository is the session's base (the default one for context).",
-    parameters: Type.Object({ url: Type.String({ description: 'URL of an already cloned repository' }) }),
+    parameters: obj({ url: str({ description: 'URL of an already cloned repository' }) }),
     replay: 'safe',
     async execute(args) {
       const url = RepoUrl.safeParse(args.url);

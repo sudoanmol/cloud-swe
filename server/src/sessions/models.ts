@@ -111,13 +111,19 @@ function sanitizedStream(model: Model<Api>, open: () => AssistantMessageEventStr
 // Long-context models get noticeably worse past this, so Pi compacts against it instead of the catalog's window.
 const USABLE_CONTEXT_TOKENS = 500_000;
 
-function cappedContext<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> {
+/**
+ * Pi's models as sessions run them: the context capped, and Anthropic's message threads off. A thread keeps the
+ * conversation at Anthropic so the next request can send only what is new. Tokens and price stay the same, so every
+ * request carries its whole conversation and depends on nothing kept elsewhere.
+ */
+function sessionModelSettings(provider: Provider<'anthropic-messages'>): Provider<'anthropic-messages'> {
   return {
     ...provider,
     getModels: () =>
       provider.getModels().map((model) => ({
         ...model,
         contextWindow: Math.min(model.contextWindow, USABLE_CONTEXT_TOKENS),
+        compat: { ...model.compat, supportsMessageThreads: false },
       })),
   };
 }
@@ -157,7 +163,7 @@ export function sessionModels(
     authContext: { env: async () => undefined, fileExists: async () => false },
   });
 
-  models.setProvider(cappedContext(sanitizedProvider(linkedImages(anthropicProvider(), imageOf))));
+  models.setProvider(sessionModelSettings(sanitizedProvider(linkedImages(anthropicProvider(), imageOf))));
 
   return models;
 }

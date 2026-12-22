@@ -7,7 +7,8 @@ description: "Model-check a design with TLA+ and everystate (no Java needed): wr
 
 In this repo: specs live in `specs/` at the root, one `.tla` per state machine with its `.cfg` files, and
 `bun run verify` runs the checker there. `specs/SandboxCap.tla` is the worked example on our own code. This skill is
-copied from [mattzcarey/everystate](https://github.com/mattzcarey/everystate) (`skills/formal-verification`, 0.4.3).
+copied from [mattzcarey/everystate](https://github.com/mattzcarey/everystate) (`skills/formal-verification`, 0.4.3). This
+repo pins everystate 0.4.12, which has every command used here.
 
 A test checks the cases someone thought to write. A model checker checks every order of steps in a
 small model of the design. Use it when the question is "can these events happen in an order that

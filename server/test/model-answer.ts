@@ -134,9 +134,9 @@ export function titledMessage(body: string): string | undefined {
 /** The title the scripted title model gives a message, once the session has cleaned its answer. */
 export const generatedTitle = (message: string) => `About ${sessionTitle(message)}`;
 
-/** The scripted title model's answer, with the quotes and full stop a real model may add and the session removes. */
+/** The scripted title model's JSON answer, its title with the quotes and full stop a real model may add and the session removes. */
 export const titleAnswer = (message: string) =>
-  modelAnswer(TITLE_MODEL_ID, [], { text: `"${generatedTitle(message)}."` });
+  modelAnswer(TITLE_MODEL_ID, [], { text: JSON.stringify({ title: `"${generatedTitle(message)}."` }) });
 
 /**
  * Every scripted model answers a title request first, before its own script, so the script sees only the agent's

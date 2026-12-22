@@ -175,6 +175,9 @@ class SandboxEnvironment implements ExecutionEnv {
   flushFile() {
     return unsupported();
   }
+  flushDir() {
+    return unsupported();
+  }
   renameFile() {
     return unsupported();
   }

@@ -20,6 +20,7 @@ import {
 } from '@cloud-swe/protocol';
 import type { AnswerQuestionRequest } from '@cloud-swe/protocol/interaction';
 import { type Request as WorkerRequest, Response as WorkerResponse } from 'miniflare';
+import { z } from 'zod';
 
 import { DockerCreate, DockerWorkspaceInfo } from '../src/workspaces/docker.ts';
 import { sessionEvents } from './event-stream.ts';
@@ -37,6 +38,8 @@ export type SandboxRequest = {
   host: string;
   authorization: string | null;
 };
+
+const NextAlarm = z.object({ alarm: z.number().nullable() });
 
 /** Returning a response replaces the sandbox's own answer; `forward` sends the request on first. */
 export type Intercept = (
@@ -109,8 +112,11 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     },
   } satisfies NonNullable<RuntimeOptions['dev']>;
 
-  const bindings = { WORKSPACE_BACKEND: 'docker', MODEL_ID: model.id, ANTHROPIC_API_KEY: 'fake-key', ...settings };
-  let mf = runtime(storage, { bindings, dev });
+  const bindings = new Map(
+    Object.entries({ WORKSPACE_BACKEND: 'docker', MODEL_ID: model.id, ANTHROPIC_API_KEY: 'fake-key', ...settings }),
+  );
+
+  let mf = runtime(storage, { bindings: Object.fromEntries(bindings), dev });
   let base = await mf.ready;
 
   const api = (path: string, body?: Record<string, string | string[]> | AnswerQuestionRequest, method = 'POST') =>
@@ -229,13 +235,28 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
       const response = await fetch(new URL('/test/r2-deletes', base), { method: 'POST', body: state });
       assert.equal(response.status, 204);
     },
+    /** When the session's Thread wakes next, or null. While a job's tick runs, that is agents' 30 s deadman alarm. */
+    nextAlarm: async (id: string) => NextAlarm.parse(await (await api(`/test/sessions/${id}/alarm`)).json()).alarm,
+    /** What the passing of time does to a sandbox: it is idle past the delete limit, and the Catalog's sweep wakes. */
+    expire: async (workspaceId: string) => {
+      assert.equal((await api(`/test/workspaces/${workspaceId}/expire`, {})).status, 204);
+    },
     /** The Worker's persistence directory. */
     storage,
-    /** `whileStopped` runs between stop and start, when the Worker's SQLite files can be written from outside. */
-    restart: async (whileStopped?: () => Promise<void>) => {
+    /**
+     * `whileStopped` runs between stop and start, when the Worker's SQLite files can be written from outside. `changed`
+     * settings apply from the start; an undefined one goes back to its production default.
+     */
+    restart: async (whileStopped?: () => Promise<void>, changed: Record<string, string | undefined> = {}) => {
       await mf.dispose();
       await whileStopped?.();
-      mf = runtime(storage, { bindings, dev });
+
+      for (const [name, value] of Object.entries(changed)) {
+        if (value === undefined) bindings.delete(name);
+        else bindings.set(name, value);
+      }
+
+      mf = runtime(storage, { bindings: Object.fromEntries(bindings), dev });
       base = await mf.ready;
     },
     /** Also deletes every sandbox the rig made, which kills what still runs there: all tests share one container. */
