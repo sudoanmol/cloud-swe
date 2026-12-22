@@ -38,6 +38,7 @@ struct FixtureDecodingTests {
         "GitRefs": GitRefs.self,
         "HistoryResponse": HistoryResponse.self,
         "ListEnvironmentsResponse": ListEnvironmentsResponse.self,
+        "ListModelsResponse": ListModelsResponse.self,
         "ListRepositoriesResponse": ListRepositoriesResponse.self,
         "ListSessionsResponse": ListSessionsResponse.self,
         "ModelCredentialStatus.client": ModelCredentialStatus.self,

@@ -54,3 +54,24 @@ nonisolated struct ModelChoice: Hashable, Sendable, Codable {
     var id: ModelID
     var effort: ThinkingEffort?
 }
+
+/// `GET /v1/models`: every provider in the picker's order. Providers and efforts are plain strings, because a newer
+/// server may offer ones this app doesn't list.
+nonisolated struct ListModelsResponse: Hashable, Sendable, Codable {
+    let providers: [Provider]
+
+    struct Provider: Hashable, Sendable, Codable {
+        let provider: String
+        /// Whether the provider's key is set. Without one its models can be shown but not run.
+        let configured: Bool
+        let models: [Model]
+    }
+
+    struct Model: Hashable, Sendable, Codable, Identifiable {
+        let id: String
+        let name: String
+        /// What a chat may fill before it is compacted.
+        let contextWindow: Int
+        let efforts: [String]
+    }
+}
