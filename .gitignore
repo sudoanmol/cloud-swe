@@ -9,6 +9,9 @@ dist/
 /.claude/*
 !/.claude/skills
 
+# The server the phone's build talks to
+ios/.server-url
+
 # Xcode per-user state and the Simulator driver session
 xcuserdata/
 .agents/worklogs/
