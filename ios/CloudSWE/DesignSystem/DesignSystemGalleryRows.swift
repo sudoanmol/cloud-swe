@@ -63,7 +63,7 @@ struct DSRowsGalleryView: View {
                         )
                         DSSettingsRow(
                             title: "Default model",
-                            value: "Opus 5.6 · Medium",
+                            value: "Opus 5.6 · High",
                             badgeSystemImage: "star",
                             badgeTone: .model,
                             showsSeparator: true

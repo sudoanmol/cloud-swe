@@ -63,8 +63,8 @@ test("a provider's key rotates, survives a restart, and once deleted doesn't fal
   }
 });
 
-test('the model list has every allowlisted model of each provider, and says which providers are ready', async () => {
-  const server = await testServer({ OPENAI_API_KEY: 'server-key-openai' });
+test('the model list has every allowlisted model of each provider, says which providers are ready, and defaults to Opus', async () => {
+  const server = await testServer({ OPENAI_API_KEY: 'server-key-openai', MODEL_ID: '' });
 
   try {
     const { providers } = ListModelsResponse.parse(await (await call(server, '/v1/models')).json());
@@ -84,6 +84,12 @@ test('the model list has every allowlisted model of each provider, and says whic
     assert.equal(models.get('gpt-6.2-sol')?.contextWindow, 272_000, "a smaller window than the cap is the model's own");
 
     for (const { id, efforts } of models.values()) assert.ok(efforts.includes('high'), `${id} takes the default`);
+
+    assert.deepEqual(
+      configuredModel(server.services().env.MODEL_ID),
+      { provider: 'anthropic', id: 'claude-opus-5-6' },
+      'without the setting, a session that names no model gets Opus',
+    );
   } finally {
     await server.close();
   }

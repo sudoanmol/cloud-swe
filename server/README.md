@@ -100,7 +100,7 @@ Use `bun run dev` for Wrangler or `bun run --cwd server deploy` for deployment. 
 | `PUBLIC_URL`                                       | This Worker's base URL, for the sign-in callback; no network secret may name its host                                           |
 | `WORKSPACE_TEMPLATES`                              | Comma-separated E2B template names sessions may request                                                                         |
 | `WORKSPACE_BACKEND`                                | `e2b`; `docker` only inside `bun run test` (explicit, no silent fallback)                                                       |
-| `MODEL_ID`                                         | The default model; must be one of `MODEL_IDS` (`claude-opus-5-6`, `claude-sonnet-5-6`, `claude-haiku-5-5`)                      |
+| `MODEL_ID`                                         | Optional. The default model, one of `MODEL_IDS`; `claude-opus-5-6` without it                                                   |
 | `ATTACHMENTS`, `ATTACHMENTS_PUBLIC_URL`            | The public image bucket and its base URL, both set in `wrangler.jsonc`                                                          |
 | `DOCKER_SANDBOX_URL`, `DOCKER_SANDBOX_TOKEN`       | Docker provisioning test double, reachable from the Worker                                                                      |
 | `ANTHROPIC_API_KEY`                                | Optional test fallback; overridden by client keys or an explicit disabled marker                                                |

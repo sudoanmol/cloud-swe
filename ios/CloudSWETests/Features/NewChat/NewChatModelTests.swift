@@ -81,8 +81,8 @@ struct NewChatModelTests {
         #expect(rig.created.count == 1)
         #expect(request.environment == "staging")
         #expect(request.repo == InitialRepo(url: "https://github.com/sudoanmol/cloud-swe", branch: "main"))
-        // The effort is sent even for the default: the server's own default is high.
-        #expect(request.model == ModelChoice(id: .opus, effort: .medium))
+        // The model and effort on screen are sent even when they are the defaults.
+        #expect(request.model == ModelChoice(id: .opus, effort: .high))
 
         let message = try #require(rig.sent.first)
         #expect(message.request.text == "Add a retry.")
@@ -129,8 +129,10 @@ struct NewChatModelTests {
         #expect(rig.created.first?.environment == nil)
     }
 
-    @Test func anUnknownStoredModelFallsBackToTheDefault() {
-        #expect(ModelChoice(storedModel: "claude-9", storedEffort: "extreme") == ModelChoice(id: .opus, effort: .medium))
+    @Test func withoutAKnownStoredModelStartsOnOpusAtHigh() throws {
+        let start = ModelChoice(id: .opus, effort: .high)
+        #expect(try ModelChoice(defaults: NewChatRig().defaults) == start)
+        #expect(ModelChoice(storedModel: "claude-9", storedEffort: "extreme") == start)
     }
 
     @Test func anotherRepositoryStartsAtItsDefaultBranch() throws {

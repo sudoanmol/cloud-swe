@@ -5,7 +5,7 @@ nonisolated extension ModelChoice {
     /// design's default, and the effort is always set, so a request sends the one on screen.
     init(storedModel: String, storedEffort: String) {
         self.init(
-            id: ModelID(rawValue: storedModel) ?? .opus, effort: ThinkingEffort(rawValue: storedEffort) ?? .medium)
+            id: ModelID(rawValue: storedModel) ?? .opus, effort: ThinkingEffort(rawValue: storedEffort) ?? .default)
     }
 
     init(defaults: UserDefaults) {

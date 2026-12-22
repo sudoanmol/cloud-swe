@@ -30,8 +30,8 @@ const Env = z.object({
   WORKSPACE_BACKEND: z.enum(['docker', 'e2b']).default('e2b'),
   // Comma-separated E2B template names sessions may request.
   WORKSPACE_TEMPLATES: required,
-  // The default model for a session that names none; one of MODEL_IDS.
-  MODEL_ID: required,
+  // The default model for a session that names none; one of MODEL_IDS. It runs at DEFAULT_EFFORT.
+  MODEL_ID: z.string().default('claude-opus-5-6'),
   // Each provider's key while no client has set one (credentials.ts).
   ANTHROPIC_API_KEY: optional,
   GEMINI_API_KEY: optional,
