@@ -85,18 +85,11 @@ private struct TodoRow: View {
             icon
                 .frame(width: 20, height: 20)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
-            VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
-                Text(todo.subject)
-                    .font(status == .inProgress ? DSType.bodyStrong : DSType.body)
-                    .strikethrough(status == .completed)
-                    .foregroundStyle(status == .completed ? DSColor.textSecondary : DSColor.textPrimary)
-                if status == .inProgress {
-                    Text("Working on this now")
-                        .font(DSType.detail)
-                        .foregroundStyle(DSColor.accentText)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(todo.subject)
+                .font(status == .inProgress ? DSType.bodyStrong : DSType.body)
+                .strikethrough(status == .completed)
+                .foregroundStyle(status == .completed ? DSColor.textSecondary : DSColor.textPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, DSSpacing.lg)
         .padding(.vertical, DSSpacing.md)

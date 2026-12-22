@@ -129,7 +129,7 @@ private struct MissingKeyBanner: View {
                 Image(systemName: "key")
                     .font(DSType.body)
                     .accessibilityHidden(true)
-                Text("Add your Anthropic API key to start a chat")
+                Text("No Anthropic key")
                     .font(DSType.detail)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)

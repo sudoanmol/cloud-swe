@@ -139,18 +139,12 @@ private struct FolderHeader: View {
 
     var body: some View {
         HStack(spacing: DSSpacing.sm) {
-            Group {
-                if path.isEmpty {
-                    Text("In the sandbox")
-                } else {
-                    Text("In the sandbox · \(Text(path).font(DSType.codeSmall))")
-                }
-            }
-            .font(DSType.footnote)
-            .foregroundStyle(DSColor.textSecondary)
-            .lineLimit(3)
-            .truncationMode(.middle)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(path)
+                .font(DSType.codeSmall)
+                .foregroundStyle(DSColor.textSecondary)
+                .lineLimit(3)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             Button("Refresh", action: refresh)
                 .font(DSType.footnoteStrong)

@@ -169,14 +169,14 @@ nonisolated extension TranscriptRow.RunFailure {
         switch failure.code.known {
         case .auth: self = .key
         case .refused: self = .refused
-        case .overloaded: self = .transient(message: "The model provider is overloaded. Nothing was lost.")
-        case .rateLimited: self = .transient(message: "The model provider is limiting requests. Nothing was lost.")
+        case .overloaded: self = .transient(message: "The model provider is overloaded.")
+        case .rateLimited: self = .transient(message: "The model provider is limiting requests.")
         case .billing:
             self = .transient(message: "The model provider refused the key's billing. Check your Anthropic account.")
         case .contextOverflow:
-            self = .transient(message: "This chat ran out of room for the model. Nothing was lost.")
+            self = .transient(message: "This chat ran out of room for the model.")
         case .internal, .unknown, nil:
-            self = .transient(message: "Something went wrong talking to the model. Nothing was lost.")
+            self = .transient(message: "Something went wrong talking to the model.")
         }
     }
 }

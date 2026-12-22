@@ -84,7 +84,7 @@ struct MainChatRows: View {
     }
 }
 
-/// The archived list: what happens to archived chats, then each with its countdown.
+/// The archived list, each chat with its countdown to deletion.
 struct ArchivedChatRows: View {
     let store: SessionListStore
     let actions: ChatActions
@@ -98,13 +98,6 @@ struct ArchivedChatRows: View {
             ListFailureRow(title: "Couldn't load archived chats", error: error) { await store.archived.refresh() }
         case .loaded(let chats):
             StaleListBanner(list: store.archived, now: store.now())
-            Text("Archived chats are deleted for good \(SessionLimits.archiveRetentionDays) days after archiving.")
-                .font(DSType.footnote)
-                .foregroundStyle(DSColor.textTertiary)
-                .padding(.vertical, DSSpacing.xs)
-                .padding(.leading, DSSpacing.screenMargin)
-                .padding(.trailing, DSSpacing.md)
-                .chatListChrome()
             if chats.isEmpty && !store.archived.hasMore {
                 EmptyListRow(systemImage: "archivebox", title: "No archived chats")
             } else {
