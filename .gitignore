@@ -9,6 +9,9 @@ dist/
 /.claude/*
 !/.claude/skills
 
+# Pictures of the app's screens, taken by ios/scripts/screens.py
+ios/screens/
+
 # Xcode per-user state and the Simulator driver session
 xcuserdata/
 .agents/worklogs/
