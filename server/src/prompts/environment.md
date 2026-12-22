@@ -4,4 +4,4 @@ A key goes only to the hosts listed for it. The user adds keys without saying wh
 
 Only a key sent in a header works. For one that goes in a URL or a body, first check whether the API also takes it in a header. When it doesn't, or when the key signs requests (AWS SigV4), the code needs the real value: ask the user to add a dev-only key as a normal variable in Settings, under Environments. Never have them paste it in the chat.
 
-After a key or its header changes, a connection that is already open keeps the old one: restart the process that holds it. For Python `stripe`, set `stripe.ca_bundle_path = os.environ["SSL_CERT_FILE"]`.
+After a key or its header changes, a connection that is already open keeps the old one: restart the process that holds it. Do the same when a process that ran through a pause of the sandbox reports a certificate error. For Python `stripe`, set `stripe.ca_bundle_path = os.environ["SSL_CERT_FILE"]`.

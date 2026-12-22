@@ -149,7 +149,7 @@ Dropped on 2026-10-31: the four-layer proposal, including default install harden
 - **Setting a network secret:** you can add a key in Settings yourself, or the agent can ask for one when a session needs it. The agent never reads the value, though it can still use the secret on the hosts you allowed.
 - **The user only ever enters the key** (2026-12-21, the owner's words: "I dont want to deal with hosts or headers. I only want to enter the key and want the agent to figure out everything underneath"). A key added in Settings goes nowhere until an agent asks for its hosts and the user allows them.
 - **Allowed hosts:** the agent finds them, the client shows them plainly and you allow or decline them; you don't edit them. Otherwise an injected agent could send your Stripe key to `evil.com`. A host stays allowed for that environment, and deleting the secret takes it back.
-- **The header is the agent's job alone.** It can change for hosts you've allowed without asking. It must be a header made for keys, by its name, because servers send others (`Origin`, `X-Request-Id`, `Idempotency-Key`) back in their answers.
+- **The header is the agent's job alone.** It can change for hosts you've allowed without asking. It must be a header made for keys, by its name, because servers send others (`Origin`, `X-Request-Id`, `Idempotency-Key`) back in their answers, and object stores keep `x-amz-meta-…` and its like for anyone who reads the object.
 - **Redaction:** none for normal secrets. The agent can read and edit them, so its view can't be hidden. Treat them as visible to the model and transcript, and only use dev-only values. Anything sensitive that travels in a header should be a network secret. A database password can't be one, so this is the remaining exposure.
 - **Edits across sessions:** shared. The client shows one current value, with a record of which session changed it. A new value applies to later commands, so a dev server that's already running keeps the old one until restarted.
 - **Storage:** encrypted in the `Credentials` DO. Network secret values can't be read back through the API, even by the client after sending them, like the model key.
@@ -187,7 +187,7 @@ It replaces the design of 2026-11-03: a daemon in the VM that answered for the s
 - **8 hosts per environment,** in all its network secrets together. E2B allows 10 per sandbox and GitHub takes 2, kept free even without the App, so an environment means the same everywhere.
 - **One key per host and header.** Two secrets that would set the same header on the same host are refused when the agent asks, before you see a card. So is going over 8 hosts. A key that goes nowhere yet uses none.
 - **A header is at most 2,048 characters** of plain text, whatever the format adds included.
-- **Hosts are exact,** from the list the user allowed. A network secret may not name GitHub's hosts or package registries.
+- **Hosts are exact,** from the list the user allowed. A network secret may not name GitHub's hosts, package registries or E2B's own domains. E2B's API returns a sandbox's headers, values included, to whoever holds the key of the account it runs in, and a sandbox's port URL would hand a key back to the agent. An E2B key an agent works with must belong to another E2B team, also when it's a normal variable.
 - **E2B's file and network calls are not in its logs; command text is.** So a value never goes into a command.
 
 **What it doesn't cover:** a process in the VM can use a key on its hosts during the session, and a host that repeats request headers in its answer gives the key away. Allowed hosts must be trusted.
@@ -198,10 +198,12 @@ It replaces the design of 2026-11-03: a daemon in the VM that answered for the s
 - Only HTTPS on port 443 gets the header. Other ports still connect without it, and so does plain `http://`, so a key never travels unencrypted.
 - Clients with a fixed certificate list refuse E2B's certificate for hosts with a rule: Python `stripe` needs `stripe.ca_bundle_path`.
 - A new rule applies to new connections. One that is already open keeps the old header until the process reconnects.
+- E2B's certificate authority can change when a sandbox resumes on another node. A process that read the old one at startup, such as a Node server, then fails HTTPS to hosts with a rule until it restarts. The agent is told to restart it.
+- A deleted or replaced secret stops being sent with the next command, or within a keep-alive tick (2 minutes) while the agent works. A sandbox left idle after a run keeps the old header until it pauses or something wakes it.
 - E2B refuses to change the rules of a paused sandbox. The sync runs only for a running one, and the rules survive a pause.
 - Environment changes don't push over SSE; the client re-reads `GET /v1/environments`.
 
-**Checked on real E2B sandboxes, 2026-12-21:** curl, Node `fetch`, Python `requests` and `httpx`, Deno, Go, Bun, `uv`, `mise`, Java from apt, Chromium, a Python gRPC client, HTTP/2 with and without negotiation; containers from Alpine, Debian, Node, Python and curl images; `docker build` with `ADD https://github.com/…` and `git clone`; and a private clone, push, branch delete, `gh repo view`, `gh pr list` and `gh auth status`. No token was found anywhere in the sandbox. Not tested: a cargo Git dependency.
+**Checked on real E2B sandboxes, 2026-12-21:** curl, Node `fetch`, Python `requests` and `httpx`, Deno, Go, Bun, `uv`, `mise`, Java from apt, Chromium, a Python gRPC client, HTTP/2 with and without negotiation; containers from Alpine, Debian, Node, Python and curl images; `docker build` with `ADD https://github.com/…` and `git clone`; and a private clone, push, branch delete, `gh repo view`, `gh pr list` and `gh auth status`. No token was found anywhere in the sandbox. A made-up key could not be sent elsewhere by faking the address: with an allowed host's name on another server's IP, E2B refused the certificate (502) and sent nothing. A different `Host` header does reach the allowed host's own server, where Cloudflare refused it (403); another shared CDN could in theory pass it on. Not tested: a cargo Git dependency.
 
 ## 10. Port URLs across sessions
 

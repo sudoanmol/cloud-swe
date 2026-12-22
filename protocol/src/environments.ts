@@ -14,7 +14,8 @@ export const ENVIRONMENT_LIMITS = {
   networkSecrets: 20,
   // Across all of an environment's network secrets: a sandbox can have headers for 10 hosts, and GitHub takes two.
   hosts: 8,
-  hostLength: 253,
+  // The longest host a sandbox's provider takes a header for.
+  hostLength: 128,
   secretNameLength: 128,
   // Agent mutation receipts kept per environment, newest first.
   receipts: 200,
@@ -51,16 +52,14 @@ export const SecretName = z
   .refine((name) => !name.startsWith('CLOUD_SWE_') && !RESERVED_NAMES.has(name), 'That name is reserved');
 
 /**
- * Hosts a network secret may never be sent to. GitHub's are the platform's own and carry the GitHub App's token. A
- * package registry would get the key with every install.
+ * Domains, with every host under them, a network secret may never be sent to. GitHub's carry the GitHub App's token.
+ * E2B's API returns a sandbox's headers, keys included, to whoever holds the key of the account it runs in, and a
+ * sandbox's own port URLs would hand a key back to the agent.
  */
-export const EXCLUDED_HOSTS = new Set([
-  'github.com',
-  'api.github.com',
-  'uploads.github.com',
-  'codeload.github.com',
-  'objects.githubusercontent.com',
-  'raw.githubusercontent.com',
+const EXCLUDED_DOMAINS = ['github.com', 'githubusercontent.com', 'e2b.app', 'e2b.dev'];
+
+/** Package registries: they would get the key with every install. */
+const EXCLUDED_HOSTS = new Set([
   'registry.npmjs.org',
   'pypi.org',
   'files.pythonhosted.org',
@@ -85,7 +84,10 @@ export const Hostname = z
     // A numeric final label is an IPv4 literal; no top-level domain is numeric.
     return !/^[0-9]+$/.test(labels.at(-1) ?? '') && labels.at(-1) !== 'localhost';
   }, 'Use a lowercase host name such as api.example.com')
-  .refine((host) => !EXCLUDED_HOSTS.has(host), "Network secrets can't be sent to that host");
+  .refine(
+    (host) => !EXCLUDED_HOSTS.has(host) && !EXCLUDED_DOMAINS.some((domain) => `.${host}`.endsWith(`.${domain}`)),
+    "Network secrets can't be sent to that host",
+  );
 
 const HEADER_NAME_LENGTH = 64;
 
@@ -109,10 +111,9 @@ export const HeaderFormat = z
   .string()
   .max(64)
   .regex(/^[\x20-\x7e]*$/)
-  .refine(
-    (format) => format.split(/\{key\}|\{base64\}/).length === 2,
-    'Use {key} or {base64} once, as in Bearer {key}',
-  );
+  .refine((format) => format.split(/\{key\}|\{base64\}/).length === 2, 'Use {key} or {base64} once, as in Bearer {key}')
+  // The provider fills in `${e2b.…}` itself, from the account's stored secrets, and refuses every header over a broken one.
+  .refine((format) => !format.includes('$'), 'A format has no $');
 
 /** How most APIs take a key: as a bearer token in `Authorization`, and bare in a header of their own. */
 export const defaultFormat = (header: string) => (header.toLowerCase() === 'authorization' ? 'Bearer {key}' : '{key}');
@@ -210,8 +211,15 @@ export const SetVariableRequest = z.strictObject({ value: VariableValue });
 
 const HEADER_VALUE = new RegExp(`^[\\x20-\\x7e]{1,${ENVIRONMENT_LIMITS.networkSecretLength}}$`);
 
-/** Whether the key fits its header, which is plain text and which the format's own text counts towards. */
-export const fitsHeader = (secret: HeaderParts) => HEADER_VALUE.test(headerValue(secret));
+/**
+ * Whether the key fits its header, which is plain text and which the format's own text counts towards. The provider would
+ * fill in a `${e2b.…}` itself.
+ */
+export function fitsHeader(secret: HeaderParts): boolean {
+  const header = headerValue(secret);
+
+  return HEADER_VALUE.test(header) && !header.includes('${e2b.');
+}
 
 /** A key added or replaced in Settings. The agent works out where it goes, and a replaced one keeps going there. */
 export const SetNetworkSecretRequest = z.strictObject({ value: NetworkSecretValue });
