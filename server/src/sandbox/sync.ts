@@ -169,12 +169,18 @@ async function apply(
   const [envFile, secrets] = await Promise.all([sha256(content), sha256(JSON.stringify({ revision, ownToken }))]);
   const change = { environment, ownToken, secretsChanged: secrets !== known?.secrets };
 
-  const [github] = await Promise.all([
-    syncHeaders(host, workspace, change, known?.github, api),
-    envFile === known?.envFile ? undefined : writeEnvFile(host, workspace, platformPath(root, 'env.json'), content),
-  ]);
+  const headers = syncHeaders(host, workspace, change, known?.github, api);
 
-  return { workspaceId: workspace.id, root, envFile, secrets, github };
+  const file =
+    envFile === known?.envFile
+      ? Promise.resolve()
+      : writeEnvFile(host, workspace, platformPath(root, 'env.json'), content);
+
+  // Both end before the next sync starts, also when one fails: a slow one could otherwise put an older key back.
+  await Promise.allSettled([headers, file]);
+  await file;
+
+  return { workspaceId: workspace.id, root, envFile, secrets, github: await headers };
 }
 
 async function syncOnce(host: ToolHost, workspace: WorkspaceRecord, api: ToolExecutionApi | undefined) {
@@ -209,15 +215,16 @@ export const syncSandbox = (host: ToolHost, workspace: WorkspaceRecord, api?: To
   syncInTurn(host.storage, () => syncOnce(host, workspace, api));
 
 /**
- * From each keep-alive tick and after a client read wakes the sandbox: renews a GitHub token near expiry even when no
- * command starts, so a long-running command, or a process that was paused past the token's hour, keeps a live one. A
- * failure is retried next time, and every fresh command syncs first anyway.
+ * From each keep-alive tick and after a client read wakes the sandbox: syncs a sandbox that was synced before, with no
+ * command starting. A long-running command, or a process that was paused past the GitHub token's hour, then keeps a live
+ * token, and a network secret the user deleted or replaced stops being sent. A failure is retried next time, and every
+ * fresh command syncs first anyway.
  */
-export async function renewGitHubAccess(host: ToolHost): Promise<void> {
+export async function resyncSandbox(host: ToolHost): Promise<void> {
   const applied = await readSync(host.storage);
   const { workspace } = await requireSession(host.storage);
 
-  if (applied?.workspaceId !== workspace.id || !applied.github || Date.now() < applied.github.askAgainAt) return;
+  if (applied?.workspaceId !== workspace.id) return;
 
   try {
     await syncSandbox(host, await toolWorkspace(host));

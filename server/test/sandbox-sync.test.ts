@@ -1,13 +1,14 @@
 /**
  * Path: server/test/sandbox-sync.test.ts
  * Used by: bun run test.
- * Purpose: syncSandbox without a sandbox: parallel syncs apply a change once, an unchanged environment makes no calls, a failed apply warns and is tried again, and the GitHub token is renewed before it expires, asked for again under another account, and never waited for.
+ * Purpose: syncSandbox without a sandbox: parallel syncs apply a change once, an unchanged environment makes no calls, a failed apply warns and is tried again, a deleted secret stops being sent, and the GitHub token is renewed before it expires, asked for again under another account, and never waited for.
  */
 
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 
-import { otherAccountNote, renewGitHubAccess, syncSandbox } from '../src/sandbox/sync.ts';
+import { otherAccountNote, resyncSandbox, syncSandbox } from '../src/sandbox/sync.ts';
 import type { HostHeaders } from '../src/workspaces/provider.ts';
 import { fakeSession, memoryStorage } from './fakes.ts';
 
@@ -17,13 +18,23 @@ const SECRET_HEADERS: HostHeaders = { 'api.example.test': { Authorization: 'Bear
 
 const basic = (token: string) => ({ Authorization: `Basic ${btoa(`x-access-token:${token}`)}` });
 
+/** Long enough for whatever isn't waiting on a promise a test holds. */
+async function turns(count: number) {
+  for (let turn = 0; turn < count; turn++) await setImmediate();
+}
+
 type World = {
   variables: { FOO?: string; GH_TOKEN?: string };
+  /** Changes with the network secrets, which are `headers`. */
   revision: string;
+  headers: HostHeaders;
   /** The accounts the App is installed on, or 'down' while GitHub can't be asked. */
   installed: string[] | 'down';
   paused: boolean;
   failing: boolean;
+  fileFails: boolean;
+  /** What asking GitHub waits for. */
+  github: Promise<void>;
 };
 
 /** A session whose Credentials and Catalog are the plain fields of `world`, and whose sandbox records what it is sent. */
@@ -35,9 +46,12 @@ function syncRig(t: TestContext, { app = true, base = 'octo' }: { app?: boolean;
   const world: World = {
     variables: { FOO: 'first' },
     revision: 'one',
+    headers: SECRET_HEADERS,
     installed: ['octo'],
     paused: false,
     failing: false,
+    fileFails: false,
+    github: Promise.resolve(),
   };
 
   const files: string[] = [];
@@ -49,8 +63,10 @@ function syncRig(t: TestContext, { app = true, base = 'octo' }: { app?: boolean;
 
   const credentials = {
     sandboxView: async () => ({ variables: world.variables, placeholders: { KEY: 'ph' }, revision: world.revision }),
-    networkHeaders: async () => SECRET_HEADERS,
+    networkHeaders: async () => world.headers,
     githubAccess: async (owner: string | null) => {
+      await world.github;
+
       if (world.installed === 'down') throw new Error('GitHub is down');
       const account = world.installed.find((login) => login === owner) ?? world.installed[0];
 
@@ -104,6 +120,7 @@ function syncRig(t: TestContext, { app = true, base = 'octo' }: { app?: boolean;
     }
 
     if (path.endsWith('/file')) {
+      if (world.fileFails) return new Response('down', { status: 503 });
       files.push(body.content);
 
       return Response.json({ written: true });
@@ -126,7 +143,7 @@ function syncRig(t: TestContext, { app = true, base = 'octo' }: { app?: boolean;
     // SAFETY: sync.ts uses only the host, workspace and API members above, and validates its stored records itself.
     sync: (id: string = workspace.id) => syncSandbox(host as never, { ...workspace, id } as never, api as never),
     // SAFETY: as for sync.
-    renew: () => renewGitHubAccess(host as never),
+    resync: () => resyncSandbox(host as never),
     note: (url: string) => otherAccountNote(host.storage, url),
   };
 }
@@ -142,7 +159,7 @@ test('parallel syncs apply one change once, an unchanged one makes no call, and 
 
   const quiet = rig.calls();
   await rig.sync();
-  await rig.renew();
+  await rig.resync();
   assert.equal(rig.calls(), quiet);
 
   Object.assign(rig.world, { variables: { FOO: 'second' }, revision: 'two', failing: true });
@@ -162,21 +179,21 @@ test('a GitHub token is replaced before it expires, also with no command running
   const rig = syncRig(t);
   await rig.sync();
   rig.wait(HOUR * 0.74);
-  await rig.renew();
+  await rig.resync();
   assert.equal(rig.headers.length, 1, 'nothing is due yet');
 
   rig.wait(HOUR * 0.02);
-  await rig.renew();
+  await rig.resync();
   assert.deepEqual(rig.headers.at(-1)?.['github.com'], basic('token-2'));
   assert.deepEqual(rig.headers.at(-1)?.['api.example.test'], SECRET_HEADERS['api.example.test']);
 
   // Paused past the expiry: it can't be reached, and gets a live token as soon as it can.
   rig.world.paused = true;
   rig.wait(HOUR * 2);
-  await rig.renew();
+  await rig.resync();
   assert.equal(rig.headers.length, 2);
   rig.world.paused = false;
-  await rig.renew();
+  await rig.resync();
   assert.deepEqual(rig.headers.at(-1)?.['github.com'], basic('token-3'));
   assert.equal(rig.files.length, 1, 'the env file never changed');
 });
@@ -206,9 +223,43 @@ test('network secrets go in while GitHub is down, and the token follows once it 
   assert.deepEqual(rig.headers, [SECRET_HEADERS]);
   assert.deepEqual(rig.warnings, ['github_unavailable']);
 
+  // Also with no command starting: a long-running one still needs its token.
   rig.world.installed = ['octo'];
-  await rig.sync();
+  await rig.resync();
   assert.deepEqual(rig.headers.at(-1)?.['github.com'], basic('token-1'));
+});
+
+test('a deleted secret stops being sent with no command starting, with the App or without', async (t) => {
+  for (const app of [true, false])
+    await t.test(app ? 'App' : 'no App', async (t) => {
+      const rig = syncRig(t, { app });
+      await rig.sync();
+      Object.assign(rig.world, { revision: 'two', headers: {} });
+      await rig.resync();
+      assert.equal(rig.headers.length, 2);
+      assert.equal(rig.headers[1]?.['api.example.test'], undefined);
+    });
+});
+
+test('a sync that fails halfway ends before the next starts, so an older key never lands last', async (t) => {
+  const rig = syncRig(t);
+  const release = Promise.withResolvers<void>();
+  // The env file fails at once, while the first sync's headers still wait for GitHub.
+  Object.assign(rig.world, { fileFails: true, github: release.promise });
+  const first = rig.sync();
+  await turns(50);
+  Object.assign(rig.world, {
+    fileFails: false,
+    github: Promise.resolve(),
+    revision: 'two',
+    headers: { 'api.example.test': { 'x-key': 'new' } },
+  });
+  const second = rig.sync();
+  await turns(50);
+  release.resolve();
+  await Promise.all([first, second]);
+  await turns(50);
+  assert.deepEqual(rig.headers.at(-1)?.['api.example.test'], { 'x-key': 'new' });
 });
 
 test("a GitHub token of the user's own is left alone on the API, and without an App there is nothing to add", async (t) => {
