@@ -5,7 +5,7 @@
  */
 
 import { access, constants, mkdir } from 'node:fs/promises';
-import { createServer, type IncomingMessage } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 
 import { WorkspaceId } from '@cloud-swe/protocol';
 import { z } from 'zod';
@@ -30,9 +30,7 @@ async function body(request: IncomingMessage) {
   return text;
 }
 
-await startNetwork();
-
-createServer(async (request, response) => {
+async function answer(request: IncomingMessage, response: ServerResponse) {
   if (request.headers.authorization !== `Bearer ${token}`) {
     response.writeHead(401).end();
 
@@ -126,4 +124,14 @@ createServer(async (request, response) => {
   response
     .writeHead(200, { 'Content-Type': 'application/json' })
     .end(JSON.stringify(DockerWorkspaceInfo.parse({ provider: 'docker', id: id.data, state, root })));
+}
+
+await startNetwork();
+
+// Every test shares this process, so a request that fails, such as one cut off when its server is killed, must not end it.
+createServer((request, response) => {
+  answer(request, response).catch((error) => {
+    console.error(request.method, request.url, error);
+    response.destroy();
+  });
 }).listen(9000, '0.0.0.0');

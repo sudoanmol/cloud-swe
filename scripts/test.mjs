@@ -66,6 +66,12 @@ try {
 
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
+
+  // Every test shares the sandbox container, so one that died explains a run of `sandbox_unreachable` failures.
+  if (process.exitCode !== 0) {
+    spawnSync('docker', [...compose, 'ps', '--all', 'sandbox'], { stdio: 'inherit', env });
+    spawnSync('docker', [...compose, 'logs', '--tail', '40', 'sandbox'], { stdio: 'inherit', env });
+  }
 } finally {
   // The sandbox doubles hold nothing worth a clean exit, so kill them instead of waiting out the 10 s stop grace period.
   const cleanup = spawnSync('docker', [...compose, 'down', '--remove-orphans', '--timeout', '0'], {
