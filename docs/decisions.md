@@ -86,6 +86,7 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 - **A client that got no answer sends the same request again under the same ID** (2026-11-16, 2026-12-14). It is never handed back to the composer, where sending it again would run it twice.
 - **The app keeps its first screens' last answers on the phone** (2026-12-14), but never a variable's value, a key or a token. Signing out removes them.
 - **A finished turn folds in place** (2026-12-12), as T3 Code's feed does.
+- **The app says that the sandbox is starting in the chat's header only** (2026-12-23). The words arrive before the sandbox, so a line about it hung under them: "it looks a bit off place", and of four mocks, "i think A is best". A call that needs the sandbox reads "Waiting to run …" until it is ready. Rejected: saying it on the waiting call alone, as the turn's first step, or beside "Working for 3s".
 - **The code viewer's web page is made once and kept** (2026-12-14). A new one per file took 8 s the first time.
 
 ## The code

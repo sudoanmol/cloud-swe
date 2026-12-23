@@ -147,6 +147,6 @@ struct ToolGroupSummaryTests {
         let calls = ["read", "grep", "edit", "web_search", "bash", "bash"].map {
             Sample.toolActivity($0, arguments: ["path": .string("src/\($0).ts")])
         }
-        #expect(ToolGroupSummary.sentence(calls.compactMap(ToolSummary.init)) == "Changed 1 file, ran 2 commands, and performed 3 other actions")
+        #expect(ToolGroupSummary.sentence(calls.compactMap { ToolSummary($0) }) == "Changed 1 file, ran 2 commands, and performed 3 other actions")
     }
 }

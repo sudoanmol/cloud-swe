@@ -103,8 +103,6 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
         case compacting
         /// An unknown command outcome is being checked.
         case checking
-        /// The sandbox is starting.
-        case starting
     }
 
     enum RunFailure: Hashable, Sendable {

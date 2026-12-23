@@ -155,7 +155,7 @@ nonisolated struct TranscriptBuilder {
 
     /// The streaming message and the calls running now, less the calls whose entries have arrived. A message whose
     /// entry has arrived is drawn from the entry too: the live layer that drops it comes just after.
-    func rows(of live: LiveState, committed: Set<ToolCallID>) -> [TranscriptRow] {
+    func rows(of live: LiveState, committed: Set<ToolCallID>, sandboxIsStarting: Bool) -> [TranscriptRow] {
         var rows: [TranscriptRow] = []
         if let message = live.message, !streamed.values.contains(message.createdAt) {
             let id = Self.streamedID(message.createdAt)
@@ -165,7 +165,9 @@ nonisolated struct TranscriptBuilder {
                 rows.append(TranscriptRow(id: id, content: .thought(.init(text: thought, isLive: true)), entry: nil))
             }
         }
-        return rows + live.tools.filter { !committed.contains($0.id) }.compactMap { Self.row(of: $0, entry: nil) }
+        return rows
+            + live.tools.filter { !committed.contains($0.id) }
+            .compactMap { Self.row(of: $0, entry: nil, sandboxIsStarting: sandboxIsStarting) }
     }
 
     /// The person's message, or the server's on their behalf drawn as question and answer. A steer's entry takes the
@@ -183,8 +185,10 @@ nonisolated struct TranscriptBuilder {
     }
 
     /// A call, under its tool call ID so its row stays the same row when the live layer's call gets its entry.
-    private static func row(of tool: ToolActivity, entry: EntryID?) -> TranscriptRow? {
-        guard let summary = ToolSummary(tool) else { return nil }
+    private static func row(
+        of tool: ToolActivity, entry: EntryID?, sandboxIsStarting: Bool = false
+    ) -> TranscriptRow? {
+        guard let summary = ToolSummary(tool, sandboxIsStarting: sandboxIsStarting) else { return nil }
         let content: TranscriptRow.Content =
             switch tool.outcome {
             case .uncertain:

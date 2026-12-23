@@ -93,7 +93,9 @@ extension GalleryCatalog {
                 GalleryChat(S.retrySession(run: .completed("run-retry")), S.steeredEntries())
             },
             GalleryEntry("chat", state: "sandbox-starting") {
-                GalleryChat(S.retrySession(workspace: .starting), [Sample.user(id: "1", at: S.retryStart)])
+                GalleryChat(
+                    S.retrySession(workspace: .starting), [Sample.user(id: "1", at: S.retryStart)],
+                    live: Sample.live("Running the proxy tests now."))
             },
             GalleryEntry("chat", state: "loading") {
                 GalleryChat { _ = $0.service.holdNext(.events) }
