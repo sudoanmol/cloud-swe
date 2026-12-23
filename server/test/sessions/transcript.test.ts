@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { HistoryResponse } from '@cloud-swe/protocol';
+import { HISTORY_PAGE_LIMIT, HistoryResponse } from '@cloud-swe/protocol';
 
 import type { sessionEvents } from '../support/event-stream.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
@@ -57,6 +57,11 @@ test('native history pagination, tool arguments, stable IDs and snapshot SSE sur
     await reconnect.close();
     const full = await rig.history(session.id);
     assert.ok(full.entries.length >= 3);
+    assert.equal(
+      (await rig.snapshot(session.id)).history.nextCursor,
+      null,
+      'a snapshot that starts the conversation offers no older page',
+    );
     assert.ok(
       full.entries.every((entry) => /^[1-9][0-9]*$/.test(entry.id)),
       'Pi IDs are plain session-scoped strings',
@@ -94,4 +99,24 @@ test('native history pagination, tool arguments, stable IDs and snapshot SSE sur
 
     for (const stream of streams) await stream.close().catch(() => {});
   }
+});
+
+test('a snapshot offers older pages once the conversation is longer than one', async () => {
+  await using rig = await lifecycleRig();
+  rig.setAnswer(() => modelAnswer(model.id));
+  const session = await rig.create();
+  let snapshot = await rig.snapshot(session.id);
+
+  while (snapshot.history.nextCursor === null) {
+    assert.ok(snapshot.history.entries.length <= HISTORY_PAGE_LIMIT);
+    await rig.run(session.id, 'again');
+    snapshot = await rig.snapshot(session.id);
+  }
+
+  assert.equal(snapshot.history.entries.length, HISTORY_PAGE_LIMIT);
+  const cursor = encodeURIComponent(snapshot.history.nextCursor);
+  const response = await rig.api(`${rig.conversation(session.id)}/history?cursor=${cursor}`);
+  const older = HistoryResponse.parse(await response.json());
+  assert.ok(older.entries.length > 0, 'the page it offers is not empty');
+  assert.equal(older.nextCursor, null);
 });

@@ -99,7 +99,7 @@ export const HISTORY_PAGE_LIMIT = 100;
 // Live tool activity a snapshot carries; any beyond it are reported as truncated.
 export const SNAPSHOT_TOOLS_LIMIT = 100;
 
-// Entries oldest first. `nextCursor` pages backwards, to older entries.
+// Entries oldest first. `nextCursor` pages backwards, to older entries, and is null when there are none.
 export const HistoryResponse = z.strictObject({
   entries: z.array(Entry).max(HISTORY_PAGE_LIMIT),
   nextCursor: Cursor.nullable(),

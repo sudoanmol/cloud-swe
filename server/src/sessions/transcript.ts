@@ -477,15 +477,18 @@ export async function conversationState(
   const snapshot = () => {
     const tail = view.entries.slice(-HISTORY_PAGE_LIMIT);
     const first = tail[0];
+    // The view names the entry before its window, and none when the window starts the conversation.
+    const hasOlder = view.before !== undefined || view.entries.length > tail.length;
 
     return Snapshot.parse({
       conversationId,
       session,
       history: {
         entries: projectAll(tail),
-        nextCursor: first
-          ? encodePosition(session, conversationId, { after: Number(first.id), order: 'descending' })
-          : null,
+        nextCursor:
+          first && hasOlder
+            ? encodePosition(session, conversationId, { after: Number(first.id), order: 'descending' })
+            : null,
       },
       live,
     });
