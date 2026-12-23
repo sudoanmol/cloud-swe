@@ -33,7 +33,7 @@ nonisolated struct WorkspacePaths: Hashable, Sendable {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         // Pi's tools accept a leading `@` (a file picker's mention) and ignore it.
         if text.hasPrefix("@") { text.removeFirst() }
-        if text == "~" || text.hasPrefix("~/") { return clean(String(text.dropFirst(2))) }
+        if text == "~" || text.hasPrefix("~/") { return segments(String(text.dropFirst(2))).flatMap(join) }
         if text.hasPrefix("/") { return absolute(text) }
         guard let parts = segments(text), !parts.isEmpty else { return nil }
         if let base, !startsWithRepository(parts) {
@@ -56,7 +56,7 @@ nonisolated struct WorkspacePaths: Hashable, Sendable {
 
     /// What follows the sandbox's workspace root, for the roots the server uses: E2B's home folder, and the Docker
     /// double's `/workspace/<id>`. Nil for any other path.
-    private static func belowRoot(_ parts: [String]) -> [String]? {
+    static func belowRoot(_ parts: [String]) -> [String]? {
         if parts.starts(with: ["home", "user"]) { return Array(parts.dropFirst(2)) }
         guard parts.first == "workspace" else { return nil }
         let isDockerID = parts.dropFirst().first.map { $0.count == 36 && $0.allSatisfy { $0.isHexDigit || $0 == "-" } }
@@ -64,10 +64,6 @@ nonisolated struct WorkspacePaths: Hashable, Sendable {
     }
 
     // MARK: Pieces
-
-    private func clean(_ relative: String) -> String? {
-        segments(relative).flatMap(join)
-    }
 
     /// The parts of a path with `.` and empty parts dropped; nil when it climbs out with `..`.
     private func segments(_ path: String) -> [String]? {

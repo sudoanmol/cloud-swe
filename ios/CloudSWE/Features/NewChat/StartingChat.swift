@@ -20,15 +20,13 @@ struct StartingChat {
     /// True once the first message is accepted: the chat can take over.
     var isAccepted = false
 
-    /// The person's message as the transcript draws it.
-    var messageRow: TranscriptRow {
-        let refs = images.map { ImageRef(attachmentId: $0.id, mediaType: Open($0.model.mediaType)) }
-        return TranscriptRow(id: "starting-message", content: .user(text: text, images: refs), entry: nil)
-    }
-
-    /// The person's message, then the line saying the sandbox is starting.
+    /// The person's message as the transcript draws it, then the line saying the sandbox is starting.
     var rows: [TranscriptRow] {
-        [messageRow, TranscriptRow(id: "starting-status", content: .status(.starting), entry: nil)]
+        let refs = images.map { ImageRef(attachmentId: $0.id, mediaType: Open($0.model.mediaType)) }
+        return [
+            TranscriptRow(id: "starting-message", content: .user(text: text, images: refs), entry: nil),
+            TranscriptRow(id: "starting-status", content: .status(.starting), entry: nil),
+        ]
     }
 
     /// The title pill's words: the session's title as soon as the server has one, "New chat" until then.

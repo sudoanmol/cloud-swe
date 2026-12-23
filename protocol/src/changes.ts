@@ -1,12 +1,6 @@
-/**
- * Path: protocol/src/changes.ts
- * Used by: the @cloud-swe/protocol/changes package export.
- * Purpose: What changed in one of the session's repositories, for a chosen scope, and the refs and recent commits a client picks a scope from.
- */
-
 import { z } from 'zod';
 
-import { RepoPath } from './git.ts';
+import { GitRef, RepoPath } from './git.ts';
 import { Timestamp } from './primitives.ts';
 
 export const CHANGES_LIMITS = {
@@ -17,14 +11,7 @@ export const CHANGES_LIMITS = {
   commits: 50,
 } as const;
 
-// A branch, remote branch, tag or commit as Git names it: `main`, `origin/main`, `v1.2.0`, a SHA. Never an option.
-export const GitRef = z
-  .string()
-  .max(250)
-  .regex(/^[A-Za-z0-9_][A-Za-z0-9._/-]*$/)
-  .refine((ref) => !ref.includes('..') && !ref.endsWith('/') && !ref.endsWith('.lock'));
-
-export const CommitSha = z.string().regex(/^[0-9a-f]{7,64}$/);
+const CommitSha = z.string().regex(/^[0-9a-f]{7,64}$/);
 
 /**
  * - `branch`: everything the session's checkout holds that `base` doesn't: commits since their merge base plus
@@ -33,7 +20,7 @@ export const CommitSha = z.string().regex(/^[0-9a-f]{7,64}$/);
  * - `commit`: one commit against its first parent.
  * Ignored files never count.
  */
-export const ChangesScope = z.enum(['branch', 'uncommitted', 'commit']);
+const ChangesScope = z.enum(['branch', 'uncommitted', 'commit']);
 
 // GET /v1/sessions/:sessionId/changes. Without `repo`, the base repository. `patches=false` leaves every patch out,
 // which is the cheap call for a summary such as "6 files +412 −37".
@@ -54,15 +41,7 @@ export const ChangesQuery = z
 
 export type ChangesQuery = z.output<typeof ChangesQuery>;
 
-export const FileChangeStatus = z.enum([
-  'added',
-  'modified',
-  'deleted',
-  'renamed',
-  'copied',
-  'type_changed',
-  'unmerged',
-]);
+const FileChangeStatus = z.enum(['added', 'modified', 'deleted', 'renamed', 'copied', 'type_changed', 'unmerged']);
 
 export const FileChange = z.strictObject({
   path: z.string().min(1),

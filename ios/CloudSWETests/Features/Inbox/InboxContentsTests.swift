@@ -3,27 +3,14 @@ import Testing
 
 @testable import CloudSWE
 
-@Suite struct InboxFormatTests {
-    @Test func onlyTheServersOwnMessageIsShown() {
-        #expect(InboxFormat.serverMessage(for: .refusal(.inputQueueFull)) != nil)
-        #expect(InboxFormat.serverMessage(for: .noAnswer) == nil)
-        #expect(InboxFormat.serverMessage(for: .signedOut) == nil)
-        #expect(InboxFormat.serverMessage(for: .badAnswer(status: 502)) == nil)
-    }
-}
-
 @Suite struct InboxContentsTests {
     private func loadedStore(_ state: SampleState = .inbox) async -> (SessionListStore, InboxRequests, ReadState) {
-        let suite = "inbox-tests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-        let read = ReadState(defaults: defaults, now: Sample.ago(days: 60))
         let service = SampleService(state)
         let store = SessionListStore(service: service, now: { Sample.now })
         let requests = InboxRequests(service: service, sessions: store, sleep: { _ in })
         await store.chats.refresh()
         await requests.refresh()
-        return (store, requests, read)
+        return (store, requests, .sample())
     }
 
     private func contents(
@@ -43,7 +30,7 @@ import Testing
         let shown = contents(.all, store, requests, read)
         #expect(shown.requests.map(\.session.title) == ["Wire up Stripe checkout", "Fix the flaky keep-alive test"])
         #expect(
-            shown.updates.map(\.chat.title)
+            shown.updates.map(\.title)
                 == ["Bump Pi and rerun codemode tests", "Audit the sandbox_not_ready path"])
         #expect(shown.unread.isEmpty)
         #expect(!shown.isEmpty)
@@ -57,7 +44,7 @@ import Testing
     @Test func doneKeepsOnlyFinishedRuns() async {
         let (store, requests, read) = await loadedStore()
         let shown = contents(.done, store, requests, read)
-        #expect(shown.updates.map(\.chat.title) == ["Bump Pi and rerun codemode tests"])
+        #expect(shown.updates.map(\.title) == ["Bump Pi and rerun codemode tests"])
         #expect(shown.requests.isEmpty)
         #expect(shown.unread.isEmpty)
     }

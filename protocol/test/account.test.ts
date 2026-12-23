@@ -1,9 +1,3 @@
-/**
- * Path: protocol/test/account.test.ts
- * Used by: bun run test.
- * Purpose: The account answer: a numeric GitHub ID, an avatar URL and nothing else, such as an email.
- */
-
 import assert from 'node:assert/strict';
 import test from 'node:test';
 

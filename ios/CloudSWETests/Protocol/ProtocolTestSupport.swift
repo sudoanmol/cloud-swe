@@ -18,12 +18,23 @@ func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T {
 }
 
 extension JSONValue {
-    /// The same JSON without null-valued keys: the app leaves out a nil it encodes, where the server writes null.
-    var withoutNulls: JSONValue {
+    /// Every field at any depth that isn't null, each with the whole JSON as it would be without it.
+    var withoutEachField: [(path: [String], rest: JSONValue)] {
         switch self {
-        case .object(let fields): .object(fields.filter { $0.value != .null }.mapValues(\.withoutNulls))
-        case .array(let items): .array(items.map(\.withoutNulls))
-        default: self
+        case .object(let fields):
+            fields.flatMap { key, value in
+                let inner = value.withoutEachField.map { field in
+                    (path: [key] + field.path, rest: JSONValue.object(fields.merging([key: field.rest]) { $1 }))
+                }
+                return value == .null ? inner : [([key], .object(fields.filter { $0.key != key }))] + inner
+            }
+        case .array(let items):
+            items.indices.flatMap { index in
+                items[index].withoutEachField.map { field in
+                    (path: ["\(index)"] + field.path, rest: .array(items[..<index] + [field.rest] + items[(index + 1)...]))
+                }
+            }
+        default: []
         }
     }
 }

@@ -6,27 +6,7 @@ import os
 
 @Suite("Outbox")
 struct OutboxTests {
-    private let sessionA = SessionID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
-    private let sessionB = SessionID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
-
-    private var conversationA: ConversationRef {
-        ConversationRef(session: sessionA, conversation: ConversationID("1"))
-    }
-
-    private var conversationB: ConversationRef {
-        ConversationRef(session: sessionB, conversation: ConversationID("1"))
-    }
-
-    private func makeTempDir() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory
-            .appending(component: "cloudswe-outbox-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
-
-    private func removeTempDir(_ dir: URL) {
-        try? FileManager.default.removeItem(at: dir)
-    }
+    private let folder = TemporaryFolder()
 
     private func yieldUntil(_ condition: () -> Bool) async {
         while !condition() {
@@ -38,239 +18,145 @@ struct OutboxTests {
 
     @Test("Item is written to disk before the first attempt and removed on success")
     func savedBeforeFirstAttemptAndRemovedOnSuccess() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
+        let entered = SampleGate()
+        let outbox = folder.outbox(OutboxTestService(holdingMessagesAt: entered))
+        let request = SubmitMessageRequest.new("Check disk first")
 
-        let opID = OperationID.random()
-        let storage = OutboxStorage(directory: dir)
-        let recordURL = storage.recordURL(for: opID)
-        let sleeper = TestSleeper()
-        let entered = AsyncGate()
-
-        let service = OutboxTestService(
-            onSubmit: { request, conversation, _ in
-                try await entered.wait()
-                return OutboxTestService.sampleReceipt(for: request.operationId, in: conversation)
-            }
-        )
-        let outbox = Outbox(service: service, directory: dir, sleep: { try await sleeper.sleep($0) })
-        let request = SubmitMessageRequest(operationId: opID, mode: .steer, text: "Check disk first")
-
-        let sendTask = Task {
-            try await outbox.send(request, to: conversationA)
-        }
-
-        await entered.waitUntilEntered()
+        let sending = Task { try await outbox.send(request, to: .testChat) }
+        await entered.arrived()
         // Before the first attempt finishes, the record is already on disk and visible in pending.
-        #expect(FileManager.default.fileExists(atPath: recordURL.path(percentEncoded: false)))
-        #expect(outbox.pending(for: sessionA).count == 1)
-        #expect(outbox.pendingMessages(in: conversationA).first?.id == opID)
+        #expect(folder.storage.loadAll().map(\.id) == [request.operationId])
+        #expect(outbox.pending(for: ConversationRef.testChat.session).count == 1)
+        #expect(outbox.pendingMessages(in: .testChat).first?.id == request.operationId)
 
-        await entered.release()
-        let receipt = try await sendTask.value
-        #expect(receipt.operationId == opID)
+        entered.release()
+        #expect(try await sending.value.operationId == request.operationId)
 
         // Removed from disk and pending after success.
         #expect(outbox.pending.isEmpty)
         await outbox.waitUntilIdle()
-        #expect(!FileManager.default.fileExists(atPath: storage.itemDirectory(for: opID).path(percentEncoded: false)))
-        #expect(outbox.recentEvents.last == OutboxEvent(id: opID, sessionID: sessionA, outcome: .succeeded(.submittedMessage(receipt))))
+        #expect(!folder.holds(request.operationId))
     }
 
     // MARK: - Retries, backoff, and byte-identical bodies
 
     @Test("No-answer and unconfirmed 503 retry with 1, 2, 4, 8, 15, 15 s backoff and byte-identical bodies")
     func retriesWithGrowingBackoffAndIdenticalBody() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
-
-        let opID = OperationID.random()
+        let failures: [ServiceError] = [
+            .noAnswer, .refusal(.messageUnconfirmed), .noAnswer, .badAnswer(status: 504), .noAnswer, .noAnswer,
+        ]
         let sleeper = TestSleeper()
-        let service = OutboxTestService(
-            onSubmit: { request, conversation, attempt in
-                switch attempt {
-                case 1: throw ServiceError.noAnswer
-                case 2: throw ServiceError.api(code: .known(.messageUnconfirmed), message: "Unconfirmed", status: 503)
-                case 3: throw ServiceError.noAnswer
-                case 4: throw ServiceError.badAnswer(status: 504)
-                case 5: throw ServiceError.noAnswer
-                case 6: throw ServiceError.noAnswer
-                default: return OutboxTestService.sampleReceipt(for: request.operationId, in: conversation)
-                }
-            }
-        )
+        let service = OutboxTestService(onSubmit: { request, conversation, attempt in
+            if attempt <= failures.count { throw failures[attempt - 1] }
+            return OutboxTestService.receipt(for: request, in: conversation)
+        })
+        let outbox = folder.outbox(service, sleeper: sleeper)
+        let request = SubmitMessageRequest.new("Retry me")
 
-        let outbox = Outbox(service: service, directory: dir, sleep: { try await sleeper.sleep($0) })
-        let request = SubmitMessageRequest(operationId: opID, mode: .reject, text: "Retry me")
-        let expectedBody = try JSONEncoder.cloudSWE.encode(request)
+        #expect(try await outbox.send(request, to: .testChat).operationId == request.operationId)
 
-        let receipt = try await outbox.send(request, to: conversationA)
-        #expect(receipt.operationId == opID)
         #expect(outbox.pending.isEmpty)
-
-        let delays = await sleeper.delays
-        #expect(delays == [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15), .seconds(15)])
-
-        let calls = await service.calls
-        #expect(calls.count == 7)
-        for call in calls {
-            guard case .submitMessage(let id, let conv, let body) = call else {
-                Issue.record("Unexpected call: \(call)")
-                return
-            }
-            #expect(id == opID)
-            #expect(conv == conversationA)
-            #expect(body == expectedBody)
-        }
+        #expect(await sleeper.delays == [1, 2, 4, 8, 15, 15].map { .seconds($0) })
+        #expect(await service.calls == Array(repeating: .submitMessage(request, to: .testChat), count: 7))
     }
 
     @Test("Create session repeats exact body including omitted defaults on sandbox_creation_unconfirmed and noAnswer")
     func createSessionRetriesExactBody() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
-
-        let opID = OperationID.random()
-        let sleeper = TestSleeper()
-        let service = OutboxTestService(
-            onCreate: { request, attempt in
-                if attempt == 1 {
-                    throw ServiceError.api(code: .known(.sandboxCreationUnconfirmed), message: "Unconfirmed", status: 503)
-                }
-                if attempt == 2 {
-                    throw ServiceError.noAnswer
-                }
-                return OutboxTestService.sampleCreateResponse(for: request.operationId)
-            }
-        )
-
-        let outbox = Outbox(service: service, directory: dir, sleep: { try await sleeper.sleep($0) })
+        let service = OutboxTestService(onCreate: { request, attempt in
+            if attempt == 1 { throw ServiceError.refusal(.sandboxCreationUnconfirmed) }
+            if attempt == 2 { throw ServiceError.noAnswer }
+            return OutboxTestService.created(by: request)
+        })
+        let outbox = folder.outbox(service)
         // Leave template and model nil so we verify defaults are never filled in on retry.
-        let request = CreateSessionRequest(operationId: opID, environment: "dev")
-        let expectedBody = try JSONEncoder.cloudSWE.encode(request)
+        let request = CreateSessionRequest(operationId: .random(), environment: "dev")
 
-        let response = try await outbox.createSession(request)
-        #expect(response.operationId == opID)
+        var told: [OperationID] = []
+        try await outbox.startChat(request, firstMessage: .new()) { told.append($0.operationId) }
+
+        #expect(told == [request.operationId])
         #expect(outbox.pending.isEmpty)
-
         let calls = await service.calls
-        #expect(calls.count == 3)
-        for call in calls {
-            guard case .createSession(let id, let body) = call else {
-                Issue.record("Unexpected call: \(call)")
-                return
-            }
-            #expect(id == opID)
-            #expect(body == expectedBody)
-        }
+        #expect(calls.count == 4)
+        #expect(calls.dropLast() == [.createSession(request), .createSession(request), .createSession(request)])
     }
 
     @Test("Cancel retries on cancel_unconfirmed and rewind retries on noAnswer")
     func cancelAndRewindRetryWithSameID() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
-
-        let sleeper = TestSleeper()
-        let cancelOp = OperationID.random()
-        let rewindOp = OperationID.random()
-        let runID = RunID.random()
-
         let service = OutboxTestService(
             onCancel: { request, conversation, attempt in
-                if attempt == 1 {
-                    throw ServiceError.api(code: .known(.cancelUnconfirmed), message: "Unconfirmed", status: 503)
-                }
-                return OutboxTestService.sampleCancelResponse(for: request, in: conversation)
+                if attempt == 1 { throw ServiceError.refusal(.cancelUnconfirmed) }
+                return OutboxTestService.answer(to: request, in: conversation)
             },
-            onRewind: { request, conversation, attempt in
+            onRewind: { request, _, attempt in
                 if attempt == 1 { throw ServiceError.noAnswer }
-                return OutboxTestService.sampleRewindReceipt(for: request.operationId, in: conversation)
-            }
-        )
+                return OutboxTestService.receipt(for: request)
+            })
+        let outbox = folder.outbox(service)
 
-        let outbox = Outbox(service: service, directory: dir, sleep: { try await sleeper.sleep($0) })
+        let cancel = CancelRunRequest(operationId: .random(), runId: .random())
+        #expect(try await outbox.cancelRun(cancel, in: .testChat).operationId == cancel.operationId)
 
-        let cancelRequest = CancelRunRequest(operationId: cancelOp, runId: runID)
-        let cancelResponse = try await outbox.cancelRun(cancelRequest, in: conversationA)
-        #expect(cancelResponse.operationId == cancelOp)
-
-        let rewindRequest = RewindRequest(operationId: rewindOp, before: EntryID("12"))
-        let edited = SubmitMessageRequest(operationId: .random(), mode: .reject, text: "Edited")
+        let rewind = RewindRequest(operationId: .random(), before: EntryID("12"))
+        let edited = SubmitMessageRequest.new("Edited")
         var rewound: [OperationID] = []
-        let editReceipt = try await outbox.rewind(rewindRequest, in: conversationA, thenSend: edited) {
+        let receipt = try await outbox.rewind(rewind, in: .testChat, thenSend: edited) {
             rewound.append($0.operationId)
         }
-        #expect(rewound == [rewindOp])
-        #expect(editReceipt.operationId == edited.operationId)
+        #expect(rewound == [rewind.operationId])
+        #expect(receipt.operationId == edited.operationId)
 
         #expect(outbox.pending.isEmpty)
-        let calls = await service.calls
-        #expect(calls.count == 5)
-        let cancelBody = try JSONEncoder.cloudSWE.encode(cancelRequest)
-        let rewindBody = try JSONEncoder.cloudSWE.encode(rewindRequest)
-        #expect(calls[0] == .cancelRun(operationId: cancelOp, conversation: conversationA, body: cancelBody))
-        #expect(calls[1] == .cancelRun(operationId: cancelOp, conversation: conversationA, body: cancelBody))
-        #expect(calls[2] == .rewind(operationId: rewindOp, conversation: conversationA, body: rewindBody))
-        #expect(calls[3] == .rewind(operationId: rewindOp, conversation: conversationA, body: rewindBody))
-        let newConversation = ConversationRef(session: sessionA, conversation: ConversationID("2"))
-        #expect(calls[4] == .submitMessage(
-            operationId: edited.operationId, conversation: newConversation, body: try JSONEncoder.cloudSWE.encode(edited)))
+        #expect(await service.calls == [
+            .cancelRun(cancel, in: .testChat), .cancelRun(cancel, in: .testChat),
+            .rewind(rewind, in: .testChat), .rewind(rewind, in: .testChat),
+            .submitMessage(edited, to: .rewoundTestChat),
+        ])
     }
 
     // MARK: - Final refusals
 
     @Test("Final API refusal removes item from pending and disk and throws without retrying", arguments: [
         ServiceError.api(code: .known(.operationConflict), message: "Conflict", status: 409),
-        ServiceError.api(code: .known(.sessionBusy), message: "Busy", status: 409),
-        ServiceError.api(code: .known(.modelUnavailable), message: "No key", status: 503),
-        ServiceError.api(code: .known(.internalError), message: "Internal", status: 500),
-        ServiceError.api(code: .known(.sandboxUnreachable), message: "Unreachable", status: 503),
-        ServiceError.badAnswer(status: 400),
+        .api(code: .known(.sessionBusy), message: "Busy", status: 409),
+        .api(code: .known(.modelUnavailable), message: "No key", status: 503),
+        .api(code: .known(.internalError), message: "Internal", status: 500),
+        .api(code: .known(.sandboxUnreachable), message: "Unreachable", status: 503),
+        .badAnswer(status: 400),
     ])
     func finalRefusalRemovesAndThrows(error: ServiceError) async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
-
-        let opID = OperationID.random()
-        let storage = OutboxStorage(directory: dir)
         let sleeper = TestSleeper()
         let service = OutboxTestService(onSubmit: { _, _, _ in throw error })
+        let outbox = folder.outbox(service, sleeper: sleeper)
+        let request = SubmitMessageRequest.new("Refuse me")
 
-        let outbox = Outbox(service: service, directory: dir, sleep: { try await sleeper.sleep($0) })
-        let request = SubmitMessageRequest(operationId: opID, mode: .reject, text: "Refuse me")
-
-        await #expect(throws: error) {
-            try await outbox.send(request, to: conversationA)
-        }
+        await #expect(throws: error) { try await outbox.send(request, to: .testChat) }
 
         #expect(outbox.pending.isEmpty)
         await outbox.waitUntilIdle()
-        #expect(!FileManager.default.fileExists(atPath: storage.itemDirectory(for: opID).path(percentEncoded: false)))
+        #expect(!folder.holds(request.operationId))
         #expect(await service.calls.count == 1)
         #expect(await sleeper.delays.isEmpty)
-        #expect(outbox.recentEvents.last == OutboxEvent(id: opID, sessionID: sessionA, outcome: .failed(error)))
     }
 
     @Test("A refusal is heard only once its item is off the disk, so a relaunch right then sends nothing")
     func aRefusalIsHeardAfterItsItemLeavesTheDisk() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
-
         let network = SampleGate()
         let disk = SampleGate()
         let diskIsSlow = OSAllocatedUnfairLock(initialState: false)
-        let busy = ServiceError.api(code: .known(.sessionBusy), message: "Busy", status: 409)
+        let busy = ServiceError.refusal(.sessionBusy)
         let service = OutboxTestService(onSubmit: { _, _, _ in
             try await network.pass()
             throw busy
         })
         let outbox = Outbox(
-            service: service, directory: dir, sleep: { _ in },
+            service: service, directory: folder.url, sleep: { _ in },
             beforeWrite: { if diskIsSlow.withLock({ $0 }) { try? await disk.pass() } })
-        let request = SubmitMessageRequest(operationId: .random(), mode: .reject, text: "Refuse me")
+        let request = SubmitMessageRequest.new("Refuse me")
         let heard = OSAllocatedUnfairLock(initialState: false)
         let sending = Task {
             defer { heard.withLock { $0 = true } }
-            return try await outbox.send(request, to: conversationA)
+            return try await outbox.send(request, to: .testChat)
         }
         await network.arrived()
         // The server refuses while the disk is slow, so the item's removal waits.
@@ -280,102 +166,76 @@ struct OutboxTests {
         for _ in 0..<50 { await Task.yield() }
         // The app could die here with the item still on disk, to be sent again by the next launch: the server keeps
         // nothing of a busy refusal, so that send could run. Nobody may have been told it was refused.
-        #expect(OutboxStorage(directory: dir).loadAll().map(\.operationId) == [request.operationId])
+        #expect(folder.storage.loadAll().map(\.id) == [request.operationId])
         #expect(!heard.withLock { $0 })
 
         disk.release()
         await #expect(throws: busy) { try await sending.value }
         // Told, and at that moment a relaunch finds nothing to send.
-        let relaunched = Outbox(service: OutboxTestService(), directory: dir, sleep: { _ in })
-        #expect(relaunched.pending.isEmpty)
+        #expect(folder.outbox(OutboxTestService()).pending.isEmpty)
         await outbox.waitUntilIdle()
     }
 
     @Test("A 2xx answer that doesn't read is sent again under the same ID, and the message never comes back")
     func unreadableSuccessIsSentAgainNotGivenBack() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
-
-        let opID = OperationID.random()
         let sleeper = TestSleeper()
         let service = OutboxTestService(onSubmit: { request, conversation, attempt in
             // The server admitted it the first time; only its receipt didn't decode.
             if attempt == 1 { throw ServiceError.badAnswer(status: 202) }
-            return OutboxTestService.sampleReceipt(for: request.operationId, in: conversation)
+            return OutboxTestService.receipt(for: request, in: conversation)
         })
-        let outbox = Outbox(service: service, directory: dir, sleep: { try await sleeper.sleep($0) })
+        let outbox = folder.outbox(service, sleeper: sleeper)
         var returned: [OutboxReturned] = []
         outbox.onReturned = { returned.append($0) }
-        let request = SubmitMessageRequest(operationId: opID, mode: .reject, text: "Admitted once")
+        let request = SubmitMessageRequest.new("Admitted once")
 
-        let receipt = try await outbox.send(request, to: conversationA)
+        let receipt = try await outbox.send(request, to: .testChat)
         await outbox.waitUntilIdle()
 
-        #expect(receipt.operationId == opID)
+        #expect(receipt.operationId == request.operationId)
         #expect(returned.isEmpty)
         #expect(await sleeper.delays == [.seconds(1)])
-        let body = try JSONEncoder.cloudSWE.encode(request)
-        #expect(await service.calls == [
-            .submitMessage(operationId: opID, conversation: conversationA, body: body),
-            .submitMessage(operationId: opID, conversation: conversationA, body: body),
-        ])
+        #expect(await service.calls == [.submitMessage(request, to: .testChat), .submitMessage(request, to: .testChat)])
     }
 
     // MARK: - Waking the backoff
 
     @Test("retryNow sends an item waiting out its backoff at once, with the same ID and body, and only once")
     func retryNowWakesTheBackoff() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
-
-        let opID = OperationID.random()
-        let backoff = AsyncGate()
-        let sleeper = TestSleeper()
         // The backoff never ends by itself: only retryNow can end it.
-        await sleeper.setHook { _, _ in try await backoff.wait() }
+        let backoff = SampleGate()
         let service = OutboxTestService(onSubmit: { request, conversation, attempt in
             if attempt == 1 { throw ServiceError.noAnswer }
-            return OutboxTestService.sampleReceipt(for: request.operationId, in: conversation)
+            return OutboxTestService.receipt(for: request, in: conversation)
         })
-        let outbox = Outbox(service: service, directory: dir, sleep: { try await sleeper.sleep($0) })
-        let request = SubmitMessageRequest(operationId: opID, mode: .reject, text: "Sent offline")
+        let outbox = folder.outbox(service, sleeper: TestSleeper(gate: backoff))
+        let request = SubmitMessageRequest.new("Sent offline")
 
-        let sending = Task { try await outbox.send(request, to: conversationA) }
-        await backoff.waitUntilEntered()
-        #expect(outbox.pending.first?.status == .retrying(attempt: 1))
+        let sending = Task { try await outbox.send(request, to: .testChat) }
+        await backoff.arrived()
+        #expect(outbox.pending.first?.isRetrying == true)
+        #expect(outbox.pending.first?.failures == 1)
         #expect(await service.calls.count == 1)
 
         outbox.retryNow()
         let receipt = try await sending.value
         await outbox.waitUntilIdle()
 
-        #expect(receipt.operationId == opID)
+        #expect(receipt.operationId == request.operationId)
         #expect(outbox.pending.isEmpty)
-        let body = try JSONEncoder.cloudSWE.encode(request)
-        #expect(await service.calls == [
-            .submitMessage(operationId: opID, conversation: conversationA, body: body),
-            .submitMessage(operationId: opID, conversation: conversationA, body: body),
-        ])
+        #expect(await service.calls == [.submitMessage(request, to: .testChat), .submitMessage(request, to: .testChat)])
     }
 
     @Test("retryNow leaves a request in flight alone, so it is never sent twice")
     func retryNowLeavesARequestInFlight() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
+        let inFlight = SampleGate()
+        let service = OutboxTestService(holdingMessagesAt: inFlight)
+        let outbox = folder.outbox(service)
 
-        let opID = OperationID.random()
-        let inFlight = AsyncGate()
-        let service = OutboxTestService(onSubmit: { request, conversation, _ in
-            try await inFlight.wait()
-            return OutboxTestService.sampleReceipt(for: request.operationId, in: conversation)
-        })
-        let outbox = Outbox(service: service, directory: dir, sleep: { _ in })
-        let request = SubmitMessageRequest(operationId: opID, mode: .reject, text: "On its way")
-
-        let sending = Task { try await outbox.send(request, to: conversationA) }
-        await inFlight.waitUntilEntered()
+        let sending = Task { try await outbox.send(.new("On its way"), to: .testChat) }
+        await inFlight.arrived()
         outbox.retryNow()
-        await inFlight.release()
+        inFlight.release()
         _ = try await sending.value
         await outbox.waitUntilIdle()
 
@@ -386,331 +246,184 @@ struct OutboxTests {
 
     @Test("Restart resumes a message killed mid-send with the same ID and exact bytes")
     func restartResumesMessageKilledMidSend() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
-
-        let opID = OperationID.random()
-        let request = SubmitMessageRequest(operationId: opID, mode: .steer, text: "Never forget this message")
-        let expectedBody = try JSONEncoder.cloudSWE.encode(request)
-        let entered = AsyncGate()
-
-        // First launch: killed while the first send attempt is in flight.
-        var outbox1: Outbox? = Outbox(
-            service: OutboxTestService(onSubmit: { _, _, _ in
-                try await entered.wait()
-                throw ServiceError.noAnswer
-            }),
-            directory: dir,
-            sleep: { _ in }
-        )
-
-        let sendTask = Task { [outbox1] in
-            try await outbox1?.send(request, to: conversationA)
+        let request = SubmitMessageRequest.new("Never forget this message")
+        await folder.launchKilledMidCall { answer in
+            OutboxTestService(onSubmit: { _, _, _ in try await answer() })
+        } sending: {
+            try await $0.send(request, to: .testChat)
         }
-        await entered.waitUntilEntered()
 
-        // Simulate app termination before any answer arrives.
-        weak let weakOutbox = outbox1
-        sendTask.cancel()
-        _ = await sendTask.result
-        outbox1 = nil
-        #expect(weakOutbox == nil)
-
-        // Second launch on the same directory.
-        let service2 = OutboxTestService()
-        let outbox2 = Outbox(service: service2, directory: dir, sleep: { _ in })
-
+        let service = OutboxTestService()
+        let outbox = folder.outbox(service)
         // Loaded into pending on init, with no network calls yet until resume().
-        #expect(outbox2.pending(for: sessionA).count == 1)
-        #expect(outbox2.pending(for: sessionA).first?.id == opID)
-        #expect(await service2.calls.isEmpty)
+        #expect(outbox.pending(for: ConversationRef.testChat.session).map(\.id) == [request.operationId])
+        #expect(await service.calls.isEmpty)
 
-        outbox2.resume()
-        await outbox2.waitUntilIdle()
+        outbox.resume()
+        await outbox.waitUntilIdle()
 
-        #expect(outbox2.pending.isEmpty)
-        let calls = await service2.calls
-        #expect(calls == [.submitMessage(operationId: opID, conversation: conversationA, body: expectedBody)])
-        let expectedReceipt = OutboxTestService.sampleReceipt(for: opID, in: conversationA)
-        #expect(outbox2.recentEvents == [
-            OutboxEvent(id: opID, sessionID: sessionA, outcome: .succeeded(.submittedMessage(expectedReceipt)))
-        ])
+        #expect(outbox.pending.isEmpty)
+        #expect(await service.calls == [.submitMessage(request, to: .testChat)])
+        #expect(folder.storage.loadAll().isEmpty)
     }
 
     @Test("Restart resumes a cancel killed mid-send with the same ID and exact bytes")
     func restartResumesCancelKilledMidSend() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
-
-        let opID = OperationID.random()
-        let runID = RunID.random()
-        let request = CancelRunRequest(operationId: opID, runId: runID)
-        let expectedBody = try JSONEncoder.cloudSWE.encode(request)
-        let entered = AsyncGate()
-
-        var outbox1: Outbox? = Outbox(
-            service: OutboxTestService(onCancel: { _, _, _ in
-                try await entered.wait()
-                throw ServiceError.noAnswer
-            }),
-            directory: dir,
-            sleep: { _ in }
-        )
-
-        let cancelTask = Task { [outbox1] in
-            try await outbox1?.cancelRun(request, in: conversationA)
+        let request = CancelRunRequest(operationId: .random(), runId: .random())
+        await folder.launchKilledMidCall { answer in
+            OutboxTestService(onCancel: { _, _, _ in try await answer() })
+        } sending: {
+            try await $0.cancelRun(request, in: .testChat)
         }
-        await entered.waitUntilEntered()
 
-        weak let weakOutbox = outbox1
-        cancelTask.cancel()
-        _ = await cancelTask.result
-        outbox1 = nil
-        #expect(weakOutbox == nil)
-
-        let restored = [
-            RestoredMessage(operationId: OperationID.random(), mode: .known(.steer), text: "Draft", attachments: [])
-        ]
-        let service2 = OutboxTestService(onCancel: { req, conv, _ in
-            OutboxTestService.sampleCancelResponse(for: req, in: conv, restoredMessages: restored)
+        let restored = RestoredMessage(operationId: .random(), mode: .known(.steer), text: "Draft", attachments: [])
+        let service = OutboxTestService(onCancel: { request, conversation, _ in
+            OutboxTestService.answer(to: request, in: conversation, restoring: [restored])
         })
-        let outbox2 = Outbox(service: service2, directory: dir, sleep: { _ in })
+        let outbox = folder.outbox(service)
+        #expect(outbox.pending(for: ConversationRef.testChat.session).count == 1)
+        outbox.resume()
+        await outbox.waitUntilIdle()
 
-        #expect(outbox2.pending(for: sessionA).count == 1)
-        outbox2.resume()
-        await outbox2.waitUntilIdle()
-
-        #expect(outbox2.pending.isEmpty)
-        let calls = await service2.calls
-        #expect(calls == [.cancelRun(operationId: opID, conversation: conversationA, body: expectedBody)])
-        let expectedResponse = OutboxTestService.sampleCancelResponse(
-            for: request, in: conversationA, restoredMessages: restored
-        )
-        #expect(outbox2.recentEvents == [
-            OutboxEvent(id: opID, sessionID: sessionA, outcome: .succeeded(.cancelledRun(expectedResponse)))
-        ])
-    }
-
-    @Test("Restart preserves omitted defaults on createSession and replays rewind")
-    func restartResumesCreateSessionAndRewind() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
-
-        let createOp = OperationID.random()
-        let rewindOp = OperationID.random()
-        let createReq = CreateSessionRequest(operationId: createOp, repo: InitialRepo(url: "https://github.com/octo/app"))
-        let rewindReq = RewindRequest(operationId: rewindOp, before: EntryID("7"))
-        let edited = SubmitMessageRequest(operationId: .random(), mode: .reject, text: "Edited")
-
-        // Persist directly through outbox1 while paused on signedOut, then drop outbox1.
-        let service1 = OutboxTestService(
-            onCreate: { _, _ in throw ServiceError.signedOut },
-            onRewind: { _, _, _ in throw ServiceError.signedOut }
-        )
-        var outbox1: Outbox? = Outbox(service: service1, directory: dir, sleep: { _ in })
-        await #expect(throws: ServiceError.signedOut) {
-            try await outbox1?.createSession(createReq)
-        }
-        await #expect(throws: ServiceError.signedOut) {
-            try await outbox1?.rewind(rewindReq, in: conversationA, thenSend: edited)
-        }
-        outbox1 = nil
-
-        let service2 = OutboxTestService()
-        let outbox2 = Outbox(service: service2, directory: dir, sleep: { _ in })
-        #expect(outbox2.pending.count(where: { $0.sessionID == nil }) == 1)
-        #expect(outbox2.pending(for: sessionA).count == 1)
-
-        outbox2.resume()
-        await outbox2.waitUntilIdle()
-
-        #expect(outbox2.pending.isEmpty)
-        let calls = Set(await service2.calls)
-        #expect(calls == [
-            .createSession(operationId: createOp, body: try JSONEncoder.cloudSWE.encode(createReq)),
-            .rewind(operationId: rewindOp, conversation: conversationA, body: try JSONEncoder.cloudSWE.encode(rewindReq)),
-            .submitMessage(
-                operationId: edited.operationId,
-                conversation: ConversationRef(session: sessionA, conversation: ConversationID("2")),
-                body: try JSONEncoder.cloudSWE.encode(edited)),
-        ])
+        #expect(outbox.pending.isEmpty)
+        #expect(await service.calls == [.cancelRun(request, in: .testChat)])
+        #expect(folder.storage.loadAll().isEmpty)
     }
 
     @Test("Cancelling the caller task does not drop or cancel the outbox item")
     func callerCancellationKeepsSending() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
-
-        let opID = OperationID.random()
-        let entered = AsyncGate()
+        let entered = SampleGate()
         let service = OutboxTestService(onSubmit: { request, conversation, attempt in
             if attempt == 1 {
-                try await entered.wait()
+                try await entered.pass()
                 throw ServiceError.noAnswer
             }
-            return OutboxTestService.sampleReceipt(for: request.operationId, in: conversation)
+            return OutboxTestService.receipt(for: request, in: conversation)
         })
-        let outbox = Outbox(service: service, directory: dir, sleep: { _ in })
-        let request = SubmitMessageRequest(operationId: opID, mode: .steer, text: "Keep going")
+        let outbox = folder.outbox(service)
 
-        let caller = Task {
-            try await outbox.send(request, to: conversationA)
-        }
-        await entered.waitUntilEntered()
+        let caller = Task { try await outbox.send(.new("Keep going"), to: .testChat) }
+        await entered.arrived()
         caller.cancel()
-
-        await #expect(throws: CancellationError.self) {
-            try await caller.value
-        }
+        await #expect(throws: CancellationError.self) { try await caller.value }
 
         // Release the first attempt; the outbox retries and finishes even though the caller left.
-        await entered.release()
+        entered.release()
         await outbox.waitUntilIdle()
 
         #expect(outbox.pending.isEmpty)
         #expect(await service.calls.count == 2)
-        #expect(outbox.recentEvents.count == 1)
+        #expect(folder.storage.loadAll().isEmpty)
     }
 
     // MARK: - Image uploads
 
     @Test("Uploads finish before the message, repeat unchanged on noAnswer, and clean up disk")
     func uploadsRunBeforeMessageAndRepeatUnchanged() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
-
-        let opID = OperationID.random()
-        let img1ID = AttachmentID.random()
-        let img2ID = AttachmentID.random()
-        let img1Model = Data([0x89, 0x50, 0x4E, 0x47, 0x01, 0x02])
-        let img1Orig = Data([0x89, 0x50, 0x4E, 0x47, 0x03, 0x04, 0x05])
-        let img2Model = Data([0xFF, 0xD8, 0xFF, 0xE0])
-
-        let images = [
-            OutboxImage(
-                id: img1ID,
-                model: OutboxImageFile(data: img1Model, mediaType: .png),
-                original: OutboxImageFile(data: img1Orig, mediaType: .png)
-            ),
-            OutboxImage(
-                id: img2ID,
-                model: OutboxImageFile(data: img2Model, mediaType: .jpeg)
-            ),
-        ]
-
+        let png = OutboxImage(
+            id: .random(), model: .init(data: Data([0x89, 0x50, 0x4E, 0x47, 0x01, 0x02]), mediaType: .png),
+            original: .init(data: Data([0x89, 0x50, 0x4E, 0x47, 0x03, 0x04, 0x05]), mediaType: .png))
+        let jpeg = OutboxImage(id: .random(), model: .init(data: Data([0xFF, 0xD8, 0xFF, 0xE0]), mediaType: .jpeg))
         let sleeper = TestSleeper()
-        let storage = OutboxStorage(directory: dir)
-        let service = OutboxTestService(
-            onUpload: { upload, attempt in
-                // Fail the first attempt of img1's model copy and the first attempt of img1's original.
-                if attempt == 1 || attempt == 3 {
-                    throw ServiceError.noAnswer
-                }
-                return Attachment(id: upload.id, mediaType: .known(upload.mediaType), bytes: upload.data.count)
-            }
-        )
+        let service = OutboxTestService(onUpload: { upload, attempt in
+            // Fail the first attempt of the PNG's model copy and the first attempt of its original.
+            if attempt == 1 || attempt == 3 { throw ServiceError.noAnswer }
+            return OutboxTestService.stored(upload)
+        })
+        let outbox = folder.outbox(service, sleeper: sleeper)
+        let request = SubmitMessageRequest.new("See attached", attachments: [png.id, jpeg.id])
 
-        let outbox = Outbox(service: service, directory: dir, sleep: { try await sleeper.sleep($0) })
-        let request = SubmitMessageRequest(operationId: opID, mode: .steer, text: "See attached", attachments: [img1ID, img2ID])
-        let receipt = try await outbox.send(request, images: images, to: conversationA)
-        #expect(receipt.operationId == opID)
+        let receipt = try await outbox.send(request, images: [png, jpeg], to: .testChat)
 
-        let expected1Model = OutboxTestService.RecordedUpload(
-            id: img1ID, session: sessionA, data: img1Model, mediaType: .png, original: false
-        )
-        let expected1Orig = OutboxTestService.RecordedUpload(
-            id: img1ID, session: sessionA, data: img1Orig, mediaType: .png, original: true
-        )
-        let expected2Model = OutboxTestService.RecordedUpload(
-            id: img2ID, session: sessionA, data: img2Model, mediaType: .jpeg, original: false
-        )
-        let expectedBody = try JSONEncoder.cloudSWE.encode(request)
-
-        let calls = await service.calls
-        #expect(calls == [
-            .uploadAttachment(expected1Model), // attempt 1 -> noAnswer
-            .uploadAttachment(expected1Model), // attempt 2 -> 201 (exact same bytes)
-            .uploadAttachment(expected1Orig),  // attempt 3 -> noAnswer
-            .uploadAttachment(expected1Orig),  // attempt 4 -> 201 (exact same bytes)
-            .uploadAttachment(expected2Model), // attempt 5 -> 201
-            .submitMessage(operationId: opID, conversation: conversationA, body: expectedBody),
+        #expect(receipt.operationId == request.operationId)
+        let pngCopy = OutboxTestService.Call.upload(png.id, png.model)
+        let pngOriginal = OutboxTestService.Call.upload(png.id, try #require(png.original), original: true)
+        #expect(await service.calls == [
+            pngCopy, pngCopy, pngOriginal, pngOriginal, .upload(jpeg.id, jpeg.model),
+            .submitMessage(request, to: .testChat),
         ])
-
         // Progress resets backoff between distinct failing uploads.
         #expect(await sleeper.delays == [.seconds(1), .seconds(1)])
         // Image files are deleted from disk when the item completes.
         await outbox.waitUntilIdle()
-        #expect(!FileManager.default.fileExists(atPath: storage.itemDirectory(for: opID).path(percentEncoded: false)))
+        #expect(!folder.holds(request.operationId))
     }
 
     @Test("Uploads survive restart and re-upload once if evicted before submitMessage")
     func uploadsSurviveRestartAndRecoverFromEviction() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
+        let image = OutboxImage(
+            id: .random(), model: .init(data: Data([0x52, 0x49, 0x46, 0x46, 0x00, 0x01]), mediaType: .webp))
+        let request = SubmitMessageRequest.new("After restart", attachments: [image.id])
 
-        let opID = OperationID.random()
-        let imgID = AttachmentID.random()
-        let bytes = Data([0x52, 0x49, 0x46, 0x46, 0x00, 0x01])
-        let image = OutboxImage(id: imgID, model: OutboxImageFile(data: bytes, mediaType: .webp))
-        let request = SubmitMessageRequest(operationId: opID, mode: .steer, text: "After restart", attachments: [imgID])
+        // First launch: the upload succeeds and the message hits signedOut, so the item stays on disk, its upload done.
+        await folder.launchSignedOut(sending: request, images: [image])
 
-        // First launch: upload succeeds, submitMessage hits signedOut so item stays on disk with uploadedModel = true.
-        var outbox1: Outbox? = Outbox(
-            service: OutboxTestService(onSubmit: { _, _, _ in throw ServiceError.signedOut }),
-            directory: dir,
-            sleep: { _ in }
-        )
-        await #expect(throws: ServiceError.signedOut) {
-            try await outbox1?.send(request, images: [image], to: conversationA)
-        }
-        outbox1 = nil
-
-        // Second launch: first submitMessage sees attachment_not_found (evicted on server), so outbox re-uploads
-        // the persisted bytes unchanged and finishes submitMessage.
-        let service2 = OutboxTestService(onSubmit: { req, conv, attempt in
-            if attempt == 1 {
-                throw ServiceError.api(code: .known(.attachmentNotFound), message: "Missing", status: 404)
-            }
-            return OutboxTestService.sampleReceipt(for: req.operationId, in: conv)
+        // Second launch: the message's first try sees attachment_not_found (evicted on the server), so the outbox
+        // uploads the saved bytes again, unchanged, and finishes the message.
+        let service = OutboxTestService(onSubmit: { request, conversation, attempt in
+            if attempt == 1 { throw ServiceError.refusal(.attachmentNotFound) }
+            return OutboxTestService.receipt(for: request, in: conversation)
         })
-        let outbox2 = Outbox(service: service2, directory: dir, sleep: { _ in })
-        outbox2.resume()
-        await outbox2.waitUntilIdle()
+        let outbox = await folder.relaunch(service)
 
-        #expect(outbox2.pending.isEmpty)
-        let body = try JSONEncoder.cloudSWE.encode(request)
-        let expectedUpload = OutboxTestService.RecordedUpload(
-            id: imgID, session: sessionA, data: bytes, mediaType: .webp, original: false
-        )
-        #expect(await service2.calls == [
-            .submitMessage(operationId: opID, conversation: conversationA, body: body),
-            .uploadAttachment(expectedUpload),
-            .submitMessage(operationId: opID, conversation: conversationA, body: body),
+        #expect(outbox.pending.isEmpty)
+        #expect(await service.calls == [
+            .submitMessage(request, to: .testChat), .upload(image.id, image.model),
+            .submitMessage(request, to: .testChat),
         ])
+    }
+
+    @Test("An image still missing after its second upload refuses the message for good")
+    func aSecondMissingImageIsFinal() async throws {
+        let missing = ServiceError.refusal(.attachmentNotFound)
+        // A third try would go through, so a message sent again after the second refusal fails here instead of looping.
+        let service = OutboxTestService(onSubmit: { request, conversation, attempt in
+            if attempt < 3 { throw missing }
+            return OutboxTestService.receipt(for: request, in: conversation)
+        })
+        let outbox = folder.outbox(service)
+        let image = OutboxImage.dot
+
+        await #expect(throws: missing) {
+            try await outbox.send(.new("Look", attachments: [image.id]), images: [image], to: .testChat)
+        }
+
+        #expect(outbox.pending.isEmpty)
+        #expect(await service.calls.count == 4, "an upload and a message, twice")
+    }
+
+    @Test("An item that can't be saved tells its caller, and the chat's later items still go")
+    func anItemThatCannotBeSavedIsRefusedAlone() async throws {
+        let service = OutboxTestService()
+        let outbox = folder.outbox(service)
+        let lost = SubmitMessageRequest.new("Lost", mode: .followUp)
+        let next = SubmitMessageRequest.new("Next", mode: .followUp)
+        // A file where the item's folder goes fails its save, as a full disk does.
+        try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
+        try Data().write(to: folder.url.appending(path: lost.operationId.rawValue))
+
+        let refused = Task { try await outbox.send(lost, to: .testChat) }
+        let sent = Task { try await outbox.send(next, to: .testChat) }
+        await #expect(throws: (any Error).self) { try await refused.value }
+        #expect(try await sent.value.operationId == next.operationId)
+
+        #expect(outbox.pending.isEmpty)
+        #expect(await service.calls == [.submitMessage(next, to: .testChat)])
     }
 
     @Test("Final refusal on attachment upload removes item and image files without sending message")
     func uploadFinalRefusalCleansUp() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
-
-        let opID = OperationID.random()
-        let imgID = AttachmentID.random()
-        let storage = OutboxStorage(directory: dir)
-        let error = ServiceError.api(code: .known(.attachmentTooLarge), message: "Too big", status: 413)
+        let error = ServiceError.refusal(.attachmentTooLarge)
         let service = OutboxTestService(onUpload: { _, _ in throw error })
+        let outbox = folder.outbox(service)
+        let image = OutboxImage.dot
+        let request = SubmitMessageRequest.new("Big", attachments: [image.id])
 
-        let outbox = Outbox(service: service, directory: dir, sleep: { _ in })
-        let request = SubmitMessageRequest(operationId: opID, mode: .steer, text: "Big", attachments: [imgID])
-        let image = OutboxImage(id: imgID, model: OutboxImageFile(data: Data([1, 2, 3]), mediaType: .png))
-
-        await #expect(throws: error) {
-            try await outbox.send(request, images: [image], to: conversationA)
-        }
+        await #expect(throws: error) { try await outbox.send(request, images: [image], to: .testChat) }
 
         #expect(outbox.pending.isEmpty)
         await outbox.waitUntilIdle()
-        #expect(!FileManager.default.fileExists(atPath: storage.itemDirectory(for: opID).path(percentEncoded: false)))
+        #expect(!folder.holds(request.operationId))
         #expect(await service.calls.count == 1)
     }
 
@@ -718,165 +431,109 @@ struct OutboxTests {
 
     @Test("Items in one session drain strictly in creation order, while another session runs independently")
     func orderPerSessionIsKept() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
+        let chat = ConversationRef.testChat
+        let first = SubmitMessageRequest.new("1", mode: .steer)
+        let second = SubmitMessageRequest.new("2", mode: .steer)
+        let cancel = CancelRunRequest(operationId: .random(), runId: .random())
+        let other = SubmitMessageRequest.new("B", mode: .steer)
+        let gate = SampleGate()
+        let service = OutboxTestService(onSubmit: { request, conversation, _ in
+            if request == first { try await gate.pass() }
+            return OutboxTestService.receipt(for: request, in: conversation)
+        })
+        let outbox = folder.outbox(service)
+        var waiting: [OperationID] { outbox.pending(for: chat.session).map(\.id) }
 
-        let op1 = OperationID.random()
-        let op2 = OperationID.random()
-        let op3 = OperationID.random()
-        let opB = OperationID.random()
+        let task1 = Task { try await outbox.send(first, to: chat) }
+        await gate.arrived()
+        let task2 = Task { try await outbox.send(second, to: chat) }
+        await yieldUntil { waiting == [first.operationId, second.operationId] }
+        let task3 = Task { try await outbox.cancelRun(cancel, in: chat) }
+        await yieldUntil { waiting == [first.operationId, second.operationId, cancel.operationId] }
 
-        let gate1 = AsyncGate()
-        let service = OutboxTestService(
-            onSubmit: { request, conversation, _ in
-                if request.operationId == op1 {
-                    try await gate1.wait()
-                }
-                return OutboxTestService.sampleReceipt(for: request.operationId, in: conversation)
-            }
-        )
+        // The other chat completes immediately even while this one is blocked on its first message.
+        #expect(try await outbox.send(other, to: .otherTestChat).operationId == other.operationId)
+        // While that is blocked, neither of the two behind it has been attempted.
+        #expect(await service.calls.count == 2)
 
-        let outbox = Outbox(service: service, directory: dir, sleep: { _ in })
-
-        let task1 = Task { try await outbox.send(SubmitMessageRequest(operationId: op1, mode: .steer, text: "1"), to: conversationA) }
-        await gate1.waitUntilEntered()
-
-        let task2 = Task { try await outbox.send(SubmitMessageRequest(operationId: op2, mode: .steer, text: "2"), to: conversationA) }
-        await yieldUntil { outbox.pending(for: sessionA).map(\.id) == [op1, op2] }
-        let task3 = Task { try await outbox.cancelRun(CancelRunRequest(operationId: op3, runId: RunID.random()), in: conversationA) }
-        await yieldUntil { outbox.pending(for: sessionA).map(\.id) == [op1, op2, op3] }
-
-        // Session B completes immediately even while Session A is blocked on op1.
-        let receiptB = try await outbox.send(SubmitMessageRequest(operationId: opB, mode: .steer, text: "B"), to: conversationB)
-        #expect(receiptB.operationId == opB)
-
-        // While op1 is still blocked, neither op2 nor op3 has been attempted.
-        let callsBeforeRelease = await service.calls
-        #expect(callsBeforeRelease.count == 2)
-
-        await gate1.release()
+        gate.release()
         _ = try await task1.value
         _ = try await task2.value
         _ = try await task3.value
 
-        let calls = await service.calls
-        let sessionACallIDs = calls.compactMap { call -> OperationID? in
-            switch call {
-            case .submitMessage(let id, let conv, _) where conv.session == sessionA: id
-            case .cancelRun(let id, let conv, _) where conv.session == sessionA: id
-            default: nil
-            }
-        }
-        #expect(sessionACallIDs == [op1, op2, op3])
+        #expect(await service.calls.filter { $0 != .submitMessage(other, to: .otherTestChat) } == [
+            .submitMessage(first, to: chat), .submitMessage(second, to: chat), .cancelRun(cancel, in: chat),
+        ])
     }
 
     @Test("Restart drains persisted items for one session in exact creation order")
     func restartPreservesPerSessionOrder() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
-
-        let ids = (0..<4).map { _ in OperationID.random() }
-        var outbox1: Outbox? = Outbox(
-            service: OutboxTestService(onSubmit: { _, _, _ in throw ServiceError.signedOut }),
-            directory: dir,
-            sleep: { _ in }
-        )
-
-        for (index, id) in ids.enumerated() {
-            await #expect(throws: ServiceError.signedOut) {
-                try await outbox1?.send(SubmitMessageRequest(operationId: id, mode: .steer, text: "Msg \(index)"), to: conversationA)
-            }
+        let messages = (0..<4).map { SubmitMessageRequest.new("Msg \($0)") }
+        var paused: Outbox? = folder.outbox(OutboxTestService(onSubmit: { _, _, _ in throw ServiceError.signedOut }))
+        for message in messages {
+            await #expect(throws: ServiceError.signedOut) { try await paused?.send(message, to: .testChat) }
         }
-        outbox1 = nil
+        paused = nil
 
-        let service2 = OutboxTestService()
-        let outbox2 = Outbox(service: service2, directory: dir, sleep: { _ in })
-        outbox2.resume()
-        await outbox2.waitUntilIdle()
-
-        let receivedIDs = await service2.calls.compactMap { call -> OperationID? in
-            if case .submitMessage(let id, _, _) = call { id } else { nil }
-        }
-        #expect(receivedIDs == ids)
+        let service = OutboxTestService()
+        await folder.relaunch(service)
+        #expect(await service.calls == messages.map { .submitMessage($0, to: .testChat) })
     }
 
     // MARK: - Signed-out pause & resume
 
     @Test("Signed out pauses all lanes, keeps all items on disk, and resume finishes them")
     func signedOutPausesAndKeepsItems() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
-
-        let op1 = OperationID.random()
-        let op2 = OperationID.random()
-        let storage = OutboxStorage(directory: dir)
-        let gate1 = AsyncGate()
-
-        let service = OutboxTestService(onSubmit: { request, conversation, _ in
-            if request.operationId == op1 {
-                try await gate1.wait()
+        let first = SubmitMessageRequest.new("First")
+        let second = SubmitMessageRequest.new("Second")
+        let gate = SampleGate()
+        let service = OutboxTestService(onSubmit: { request, conversation, attempt in
+            if attempt == 1 {
+                try await gate.pass()
                 throw ServiceError.signedOut
             }
-            return OutboxTestService.sampleReceipt(for: request.operationId, in: conversation)
+            return OutboxTestService.receipt(for: request, in: conversation)
         })
+        let outbox = folder.outbox(service)
 
-        let outbox = Outbox(service: service, directory: dir, sleep: { _ in })
-        let req1 = SubmitMessageRequest(operationId: op1, mode: .steer, text: "First")
-        let req2 = SubmitMessageRequest(operationId: op2, mode: .steer, text: "Second")
+        let task1 = Task { try await outbox.send(first, to: .testChat) }
+        await gate.arrived()
+        let task2 = Task { try await outbox.send(second, to: .testChat) }
+        await yieldUntil { outbox.pending.map(\.id) == [first.operationId, second.operationId] }
 
-        let task1 = Task { try await outbox.send(req1, to: conversationA) }
-        await gate1.waitUntilEntered()
-        let task2 = Task { try await outbox.send(req2, to: conversationA) }
-        await yieldUntil { outbox.pending(for: sessionA).map(\.id) == [op1, op2] }
-
-        await gate1.release()
+        gate.release()
         await #expect(throws: ServiceError.signedOut) { try await task1.value }
         await #expect(throws: ServiceError.signedOut) { try await task2.value }
 
         #expect(outbox.isPaused)
-        #expect(outbox.pending.map(\.id) == [op1, op2])
-        #expect(outbox.pending.allSatisfy { $0.status == .paused })
-        #expect(FileManager.default.fileExists(atPath: storage.recordURL(for: op1).path(percentEncoded: false)))
-        #expect(FileManager.default.fileExists(atPath: storage.recordURL(for: op2).path(percentEncoded: false)))
-        // op2 was never attempted while paused.
+        #expect(outbox.pending.map(\.id) == [first.operationId, second.operationId])
+        #expect(outbox.pending.allSatisfy { !$0.isRetrying })
+        #expect(folder.storage.loadAll().map(\.id) == [first.operationId, second.operationId])
+        // The second was never attempted while paused.
         #expect(await service.calls.count == 1)
 
         // Sign back in and resume.
-        await service.setSubmitHandler { request, conversation, _ in
-            OutboxTestService.sampleReceipt(for: request.operationId, in: conversation)
-        }
         outbox.resume()
         #expect(!outbox.isPaused)
         await outbox.waitUntilIdle()
 
         #expect(outbox.pending.isEmpty)
-        let body1 = try JSONEncoder.cloudSWE.encode(req1)
-        let body2 = try JSONEncoder.cloudSWE.encode(req2)
         #expect(await service.calls == [
-            .submitMessage(operationId: op1, conversation: conversationA, body: body1),
-            .submitMessage(operationId: op1, conversation: conversationA, body: body1),
-            .submitMessage(operationId: op2, conversation: conversationA, body: body2),
+            .submitMessage(first, to: .testChat), .submitMessage(first, to: .testChat),
+            .submitMessage(second, to: .testChat),
         ])
     }
 
     @Test("An explicit sign-out drops everything unsent, tells every waiter, and sends nothing more")
     func discardAllStopsTheOutbox() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
-
-        let storage = OutboxStorage(directory: dir)
-        let backoff = AsyncGate()
-        let sleeper = TestSleeper()
-        await sleeper.setHook { _, _ in try await backoff.wait() }
+        let backoff = SampleGate()
         // Offline: every send gets no answer, so the worker sleeps in backoff between attempts.
         let service = OutboxTestService(onSubmit: { _, _, _ in throw ServiceError.noAnswer })
-        let outbox = Outbox(service: service, directory: dir, sleep: { try await sleeper.sleep($0) })
-        let first = SubmitMessageRequest(operationId: .random(), mode: .steer, text: "First")
-        let second = SubmitMessageRequest(operationId: .random(), mode: .steer, text: "Second")
+        let outbox = folder.outbox(service, sleeper: TestSleeper(gate: backoff))
 
-        let sendingFirst = Task { try await outbox.send(first, to: conversationA) }
-        let sendingSecond = Task { try await outbox.send(second, to: conversationB) }
-        await backoff.waitUntilEntered()
+        let sendingFirst = Task { try await outbox.send(.new("First"), to: .testChat) }
+        let sendingSecond = Task { try await outbox.send(.new("Second"), to: .otherTestChat) }
+        await backoff.arrived()
         await yieldUntil { outbox.pending.count == 2 }
 
         outbox.discardAll()
@@ -886,88 +543,60 @@ struct OutboxTests {
         #expect(outbox.isPaused)
         #expect(outbox.pending.isEmpty)
         await outbox.waitUntilIdle()
-        #expect(storage.loadAll().isEmpty)
+        #expect(folder.storage.loadAll().isEmpty)
 
         // A worker woken from its backoff finds nothing to send.
         let sent = await service.calls.count
-        await backoff.release()
+        backoff.release()
         await outbox.waitUntilIdle()
         for _ in 0..<50 { await Task.yield() }
         #expect(await service.calls.count == sent)
 
         // A later send under the old outbox is refused, not queued for the next account.
-        await #expect(throws: ServiceError.signedOut) {
-            try await outbox.send(SubmitMessageRequest(operationId: .random(), mode: .steer, text: "Late"), to: conversationA)
-        }
+        await #expect(throws: ServiceError.signedOut) { try await outbox.send(.new("Late"), to: .testChat) }
         #expect(outbox.pending.isEmpty)
-        #expect(storage.loadAll().isEmpty)
+        #expect(folder.storage.loadAll().isEmpty)
         outbox.resume()
         #expect(outbox.isPaused)
     }
 
-    // MARK: - Duplicate enqueue & storage resilience
+    // MARK: - Duplicate enqueue
 
     @Test("Re-enqueuing the same operation ID with a different body fails with operation_conflict without altering the queued item")
     func duplicateOperationIDConflictDoesNotOverwrite() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
+        let gate = SampleGate()
+        let service = OutboxTestService(holdingMessagesAt: gate)
+        let outbox = folder.outbox(service)
+        let original = SubmitMessageRequest.new("Original")
+        var conflicting = original
+        conflicting.text = "Different"
 
-        let opID = OperationID.random()
-        let gate = AsyncGate()
-        let service = OutboxTestService(onSubmit: { request, conversation, _ in
-            try await gate.wait()
-            return OutboxTestService.sampleReceipt(for: request.operationId, in: conversation)
-        })
+        let first = Task { try await outbox.send(original, to: .testChat) }
+        await gate.arrived()
+        let error = await serviceError { try await outbox.send(conflicting, to: .testChat) }
+        #expect(error?.code == .operationConflict)
 
-        let outbox = Outbox(service: service, directory: dir, sleep: { _ in })
-        let original = SubmitMessageRequest(operationId: opID, mode: .steer, text: "Original")
-        let conflicting = SubmitMessageRequest(operationId: opID, mode: .steer, text: "Different")
-
-        let first = Task { try await outbox.send(original, to: conversationA) }
-        await gate.waitUntilEntered()
-
-        do {
-            _ = try await outbox.send(conflicting, to: conversationA)
-            Issue.record("Expected operation_conflict")
-        } catch let error as ServiceError {
-            #expect(error.code == .operationConflict)
-        }
-
-        await gate.release()
+        gate.release()
         _ = try await first.value
-
-        let calls = await service.calls
-        #expect(calls == [
-            .submitMessage(operationId: opID, conversation: conversationA, body: try JSONEncoder.cloudSWE.encode(original))
-        ])
+        #expect(await service.calls == [.submitMessage(original, to: .testChat)])
     }
 
     @Test("Re-enqueuing the same operation ID with the same body joins the pending item without sending twice")
     func duplicateOperationIDSameBodyJoinsPendingItem() async throws {
-        let dir = try makeTempDir()
-        defer { removeTempDir(dir) }
+        let gate = SampleGate()
+        let service = OutboxTestService(holdingMessagesAt: gate)
+        let outbox = folder.outbox(service)
+        let request = SubmitMessageRequest.new("Same")
 
-        let opID = OperationID.random()
-        let gate = AsyncGate()
-        let service = OutboxTestService(onSubmit: { request, conversation, _ in
-            try await gate.wait()
-            return OutboxTestService.sampleReceipt(for: request.operationId, in: conversation)
-        })
-
-        let outbox = Outbox(service: service, directory: dir, sleep: { _ in })
-        let request = SubmitMessageRequest(operationId: opID, mode: .steer, text: "Same")
-
-        let first = Task { try await outbox.send(request, to: conversationA) }
-        await gate.waitUntilEntered()
-        let second = Task { try await outbox.send(request, to: conversationA) }
+        let first = Task { try await outbox.send(request, to: .testChat) }
+        await gate.arrived()
+        let second = Task { try await outbox.send(request, to: .testChat) }
         await Task.yield()
+        #expect(outbox.pending.count == 1)
 
-        #expect(outbox.pending(for: sessionA).count == 1)
-
-        await gate.release()
-        let receipt1 = try await first.value
-        let receipt2 = try await second.value
-        #expect(receipt1 == receipt2)
+        gate.release()
+        let receipt = try await first.value
+        #expect(try await second.value == receipt)
         #expect(await service.calls.count == 1)
     }
 }

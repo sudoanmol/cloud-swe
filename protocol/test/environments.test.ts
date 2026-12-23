@@ -1,9 +1,3 @@
-/**
- * Path: protocol/test/environments.test.ts
- * Used by: bun run test.
- * Purpose: Security validation contracts for secret names, host allowlists, header tokens, control characters and write-only client views.
- */
-
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -11,17 +5,11 @@ import {
   AnswerSecretRequest,
   EnvironmentName,
   EnvironmentView,
-  fitsHeader,
-  HeaderFormat,
-  HeaderName,
-  KeyHeaderName,
-  NetworkAccess,
-  headerValue,
   Hostname,
   NetworkSecretValue,
+  SecretHosts,
   SecretName,
   SecretRequest,
-  StoredEnvironment,
   VariableValue,
 } from '../src/environments.ts';
 
@@ -108,58 +96,8 @@ test('hosts are lowercase DNS names, never IPs, ports, wildcards, localhost or e
   }
 
   for (const hosts of [[], ['api.openai.com', 'api.openai.com'], Array.from({ length: 9 }, (_, i) => `h${i}.com`)]) {
-    assert.equal(NetworkAccess.safeParse({ hosts }).success, false);
+    assert.equal(SecretHosts.safeParse(hosts).success, false);
   }
-});
-
-test('header names are RFC 7230 tokens, and an agent may only name one made for keys', () => {
-  for (const header of ['Authorization', 'x-api-key', 'X-Figma-Token', 'X-Auth-Token', 'PRIVATE-TOKEN'])
-    assert.ok(ok(KeyHeaderName, header), header);
-
-  // Servers send these back or store them, which would show the key to the agent.
-  for (const header of [
-    'Origin',
-    'X-Request-Id',
-    'User-Agent',
-    'Idempotency-Key',
-    'Sec-WebSocket-Key',
-    'x-amz-meta-key',
-    'X-Goog-Meta-Auth',
-    'X-Bz-Info-key',
-    'X-Object-Meta-Token',
-  ])
-    assert.equal(ok(KeyHeaderName, header), false, header);
-
-  for (const header of ['', 'a b', 'x:y', 'a'.repeat(65), 'x\r\ny'])
-    assert.equal(ok(HeaderName, header), false, header);
-});
-
-test("a format names the key once, and the whole header is what the platform's provider can carry", () => {
-  for (const format of ['{key}', 'Bearer {key}', 'Basic {base64}']) assert.ok(ok(HeaderFormat, format), format);
-
-  for (const format of [
-    '',
-    'Bearer',
-    '{key} {key}',
-    '{key}{base64}',
-    'é {key}',
-    `${'a'.repeat(60)}{key}`,
-    'Bearer {key}${e2b.secrets.}',
-  ])
-    assert.equal(ok(HeaderFormat, format), false, format);
-
-  const secret = { value: 'user:p$&ss', header: 'Authorization' };
-  assert.equal(headerValue(secret), 'Bearer user:p$&ss');
-  assert.equal(headerValue({ ...secret, header: 'X-Api-Key' }), 'user:p$&ss');
-  assert.equal(headerValue({ ...secret, format: 'Basic {base64}' }), `Basic ${btoa('user:p$&ss')}`);
-
-  const fits = (value: string, format?: string) => fitsHeader({ value, header: 'Authorization', format });
-
-  assert.ok(fits('a'.repeat(2048), '{key}'));
-  assert.equal(fits('a'.repeat(2048)), false, 'Bearer counts too');
-  assert.equal(fits('clé'), false, 'a header is plain text');
-  assert.equal(fits('sk-${e2b.secrets.OTHER}'), false, 'the provider would fill it in');
-  assert.ok(fits('user:clé', 'Basic {base64}'));
 });
 
 test('values enforce UTF-8 byte bounds and reject NUL, and network values reject CR and LF', () => {
@@ -180,26 +118,9 @@ test('client views and secret requests never carry secret values or placeholders
   const now = new Date().toISOString();
   const placeholder = `cloudswe_ph_OPENAI_API_KEY_${'0'.repeat(32)}`;
 
-  const stored = StoredEnvironment.parse({
+  const view = {
     name: 'dev',
     variables: { DATABASE_URL: { value: 'postgres://x', updatedAt: now, updatedBy: { kind: 'client' } } },
-    networkSecrets: {
-      OPENAI_API_KEY: {
-        value: 'sk-real',
-        placeholder,
-        hosts: ['api.openai.com'],
-        header: 'Authorization',
-        updatedAt: now,
-      },
-    },
-    receipts: {},
-    createdAt: now,
-    updatedAt: now,
-  });
-
-  const view = {
-    name: stored.name,
-    variables: stored.variables,
     networkSecrets: {
       OPENAI_API_KEY: {
         hosts: ['api.openai.com'],

@@ -2,7 +2,7 @@ import Foundation
 import WebKit
 
 /// Serves the code viewer's page from the app: `cloudswe-code://app/<path>` reads `CodeViewer.bundle/<path>`, and
-/// `cloudswe-code://app/fonts/<file>` reads one of the app's bundled fonts (`DesignSystem.bundledFontFiles`) from its
+/// `cloudswe-code://app/fonts/<file>` reads one of the app's bundled fonts (`DesignSystem.fontFiles`) from its
 /// resources. Nothing else. Files are read off the main thread and mapped rather than copied: the fonts alone are
 /// megabytes.
 final class CodeViewerSchemeHandler: NSObject, WKURLSchemeHandler {
@@ -46,10 +46,8 @@ final class CodeViewerSchemeHandler: NSObject, WKURLSchemeHandler {
         let parts = url.path(percentEncoded: false).split(separator: "/").map(String.init)
         guard !parts.isEmpty, !parts.contains(where: { $0 == ".." || $0 == "." }) else { return nil }
         if parts.count == 2, parts[0] == "fonts" {
-            guard let font = DesignSystem.bundledFontFiles.first(where: { "\($0.name).\($0.ext)" == parts[1] }) else {
-                return nil
-            }
-            return bundle.url(forResource: font.name, withExtension: font.ext)
+            guard DesignSystem.fontFiles.contains(parts[1]) else { return nil }
+            return bundle.url(forResource: parts[1], withExtension: nil)
         }
         guard let root = bundle.url(forResource: "CodeViewer", withExtension: "bundle") else { return nil }
         return parts.reduce(root) { $0.appending(path: $1) }

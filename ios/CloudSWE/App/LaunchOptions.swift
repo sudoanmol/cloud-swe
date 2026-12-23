@@ -5,50 +5,35 @@ import SwiftUI
 /// on sample data (`-sample worst` for the data that tries to break every screen, `-sample stress` for one chat of
 /// 2,000 entries).
 /// `UserDefaults` reads `-key value` pairs from the arguments by itself.
-struct LaunchOptions: Equatable {
-    /// A gallery screen to open instead of the app, such as `chats`. `gallery` opens the index of every entry.
-    var screen: String?
-    /// The state of that screen, such as `archived`. `default` when left out.
-    var state: String
-    /// Forces a theme. Nil follows the system setting.
-    var theme: ColorScheme?
-    var server: URL
-    /// Runs the app on this sample account, with no network and no sign-in. Debug builds only.
-    var sample: SampleAccount?
-
-    enum SampleAccount: Equatable {
-        /// `-sample 1`: the sample chats.
-        case chats
-        /// `-sample worst`: every value at its worst.
-        case worstCase
-        /// `-sample stress`: one chat as long as the app holds.
-        case stress
+struct LaunchOptions {
+    /// Runs the app on a sample account, with no network and no sign-in.
+    enum SampleAccount: String {
+        case chats = "1", worstCase = "worst", stress
     }
 
+    static let current = LaunchOptions()
+
+    /// A gallery screen to open instead of the app, such as `chats`. `gallery` opens the index of every entry.
+    var screen: String?
+    /// The state of that screen, such as `archived`.
+    var state = "default"
+    /// Forces a theme. Nil follows the setting.
+    var theme: ColorScheme?
+    var server = AppConfig.defaultServer
+    var sample: SampleAccount?
+
+    /// Only a debug build has switches.
     init(defaults: UserDefaults = .standard) {
+        #if DEBUG
         screen = defaults.string(forKey: "screen")
-        state = defaults.string(forKey: "state") ?? "default"
+        state = defaults.string(forKey: "state") ?? state
         theme = switch defaults.string(forKey: "theme") {
         case "latte", "light": .light
         case "mocha", "dark": .dark
         default: nil
         }
-        #if DEBUG
-        server = defaults.string(forKey: "server").flatMap(URL.init(string:)) ?? AppConfig.defaultServer
-        sample = switch defaults.string(forKey: "sample") {
-        case "worst": .worstCase
-        case "stress": .stress
-        default: defaults.bool(forKey: "sample") ? .chats : nil
-        }
-        #else
-        server = AppConfig.defaultServer
+        server = defaults.string(forKey: "server").flatMap(URL.init(string:)) ?? server
+        sample = defaults.string(forKey: "sample").flatMap(SampleAccount.init)
         #endif
-    }
-
-    static let current = LaunchOptions()
-
-    /// True when the app is only the host of a unit test run.
-    static var isHostingTests: Bool {
-        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 }

@@ -74,7 +74,7 @@ struct APIClientErrorTests {
     @Test func cancellingTheTaskThrowsCancellation() async throws {
         let server = StubServer(always: StubReply(end: .hold))
         let call = Task { try await server.client().session(sid) }
-        try await eventually { !server.requests.isEmpty }
+        try await waitUntil { !server.requests.isEmpty }
         call.cancel()
         await #expect(throws: CancellationError.self) { try await call.value }
     }

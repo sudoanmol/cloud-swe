@@ -1,87 +1,107 @@
 # Server rules
 
-For `server/` and the TLA+ models of it in `specs/`. The root [`AGENTS.md`](../AGENTS.md) applies too, [Boundaries](../AGENTS.md#boundaries) above all, and says where a new rule goes. Paths are from the repository root.
+For `server/` and its models in `specs/`. The root [`AGENTS.md`](../AGENTS.md) applies too, [Boundaries](../AGENTS.md#boundaries) above all. How the server works: [`docs/architecture.md`](../docs/architecture.md). Paths are from the repository root.
+
+## Where things go
+
+One folder per feature in `server/src/`, and a folder imports only from the ones above it in this list (`scripts/check-folders.mjs`, run by `bun run lint`). The four loose files wire them together.
+
+| Folder          | Holds                                                                        |
+| --------------- | ---------------------------------------------------------------------------- |
+| `lib/`          | Small helpers with no feature of their own: errors, IDs, locks, timers, text |
+| `db/`           | `state.db`: tables, access, sealing                                          |
+| `account/`      | Sign-in, model keys, models, GitHub's App and account                        |
+| `sandboxes/`    | Creating, waking, pausing and deleting sandboxes; the E2B and Docker clients |
+| `core/`         | What every tool shares: the chat's stored rows, Pi's harness, owed answers   |
+| `environments/` | Variables, network secrets, and putting both into a sandbox                  |
+| `commands/`     | Running a command, reading it, stopping it, background commands              |
+| `git/`          | Cloning, a chat's repositories                                               |
+| `files/`        | The app's file and changes views                                             |
+| `images/`       | Uploads, tool images, what the model gets                                    |
+| `prompts/`      | Text the model reads                                                         |
+| `tools/`        | Questions, todos, scripts, `web/` (search and fetch), the list of all tools  |
+| `sessions/`     | The chat itself: messages, cancel, rewind, stream, list, search, title       |
 
 ## Working rules
 
-- **GitHub, in the product:** Cloud SWE's own agent, the one that runs in a session's sandbox, uses `gh` for everything on GitHub, and nothing it does there needs approval (2026-11-28). This describes the product, not what a coding agent may do in this repo. Don't bring back native PR tools, approvals or a push policy without the user's direction.
-- **E2B is the only provider:** features and live tests target E2B. Docker is a test double that mimics an E2B pause; Docker tests don't prove E2B, so say when something is verified only in Docker.
-- **Pi tools:** reuse upstream tool constructors, types and durable codemode, with Pi's parallel default. Don't build a second scheduler or duplicate parameter schemas.
-- **API errors:** add them only to `API_ERRORS` in `server/src/errors.ts`. Messages are plain and actionable, with no internals or upstream text.
-- **Folder order, enforced by lint:** server folders import one way: `workspaces`, `sandbox`, `git`, `tools`, `sessions`, each only from the ones before it; modules directly in `server/src/` and `server/src/db/` are open to all. `FIRST_CONVERSATION` is used only in `sessions/setup.ts`: everything else names the active conversation.
-- **Storage** (21 Dec): SQLite calls are synchronous, so a read, a decision and a write in one `db.transaction` can't be interleaved with anything. Never `await` inside one, and never keep a value read before an `await` for a write after it. A `record` column goes through its schema on every read and write. A migration that has been deployed is never edited: add another at the end of `db/migrations.ts`.
-- **Model-facing text:** `server/src/prompts/` and tool descriptions reach the model, and the scripted model in `bun run test` ignores them. Say when a change there is unverified on the real model.
-
-## Test flags
-
-Each flag below swaps one double for the real service, refuses to start without its variables and passes them to the tests only when on. Flags compose; run them as `bun --env-file=.env scripts/test.mjs <flags>`.
-
-- `--e2b`: real sandboxes, billed; the suite deletes them. Needs `E2B_API_KEY` and the `cloud-swe` template (`bun run --cwd server e2b:template`). To try a template change, build it under another name (`bun run --cwd server e2b:template <name>`) and pass `E2B_TEMPLATE=<name>`, so sessions keep the live one until you're done; then delete it. `server/test/sandbox-live.ts` holds the adapter checks E2B must pass.
-- `--github`: real GitHub on the public scratch repository `sudoanmol/cloud-swe-e2e`. Free, and it closes its PR and deletes its branches even when it fails. Needs `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_PRIVATE_KEY`.
-- `--anthropic`, `--google`, `--openai`: that provider's real models, billed. Each runs its cases in `server/test/provider-live.test.ts`, and `--anthropic` also `anthropic-live.test.ts` (on `claude-sonnet-5-6`); every other test keeps the scripted model. They need `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` and `OPENAI_API_KEY`: a live test runs exactly when its key reaches the tests.
-- `--e2b --github --anthropic` together also run the real model in a real sandbox (`server/test/github-live.test.ts`): it pushes, asks for a key's site, uses the key and loses it once it's deleted. About $0.05 of model use. Run it after changing `server/src/prompts/environment.md` or the `request_network_secret` description.
-
-## Models
-
-The designs where the order of steps is the risk are written as TLA+ models in `specs/`. A model checker tries every order the steps can happen in. `bun run verify` and CI run it. What each model found is in [Decisions](../docs/architecture.md#decisions) (2026-11-29 and 2026-12-01), and the `formal-verification` skill (`.agents/skills/`) teaches how to write and read one.
-
-- **What is modelled:** `SandboxCap.tla` is the `MAX_SANDBOXES` cap across create, resume, keep-alive, the delete sweep and a restart. `Commands.tla` is one remote command: its dispatch, its replays after a restart or a power cut, interruption and the supervisor. `Inputs.tla` is how a message and a question's answer reach the agent, how a cancel takes them back, and how the next request finishes a message a crash left unresolved. Each file's header lists the code it stands for, what one step is and what it leaves out.
-- **When to write one:** only where a missed ordering does real harm, such as a cap passed, a command run twice or an input lost. Everything else stays with tests. A model proves the design, not the code, so every bug a model finds also gets a test that replays its steps against the real code, as the last tests in `server/test/sandbox-cap.test.ts` do.
-- **Two kinds of `.cfg`:** `Model.cfg` describes the code as it is, lists every invariant and property, and must pass. `Model.Switch.cfg` turns on one switch that brings back a fixed bug or a wrong assumption, lists only the properties that switch should break, and must fail. That shows the check can catch it. A new fix gets its own switch and `.cfg`.
-- **When you change modelled code:** re-read the model against your change. If a step, its order or a guard changed, change the model in the same PR and run `bun run verify`. If nothing it describes changed, update its "Last confirmed" line and say why in a few words.
-- **The drift check is a reminder, not proof.** `scripts/verify-drift.mjs` fails a pull request that changes a file a model lists without changing the model file (`bun scripts/verify-drift.mjs main` runs it locally). Any edit to the model file satisfies it, so a green check only says someone touched the file. Never change the date without the re-read.
-- **The checker is everystate, pinned to an exact version** (`0.4.12`), because it is new. TLC, the reference checker, gave the same state counts on all three models (2026-12-21). Run TLC too after a large model change and before upgrading everystate: `java -cp tla2tools.jar tlc2.TLC -config Model.cfg Model.tla` in `specs/`, with the jar from the `tlaplus/tlaplus` releases. Keep every model valid for both: TLC reads `[][x \in S => …]_vars` as the start of a function, so write `[][(x \in S) => …]_vars`.
-- **Some switches record a known limit, not a bug to fix on sight:** `SandboxCap.SandboxCallResumes.cfg` (on E2B a call that reaches a paused sandbox resumes it without taking a slot: a run's own file or command call, an app read of background output that the sandbox paused under, or a files or changes read whose sandbox paused between its wake and its call, so the cap can be passed by one), and `Inputs.ClientForgetsMessage.cfg` and `Inputs.ClientForgetsCancel.cfg` (what the app must never do: drop a request it got no answer to).
-- **One step** in a model of the server is the code between two calls that leave the process, such as a provider or sandbox call: the server is one process and SQLite answers it synchronously, so nothing else runs in between. Model each outside call as two steps, the far side acting and the answer arriving. A restart loses what is in memory and keeps every committed row.
-- **Fairness** (`WF_`/`SF_`) goes only to steps the server or a client following the protocol must take. A person's choice, such as pressing cancel again, gets none: the first `Inputs.tla` let every client retry forever and so passed over a lost answer.
-- **Size:** keep each `.cfg` at the smallest size that shows its bugs. `SandboxCap` with two sandboxes is about 11.4 million states and takes about half a minute, and one more sandbox multiplies that by hundreds. Run a bigger size by hand.
+- **The product's agent uses `gh` for everything on GitHub, and nothing it does there needs approval.** Don't bring back pull request tools, approvals or a push policy without the owner's direction.
+- **E2B is the provider; Docker is a test double.** Say when something was only checked in Docker.
+- **Pi tools:** reuse Pi's constructors, types and code mode. Don't build a second scheduler.
+- **API errors** are added only to `API_ERRORS` in `server/src/lib/errors.ts`, in plain words, with no internals or upstream text.
+- **Storage:** never `await` inside `db.transaction`, and never write a value read before an `await`. A `record` column goes through its schema on every read and write. A deployed migration is never edited: add one at the end.
+- **Stored records** are defined beside the code that writes them. A `z.object` drops a key it no longer knows. A `z.strictObject` refuses the whole row, so removing a field from one needs a migration.
+- **Effect** is for caches, locks, polls, retries and deadlines, where it is shorter than plain code. What must survive a restart is a row in `state.db`, never a fiber. An aborted call may still have happened: look it up by its ID.
+- **Log** through `logFault` and `logEvent`, one line of JSON each.
+- **Text the model reads** isn't tested by `bun run test`, whose model is scripted. Say when a change there wasn't tried on a real one.
 
 ## Tests
 
-How the server tests stay fast and free of races. A test that breaks one of these fails only on some runs, which is the hardest kind to find.
+`bun run test` builds one image, starts the sandbox double beside it and runs the real server in each test's own process, with a data folder of its own. Only calls to the internet are replaced. Name test files after it to run only those. `server/test/` has the folders of `server/src/`, with tests of the whole server at its top, the billed ones in `live/`, and everything tests share in `support/`.
 
-- **No test waits on a production timer.** Every server timer is an optional setting read through `timingSettings(env)` in `server/src/workspaces/settings.ts`: the command silence and stop limits, the reconcile and delivery intervals, the sandbox state cache, the sign-in code's life and the SSE heartbeat. Its default is the production value, pinned in `server/test/workspace.test.ts`. A test passes short values to its rig, as in `lifecycleRig({ COMMAND_SILENCE_MS: '2500' })`. A new timer goes there too, never a constant in its own module. These settings exist for tests: never set them in production or add them to `.env.example`.
-- **Keep shortened limits apart.** When an assertion tells two limits apart by how long something took, set them so the wrong path can't pass as well: the cancel test in `server/test/command-recovery.test.ts` uses a 1 s stop limit and a 6 s watch limit. Keep a silence limit at 2.5 s or more, because the supervisor beats every 200 ms and a loaded CI runner stalls. When one limit must end a hung request and never end a healthy one, a single short value can't do both under load: restart for the second part with the production value, as the hung-title test in `server/test/session-title.test.ts` does.
-- **A rule about time gets a unit test with a made-up clock,** at the production values. `judge()` takes the time as an argument, and `server/test/background-records.test.ts` tests it that way.
-- **Order events with a gate, not a sleep.** `hold()` in `server/test/sandbox-cap.test.ts` holds one sandbox request, before or after the provider acts, until the test releases it. Wait for an effect with `waitFor`. A fixed sleep is only for checking that nothing happened.
-- **Assert the effect, not the number of calls.** The keep-alive, reconcile and delivery jobs send their own requests, so an exact count of `POST /resume` races them. Assert the sandbox's state, and that no other sandbox was touched.
-- **Tool calls in one model answer run in parallel,** so two background commands started in one step have no fixed order in `backgroundCommands` (newest `startedAt` first). Find each by its `command`, never by its place in the list.
-- **An event-stream wait is bounded.** `stream.until()` fails after 10 s unless given a limit, which is less than one heartbeat, so a push the server forgot fails the test and does not arrive with the next heartbeat. Pass a longer limit only in a live test.
-- **A test is deleted only after a mutation shows another test catches its bug.** Break the code the test guards and run what remains; if everything still passes, the test stays. Easy to lose without it: the only check on a retry keeping its operation ID, on an API error answering with an error status, or on the refused case beside an accepted one. A rewritten test gets the same proof.
-- **A test that expects to find nothing first proves it can find something,** as the model-key scan in `server/test/credentials.test.ts` does with a planted marker, and `PRINT_CONTROL` does for logs.
-- **A crash between two writes is staged by making only the first one:** a test can write a session's rows itself (`rig.store(sessionId)`), as the prepared-message tests in `server/test/messages.test.ts` do with `admitMessage`, and then restart.
-- **A flake is a bug.** Nothing reruns a failed test (21 Dec; the rerun was for Miniflare). Fix its race, and don't raise its timeout.
+- **No test waits on a production timer.** Each timer is a setting in `server/src/env.ts` with its real value as the default; a test passes a short one to its rig. Never set these in production.
+- **Keep shortened limits apart,** so the wrong path can't pass too. Keep a silence limit at 2.5 s or more: a loaded machine stalls.
+- **A rule about time gets a unit test with a made-up clock,** at the real values, as in `server/test/commands/background-records.test.ts`.
+- **Order events with a gate** (`hold()` in `server/test/sandboxes/sandbox-cap.test.ts`) and wait with `waitFor`. A fixed sleep is only for checking that nothing happened.
+- **Assert the effect, not the number of calls.** Timers send their own.
+- **Tool calls in one answer run in parallel:** find a command by its text, not its place.
+- **A test that expects to find nothing first proves it can find something.** `printed()` returns what the server logged; give it a line that must be there.
+- **A test is deleted only after a mutation shows that another one catches its bug.**
+- **A flake is a bug.** Fix the race, don't raise the timeout. Most come from disk load: run fsync writers beside the test to bring one out.
+- **Take every rig with `await using`,** which closes it. Otherwise its processes stay until the shared sandbox runs out of memory (exit 137) and later tests fail.
+- **Before a test restarts the server to see it go on by itself,** wait for `atRest` (`lifecycle-rig.ts`). A session stays awake for a moment after its run, and opens after a restart for that alone.
+- **Give a spawned command an end of its own.** The `timeout` of `spawnSync` ends only the shell it started.
+- **A refusal by `Content-Length`** is tested with the headers and no body, or the client fails with `EPIPE` on some runs.
+
+### Test flags
+
+Each swaps one double for the real service and needs its variables: `bun --env-file=.env scripts/test.mjs <flags>`. They combine.
+
+| Flag                                  | Real                                                  | Cost        |
+| ------------------------------------- | ----------------------------------------------------- | ----------- |
+| `--e2b`                               | Sandboxes, which it deletes                           | Cents       |
+| `--github`                            | GitHub, on `sudoanmol/cloud-swe-e2e`, cleaned up      | Free        |
+| `--anthropic`, `--google`, `--openai` | That provider's models                                | Cents       |
+| `--e2b --github --anthropic`          | Also a real model in a real sandbox, secrets included | About $0.05 |
+
+Run the last after changing `prompts/environment.md` or the `request_network_secret` tool. To try a template change, build it under another name (`bun run --cwd server e2b:template <name>`), pass `E2B_TEMPLATE=<name>`, and delete it afterwards.
+
+## Models
+
+`specs/` holds three TLA+ models, where the wrong order of steps does real harm: `SandboxCap` (the cap), `Commands` (a command runs at most once) and `Inputs` (no message or answer is lost). `bun run verify` tries every order. The `formal-verification` skill teaches how to read and write one.
+
+- **Changed a file a model lists?** Re-read the model. If a step, its order or a guard changed, change the model too. If not, update its "Last confirmed" line and say why. `bun scripts/verify-drift.mjs main` reminds you; it can't tell whether you did the reading.
+- **`Model.cfg` must pass.** Each `Model.Switch.cfg` brings back one bug or assumption and must fail, which shows the check works. A new fix gets its own, and a test that replays the steps against the real code.
+- **A step** is the code between two calls that leave the process. Model such a call as two steps: the far side acting, and the answer arriving.
+- **Fairness** goes only to steps the server or client must take, never to a person's choice.
+- **Known limits, not bugs:** `SandboxCap.SandboxCallResumes.cfg`, `Inputs.ClientForgetsMessage.cfg`, `Inputs.ClientForgetsCancel.cfg`.
+- **After a large change, and before upgrading everystate,** run TLC too. Keep models valid for both: write `[][(x \in S) => …]_vars`, with the brackets.
 
 ## Lessons
 
-- Log through `logFault` and `logEvent` (`errors.ts`): one line of JSON per event, because systemd's journal makes an entry of every line, and Bun prints a logged object over several.
-- Each installation stamps its sandboxes with a random ID (`installationId`, a row in `kv`), and its sweep deletes only those. Wiping a data folder gives it a new ID, so its old sandboxes are never swept: delete them by hand.
-- `SandboxSync` is a stored record defined in `server/src/sandbox/sync.ts`, not in `protocol/src/storage.ts`. An unreadable one counts as none, and the sandbox is synced again.
-- `printed()` in `server/test/rig.ts` returns what the server logged while a test ran, to assert that nothing secret, or nothing at all, was logged. Give it a line that must be there too, or an empty capture passes, as `server/test/sse-disconnect.test.ts` does.
-- Pi's `ConversationView.entries` is a window over the newest entries in ID order, with compaction and reset markers in place. Pass `STREAM_WINDOW` to every `watch()`: Pi's default window holds 50 to 100 entries, less than a page. A compaction before a run's first model request puts its marker right after the person's message, so the newest entry can be a marker while the run goes on.
-- Upgrading Pi can change stored chats one way. Before such a deploy, write chats with the deployed code and open a copy of the same data folder with the new code: one compacted, one cut off mid-answer with a message waiting, one with a command running, one failed, one rewound.
-- Pi writes a streaming partial to `pi.live` only 100 ms after the message's first content (`partialIntervalMs`), so a model answer that finishes sooner never appears as a `live.message`. A test that needs one must make the answer stream longer than that.
-- On Sonnet 5.5 and Opus 5.5, Anthropic sends an answer that follows a tool result in one piece once it is finished (measured 2026-12-21: about 6 s of silence, then 600 tokens within 10 ms), so no live partial can exist for it, whatever our server does. The first answer after a person's message streams, tools or not, and Haiku 5.5 always streams. Test live streaming with the real model on a message that needs no tool.
-- A test that expects a refusal by `Content-Length` (413 over a body limit) must send the headers and no body, as `declared` in `server/test/attachments.test.ts` does: the server answers without reading, and a client still writing megabytes into the closed connection fails with `EPIPE` on some runs.
-- A Pi fork copies the agent configuration (`pi.agent`) but starts usage, the inbox and live state empty; `createConversation` copies nothing. Entry IDs are session-wide and only grow, so an entry ID orders events across conversations.
-- Stored questions and secret requests carry `afterEntry`: spread the stored row (`{ ...stored, … }`) when rewriting one, and give a hand-built test row its `afterEntry`.
-- The server tests wait on timers and sandboxes more than they use the CPU, so `bun test --parallel` runs one process per core and the suite takes about 40 seconds on an 11-core Mac.
-- A run's final keep-alive tick sets the same deadline as a running sandbox's (`idleTtlSeconds` is never longer than three intervals), so a test can't spot that tick by the deadline: in Docker it is the `POST /ttl` with that value (active ticks `POST /resume`), and on E2B it is the one background command check after the run ended.
-- Pi's `ToolExecutionApi.conversationId` is a number: `String()` it before a schema that takes `ConversationId`.
-- The Docker sandbox has no `pkill`, and a supervisor's command line holds its whole script, newlines included: match `/proc/*/cmdline` with `tr '\0\n' '  '`, as `server/test/background.test.ts` does.
-- `waitFor` polls every 25 ms, which hides logic that depends on how far apart checks are. When a rule counts time between looks (silence, staleness), test it with one look after a long wait too, as the background silence tests do.
-- All Docker tests share one sandbox container with a memory limit, and each background command's Node supervisor takes about 20 MB. `lifecycleRig().close()` deletes the rig's sandboxes, which kills what still runs there; a rig closed any other way leaks processes until the container runs out of memory and every later test fails. A failed run ends with that container's state and last log lines: exit 137 means it ran out of memory, anything else that it crashed.
-- In Docker a sandbox reaches the internet only through the double's HTTPS proxy. Give `gitServer` an `elsewhere` handler to answer for made-up hosts; the fake GitHub answers for `github.com` and everything under it, so a test can use plain `git clone https://github.com/…` and `gh`.
-- The fake GitHub has no real GraphQL, so `gh pr create` and other `gh` commands that use GraphQL are proven only by `bun run test --github`. Docker tests drive pull requests with `gh api` REST calls.
-- Real sandboxes get a new tool such as `gh` only after the E2B template is rebuilt (`bun run --cwd server e2b:template`); the Docker test image has it as soon as the `Dockerfile` changes.
-- An E2B template's `setEnvs` reaches only the build, never a sandbox's commands. E2B runs each command in a login shell, so a variable for commands goes in a file under `/etc/profile.d/`.
-- Those profile files run in E2B's build steps too, as root and each on a machine of its own. One that links to something only that machine has fails the build at its last step (`error packing CA cert bundle`), and the reason shows only with `defaultBuildLogger({ minLevel: 'debug' })`.
-- E2B's `updateNetwork` replaces a sandbox's whole network config, so always send every host's headers, and it fails on a paused sandbox as if it were deleted. `*.github.com` doesn't cover `github.com`, and Git needs `Basic` there: a `Bearer` header breaks clones of gists.
-- Code mode saves a script's result in its own Pi record (`CodemodeRunDoc`) before `afterTool` runs, and Pi keeps every write in its history: change what a script outputs in the wrapped sandbox (`server/src/tools/scripts.ts`), never by rewriting the record afterwards.
-- The test image copies the source when it is built: before running one file with `docker compose run --rm tests …`, run `docker compose build sandbox`, or the run uses old code.
-- Pi's admission order is not run order: a steer admitted after a waiting follow-up is placed first, and an input taken back while it waited never gets an `entry`. To find the run that ended last, take the input submission with the highest `entry`, as `lastPlaced` in `server/src/sessions/messages.ts` does, never the newest submission or the current-message pointer.
-- knip knows only the entries `knip.json` names. A file under `server/test/` that only Compose or a script runs (`test/sandbox.ts`) must be listed there, or knip calls it and everything it imports unused.
-- Timing flakes in the Docker suite come from disk load more than CPU: every commit is flushed to disk. To reproduce one, run fsync writers in the Docker VM beside the test (`docker run -d --rm --name io alpine sh -c 'while :; do dd if=/dev/zero of=/tmp/io bs=1M count=16 conv=fsync; done'`), and starve the test process with an override file that sets `cpus: 0.5` on `tests`, passed as `COMPOSE_FILE=compose.yaml:<override> bun run test`. Stop the writers with `docker rm -f io` when you finish.
-- Both kinds of database must keep `PRAGMA synchronous = FULL`. SQLite's usual setting with WAL, and Pi's default, may lose the newest commits in a power cut, and a lost command record means Pi runs that command again (`specs/Commands.CommitLost.cfg`).
-- Bun loads an imported `.md` file as HTML: import a prompt `with { type: 'text' }`.
-- In tests, `rig.expire()` runs the sweep and waits for it. `services.start()` would also start the hourly one, so the test server starts only the sessions.
+**Pi**
+
+- `ConversationView.entries` is a window over the newest entries. Pass `STREAM_WINDOW` to every `watch()`: Pi's default holds less than a page.
+- Admission order isn't run order. The run that ended last is the input with the highest `entry` (`lastPlaced` in `core/pi-harness.ts`).
+- A partial answer reaches `pi.live` only 100 ms after its first content. On Sonnet and Opus, an answer after a tool result arrives in one piece, so test live streaming on a message that needs no tool.
+- A fork copies the agent's configuration and starts everything else empty. Entry IDs only grow, across a session's conversations.
+- `ToolExecutionApi.conversationId` is a number: `String()` it before `ConversationId`.
+- Code mode saves a script's result before `afterTool` runs. Change the output in the wrapped sandbox (`tools/scripts.ts`), never the record.
+- Upgrading Pi can change stored chats one way. First open a copy of chats written by the deployed version: one compacted, cut off mid-answer, running a command, failed, and rewound.
+
+**E2B**
+
+- A new tool reaches sandboxes only after the template is rebuilt (`bun run --cwd server e2b:template`).
+- `setEnvs` reaches only the build. A variable for commands goes in a file under `/etc/profile.d/`, which also runs in the build steps.
+- `updateNetwork` replaces every rule, and fails on a paused sandbox as if it were deleted. `*.github.com` doesn't cover `github.com`, and Git needs `Basic`.
+- Its logs keep command text and `envs`, but not files. No value goes into a command.
+- Wiping a data folder gives the server a new ID, so its old sandboxes are never swept: delete them by hand.
+
+**Docker double**
+
+- It has no `pkill`: match `/proc/*/cmdline`, as `server/test/commands/background.test.ts` does.
+- It reaches the internet only through its own proxy. The fake GitHub answers for `github.com`, but has no GraphQL, so `gh pr create` is proven only by `--github`.
+- `knip.json` must list a test file that only Compose or a script runs.
+
+**Bun**
+
+- It loads an imported `.md` as HTML: import a prompt `with { type: 'text' }`.

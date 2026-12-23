@@ -1,19 +1,13 @@
-/**
- * Path: server/src/sessions/registry.ts
- * Used by: server/src/services.ts.
- * Purpose: Every session's one controller: made when the session is first used or has work left from before a restart, and removed when the session is deleted.
- */
-
 import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { Session } from '@cloud-swe/protocol';
-import type { SessionCreation } from '@cloud-swe/protocol/storage';
 
-import { attachmentsRoot } from '../attachments.ts';
-import { logFault, type Result } from '../errors.ts';
+import { attachmentsRoot } from '../images/attachments.ts';
+import { logFault, type Result } from '../lib/errors.ts';
+import type { SessionCreation } from '../sandboxes/store.ts';
 import { SessionController } from './controller.ts';
-import { type SessionDeps, sessionsRoot } from './host.ts';
+import { type SessionDeps, sessionsRoot } from './session-host.ts';
 
 export class Sessions {
   private readonly deps: SessionDeps;
@@ -89,7 +83,7 @@ export class Sessions {
       try {
         if (await this.controller(id).remove(cutoff)) this.controllers.delete(id);
       } catch (error) {
-        if (error instanceof Error) logFault('Session deletion failed', error, id);
+        logFault('Session deletion failed', error, id);
       }
     }
   }

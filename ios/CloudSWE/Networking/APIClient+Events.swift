@@ -18,13 +18,12 @@ nonisolated extension APIClient {
     /// when an event of a known kind doesn't decode, or the mapped `ServiceError` for a status other than 200. It
     /// never reconnects. Ending the consumer's task, or dropping the stream, closes the connection.
     func events(of conversation: ConversationRef, resume: StreamResume) -> AsyncThrowingStream<StreamMessage, any Error> {
-        var call = Call(.get, ["v1", "sessions", conversation.session.rawValue,
-                               "conversations", conversation.conversation.rawValue, "events"])
+        var call = Call(.get, Self.conversationPath(conversation, "events"))
         var lastEventID: String?
         switch resume {
         case .fresh: break
         case .lastEventID(let id): lastEventID = id
-        case .after(let entry): call.query = EventsQuery(after: entry).queryItems
+        case .after(let entry): call.query = ["after": entry.rawValue]
         }
         let (stream, continuation) = AsyncThrowingStream<StreamMessage, any Error>.makeStream()
         let task = Task {

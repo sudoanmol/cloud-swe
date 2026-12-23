@@ -1,8 +1,6 @@
-/**
- * Path: scripts/test.mjs
- * Used by: package.json (bun run test).
- * Purpose: Runs the test suite in Docker Compose; each flag swaps one double for the real service (--e2b: billed E2B sandboxes, --github: real GitHub on the scratch repository, --anthropic, --google, --openai: that provider's billed real models), and flags compose. Refuses to start while another checkout's run is up.
- */
+// Runs the test suite in Docker Compose; each flag swaps one double for the real service (--e2b: billed E2B sandboxes,
+// --github: real GitHub on the scratch repository, --anthropic, --google, --openai: that provider's billed real
+// models), and flags compose. Given test files, runs only those. Refuses to start while another checkout's run is up.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -17,10 +15,14 @@ const FLAGS = {
   '--openai': { needs: ['OPENAI_API_KEY'] },
 };
 
-const flags = new Set(process.argv.slice(2));
+const args = process.argv.slice(2);
+const files = args.filter((arg) => arg.endsWith('.test.ts'));
+const flags = new Set(args.filter((arg) => !files.includes(arg)));
 
 if ([...flags].some((flag) => !Object.hasOwn(FLAGS, flag))) {
-  throw new Error('Usage: bun run test [--e2b] [--github] [--anthropic] [--google] [--openai]');
+  throw new Error(
+    'Usage: bun run test [--e2b] [--github] [--anthropic] [--google] [--openai] [server/test/<folder>/<name>.test.ts …]',
+  );
 }
 
 const env = { ...process.env, WORKSPACE_BACKEND: 'docker', GITHUB_BACKEND: 'fake' };
@@ -61,8 +63,15 @@ try {
 
   if (built.error) throw built.error;
 
+  // Without files, the image's own command runs every suite.
+  const paths = files.map((file) => file.replace(/^server\//, './'));
+  const inServer = files.length > 0 ? ['--workdir', '/app/server'] : [];
+  const only = files.length > 0 ? ['bun', 'test', '--parallel', '--timeout', '120000', ...paths] : [];
+
   const result =
-    built.status === 0 ? spawnSync('docker', [...compose, 'run', '--rm', 'tests'], { stdio: 'inherit', env }) : built;
+    built.status === 0
+      ? spawnSync('docker', [...compose, 'run', '--rm', ...inServer, 'tests', ...only], { stdio: 'inherit', env })
+      : built;
 
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;

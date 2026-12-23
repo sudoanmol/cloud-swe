@@ -4,13 +4,9 @@ import Foundation
 
 /// Values for the stream tests, each built from a file in `protocol/fixtures`, so they stay what the server sends.
 nonisolated enum ConversationSamples {
-    static func fixture<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
-        try JSONDecoder.cloudSWE.decode(type, from: Fixtures.data(name))
-    }
-
     /// `Snapshot.json`: conversation `1`, entries 3, 4 and 5, a cursor to older ones and a live layer.
     static func snapshot() throws -> Snapshot {
-        try fixture(Snapshot.self, "Snapshot.json")
+        try fixture("Snapshot.json", as: Snapshot.self)
     }
 
     /// A snapshot of `conversation` holding `entries`, with the fixture's live layer unless given one.
@@ -32,15 +28,17 @@ nonisolated enum ConversationSamples {
 
     /// `Session.json` with another active conversation and title.
     static func session(active: String = "1", title: String = "Fix the login bug") throws -> Session {
-        var fields = try objectFixture("Session.json")
+        guard case .object(var fields) = try fixture("Session.json", as: JSONValue.self) else {
+            throw SampleError.wrongKind
+        }
         fields["activeConversationId"] = .string(active)
         fields["title"] = .string(title)
-        return try reencode(.object(fields), as: Session.self)
+        return try JSONDecoder.cloudSWE.decode(Session.self, from: JSONEncoder.cloudSWE.encode(JSONValue.object(fields)))
     }
 
     /// `SessionEvent.live.json`'s live layer.
     static func live() throws -> LiveState {
-        guard case .live(let live) = try fixture(SessionEvent.self, "SessionEvent.live.json") else {
+        guard case .live(let live) = try fixture("SessionEvent.live.json", as: SessionEvent.self) else {
             throw SampleError.wrongKind
         }
         return live
@@ -48,19 +46,17 @@ nonisolated enum ConversationSamples {
 
     /// `Entry.message.json` under another ID and text.
     static func message(_ id: String, _ text: String = "Next") throws -> Entry {
-        let base = try fixture(Entry.self, "Entry.message.json")
+        let base = try fixture("Entry.message.json", as: Entry.self)
         let body = Entry.Message(role: Open(.user), content: [.text(text)], status: Open(.committed))
         return Entry(id: EntryID(id), createdAt: base.createdAt, body: .message(body))
     }
 
     /// `Entry.tool.json` under another ID, with `outcome`.
     static func tool(_ id: String, _ outcome: ToolOutcome) throws -> Entry {
-        let base = try fixture(Entry.self, "Entry.tool.json")
+        let base = try fixture("Entry.tool.json", as: Entry.self)
         guard case .tool(let tool) = base.body else { throw SampleError.wrongKind }
         let changed = ToolActivity(
             toolCallId: ToolCallID("toolu_\(id)"),
-            parentToolCallId: tool.parentToolCallId,
-            taskId: tool.taskId,
             name: tool.name,
             arguments: tool.arguments,
             outcome: outcome,
@@ -74,21 +70,12 @@ nonisolated enum ConversationSamples {
 
     /// `ToolOutcome.uncertain.json`.
     static func uncertain() throws -> ToolOutcome {
-        try fixture(ToolOutcome.self, "ToolOutcome.uncertain.json")
+        try fixture("ToolOutcome.uncertain.json", as: ToolOutcome.self)
     }
 
     /// An event kind this app doesn't know, as a newer server might send.
     static func unknownEvent() throws -> SessionEvent {
         try JSONDecoder.cloudSWE.decode(SessionEvent.self, from: Data(#"{"kind":"future","value":1}"#.utf8))
-    }
-
-    private static func objectFixture(_ name: String) throws -> [String: JSONValue] {
-        guard case .object(let fields) = try fixture(JSONValue.self, name) else { throw SampleError.wrongKind }
-        return fields
-    }
-
-    private static func reencode<T: Decodable>(_ value: JSONValue, as type: T.Type) throws -> T {
-        try JSONDecoder.cloudSWE.decode(type, from: JSONEncoder.cloudSWE.encode(value))
     }
 
     enum SampleError: Error { case wrongKind }

@@ -1,0 +1,137 @@
+// The client of the Docker test double (server/test/support/sandbox.ts), which stands in for E2B in `bun run test`.
+
+import { WorkspaceId } from '@cloud-swe/protocol';
+import { z } from 'zod';
+
+import { isRefusal, WorkspaceError } from './errors.ts';
+import {
+  checkFileSize,
+  FileContent,
+  type HostHeaders,
+  type Provider,
+  type ProviderKeys,
+  RemoteFileInfo,
+  type SandboxApi,
+  statusError,
+} from './provider.ts';
+
+export const DockerWorkspaceInfo = z.strictObject({ state: z.enum(['running', 'starting', 'stopped']) });
+
+// Large enough for a changes read, which reads back at most 3 MB of Git's answer, file records and patches together.
+export const DockerExecResult = z.strictObject({ exitCode: z.int(), stdout: z.string().max(4_194_304) });
+
+// Like E2B's metadata, the double keeps which installation created a workspace; one made without it carries none.
+export const DockerCreate = z.strictObject({ installationId: z.string().optional() });
+
+export const DockerListed = z.array(
+  z.strictObject({ sandboxId: WorkspaceId, installationId: z.string(), startedAt: z.number() }),
+);
+
+type Method = 'GET' | 'PUT' | 'POST' | 'DELETE';
+
+type Body =
+  | { ttlSeconds: number }
+  | { installationId: string }
+  | { path: string; content?: string }
+  | { command: string; timeoutMs?: number }
+  | { headers: HostHeaders };
+
+async function send(env: ProviderKeys, method: Method, path: string, signal: AbortSignal, body?: Body) {
+  if (!env.DOCKER_SANDBOX_URL || !env.DOCKER_SANDBOX_TOKEN) throw new WorkspaceError('configuration');
+
+  return fetch(new URL(path, env.DOCKER_SANDBOX_URL), {
+    method,
+    headers: { Authorization: `Bearer ${env.DOCKER_SANDBOX_TOKEN}`, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+    signal,
+  });
+}
+
+/** Asks about one workspace or changes it, and returns its state. */
+async function workspaceState(
+  env: ProviderKeys,
+  method: Method,
+  sandboxId: string,
+  signal: AbortSignal,
+  route = '',
+  body?: Body,
+) {
+  if (!WorkspaceId.safeParse(sandboxId).success) throw new WorkspaceError('invalid_response');
+  const response = await send(env, method, `/workspaces/${sandboxId}${route}`, signal, body);
+
+  if (response.status === 404) return 'deleted' as const;
+
+  if (!response.ok) throw new WorkspaceError(isRefusal(response.status) ? 'refused' : 'unavailable');
+
+  return DockerWorkspaceInfo.parse(await response.json()).state;
+}
+
+const setDeadline =
+  (route: '/ttl' | '/resume'): Provider['renew'] =>
+  async (env, sandboxId, ttlSeconds, signal) => {
+    if ((await workspaceState(env, 'POST', sandboxId, signal, route, { ttlSeconds })) === 'deleted')
+      throw new WorkspaceError('expired');
+  };
+
+function open(env: ProviderKeys, sandboxId: string): SandboxApi {
+  async function request(route: string, signal: AbortSignal, body?: Body) {
+    const response = await send(env, body ? 'POST' : 'GET', `/workspaces/${sandboxId}${route}`, signal, body);
+
+    if (!response.ok) throw statusError(response.status);
+
+    return response;
+  }
+
+  const get = (route: string, path: string, signal: AbortSignal) =>
+    request(`${route}?path=${encodeURIComponent(path)}`, signal);
+
+  return {
+    readText: async (path, signal) => FileContent.parse(await (await get('/file', path, signal)).json()).content,
+    readBytes: async (path, signal) => new Uint8Array(await (await get('/bytes', path, signal)).arrayBuffer()),
+    write: async (path, content, signal) => {
+      checkFileSize(content);
+      await request('/file', signal, { path, content });
+    },
+    mkdir: async (path, signal) => {
+      await request('/directory', signal, { path });
+    },
+    info: async (path, signal) => RemoteFileInfo.parse(await (await get('/info', path, signal)).json()),
+    dispatch: async (command, signal) => {
+      await request('/commands', signal, { command });
+    },
+    exec: async (command, timeoutMs) => {
+      const response = await request('/exec', AbortSignal.timeout(timeoutMs + 5000), { command, timeoutMs });
+
+      return DockerExecResult.parse(await response.json());
+    },
+    setHeaders: async (headers) => {
+      await request('/headers', AbortSignal.timeout(10_000), { headers });
+    },
+  };
+}
+
+export const docker: Provider = {
+  // The double's create is idempotent itself, so there is nothing to recover.
+  recover: async () => null,
+  // It names each workspace directory by its app workspace ID.
+  async create(env, { workspaceId }, installationId, signal) {
+    await workspaceState(env, 'PUT', workspaceId, signal, '', { installationId });
+
+    return workspaceId;
+  },
+  async list(env, installationId, signal) {
+    const path = `/workspaces?installationId=${encodeURIComponent(installationId)}`;
+    const response = await send(env, 'GET', path, signal);
+
+    if (!response.ok) throw new WorkspaceError('unavailable');
+
+    return DockerListed.parse(await response.json());
+  },
+  inspect: (env, sandboxId, signal) => workspaceState(env, 'GET', sandboxId, signal),
+  renew: setDeadline('/ttl'),
+  resume: setDeadline('/resume'),
+  async delete(env, sandboxId, signal) {
+    await workspaceState(env, 'DELETE', sandboxId, signal);
+  },
+  open,
+};

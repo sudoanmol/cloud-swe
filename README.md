@@ -1,18 +1,14 @@
 # cloud-swe
 
-A personal coding agent you can run from anywhere. Sessions run [Pi](https://github.com/earendil-works/pi) on one small server of your own, with one E2B sandbox per session, and you'll follow and control them from a clean iOS app instead of a terminal.
-
-**Status:** the server works end to end. The iPhone app in `ios/` is built on top of it: it signs in with GitHub, starts and follows chats, answers the agent's questions and secret requests, and shows each chat's work log, changes and files.
-
-## Architecture
+A personal coding agent you can run from anywhere. Each chat runs [Pi](https://github.com/earendil-works/pi) on a small server of your own, with an E2B sandbox to itself, and you follow and steer it from a native iPhone app.
 
 ```mermaid
 flowchart TD
     Client["iPhone app"]
-    Server["Your server, one Bun process<br/>sign-in, API, one Pi loop per session"]
-    Disk["SQLite and image files<br/>sessions, history, encrypted keys"]
+    Server["Your server, one Bun process<br/>sign-in, API, one Pi loop per chat"]
+    Disk["SQLite and image files<br/>chats, history, encrypted keys"]
     Models["Anthropic, Google or OpenAI"]
-    Sandbox["E2B sandbox, one per session"]
+    Sandbox["E2B sandbox, one per chat"]
     GitHub["GitHub"]
 
     Client -- "HTTPS and live stream, over Tailscale only" --> Server
@@ -22,21 +18,20 @@ flowchart TD
     Sandbox -- "Git and gh; E2B adds the token on the way out" --> GitHub
 ```
 
-## What's next
+It is one person's server: one GitHub account can sign in, and every device signed in sees the same chats.
 
-Open work is tracked in the [Cloud SWE project on Linear](https://linear.app/anmol-hurkat/project/cloud-swe-50d5dc866033), one issue per item:
+## Set it up
 
-- **Todo:** wanted, not started.
-- **Backlog:** parked, left out on purpose for now.
+1. **A GitHub App,** at <https://github.com/settings/apps/new>, installed on the repositories agents may use.
+   - Callback URL: `<APP_URL>/v1/auth/callback/github`. Leave "Request user authorization during installation" off, and the webhook off.
+   - Repository permissions: Contents and Pull requests read and write. Add what else agents should reach with `gh`, such as Issues or Actions.
+   - Nothing an agent does on GitHub asks you first. These permissions, the repositories you pick and your branch rules are the only limits, so put a ruleset on `main`.
+2. **An E2B account.** Build the sandbox template once: `bun run --cwd server e2b:template`.
+3. **The settings,** described in [`.env.example`](.env.example). Copy it to `.env` for a local server (`bun install`, then `bun run dev`), or follow [`deploy/README.md`](deploy/README.md) for a real one.
+4. **The app:** [`ios/AGENTS.md`](ios/AGENTS.md) says how to build it and put it on a phone.
 
-What is already built, and how each part was tested, is in [`docs/mvp.md`](docs/mvp.md).
+To call the API yourself, sign in at `<APP_URL>/v1/auth/login` in a browser and use the token it shows as `Authorization: Bearer <token>`.
 
-## Docs
+## Find your way
 
-| Doc                                                  | Holds                                                                          |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------ |
-| [`docs/architecture.md`](docs/architecture.md)       | Design, security boundaries and dated decisions                                |
-| [`docs/mvp.md`](docs/mvp.md)                         | Detailed scope and status                                                      |
-| [`docs/infra-decisions.md`](docs/infra-decisions.md) | Credentials, secrets, providers and the test results                           |
-| [`docs/effect.md`](docs/effect.md)                   | Where Effect is used                                                           |
-| [`AGENTS.md`](AGENTS.md)                             | Rules for the whole repo; `protocol/`, `server/` and `ios/` each add their own |
+[`AGENTS.md`](AGENTS.md) says where everything is and which rules apply. [`docs/architecture.md`](docs/architecture.md) explains how it works, and [`docs/decisions.md`](docs/decisions.md) why. Open work is in the [Linear project](https://linear.app/anmol-hurkat/project/cloud-swe-50d5dc866033).

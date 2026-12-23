@@ -1,0 +1,289 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { setTimeout } from 'node:timers/promises';
+
+import { branchSuffix } from '../../src/git/repos.ts';
+import { sandboxTtls } from '../../src/sandboxes/settings.ts';
+import { NOTICE_KIND } from '../../src/sessions/notice.ts';
+import { commandStarted, hold, lifecycleRig } from '../support/lifecycle-rig.ts';
+import { modelAnswer } from '../support/model-answer.ts';
+import { model, waitFor } from '../support/rig.ts';
+import { commandProgress } from '../support/sandbox-reader.ts';
+import { DockerTtl } from '../support/sandbox-tools.ts';
+
+const KEEPALIVE = {
+  KEEPALIVE_INTERVAL_SECONDS: '1',
+  SANDBOX_STATE_CACHE_MS: '200',
+  COMMAND_RECONCILE_MS: '500',
+};
+
+const { active: ACTIVE_TTL, idle: IDLE_TTL } = sandboxTtls({
+  KEEPALIVE_INTERVAL_SECONDS: Number(KEEPALIVE.KEEPALIVE_INTERVAL_SECONDS),
+});
+
+const NOTICE = 'Your previous sandbox was deleted after a long period of inactivity';
+
+const occurrences = (text: string, part: string) => text.split(part).length - 1;
+
+test('keep-alive renews while a run is active, then shortens the deadline once when it ends so the sandbox stops', async () => {
+  await using rig = await lifecycleRig(KEEPALIVE);
+
+  const session = await rig.create();
+  const id = session.workspace.id;
+
+  // The double pauses a sandbox at its deadline, as E2B does. Only the run's resumes keep this one going past 2 s.
+  await rig.sandbox(id, '/ttl', JSON.stringify({ ttlSeconds: 2 }));
+  let failed = false;
+
+  rig.setIntercept(({ path, body }) => {
+    if (!path.endsWith('/ttl') || !body.includes(`"ttlSeconds":${IDLE_TTL}`) || failed) return undefined;
+    failed = true;
+
+    return new Response('boom', { status: 503 });
+  });
+
+  await rig.run(session.id, 'run', rig.bash('sleep 4; printf alive'));
+  assert.match(rig.lastOutput(), /alive/);
+
+  const ttls = async (route: RegExp) =>
+    rig.requests('POST', route).map(({ body }) => DockerTtl.parse(JSON.parse(body)).ttlSeconds);
+
+  const resumes = await ttls(/\/resume$/);
+  assert.ok(resumes.length >= 3 && resumes.every((ttl) => ttl === ACTIVE_TTL), 'resumed every second while active');
+
+  // The final renewal fails once and is retried by the same job.
+  await waitFor(
+    () => ttls(/\/ttl$/),
+    (list) => list.filter((ttl) => ttl === IDLE_TTL).length >= 2,
+  );
+  const list = await ttls(/\/ttl$/);
+  assert.deepEqual(list.slice(-2), [IDLE_TTL, IDLE_TTL]);
+
+  // A quiet period: the keep-alive job must not renew again.
+  await setTimeout(1500);
+  assert.equal((await ttls(/\/ttl$/)).length, list.length, 'the job stops once the deadline is set');
+  assert.equal((await ttls(/\/resume$/)).length, resumes.length, 'and resumes nothing after the run');
+  assert.equal(
+    await waitFor(
+      () => rig.boxState(id),
+      (state) => state === 'stopped',
+    ),
+    'stopped',
+    'idle stops it',
+  );
+});
+
+test('a sandbox paused mid-run keeps its command, which the run resumes; a paused idle sandbox shows stopped and the next message resumes it', async () => {
+  await using rig = await lifecycleRig(KEEPALIVE);
+
+  const session = await rig.create();
+  const id = session.workspace.id;
+  await rig.accepted(await rig.send(session.id, 'go', undefined, rig.bash('printf started; sleep 3; printf survived')));
+  // The command runs before the sandbox stops under it.
+  await commandStarted(rig);
+  const before = rig.requests('POST', /\/resume$/).length;
+  await rig.sandbox(id, '/stop', '{}');
+
+  const done = await rig.settled(session.id);
+  assert.equal(done.run.kind, 'completed');
+  const result = rig.lastResult();
+  assert.equal(result?.isError, false);
+  assert.match(result?.output ?? '', /started[\s\S]*survived/, 'the command continued where it paused');
+  assert.ok(rig.requests('POST', /\/resume$/).length > before, 'the active run resumed the sandbox');
+
+  // Once the keep-alive has seen the run end, nothing resumes the sandbox until the next message.
+  await waitFor(
+    async () => rig.requests('POST', /\/ttl$/).length,
+    (count) => count >= 1,
+  );
+  await rig.sandbox(id, '/stop', '{}');
+
+  // Reads cache the sandbox's state for 200 ms here (SANDBOX_STATE_CACHE_MS), so a silent pause shows after that.
+  await waitFor(
+    () => rig.session(session.id),
+    (s) => s.workspace.state === 'stopped',
+  );
+  const resumed = rig.requests('POST', /\/resume$/).length;
+
+  // Hold the resume, so the sandbox stays starting for as long as the test looks.
+  const resume = hold('request', ({ method, path }) => method === 'POST' && path.endsWith('/resume'));
+  rig.setIntercept(resume.intercept);
+  const pending = rig.send(session.id, 'again', undefined, rig.bash('printf resumed'));
+
+  // The resuming sandbox is reported as starting.
+  try {
+    await waitFor(
+      () => rig.session(session.id),
+      (s) => s.workspace.state === 'starting',
+    );
+  } finally {
+    resume.release();
+  }
+
+  await rig.accepted(await pending);
+  await waitFor(
+    () => rig.session(session.id),
+    (s) => s.run.kind === 'completed',
+  );
+  assert.match(rig.lastOutput(), /resumed/);
+  assert.equal((await rig.session(session.id)).workspace.state, 'running');
+  assert.ok(rig.requests('POST', /\/resume$/).length > resumed);
+  assert.ok(
+    rig.bodies.every((body) => !body.includes(NOTICE)),
+    'an ordinary resume carries no notice',
+  );
+});
+
+test('a deleted sandbox is replaced once, the model gets one notice that clients never see, and retries do not provision twice', async () => {
+  await using rig = await lifecycleRig();
+
+  const session = await rig.create();
+  const oldId = session.workspace.id;
+  const url = 'https://github.com/octo/one';
+  rig.store(session.id).saveRepos([{ url, path: 'one', base: true }]);
+
+  await rig.expire(oldId);
+  assert.equal(await rig.boxState(oldId), 'deleted');
+  assert.equal((await rig.session(session.id)).workspace.state, 'deleted');
+
+  const operationId = crypto.randomUUID();
+
+  const [one, two] = await Promise.all([
+    rig.send(session.id, 'continue', operationId),
+    rig.send(session.id, 'continue', operationId),
+  ]);
+
+  const receipt = await rig.accepted(one);
+  assert.deepEqual(await rig.accepted(two), receipt);
+  await waitFor(
+    () => rig.session(session.id),
+    (s) => s.run.kind === 'completed',
+  );
+
+  const replaced = await rig.session(session.id);
+  assert.notEqual(replaced.workspace.id, oldId);
+  assert.equal(replaced.workspace.state, 'running');
+  assert.equal(await rig.boxState(replaced.workspace.id), 'running');
+  assert.equal(rig.creates().length, 2, 'one creation and one replacement');
+
+  const carrying = rig.bodies.filter((body) => body.includes(NOTICE));
+  assert.equal(carrying.length, 1);
+  assert.equal(occurrences(carrying[0] ?? '', NOTICE), 1);
+  const branches = `${url} at one, session branches cloud-swe/*-${branchSuffix(session.id)}`;
+  assert.ok(carrying[0]?.includes(branches), 'the notice says where pushed work is');
+
+  for (const text of [JSON.stringify(await rig.snapshot(session.id)), JSON.stringify(await rig.history(session.id))]) {
+    assert.ok(!text.includes(NOTICE), 'the notice never reaches a client view');
+  }
+
+  const entries = (await rig.history(session.id)).entries;
+  assert.equal(entries.filter((e) => e.kind === 'native' && e.nativeKind === NOTICE_KIND).length, 1);
+  const users = entries.flatMap((e) => (e.kind === 'message' && e.role === 'user' ? [e.content] : []));
+  assert.deepEqual(users, [[{ kind: 'text', text: 'continue' }]], 'the user message is exactly what was sent');
+
+  // A retry of the admitted message is a receipt lookup, and ordinary follow-ups carry no second notice.
+  const bodies = rig.bodies.length;
+  assert.deepEqual(await rig.accepted(await rig.send(session.id, 'continue', operationId)), receipt);
+  assert.equal(rig.bodies.length, bodies);
+  await rig.accepted(await rig.send(session.id, 'and more'));
+  await waitFor(
+    () => rig.session(session.id),
+    (s) => s.run.kind === 'completed' && rig.bodies.length > bodies,
+  );
+  assert.equal(rig.creates().length, 2);
+  assert.equal(
+    (await rig.history(session.id)).entries.filter((e) => e.kind === 'native' && e.nativeKind === NOTICE_KIND).length,
+    1,
+  );
+});
+
+test('an orphaned command is stopped by the reconcile job after a restart, with no client request', async () => {
+  await using rig = await lifecycleRig({
+    COMMAND_STOP_MS: '1500',
+    COMMAND_SILENCE_MS: '2500',
+  });
+
+  const session = await rig.create();
+  let restarted = false;
+
+  // Every stop marker fails until the old server is gone, so only the restarted server can stop the command.
+  rig.setIntercept(({ path, body }) =>
+    !restarted && path.endsWith('/file') && body.includes('.cancel')
+      ? new Response('sandbox unreachable', { status: 503 })
+      : undefined,
+  );
+
+  // Never ends on its own, so only a stop can end it.
+  const started = await rig.accepted(
+    await rig.send(session.id, 'go', undefined, rig.bash('printf started; sleep infinity')),
+  );
+
+  // The command runs in the sandbox before it is cancelled.
+  const identity = await commandStarted(rig);
+
+  const cancelled = await rig.cancel(session.id, started.runId);
+
+  assert.equal(cancelled.status, 503, 'the stop marker could not be written, so the command is orphaned');
+
+  await rig.restart(async () => {
+    restarted = true;
+  });
+
+  const final = await waitFor(
+    () => commandProgress(identity),
+    (value) => value?.kind === 'exited',
+  );
+
+  assert.equal(final?.kind === 'exited' ? final.termination : final?.kind, 'cancelled');
+});
+
+test('a message for a running sandbox never shows it as starting while the server checks it', async () => {
+  await using rig = await lifecycleRig();
+
+  const session = await rig.create();
+
+  // The message's admission asks the provider whether the sandbox runs; hold that answer.
+  const check = hold('request', ({ method, path }) => method === 'GET' && /^\/workspaces\/[^/]+$/.test(path));
+  rig.setIntercept(check.intercept);
+  const sending = rig.send(session.id, 'go');
+  await check.held();
+  const during = (await rig.session(session.id)).workspace.state;
+  check.release();
+  await rig.accepted(await sending);
+  await rig.settled(session.id);
+
+  // The sandbox is up while the first clone runs in it, so a message that arrives must not show it as `starting`.
+  assert.equal(during, 'running');
+});
+
+test('a tool call during a run resumes a sandbox the server has seen stopped, instead of failing', async () => {
+  await using rig = await lifecycleRig({ SANDBOX_STATE_CACHE_MS: '200' });
+
+  const session = await rig.create();
+  let calls = 0;
+
+  rig.setAnswer(async () => {
+    calls++;
+
+    if (calls === 1) return modelAnswer(model.id, [rig.bash('printf one')]);
+
+    if (calls === 2) {
+      // Paused between keep-alive ticks, and seen by a read before the next tool call.
+      await rig.sandbox(session.workspace.id, '/stop', '{}');
+      await waitFor(
+        () => rig.session(session.id),
+        (s) => s.workspace.state === 'stopped',
+      );
+
+      return modelAnswer(model.id, [rig.bash('printf two')]);
+    }
+
+    return modelAnswer(model.id);
+  });
+
+  await rig.run(session.id, 'go');
+  const result = rig.lastResult();
+  assert.equal(result?.isError, false);
+  assert.match(result?.output ?? '', /two/);
+  assert.equal(await rig.boxState(session.workspace.id), 'running');
+});

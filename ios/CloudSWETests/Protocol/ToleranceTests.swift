@@ -3,25 +3,25 @@ import Testing
 
 @testable import CloudSWE
 
-/// A newer server may add an enum value or a union variant. The app keeps it, with its raw value, and encodes it back
-/// unchanged.
+/// A newer server may add an enum value or a union variant. The app keeps its raw value and reads the rest as usual.
 struct ToleranceTests {
-    private let session = "0b9a5c1e-7d2f-4e8a-9b3c-5d6e7f8a9b0c"
     private let run = "3e4f5a6b-7c8d-4e9f-8a1b-2c3d4e5f6a7b"
     private let at = "2026-11-16T09:30:00.000Z"
 
-    /// Decodes `text`, checks the result, and checks it encodes back to the same JSON.
-    private func roundTrip<T: Codable>(_ type: T.Type, _ text: String, _ check: (T) -> Bool) throws {
+    private func reads<T: Decodable>(_ type: T.Type, _ text: String, _ check: (T) -> Bool) throws {
         let value = try decode(type, text)
         #expect(check(value), "\(value)")
-        #expect(try encodedJSON(value) == json(text))
     }
 
-    private func isUnknown(_ variant: UnknownVariant, _ tag: String) -> Bool { variant.tag == tag }
+    /// For what the app also keeps on disk: it encodes back to the same JSON.
+    private func roundTrip<T: Codable>(_ type: T.Type, _ text: String, _ check: (T) -> Bool) throws {
+        try reads(type, text, check)
+        #expect(try encodedJSON(decode(type, text)) == json(text))
+    }
 
     @Test func runState() throws {
-        try roundTrip(RunState.self, #"{ "kind": "paused", "runId": "\#(run)", "until": "\#(at)" }"#) {
-            if case .unknown(let variant) = $0 { isUnknown(variant, "paused") } else { false }
+        try reads(RunState.self, #"{ "kind": "paused", "runId": "\#(run)", "until": "\#(at)" }"#) {
+            $0 == .unknown("paused")
         }
         try roundTrip(RunState.self, #"{ "kind": "failed", "runId": "\#(run)", "code": "quota", "message": "Out" }"#) {
             if case .failed(let failure) = $0 { failure.code == .unknown("quota") } else { false }
@@ -29,14 +29,14 @@ struct ToleranceTests {
     }
 
     @Test func entry() throws {
-        try roundTrip(Entry.self, #"{ "id": "9", "createdAt": "\#(at)", "kind": "divider", "label": "Today" }"#) {
-            if case .unknown(let variant) = $0.body { isUnknown(variant, "divider") && $0.id == EntryID("9") } else { false }
+        try reads(Entry.self, #"{ "id": "9", "createdAt": "\#(at)", "kind": "divider", "label": "Today" }"#) {
+            $0.body == .unknown("divider") && $0.id == EntryID("9")
         }
         let message = #"""
             { "id": "4", "createdAt": "\#(at)", "kind": "message", "role": "system", "status": "draft",
               "content": [{ "kind": "text", "text": "Hi" }] }
             """#
-        try roundTrip(Entry.self, message) {
+        try reads(Entry.self, message) {
             if case .message(let body) = $0.body {
                 body.role == .unknown("system") && body.status == .unknown("draft")
             } else { false }
@@ -44,29 +44,29 @@ struct ToleranceTests {
     }
 
     @Test func contentBlock() throws {
-        try roundTrip(ContentBlock.self, #"{ "kind": "audio", "attachmentId": "x" }"#) {
-            if case .unknown(let variant) = $0 { isUnknown(variant, "audio") } else { false }
+        try reads(ContentBlock.self, #"{ "kind": "audio", "attachmentId": "x" }"#) {
+            $0 == .unknown("audio")
         }
-        try roundTrip(ContentBlock.self, #"{ "kind": "image", "attachmentId": "\#(run)", "mediaType": "image/heic" }"#) {
+        try reads(ContentBlock.self, #"{ "kind": "image", "attachmentId": "\#(run)", "mediaType": "image/heic" }"#) {
             if case .image(let image) = $0 { image.mediaType == .unknown("image/heic") } else { false }
         }
     }
 
     @Test func toolOutcome() throws {
-        try roundTrip(ToolOutcome.self, #"{ "kind": "skipped", "reason": "Not needed" }"#) {
-            if case .unknown(let variant) = $0 { isUnknown(variant, "skipped") } else { false }
+        try reads(ToolOutcome.self, #"{ "kind": "skipped", "reason": "Not needed" }"#) {
+            $0 == .unknown("skipped")
         }
     }
 
     @Test func fileContent() throws {
-        try roundTrip(FileContent.self, #"{ "kind": "image", "path": "a.png", "size": 3, "width": 1 }"#) {
-            if case .unknown(let variant) = $0.kind { isUnknown(variant, "image") } else { false }
+        try reads(FileContent.self, #"{ "kind": "image", "path": "a.png", "size": 3, "width": 1 }"#) {
+            $0.kind == .unknown("image")
         }
     }
 
     @Test func sessionEvent() throws {
-        try roundTrip(SessionEvent.self, #"{ "kind": "typing", "who": "agent" }"#) {
-            if case .unknown(let variant) = $0 { isUnknown(variant, "typing") } else { false }
+        try reads(SessionEvent.self, #"{ "kind": "typing", "who": "agent" }"#) {
+            $0 == .unknown("typing")
         }
     }
 
@@ -77,15 +77,15 @@ struct ToleranceTests {
               "questions": [{ "question": "Which?", "header": "Pick", "multiSelect": false,
                               "options": [{ "label": "A", "description": "a" }, { "label": "B", "description": "b" }] }] }
             """#
-        try roundTrip(Question.self, text) {
-            if case .unknown(let variant) = $0.state { isUnknown(variant, "expired") && $0.questions.count == 1 } else { false }
+        try reads(Question.self, text) {
+            $0.state == .unknown("expired") && $0.questions.count == 1
         }
     }
 
     @Test func backgroundCommand() throws {
         let common = #""id": "\#(run)", "command": "pnpm dev", "cwd": "/w", "conversationId": "1", "startedAt": "\#(at)", "checkedAt": null"#
-        try roundTrip(BackgroundCommand.self, "{ \(common), \"state\": \"suspended\" }") {
-            if case .unknown(let variant) = $0.state { isUnknown(variant, "suspended") } else { false }
+        try reads(BackgroundCommand.self, "{ \(common), \"state\": \"suspended\" }") {
+            $0.state == .unknown("suspended")
         }
         let exited = #"{ \#(common), "state": "exited", "exitCode": 1, "termination": "oom", "stoppedBy": null, "endedAt": "\#(at)" }"#
         let value = try decode(BackgroundCommand.self, exited)
@@ -103,7 +103,7 @@ struct ToleranceTests {
     }
 
     @Test func apiErrorCode() throws {
-        try roundTrip(ApiError.self, #"{ "error": { "code": "tea_time", "message": "Later." } }"#) {
+        try reads(ApiError.self, #"{ "error": { "code": "tea_time", "message": "Later." } }"#) {
             $0.error.code == .unknown("tea_time") && $0.error.code.rawValue == "tea_time"
         }
         let known = try decode(ApiError.self, #"{ "error": { "code": "sandbox_limit_reached", "message": "Wait." } }"#)
@@ -115,13 +115,10 @@ struct ToleranceTests {
     }
 
     @Test func otherUnions() throws {
-        try roundTrip(SessionMatch.self, #"{ "field": "message", "snippet": "…the token…" }"#) {
-            if case .unknown(let variant) = $0 { isUnknown(variant, "message") } else { false }
+        try reads(SessionMatch.self, #"{ "field": "message", "snippet": "…the token…" }"#) {
+            $0 == .unknown("message")
         }
-        try roundTrip(UpdatedBy.self, #"{ "kind": "automation", "name": "nightly" }"#) {
-            if case .unknown(let variant) = $0 { isUnknown(variant, "automation") } else { false }
-        }
-        try roundTrip(Workspace.self, #"{ "id": "\#(run)", "state": "hibernating" }"#) {
+        try reads(Workspace.self, #"{ "id": "\#(run)", "state": "hibernating" }"#) {
             $0.state == .unknown("hibernating")
         }
     }

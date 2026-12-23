@@ -1,5 +1,7 @@
 import Foundation
+import SwiftUI
 import Testing
+import UIKit
 
 @testable import CloudSWE
 
@@ -34,7 +36,7 @@ struct InboxRequestsTests {
         let older = question(1, age: 30)
         let newer = question(2, age: 3)
         let decided = Sample.question(
-            id: QuestionID(Sample.uuid(520)), state: .declined(decidedAt: Sample.now))
+            id: QuestionID(Sample.uuid(520)), state: .declined)
         let secret = Sample.secretRequest(createdAt: Sample.ago(minutes: 10))
         let (_, _, inbox) = make([
             chat("Quiet chat", minutesAgo: 1),
@@ -104,28 +106,30 @@ struct InboxRequestsTests {
     }
 
     @Test func anOpenChatsQuestionUpdatesInboxAndRowCountAtOnce() async {
-        let (_, list, inbox) = make([chat("Working", minutesAgo: 1)])
+        let session = chat("Working", minutesAgo: 1)
+        let (_, list, inbox) = make([session])
         await list.chats.refresh()
         await inbox.refresh()
         #expect(inbox.count == 0)
 
         let fresh = question(1)
-        inbox.note(session: list.chats.rows[0].id, questions: [fresh], secretRequests: [])
+        inbox.note(session.changing { $0.questions = [fresh] })
 
         #expect(inbox.items.map(\.id) == [fresh.id.rawValue])
         #expect(inbox.count == 1)
         #expect(list.chats.rows[0].openRequests == 1, "the chat list's row counts it too")
 
         let decided = Question(
-            id: fresh.id, questions: fresh.questions, createdAt: fresh.createdAt, state: .declined(decidedAt: Sample.now))
-        inbox.note(session: list.chats.rows[0].id, questions: [decided], secretRequests: [])
+            id: fresh.id, questions: fresh.questions, createdAt: fresh.createdAt, state: .declined)
+        inbox.note(session.changing { $0.questions = [decided] })
 
         #expect(inbox.count == 0)
         #expect(list.chats.rows[0].openRequests == 0)
     }
 
     @Test func aRefreshThatStartedBeforeANoteDoesNotUndoIt() async {
-        let (service, list, inbox) = make([chat("Working", minutesAgo: 1)])
+        let session = chat("Working", minutesAgo: 1)
+        let (service, list, inbox) = make([session])
         await list.chats.refresh()
         await inbox.refresh()
 
@@ -135,7 +139,7 @@ struct InboxRequestsTests {
         let refreshing = Task { await inbox.refresh() }
         await slow.arrived()
         let fresh = question(1)
-        inbox.note(session: list.chats.rows[0].id, questions: [fresh], secretRequests: [])
+        inbox.note(session.changing { $0.questions = [fresh] })
         slow.release()
         await refreshing.value
 
@@ -208,7 +212,7 @@ struct InboxRequestsTests {
 
         await #expect(throws: ServiceError.noAnswer) { try await list.archive(session.id) }
 
-        try await eventually { inbox.count == 1 }
+        try await waitUntil { inbox.count == 1 }
         #expect(inbox.items.first?.session.id == session.id)
     }
 
@@ -223,7 +227,7 @@ struct InboxRequestsTests {
 
         try await list.unarchive(session.id)
 
-        try await eventually { inbox.count == 1 }
+        try await waitUntil { inbox.count == 1 }
         #expect(inbox.items.map(\.id) == [asked.id.rawValue])
         #expect(list.chats.rows.first { $0.id == session.id }?.openRequests == 1)
     }
@@ -255,6 +259,13 @@ struct InboxRequestsTests {
                 .answerSecretRequest(secret.id, session.id, isDeclined: true, valueLength: 0)
             ])
     }
+
+    @Test func theBadgeUsesTheChatListsCountsUntilTheRequestsLoad() async {
+        let (_, list, inbox) = make([chat("Asks", minutesAgo: 2, questions: [question(1), question(2)])])
+        await list.chats.refresh()
+        #expect(inbox.state.value == nil)
+        #expect(inbox.count == 2)
+    }
 }
 
 @Suite struct ChatDeepLinkTests {
@@ -268,5 +279,38 @@ struct InboxRequestsTests {
         #expect(ChatDeepLink.session(in: URL(string: "com.anmolhurkat.cloudswe:/chat")!) == nil)
         #expect(ChatDeepLink.session(in: URL(string: "com.anmolhurkat.cloudswe:/chat/a/b")!) == nil)
         #expect(ChatDeepLink.session(in: URL(string: "https://example.com/chat/abc")!) == nil)
+    }
+}
+
+@Suite("Inbox screen", .timeLimit(.minutes(1)))
+struct InboxScreenTests {
+    private func inbox(_ service: SampleService) -> OnScreen {
+        let store = SessionListStore(service: service, now: { Sample.now })
+        let requests = InboxRequests(service: service, sessions: store, sleep: { _ in })
+        return OnScreen(
+            InboxScreen(store: store, requests: requests, readState: .sample()).environment(Navigator()))
+    }
+
+    @Test func aRefusedDeclineSaysSoAndStaysInTheInbox() async throws {
+        let service = SampleService(.inbox)
+        service.onNext(.answerSecretRequest, .fail(.refusal(.secretRequestNotFound)))
+        let app = AppModel.sample(service)
+        app.navigator.tab = .inbox
+        // The whole signed-in app, which shows the alert.
+        let screen = OnScreen(AppShell(app: app).environment(\.scenePhase, .active))
+        try await screen.press("Decline")
+        try await screen.wait("the alert") { screen.alert != nil }
+        #expect(screen.alert?.title == "Couldn't decline the request")
+        #expect(screen.alert?.message == "That secret request doesn't exist. It may have been removed.")
+        #expect(app.navigator.path.isEmpty)
+        #expect(service.calls(to: .answerSecretRequest).count == 1)
+    }
+
+    @Test func theChatListsRowsShowWhileTheRequestsLoad() async throws {
+        let service = SampleService(.inbox)
+        service.onEvery(.session, .hold(SampleGate()))
+        let screen = inbox(service)
+        try await screen.find("Loading what needs you")
+        #expect(screen.labels.contains { $0.contains("Bump Pi and rerun codemode tests") })
     }
 }

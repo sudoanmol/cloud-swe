@@ -12,12 +12,8 @@ nonisolated extension SampleService {
     func putEnvironment(_ name: String) async throws -> EnvironmentView {
         try await answer(.putEnvironment(name)) { box in
             if let held = box.state.environments.first(where: { $0.name == name }) { return held }
-            guard name.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,39}/) != nil else {
-                throw ServiceError.refusal(.invalidRequest)
-            }
-            guard box.state.environments.count < EnvironmentLimits.environments else {
-                throw ServiceError.refusal(.environmentLimit)
-            }
+            try require(EnvironmentRules.environmentNameProblem(name) == nil, else: .invalidRequest)
+            try require(box.state.environments.count < EnvironmentLimits.environments, else: .environmentLimit)
             let environment = Sample.environment(name, variables: [:], secrets: [:], at: box.now)
             box.state.environments.append(environment)
             return environment
@@ -26,58 +22,51 @@ nonisolated extension SampleService {
 
     func deleteEnvironment(_ name: String) async throws {
         try await answer(.deleteEnvironment(name)) { box in
-            _ = try box.state.environment(name)
-            box.state.environments.removeAll { $0.name == name }
+            let index = try box.environment(name)
+            box.state.environments.remove(at: index)
         }
     }
 
-    func setVariable(
-        _ key: String, in environment: String, _ request: SetVariableRequest
-    ) async throws -> EnvironmentView {
-        try await answer(.setVariable(key, environment: environment, request)) { box in
-            let now = box.now
-            return try box.state.changeEnvironment(environment) { variables, secrets in
-                guard Sample.isSecretName(key), request.value.utf8.count <= EnvironmentLimits.variableBytes else {
-                    throw ServiceError.refusal(.invalidRequest)
-                }
-                if secrets[key] != nil { throw ServiceError.refusal(.secretNameConflict) }
-                if variables[key] == nil, variables.count >= EnvironmentLimits.variables {
-                    throw ServiceError.refusal(.environmentLimit)
-                }
-                variables[key] = .init(value: request.value, updatedAt: now, updatedBy: .client)
+    func setVariable(_ key: String, in environment: String, to value: String) async throws -> EnvironmentView {
+        try await answer(.setVariable(key, environment: environment, value: value)) { box in
+            try box.changeEnvironment(environment) { held in
+                let problem = EnvironmentRules.nameProblem(key) ?? EnvironmentRules.variableValueProblem(value)
+                try require(problem == nil, else: .invalidRequest)
+                try require(held.networkSecrets[key] == nil, else: .secretNameConflict)
+                let isFull = held.variables.count >= EnvironmentLimits.variables
+                try require(held.variables[key] != nil || !isFull, else: .environmentLimit)
+                held.variables[key] = .init(value: value, updatedAt: held.updatedAt)
             }
         }
     }
 
     func deleteVariable(_ key: String, in environment: String) async throws -> EnvironmentView {
         try await answer(.deleteVariable(key, environment: environment)) { box in
-            try box.state.changeEnvironment(environment) { variables, _ in variables[key] = nil }
+            try box.changeEnvironment(environment) { $0.variables[key] = nil }
         }
     }
 
-    func setNetworkSecret(
-        _ key: String, in environment: String, _ request: SetNetworkSecretRequest
-    ) async throws -> EnvironmentView {
-        let call = SampleCall.setNetworkSecret(key, environment: environment, valueLength: request.value.count)
+    func setNetworkSecret(_ key: String, in environment: String, to value: String) async throws -> EnvironmentView {
+        let call = SampleCall.setNetworkSecret(key, environment: environment, valueLength: value.count)
         return try await answer(call) { box in
-            try box.state.saveNetworkSecret(key, in: environment, value: request.value)
+            try box.saveNetworkSecret(key, in: environment, value: value)
         }
     }
 
     func deleteNetworkSecret(_ key: String, in environment: String) async throws -> EnvironmentView {
         try await answer(.deleteNetworkSecret(key, environment: environment)) { box in
-            try box.state.changeEnvironment(environment) { _, secrets in secrets[key] = nil }
+            try box.changeEnvironment(environment) { $0.networkSecrets[key] = nil }
         }
     }
 
     // MARK: The account and its repositories
 
     func account() async throws -> AccountResponse {
-        try await answer(.account) { box in AccountResponse(github: box.state.account) }
+        try await answer(.account) { AccountResponse(github: $0.state.account) }
     }
 
     func repositories() async throws -> ListRepositoriesResponse {
-        try await answer(.repositories) { box in ListRepositoriesResponse(repositories: box.state.repositories) }
+        try await answer(.repositories) { ListRepositoriesResponse(repositories: $0.state.repositories) }
     }
 
     // MARK: The models and their keys
@@ -89,17 +78,13 @@ nonisolated extension SampleService {
     }
 
     func modelCredential(_ provider: ModelProvider) async throws -> ModelCredentialStatus {
-        try await answer(.modelCredential(provider)) { box in box.state.credential(provider) }
+        try await answer(.modelCredential(provider)) { $0.state.credential(provider) }
     }
 
     /// The key is checked for being there, then forgotten.
-    func setModelCredential(
-        _ provider: ModelProvider, _ request: SetModelCredentialRequest
-    ) async throws -> ModelCredentialStatus {
-        try await answer(.setModelCredential(provider, keyLength: request.key.count)) { box in
-            guard !request.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                throw ServiceError.refusal(.invalidRequest)
-            }
+    func setModelCredential(_ provider: ModelProvider, to key: String) async throws -> ModelCredentialStatus {
+        try await answer(.setModelCredential(provider, keyLength: key.count)) { box in
+            try require(!key.isBlank, else: .invalidRequest)
             box.state.modelKeys[provider] = .client
             return box.state.credential(provider)
         }
@@ -113,63 +98,44 @@ nonisolated extension SampleService {
     }
 }
 
-nonisolated extension SampleState {
-    func environment(_ name: String) throws -> EnvironmentView {
-        guard let environment = environments.first(where: { $0.name == name }) else {
-            throw ServiceError.refusal(.environmentNotFound)
-        }
-        return environment
+nonisolated extension SampleBox {
+    /// Where the environment is held.
+    func environment(_ name: String) throws -> Int {
+        try require(state.environments.firstIndex { $0.name == name }, else: .environmentNotFound)
     }
 
     mutating func changeEnvironment(
-        _ name: String,
-        _ edit: (inout [String: EnvironmentView.Variable], inout [String: EnvironmentView.NetworkSecret]) throws -> Void
+        _ name: String, _ edit: (inout EnvironmentView) throws -> Void
     ) throws -> EnvironmentView {
-        let held = try environment(name)
-        var variables = held.variables
-        var secrets = held.networkSecrets
-        try edit(&variables, &secrets)
-        let changed = EnvironmentView(
-            name: name, variables: variables, networkSecrets: secrets, createdAt: held.createdAt, updatedAt: now)
-        environments = environments.map { $0.name == name ? changed : $0 }
-        return changed
+        let index = try environment(name)
+        state.environments[index].updatedAt = now
+        try edit(&state.environments[index])
+        return state.environments[index]
     }
 
-    /// Keeps a network secret's name and adds the hosts it may go to. The value is checked and dropped; nil allows the one
-    /// the environment holds.
+    /// Keeps a network secret's name and adds the hosts it may go to. The value is checked and dropped; nil allows the
+    /// one the environment holds.
     mutating func saveNetworkSecret(
         _ key: String, in name: String, value: String?, hosts: [String] = []
     ) throws -> EnvironmentView {
-        let now = now
-        return try changeEnvironment(name) { variables, secrets in
-            let held = secrets[key]
+        try changeEnvironment(name) { environment in
+            let held = environment.networkSecrets[key]
             if let value {
-                guard Sample.isSecretName(key), EnvironmentRules.secretValueProblem(value) == nil else {
-                    throw ServiceError.refusal(.invalidRequest)
-                }
-            } else if held == nil {
-                throw ServiceError.refusal(.networkSecretMissing)
+                let problem = EnvironmentRules.nameProblem(key) ?? EnvironmentRules.secretValueProblem(value)
+                try require(problem == nil, else: .invalidRequest)
+            } else {
+                try require(held != nil, else: .networkSecretMissing)
             }
-            if variables[key] != nil { throw ServiceError.refusal(.secretNameConflict) }
-            if held == nil, secrets.count >= EnvironmentLimits.networkSecrets {
-                throw ServiceError.refusal(.environmentLimit)
-            }
+            try require(environment.variables[key] == nil, else: .secretNameConflict)
+            let isFull = environment.networkSecrets.count >= EnvironmentLimits.networkSecrets
+            try require(held != nil || !isFull, else: .environmentLimit)
             let known = held?.hosts ?? []
-            let allowed = known + hosts.filter { !known.contains($0) }
-            let others = secrets.filter { $0.key != key }.values.flatMap(\.hosts)
-            if Set(allowed + others).count > EnvironmentLimits.hosts {
-                throw ServiceError.refusal(.networkHostLimit)
-            }
-            secrets[key] = .init(
-                hosts: allowed, header: held?.header ?? Sample.header, format: held?.format ?? Sample.format,
-                updatedAt: now)
+            environment.networkSecrets[key] = .init(
+                hosts: known + hosts.filter { !known.contains($0) }, header: held?.header ?? Sample.header,
+                format: held?.format ?? Sample.format, updatedAt: environment.updatedAt)
+            let allHosts = Set(environment.networkSecrets.values.flatMap(\.hosts))
+            try require(allHosts.count <= EnvironmentLimits.hosts, else: .networkHostLimit)
         }
-    }
-}
-
-nonisolated extension Sample {
-    static func isSecretName(_ name: String) -> Bool {
-        name.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_]{0,127}/) != nil
     }
 }
 #endif

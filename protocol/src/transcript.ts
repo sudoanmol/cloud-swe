@@ -1,9 +1,3 @@
-/**
- * Path: protocol/src/transcript.ts
- * Used by: protocol/src/index.ts.
- * Purpose: What a conversation's transcript projects to: content blocks, tool activity, entries, history pages and the live layer.
- */
-
 import { z } from 'zod';
 
 import { ImageMediaType } from './attachments.ts';
@@ -39,7 +33,7 @@ export const ToolOutcome = z.discriminatedUnion('kind', [
   }),
 ]);
 
-export const NestedCallSummary = z.strictObject({
+const NestedCallSummary = z.strictObject({
   localId: z.number().int().positive(),
   name: z.string().min(1),
   argumentsPreview: z.string(),
@@ -51,7 +45,7 @@ export const NestedCallSummary = z.strictObject({
 // An image a tool returned, in the order the tool's result holds them (content, then details, then structured output),
 // stored as an attachment: its bytes are fetched from GET /v1/sessions/:sessionId/attachments/:attachmentId. In
 // `details` and `structuredOutput` the image stays as `{ type: 'image', mimeType }`, without its data.
-export const ToolImage = z.strictObject({ attachmentId: AttachmentId, mediaType: ImageMediaType });
+const ToolImage = z.strictObject({ attachmentId: AttachmentId, mediaType: ImageMediaType });
 
 export const ToolActivity = z.strictObject({
   toolCallId: ToolCallId,

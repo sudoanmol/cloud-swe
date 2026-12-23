@@ -3,10 +3,16 @@ import Testing
 
 @testable import CloudSWE
 
-/// Every file in `protocol/fixtures/` decodes into its type, holds nothing the models read as unknown, and encodes
-/// back to the same JSON.
+/// Every file in `protocol/fixtures/` decodes into its type, and the models read every field and value in it.
 struct FixtureDecodingTests {
-    typealias Model = Codable & Equatable
+    typealias Model = Decodable & Equatable
+
+    /// What the server sends and no screen shows. Any other field the models don't read fails `decodes`.
+    static let unread: Set<String> = [
+        "acceptedAt", "action", "activeForm", "blockedBy", "committedAt", "contextWindow", "decidedAt",
+        "defaultBranch", "oldPath", "outputBytes", "parentToolCallId", "pushedAt", "sessionId", "skippedBytes",
+        "taskId", "toolsTruncated", "updatedBy",
+    ]
 
     /// File name, without `.json`, to the type it decodes as. A fixture missing from here fails `everyFixtureHasAType`.
     static let types: [String: any Model.Type] = [
@@ -104,11 +110,21 @@ struct FixtureDecodingTests {
 
         #expect(firstUnknown(in: value) == nil, "\(name) holds an unknown value at \(firstUnknown(in: value) ?? "")")
 
+        // A field is read if taking it away changes the value or stops it decoding.
         let original = try JSONDecoder.cloudSWE.decode(JSONValue.self, from: data)
-        #expect(try encodedJSON(value).withoutNulls == original.withoutNulls, "\(name) doesn't encode back the same")
+        let ignored = try original.withoutEachField.filter { field in
+            guard Self.unread.isDisjoint(with: field.path) else { return false }
+            let rest = try JSONEncoder.cloudSWE.encode(field.rest)
+            return (try? JSONDecoder.cloudSWE.decode(T.self, from: rest) == value) == true
+        }
+        #expect(ignored.isEmpty, "\(name) has fields no model reads: \(ignored.map(\.path))")
 
-        let again = try JSONDecoder.cloudSWE.decode(T.self, from: JSONEncoder.cloudSWE.encode(value))
-        #expect(again == value)
+        if let kept = value as? any Codable & Equatable { try expectReadsBack(kept) }
+    }
+
+    /// The values the app keeps on disk read back as they were.
+    private func expectReadsBack<Value: Codable & Equatable>(_ value: Value) throws {
+        #expect(try JSONDecoder.cloudSWE.decode(Value.self, from: JSONEncoder.cloudSWE.encode(value)) == value)
     }
 
     /// The unknown check finds one, so its silence on the fixtures means something.
@@ -121,23 +137,19 @@ struct FixtureDecodingTests {
     }
 
     @Test func variantsDecodeAsTheirCase() throws {
-        func load<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
-            try JSONDecoder.cloudSWE.decode(type, from: Fixtures.data(name + ".json"))
-        }
-
-        guard case .message(let message) = try load(Entry.self, "Entry.message").body else {
+        guard case .message(let message) = try fixture("Entry.message.json", as: Entry.self).body else {
             Issue.record("Entry.message")
             return
         }
         #expect(message.sent == .init(operationId: "6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d", steered: true))
 
-        guard case .failed(let failure) = try load(RunState.self, "RunState.failed") else {
+        guard case .failed(let failure) = try fixture("RunState.failed.json", as: RunState.self) else {
             Issue.record("RunState.failed")
             return
         }
         #expect(failure.code == .known(.rateLimited))
 
-        guard case .entries(let event) = try load(SessionEvent.self, "SessionEvent.entries") else {
+        guard case .entries(let event) = try fixture("SessionEvent.entries.json", as: SessionEvent.self) else {
             Issue.record("SessionEvent.entries")
             return
         }
@@ -148,20 +160,20 @@ struct FixtureDecodingTests {
         }
         #expect(tool.outcome == .succeeded(output: "12 passed"))
 
-        let content = try load(FileContent.self, "FileContent.too_large")
+        let content = try fixture("FileContent.too_large.json", as: FileContent.self)
         #expect(content.kind == .tooLarge(limit: 1_048_576))
 
-        let command = try load(BackgroundCommand.self, "BackgroundCommand.exited")
+        let command = try fixture("BackgroundCommand.exited.json", as: BackgroundCommand.self)
         guard case .exited(let exited) = command.state else {
             Issue.record("BackgroundCommand.exited")
             return
         }
         #expect(exited.termination == .known(.stopped) && exited.stoppedBy == .known(.user))
 
-        let status = try load(ModelCredentialStatus.self, "ModelCredentialStatus.none")
+        let status = try fixture("ModelCredentialStatus.none.json", as: ModelCredentialStatus.self)
         #expect(status.source == .known(.noKey) && !status.configured)
 
-        let session = try load(Session.self, "Session")
+        let session = try fixture("Session.json", as: Session.self)
         #expect(session.model.effort == .known(.high))
         #expect(session.createdAt == Timestamp.date(from: "2026-11-16T09:30:00Z"))
     }

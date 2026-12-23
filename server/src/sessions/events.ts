@@ -1,25 +1,15 @@
-/**
- * Path: server/src/sessions/events.ts
- * Used by: server/src/sessions/controller.ts.
- * Purpose: A conversation's SSE stream: a snapshot, then only what changed (session, committed entries, live layer), resumable by entry ID, coalesced per frame window with a heartbeat.
- */
-
-import { EntryId, HISTORY_PAGE_LIMIT, type Session, type SessionEvent } from '@cloud-swe/protocol';
+import { EntryId, HISTORY_PAGE_LIMIT, type SessionEvent } from '@cloud-swe/protocol';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import type { Conversation, ConversationView, EntryRecord } from '@earendil-works/pi-durable';
 import { Cause, Effect, Queue, Stream } from 'effect';
 
-import { logEvent, logFault } from '../errors.ts';
-import { nativeId } from '../pi-harness.ts';
+import { nativeId } from '../core/pi-harness.ts';
+import { logEvent, logFault } from '../lib/errors.ts';
+import type { WorkspaceState } from '../sandboxes/provider.ts';
 import type { ConversationState } from './transcript.ts';
 
 // Streaming text stays live at roughly this rate; bursts of publications inside one window share a frame.
 const FRAME_WINDOW = '100 millis';
-
-// The heartbeat is a `session` event, and the only time the stream looks up the sandbox's state.
-const DEFAULT_HEARTBEAT_MS = 15_000;
-
-type WorkspaceState = Session['workspace']['state'];
 
 /** Where a stream reads from. `read` asks nothing outside the session; `workspace` may ask the sandbox's provider. */
 export type EventSource = {
@@ -155,9 +145,6 @@ export function step(sent: Sent | undefined, state: ConversationState, heartbeat
   return { sent: { newest, floor, session, live, remote: state.remote, resuming: false }, frame: frame.join('') };
 }
 
-/** An entry ID as the client sent it, if it can be one: Pi's are positive integers. */
-const cursorOf = (after: string | undefined) => (after === undefined ? undefined : nativeId(after));
-
 /**
  * The stream starts with a snapshot, or resumes after the entry `after` names, then sends what each frame changed.
  * State Pi doesn't publish, such as questions, wakes the stream through a listener the session calls, held in `listeners`
@@ -168,7 +155,7 @@ export function events(
   source: EventSource,
   listeners: Set<() => void>,
   after: string | undefined,
-  heartbeatMs = DEFAULT_HEARTBEAT_MS,
+  heartbeatMs: number,
 ): Response {
   const encoder = new TextEncoder();
 
@@ -201,12 +188,13 @@ export function events(
         { bufferSize: 1, strategy: 'sliding' },
       );
 
-      // The first tick is immediate, so the first frame is a heartbeat.
+      // A heartbeat is a `session` event, and the only time the stream looks up the sandbox's state. The first tick is
+      // immediate, so the first frame is one.
       const beats = Stream.tick(`${heartbeatMs} millis`).pipe(Stream.map(() => 'heartbeat' as const));
-      let resume = cursorOf(after);
+      // Pi's entry IDs are positive integers: anything else resumes nothing.
+      let resume = after === undefined ? undefined : nativeId(after);
       let sent: Sent | undefined;
       let workspace: WorkspaceState = 'unreachable';
-      let started = false;
 
       // groupedWithin flushes after the first signal of a window, so it never starves under continuous streaming
       // (unlike debounce), never drops the final signal, and never delays it past one window. Each frame reads the
@@ -215,8 +203,7 @@ export function events(
         Stream.groupedWithin(Number.MAX_SAFE_INTEGER, FRAME_WINDOW),
         Stream.mapEffect((signals) =>
           Effect.promise(async () => {
-            const heartbeat = !started || signals.includes('heartbeat');
-            started = true;
+            const heartbeat = !sent || signals.includes('heartbeat');
 
             if (heartbeat) workspace = await source.workspace();
             const state = await source.read(watch.value, workspace);
@@ -237,7 +224,7 @@ export function events(
       Effect.sync(() => {
         const error = Cause.squash(cause);
 
-        if (!Cause.hasInterruptsOnly(cause) && error instanceof Error) logFault('Session event stream failed', error);
+        if (!Cause.hasInterruptsOnly(cause)) logFault('Session event stream failed', error);
       }),
     ),
     // Ended rather than failed: Bun prints a failed body's whole error. The client connects again either way.

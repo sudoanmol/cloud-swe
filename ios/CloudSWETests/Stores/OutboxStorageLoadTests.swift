@@ -3,77 +3,52 @@ import Testing
 
 @testable import CloudSWE
 
-/// Loading the outbox from disk drops what can never be sent and leaves items still being saved alone.
+/// Loading the outbox from disk drops what can never be sent.
 @Suite("Outbox storage: loading from disk")
 struct OutboxStorageLoadTests {
-    private func makeTempDir() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory
-            .appending(component: "cloudswe-load-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
+    private let folder = TemporaryFolder()
 
-    private func folder(_ name: String, in dir: URL, record: String?) throws -> URL {
-        let folder = dir.appending(component: name, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        if let record { try Data(record.utf8).write(to: folder.appending(component: "item.json")) }
-        return folder
+    private func item(_ name: String, record: String?) throws -> URL {
+        let item = folder.url.appending(component: name, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: item, withIntermediateDirectories: true)
+        if let record { try Data(record.utf8).write(to: item.appending(component: "item.json")) }
+        return item
     }
 
     private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
 
     @Test("Removes a record that no longer reads, so it isn't skipped on every launch")
     func removesAnUnreadableRecord() throws {
-        let dir = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let unreadable = try folder("old-record", in: dir, record: #"{"kind":"something-old"}"#)
+        let unreadable = try item("old-record", record: #"{"kind":"something-old"}"#)
 
-        #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
+        #expect(folder.storage.loadAll().isEmpty)
         #expect(!exists(unreadable))
     }
 
-    @Test("Leaves an item that is still being saved, though its record hasn't landed yet")
-    func leavesAnItemBeingSaved() throws {
-        let dir = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let saving = OperationID.random()
-        let inFlight = try folder(saving.rawValue, in: dir, record: nil)
-        let crashed = try folder(OperationID.random().rawValue, in: dir, record: nil)
+    @Test("Removes a folder a crash left without its record")
+    func removesAFolderWithoutItsRecord() throws {
+        let crashed = try item(OperationID.random().rawValue, record: nil)
 
-        #expect(OutboxStorage(directory: dir).loadAll(saving: [saving]).isEmpty)
-        #expect(exists(inFlight))
+        #expect(folder.storage.loadAll().isEmpty)
         #expect(!exists(crashed))
     }
 
     @Test("Drops a record whose image file vanished on disk")
-    func removesARecordMissingAnImageFile() async throws {
-        let dir = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let storage = OutboxStorage(directory: dir)
-        let opID = OperationID.random()
-        let session = SessionID.random()
-        let conversation = ConversationID("1")
+    func removesARecordMissingAnImageFile() throws {
+        let storage = folder.storage
         let image = OutboxImage(
-            id: AttachmentID.random(),
-            model: .init(data: Data([1, 2, 3]), mediaType: .png),
-            original: .init(data: Data([4, 5, 6]), mediaType: .jpeg)
-        )
-        let body = try JSONEncoder.cloudSWE.encode(
-            SubmitMessageRequest(operationId: opID, mode: .reject, text: "pic", attachments: [image.id]))
-        let stored = OutboxStorage.storedImages(from: [image])
-        let record = OutboxRecord(
-            sequence: 1, operationId: opID, createdAt: .now,
-            kind: .submitMessage(session: session, conversation: conversation),
-            requestBody: body, images: stored, followUp: nil)
-        try await storage.save(record, images: [image])
+            id: .random(), model: .init(data: Data([1, 2, 3]), mediaType: .png),
+            original: .init(data: Data([4, 5, 6]), mediaType: .jpeg))
+        let message = SubmitMessageRequest.new(attachments: [image.id])
+        let item = OutboxItem(id: message.operationId, message: message, images: [image], target: .testChat)
+        try storage.save(item, images: [image])
+        #expect(storage.loadAll() == [item])
 
         // Delete the original image file to simulate partial corruption/eviction.
-        let folder = storage.itemDirectory(for: opID)
-        let originalFilename = try #require(stored.first?.originalFilename)
-        try FileManager.default.removeItem(at: folder.appending(component: originalFilename))
+        try FileManager.default.removeItem(at: storage.fileURL(of: item.uploads[1], in: item.id))
 
         #expect(storage.loadAll().isEmpty)
-        #expect(!exists(folder))
+        #expect(!folder.holds(item.id))
     }
 
     @Test("safeFilename neutralizes empty strings, dots and path separators")

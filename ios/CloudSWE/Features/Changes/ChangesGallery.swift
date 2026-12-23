@@ -2,164 +2,124 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The gallery entries this folder owns: Changes, the Compare sheet and their states.
     static var changes: [GalleryEntry] {
-        changesScreens + compareSheets
-    }
-}
-
-extension GalleryCatalog {
-    private static var changesScreens: [GalleryEntry] {
         [
-            GalleryEntry("changes", title: "Changes") {
-                ChangesEntry(ChangesWorld { _, model in
-                    model.collapsed = [CodeViewerSamples.testPath, CodeViewerSamples.docsPath]
-                })
-            },
-            GalleryEntry("changes", state: "waking", title: "Changes waking") {
-                ChangesEntry(ChangesWorld(workspace: .stopped) { service, _ in
-                    _ = service.holdNext(.changes)
-                    _ = service.holdNext(.gitRefs)
-                })
-            },
-            GalleryEntry("changes", state: "cut-short", title: "Changes cut short") {
-                ChangesEntry(ChangesWorld(changes: ChangesSamples.cutShort))
-            },
-            GalleryEntry("changes", state: "empty", title: "No changes") {
-                ChangesEntry(ChangesWorld(changes: ChangesSamples.changes(files: [])))
-            },
-            GalleryEntry("changes", state: "deleted", title: "Sandbox deleted") {
-                ChangesEntry(ChangesWorld(workspace: .deleted) { service, _ in service.refuseReads(.sandboxDeleted) })
-            },
-            GalleryEntry("changes", state: "limit", title: "Wake blocked by limit") {
-                ChangesEntry(ChangesWorld(workspace: .stopped) { service, _ in
-                    service.refuseReads(.sandboxLimitReached)
-                })
-            },
-            GalleryEntry("changes", state: "loading", title: "Changes — loading") {
-                ChangesEntry(ChangesWorld { service, _ in
-                    _ = service.holdNext(.changes)
-                    _ = service.holdNext(.gitRefs)
-                })
-            },
-            GalleryEntry("changes", state: "failed", title: "Changes — failed") {
-                ChangesEntry(ChangesWorld { service, _ in service.refuseReads(.sandboxUnreachable) })
-            },
+            changesEntry { $1.collapsed = ["server/test/proxy.test.ts", "docs/architecture.md"] },
+            changesEntry("waking", workspace: .stopped) { service, _ in service.holdReads() },
+            changesEntry("cut-short", ChangesSamples.cutShort),
+            // A diff cut part-way, a pure rename and a binary file.
+            changesEntry("file-kinds", ChangesSamples.fileKinds),
+            changesEntry("empty", Sample.changes(files: [])),
+            changesEntry("deleted", workspace: .deleted) { service, _ in service.refuseReads(.sandboxDeleted) },
+            changesEntry("limit", workspace: .stopped) { service, _ in service.refuseReads(.sandboxLimitReached) },
+            changesEntry("loading") { service, _ in service.holdReads() },
+            changesEntry("failed") { service, _ in service.refuseReads(.sandboxUnreachable) },
             // A pull to refresh that got no answer: the diff stays.
-            GalleryEntry("changes", state: "refresh-failed", title: "Changes — refresh failed") {
-                ChangesEntry(ChangesWorld()) { world in
-                    await world.model.loadMissing()
-                    world.service.onNext(.changes, .fail(.noAnswer))
-                    await world.model.refresh()
-                }
+            changesEntry("refresh-failed") { service, model in
+                await model.loadMissing()
+                service.onNext(.changes, .fail(.noAnswer))
+                await model.refresh()
             },
             // More diff than the screen holds, cut short. Pulling to refresh brings one file more.
-            GalleryEntry("changes", state: "long", title: "Changes — long") {
-                ChangesEntry(ChangesWorld(changes: ChangesSamples.long(files: 12))) { world in
-                    await world.model.loadMissing()
-                    world.service.update { $0.changes = ChangesSamples.long(files: 13) }
+            changesEntry("long", ChangesSamples.long(files: 12)) { service, model in
+                await model.loadMissing()
+                service.update { $0.changes = ChangesSamples.long(files: 13) }
+            },
+            changesEntry("repositories", repos: [Sample.repo(), ChangesSamples.secondRepo]),
+            compareEntry(),
+            compareEntry("commits", page: .commits),
+            compareEntry("loading") { service, _ in service.holdReads() },
+            compareEntry("failed") { service, _ in service.refuseReads(.sandboxUnreachable) },
+        ]
+    }
+
+    private typealias Prepare = (SampleService, ChangesModel) async -> Void
+
+    private static func changesEntry(
+        _ state: String = "default", _ changes: Changes = Sample.changes(), workspace: Workspace.State = .running,
+        repos: [Repo] = [Sample.repo()], prepare: @escaping Prepare = { _, _ in }
+    ) -> GalleryEntry {
+        GalleryEntry("changes", state: state) {
+            let session = Sample.session(workspace: workspace, repos: repos)
+            let service = service(session, changes)
+            let model = ChangesModel(session: session, service: service)
+            PushedSample {
+                PreparedSample(prepare: { await prepare(service, model) }) {
+                    ChangesScreen(session: session, model: model)
                 }
-            },
-            GalleryEntry("changes", state: "repositories", title: "Changes — repositories") {
-                ChangesEntry(ChangesWorld(repos: [Sample.repo(), ChangesSamples.secondRepo]))
-            },
-        ]
+            }
+        }
     }
 
-    private static var compareSheets: [GalleryEntry] {
-        [
-            GalleryEntry("compare", title: "Compare") { CompareEntry(ChangesWorld()) },
-            GalleryEntry("compare", state: "commits", title: "Compare — commits") {
-                CompareEntry(ChangesWorld(), page: .commits)
-            },
-            GalleryEntry("compare", state: "loading", title: "Compare — loading") {
-                CompareEntry(ChangesWorld { service, _ in _ = service.holdNext(.gitRefs) })
-            },
-            GalleryEntry("compare", state: "failed", title: "Compare — failed") {
-                CompareEntry(ChangesWorld { service, _ in service.refuseReads(.sandboxUnreachable) })
-            },
-        ]
+    private static func compareEntry(
+        _ state: String = "default", page: CompareSheet.Page = .comparisons, prepare: @escaping Prepare = { _, _ in }
+    ) -> GalleryEntry {
+        GalleryEntry("compare", state: state) {
+            let session = Sample.session(workspace: .running)
+            let service = service(session, Sample.changes())
+            let model = ChangesModel(session: session, service: service)
+            SheetSample {
+                CompareSheet(model: model, repo: session.repos.first, page: page)
+            }
+            .task {
+                await prepare(service, model)
+                await model.loadMissing()
+            }
+        }
     }
-}
 
-/// The sample chat of the Changes screens, its service and the model on it.
-private struct ChangesWorld {
-    let service: SampleService
-    let session: Session
-    let model: ChangesModel
-
-    init(
-        changes: Changes = ChangesSamples.board, workspace: Workspace.State = .running,
-        repos: [Repo] = [Sample.repo()], prepare: (SampleService, ChangesModel) -> Void = { _, _ in }
-    ) {
-        session = Sample.session(workspace: workspace, repos: repos)
+    private static func service(_ session: Session, _ changes: Changes) -> SampleService {
         var state = SampleState.chats
         state.store(session)
         state.changes = changes
-        state.refs = Sample.gitRefs()
-        service = SampleService(state)
-        model = ChangesModel(session: session, service: service)
-        prepare(service, model)
+        return SampleService(state)
     }
 }
 
-/// The screen pushed on a stack, as the app shows it, so the bar and its back button are real. `before` runs first,
-/// for a state that takes a read or two to reach.
-private struct ChangesEntry: View {
-    @State private var world: ChangesWorld
-    @State private var isReady: Bool
-    @State private var path = [0]
-    private let before: ((ChangesWorld) async -> Void)?
+enum ChangesSamples {
+    static let secondRepo = Sample.repo(url: "https://github.com/sudoanmol/bubbles", base: false)
 
-    init(_ world: ChangesWorld, before: ((ChangesWorld) async -> Void)? = nil) {
-        _world = State(initialValue: world)
-        _isReady = State(initialValue: before == nil)
-        self.before = before
-    }
+    /// More files than the server lists, one patch left out and a binary file.
+    static let cutShort = Sample.changes(
+        files: [
+            Sample.fileChange(),
+            Sample.fileChange("server/test/proxy.test.ts", status: .added, added: 44, removed: 0, patch: nil),
+            Sample.fileChange("docs/architecture.png", status: .added, added: nil, removed: nil, patch: nil),
+        ],
+        totals: .init(files: 1_000, added: 24_310, removed: 9_877), truncated: true)
 
-    var body: some View {
-        NavigationStack(path: $path) {
-            DSColor.background
-                .ignoresSafeArea()
-                .navigationDestination(for: Int.self) { _ in
-                    if isReady {
-                        ChangesScreen(session: world.session, model: world.model)
-                    } else {
-                        DSColor.background
-                            .ignoresSafeArea()
-                            .task {
-                                await before?(world)
-                                isReady = true
-                            }
-                    }
-                }
+    static let fileKinds = Sample.changes(files: [
+        Sample.fileChange(patchTruncated: true),
+        Sample.fileChange(
+            "src/session.ts", status: .renamed, added: 0, removed: 0,
+            patch: """
+                diff --git a/src/auth.ts b/src/session.ts
+                similarity index 100%
+                rename from src/auth.ts
+                rename to src/session.ts
+
+                """),
+        Sample.fileChange("docs/architecture.png", status: .added, added: nil, removed: nil, patch: nil),
+    ])
+
+    /// Many files with their diffs, the last patches cut.
+    static func long(files count: Int) -> Changes {
+        let files = (1...count).map { number in
+            let path = "server/src/git/proxy-\(number).ts"
+            return Sample.fileChange(path, patch: Sample.proxyPatch.replacing("server/src/git/proxy.ts", with: path))
         }
+        return Sample.changes(files: files, truncated: true)
     }
 }
 
-/// The Compare sheet in a real sheet over a plain background.
-private struct CompareEntry: View {
-    @State private var world: ChangesWorld
-    private let page: CompareSheet.Page
-
-    init(_ world: ChangesWorld, page: CompareSheet.Page = .comparisons) {
-        _world = State(initialValue: world)
-        self.page = page
+nonisolated extension SampleService {
+    /// Leaves both of Changes' reads on their way.
+    fileprivate func holdReads() {
+        holdNext(.changes)
+        holdNext(.gitRefs)
     }
 
-    var body: some View {
-        DSColor.background
-            .ignoresSafeArea()
-            .task { await world.model.loadMissing() }
-            .sheet(isPresented: .constant(true)) {
-                CompareSheet(model: world.model, repo: world.session.repos.first, page: page)
-            }
-    }
-}
-
-extension SampleService {
-    /// Every read Changes makes is refused the same way.
-    fileprivate nonisolated func refuseReads(_ code: ApiErrorCode) {
+    fileprivate func refuseReads(_ code: ApiErrorCode) {
         onEvery(.changes, .fail(.refusal(code)))
         onEvery(.gitRefs, .fail(.refusal(code)))
     }

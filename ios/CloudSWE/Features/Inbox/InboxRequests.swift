@@ -1,6 +1,41 @@
 import Foundation
 import Observation
 
+/// One card of the inbox: a question or a secret request that waits on the user, with its chat's row.
+nonisolated struct InboxItem: Identifiable, Hashable, Sendable {
+    enum Request: Identifiable, Hashable, Sendable {
+        case question(Question)
+        case secret(SecretRequest)
+
+        var id: String {
+            switch self {
+            case .question(let question): question.id.rawValue
+            case .secret(let secret): secret.id.rawValue
+            }
+        }
+
+        var createdAt: Date {
+            switch self {
+            case .question(let question): question.createdAt
+            case .secret(let secret): secret.createdAt
+            }
+        }
+    }
+
+    let session: SessionSummary
+    let request: Request
+
+    var id: String { request.id }
+}
+
+nonisolated extension Session {
+    /// The questions and secret requests still waiting on the user, which `SessionSummary.openRequests` counts.
+    var pendingRequests: [InboxItem.Request] {
+        questions.filter { $0.state == .pending }.map(InboxItem.Request.question)
+            + secretRequests.filter { $0.state.known == .pending }.map(InboxItem.Request.secret)
+    }
+}
+
 /// Every question and secret request waiting on the person, across all their chats: the Inbox's `Needs you` cards and
 /// the tab badge. It is also the one place each chat's `RequestsModel` lives, so a draft or an answer on its way
 /// outlives leaving the chat.
@@ -28,7 +63,7 @@ final class InboxRequests {
     /// Why the newest refresh failed while cards were showing.
     private(set) var failure: ServiceError?
     /// When the cards on screen were read.
-    @ObservationIgnored private(set) var loadedAt: Date?
+    @ObservationIgnored private var loadedAt: Date?
 
     @ObservationIgnored private let service: any CloudService
     @ObservationIgnored private let sessions: SessionListStore
@@ -98,7 +133,7 @@ final class InboxRequests {
         var waiting: [SessionSummary] = []
         var cursor: Cursor?
         for _ in 0..<Self.maxPages {
-            let page = try await service.sessions(ListSessionsQuery(cursor: cursor))
+            let page = try await service.sessions(archived: false, after: cursor)
             waiting += page.sessions.filter(\.needsYou)
             guard let next = page.nextCursor else { break }
             cursor = next
@@ -141,21 +176,21 @@ final class InboxRequests {
     // MARK: What the app learns on its own
 
     /// An open chat's stream says which requests it has now.
-    func note(session id: SessionID, questions: [Question], secretRequests: [SecretRequest]) {
-        let pending = pending(questions, secretRequests)
-        let held = items.filter { $0.session.id == id }
-        guard Set(held.map(\.id)) != Set(pending.map(InboxItem.requestID(of:))) else { return }
-        guard let row = held.first?.session ?? sessions.chats.rows.first(where: { $0.id == id }) else {
+    func note(_ session: Session) {
+        let pending = session.pendingRequests
+        let held = items.filter { $0.session.id == session.id }
+        guard Set(held.map(\.id)) != Set(pending.map(\.id)) else { return }
+        guard let row = held.first?.session ?? sessions.chats.rows.first(where: { $0.id == session.id }) else {
             // A chat the lists don't hold: the next refresh finds its row.
             if !pending.isEmpty, inFlight == 0 { Task { await refresh() } }
             return
         }
-        set(pending.map { InboxItem(session: row, request: $0) }, in: id)
+        set(pending.map { InboxItem(session: row, request: $0) }, in: session.id)
     }
 
     /// A chat left the main list for Archived, and its cards and their count go with it; or it is back, and a refresh
     /// finds what it still waits on.
-    func chat(_ id: SessionID, isArchived: Bool) {
+    private func chat(_ id: SessionID, isArchived: Bool) {
         if isArchived {
             set([], in: id)
         } else {
@@ -182,20 +217,12 @@ final class InboxRequests {
     private func syncChatRows(from items: [InboxItem]) {
         let open = Dictionary(grouping: items, by: \.session.id).mapValues(\.count)
         sessions.chats.apply { rows, _ in
-            rows = rows.map { row in
-                let count = open[row.id] ?? 0
-                return row.openRequests == count ? row : row.withOpenRequests(count)
-            }
+            for index in rows.indices { rows[index].openRequests = open[rows[index].id] ?? 0 }
         }
     }
 
-    private func pending(_ questions: [Question], _ secretRequests: [SecretRequest]) -> [InboxItem.Request] {
-        questions.filter { $0.state == .pending }.map(InboxItem.Request.question)
-            + secretRequests.filter { $0.state.known == .pending }.map(InboxItem.Request.secret)
-    }
-
-    static func newestFirst(_ items: [InboxItem]) -> [InboxItem] {
-        items.sorted { ($0.createdAt, $1.id) > ($1.createdAt, $0.id) }
+    private static func newestFirst(_ items: [InboxItem]) -> [InboxItem] {
+        items.sorted { ($0.request.createdAt, $1.id) > ($1.request.createdAt, $0.id) }
     }
 
     // MARK: Each chat's request model
@@ -208,24 +235,5 @@ final class InboxRequests {
         }
         models[session] = model
         return model
-    }
-}
-
-nonisolated extension InboxItem {
-    /// The ID an item made from `request` has.
-    static func requestID(of request: Request) -> String {
-        switch request {
-        case .question(let question): question.id.rawValue
-        case .secret(let secret): secret.id.rawValue
-        }
-    }
-}
-
-nonisolated extension SessionSummary {
-    fileprivate func withOpenRequests(_ count: Int) -> SessionSummary {
-        SessionSummary(
-            id: id, title: title, preview: preview, run: run, openRequests: count,
-            activeConversationId: activeConversationId, baseRepo: baseRepo, archivedAt: archivedAt,
-            createdAt: createdAt, updatedAt: updatedAt)
     }
 }

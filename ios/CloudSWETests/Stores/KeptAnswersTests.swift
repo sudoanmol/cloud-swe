@@ -6,24 +6,9 @@ import UIKit
 
 @testable import CloudSWE
 
-/// A folder for one test's kept answers, removed when the test ends.
-private final class KeptFolder {
-    let kept: KeptAnswers
-    private let directory: URL
-
-    init() {
-        directory = FileManager.default.temporaryDirectory.appending(path: "kept-\(UUID().uuidString)")
-        kept = KeptAnswers(directory: directory)
-    }
-
-    deinit {
-        try? FileManager.default.removeItem(at: directory)
-    }
-}
-
 /// True when anything `read` looked at changed while `change` ran.
 @MainActor
-private func redraws(_ read: @escaping () -> Void, during change: () async -> Void) async -> Bool {
+func redraws(_ read: @escaping () -> Void, during change: () async -> Void) async -> Bool {
     let changed = Mutex(false)
     withObservationTracking(read) { changed.withLock { $0 = true } }
     await change()
@@ -32,88 +17,105 @@ private func redraws(_ read: @escaping () -> Void, during change: () async -> Vo
 
 @Suite(.timeLimit(.minutes(1)))
 struct KeptAnswersTests {
+    private let folder = TemporaryFolder()
+
     @Test func whatIsKeptReadsBackForgetsAndNoopsWithoutAFolder() {
-        let folder = KeptFolder()
         let names = SampleState.chats.environments.map(\.name)
         #expect(!names.isEmpty)
         folder.kept.write(names, as: .environments)
-        folder.kept.write([Sample.credential(.server)], as: .modelKeys)
+        folder.kept.write(Sample.credential(.server), as: .modelKey(.anthropic))
         #expect(folder.kept.read(.environments, as: [String].self) == names)
-        #expect(folder.kept.read(.modelKeys, as: [ModelCredentialStatus].self) == [Sample.credential(.server)])
+        #expect(folder.kept.read(.modelKey(.anthropic), as: ModelCredentialStatus.self) == Sample.credential(.server))
         // Nothing was kept under this name, and a file that reads as another type is no answer.
         #expect(folder.kept.read(.account, as: GitHubAccount.self) == nil)
-        #expect(folder.kept.read(.modelKeys, as: [String].self) == nil)
+        #expect(folder.kept.read(.modelKey(.anthropic), as: [String].self) == nil)
 
         folder.kept.forget()
-        #expect(folder.kept.read(.modelKeys, as: [ModelCredentialStatus].self) == nil)
+        #expect(folder.kept.read(.modelKey(.anthropic), as: ModelCredentialStatus.self) == nil)
 
-        KeptAnswers.none.write([Sample.credential()], as: .modelKeys)
-        #expect(KeptAnswers.none.read(.modelKeys, as: [ModelCredentialStatus].self) == nil)
+        KeptAnswers.none.write(Sample.credential(), as: .modelKey(.anthropic))
+        #expect(KeptAnswers.none.read(.modelKey(.anthropic), as: ModelCredentialStatus.self) == nil)
     }
 
     @Test func aWriteAfterForgettingKeepsNothingForTheNextSignIn() {
-        let folder = KeptFolder()
         let ended = folder.kept
         let copy = ended
         ended.forget()
-        copy.write([Sample.credential()], as: .modelKeys)
+        copy.write(Sample.credential(), as: .modelKey(.anthropic))
         // The next sign-in opens the same folder with a value of its own, and finds nothing of the last one.
         let next = KeptAnswers(directory: ended.directory)
-        #expect(next.read(.modelKeys, as: [ModelCredentialStatus].self) == nil)
-        next.write([Sample.credential(.server)], as: .modelKeys)
-        #expect(next.read(.modelKeys, as: [ModelCredentialStatus].self) == [Sample.credential(.server)])
+        #expect(next.read(.modelKey(.anthropic), as: ModelCredentialStatus.self) == nil)
+        next.write(Sample.credential(.server), as: .modelKey(.anthropic))
+        #expect(next.read(.modelKey(.anthropic), as: ModelCredentialStatus.self) == Sample.credential(.server))
+    }
+
+    /// Sample runs, the gallery and tests make the app without saying where to keep answers.
+    @Test func anAppMadeWithoutAPlaceKeepsNothing() async throws {
+        KeptAnswers.onPhone.forget()
+        defer { KeptAnswers.onPhone.forget() }
+        let app = AppModel(service: SampleService(.chats))
+        await app.sessions.chats.refresh()
+        try #require(!app.sessions.chats.rows.isEmpty)
+        #expect(KeptAnswers.onPhone.read(.chats, as: [SessionSummary].self) == nil)
     }
 }
 
 /// The three stores Settings reads, started a second time over the same folder as a new launch would.
 @Suite(.timeLimit(.minutes(1)))
 struct KeptSettingsTests {
+    private let folder = TemporaryFolder()
+    private let service = SampleService(.chats)
+
+    private func modelKeys() -> ModelKeyStore { ModelKeyStore(service: service, kept: folder.kept) }
+
+    private func environments() -> EnvironmentStore {
+        EnvironmentStore(service: service, kept: folder.kept, now: { Sample.now })
+    }
+
+    private func accounts(
+        fetch: @escaping AccountStore.AvatarFetch = { _ in Sample.avatarBytes() }
+    ) -> AccountStore {
+        AccountStore(service: service, kept: folder.kept, fetchAvatar: fetch)
+    }
+
     @Test func theModelKeyShowsAtOnceAndChangesOnlyWhenTheServerSaysOtherwise() async throws {
-        let folder = KeptFolder()
-        var state = SampleState()
-        state.modelKeys = [:]
-        let service = SampleService(state)
-        let first = ModelKeyStore(service: service, kept: folder.kept)
-        #expect(first.status(.google) == .loading)
+        service.update { $0.modelKeys = [:] }
+        let first = modelKeys()
+        #expect(first[.google].state == .loading)
         await first.refresh()
 
-        let second = ModelKeyStore(service: service, kept: folder.kept)
-        #expect(second.status(.google) == .loaded(Sample.credential(.noKey, for: .google)))
+        let second = modelKeys()
+        #expect(second[.google].state == .loaded(Sample.credential(.noKey, for: .google)))
         #expect(second.needsKey(.google))
         // The same answer redraws nothing.
-        let same = await redraws({ _ = second.status(.google) }, during: { await second.refresh() })
+        let same = await redraws({ _ = second[.google].state }, during: { await second.refresh() })
         #expect(!same)
         // A key saved on another device shows after the next read, and is what the next launch starts with.
         service.update { $0.modelKeys[.google] = .client }
-        let different = await redraws({ _ = second.status(.google) }, during: { await second.refresh() })
+        let different = await redraws({ _ = second[.google].state }, during: { await second.refresh() })
         #expect(different)
-        #expect(ModelKeyStore(service: service, kept: folder.kept).status(.google) == .loaded(Sample.credential(.client, for: .google)))
+        #expect(modelKeys()[.google].state == .loaded(Sample.credential(.client, for: .google)))
     }
 
     @Test func aKeySavedHereIsKeptToo() async throws {
-        let folder = KeptFolder()
-        var state = SampleState()
-        state.modelKeys = [:]
-        let service = SampleService(state)
-        let store = ModelKeyStore(service: service, kept: folder.kept)
+        service.update { $0.modelKeys = [:] }
+        let store = modelKeys()
         await store.refresh()
         try await store.set("sk-ant-marker", for: .anthropic)
-        let next = ModelKeyStore(service: service, kept: folder.kept)
-        #expect(next.status(.anthropic).value?.source == .known(.client))
+        let next = modelKeys()
+        #expect(next[.anthropic].value?.source == .known(.client))
         // The status is kept, never the key.
-        let file = try #require(folder.kept.directory).appending(path: "model-keys.json")
+        let file = folder.url.appending(path: "model-key-anthropic.json")
         #expect(try !String(contentsOf: file, encoding: .utf8).contains("sk-ant-marker"))
     }
 
     @Test func theEnvironmentsNamesShowAtOnceAndTheRestWaitsForTheServer() async throws {
-        let folder = KeptFolder()
-        let service = SampleService(.chats)
-        let first = EnvironmentStore(service: service, kept: folder.kept, now: { Sample.now })
+        let first = environments()
         #expect(first.names == nil)
         await first.environments.refresh()
         #expect(first.environment(named: "staging")?.variables["NODE_ENV"]?.value == "staging")
 
-        let second = EnvironmentStore(service: service, kept: folder.kept, now: { Sample.now })
+        let second = environments()
         #expect(second.names == ["dev", "production", "staging"])
         // An environment's own screen has nothing to show until the server answers.
         #expect(second.environments.state == .loading)
@@ -122,18 +124,17 @@ struct KeptSettingsTests {
         #expect(second.environment(named: "staging")?.variables["NODE_ENV"]?.value == "staging")
         // A change made here is kept without waiting for a launch.
         try await second.create("preview")
-        let third = EnvironmentStore(service: service, kept: folder.kept, now: { Sample.now })
+        let third = environments()
         #expect(third.names == ["dev", "preview", "production", "staging"])
     }
 
     @Test func noVariableValueIsKeptOnThePhone() async throws {
-        let folder = KeptFolder()
-        let store = EnvironmentStore(service: SampleService(.chats), kept: folder.kept, now: { Sample.now })
+        let store = environments()
         await store.environments.refresh()
         try await store.setVariable("PLANTED", to: "kept-value-marker", in: "staging")
         #expect(store.environment(named: "staging")?.variables["PLANTED"]?.value == "kept-value-marker")
 
-        let file = try #require(folder.kept.directory).appending(path: "environments.json")
+        let file = folder.url.appending(path: "environments.json")
         let written = try String(contentsOf: file, encoding: .utf8)
         #expect(written.contains("staging"))
         #expect(!written.contains("kept-value-marker"))
@@ -141,10 +142,8 @@ struct KeptSettingsTests {
     }
 
     @Test func aFailedFirstReadOffersARetryAndNoKeptNames() async {
-        let folder = KeptFolder()
-        let service = SampleService(.chats)
-        await EnvironmentStore(service: service, kept: folder.kept, now: { Sample.now }).environments.refresh()
-        let next = EnvironmentStore(service: service, kept: folder.kept, now: { Sample.now })
+        await environments().environments.refresh()
+        let next = environments()
         service.onNext(.environments, .fail(.noAnswer))
         await next.environments.refresh()
         #expect(next.names == nil)
@@ -152,27 +151,23 @@ struct KeptSettingsTests {
     }
 
     @Test func theAccountAndItsPictureShowAtOnceAndAreReadAgainOncePerLaunch() async {
-        let folder = KeptFolder()
-        let service = SampleService(.chats)
         let fetches = Mutex(0)
         let fetch: AccountStore.AvatarFetch = { _ in
             fetches.withLock { $0 += 1 }
             return Sample.avatarBytes()
         }
-        let first = AccountStore(service: service, kept: folder.kept, fetchAvatar: fetch)
-        #expect(first.account == .loading)
-        await first.load()
-        await first.avatarSettled()
+        let first = accounts(fetch: fetch)
+        #expect(first.github.state == .loading)
+        await first.loadWithPicture()
 
-        let second = AccountStore(service: service, kept: folder.kept, fetchAvatar: fetch)
-        #expect(second.account.value?.login == "sudoanmol")
+        let second = accounts(fetch: fetch)
+        #expect(second.github.value?.login == "sudoanmol")
         #expect(second.avatar != nil)
         // The kept account is only the last one known: Settings still asks the server, once.
         let same = await redraws(
-            { _ = (second.account, second.avatar) },
+            { _ = (second.github.state, second.avatar) },
             during: {
-                await second.load()
-                await second.avatarSettled()
+                await second.loadWithPicture()
                 await second.load()
             })
         #expect(!same)
@@ -181,27 +176,21 @@ struct KeptSettingsTests {
     }
 
     @Test func theKeptPictureIsDrawnWhenTheCardFirstAsksNotAtLaunch() async {
-        let folder = KeptFolder()
-        let service = SampleService(.chats)
-        let first = AccountStore(service: service, kept: folder.kept, fetchAvatar: { _ in Sample.avatarBytes() })
-        await first.load()
-        await first.avatarSettled()
+        let first = accounts()
+        await first.loadWithPicture()
 
-        let next = AccountStore(service: service, kept: folder.kept, fetchAvatar: { _ in Sample.avatarBytes() })
-        #expect(next.keptPictureDraws == 0)
-        #expect(next.avatar != nil)
-        #expect(next.avatar != nil)
-        #expect(next.keptPictureDraws == 1)
+        let next = accounts()
+        #expect(next.drawn == nil)
+        let image = next.avatar
+        #expect(image != nil)
+        #expect(next.avatar === image)
     }
 
     @Test func aNewPictureAtTheSameAddressReplacesTheKeptOne() async throws {
-        let folder = KeptFolder()
-        let service = SampleService(.chats)
         let bytes = Mutex(Sample.avatarBytes())
         let fetch: AccountStore.AvatarFetch = { _ in bytes.withLock { $0 } }
-        let first = AccountStore(service: service, kept: folder.kept, fetchAvatar: fetch)
-        await first.load()
-        await first.avatarSettled()
+        let first = accounts(fetch: fetch)
+        await first.loadWithPicture()
 
         // GitHub keeps a picture's address when the picture changes.
         let other = try #require(UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).image { context in
@@ -209,39 +198,30 @@ struct KeptSettingsTests {
             context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
         }.pngData())
         bytes.withLock { $0 = other }
-        let second = AccountStore(service: service, kept: folder.kept, fetchAvatar: fetch)
+        let second = accounts(fetch: fetch)
         let before = second.avatar
         #expect(before != nil)
-        await second.load()
-        await second.avatarSettled()
+        await second.loadWithPicture()
         #expect(second.avatar !== before)
         #expect(folder.kept.read(.picture, as: AccountStore.Picture.self)?.bytes == other)
     }
 
     @Test func aPictureThatCannotBeFetchedLeavesTheKeptOneUp() async {
-        let folder = KeptFolder()
-        let service = SampleService(.chats)
-        let first = AccountStore(service: service, kept: folder.kept, fetchAvatar: { _ in Sample.avatarBytes() })
-        await first.load()
-        await first.avatarSettled()
-        let second = AccountStore(
-            service: service, kept: folder.kept, fetchAvatar: { _ in throw URLError(.notConnectedToInternet) })
-        await second.load()
-        await second.avatarSettled()
+        let first = accounts()
+        await first.loadWithPicture()
+        let second = accounts { _ in throw URLError(.notConnectedToInternet) }
+        await second.loadWithPicture()
         #expect(second.avatar != nil)
     }
 
     @Test func aPictureKeptForAnotherAddressIsNotShown() async {
-        let folder = KeptFolder()
-        let service = SampleService(.chats)
-        let first = AccountStore(service: service, kept: folder.kept, fetchAvatar: { _ in Sample.avatarBytes() })
-        await first.load()
-        await first.avatarSettled()
+        let first = accounts()
+        await first.loadWithPicture()
         folder.kept.write(
             GitHubAccount(id: "1", login: "other", name: nil, avatarUrl: "https://avatars.githubusercontent.com/u/1?v=4"),
             as: .account)
-        let second = AccountStore(service: service, kept: folder.kept, fetchAvatar: { _ in Sample.avatarBytes() })
-        #expect(second.account.value?.login == "other")
+        let second = accounts()
+        #expect(second.github.value?.login == "other")
         #expect(second.avatar == nil)
     }
 }

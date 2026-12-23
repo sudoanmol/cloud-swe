@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { setTimeout } from 'node:timers/promises';
+
+import { lifecycleRig } from '../support/lifecycle-rig.ts';
+import { modelAnswer, streamedAnswer } from '../support/model-answer.ts';
+import { model, waitFor } from '../support/rig.ts';
+
+const STREAM_SECONDS = 4;
+
+test(
+  'a slow generation holds the sandbox past its deadline and arrives whole',
+  { timeout: 60_000 + STREAM_SECONDS * 2_000 },
+  async () => {
+    await using rig = await lifecycleRig({ KEEPALIVE_INTERVAL_SECONDS: '1' });
+
+    const session = await rig.create();
+    // Only renewals keep the sandbox past this deadline, and no command is running to renew for.
+    await rig.sandbox(session.workspace.id, '/ttl', JSON.stringify({ ttlSeconds: 2 }));
+    const chunks = Array.from({ length: STREAM_SECONDS * 2 }, (_, index) => `part-${index};`);
+    rig.setAnswer(() => streamedAnswer(model.id, chunks, 500));
+
+    await rig.run(session.id, 'Write for a long time');
+    assert.equal(await rig.boxState(session.workspace.id), 'running');
+    assert.ok(JSON.stringify(await rig.history(session.id)).includes(chunks.join('')), 'no part was lost');
+    assert.equal(rig.bodies.length, 1, 'the generation ran once');
+  },
+);
+
+test('a very large generation is stored and readable', async () => {
+  await using rig = await lifecycleRig();
+
+  const session = await rig.create();
+  // About 128K output tokens: the most a current model returns in one response.
+  const chunk = 'x'.repeat(16_000);
+  const chunks = [...Array.from({ length: 40 }, () => chunk), 'END-OF-LARGE-ANSWER'];
+  rig.setAnswer(() => streamedAnswer(model.id, chunks, 0));
+
+  await rig.run(session.id, 'Write a lot');
+  const history = JSON.stringify(await rig.history(session.id));
+  assert.ok(history.includes(chunks.join('')), 'the whole answer reads back');
+});
+
+test('a restart during a generation retries it, so the run still completes', async () => {
+  await using rig = await lifecycleRig();
+
+  const session = await rig.create();
+  const chunks = Array.from({ length: 30 }, (_, index) => `part-${index};`);
+  let answers = 0;
+
+  rig.setAnswer(() => {
+    answers++;
+
+    return answers === 1 ? streamedAnswer(model.id, chunks, 150) : modelAnswer(model.id, [], { text: 'after-restart' });
+  });
+
+  await rig.accepted(await rig.send(session.id, 'Write for a long time'));
+  await waitFor(() => answers, Boolean);
+  // Let the answer stream briefly before the restart cuts it.
+  await setTimeout(400);
+  await rig.restart();
+
+  assert.equal((await rig.settled(session.id)).run.kind, 'completed');
+  assert.equal(answers, 2, 'the interrupted generation ran again, once');
+  const history = JSON.stringify(await rig.history(session.id));
+  assert.ok(history.includes('after-restart'));
+  assert.equal(history.includes('part-29;'), false, 'the abandoned stream did not finish');
+});

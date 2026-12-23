@@ -15,31 +15,27 @@ enum ComposerTarget {
 /// model; the chat's own state comes in as a `ComposerContext` with each call.
 @Observable
 final class ComposerModel {
-    /// The run of a stop or take-back in flight, and its operation ID, made once.
-    private(set) var cancels: [RunID: OperationID] = [:]
-    /// Runs a stop was accepted for. Accepted is not stopped: the session says `cancelling`, then `cancelled`, and
-    /// until it does the button may still read Stop, so a second tap mustn't send a second cancel.
-    private(set) var stopped: Set<RunID> = []
-    /// Waiting messages taken back or dropped. Their pills stay hidden after the cancel answers, until the session
-    /// stops listing them, which its next update does.
-    private(set) var withdrawn: Set<RunID> = []
+    /// The runs of the stops and take-backs in flight.
+    private(set) var cancels: Set<RunID> = []
+    /// Runs the server has cancelled, until the session says so with its next update. A waiting message taken back or
+    /// dropped stays hidden meanwhile, and a second tap on a Stop that still shows sends no second cancel.
+    private(set) var cancelled: Set<RunID> = []
     /// True while the edit confirmation is up.
     var isConfirmingEdit = false
     /// A plain line shown above the composer after something didn't work.
     var notice: String?
-    private(set) var listening: ComposerListening?
+    var listening: ComposerListening?
     /// The voice wave's levels for the dictation under way: a new track each time listening starts.
-    @ObservationIgnored var wave = DSVoiceWaveTrack(barDuration: VoiceMeter.slot)
+    @ObservationIgnored var wave = DSVoiceWaveTrack()
     /// True while the new-chat screen's `submit` runs. The draft is in the box and can't be changed.
     private(set) var isSubmitting = false
     /// The messages this chat steered into a running turn, which the transcript shows as bubbles.
     var steerLog = SteerLog()
 
-    @ObservationIgnored let key: ComposerDrafts.Key
-    @ObservationIgnored let drafts: ComposerDrafts
+    /// This chat's part of `ComposerDrafts`.
+    @ObservationIgnored let saved: ComposerDrafts.Slot
     @ObservationIgnored let target: ComposerTarget
-    @ObservationIgnored let now: () -> Date
-    @ObservationIgnored let makeTranscriber: () -> any Transcribing
+    @ObservationIgnored var makeTranscriber: () -> any Transcribing
     /// Told when an edit's rewind is accepted, so the conversation can move to the new conversation's stream
     /// (`ConversationStore.rewound(_:before:)`).
     @ObservationIgnored var onRewound: ((RewindReceipt, EntryID) -> Void)?
@@ -54,30 +50,18 @@ final class ComposerModel {
         key: ComposerDrafts.Key,
         drafts: ComposerDrafts,
         target: ComposerTarget,
-        now: @escaping () -> Date = Date.init,
         makeTranscriber: @escaping () -> any Transcribing = { OnDeviceTranscriber() }
     ) {
-        self.key = key
-        self.drafts = drafts
+        saved = drafts[key]
         self.target = target
-        self.now = now
         self.makeTranscriber = makeTranscriber
-    }
-
-    func setListening(_ value: ComposerListening?) {
-        listening = value
     }
 
     // MARK: Draft
 
-    var saved: ComposerSaved {
-        get { drafts[key] }
-        set { drafts[key] = newValue }
-    }
-
     var draft: ComposerDraft {
-        get { drafts.slot(key).draft }
-        set { drafts.slot(key).draft = newValue }
+        get { saved.draft }
+        set { saved.draft = newValue }
     }
 
     var text: String {
@@ -86,8 +70,17 @@ final class ComposerModel {
     }
 
     var images: [ComposerImage] { draft.images }
-    var kept: ComposerDraft? { drafts.slot(key).kept }
-    var edit: ComposerEdit? { drafts.slot(key).edit }
+    var kept: ComposerDraft? { saved.kept }
+    var edit: ComposerEdit? { saved.edit }
+    /// Nil on the new-chat screen.
+    var outbox: Outbox? { if case .chat(let outbox, _) = target { outbox } else { nil } }
+
+    /// Adds text picked in the transcript to the draft as a Markdown quote, ready for a reply under it.
+    func quote(_ quoted: String) {
+        let lines = quoted.split(separator: "\n", omittingEmptySubsequences: false).map { "> \($0)" }
+        let block = lines.joined(separator: "\n") + "\n\n"
+        text = text.isEmpty ? block : text + (text.hasSuffix("\n") ? "\n" : "\n\n") + block
+    }
 
     // MARK: The send-or-stop button
 
@@ -111,7 +104,7 @@ final class ComposerModel {
 
     /// Stop while the agent runs and the box is empty; otherwise Send, enabled once there is something to send. A
     /// spinner while a new chat takes its first message.
-    func trailingAction(in context: ComposerContext) -> DSComposerTrailingAction {
+    func trailingAction(in context: ComposerContext) -> ComposerTrailingAction {
         if isSubmitting { return .sending }
         if context.activeRun != nil, draft.isEmpty, edit == nil { return .stop }
         return canSend && !isGoingBack(in: context) ? .sendEnabled : .sendDisabled
@@ -120,19 +113,13 @@ final class ComposerModel {
     /// An edit's rewind is on its way. The chat is still on the conversation being cut, so a message sent now would
     /// go there and be refused: Send waits until the rewind is answered, usually within a second.
     private func isGoingBack(in context: ComposerContext) -> Bool {
-        guard case .chat(let outbox, _) = target, let conversation = context.conversation else { return false }
-        return outbox.pending(for: conversation.session).contains { item in
-            if case .rewind(let from, _, _, _, nil) = item.kind { from == conversation } else { false }
-        }
+        guard let outbox, let conversation = context.conversation else { return false }
+        return outbox.pending.contains { $0.isGoingBack && $0.conversation == conversation }
     }
 
     /// True when the chat's "…" menu should offer Stop first: the agent runs and the button is Send.
     func offersStopInMenu(in context: ComposerContext) -> Bool {
         context.activeRun != nil && trailingAction(in: context) != .stop
-    }
-
-    func placeholder(in context: ComposerContext) -> String {
-        context.activeRun == nil ? "Reply…" : "Steer the agent…"
     }
 
     func tapTrailing(in context: ComposerContext) {
@@ -145,18 +132,15 @@ final class ComposerModel {
     /// edit is under way, and the chat is busy or has an earlier message of its own still in the outbox. The button's
     /// hold menu shows only then; an idle chat just sends.
     func offersSendChoice(in context: ComposerContext) -> Bool {
-        guard trailingAction(in: context) == .sendEnabled, edit == nil, case .chat(let outbox, _) = target else {
-            return false
-        }
-        return wouldSteer(in: context, outbox: outbox)
+        trailingAction(in: context) == .sendEnabled && edit == nil && wouldSteer(in: context)
     }
 
     /// True when a message sent now joins a chat that is busy or soon will be, so it can't be sent as `reject`. The
     /// outbox counts: an earlier message of this chat may start a run first, and a steer to an idle chat starts
     /// normally.
-    private func wouldSteer(in context: ComposerContext, outbox: Outbox) -> Bool {
-        let earlier = context.conversation.map { !outbox.pendingMessages(in: $0).isEmpty } ?? false
-        return context.isBusy || earlier
+    private func wouldSteer(in context: ComposerContext) -> Bool {
+        guard let outbox, let conversation = context.conversation else { return false }
+        return context.isBusy || !outbox.pendingMessages(in: conversation).isEmpty
     }
 
     /// Sends the draft. While the chat is busy it steers, and the steer shows in the transcript at once
@@ -173,13 +157,20 @@ final class ComposerModel {
         case .newChat(let submit):
             submitKeepingDraft(through: submit)
         case .chat(let outbox, _):
+            guard let conversation = context.conversation else { return }
+            let mode: MessageMode = if wouldSteer(in: context) { queueing ? .followUp : .steer } else { .reject }
             let (submission, sent) = takeSubmission()
-            let mode: MessageMode =
-                if wouldSteer(in: context, outbox: outbox) { queueing ? .followUp : .steer } else { .reject }
-            if mode == .steer, let conversation = context.conversation {
-                steerLog.record(submission, to: conversation)
+            let message = submission.request(mode: mode)
+            if mode == .steer { steerLog.record(message, to: conversation) }
+            Task {
+                do {
+                    try await outbox.send(message, images: submission.images, to: conversation)
+                    steerLog.accept(message.operationId)
+                } catch {
+                    // A refused steer's bubble leaves the chat as its text comes back to the composer.
+                    if putBack(sent, because: error) { steerLog.forget([message.operationId]) }
+                }
             }
-            Task { await deliver(submission, mode: mode, sent: sent, through: outbox, in: context) }
         }
     }
 
@@ -194,23 +185,6 @@ final class ComposerModel {
     /// The draft as a message with a new operation ID. That ID goes with the message for good.
     private static func submission(of draft: ComposerDraft) -> ComposerSubmission {
         ComposerSubmission(operationId: .random(), text: draft.trimmedText, images: draft.images.compactMap(\.upload))
-    }
-
-    private func deliver(
-        _ submission: ComposerSubmission, mode: MessageMode, sent: ComposerDraft, through outbox: Outbox,
-        in context: ComposerContext
-    ) async {
-        do {
-            guard let conversation = context.conversation else {
-                putBack(sent, because: nil)
-                return
-            }
-            try await outbox.send(submission.request(mode: mode), images: submission.images, to: conversation)
-            steerLog.accept(submission.operationId)
-        } catch {
-            // A refused steer's bubble leaves the chat as its text comes back to the composer.
-            if putBack(sent, because: error) { steerLog.forget([submission.operationId]) }
-        }
     }
 
     /// A new chat's first message stays in the box until the chat has taken it, and stays on a refusal, with the
@@ -236,9 +210,8 @@ final class ComposerModel {
     /// A message the server refused comes back to the composer. A sign-out keeps it in the outbox, which sends it
     /// after sign-in, so nothing comes back then. Returns true when it came back.
     @discardableResult
-    func putBack(_ sent: ComposerDraft, because error: (any Error)?) -> Bool {
+    func putBack(_ sent: ComposerDraft, because error: any Error) -> Bool {
         if error is CancellationError || (error as? ServiceError) == .signedOut { return false }
-        noteMoved(error)
         if draft.isEmpty {
             draft = sent
         } else if saved.kept == nil {
@@ -249,16 +222,16 @@ final class ComposerModel {
             draft.text = [sent.text, draft.text].joined(separator: "\n\n")
             draft.images = sent.images + draft.images
         }
-        notice = Self.message(for: error)
+        report(error)
         return true
     }
 
-    /// The chat moved to another conversation: tell the chat, so it follows.
-    private func noteMoved(_ error: (any Error)?) {
+    private func report(_ error: any Error) {
         if (error as? ServiceError)?.code == .conversationNotActive { onConversationMoved?() }
+        notice = Self.message(for: error)
     }
 
-    static func message(for error: (any Error)?) -> String {
+    static func message(for error: any Error) -> String {
         switch error {
         case let error as ServiceError:
             switch error.code {
@@ -268,11 +241,10 @@ final class ComposerModel {
             // The server's text says to reload; the chat follows the new conversation by itself.
             case .conversationNotActive:
                 "This chat was rewound on another device, so it moved to where that left off. Send it again there."
-            default:
-                if case .api(_, let message, _) = error { message } else { "Couldn't reach the server. Try again." }
+            default: error.sentence
             }
         case let error as TranscriptionError: error.message
-        case is ComposerImageError: "That image couldn't be read. Try another one."
+        case let error as ComposerImageError: error.message
         default: "Something went wrong. Try again."
         }
     }
@@ -281,7 +253,7 @@ final class ComposerModel {
 
     /// Stops the run. Its waiting messages come back to the composer; a draft there is kept in the pill.
     func stop(in context: ComposerContext) {
-        guard let run = context.activeRun, !context.isStopping, !stopped.contains(run) else { return }
+        guard let run = context.activeRun, !context.isStopping, !cancelled.contains(run) else { return }
         cancel(run, then: .restore, in: context)
     }
 
@@ -302,25 +274,22 @@ final class ComposerModel {
     /// turn started first, nothing is sent and it runs as it was; a steer the server refuses comes back to the
     /// composer.
     func steerNow(_ input: PendingInput, in context: ComposerContext) {
-        guard case .chat(let outbox, _) = target, let conversation = context.conversation, cancels[input.runId] == nil
-        else { return }
-        let operation = OperationID.random()
+        guard let outbox, let conversation = context.conversation, cancels.insert(input.runId).inserted else { return }
         // Its images are the session's already, so the steer names them by ID.
         let steer = SubmitMessageRequest(
             operationId: .random(), mode: .steer, text: input.text,
             attachments: input.attachments.isEmpty ? nil : input.attachments)
-        cancels[input.runId] = operation
         steerLog.record(steer, to: conversation)
         Task {
-            defer { cancels[input.runId] = nil }
+            defer { cancels.remove(input.runId) }
             var withdrew = false
             do {
                 let sent = try await outbox.steerNow(
-                    cancelling: CancelRunRequest(operationId: operation, runId: input.runId), queued: input.operationId,
+                    cancelling: CancelRunRequest(operationId: .random(), runId: input.runId), queued: input.operationId,
                     in: conversation, thenSend: steer
                 ) { response in
                     withdrew = response.restoredMessages.contains { $0.operationId == input.operationId }
-                    noteCancelled(response, run: input.runId, in: context)
+                    self.noteCancelled(response, run: input.runId, in: context)
                 }
                 if sent == nil { steerLog.forget([steer.operationId]) } else { steerLog.accept(steer.operationId) }
             } catch is CancellationError {
@@ -330,7 +299,6 @@ final class ComposerModel {
                 steerLog.forget([steer.operationId])
                 // The model took it first, or the run already ended: it runs as it was.
                 if !withdrew, (error as? ServiceError)?.code == .runNotActive { return }
-                noteMoved(error)
                 if withdrew {
                     restore(
                         [RestoredMessage(
@@ -338,7 +306,7 @@ final class ComposerModel {
                             attachments: input.attachments)],
                         in: conversation.session)
                 }
-                notice = Self.message(for: error)
+                report(error)
             }
         }
     }
@@ -347,45 +315,33 @@ final class ComposerModel {
     /// edit's rewind shows as going back until it is answered; then its message shows like any other, here or in
     /// the conversation the rewind made. A steer isn't listed: its bubble in the transcript says where it is.
     func sending(in context: ComposerContext) -> [ComposerSending] {
-        guard case .chat(let outbox, _) = target, let conversation = context.conversation else { return [] }
+        guard let outbox, let conversation = context.conversation else { return [] }
         return outbox.pending(for: conversation.session).compactMap { item in
-            let request: SubmitMessageRequest
-            switch item.kind {
-            case .submitMessage(let to, let message, _) where to == conversation && message.mode != .steer:
-                request = message
-            case .startChat(_, let message, _, let created) where created == conversation: request = message
-            case .rewind(let from, _, let message, _, nil) where from == conversation:
-                let status: ComposerSending.Status = if case .retrying = item.status { .noAnswer } else { .goingBack }
-                return ComposerSending(id: item.id, text: message.text, status: status)
-            case .rewind(let from, _, let message, _, let rewound?) where from == conversation || rewound == conversation:
-                request = message
-            default: return nil
-            }
-            let status = sendingStatus(of: item, images: request.attachments?.count ?? 0)
-            return ComposerSending(id: item.id, text: request.text, status: status)
+            guard let message = item.message, message.mode != .steer, item.concerns(conversation) else { return nil }
+            return ComposerSending(id: item.id, text: message.text, status: sendingStatus(of: item))
         }
     }
 
     /// Where a message in the outbox is: no answer yet, its images uploading, or on its way.
-    func sendingStatus(of item: OutboxItem, images: Int) -> ComposerSending.Status {
-        if case .retrying = item.status { return .noAnswer }
-        guard case .chat(let outbox, _) = target else { return .sending }
-        let uploaded = outbox.uploadedImages[item.id] ?? 0
-        return uploaded < images ? .uploading(done: uploaded, of: images) : .sending
+    func sendingStatus(of item: OutboxItem) -> ComposerSending.Status {
+        if item.isRetrying { return .noAnswer }
+        if item.isGoingBack { return .goingBack }
+        return item.uploadedImages < item.images ? .uploading(done: item.uploadedImages, of: item.images) : .sending
     }
 
     /// The waiting messages to show as pills: those not yet picked up and not being taken back or steered now. A
     /// steer isn't one: it shows in the transcript, as a bubble waiting to be read. A mode this build doesn't know
     /// stays a pill.
     func waiting(in context: ComposerContext) -> [PendingInput] {
-        var steering: Set<OperationID> = []
-        if case .chat(let outbox, _) = target {
-            for item in outbox.pending { if case .steerNow(_, _, let queued, _, _) = item.kind { steering.insert(queued) } }
-        }
+        let steering = outbox?.pending.compactMap(\.withdrawing) ?? []
         return context.waiting.filter {
-            $0.mode.known != .steer && cancels[$0.runId] == nil && !withdrawn.contains($0.runId)
-                && !steering.contains($0.operationId)
+            $0.mode.known != .steer && !isWithdrawn($0) && !steering.contains($0.operationId)
         }
+    }
+
+    /// Taken back or dropped, whether or not the server has answered.
+    func isWithdrawn(_ input: PendingInput) -> Bool {
+        cancels.contains(input.runId) || cancelled.contains(input.runId)
     }
 
     /// What becomes of the messages a cancel gives back.
@@ -394,34 +350,28 @@ final class ComposerModel {
     }
 
     private func cancel(_ run: RunID, then fate: Withdrawn, in context: ComposerContext) {
-        guard case .chat(let outbox, _) = target, let conversation = context.conversation, cancels[run] == nil else {
-            return
-        }
-        let operation = OperationID.random()
-        cancels[run] = operation
+        guard let outbox, let conversation = context.conversation, cancels.insert(run).inserted else { return }
+        let request = CancelRunRequest(operationId: .random(), runId: run)
         Task {
-            defer { cancels[run] = nil }
+            defer { cancels.remove(run) }
             do {
-                let response = try await outbox.cancelRun(CancelRunRequest(operationId: operation, runId: run), in: conversation)
+                let response = try await outbox.cancelRun(request, in: conversation)
                 noteCancelled(response, run: run, in: context)
                 if fate == .restore { restore(response.restoredMessages, in: conversation.session) }
             } catch let error as ServiceError where error.code == .runNotActive {
                 // The model took it first, or the run already ended: nothing to bring back.
             } catch is CancellationError {
             } catch {
-                noteMoved(error)
-                notice = Self.message(for: error)
+                report(error)
             }
         }
     }
 
-    /// A cancel was answered: a stopped run's button stays put until the session says so, its withdrawn messages'
-    /// pills stay hidden until the session stops listing them, and steers it gave back leave the transcript.
+    /// A cancel was answered: the steers it gave back leave the transcript.
     private func noteCancelled(_ response: CancelRunResponse, run: RunID, in context: ComposerContext) {
-        if run == context.activeRun { stopped.insert(run) }
-        // Only runs the session may still list are worth keeping hidden.
-        withdrawn.formIntersection(context.pending.map(\.runId))
-        withdrawn.insert(run)
+        // Only runs the session may still name are worth keeping.
+        cancelled.formIntersection(context.pending.map(\.runId) + [context.activeRun].compactMap(\.self))
+        cancelled.insert(run)
         steerLog.forget(response.restoredMessages.map(\.operationId))
     }
 
@@ -463,6 +413,16 @@ final class ComposerModel {
         fetch(Array(images.prefix(AttachmentLimits.perMessage)), in: session)
     }
 
+    /// Starts editing a user message of the chat `store` shows: its text and images fill the composer, and the
+    /// confirmation knows how many messages after it the rewind removes.
+    func beginEditing(_ entry: EntryID, text: String, in store: ConversationStore) {
+        guard let index = store.entries.firstIndex(where: { $0.id == entry }) else { return }
+        beginEditing(
+            entry: entry, text: text,
+            images: store.entries[index].message?.content.images.map(\.attachmentId) ?? [],
+            laterMessages: store.entries[(index + 1)...].count { $0.message != nil }, in: store.conversation.session)
+    }
+
     func cancelEditing() {
         guard let edit = saved.edit else { return }
         saved.edit = nil
@@ -481,8 +441,7 @@ final class ComposerModel {
     /// to the new conversation as soon as the rewind is answered.
     func confirmEdit(in context: ComposerContext) {
         isConfirmingEdit = false
-        guard let edit = saved.edit, canSend, case .chat(let outbox, _) = target, let conversation = context.conversation
-        else { return }
+        guard let edit = saved.edit, canSend, let outbox, let conversation = context.conversation else { return }
         let rewindID = edit.rewindOperation ?? .random()
         let (submission, sent) = takeSubmission()
         saved.edit = nil
@@ -495,7 +454,7 @@ final class ComposerModel {
                     thenSend: submission.request(mode: .reject), images: submission.images
                 ) { receipt in
                     rewound = true
-                    onRewound?(receipt, edit.entry)
+                    self.onRewound?(receipt, edit.entry)
                 }
             } catch is CancellationError {
             } catch ServiceError.signedOut {
@@ -506,11 +465,10 @@ final class ComposerModel {
                     return
                 }
                 // The rewind was refused, so nothing was cut: the edit comes back as it was.
-                noteMoved(error)
                 saved.edit = ComposerEdit(
                     entry: edit.entry, laterMessages: edit.laterMessages, stashed: draft, rewindOperation: rewindID)
                 draft = sent
-                notice = Self.message(for: error)
+                report(error)
             }
         }
     }

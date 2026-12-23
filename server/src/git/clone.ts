@@ -1,18 +1,12 @@
-/**
- * Path: server/src/git/clone.ts
- * Used by: server/src/git/tools.ts, server/src/sessions/setup.ts.
- * Purpose: Builds the sandbox script that clones a registered repo, makes the app's bot the commit author and credits the signed-in account as co-author, and registers and starts the repo requested at session creation.
- */
-
-import type { GitIdentity } from '@cloud-swe/protocol/credentials';
 import { defaultRepoPath, type InitialRepo } from '@cloud-swe/protocol/git';
-import type { StoredRepo, WorkspaceRecord } from '@cloud-swe/protocol/storage';
 import type { z } from 'zod';
 
-import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
-import { dispatchRemoteCommand, sandboxRoot } from '../sandbox/remote.ts';
-import { syncSandbox } from '../sandbox/sync.ts';
-import { quote } from '../shell.ts';
+import type { GitIdentity } from '../account/github.ts';
+import type { StoredRepo } from '../core/session-store.ts';
+import { type ToolHost, toolWorkspace } from '../core/tool-host.ts';
+import { syncSandbox } from '../environments/sync.ts';
+import { quote } from '../lib/text.ts';
+import type { Sandbox } from '../sandboxes/index.ts';
 
 /** GitHub links commits to the app's bot through this address; the number is the bot account's user ID. */
 const BOT_NAME = 'cloud-swe[bot]';
@@ -33,7 +27,7 @@ function coAuthorHook(identity: GitIdentity): string {
 
 /**
  * Everything is single-quoted and inputs are already validated by the protocol schemas. Git needs no credentials set up:
- * the sandbox's provider adds the GitHub App's token to every request to github.com (sandbox/sync.ts).
+ * the sandbox's provider adds the GitHub App's token to every request to github.com (environments/sync.ts).
  * Cloning is skipped when the checkout exists, so a replay or a retry is harmless; a clone that is still running or was
  * killed leaves no checkout.
  * The hook keeps the co-author credit on every commit, whatever command the agent commits with. It is also registered as
@@ -70,8 +64,8 @@ export function cloneScript(input: CloneTarget & { identity?: GitIdentity }): st
 }
 
 /** The clone command and the directory it runs in. */
-export async function prepareClone(host: ToolHost, workspace: WorkspaceRecord, target: CloneTarget) {
-  const root = await sandboxRoot(host.env, workspace);
+export async function prepareClone(host: ToolHost, sandbox: Sandbox, target: CloneTarget) {
+  const root = await sandbox.root();
 
   return { root, script: cloneScript({ ...target, identity: host.credentials.githubIdentity() }) };
 }
@@ -100,17 +94,12 @@ export const initialRepos = (repo: Repo | undefined): StoredRepo[] =>
  */
 export async function startInitialClone(host: ToolHost, repo: Repo): Promise<void> {
   try {
-    const workspace = await toolWorkspace(host);
-    const clone = await prepareClone(host, workspace, { url: repo.url, path: directory(repo), branch: repo.branch });
+    const sandbox = await toolWorkspace(host);
+    const clone = await prepareClone(host, sandbox, { url: repo.url, path: directory(repo), branch: repo.branch });
     // A private repository needs the GitHub App's token in place first.
-    await syncSandbox(host, workspace);
+    await syncSandbox(host, sandbox);
 
-    await dispatchRemoteCommand(
-      host.env,
-      workspace,
-      `cd ${quote(clone.root)}\n${clone.script}`,
-      AbortSignal.timeout(10_000),
-    );
+    await sandbox.dispatch(`cd ${quote(clone.root)}\n${clone.script}`, AbortSignal.timeout(10_000));
   } catch {
     // The repo stays registered; the agent can clone it with git_clone.
   }

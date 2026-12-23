@@ -1,48 +1,27 @@
 import SwiftUI
 
-/// Settings: who is signed in, each provider's key and the default model, GitHub access, environments, appearance, and sign
-/// out. Every row is real: it opens its screen, asks for a name or writes the stored choice.
+/// Settings: who is signed in, each provider's key and the default model, GitHub access, environments, appearance and
+/// sign out.
 struct SettingsScreen: View {
-    let environmentStore: EnvironmentStore
-    let catalogue: ModelCatalogue
-    let modelKeys: ModelKeyStore
-    let accountStore: AccountStore
-    let auth: any Authenticating
+    let app: AppModel
 
     @Environment(Navigator.self) private var navigator
     @Environment(\.openURL) private var openURL
 
     @DefaultModelChoice private var storedChoice
-    @AppStorage(SettingsAppearance.storageKey) private var appearance = SettingsAppearance.defaultValue
+    @AppStorage(SettingsAppearance.storageKey) private var appearance = SettingsAppearance.system
 
     @State private var isConfirmingSignOut = false
     @State private var isNamingEnvironment = false
 
-    init(
-        environmentStore: EnvironmentStore,
-        catalogue: ModelCatalogue,
-        modelKeys: ModelKeyStore,
-        accountStore: AccountStore,
-        auth: any Authenticating
-    ) {
-        self.environmentStore = environmentStore
-        self.catalogue = catalogue
-        self.modelKeys = modelKeys
-        self.accountStore = accountStore
-        self.auth = auth
-    }
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                SettingsAccountCard(store: accountStore)
+                SettingsAccountCard(store: app.account)
                     .padding(.horizontal, DSSpacing.screenMargin)
                     .padding(.top, DSSpacing.sm)
 
-                if let failure = loadFailure {
-                    failureNotice(failure)
-                }
-
+                if let loadFailure { failureNotice(loadFailure) }
                 modelSection
                 sandboxSection
                 signOutSection
@@ -55,10 +34,10 @@ struct SettingsScreen: View {
         .refreshable { await load(refreshingAccount: true) }
         .task { await load() }
         .sheet(isPresented: $isNamingEnvironment) {
-            NewEnvironmentSheet(store: environmentStore)
+            NewEnvironmentSheet(store: app.environments)
         }
         .confirmationDialog("Sign out?", isPresented: $isConfirmingSignOut, titleVisibility: .visible) {
-            Button("Sign out", role: .destructive) { auth.signOut() }
+            Button("Sign out", role: .destructive) { app.signOut() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("You'll need to sign in with GitHub again.")
@@ -67,138 +46,114 @@ struct SettingsScreen: View {
 
     // MARK: Sections
 
-    private var modelSection: some View {
+    private func section(_ title: String, @ViewBuilder rows: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
-            DSSectionHeader("Model")
-
-            DSGroupedCard {
-                ForEach(ModelProvider.allCases) { provider in
-                    Button {
-                        navigator.open(.apiKey(provider))
-                    } label: {
-                        DSSettingsRow(
-                            title: "\(provider.displayName) key",
-                            value: keyValue(provider),
-                            badgeSystemImage: "key",
-                            badgeTone: .key,
-                            showsSeparator: true
-                        )
-                    }
-                    .buttonStyle(DSPressButtonStyle(.row))
-                    .redacted(reason: modelKeys.status(provider) == .loading ? .placeholder : [])
-                }
-
-                Button {
-                    navigator.present(.modelPicker)
-                } label: {
-                    // The longer names, such as "Gemini 4 Carbon · Medium", go below the title instead of being cut.
-                    ViewThatFits(in: .horizontal) {
-                        DSSettingsRow(
-                            title: "Default model", value: defaultModel, badgeSystemImage: "star", badgeTone: .model)
-                        DSSettingsRow(
-                            title: "Default model", subtitle: defaultModel, badgeSystemImage: "star", badgeTone: .model)
-                    }
-                }
-                .buttonStyle(DSPressButtonStyle(.row))
-                .redacted(reason: catalogue.answer == .loading ? .placeholder : [])
-            }
-            .padding(.horizontal, DSSpacing.screenMargin)
+            DSSectionHeader(title)
+            DSGroupedCard { rows() }
+                .padding(.horizontal, DSSpacing.screenMargin)
         }
         .padding(.top, DSSpacing.sectionGap)
+    }
+
+    private var modelSection: some View {
+        section("Model") {
+            ForEach(ModelProvider.allCases) { provider in
+                Button {
+                    navigator.open(.apiKey(provider))
+                } label: {
+                    DSSettingsRow(
+                        title: "\(provider.displayName) key", value: keyValue(provider), badgeSystemImage: "key",
+                        badgeColor: DSColor.badgeKey, showsSeparator: true)
+                }
+                .buttonStyle(DSPressButtonStyle(.row))
+                .redacted(reason: app.modelKeys[provider].state == .loading ? .placeholder : [])
+            }
+
+            Button {
+                navigator.open(.modelPicker)
+            } label: {
+                // The longer names, such as "Gemini 4 Carbon · Medium", go below the title instead of being cut.
+                ViewThatFits(in: .horizontal) {
+                    DSSettingsRow(
+                        title: "Default model", value: defaultModel, badgeSystemImage: "star",
+                        badgeColor: DSColor.badgeModel)
+                    DSSettingsRow(
+                        title: "Default model", subtitle: defaultModel, badgeSystemImage: "star",
+                        badgeColor: DSColor.badgeModel)
+                }
+            }
+            .buttonStyle(DSPressButtonStyle(.row))
+            .redacted(reason: app.catalogue.answer.state == .loading ? .placeholder : [])
+        }
     }
 
     private var sandboxSection: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.sm) {
-            DSSectionHeader("GitHub & sandbox")
-
-            DSGroupedCard {
-                Button {
-                    if let url = URL(string: "https://github.com/settings/installations") {
-                        openURL(url)
-                    }
-                } label: {
-                    DSSettingsRow(
-                        title: "GitHub access",
-                        value: "Manage",
-                        badgeSystemImage: "folder",
-                        badgeTone: .repo,
-                        showsSeparator: true
-                    )
-                }
-                .buttonStyle(DSPressButtonStyle(.row))
-
-                environmentsRow
-
-                appearanceRow
+        section("GitHub & sandbox") {
+            Button {
+                openURL(URL(string: "https://github.com/settings/installations")!)
+            } label: {
+                DSSettingsRow(
+                    title: "GitHub access", value: "Manage", badgeSystemImage: "folder", badgeColor: DSColor.badgeRepo,
+                    showsSeparator: true)
             }
-            .padding(.horizontal, DSSpacing.screenMargin)
+            .buttonStyle(DSPressButtonStyle(.row))
+
+            environmentsRow
+
+            Menu {
+                Picker("Appearance", selection: $appearance) {
+                    ForEach(SettingsAppearance.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                DSSettingsRow(
+                    title: "Appearance", value: appearance.title, badgeSystemImage: "sun.max",
+                    badgeColor: DSColor.badgeAppearance)
+            }
         }
-        .padding(.top, DSSpacing.sectionGap)
     }
 
     @ViewBuilder private var environmentsRow: some View {
-        if case .failed = environmentStore.environments.state {
+        let names = app.environments.names
+        if case .failed = app.environments.environments.state {
             Button {
-                Task { await environmentStore.environments.refresh() }
+                Task { await app.environments.environments.refresh() }
             } label: {
-                environmentsLabel(value: "Try again")
+                environmentsLabel("Try again")
             }
             .buttonStyle(DSPressButtonStyle(.row))
         } else {
             Menu {
-                if environmentIsLoading {
-                    Button("Loading environments…") {}
-                        .disabled(true)
-                } else if environmentNames.isEmpty {
-                    Button("No environments yet") {}
-                        .disabled(true)
-                } else {
-                    ForEach(environmentNames, id: \.self) { name in
+                if let names, !names.isEmpty {
+                    ForEach(names, id: \.self) { name in
                         Button(name) { navigator.open(.environment(name: name)) }
                     }
+                } else {
+                    Button(names == nil ? "Loading environments…" : "No environments yet") {}
+                        .disabled(true)
                 }
 
                 Divider()
 
                 Button("Add environment…") { isNamingEnvironment = true }
             } label: {
-                environmentsLabel(value: environmentCountValue)
-                    .redacted(reason: environmentIsLoading ? .placeholder : [])
+                environmentsLabel(names.map { String($0.count) } ?? "")
+                    .redacted(reason: names == nil ? .placeholder : [])
             }
         }
     }
 
-    private func environmentsLabel(value: String) -> some View {
+    private func environmentsLabel(_ value: String) -> some View {
         DSSettingsRow(
-            title: "Environments",
-            value: value,
-            badgeSystemImage: "cloud",
-            badgeTone: .environment,
-            showsSeparator: true
-        )
-    }
-
-    private var appearanceRow: some View {
-        Menu {
-            Picker("Appearance", selection: $appearance) {
-                ForEach(SettingsAppearance.allCases) { option in
-                    Text(option.title).tag(option.rawValue)
-                }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            DSSettingsRow(
-                title: "Appearance",
-                value: currentAppearance.title,
-                badgeSystemImage: "sun.max",
-                badgeTone: .appearance
-            )
-        }
+            title: "Environments", value: value, badgeSystemImage: "cloud", badgeColor: DSColor.badgeEnvironment,
+            showsSeparator: true)
     }
 
     private var signOutSection: some View {
         DSGroupedCard {
-            DSActionRow("Sign out", style: .destructive) { isConfirmingSignOut = true }
+            DSActionRow(title: "Sign out", style: .destructive) { isConfirmingSignOut = true }
         }
         .padding(.horizontal, DSSpacing.screenMargin)
         .padding(.top, DSSpacing.sectionGap)
@@ -206,9 +161,9 @@ struct SettingsScreen: View {
 
     private func failureNotice(_ failure: ServiceError) -> some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
-            DSBannerCard(failure.settingsMessage, style: .compact(systemImage: "exclamationmark.triangle"))
+            DSBannerCard(title: failure.sentence, style: .compact(systemImage: "exclamationmark.triangle"))
 
-            DSSecondaryButton("Try again", style: .outlined) {
+            DSSecondaryButton(title: "Try again", style: .outlined) {
                 Task { await load() }
             }
         }
@@ -218,65 +173,39 @@ struct SettingsScreen: View {
 
     // MARK: State
 
-    private var currentAppearance: SettingsAppearance {
-        SettingsAppearance(rawValue: appearance) ?? .system
-    }
-
-    /// The server's names, or the last launch's until it answers.
-    private var environmentNames: [String] {
-        environmentStore.names ?? []
-    }
-
-    private var environmentIsLoading: Bool {
-        environmentStore.names == nil
-    }
-
-    private var environmentCountValue: String {
-        environmentStore.names.map { String($0.count) } ?? ""
-    }
-
     /// "Opus 5.6 · High".
     private var defaultModel: String {
-        let choice = catalogue.offered(storedChoice)
-        return [catalogue.name(of: choice), choice.effort?.displayName].compactMap(\.self).joined(separator: " · ")
+        let choice = app.catalogue.offered(storedChoice)
+        return [app.catalogue.name(of: choice), choice.effort?.displayName].compactMap(\.self).joined(separator: " · ")
     }
 
     private func keyValue(_ provider: ModelProvider) -> String {
-        switch modelKeys.status(provider) {
-        case .loading:
-            "Added"
-        case .failed:
-            "Not loaded"
+        switch app.modelKeys[provider].state {
+        case .loading: "Added"
+        case .failed: "Not loaded"
         case .loaded(let status):
             switch status.source.known {
-            case .client:
-                "Added"
-            case .server:
-                "Server key"
-            case .disabled:
-                "Off"
-            case .noKey:
-                "Not added"
-            case nil:
-                status.configured ? "Added" : "Not added"
+            case .client: "Added"
+            case .server: "Server key"
+            case .disabled: "Off"
+            case .noKey: "Not added"
+            case nil: status.configured ? "Added" : "Not added"
             }
         }
     }
 
     /// The first load that failed, for the notice under the account card.
     private var loadFailure: ServiceError? {
-        if let error = environmentStore.environments.error { return error }
-        if let error = accountStore.error { return error }
-
-        return modelKeys.error ?? catalogue.error
+        app.environments.environments.error ?? app.account.github.error ?? app.modelKeys.error
+            ?? app.catalogue.answer.error
     }
 
     /// The account is read once and kept for the session; pull to refresh reads it again.
-    @MainActor private func load(refreshingAccount: Bool = false) async {
-        async let environments: Void = environmentStore.environments.refresh()
-        async let models: Void = catalogue.refresh()
-        async let keys: Void = modelKeys.refresh()
-        async let account: Void = refreshingAccount ? accountStore.refresh() : accountStore.load()
+    private func load(refreshingAccount: Bool = false) async {
+        async let environments: Void = app.environments.environments.refresh()
+        async let models: Void = app.catalogue.answer.refresh()
+        async let keys: Void = app.modelKeys.refresh()
+        async let account: Void = refreshingAccount ? app.account.refresh() : app.account.load()
         _ = await (environments, models, keys, account)
     }
 }
@@ -289,33 +218,26 @@ private struct SettingsAccountCard: View {
     var body: some View {
         HStack(spacing: DSSpacing.md) {
             avatar
-
-            Text(title)
+            // Without a login the card still says whose it is.
+            Text(store.github.value?.login ?? (isLoading ? "username" : "GitHub account"))
                 .font(DSType.bodyStrong)
                 .foregroundStyle(DSColor.textPrimary)
                 .lineLimit(1)
-                .redacted(reason: store.account.value == nil && store.error == nil ? .placeholder : [])
+                .redacted(reason: isLoading ? .placeholder : [])
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, DSSpacing.lg)
-        .padding(.horizontal, DSSpacing.lg)
+        .padding(DSSpacing.lg)
         .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
     }
 
-    /// The login. Without it the card still says whose it is.
-    private var title: String {
-        store.account.value?.login ?? (store.error == nil ? "username" : "GitHub account")
-    }
+    private var isLoading: Bool { store.github.value == nil && store.github.error == nil }
 
     private var avatar: some View {
         ZStack {
             LinearGradient(
-                colors: [DSColor.badgeKey, DSColor.badgeModel],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+                colors: [DSColor.badgeKey, DSColor.badgeModel], startPoint: .topLeading, endPoint: .bottomTrailing)
 
             if let image = store.avatar {
                 Image(uiImage: image)
@@ -333,7 +255,7 @@ private struct SettingsAccountCard: View {
     }
 
     private var accessibilityLabel: String {
-        if let login = store.account.value?.login { return "Signed in as \(login)" }
-        return store.error == nil ? "Loading your GitHub account" : "GitHub account"
+        if let login = store.github.value?.login { return "Signed in as \(login)" }
+        return isLoading ? "Loading your GitHub account" : "GitHub account"
     }
 }

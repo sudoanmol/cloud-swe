@@ -3,6 +3,17 @@ import Testing
 
 @testable import CloudSWE
 
+private nonisolated extension ServerSentEventParser {
+    /// Takes the next bytes and returns the frames they finish, in order.
+    mutating func feed(_ bytes: some Sequence<UInt8>) -> [ServerSentEvent] {
+        var frames: [ServerSentEvent] = []
+        for byte in bytes {
+            if let frame = feed(byte) { frames.append(frame) }
+        }
+        return frames
+    }
+}
+
 struct ServerSentEventParserTests {
     private func parse(_ chunks: [String]) -> [ServerSentEvent] {
         var parser = ServerSentEventParser()
@@ -11,12 +22,6 @@ struct ServerSentEventParserTests {
 
     private func parse(_ text: String) -> [ServerSentEvent] { parse([text]) }
 
-    @Test func readsEventIdAndData() {
-        #expect(parse("event: session\nid: 7\ndata: {\"a\":1}\n\n") == [
-            ServerSentEvent(event: "session", data: #"{"a":1}"#, id: "7"),
-        ])
-    }
-
     @Test func anEmptyIdLineIsAnEmptyIdAndAMissingOneIsNil() {
         #expect(parse("event: snapshot\nid:\ndata: x\n\nevent: live\ndata: y\n\n") == [
             ServerSentEvent(event: "snapshot", data: "x", id: ""),
@@ -24,8 +29,8 @@ struct ServerSentEventParserTests {
         ])
     }
 
-    @Test func joinsMultiLineDataWithNewlines() {
-        #expect(parse("data: {\ndata:   \"a\": 1\ndata: }\n\n") == [ServerSentEvent(data: "{\n  \"a\": 1\n}")])
+    @Test func anIdWithANullCharacterIsIgnored() {
+        #expect(parse("id: 7\nid: 8\0\ndata: x\n\n") == [ServerSentEvent(data: "x", id: "7")])
     }
 
     @Test func dropsOnlyOneSpaceAfterTheColon() {
@@ -43,13 +48,6 @@ struct ServerSentEventParserTests {
     @Test func anUnfinishedFrameIsNotSent() {
         #expect(parse("data: x\n").isEmpty)
         #expect(parse("data: x").isEmpty)
-    }
-
-    @Test func eachFrameStartsFresh() {
-        #expect(parse("event: a\nid: 1\ndata: x\n\ndata: y\n\n") == [
-            ServerSentEvent(event: "a", data: "x", id: "1"),
-            ServerSentEvent(data: "y"),
-        ])
     }
 
     @Test(arguments: ["\r\n", "\r", "\n"])

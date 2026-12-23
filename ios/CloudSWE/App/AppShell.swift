@@ -1,31 +1,24 @@
 import SwiftUI
 
 /// The signed-in app: the tab bar, a navigation stack per tab, the sheets and the chat's panel. Every screen asks
-/// the `Navigator` to go somewhere; this view is the one place that turns a `Route` or a sheet into a screen.
+/// the `Navigator` to go somewhere; `RouteScreen` is the one place that turns a `Route` into a screen.
 struct AppShell: View {
     let app: AppModel
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-
-    private var requests: InboxRequests { app.requests }
 
     var body: some View {
         @Bindable var navigator = app.navigator
         TabView(selection: $navigator.tab) {
             Tab("Inbox", systemImage: "tray", value: AppTab.inbox) {
-                stack(.inbox) { InboxScreen(store: app.sessions, requests: requests, readState: app.readState) }
+                stack(.inbox) { InboxScreen(store: app.sessions, requests: app.requests, readState: app.readState) }
             }
-            .badge(requests.count)
+            .badge(app.requests.count)
             Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: AppTab.chats) {
                 stack(.chats) { ChatsScreen(store: app.sessions, readState: app.readState) }
             }
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
-                stack(.settings) {
-                    SettingsScreen(
-                        environmentStore: app.environments, catalogue: app.catalogue, modelKeys: app.modelKeys,
-                        accountStore: app.account, auth: app.auth)
-                }
+                stack(.settings) { SettingsScreen(app: app) }
             }
             Tab(value: AppTab.search, role: .search) {
                 stack(.search) { SearchScreen(store: app.sessions, readState: app.readState, model: app.search) }
@@ -34,131 +27,131 @@ struct AppShell: View {
         // On iOS 27 the search tab stands apart from the others, and turns into its field when picked, only with
         // this. The field itself is the search screen's (`searchable` on the tab view draws a line under every title).
         .tabViewSearchActivation(.searchTabSelection)
-        .tint(DSColor.accent)
-        .modifier(SheetStack(navigator: app.navigator) { sheet($0) })
-        .overlay { ChatPanel(app: app) }
-        .environment(app.navigator)
-        .environment(requests)
-        .background {
-            OpenChatRequestsWatcher(app: app, inbox: requests)
-            ClosedChatsWatcher(app: app)
-        }
-        // The badge is right from the first frame and after the app has been away.
-        .task { await requests.refresh(ifOlderThan: InboxRequests.refreshAfter) }
-        // The composers name their models from it.
-        .task { await app.catalogue.refresh() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await requests.refresh(ifOlderThan: InboxRequests.refreshAfter) } }
-        }
         .alert(
-            app.navigator.refusal?.title ?? "",
-            isPresented: Binding { app.navigator.refusal != nil } set: { if !$0 { app.navigator.refusal = nil } },
-            presenting: app.navigator.refusal
+            navigator.refusal?.title ?? "", isPresented: Binding(isPresent: $navigator.refusal),
+            presenting: navigator.refusal
         ) { _ in
             Button("OK", role: .cancel) {}
         } message: { refusal in
             Text(refusal.message)
         }
+        // After the alert, so its button is purple too.
+        .tint(DSColor.accent)
+        .modifier(SheetStack(navigator: navigator) { RouteScreen(app: app, route: $0) })
+        .overlay { ChatPanel(app: app) }
+        .environment(navigator)
+        .background {
+            OpenChatRequestsWatcher(app: app)
+            ClosedChatsWatcher(app: app)
+        }
+        // The badge is right from the first frame and after the app has been away.
+        .task { await app.requests.refresh(ifOlderThan: InboxRequests.refreshAfter) }
+        // The composers name their models from it.
+        .task { await app.catalogue.answer.refresh() }
+        // Coming back to the app shows the chats as they are now (nothing polls while it is in front).
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await app.becameActive() } }
+        }
         .onOpenURL { url in
-            if let session = ChatDeepLink.session(in: url) { app.navigator.show(chat: session) }
+            if let session = ChatDeepLink.session(in: url) { navigator.show(chat: session) }
         }
     }
 
     private func stack(_ tab: AppTab, @ViewBuilder root: () -> some View) -> some View {
-        let path = Binding {
-            app.navigator.paths[tab, default: []]
-        } set: { path in
-            app.navigator.paths[tab] = path
-        }
+        let navigator = app.navigator
+        let path = Binding { navigator.paths[tab, default: []] } set: { navigator.paths[tab] = $0 }
         return NavigationStack(path: path) {
             root()
                 .background { SwipeBack() }
-                .navigationDestination(for: Route.self) { RouteScreen(app: app, route: $0) }
+                .navigationDestination(for: Route.self) { route in
+                    RouteScreen(app: app, route: route).toolbarVisibility(.hidden, for: .tabBar)
+                }
         }
-    }
-
-    // MARK: Sheets
-
-    @ViewBuilder private func sheet(_ presented: Presented) -> some View {
-        switch presented {
-        case .sheet(.newChat):
-            NewChatScreen(model: app.newChat)
-        case .sheet(.repoPicker):
-            RepoPicker(model: app.newChat, repositories: app.repositories)
-        case .sheet(.modelPicker):
-            if let chat = chatPickingModel {
-                ChatModelPicker(chat: chat, catalogue: app.catalogue, keys: app.modelKeys)
-            } else {
-                DefaultModelPickerSheet(catalogue: app.catalogue, keys: app.modelKeys)
-            }
-        case .sheet(.todos(let id)):
-            if let store = app.chat(id).store { TodosSheet(store: store) }
-        case .route(.commandOutput(let id, let entry)):
-            if let store = app.chat(id).store {
-                ToolDetailScreen(store: store, entryID: entry, service: app.service)
-            }
-        case .route(.backgroundCommands(let id)):
-            if let session = app.chat(id).store?.session {
-                BackgroundCommandsScreen(session: session, service: app.service)
-            }
-        case .route(.backgroundOutput(let id, let command)):
-            BackgroundOutputScreen(sessionID: id, commandID: command, service: app.service)
-        case .sheet(.sessionPanel), .route:
-            // The panel is the card below, and other routes are pushed.
-            EmptyView()
-        }
-    }
-
-    /// The chat whose model the picker changes: the one on screen, unless New chat is up, whose chip is the default.
-    private var chatPickingModel: ChatModel? {
-        let navigator = app.navigator
-        guard !navigator.presented.contains(.sheet(.newChat)), case .chat(let id)? = navigator.path.last else {
-            return nil
-        }
-        return app.chat(id)
     }
 }
 
-/// A pushed screen. Its own view, so what it reads of a chat's session redraws only it, not the whole shell.
+/// Shows the navigator's sheet at `depth`, and gives that sheet the same modifier one deeper, so sheets stack as
+/// far as the navigator asks.
+private struct SheetStack<Sheet: View>: ViewModifier {
+    let navigator: Navigator
+    var depth = 0
+    @ViewBuilder let sheet: (Route) -> Sheet
+
+    func body(content: Content) -> some View {
+        content.sheet(item: item) { route in
+            sheet(route)
+                .modifier(SheetStack(navigator: navigator, depth: depth + 1, sheet: sheet))
+                .environment(navigator)
+        }
+    }
+
+    private var item: Binding<Route?> {
+        Binding {
+            navigator.sheets.indices.contains(depth) ? navigator.sheets[depth] : nil
+        } set: { shown in
+            if shown == nil { navigator.dismissSheets(from: depth) }
+        }
+    }
+}
+
+/// A pushed screen or a sheet. Its own view, so what it reads of a chat's session redraws only it, not the whole shell.
 private struct RouteScreen: View {
     let app: AppModel
     let route: Route
 
+    @DefaultModelChoice private var defaultModel
+
     var body: some View {
+        @Bindable var newChat = app.newChat
         switch route {
         case .chat(let id):
-            ChatHost(app: app, chat: app.chat(id))
+            // A deep link can put one chat in another's place on the stack, where SwiftUI would keep the old screen.
+            ChatHost(app: app, chat: app.chat(id)).id(id)
         case .startingChat(let id):
             StartingChatHost(app: app, id: id)
         case .apiKey(let provider):
             APIKeyScreen(provider: provider, store: app.modelKeys)
-                .toolbarVisibility(.hidden, for: .tabBar)
         case .environment(let name):
             EnvironmentScreen(store: app.environments, name: name)
-                .toolbarVisibility(.hidden, for: .tabBar)
         case .files(let id, let path):
             FilesScreen(service: app.service, session: id, path: path, workspace: workspace(of: id))
-                .toolbarVisibility(.hidden, for: .tabBar)
         case .fileView(let id, let path, let line):
             FileViewScreen(
                 service: app.service, session: id, path: path, lines: line.map { $0...$0 },
-                workspace: workspace(of: id)
-            )
-            .toolbarVisibility(.hidden, for: .tabBar)
+                workspace: workspace(of: id))
         case .changes(let id):
+            if let session = app.chat(id).store?.session { ChangesScreen(session: session, service: app.service) }
+        case .newChat:
+            NewChatScreen(model: newChat)
+        case .repoPicker:
+            RepoPickerSheet(sessions: app.sessions, repositories: app.repositories, selection: $newChat.repo)
+        case .modelPicker:
+            ModelPickerSheet(choice: pickedModel, catalogue: app.catalogue, keys: app.modelKeys)
+        case .todos(let id):
+            if let store = app.chat(id).store { TodosSheet(store: store) }
+        case .commandOutput(let id, let entry):
+            if let store = app.chat(id).store { ToolDetailScreen(store: store, entryID: entry, service: app.service) }
+        case .backgroundCommands(let id):
             if let session = app.chat(id).store?.session {
-                ChangesScreen(session: session, service: app.service)
-                    .toolbarVisibility(.hidden, for: .tabBar)
+                BackgroundCommandsScreen(session: session, service: app.service)
             }
-        case .commandOutput, .backgroundCommands, .backgroundOutput:
-            // These open as sheets (`Route.opensAsSheet`), so nothing pushes them.
-            EmptyView()
+        case .backgroundOutput(let id, let command):
+            BackgroundOutputScreen(sessionID: id, commandID: command, service: app.service)
         }
     }
 
     /// The sandbox's state as the chat last heard it, so a file screen knows whether its read has to wake it.
     private func workspace(of id: SessionID) -> Workspace.State? {
         app.chat(id).store?.session?.workspace.state.known
+    }
+
+    /// The picker changes the model of the chat on screen. Without one, or with New chat over it, it is the default.
+    private var pickedModel: Binding<ModelChoice?> {
+        if !app.navigator.sheets.contains(.newChat), case .chat(let id)? = app.navigator.path.last {
+            let chat = app.chat(id)
+            return Binding { chat.modelChoice } set: { if let choice = $0 { chat.pick(choice) } }
+        }
+        return Binding { app.catalogue.offered(defaultModel) } set: { if let choice = $0 { defaultModel = choice } }
     }
 }
 
@@ -204,8 +197,6 @@ private struct ClosedChatsWatcher: View {
 
     var body: some View {
         Color.clear
-            .frame(width: 0, height: 0)
-            .allowsHitTesting(false)
             .accessibilityHidden(true)
             .onChange(of: openChats) { before, after in
                 let left = before.filter { !after.contains($0) }
@@ -216,28 +207,22 @@ private struct ClosedChatsWatcher: View {
     }
 }
 
-/// The repository picker over New chat: the repository goes to the new chat's choices.
-private struct RepoPicker: View {
-    @Bindable var model: NewChatModel
-    let repositories: RepositoriesStore
-
-    var body: some View {
-        RepoPickerSheet(sessions: model.sessions, repositories: repositories, selection: $model.repo)
+/// A link into the app: `com.anmolhurkat.cloudswe:/chat/<sessionId>` opens that chat on the Chats tab. Any other link,
+/// such as the sign-in redirect, is not one.
+nonisolated enum ChatDeepLink {
+    static func session(in url: URL) -> SessionID? {
+        guard url.scheme?.lowercased() == AppConfig.linkScheme else { return nil }
+        // `scheme:/chat/id` has the path `/chat/id`. `scheme://chat/id` reads `chat` as a host.
+        var parts = url.pathComponents.filter { $0 != "/" }
+        if let host = url.host(percentEncoded: false), !host.isEmpty { parts.insert(host, at: 0) }
+        guard parts.count == 2, parts[0] == "chat", !parts[1].isEmpty else { return nil }
+        return SessionID(parts[1])
     }
 }
 
-/// The model picker in a chat: the choice is the chat's model, changed on the server as it is picked.
-private struct ChatModelPicker: View {
-    let chat: ChatModel
-    let catalogue: ModelCatalogue
-    let keys: ModelKeyStore
-
-    var body: some View {
-        ModelPickerSheet(
-            choice: Binding {
-                chat.modelChoice
-            } set: { choice in
-                if let choice { chat.pick(choice) }
-            }, catalogue: catalogue, keys: keys)
+extension Binding where Value == Bool {
+    /// True while there is a value, which setting false clears: for an alert about one thing.
+    init<Wrapped>(isPresent value: Binding<Wrapped?>) {
+        self.init { value.wrappedValue != nil } set: { if !$0 { value.wrappedValue = nil } }
     }
 }

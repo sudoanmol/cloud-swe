@@ -5,10 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./storage": "./src/storage.ts",
     "./credentials": "./src/credentials.ts",
-    "./native": "./src/native.ts",
-    "./tools": "./src/tools.ts",
     "./git": "./src/git.ts",
     "./interaction": "./src/interaction.ts",
     "./environments": "./src/environments.ts",
@@ -20,7 +17,6 @@
     "./account": "./src/account.ts"
   },
   "scripts": {
-    "test": "bun test ./test",
     "typecheck": "bun check",
     "fixtures": "UPDATE_FIXTURES=1 bun test ./test/fixtures.test.ts"
   },

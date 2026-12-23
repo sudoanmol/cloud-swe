@@ -14,15 +14,6 @@ nonisolated struct SteerLog: Hashable, Sendable {
 
     private(set) var steers: [Steer] = []
 
-    /// A steer just sent from this phone.
-    mutating func record(_ submission: ComposerSubmission, to conversation: ConversationRef) {
-        steers.append(
-            Steer(
-                operationId: submission.operationId, conversation: conversation, text: submission.text,
-                images: submission.images.map(\.id), accepted: false))
-    }
-
-    /// A queued message sent again as a steer. Its images are the session's already, so the request names them.
     mutating func record(_ request: SubmitMessageRequest, to conversation: ConversationRef) {
         steers.append(
             Steer(
@@ -40,22 +31,17 @@ nonisolated struct SteerLog: Hashable, Sendable {
         let gone = Set(operations)
         steers.removeAll { gone.contains($0.operationId) }
     }
-
 }
 
 extension ComposerModel {
-    /// What the chat's transcript needs to show this chat's steers, and to take one back from its bubble.
-    func steering(in context: ComposerContext) -> ChatSteering {
-        ChatSteering(
-            steers: steers(in: context),
-            takeBack: { [weak self] operation in
-                guard let input = context.pending.first(where: { $0.operationId == operation }) else { return }
-                self?.takeBack(input, in: context)
-            },
-            discard: { [weak self] operation in
-                guard let input = context.pending.first(where: { $0.operationId == operation }) else { return }
-                self?.discard(input, in: context)
-            })
+    /// A steer's bubble, by its operation ID: back into the composer. If the model read it first, nothing comes back.
+    func takeBack(steer operation: OperationID, in context: ComposerContext) {
+        if let input = context.pending(operation) { takeBack(input, in: context) }
+    }
+
+    /// A steer's bubble, by its operation ID: withdrawn and dropped.
+    func discard(steer operation: OperationID, in context: ComposerContext) {
+        if let input = context.pending(operation) { discard(input, in: context) }
     }
 
     /// This conversation's steers and where each stands: the ones this phone sent, then the ones the session lists
@@ -63,7 +49,7 @@ extension ComposerModel {
     /// answer, a secret request's outcome) have their own rows. One being taken back or discarded is hidden at once,
     /// as its strip was.
     func steers(in context: ComposerContext) -> [TranscriptSteer] {
-        guard case .chat(let outbox, _) = target, let conversation = context.conversation else { return [] }
+        guard let outbox, let conversation = context.conversation else { return [] }
         // By the message each item sends: a steer-now's item is its cancel's, and its steer is the message after it.
         let items = Dictionary(
             outbox.pending(for: conversation.session).compactMap { item in item.message.map { ($0.operationId, item) } },
@@ -71,19 +57,18 @@ extension ComposerModel {
         let mine = steerLog.steers.filter { $0.conversation == conversation }
         let known = Set(mine.map(\.operationId))
         let listed = context.pending.filter { input in
-            input.mode.known == .steer && !known.contains(input.operationId)
-                && !QuestionAnswers.isAnswer(input.text) && !SecretRequestOutcomes.isOutcome(input.text)
+            input.mode.known == .steer && !known.contains(input.operationId) && !input.isServerWritten
         }.map { input in
             SteerLog.Steer(
                 operationId: input.operationId, conversation: conversation, text: input.text,
                 images: input.attachments, accepted: true)
         }
         return (mine + listed).compactMap { steer in
-            let input = context.pending.first { $0.operationId == steer.operationId }
-            if let input, cancels[input.runId] != nil || withdrawn.contains(input.runId) { return nil }
+            let input = context.pending(steer.operationId)
+            if let input, isWithdrawn(input) { return nil }
             let state: TranscriptSteer.State =
                 if let item = items[steer.operationId] {
-                    switch sendingStatus(of: item, images: steer.images.count) {
+                    switch sendingStatus(of: item) {
                     case .uploading(let done, let total): .uploading(done: done, of: total)
                     case .noAnswer: .noAnswer
                     case .sending, .goingBack: .sending
@@ -97,13 +82,4 @@ extension ComposerModel {
                 operationId: steer.operationId, text: steer.text, images: steer.images, state: state)
         }
     }
-}
-
-/// A chat's steers for its transcript, and what a steer's bubble can do. The gallery and a new chat pass none.
-struct ChatSteering {
-    var steers: [TranscriptSteer] = []
-    /// A waiting steer, by its operation ID, back into the composer; if the model read it first, nothing comes back.
-    var takeBack: (OperationID) -> Void = { _ in }
-    /// A waiting steer, by its operation ID, withdrawn and dropped.
-    var discard: (OperationID) -> Void = { _ in }
 }

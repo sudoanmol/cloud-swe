@@ -1,7 +1,6 @@
 import CoreGraphics
 import Foundation
 import ImageIO
-import UIKit
 import UniformTypeIdentifiers
 
 /// A picked image made ready to send: the copy the model reads, the full-size original when it fits, and a small
@@ -12,11 +11,18 @@ nonisolated struct ComposerImageFiles: Sendable {
     let thumbnail: CGImage
 }
 
-nonisolated enum ComposerImageError: Error, Equatable {
+nonisolated enum ComposerImageError: Error {
     /// The bytes are not an image ImageIO can read.
     case unreadable
     /// No JPEG small enough for the model copy could be made.
     case tooLarge
+
+    var message: String {
+        switch self {
+        case .unreadable: "That image couldn't be read. Try another one."
+        case .tooLarge: "That image is too large to send. Try a smaller one."
+        }
+    }
 }
 
 /// Makes the files the server takes from any image Photos hands over (HEIC included), within `AttachmentLimits`:
@@ -27,34 +33,37 @@ nonisolated enum ComposerImageMaker {
 
     @concurrent
     static func make(from data: Data) async throws -> ComposerImageFiles {
-        try makeNow(from: data)
-    }
-
-    static func makeNow(from data: Data) throws -> ComposerImageFiles {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
             let thumbnail = downscaled(source, edge: thumbnailEdge)
         else { throw ComposerImageError.unreadable }
+        return ComposerImageFiles(model: try modelCopy(source), original: original(source), thumbnail: thumbnail)
+    }
+
+    /// A thumbnail of bytes already on the server, which are sent again unchanged.
+    @concurrent
+    static func thumbnail(of data: Data) async -> CGImage? {
+        CGImageSourceCreateWithData(data as CFData, nil).flatMap { downscaled($0, edge: thumbnailEdge) }
+    }
+
+    private static func modelCopy(_ source: CGImageSource) throws -> OutboxImageFile {
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
         let width = properties[kCGImagePropertyPixelWidth] as? Int ?? 0
         let height = properties[kCGImagePropertyPixelHeight] as? Int ?? 0
         let hasAlpha = properties[kCGImagePropertyHasAlpha] as? Bool ?? false
-        return ComposerImageFiles(
-            model: try modelCopy(source, longerSide: max(width, height), hasAlpha: hasAlpha),
-            original: original(source, isPNG: CGImageSourceGetType(source) as String? == UTType.png.identifier),
-            thumbnail: thumbnail)
-    }
 
-    private static func modelCopy(_ source: CGImageSource, longerSide: Int, hasAlpha: Bool) throws -> OutboxImageFile {
-        var edge = min(max(longerSide, 1), AttachmentLimits.modelEdge)
+        var edge = min(max(width, height, 1), AttachmentLimits.modelEdge)
         while edge >= 64 {
             guard let image = downscaled(source, edge: edge) else { throw ComposerImageError.unreadable }
-            if hasAlpha, let png = encode(image, as: .png), png.count <= AttachmentLimits.modelBytes {
-                return OutboxImageFile(data: png, mediaType: .png)
+            if hasAlpha {
+                let png = file(.png, limit: AttachmentLimits.modelBytes) { CGImageDestinationAddImage($0, image, nil) }
+                if let png { return png }
             }
             for quality in [0.85, 0.7, 0.55] {
-                if let jpeg = encode(image, as: .jpeg, quality: quality), jpeg.count <= AttachmentLimits.modelBytes {
-                    return OutboxImageFile(data: jpeg, mediaType: .jpeg)
+                let options = [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary
+                let jpeg = file(.jpeg, limit: AttachmentLimits.modelBytes) {
+                    CGImageDestinationAddImage($0, image, options)
                 }
+                if let jpeg { return jpeg }
             }
             edge = edge * 3 / 4
         }
@@ -62,17 +71,27 @@ nonisolated enum ComposerImageMaker {
     }
 
     /// The full-size image re-encoded with its location removed, or nil when it is over the original's limit.
-    private static func original(_ source: CGImageSource, isPNG: Bool) -> OutboxImageFile? {
-        let type: UTType = isPNG ? .png : .jpeg
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(output, type.identifier as CFString, 1, nil) else {
-            return nil
-        }
+    private static func original(_ source: CGImageSource) -> OutboxImageFile? {
+        let isPNG = CGImageSourceGetType(source) as String? == UTType.png.identifier
         var options: [CFString: Any] = [kCGImagePropertyGPSDictionary: kCFNull as Any]
         if !isPNG { options[kCGImageDestinationLossyCompressionQuality] = 0.9 }
-        CGImageDestinationAddImageFromSource(destination, source, 0, options as CFDictionary)
-        guard CGImageDestinationFinalize(destination), output.length <= AttachmentLimits.originalBytes else { return nil }
-        return OutboxImageFile(data: output as Data, mediaType: isPNG ? .png : .jpeg)
+        return file(isPNG ? .png : .jpeg, limit: AttachmentLimits.originalBytes) {
+            CGImageDestinationAddImageFromSource($0, source, 0, options as CFDictionary)
+        }
+    }
+
+    /// One encoded image, or nil when it can't be made or is over `limit` bytes.
+    private static func file(
+        _ type: ImageMediaType, limit: Int, adding add: (CGImageDestination) -> Void
+    ) -> OutboxImageFile? {
+        let output = NSMutableData()
+        let uti: UTType = type == .png ? .png : .jpeg
+        guard let destination = CGImageDestinationCreateWithData(output, uti.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        add(destination)
+        guard CGImageDestinationFinalize(destination), output.length <= limit else { return nil }
+        return OutboxImageFile(data: output as Data, mediaType: type)
     }
 
     /// The image upright, at most `edge` pixels on its longer side. Never scales up.
@@ -84,31 +103,5 @@ nonisolated enum ComposerImageMaker {
             kCGImageSourceShouldCacheImmediately: true,
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-    }
-
-    private static func encode(_ image: CGImage, as type: UTType, quality: Double = 1) -> Data? {
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(output, type.identifier as CFString, 1, nil) else {
-            return nil
-        }
-        let options: [CFString: Any] = type == .jpeg ? [kCGImageDestinationLossyCompressionQuality: quality] : [:]
-        CGImageDestinationAddImage(destination, image, options as CFDictionary)
-        return CGImageDestinationFinalize(destination) ? output as Data : nil
-    }
-
-    /// A thumbnail of bytes already on the server, which are sent again unchanged.
-    @concurrent
-    static func thumbnail(of data: Data) async -> CGImage? {
-        CGImageSourceCreateWithData(data as CFData, nil).flatMap { downscaled($0, edge: thumbnailEdge) }
-    }
-
-    /// The pixel size of encoded image bytes, for checks.
-    static func pixelSize(of data: Data) -> CGSize? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-            let width = properties[kCGImagePropertyPixelWidth] as? Int,
-            let height = properties[kCGImagePropertyPixelHeight] as? Int
-        else { return nil }
-        return CGSize(width: width, height: height)
     }
 }

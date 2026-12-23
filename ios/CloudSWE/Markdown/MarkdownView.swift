@@ -72,3 +72,75 @@ private struct ChatMarkdownParser: MarkupParser {
         return text
     }
 }
+
+/// Keeps a reply's line breaks. Markdown joins two lines of one paragraph with a space, so an answer the agent wrote
+/// one item per line, without bullets, read as a single line. Each such break becomes a hard break: two spaces before
+/// the newline. A break at the end of a block, such as before a list item or after a heading, is ignored by the
+/// parser, and fenced code keeps its text as it is.
+nonisolated enum LineBreaks {
+    static func kept(_ markdown: String) -> String {
+        var lines = markdown.replacing("\r\n", with: "\n").replacing("\r", with: "\n").components(separatedBy: "\n")
+        var fence = CodeFence()
+        for index in lines.indices.dropLast() {
+            if fence.takes(lines[index]) { continue }
+            let line = lines[index].trimmingCharacters(in: .whitespaces)
+            let next = lines[index + 1].trimmingCharacters(in: .whitespaces)
+            if !line.isEmpty, !next.isEmpty, !lines[index].hasSuffix("  ") { lines[index] += "  " }
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+/// Tidies the end of a reply that is still being written, so half-typed markdown doesn't flash as raw symbols:
+/// a table appears once its header is complete, a link shows its text until its address is, and an open bold or
+/// code run is closed. Only the last block is touched, and nothing inside an open code block.
+nonisolated enum LiveMarkdown {
+    static func settled(_ markdown: String) -> String {
+        var lines = markdown.components(separatedBy: "\n")
+        // Fences as `LineBreaks` reads them. Counting fence lines got two cases wrong: a `~~~` line inside a backtick
+        // block, and a short run of marks inside a longer fence, each made an open block look closed or a closed one
+        // look open, so the text flickered as it grew.
+        var fence = CodeFence()
+        for line in lines { _ = fence.takes(line) }
+        guard fence.open == nil else { return markdown }
+
+        // The last block: the lines after the last blank one.
+        let start = (lines.lastIndex { $0.trimmingCharacters(in: .whitespaces).isEmpty }).map { $0 + 1 } ?? 0
+        if lines[start...].first?.trimmingCharacters(in: .whitespaces).hasPrefix("|") == true {
+            // A table needs its header and a finished divider row. A row is finished once a line follows it.
+            if lines.count - start < 3 { lines.removeSubrange(start...) }
+            return lines.joined(separator: "\n")
+        }
+
+        guard var last = lines.popLast() else { return markdown }
+        last = last.replacing(/\[([^\]]*)\]\([^)]*$/) { String($0.output.1) }
+        if count("`", in: last) % 2 == 1 { last += "`" }
+        if count("**", in: last) % 2 == 1 { last += "**" }
+        return (lines + [last]).joined(separator: "\n")
+    }
+
+    private static func count(_ mark: String, in line: String) -> Int {
+        line.components(separatedBy: mark).count - 1
+    }
+}
+
+/// Follows fenced code blocks down a markdown text, one line at a time. A block opens on a line that starts with
+/// three or more backticks or tildes, and closes on a line of at least as many of the same mark and nothing else. So
+/// a `~~~` line inside a backtick block, and a shorter run of the block's own mark, are both code.
+nonisolated struct CodeFence {
+    /// The marks that opened the block the last line taken was in, or nil outside one.
+    private(set) var open: String?
+
+    /// Takes the next line. True when it is a fence, or a line of code inside one.
+    mutating func takes(_ line: String) -> Bool {
+        let line = line.trimmingCharacters(in: .whitespaces)
+        if let open {
+            if line.hasPrefix(open), line.allSatisfy({ $0 == open.first }) { self.open = nil }
+            return true
+        }
+        guard let mark = line.first, mark == "`" || mark == "~", line.hasPrefix(String(repeating: mark, count: 3))
+        else { return false }
+        open = String(line.prefix { $0 == mark })
+        return true
+    }
+}

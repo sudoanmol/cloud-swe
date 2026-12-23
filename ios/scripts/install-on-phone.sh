@@ -1,7 +1,5 @@
 #!/bin/bash
-# Path: ios/scripts/install-on-phone.sh
-# Used by: none; run by hand (ios/scripts/install-on-phone.sh [udid]).
-# Purpose: Builds the app (Release, development-signed) and installs and opens it on a paired iPhone, by cable or Wi-Fi.
+# Builds the app (Release, development-signed) and installs and opens it on a paired iPhone, by cable or Wi-Fi.
 
 set -euo pipefail
 

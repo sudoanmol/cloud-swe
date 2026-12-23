@@ -69,8 +69,6 @@ nonisolated struct ListModelsResponse: Hashable, Sendable, Codable {
     struct Model: Hashable, Sendable, Codable, Identifiable {
         let id: String
         let name: String
-        /// What a chat may fill before it is compacted.
-        let contextWindow: Int
         let efforts: [String]
 
         /// "Opus 5.6" for "Claude Opus 5.6": the pickers name the provider above its models.

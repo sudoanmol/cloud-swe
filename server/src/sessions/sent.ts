@@ -1,14 +1,8 @@
-/**
- * Path: server/src/sessions/sent.ts
- * Used by: server/src/sessions/transcript.ts.
- * Purpose: How each message the person sent reached the agent: the operation ID its entry names, and whether Pi took it into a run that was already going, read from where Pi placed it.
- */
-
 import type { SentMessage } from '@cloud-swe/protocol';
-import { NativeUserMessage } from '@cloud-swe/protocol/native';
 import type { EntryRecord } from '@earendil-works/pi-durable';
 
-import { USER_MESSAGE_KIND } from './image-refs.ts';
+import { NativeUserMessage } from '../core/pi-records.ts';
+import { USER_MESSAGE_KIND } from '../images/image-refs.ts';
 
 /** The operation ID of the person's request a record's message came from. Undefined for any other record. */
 function sentBy(record: EntryRecord): SentMessage['operationId'] | undefined {

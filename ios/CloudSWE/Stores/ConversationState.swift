@@ -11,22 +11,13 @@ nonisolated struct ConversationState: Equatable, Sendable {
         case reconnect(StreamResume)
         /// The session was rewound (rule 10). The state already holds the new conversation; close this stream and open
         /// the new one's.
-        case switchConversation(Switch)
+        case switched(StreamResume)
     }
 
-    struct Switch: Hashable, Sendable {
-        let conversation: ConversationID
-        let resume: StreamResume
-        /// Held entries removed because they were cut, oldest first.
-        let dropped: [EntryID]
-    }
-
-    /// What lies before the first held entry.
-    private enum Older: Equatable, Sendable {
-        /// Nothing: the held entries start at the conversation's first, or nothing is held.
-        case none
-        /// More, paged back with this cursor, which works only in the conversation that issued it.
-        case cursor(Cursor, ConversationID)
+    /// Pages back from the first held entry, and works only in the conversation that issued it.
+    private struct Older: Equatable, Sendable {
+        let cursor: Cursor
+        let issuer: ConversationID
     }
 
     /// A rewind this app made: the conversation it moved to and the entry it cut before.
@@ -40,26 +31,21 @@ nonisolated struct ConversationState: Equatable, Sendable {
     /// Null until the first `snapshot` or `session`.
     private(set) var session: Session?
     /// Every committed entry held, oldest first: older pages fetched through history, then the tail.
-    private(set) var entries: [Entry]
-    private(set) var live: LiveState
+    private(set) var entries: [Entry] = []
+    private(set) var live = LiveState.idle
     /// The agent's messages this app watched stream before they committed, with the time each started. The live
     /// message and its entry carry the same start time, so the transcript draws the two as one row
     /// (`TranscriptBuilder.streamedID`). A new row in its place, above a long answer, left the transcript blank.
-    private(set) var streamed: [EntryID: Date]
+    private(set) var streamed: [EntryID: Date] = [:]
     /// The last SSE `id:` received; empty means none (rule 1).
-    private(set) var lastId: String
-    private var older: Older
+    private(set) var lastId = ""
+    /// Nil when nothing lies before the first held entry, or none is held.
+    private var older: Older?
     private var expectedRewind: Rewind?
 
     /// Holds nothing yet: the first connection is opened without a cursor and starts with a `snapshot`.
     init(conversation: ConversationID) {
         self.conversation = conversation
-        session = nil
-        entries = []
-        live = .idle
-        streamed = [:]
-        lastId = ""
-        older = .none
     }
 
     /// Holds what a snapshot holds, as if it came as the first event.
@@ -71,7 +57,7 @@ nonisolated struct ConversationState: Equatable, Sendable {
 
     /// Pages `history` back from the first held entry (rule 9); null when there is nothing older to fetch.
     var nextCursor: Cursor? {
-        if case .cursor(let cursor, let issuer) = older, issuer == conversation { cursor } else { nil }
+        older?.issuer == conversation ? older?.cursor : nil
     }
 
     /// How the next connection opens (rules 6 and 8).
@@ -112,7 +98,7 @@ nonisolated struct ConversationState: Equatable, Sendable {
         guard cursor == nextCursor else { return }
         let held = Set(entries.map(\.id))
         entries = page.entries.filter { !held.contains($0.id) } + entries
-        older = page.nextCursor.map { .cursor($0, conversation) } ?? .none
+        older = page.nextCursor.map { Older(cursor: $0, issuer: conversation) }
     }
 
     /// Records a rewind this app made, from its receipt. When the session's move to `conversation` arrives, the held
@@ -135,26 +121,19 @@ nonisolated struct ConversationState: Equatable, Sendable {
         session = snapshot.session
         live = snapshot.live
         let tail = snapshot.history.entries
-        let pageable = switch older {
-        case .none: true
-        case .cursor(_, let issuer): issuer == snapshot.conversationId
-        }
-        if pageable, let first = tail.first, let index = entries.firstIndex(where: { $0.id == first.id }), index > 0,
+        let isPageable = older == nil || older?.issuer == snapshot.conversationId
+        if isPageable, let first = tail.first, let index = entries.firstIndex(where: { $0.id == first.id }), index > 0,
             !entries[..<index].contains(where: \.isUncertainTool)
         {
             entries = Array(entries[..<index]) + tail
         } else {
             entries = tail
-            older = snapshot.history.nextCursor.map { .cursor($0, snapshot.conversationId) } ?? .none
+            older = snapshot.history.nextCursor.map { Older(cursor: $0, issuer: snapshot.conversationId) }
         }
     }
 
     /// Rule 5: each entry replaces the held one with its ID, or is appended. An old ID can come again: a tool entry
-    /// whose outcome changed.
-    ///
-    /// One entry, as nearly every event carries, is looked for from the newest back: one that comes again is nearly
-    /// always among the last few, and a new one costs a pass over the IDs, with no table of every ID built per event.
-    /// A batch builds that table once, so a hundred new entries don't each pass over every held one.
+    /// whose outcome changed, nearly always among the last few.
     private mutating func merge(_ incoming: [Entry]) {
         // The server sends a message's entry before the live layer that drops it, so the message is still live here.
         if let start = live.message?.createdAt,
@@ -162,21 +141,10 @@ nonisolated struct ConversationState: Equatable, Sendable {
         {
             streamed[committed.id] = start
         }
-        guard incoming.count > 1 else {
-            guard let entry = incoming.first else { return }
+        for entry in incoming {
             if let position = entries.lastIndex(where: { $0.id == entry.id }) {
                 entries[position] = entry
             } else {
-                entries.append(entry)
-            }
-            return
-        }
-        var positions = Dictionary(entries.indices.map { (entries[$0].id, $0) }, uniquingKeysWith: { $1 })
-        for entry in incoming {
-            if let position = positions[entry.id] {
-                entries[position] = entry
-            } else {
-                positions[entry.id] = entries.count
                 entries.append(entry)
             }
         }
@@ -198,20 +166,18 @@ nonisolated struct ConversationState: Equatable, Sendable {
         live = .idle
         lastId = ""
 
-        var dropped: [EntryID] = []
         if let rewind, rewind.conversation == target, let cut = entries.firstIndex(where: { $0.id == rewind.cut }) {
-            dropped = entries[cut...].map(\.id)
             entries.removeSubrange(cut...)
             // The entries above the cut keep their IDs in the new conversation. Held from the first one on, they need
             // no cursor, so the stream continues after the newest without a snapshot.
-            if older == .none, let newest = entries.last {
+            if older == nil, let newest = entries.last {
                 lastId = newest.id.rawValue
-                return .switchConversation(Switch(conversation: target, resume: .after(newest.id), dropped: dropped))
+                return .switched(.after(newest.id))
             }
         }
         // Without a cursor: the snapshot that follows keeps the held entries above the cut, which share their IDs with
         // the new conversation, and replaces the rest (rule 3).
-        return .switchConversation(Switch(conversation: target, resume: .fresh, dropped: dropped))
+        return .switched(.fresh)
     }
 }
 
@@ -228,5 +194,5 @@ nonisolated extension Entry {
 
 extension LiveState {
     /// Nothing streaming and no tool running.
-    nonisolated static let idle = LiveState(message: nil, tools: [], toolsTruncated: false)
+    nonisolated static let idle = LiveState(message: nil, tools: [])
 }

@@ -1,70 +1,24 @@
 import SwiftUI
 
-/// Docked request cards shown above the composer inside `ChatScreen`'s `requests` slot when the agent has an open
-/// question or secret request. Renders nothing once all pending requests
-/// are answered or declined.
-///
-/// The parent dock (`ChatScreen`) already provides outer horizontal margins (`DSSpacing.dockMargin`), so this view
-/// adds none.
+/// The chat's open question or secret request as a card over the composer, one at a time. Nothing once each is
+/// answered or declined.
 struct RequestsDock: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Where the app keeps each chat's request model and counts what is open. Absent in the gallery.
-    @Environment(InboxRequests.self) private var inbox: InboxRequests?
-    @Environment(Navigator.self) private var navigator: Navigator?
+    @Environment(Navigator.self) private var navigator
 
-    let sessionID: SessionID
-    let questions: [Question]
-    let secretRequests: [SecretRequest]
+    let model: RequestsModel
+    let session: Session
 
-    /// The model made for this dock, used when the app keeps none or the caller gave one.
-    @State private var ownModel: RequestsModel
-    private let usesGivenModel: Bool
     /// What the card and the room above it measure now, so the card never grows over the chat's header.
     @State private var room = CardRoom()
 
-    /// Standard initializer used by `ChatScreen` and live wiring.
-    init(
-        sessionID: SessionID,
-        questions: [Question],
-        secretRequests: [SecretRequest],
-        service: any CloudService
-    ) {
-        self.sessionID = sessionID
-        self.questions = questions
-        self.secretRequests = secretRequests
-        usesGivenModel = false
-        _ownModel = State(initialValue: RequestsModel(sessionID: sessionID, service: service))
-    }
-
-    /// Initializer taking a pre-configured `RequestsModel` (used by the gallery and tests to stage drafts/states).
-    init(
-        model: RequestsModel,
-        questions: [Question],
-        secretRequests: [SecretRequest]
-    ) {
-        self.sessionID = model.sessionID
-        self.questions = questions
-        self.secretRequests = secretRequests
-        usesGivenModel = true
-        _ownModel = State(initialValue: model)
-    }
-
-    /// The chat's model from the app, so a draft and a send on its way outlive leaving the chat.
-    private var model: RequestsModel {
-        if !usesGivenModel, let inbox { return inbox.model(for: sessionID) }
-        return ownModel
-    }
-
     var body: some View {
-        let model = model
         let statusBar = Self.statusBarHeight
-        let active = model.pendingItems(
-            questions: questions, secretRequests: secretRequests, focus: navigator?.focusedRequest
-        ).first
+        let active = model.pendingItems(in: session, focus: navigator.focusedRequest).first
 
         Group {
             if let active {
-                card(for: active, model: model)
+                card(for: active)
                     .id(active.id)
                     .environment(\.requestScrollCap, room.scrollCap)
                     .onGeometryChange(for: CardRoom.Frame.self) { proxy in
@@ -76,12 +30,10 @@ struct RequestsDock: View {
             }
         }
         .animation(DSMotion.adaptive(DSMotion.standard, reduceMotion: reduceMotion), value: active?.id)
-        .onChange(of: syncKey, initial: true) { _, _ in
-            model.sync(sessionID: sessionID, questions: questions, secretRequests: secretRequests)
-        }
+        .onChange(of: session.pendingRequests.map(\.id), initial: true) { model.sync(with: session) }
         .onDisappear {
             model.leave()
-            navigator?.focusedRequest = nil
+            navigator.focusedRequest = nil
         }
     }
 
@@ -94,25 +46,11 @@ struct RequestsDock: View {
         return window?.safeAreaInsets.top ?? 0
     }
 
-    @ViewBuilder private func card(for item: PendingRequestItem, model: RequestsModel) -> some View {
+    @ViewBuilder private func card(for item: InboxItem.Request) -> some View {
         switch item {
         case .question(let question): QuestionRequestCard(question: question, model: model)
         case .secret(let secret): SecretRequestCard(request: secret, model: model)
         }
-    }
-
-    private var syncKey: SyncKey {
-        SyncKey(
-            sessionID: sessionID,
-            pendingQuestionIDs: questions.filter { $0.state == .pending }.map(\.id),
-            pendingSecretIDs: secretRequests.filter { $0.state.known == .pending }.map(\.id)
-        )
-    }
-
-    private struct SyncKey: Equatable {
-        let sessionID: SessionID
-        let pendingQuestionIDs: [QuestionID]
-        let pendingSecretIDs: [SecretRequestID]
     }
 }
 
@@ -150,49 +88,33 @@ nonisolated struct CardRoom: Equatable {
     }
 }
 
-private struct RequestScrollCapKey: EnvironmentKey {
-    static let defaultValue: CGFloat? = nil
-}
-
 private struct ScrollHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 extension EnvironmentValues {
-    fileprivate(set) var requestScrollCap: CGFloat? {
-        get { self[RequestScrollCapKey.self] }
-        set { self[RequestScrollCapKey.self] = newValue }
-    }
+    @Entry fileprivate var requestScrollCap: CGFloat?
 }
 
-/// Shrink-wraps its content to its natural height up to `maxHeight` (or less, when the dock says the card would
-/// cover the chat's header), then scrolls vertically without stealing focus or expanding into empty space.
+/// As tall as its content up to `maxHeight` (or less, when the dock says the card would cover the chat's header), then
+/// it scrolls.
 struct BoundedCardScrollView<Content: View>: View {
     let maxHeight: CGFloat
-    let content: Content
+    @ViewBuilder let content: Content
 
     @Environment(\.requestScrollCap) private var cap
     @State private var contentHeight: CGFloat?
 
-    init(maxHeight: CGFloat, @ViewBuilder content: () -> Content) {
-        self.maxHeight = maxHeight
-        self.content = content()
-    }
-
     var body: some View {
         ScrollView {
             content
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.size.height
-                } action: { newHeight in
-                    if newHeight > 0 {
-                        contentHeight = newHeight
-                    }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    if height > 0 { contentHeight = height }
                 }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(height: contentHeight.map { min($0, cap.map { min(maxHeight, $0) } ?? maxHeight) })
+        .frame(height: contentHeight.map { min($0, maxHeight, cap ?? .infinity) })
         .background {
             GeometryReader { proxy in
                 Color.clear.preference(key: ScrollHeightKey.self, value: proxy.size.height)

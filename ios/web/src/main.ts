@@ -1,20 +1,12 @@
-/**
- * Path: ios/web/src/main.ts
- * Used by: none; the page's entry, loaded by ios/web/src/index.html.
- * Purpose: One CodeView in one scroll area showing a list of diffs or one file, driven by the app through `window.codeViewer`.
- */
-
 import { CodeView, type CodeViewItem, preloadHighlighter, registerCustomTheme } from '@pierre/diffs';
 
 import { mark, post } from './bridge.ts';
 import { DiffList, hideLibraryCounts } from './diff-list.ts';
-import { fileItem, FILE_ID } from './file-view.ts';
+import { languageOf } from './languages.ts';
 import type { Appearance, DiffPayload, FilePayload } from './payload.ts';
 
 mark('script');
-
 registerCustomTheme('catppuccin-latte', () => import('@shikijs/themes/catppuccin-latte'));
-
 registerCustomTheme('catppuccin-mocha', () => import('@shikijs/themes/catppuccin-mocha'));
 
 const root = document.querySelector<HTMLElement>('#root');
@@ -22,7 +14,8 @@ const root = document.querySelector<HTMLElement>('#root');
 if (root === null) throw new Error('index.html has no #root');
 
 let list: DiffList | undefined;
-let footer: HTMLElement | undefined;
+const footer = document.createElement('div');
+footer.className = 'list-footer';
 let waitingForRender = false;
 
 // The number of the content shown last. `rendered` carries it, so the app can tell this content's first draw from
@@ -62,20 +55,18 @@ const themes = ['catppuccin-latte', 'catppuccin-mocha'];
 // Loads the highlighter, both themes and Shiki's JavaScript engine, with a grammar when one is named, so they are
 // ready by the time the app's read lands instead of loading one after another once the text arrives. A failure is an
 // unhandled rejection, which the app's error script reports.
-function preload(langs: string[]): void {
-  void preloadHighlighter({ themes, langs, preferredHighlighter: 'shiki-js' }).then(() =>
-    mark(langs.length === 0 ? 'highlighter' : `grammar ${langs.join(' ')}`),
+function preload(language = 'text'): void {
+  void preloadHighlighter({ themes, langs: [language], preferredHighlighter: 'shiki-js' }).then(() =>
+    mark(`grammar ${language}`),
   );
 }
 
-preload([]);
+preload();
 
-function show(items: CodeViewItem<undefined>[], footerText: string | null, shown: number): void {
+function show(items: CodeViewItem<undefined>[], shown: number, footerText = ''): void {
   seq = shown;
-  footer ??= document.createElement('div');
-  footer.className = 'list-footer';
-  footer.textContent = footerText ?? '';
-  footer.hidden = footerText === null;
+  footer.textContent = footerText;
+  footer.hidden = footerText === '';
   waitingForRender = items.length > 0;
   viewer.setItems(items);
 
@@ -83,38 +74,40 @@ function show(items: CodeViewItem<undefined>[], footerText: string | null, shown
 }
 
 const api = {
-  // The language of a file the app is still reading, so its grammar loads during the read.
-  prepare(language: string): void {
-    preload([language]);
+  // A file the app is still reading, so its grammar loads during the read.
+  prepare(path: string): void {
+    preload(languageOf(path));
   },
 
   showDiff(payloadJSON: string, collapsed: string[], shown: number): void {
     mark('showDiff');
+    // oxlint-disable-next-line typescript/no-unsafe-assignment -- the app encodes it from the matching Swift type.
     const payload: DiffPayload = JSON.parse(payloadJSON);
-    document.documentElement.dataset.mode = 'diff';
-    list = new DiffList(payload);
-    show(list.items(new Set(collapsed)), payload.footer, shown);
+    list = new DiffList(payload.files, new Set(collapsed));
+    show(list.items(), shown, payload.footer);
   },
 
   setCollapsed(collapsed: string[]): void {
-    for (const item of list?.changed(new Set(collapsed)) ?? []) viewer.updateItem(item);
+    for (const item of list?.collapse(new Set(collapsed)) ?? []) viewer.updateItem(item);
   },
 
   showFile(payloadJSON: string, shown: number): void {
     mark('showFile');
-    const payload: FilePayload = JSON.parse(payloadJSON);
-    document.documentElement.dataset.mode = 'file';
+    // oxlint-disable-next-line typescript/no-unsafe-assignment -- the app encodes it from the matching Swift type.
+    const { path, text, highlight }: FilePayload = JSON.parse(payloadJSON);
     list = undefined;
-    show([fileItem(payload)], null, shown);
+    // A file's last line ends with a newline; the library would show an empty line after it.
+    const contents = text.endsWith('\n') ? text.slice(0, -1) : text;
+    show([{ id: path, type: 'file', file: { name: path, contents, lang: languageOf(path) } }], shown);
 
-    if (payload.highlight === null) {
+    if (highlight === undefined) {
       viewer.clearSelectedLines();
 
       return;
     }
-
-    viewer.setSelectedLines({ id: FILE_ID, range: payload.highlight });
-    viewer.scrollTo({ type: 'range', id: FILE_ID, range: payload.highlight, align: 'center', behavior: 'instant' });
+    const range = { start: highlight[0], end: highlight[1] };
+    viewer.setSelectedLines({ id: path, range });
+    viewer.scrollTo({ type: 'range', id: path, range, align: 'center', behavior: 'instant' });
   },
 
   // Empties the page when its screen goes, so the next screen that takes it starts blank, at the top.

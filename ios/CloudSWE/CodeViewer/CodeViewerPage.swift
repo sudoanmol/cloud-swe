@@ -15,12 +15,12 @@ final class CodeViewerPool {
     private var isLent = false
     private var made = 0
 
-    /// Starts the page loading, if it isn't already. `language` is a file's grammar, which it then loads too.
-    func prepare(language: String? = nil) {
+    /// Starts the page loading, if it isn't already. `path` is a file about to be read, whose grammar loads too.
+    func prepare(path: String? = nil) {
         guard !isLent else { return }
         let page = keptPage()
         page.loadIfNeeded()
-        if let language { page.show(CodeViewerRequest(language: language)) }
+        if let path { page.show(CodeViewerRequest(path: path)) }
     }
 
     func take() -> CodeViewerPage {

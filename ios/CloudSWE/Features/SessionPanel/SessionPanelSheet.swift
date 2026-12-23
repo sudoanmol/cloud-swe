@@ -29,15 +29,36 @@ struct SessionPanelSheet: View {
     private var content: some View {
         VStack(spacing: 0) {
             header
-            changesRow
-            filesRow
-            backgroundRow
-
-            Rectangle()
-                .fill(DSColor.separatorSubtle)
-                .frame(height: DSSize.hairline)
-
-            usageRow
+            SessionPanelRow(
+                title: "Changes", systemImage: "plusminus", hint: "Opens the changes",
+                action: { open(.changes(session.id)) }
+            ) {
+                changesValue
+            }
+            SessionPanelRow(
+                title: "Files", systemImage: "folder", hint: "Opens the sandbox files",
+                action: { open(.files(session.id, path: nil)) }
+            ) {
+                if session.workspace.state.known != .running {
+                    value(SessionPanelText.sandboxRowValue(session.workspace.state))
+                }
+            }
+            SessionPanelRow(
+                title: "Background commands", systemImage: "terminal", hint: "Opens the background commands",
+                action: { open(.backgroundCommands(session.id)) }
+            ) {
+                let running = session.backgroundCommands.count(where: \.isOpen)
+                if running > 0 {
+                    value("\(running) running")
+                } else if !session.backgroundCommands.isEmpty {
+                    value("\(session.backgroundCommands.count) ended")
+                }
+            }
+            DSSeparator()
+            SessionPanelRow(title: "Usage", systemImage: "chart.bar") {
+                value(SessionPanelText.usage(session.usage))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -54,7 +75,7 @@ struct SessionPanelSheet: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: DSSpacing.sm) {
-            DSGlassCircleButton(.close, appearance: .subtle) { navigator.dismissSheet() }
+            DSGlassCircleButton(icon: .close, appearance: .subtle) { navigator.dismissSheet() }
 
             VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
                 Text(session.title ?? "New chat")
@@ -80,51 +101,18 @@ struct SessionPanelSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, DSSpacing.lineGap)
         }
-        .padding(.leading, DSSpacing.sm)
-        .padding(.trailing, DSSpacing.sm)
+        .padding(.horizontal, DSSpacing.sm)
         .padding(.top, DSSpacing.sm)
         .padding(.bottom, DSSpacing.md)
     }
 
-    // MARK: Rows
-
-    private var changesRow: some View {
-        SessionPanelRow(
-            "Changes", systemImage: "plusminus", accessibilityHint: "Opens the changes",
-            action: { open(.changes(session.id)) }
-        ) {
-            changesValue
-        }
-    }
-
-    private var filesRow: some View {
-        SessionPanelRow(
-            "Files", systemImage: "folder", accessibilityHint: "Opens the sandbox files",
-            action: { open(.files(session.id, path: nil)) }
-        ) {
-            asleepValue
-        }
-    }
-
-    private var backgroundRow: some View {
-        SessionPanelRow(
-            "Background commands", systemImage: "terminal", accessibilityHint: "Opens the background commands",
-            action: { open(.backgroundCommands(session.id)) }
-        ) {
-            backgroundValue
-        }
-    }
-
-    private var usageRow: some View {
-        SessionPanelRow("Usage", systemImage: "chart.bar", showsChevron: false) {
-            Text(SessionPanelText.usage(session.usage))
-                .font(DSType.detail)
-                .foregroundStyle(DSColor.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
     // MARK: Row values
+
+    private func value(_ text: String) -> some View {
+        Text(text)
+            .font(DSType.detail)
+            .foregroundStyle(DSColor.textSecondary)
+    }
 
     @ViewBuilder private var changesValue: some View {
         switch model.changes {
@@ -133,58 +121,18 @@ struct SessionPanelSheet: View {
                 .controlSize(.small)
                 .accessibilityLabel("Loading changes")
         case .loaded(let totals):
-            let layout =
-                dynamicTypeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: DSSpacing.lineGap))
-                : AnyLayout(HStackLayout(spacing: DSSpacing.sm))
-            layout {
-                Text(SessionPanelText.fileCount(totals.files))
-                    .font(DSType.detail)
-                    .foregroundStyle(DSColor.textSecondary)
+            DSAdaptiveRow(columnSpacing: DSSpacing.lineGap) {
+                value("\(totals.files) \(totals.files == 1 ? "file" : "files")")
                     .lineLimit(1)
                 DSDiffCountLabel(additions: totals.added, deletions: totals.removed, font: DSType.detail)
             }
         case .asleep:
-            Text(SessionPanelText.sandboxRowValue(session.workspace.state))
-                .font(DSType.detail)
-                .foregroundStyle(DSColor.textSecondary)
+            value(SessionPanelText.sandboxRowValue(session.workspace.state))
         case .noRepository:
-            Text("No repository")
-                .font(DSType.detail)
-                .foregroundStyle(DSColor.textSecondary)
+            value("No repository")
         case .unavailable:
-            Text("Not loaded")
-                .font(DSType.detail)
-                .foregroundStyle(DSColor.textSecondary)
+            value("Not loaded")
         }
-    }
-
-    private var asleepValue: some View {
-        Group {
-            if session.workspace.state.known != .running {
-                Text(SessionPanelText.sandboxRowValue(session.workspace.state))
-                    .font(DSType.detail)
-                    .foregroundStyle(DSColor.textSecondary)
-            }
-        }
-    }
-
-    private var backgroundValue: some View {
-        Group {
-            if let count = SessionPanelText.commandCount(running: runningCommands, ended: endedCommands) {
-                Text(count)
-                    .font(DSType.detail)
-                    .foregroundStyle(DSColor.textSecondary)
-            }
-        }
-    }
-
-    private var runningCommands: Int {
-        session.backgroundCommands.count { SessionPanelText.isOpen($0.state) }
-    }
-
-    private var endedCommands: Int {
-        session.backgroundCommands.count { !SessionPanelText.isOpen($0.state) }
     }
 
     private func open(_ route: Route) {
@@ -200,62 +148,38 @@ private struct SessionPanelRow<Trailing: View>: View {
 
     let title: String
     let systemImage: String
-    let showsChevron: Bool
-    let accessibilityHint: String?
-    let action: (() -> Void)?
-    @ViewBuilder let trailing: () -> Trailing
-
-    init(
-        _ title: String, systemImage: String, showsChevron: Bool = true, accessibilityHint: String? = nil,
-        action: (() -> Void)? = nil, @ViewBuilder trailing: @escaping () -> Trailing
-    ) {
-        self.title = title
-        self.systemImage = systemImage
-        self.showsChevron = showsChevron
-        self.accessibilityHint = accessibilityHint
-        self.action = action
-        self.trailing = trailing
-    }
+    var hint = ""
+    var action: (() -> Void)?
+    @ViewBuilder let trailing: Trailing
 
     var body: some View {
         if let action {
             Button(action: action) { content }
                 .buttonStyle(DSPressButtonStyle(.row))
-                .accessibilityHint(accessibilityHint ?? "")
+                .accessibilityHint(hint)
         } else {
             content
         }
     }
 
     private var content: some View {
-        let layout =
-            dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DSSpacing.lineGap))
-            : AnyLayout(HStackLayout(spacing: DSSpacing.sm))
-
-        return HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: DSSpacing.md) {
-            Image(systemName: systemImage)
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(DSColor.textPrimary)
+        HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: DSSpacing.md) {
+            DSSymbol(name: systemImage, size: 20, weight: .medium, tint: DSColor.textPrimary)
                 .frame(width: 24, height: 24)
-                .accessibilityHidden(true)
 
-            layout {
+            DSAdaptiveRow(columnSpacing: DSSpacing.lineGap) {
                 Text(title)
                     .font(DSType.body)
                     .foregroundStyle(DSColor.textPrimary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 // The value takes the width it needs first, so a long one isn't squeezed into half the row.
-                trailing()
+                trailing
                     .layoutPriority(1)
             }
 
-            if showsChevron {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(DSColor.chevron)
+            if action != nil {
+                DSSymbol(name: "chevron.right", size: 14, tint: DSColor.chevron)
                     .frame(width: 16)
-                    .accessibilityHidden(true)
             }
         }
         .padding(.horizontal, DSSpacing.md)

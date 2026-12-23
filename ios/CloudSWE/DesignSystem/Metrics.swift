@@ -1,4 +1,3 @@
-import CoreFoundation
 import SwiftUI
 
 /// The app's whole spacing scale: a 4-point grid. Every `.padding(` and `spacing:` takes one of these, or `0`;
@@ -71,17 +70,16 @@ nonisolated enum DSSize {
     /// The smallest touch target. A smaller control is drawn inside a region this tall.
     static let minTapTarget: CGFloat = 44
 
-    /// Glass circle buttons (back, close, more, compose, filter, copy) and the composer's icon buttons.
+    /// Glass circle buttons and the composer's icon buttons.
     static let circleButton: CGFloat = 44
 
     /// A full-width button, and the field that sits with one (Sign in, Save key).
     static let buttonLarge: CGFloat = 56
 
-    /// A pill button (Next, Save secret, New chat, Try again).
-    static let buttonRegular: CGFloat = 44
-
-    /// A compact button inside a card and every chip (filter, dropdown, host), each inside a 44-point touch target.
+    /// A compact button inside a card and every chip, each inside a 44-point touch target.
     static let controlCompact: CGFloat = 36
+    /// From a compact button's edge to its label.
+    static let compactInset: CGFloat = 18
 
     /// A tag that isn't tapped: a status or folder pill.
     static let tagHeight: CGFloat = 28
@@ -98,17 +96,8 @@ nonisolated enum DSSize {
     /// A row's leading icon badge or circle.
     static let rowIcon: CGFloat = 32
 
-    /// Status dots: small in the title pill, medium for unread and background commands, large on an active chat row.
-    static let statusDotSmall: CGFloat = 6
-    static let statusDotMedium: CGFloat = 8
-    static let statusDotLarge: CGFloat = 10
-
     /// The status dot's column on a chat row, and its height, so the dot centres on the title's first line.
     static let statusDotSlot: CGFloat = 16
-
-    /// A sheet's drag indicator.
-    static let grabberWidth: CGFloat = 36
-    static let grabberHeight: CGFloat = 5
 
     /// A divider's thickness.
     static let hairline: CGFloat = 1

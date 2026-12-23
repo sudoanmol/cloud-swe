@@ -1,54 +1,32 @@
-/**
- * Path: server/src/sessions/compaction.ts
- * Used by: server/src/sessions/{controller,projection}.ts.
- * Purpose: Starts a conversation's compaction, and projects Pi's live compaction task and newest compaction failure onto the session, with fixed safe messages only.
- */
-
 import type { Session } from '@cloud-swe/protocol';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import { estimateMessageTokens } from '@earendil-works/pi-ai/utils/estimate';
-import { type ContextView, DEFAULT_COMPACTION_POLICY, LiveDoc } from '@earendil-works/pi-durable';
+import { type ContextView, type Conversation, DEFAULT_COMPACTION_POLICY, LiveDoc } from '@earendil-works/pi-durable';
 
-import { failure, type Result, success } from '../errors.ts';
-import type { LocalPiHarness } from '../pi-harness.ts';
+import { failure, type Result, success } from '../lib/errors.ts';
 import { failureFromDetail } from './failures.ts';
 
 /** The conversation's running compaction and its newest compaction failure. */
-export async function compactionState(
-  harness: LocalPiHarness,
-  conversationId: string,
-): Promise<Pick<Session, 'compaction' | 'compactionFailure'>> {
-  const conversation = await harness.requireConversation(conversationId);
-
-  // A document draft does not outlive its transaction, so copy out plain values.
-  const live = await conversation.commit(async (tx) => {
-    const doc = await tx.doc(LiveDoc, conversation.id);
-    const status = doc.compactions?.[0];
-    const failure = doc.compactionFailure;
+export const compactionState = (
+  conversation: Conversation,
+): Promise<Pick<Session, 'compaction' | 'compactionFailure'>> =>
+  // A document draft does not outlive its transaction, so only plain values leave it.
+  conversation.commit(async (tx) => {
+    const { compactions, compactionFailure: failed } = await tx.doc(LiveDoc, conversation.id);
+    const running = compactions?.[0];
 
     return {
-      status: status && {
-        reason: status.trigger,
-        blocking: status.blocking,
-        attempt: status.attempt,
-        retryAt: status.retry?.at,
-      },
-      failure: failure && { reason: failure.trigger, error: failure.error },
+      compaction: running
+        ? {
+            reason: running.trigger,
+            blocking: running.blocking,
+            attempt: running.attempt,
+            ...(running.retry && { nextAttemptAt: new Date(running.retry.at).toISOString() }),
+          }
+        : null,
+      compactionFailure: failed ? { reason: failed.trigger, ...failureFromDetail(failed.error) } : null,
     };
   }, BG);
-
-  const compaction: Session['compaction'] = live.status
-    ? { reason: live.status.reason, blocking: live.status.blocking, attempt: live.status.attempt }
-    : null;
-
-  if (compaction && live.status?.retryAt !== undefined)
-    compaction.nextAttemptAt = new Date(live.status.retryAt).toISOString();
-
-  return {
-    compaction,
-    compactionFailure: live.failure ? { reason: live.failure.reason, ...failureFromDetail(live.failure.error) } : null,
-  };
-}
 
 /**
  * The smallest conversation a manual compaction accepts. A summary keeps the newest `keepRecentTokens` of the
@@ -63,13 +41,10 @@ function messageTokens(view: ContextView): number {
 
 /** Starts compacting the conversation. Pi summarizes while it keeps working. */
 export async function startCompaction(
-  harness: LocalPiHarness,
-  conversationId: string,
+  conversation: Conversation,
   instructions: string | undefined,
 ): Promise<Result<null>> {
-  if ((await compactionState(harness, conversationId)).compaction) return failure('compaction_running');
-
-  const conversation = await harness.requireConversation(conversationId);
+  if ((await compactionState(conversation)).compaction) return failure('compaction_running');
 
   if (messageTokens(await conversation.context(BG)) < MIN_COMPACT_TOKENS) return failure('nothing_to_compact');
   await conversation.compact(instructions, BG);

@@ -3,17 +3,6 @@ import Testing
 
 @testable import CloudSWE
 
-/// Waits up to five seconds for `condition`, checking every 10 ms.
-@MainActor
-private func waitFor(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-    for _ in 0..<500 {
-        if condition() { return }
-        try await Task.sleep(for: .milliseconds(10))
-    }
-    Issue.record("The condition never held", sourceLocation: sourceLocation)
-    throw CancellationError()
-}
-
 /// Send in New chat: the chat shows at once while it starts, and the chat takes its place once it exists.
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
@@ -23,10 +12,9 @@ struct StartingChatTests {
     /// Fills New chat with the choices and the draft, opens it as a sheet over the chat list, and presses Send.
     private func send(_ rig: NewChatRig, images: [ComposerImage] = []) {
         rig.choose()
-        rig.navigator.present(.newChat)
-        rig.model.composer.text = draft
+        rig.navigator.open(.newChat)
         rig.model.composer.draft.images = images
-        rig.model.composer.send(in: .newChat)
+        rig.typeAndSend(draft)
     }
 
     @Test func sendShowsTheStartingChatBeforeAnyAnswer() async throws {
@@ -37,7 +25,7 @@ struct StartingChatTests {
         await gate.arrived()
 
         let starting = try #require(rig.model.starting)
-        #expect(rig.navigator.presented.isEmpty)
+        #expect(rig.navigator.sheets.isEmpty)
         #expect(rig.navigator.tab == .chats)
         #expect(rig.navigator.path == [.startingChat(starting.id)])
         #expect(starting.id == rig.created.first?.operationId)
@@ -47,7 +35,7 @@ struct StartingChatTests {
         #expect(!starting.isAccepted)
 
         gate.release()
-        try await waitFor { rig.accepted != nil }
+        try await waitUntil { rig.accepted != nil }
         // Nothing moves by itself when the chat is accepted: the starting screen hands over once the chat's store
         // is ready.
         #expect(rig.navigator.path == [.startingChat(starting.id)])
@@ -56,7 +44,7 @@ struct StartingChatTests {
     @Test func anAcceptedChatTakesTheStartingScreensPlace() async throws {
         let rig = try NewChatRig()
         send(rig)
-        try await waitFor { rig.accepted != nil }
+        try await waitUntil { rig.accepted != nil }
         let starting = try #require(rig.model.starting)
         let session = try #require(rig.accepted)
         // Another tab held the chat already, as a notification can open it: it leaves that stack.
@@ -93,10 +81,10 @@ struct StartingChatTests {
             state: .ready(OutboxImage(id: AttachmentID("image-1"), model: OutboxImageFile(data: Data([1]), mediaType: .png))),
             thumbnail: nil)
         send(rig, images: [image])
-        try await waitFor { rig.model.composer.notice != nil }
+        try await waitUntil { rig.model.composer.notice != nil }
 
         #expect(rig.navigator.path.isEmpty)
-        #expect(rig.navigator.presented == [.sheet(.newChat)])
+        #expect(rig.navigator.sheets == [.newChat])
         #expect(rig.model.composer.text == draft)
         #expect(rig.model.composer.images.map(\.id) == [image.id])
         #expect(rig.model.composer.trailingAction(in: .newChat) == .sendEnabled)
@@ -112,14 +100,14 @@ struct StartingChatTests {
         rig.service.onNext(.createSession, .fail(.noAnswer))
         rig.service.onNext(.createSession, .fail(.refusal(.sandboxLimitReached)))
         send(rig)
-        try await waitFor { rig.model.isWaitingForAnswer }
+        try await waitUntil { rig.model.isWaitingForAnswer }
         rig.navigator.back()
         #expect(rig.navigator.path.isEmpty)
         backoff.release()
 
-        try await waitFor { rig.model.composer.notice != nil }
+        try await waitUntil { rig.model.composer.notice != nil }
         #expect(rig.navigator.path.isEmpty)
-        #expect(rig.navigator.presented.isEmpty)
+        #expect(rig.navigator.sheets.isEmpty)
         #expect(rig.model.composer.text == draft)
         #expect(rig.model.starting == nil)
     }
@@ -129,13 +117,13 @@ struct StartingChatTests {
         let rig = try NewChatRig(sleep: { _ in try await backoff.pass() })
         rig.service.onNext(.createSession, .fail(.noAnswer))
         send(rig)
-        try await waitFor { rig.model.isWaitingForAnswer }
+        try await waitUntil { rig.model.isWaitingForAnswer }
         let starting = try #require(rig.model.starting)
         #expect(rig.navigator.path == [.startingChat(starting.id)])
         #expect(rig.model.composer.notice == nil)
 
         backoff.release()
-        try await waitFor { rig.accepted != nil }
+        try await waitUntil { rig.accepted != nil }
         #expect(!rig.model.isWaitingForAnswer)
         #expect(rig.created.count == 2)
         #expect(Set(rig.created.map(\.operationId)) == [starting.id])
@@ -151,12 +139,12 @@ struct StartingChatTests {
         rig.navigator.back()
         gate.release()
 
-        try await waitFor { rig.accepted != nil }
+        try await waitUntil { rig.accepted != nil }
         let session = try #require(rig.accepted)
         #expect(rig.navigator.path.isEmpty)
         #expect(!rig.navigator.handOver(starting: starting.id, to: session))
         #expect(rig.navigator.path.isEmpty)
-        #expect(rig.navigator.presented.isEmpty)
+        #expect(rig.navigator.sheets.isEmpty)
         // The chat exists, with its message: the list shows it when it refreshes.
         #expect(rig.sent.first?.conversation.session == session)
     }

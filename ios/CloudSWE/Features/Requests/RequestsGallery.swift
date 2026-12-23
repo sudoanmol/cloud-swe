@@ -2,197 +2,87 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The gallery entries this folder owns. One per screen and state.
     static var requests: [GalleryEntry] {
-        RequestsGallery.entries
-    }
-}
-
-private enum RequestsGallery {
-    static var entries: [GalleryEntry] {
         [
-            GalleryEntry("requests", state: "question", title: "Chat question") {
-                let question = Sample.question()
-                return RequestsGalleryHost(questions: [question]) { rig in
-                    rig.model.updateQuestionDraft(for: question) { draft in
-                        draft.toggleOption(0, for: question.questions[0], at: 0)
-                    }
-                }
+            GalleryEntry("requests", state: "question") { asking(Sample.question()) },
+            GalleryEntry("requests", state: "question-multi") {
+                asking(multiSelectQuestion, picking: [0, 1])
             },
-            GalleryEntry("requests", state: "question-multi", title: "Chat question") {
-                let question = multiSelectQuestion
-                return RequestsGalleryHost(questions: [question]) { rig in
-                    rig.model.updateQuestionDraft(for: question) { draft in
-                        draft.toggleOption(0, for: question.questions[0], at: 0)
-                        draft.toggleOption(1, for: question.questions[0], at: 0)
-                    }
-                }
-            },
-            GalleryEntry("requests", state: "question-2-of-3", title: "Chat question") {
-                let question = threeItemQuestion
-                return RequestsGalleryHost(questions: [question]) { rig in
-                    rig.model.updateQuestionDraft(for: question) { draft in
-                        draft.toggleOption(0, for: question.questions[0], at: 0)
-                        draft.toggleOption(0, for: question.questions[1], at: 1)
+            GalleryEntry("requests", state: "question-2-of-3") {
+                asking(threeItemQuestion) { model, _ in
+                    model.updateQuestionDraft(for: threeItemQuestion) { draft in
+                        draft.toggleOption(0, for: threeItemQuestion.questions[1], at: 1)
                         draft.pageIndex = 1
                     }
                 }
             },
-            GalleryEntry("requests", state: "secret", title: "Secret request") {
+            GalleryEntry("requests", state: "secret") {
                 let secret = Sample.secretRequest()
-                return RequestsGalleryHost(secretRequests: [secret]) { rig in
-                    rig.model.updateSecretDraft(for: secret) { draft in
-                        draft.value = "test-placeholder"
-                    }
+                return GalleryChat(SampleState.retryChat.changing { $0.secretRequests = [secret] }, play: { rig in
+                    rig.app.requests.model(for: rig.chat.id).setSecretValue("test-placeholder", for: secret)
+                })
+            },
+            GalleryEntry("requests", state: "secret-saved") {
+                GalleryChat(SampleState.retryChat.changing {
+                    $0.secretRequests = [
+                        Sample.secretRequest(
+                            name: "OPENAI_API_KEY", hosts: ["api.openai.com"], saved: true,
+                            reason: "To write the product descriptions the seed script asks for.")
+                    ]
+                })
+            },
+            GalleryEntry("requests", state: "sending") {
+                asking(singleItemQuestion) { model, service in
+                    _ = service.holdNext(.answerQuestion)
+                    model.submitQuestion(singleItemQuestion)
                 }
             },
-            GalleryEntry("requests", state: "secret-saved", title: "Secret request") {
-                RequestsGalleryHost(secretRequests: [
-                    Sample.secretRequest(
-                        name: "OPENAI_API_KEY", hosts: ["api.openai.com"], saved: true,
-                        reason: "To write the product descriptions the seed script asks for.")
-                ])
-            },
-            GalleryEntry("requests", state: "sending", title: "Chat question") {
-                let question = singleItemQuestion
-                return RequestsGalleryHost(questions: [question]) { rig in
-                    _ = rig.service.holdNext(.answerQuestion)
-                    rig.model.updateQuestionDraft(for: question) { draft in
-                        draft.toggleOption(0, for: question.questions[0], at: 0)
-                    }
-                    rig.model.submitQuestion(question)
-                }
-            },
-            GalleryEntry("requests", state: "failed", title: "Chat question") {
-                let question = singleItemQuestion
-                return RequestsGalleryHost(questions: [question]) { rig in
-                    rig.service.onNext(.answerQuestion, .fail(.noAnswer))
-                    rig.model.updateQuestionDraft(for: question) { draft in
-                        draft.toggleOption(0, for: question.questions[0], at: 0)
-                    }
-                    rig.model.submitQuestion(question)
+            GalleryEntry("requests", state: "failed") {
+                asking(singleItemQuestion) { model, service in
+                    service.onEvery(.answerQuestion, .fail(.noAnswer))
+                    model.submitQuestion(singleItemQuestion)
                 }
             },
         ]
     }
 
-    private static var singleItemQuestion: Question {
-        Sample.question(
-            id: QuestionID(Sample.uuid(110)),
-            items: [Sample.questionItem()]
-        )
-    }
-
-    private static var multiSelectQuestion: Question {
-        Sample.question(
-            id: QuestionID(Sample.uuid(111)),
-            items: [
-                QuestionItem(
-                    question: "Which status codes should trigger a retry?",
-                    header: "Retry targets",
-                    options: [
-                        .init(
-                            label: "429 Too Many Requests",
-                            description: "Recommended. Respects Retry-After when present.",
-                            preview: "const RETRY_ON = [429, 502, 503]\n// Exponential backoff with jitter"
-                        ),
-                        .init(
-                            label: "502 & 503 Gateway errors",
-                            description: "Transient upstream failures from GitHub.",
-                            preview: nil
-                        ),
-                        .init(
-                            label: "500 Internal Server Error",
-                            description: "May retry non-idempotent failures.",
-                            preview: nil
-                        ),
-                    ],
-                    multiSelect: true
-                ),
-            ]
-        )
-    }
-
-    private static var threeItemQuestion: Question {
-        Sample.question(
-            id: QuestionID(Sample.uuid(112)),
-            items: [
-                Sample.questionItem(),
-                Sample.secondQuestionItem,
-                Sample.questionItem(
-                    "Fix the same wait in sandbox-cap.test.ts?",
-                    header: "Scope",
-                    options: [
-                        ("Yes, fix both", "One change across both suites."),
-                        ("Only this test", "Keep the diff small."),
-                    ]
-                ),
-            ]
-        )
-    }
-}
-
-/// Hosts `RequestsDock` at the bottom over a plain canvas, backed by a real `SampleService`.
-@MainActor
-private final class RequestsGalleryRig {
-    let sessionID: SessionID
-    let service: SampleService
-    let model: RequestsModel
-
-    init(questions: [Question], secretRequests: [SecretRequest]) {
-        let session = Sample.session(
-            title: secretRequests.isEmpty ? "Fix the flaky keep-alive test" : "Wire up Stripe checkout",
-            run: .running("run-requests"),
-            questions: questions,
-            secretRequests: secretRequests
-        )
-        let service = SampleService(.inbox)
-        service.update { state in
-            state.store(session)
+    /// A chat with `question` open and `options` of its first part picked.
+    private static func asking(
+        _ question: Question, picking options: [Int] = [0], then act: (RequestsModel, SampleService) -> Void = { _, _ in }
+    ) -> GalleryChat {
+        GalleryChat(SampleState.retryChat.changing { $0.questions = [question] }) { rig in
+            let model = rig.app.requests.model(for: rig.chat.id)
+            model.updateQuestionDraft(for: question) { draft in
+                for option in options { draft.toggleOption(option, for: question.questions[0], at: 0) }
+            }
+            act(model, rig.service)
         }
-        self.sessionID = session.id
-        self.service = service
-        self.model = RequestsModel(sessionID: session.id, service: service)
-    }
-}
-
-private struct RequestsGalleryHost: View {
-    let questions: [Question]
-    let secretRequests: [SecretRequest]
-    private let prepare: (RequestsGalleryRig) -> Void
-
-    @State private var rig: RequestsGalleryRig
-    @State private var prepared = false
-
-    init(
-        questions: [Question] = [],
-        secretRequests: [SecretRequest] = [],
-        prepare: @escaping (RequestsGalleryRig) -> Void = { _ in }
-    ) {
-        self.questions = questions
-        self.secretRequests = secretRequests
-        self.prepare = prepare
-        _rig = State(initialValue: RequestsGalleryRig(questions: questions, secretRequests: secretRequests))
     }
 
-    var body: some View {
-        DSColor.background
-            .ignoresSafeArea()
-            .overlay(alignment: .bottom) {
-                RequestsDock(
-                    model: rig.model,
-                    questions: questions,
-                    secretRequests: secretRequests
-                )
-                .padding(.horizontal, DSSpacing.dockMargin)
-                .padding(.bottom, DSSpacing.xxl)
-                .ignoresSafeArea(.container, edges: .bottom)
-            }
-            .task {
-                guard !prepared else { return }
-                prepared = true
-                prepare(rig)
-            }
-    }
+    private static let singleItemQuestion = Sample.question(items: [Sample.questionItem()])
+
+    private static let multiSelectQuestion = Sample.question(items: [
+        QuestionItem(
+            question: "Which status codes should trigger a retry?", header: "Retry targets",
+            options: [
+                .init(
+                    label: "429 Too Many Requests", description: "Recommended. Respects Retry-After when present.",
+                    preview: "const RETRY_ON = [429, 502, 503]\n// Exponential backoff with jitter"),
+                .init(
+                    label: "502 & 503 Gateway errors", description: "Transient upstream failures from GitHub.",
+                    preview: nil),
+                .init(
+                    label: "500 Internal Server Error", description: "May retry non-idempotent failures.", preview: nil),
+            ], multiSelect: true)
+    ])
+
+    private static let threeItemQuestion = Sample.question(items: [
+        Sample.questionItem(), Sample.secondQuestionItem,
+        Sample.questionItem(
+            "Fix the same wait in sandbox-cap.test.ts?", header: "Scope",
+            options: [
+                ("Yes, fix both", "One change across both suites."), ("Only this test", "Keep the diff small."),
+            ]),
+    ])
 }
 #endif

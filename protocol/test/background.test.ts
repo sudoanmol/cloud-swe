@@ -1,9 +1,3 @@
-/**
- * Path: protocol/test/background.test.ts
- * Used by: bun run test.
- * Purpose: Contract tests for the background command routes' params and query.
- */
-
 import assert from 'node:assert/strict';
 import test from 'node:test';
 

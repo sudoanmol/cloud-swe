@@ -1,8 +1,6 @@
-/**
- * Path: scripts/verify.mjs
- * Used by: package.json (bun run verify).
- * Purpose: Model-checks every TLA+ configuration in specs/ with everystate. `Model.cfg` must pass. `Model.Switch.cfg` brings one bug or assumption back and lists only what that should break, so its failure is the intended one and shows the check can fail.
- */
+// Model-checks every TLA+ configuration in specs/ with everystate. `Model.cfg` must pass. `Model.Switch.cfg` brings one
+// bug or assumption back and lists only what that should break, so its failure is the intended one and shows the check
+// can fail.
 
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';

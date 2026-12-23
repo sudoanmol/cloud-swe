@@ -47,13 +47,16 @@ nonisolated private let routeCases: [RouteCase] = [
         reply: .fixture("CreateSessionResponse.json", status: 201)
     ) { try await $0.createSession(CreateSessionRequest(operationId: operationID, environment: "dev")) == fixture("CreateSessionResponse.json") },
     RouteCase(
-        name: "list sessions", method: "GET", target: "/v1/sessions?cursor=c1&limit=20&archived=true",
+        name: "list sessions", method: "GET", target: "/v1/sessions?cursor=c1&archived=true",
         reply: .fixture("ListSessionsResponse.json")
-    ) { try await $0.sessions(ListSessionsQuery(cursor: Cursor("c1"), limit: 20, archived: true)) == fixture("ListSessionsResponse.json") },
+    ) { try await $0.sessions(archived: true, after: Cursor("c1")) == fixture("ListSessionsResponse.json") },
     RouteCase(
-        name: "search sessions", method: "GET", target: "/v1/sessions/search?query=c%2B%2B%20a%3Db%26c&limit=5",
+        name: "list the newest sessions", method: "GET", target: "/v1/sessions", reply: .fixture("ListSessionsResponse.json")
+    ) { try await $0.sessions(archived: false, after: nil) == fixture("ListSessionsResponse.json") },
+    RouteCase(
+        name: "search sessions", method: "GET", target: "/v1/sessions/search?query=c%2B%2B%20a%3Db%26c&cursor=c1",
         reply: .fixture("SearchSessionsResponse.json")
-    ) { try await $0.searchSessions(SearchSessionsQuery(query: "c++ a=b&c", limit: 5)) == fixture("SearchSessionsResponse.json") },
+    ) { try await $0.searchSessions("c++ a=b&c", after: Cursor("c1")) == fixture("SearchSessionsResponse.json") },
     RouteCase(name: "get a session", method: "GET", target: "/v1/sessions/s1", reply: .fixture("Session.json")) {
         try await $0.session(sid) == fixture("Session.json")
     },
@@ -92,7 +95,7 @@ nonisolated private let routeCases: [RouteCase] = [
     RouteCase(
         name: "compact", method: "POST", target: "\(conv)/compact", body: .json("{}"), reply: .empty(status: 202)
     ) {
-        try await $0.compact(CompactRequest(), in: conversation)
+        try await $0.compact(conversation)
         return true
     },
     RouteCase(
@@ -104,10 +107,10 @@ nonisolated private let routeCases: [RouteCase] = [
             == fixture("RewindReceipt.json")
     },
     RouteCase(
-        name: "history", method: "GET", target: "\(conv)/history?cursor=old%2Bpage&limit=10",
+        name: "history", method: "GET", target: "\(conv)/history?cursor=old%2Bpage&limit=100",
         reply: .fixture("HistoryResponse.json")
     ) {
-        try await $0.history(of: conversation, PageQuery(cursor: Cursor("old+page"), limit: 10)) == fixture("HistoryResponse.json")
+        try await $0.history(of: conversation, before: Cursor("old+page")) == fixture("HistoryResponse.json")
     },
 
     // Requests from the agent
@@ -128,7 +131,7 @@ nonisolated private let routeCases: [RouteCase] = [
         name: "background output", method: "GET", target: "\(routes)/background-commands/b%201/output?offset=12",
         reply: .fixture("BackgroundOutput.json")
     ) {
-        try await $0.backgroundOutput(of: BackgroundCommandID("b 1"), in: sid, BackgroundOutputQuery(offset: 12))
+        try await $0.backgroundOutput(of: BackgroundCommandID("b 1"), in: sid, from: 12)
             == fixture("BackgroundOutput.json")
     },
     RouteCase(
@@ -138,17 +141,17 @@ nonisolated private let routeCases: [RouteCase] = [
 
     // Files and changes
     RouteCase(name: "list the root", method: "GET", target: "\(routes)/files", reply: .fixture("DirectoryListing.json")) {
-        try await $0.files(in: sid, FilePathQuery()) == fixture("DirectoryListing.json")
+        try await $0.files(in: sid, path: "") == fixture("DirectoryListing.json")
     },
     RouteCase(
         name: "list a folder", method: "GET", target: "\(routes)/files?path=src%2Fmy%20app", reply: .fixture("DirectoryListing.json")
-    ) { try await $0.files(in: sid, FilePathQuery(path: "src/my app")) == fixture("DirectoryListing.json") },
+    ) { try await $0.files(in: sid, path: "src/my app") == fixture("DirectoryListing.json") },
     RouteCase(
         name: "search files", method: "GET", target: "\(routes)/files/search?query=theme", reply: .fixture("FileSearchResult.json")
-    ) { try await $0.searchFiles(in: sid, FileSearchQuery(query: "theme")) == fixture("FileSearchResult.json") },
+    ) { try await $0.searchFiles(in: sid, for: "theme") == fixture("FileSearchResult.json") },
     RouteCase(
         name: "file content", method: "GET", target: "\(routes)/files/content?path=README.md", reply: .fixture("FileContent.text.json")
-    ) { try await $0.fileContent(in: sid, FilePathQuery(path: "README.md")) == fixture("FileContent.text.json") },
+    ) { try await $0.fileContent(in: sid, path: "README.md") == fixture("FileContent.text.json") },
     RouteCase(
         name: "changes", method: "GET", target: "\(routes)/changes?repo=web&scope=commit&commit=abc123&patches=false",
         reply: .fixture("Changes.json")
@@ -157,7 +160,10 @@ nonisolated private let routeCases: [RouteCase] = [
             == fixture("Changes.json")
     },
     RouteCase(name: "refs", method: "GET", target: "\(routes)/changes/refs?repo=web", reply: .fixture("GitRefs.json")) {
-        try await $0.gitRefs(in: sid, RefsQuery(repo: "web")) == fixture("GitRefs.json")
+        try await $0.gitRefs(in: sid, repo: "web") == fixture("GitRefs.json")
+    },
+    RouteCase(name: "base refs", method: "GET", target: "\(routes)/changes/refs", reply: .fixture("GitRefs.json")) {
+        try await $0.gitRefs(in: sid, repo: nil) == fixture("GitRefs.json")
     },
 
     // Images
@@ -203,7 +209,7 @@ nonisolated private let routeCases: [RouteCase] = [
     RouteCase(
         name: "set a variable", method: "PUT", target: "/v1/environments/dev/variables/A%2FB%20C%2B%25",
         body: .json(#"{ "value": "1" }"#), reply: .fixture("EnvironmentView.json")
-    ) { try await $0.setVariable("A/B C+%", in: "dev", SetVariableRequest(value: "1")) == fixture("EnvironmentView.json") },
+    ) { try await $0.setVariable("A/B C+%", in: "dev", to: "1") == fixture("EnvironmentView.json") },
     RouteCase(
         name: "delete a variable", method: "DELETE", target: "/v1/environments/dev/variables/TOKEN",
         reply: .fixture("EnvironmentView.json")
@@ -213,7 +219,7 @@ nonisolated private let routeCases: [RouteCase] = [
         body: .json(#"{ "value": "sk" }"#),
         reply: .fixture("EnvironmentView.json")
     ) {
-        try await $0.setNetworkSecret("STRIPE", in: "dev", SetNetworkSecretRequest(value: "sk"))
+        try await $0.setNetworkSecret("STRIPE", in: "dev", to: "sk")
             == fixture("EnvironmentView.json")
     },
     RouteCase(
@@ -241,7 +247,7 @@ nonisolated private let routeCases: [RouteCase] = [
         name: "save the model key", method: "PUT", target: "/v1/credentials/models/anthropic",
         body: .json(#"{ "key": "sk-ant" }"#), reply: .fixture("ModelCredentialStatus.client.json")
     ) {
-        try await $0.setModelCredential(.anthropic, SetModelCredentialRequest(key: "sk-ant"))
+        try await $0.setModelCredential(.anthropic, to: "sk-ant")
             == fixture("ModelCredentialStatus.client.json")
     },
     RouteCase(
@@ -254,7 +260,7 @@ nonisolated private let routeCases: [RouteCase] = [
         name: "exchange a sign-in code", method: "POST", target: "/v1/auth/exchange",
         body: .json(#"{ "code": "c0de", "codeVerifier": "v3rifier" }"#), reply: .fixture("AuthToken.json"), authorized: false
     ) {
-        try await $0.exchangeSignInCode(ExchangeSignInCodeRequest(code: "c0de", codeVerifier: "v3rifier")) == fixture("AuthToken.json")
+        try await $0.exchangeSignInCode("c0de", verifier: "v3rifier") == fixture("AuthToken.json")
     },
 ]
 

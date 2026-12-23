@@ -1,16 +1,24 @@
-/**
- * Path: server/src/sessions/list.ts
- * Used by: server/src/sessions/{routes,search}.ts.
- * Purpose: The chat lists, read from the main database alone: each session's row, the main and archived lists a page at a time, and the cursors between pages.
- */
+import { SessionSummary } from '@cloud-swe/protocol';
+import { repoName } from '@cloud-swe/protocol/git';
 
-import type { SessionSummary } from '@cloud-swe/protocol';
-import { ArchivedListPosition, summaryView, SummaryListPosition } from '@cloud-swe/protocol/storage';
-import type { z } from 'zod';
-
+import { SessionStore, type StoredActivity, type StoredRepo, type StoredSession } from '../core/session-store.ts';
 import type { StateDb } from '../db/state.ts';
-import { logFault } from '../errors.ts';
-import { SessionStore } from '../session-store.ts';
+import { logFault, refusal } from '../lib/errors.ts';
+
+/** A session's row in the list. */
+export function summaryView(session: StoredSession, repos: readonly StoredRepo[], activity: StoredActivity) {
+  const base = repos.find((repo) => repo.base);
+
+  return SessionSummary.parse({
+    ...activity,
+    id: session.id,
+    title: session.title,
+    activeConversationId: session.runtime.conversationId,
+    baseRepo: base ? { url: base.url, name: repoName(base.url) } : null,
+    archivedAt: session.archivedAt,
+    createdAt: session.createdAt,
+  });
+}
 
 /** The main list, by newest activity, or the archived one, by when each was archived. Search orders as the main one. */
 export type SessionList = 'activity' | 'archived';
@@ -19,23 +27,24 @@ export type SessionList = 'activity' | 'archived';
 export type Position = { at: string; id: string };
 
 const LISTS = {
-  activity: { schema: SummaryListPosition, at: 'updated_at', where: 'archived_at IS NULL' },
-  archived: { schema: ArchivedListPosition, at: 'archived_at', where: 'archived_at IS NOT NULL' },
-} as const satisfies Record<SessionList, { schema: z.ZodString; at: string; where: string }>;
+  activity: { at: 'updated_at', where: 'archived_at IS NULL' },
+  archived: { at: 'archived_at', where: 'archived_at IS NOT NULL' },
+} as const satisfies Record<SessionList, { at: string; where: string }>;
 
 export const cursorOf = (list: SessionList, position: Position | undefined): string | null =>
   position ? btoa(`${list}:${position.at}:${position.id}`) : null;
 
-/** The position a client's cursor names, or undefined when it isn't one of this list's. */
-export function readCursor(list: SessionList, cursor: string): Position | undefined {
-  try {
-    const text = LISTS[list].schema.parse(atob(cursor)).slice(list.length + 1);
-    const colon = text.lastIndexOf(':');
+const CURSOR = /^(activity|archived):(\d{4}-\d{2}-\d{2}T[0-9:.]+Z):([0-9a-f-]{36})$/;
 
-    return { at: text.slice(0, colon), id: text.slice(colon + 1) };
-  } catch {
-    return undefined;
-  }
+/** The position a client's cursor names, undefined without one. One that isn't this list's ends the request. */
+export function readCursor(list: SessionList, cursor: string | undefined): Position | undefined {
+  if (cursor === undefined) return undefined;
+  // `Buffer` skips what isn't base64, where `atob` throws.
+  const [, of, at, id] = CURSOR.exec(Buffer.from(cursor, 'base64').toString()) ?? [];
+
+  if (of !== list || !at || !id) throw refusal('invalid_cursor');
+
+  return { at, id };
 }
 
 /** Whether a row comes later in its list than `position`. Every row does without one. */
@@ -56,7 +65,7 @@ function summary(db: StateDb, id: string): SessionSummary[] {
   try {
     return [summaryView(store.requireSession(), store.repos(), store.activity())];
   } catch (error) {
-    if (error instanceof Error) logFault('Session list row unreadable', error, id);
+    logFault('Session list row unreadable', error, id);
 
     return [];
   }

@@ -16,15 +16,15 @@ import Testing
         #expect(DSCodeWrapper.wrapLine("", maxColumns: 20) == [.init(isContinuation: false, text: "", columnCount: 0)])
         #expect(DSCodeWrapper.wrapLine("   ", maxColumns: 20) == [.init(isContinuation: false, text: "   ", columnCount: 3)])
 
-        // Preserves internal spacing, wraps at spaces, and indents continuations by leading + extraHangingIndent.
-        let wrapped = DSCodeWrapper.wrapLine("  foo   bar baz qux", maxColumns: 14, extraHangingIndent: 2)
+        // Preserves internal spacing, wraps at spaces, and indents continuations by leading + 2.
+        let wrapped = DSCodeWrapper.wrapLine("  foo   bar baz qux", maxColumns: 14)
         #expect(wrapped == [
             .init(isContinuation: false, text: "  foo   bar", columnCount: 11),
             .init(isContinuation: true, text: "    baz qux", columnCount: 11),
         ])
 
         // Hanging indent is capped at max(2, limit / 3), and unbroken tokens wider than maxColumns stay intact.
-        let deep = DSCodeWrapper.wrapLine("        short superlongunbrokentoken", maxColumns: 15, extraHangingIndent: 2)
+        let deep = DSCodeWrapper.wrapLine("        short superlongunbrokentoken", maxColumns: 15)
         #expect(deep == [
             .init(isContinuation: false, text: "        short", columnCount: 13),
             .init(isContinuation: true, text: "     superlongunbrokentoken", columnCount: 27),

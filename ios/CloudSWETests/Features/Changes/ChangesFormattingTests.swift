@@ -3,7 +3,7 @@ import Testing
 @testable import CloudSWE
 
 struct ChangesFormattingTests {
-    private let changes = ChangesSamples.board
+    private let changes = Sample.changes()
     private let refs = Sample.gitRefs()
 
     private func shown(_ scope: ChangesQuery.Scope, changes: Changes?, refs: GitRefs?) -> String? {
@@ -32,7 +32,7 @@ struct ChangesFormattingTests {
             "new.ts", status: .renamed, added: 0, removed: 0,
             patch: "diff --git a/old.ts b/new.ts\nrename from old.ts\nrename to new.ts\n")
 
-        #expect(ChangesFormatting.hasHunks(Sample.fileChange(patch: CodeViewerSamples.proxyPatch)))
+        #expect(ChangesFormatting.hasHunks(Sample.fileChange()))
         #expect(!ChangesFormatting.hasHunks(Sample.fileChange(patch: nil)))
         #expect(!ChangesFormatting.hasHunks(Sample.fileChange(added: nil, removed: nil, patch: "Binary files differ")))
         #expect(!ChangesFormatting.hasHunks(rename))
@@ -50,15 +50,28 @@ struct ChangesFormattingTests {
         #expect(ChangesFormatting.branches(refs, matching: " STAG ").map(\.name) == ["origin/staging"])
         #expect(ChangesFormatting.branches(refs, matching: "release").isEmpty)
     }
+
+    @Test func eachComparisonHasItsOwnWords() {
+        let commit = ChangesFormatting.sides(.commit(sha: "3a71d05c9e42"), changes: changes, refs: refs)
+        #expect(commit == .init(shown: "3a71d05", spoken: "Commit 3a71d05"))
+        #expect(ChangesFormatting.sides(.uncommitted, changes: changes, refs: refs) == nil)
+        let branch = ChangesFormatting.sides(.branch(), changes: changes, refs: refs)
+        #expect(branch?.spoken == "retry-429 compared with origin/main")
+
+        #expect(ChangesFormatting.emptyTitle(.uncommitted) == "No uncommitted changes")
+        #expect(ChangesFormatting.emptyTitle(.commit(sha: "3a71d05c9e42")) == "No changes in this commit")
+        #expect(ChangesFormatting.missingTitle(.refusal(.refNotFound)) == "That branch isn’t there")
+        #expect(ChangesFormatting.missingTitle(.refusal(.repoNotFound)) == "No repository yet")
+    }
 }
 
 struct SandboxReadStatesTests {
     @Test func onlyASleepingSandboxIsWoken() {
-        #expect(!SandboxFailure.wakes(.running))
-        #expect(!SandboxFailure.wakes(.deleted))
-        #expect(!SandboxFailure.wakes(nil))
-        #expect(SandboxFailure.wakes(.stopped))
-        #expect(SandboxFailure.wakes(.starting))
-        #expect(SandboxFailure.wakes(.unreachable))
+        #expect(!SandboxReadState.wakes(.running))
+        #expect(!SandboxReadState.wakes(.deleted))
+        #expect(!SandboxReadState.wakes(nil))
+        #expect(SandboxReadState.wakes(.stopped))
+        #expect(SandboxReadState.wakes(.starting))
+        #expect(SandboxReadState.wakes(.unreachable))
     }
 }

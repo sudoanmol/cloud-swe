@@ -1,17 +1,8 @@
-/**
- * Path: protocol/src/git.ts
- * Used by: the @cloud-swe/protocol/git package export, protocol/src/{account,changes,index,storage}.ts.
- * Purpose: Repository URL validation and the session repo inventory. Standalone so index.ts can import it.
- */
-
 import { z } from 'zod';
 
 const GITHUB_OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
-
 const GITHUB_REPO = /^[A-Za-z0-9._-]{1,100}$/;
-
 const HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}$/;
-
 const URL_PATH = /^\/[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*$/;
 
 /**
@@ -81,11 +72,14 @@ export function defaultRepoPath(url: string): string | undefined {
 /** How a repository is shown: `owner/repo` on GitHub, otherwise its host and path (`gitlab.com/group/repo`). */
 export const repoName = (url: string): string => url.replace(/^https:\/\/(?:github\.com\/)?/, '');
 
-export const BranchName = z
+// A branch, remote branch, tag or commit as Git names it: `main`, `origin/main`, `v1.2.0`, a SHA. Never an option.
+export const GitRef = z
   .string()
-  .max(200)
+  .max(250)
   .regex(/^[A-Za-z0-9_][A-Za-z0-9._/-]*$/)
-  .refine((name) => !name.includes('..') && !name.endsWith('/') && !name.endsWith('.lock'));
+  .refine((ref) => !ref.includes('..') && !ref.endsWith('/') && !ref.endsWith('.lock'));
+
+export const BranchName = GitRef.max(200);
 
 export const Repo = z.strictObject({ url: RepoUrl, path: RepoPath, base: z.boolean() });
 

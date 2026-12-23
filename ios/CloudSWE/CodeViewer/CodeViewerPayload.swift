@@ -1,145 +1,51 @@
 import Foundation
-import Synchronization
 
-/// One changed file, as `GET …/changes` sends it (`protocol/src/changes.ts`, `FileChange`). Plain values, so the
-/// viewer doesn't depend on the API models.
-nonisolated struct CodeDiffFile: Hashable, Sendable {
-    var path: String
-    /// Where a renamed or copied file came from.
-    var oldPath: String?
-    /// `added`, `modified`, `deleted`, `renamed`, … kept as the server's word.
-    var status: String
+/// One changed file, with what the page draws of it. A value the server left out is left out here too.
+nonisolated struct CodeDiffFile: Hashable, Sendable, Encodable {
+    let path: String
     /// Nil for a binary file.
-    var added: Int?
-    var removed: Int?
-    var binary: Bool
+    let added: Int?
+    let removed: Int?
+    var binary = false
     /// The file's unified diff as Git writes it. Nil when the server left it out, such as past its size limit.
-    var patch: String?
-    /// The patch stops early: the server cut it at its size limit.
-    var patchTruncated: Bool
+    let patch: String?
+    /// The server cut the patch at its size limit.
+    var patchTruncated = false
 }
 
-/// The JSON the page reads (`ios/web/src/payload.ts`). Every optional is written as `null`, never left out, because
-/// the page tells a missing value from an empty one with `=== null`.
+/// The JSON the page reads (`ios/web/src/payload.ts`). It can be megabytes, so it is encoded once per answer, off the
+/// main actor.
 nonisolated enum CodeViewerPayload {
-    struct Strings: Sendable, Equatable {
-        var notShown: String
-        var cutShort: String
-        var binary: String
-
-        static var standard: Strings {
-            Strings(
-                notShown: String(localized: "Too large to show"),
-                cutShort: String(localized: "Cut short"),
-                binary: String(localized: "Binary file")
-            )
-        }
+    @concurrent static func diff(_ files: [CodeDiffFile], footer: String? = nil) async throws -> String {
+        try json(DiffBody(files: files, footer: footer))
     }
 
-    /// Sent as a plain object, not JSON: it is small and changes on its own.
-    struct Appearance: Equatable, Sendable {
-        var scheme: String
-        var fontScale: Double
-        var wrap: Bool
-
-        var object: [String: Any] { ["scheme": scheme, "fontScale": fontScale, "wrap": wrap] }
-    }
-
-    /// A list of changed files can be megabytes: encode it once per answer, off the main actor.
-    @concurrent static func diff(_ files: [CodeDiffFile], footer: String?, strings: Strings) async throws -> String {
-        try json(DiffBody(files: files.map(DiffFileBody.init), footer: footer, strings: strings))
-    }
-
-    /// A file can be a megabyte: encode it once per read, off the main actor.
-    @concurrent static func file(path: String, text: String, highlight: ClosedRange<Int>?) async throws -> String {
+    @concurrent static func file(
+        path: String, text: String, highlight: ClosedRange<Int>? = nil
+    ) async throws -> String {
         try json(FileBody(path: path, text: text, highlight: highlight))
     }
 
-    /// Counts the payloads encoded inside `withValue`, so a test can check that an action encodes only what it must.
-    @TaskLocal static var encodes: EncodeCount?
-
-    final class EncodeCount: Sendable {
-        private let count = Mutex(0)
-
-        var value: Int { count.withLock { $0 } }
-
-        func add() { count.withLock { $0 += 1 } }
-    }
+    /// Called for each payload encoded, so a test can check that an action encodes only what it must.
+    @TaskLocal static var onEncode: @Sendable () -> Void = {}
 
     private static func json(_ value: some Encodable) throws -> String {
-        encodes?.add()
+        onEncode()
         // Sorted, so the same content always encodes to the same string.
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         return String(decoding: try encoder.encode(value), as: UTF8.self)
     }
 
-    private struct DiffFileBody: Encodable {
-        let file: CodeDiffFile
-
-        enum Keys: String, CodingKey {
-            case path, oldPath, status, added, removed, binary, patch, patchTruncated, language
-        }
-
-        func encode(to encoder: any Encoder) throws {
-            var c = encoder.container(keyedBy: Keys.self)
-            try c.encode(file.path, forKey: .path)
-            try c.encode(file.oldPath, forKey: .oldPath)
-            try c.encode(file.status, forKey: .status)
-            try c.encode(file.added, forKey: .added)
-            try c.encode(file.removed, forKey: .removed)
-            try c.encode(file.binary, forKey: .binary)
-            try c.encode(file.patch, forKey: .patch)
-            try c.encode(file.patchTruncated, forKey: .patchTruncated)
-            try c.encode(CodeLanguage.forPath(file.path)?.id, forKey: .language)
-        }
-    }
-
     private struct DiffBody: Encodable {
-        let files: [DiffFileBody]
+        let files: [CodeDiffFile]
         let footer: String?
-        let strings: Strings
-
-        enum Keys: String, CodingKey {
-            case files, footer, notShown, cutShort, binary
-        }
-
-        func encode(to encoder: any Encoder) throws {
-            var c = encoder.container(keyedBy: Keys.self)
-            try c.encode(files, forKey: .files)
-            try c.encode(footer, forKey: .footer)
-            try c.encode(strings.notShown, forKey: .notShown)
-            try c.encode(strings.cutShort, forKey: .cutShort)
-            try c.encode(strings.binary, forKey: .binary)
-        }
     }
 
     private struct FileBody: Encodable {
         let path: String
         let text: String
         let highlight: ClosedRange<Int>?
-
-        enum Keys: String, CodingKey {
-            case path, text, language, highlight
-        }
-
-        enum RangeKeys: String, CodingKey {
-            case start, end
-        }
-
-        func encode(to encoder: any Encoder) throws {
-            var c = encoder.container(keyedBy: Keys.self)
-            try c.encode(path, forKey: .path)
-            try c.encode(text, forKey: .text)
-            try c.encode(CodeLanguage.forPath(path)?.id, forKey: .language)
-            if let highlight {
-                var range = c.nestedContainer(keyedBy: RangeKeys.self, forKey: .highlight)
-                try range.encode(highlight.lowerBound, forKey: .start)
-                try range.encode(highlight.upperBound, forKey: .end)
-            } else {
-                try c.encodeNil(forKey: .highlight)
-            }
-        }
     }
 }
 

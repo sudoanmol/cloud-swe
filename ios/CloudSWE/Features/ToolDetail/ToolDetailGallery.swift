@@ -2,71 +2,50 @@
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The gallery entries this folder owns. One per screen and state.
+    /// The step detail sheet's entries: a command's states, then one step of each other kind.
     static var toolDetail: [GalleryEntry] {
-        ToolDetailGallery.entries
-    }
-}
-
-private enum ToolDetailGallery {
-    static var entries: [GalleryEntry] {
         [
-            GalleryEntry("command-output", title: "Command output") {
-                CommandSheet(.standard)
-            },
-            GalleryEntry("command-output", state: "failed", title: "Command output") {
-                CommandSheet(.failed)
-            },
-            GalleryEntry("command-output", state: "running", title: "Command output") {
-                CommandSheet(.running)
-            },
-            GalleryEntry("command-output", state: "images", title: "Command output") {
-                CommandSheet(.images)
-            },
+            entry("default", ToolDetailSamples.command),
+            entry("failed", ToolDetailSamples.failedCommand),
+            entry("running", ToolDetailSamples.runningCommand),
+            entry("images", ToolDetailSamples.images),
+            entry("read", ToolDetailSamples.read),
+            entry("edit", ToolDetailSamples.edit),
+            entry("write", ToolDetailSamples.write),
+            entry("grep", ToolDetailSamples.grep),
+            entry("web-search", ToolDetailSamples.webSearch),
+            entry("web-fetch", ToolDetailSamples.webFetch),
+            entry("script", ToolDetailSamples.script),
+            entry("git", ToolDetailSamples.git),
+            entry("environment", ToolDetailSamples.environment),
+            entry("unknown-tool", ToolDetailSamples.unknownTool),
+            entry("tool-failed", ToolDetailSamples.failedEdit),
+            entry("tool-running", ToolDetailSamples.runningScript),
         ]
-            + ToolDetailSamples.Kind.allCases.map { kind in
-                GalleryEntry("command-output", state: kind.state, title: "Command output") {
-                    DetailSheet(ToolDetailSamples.sample(kind))
-                }
-            }
+    }
+
+    private static func entry(
+        _ state: String, _ sample: @autoclosure @escaping () -> ToolDetailSample
+    ) -> GalleryEntry {
+        GalleryEntry("command-output", state: state) { DetailSheet(sample: sample()) }
     }
 }
 
-/// A command's sheet, from the command output samples.
-private struct CommandSheet: View {
-    let kind: ToolCallSamples.CommandKind
-
-    init(_ kind: ToolCallSamples.CommandKind) { self.kind = kind }
-
-    var body: some View { DetailSheet(ToolCallSamples.command(kind)) }
-}
-
-/// A step's detail sheet on a service that also holds the sample tool's images.
 private struct DetailSheet: View {
     @State private var store: ConversationStore
     @State private var service: SampleService
     private let entry: EntryID
 
-    init(_ sample: ToolCallSamples.CommandSample) {
-        let service = SampleService(.chats)
-        service.update { state in
-            state.sessions[sample.session.id] = sample.session
-            for (ref, data) in sample.attachments {
-                let key = SampleAttachmentKey(id: ref.attachmentId, original: false)
-                state.attachments[key] = AttachmentBytes(data: data, mediaType: ref.mediaType.rawValue)
-            }
-        }
-        _service = State(initialValue: service)
+    init(sample: ToolDetailSample) {
         _store = State(initialValue: ConversationStore(snapshot: sample.snapshot))
+        _service = State(initialValue: sample.service)
         entry = sample.entry
     }
 
     var body: some View {
-        DSColor.background
-            .ignoresSafeArea()
-            .sheet(isPresented: .constant(true)) {
-                ToolDetailScreen(store: store, entryID: entry, service: service, clock: { Sample.now })
-            }
+        SheetSample {
+            ToolDetailScreen(store: store, entryID: entry, service: service, clock: { Sample.now })
+        }
     }
 }
 #endif

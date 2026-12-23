@@ -1,9 +1,3 @@
-/**
- * Path: protocol/test/fixtures.test.ts
- * Used by: bun run test.
- * Purpose: One JSON sample per response, event kind and union variant, as the schemas produce it, checked byte for byte against protocol/fixtures/, which the Swift client's tests decode. `bun run --cwd protocol fixtures` rewrites them.
- */
-
 import assert from 'node:assert/strict';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -208,6 +202,7 @@ const session = Session.parse({
     totalTokens: 64_600,
     cost: { input: 0.0036, output: 0.051, cacheRead: 0.0156, cacheWrite: 0.03, total: 0.1002 },
   },
+  archivedAt: null,
   createdAt: at,
   updatedAt: later,
 });

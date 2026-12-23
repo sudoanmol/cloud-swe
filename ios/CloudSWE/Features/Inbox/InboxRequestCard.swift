@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// One card of the Inbox's `Needs you` section: a secret request with `Enter key` (or `Review`, for a key already saved) and `Decline`, or a question
-/// with `Answer`. Both primaries open the chat where the request waits; `Decline` answers it through the store.
+/// One card of the Inbox's `Needs you` section: a secret request with `Enter key` (or `Review`, for a key already
+/// saved) and `Decline`, or a question with `Answer`. The main button opens the chat where the request waits.
 struct InboxRequestCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -27,7 +27,7 @@ struct InboxRequestCard: View {
                         Spacer(minLength: 0)
 
                         TimelineView(.everyMinute) { _ in
-                            Text(InboxFormat.relativeTime(item.createdAt, now: now()))
+                            Text(ChatAge.recent(item.request.createdAt, now: now(), calendar: .current).label())
                         }
                         .font(DSType.footnote)
                         .foregroundStyle(DSColor.textTertiary)
@@ -48,39 +48,34 @@ struct InboxRequestCard: View {
                 .accessibilityElement(children: .combine)
             }
 
-            actions
+            buttons
         }
         .padding(DSSpacing.lg)
         .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous))
         .shadow(color: DSColor.shadow.opacity(0.35), radius: 1, y: 1)
     }
 
-    /// Side by side under the text. At accessibility sizes there is no room for two pills and a 48pt
-    /// indent, so they stack full width and the indent goes away.
-    private var actions: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: DSSpacing.sm) {
-                    DSPrimaryButton(primaryTitle, style: .accent, size: .compact, fullWidth: true, action: onOpen)
-                    if secret != nil {
-                        DSSecondaryButton("Decline", style: .filled, isDisabled: isDeclining, action: onDecline)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-            } else {
-                HStack(spacing: DSSpacing.sm) {
-                    DSPrimaryButton(primaryTitle, style: .accent, size: .compact, action: onOpen)
-                    if secret != nil {
-                        DSSecondaryButton("Decline", style: .filled, isDisabled: isDeclining, action: onDecline)
-                    }
-                }
+    /// Side by side under the text. At accessibility sizes there is no room for two pills and the badge's indent, so
+    /// they stack full width and the indent goes away.
+    private var buttons: some View {
+        let isLarge = dynamicTypeSize.isAccessibilitySize
+        return DSAdaptiveRow {
+            DSPrimaryButton(title: mainTitle, size: .compact, fullWidth: isLarge, action: onOpen)
+            if secret != nil {
+                DSSecondaryButton(title: "Decline", style: .filled, isDisabled: isDeclining, action: onDecline)
+                    .frame(maxWidth: isLarge ? .infinity : nil)
             }
         }
-        .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : DSSize.rowIcon + DSSpacing.md)
+        .padding(.leading, isLarge ? 0 : DSSize.rowIcon + DSSpacing.md)
     }
 
     private var secret: SecretRequest? {
         if case .secret(let secret) = item.request { secret } else { nil }
+    }
+
+    private var mainTitle: String {
+        guard let secret else { return "Answer" }
+        return secret.saved == true ? "Review" : "Enter key"
     }
 
     private var kicker: String {
@@ -99,37 +94,25 @@ struct InboxRequestCard: View {
         case .secret(let secret):
             Text("\(secret.saved == true ? "Send" : "Needs") \(Text(secret.name).font(DSType.codeStrong))")
         case .question(let question):
-            Text(question.questions.first?.question ?? InboxFormat.title(of: item.session))
+            Text(question.questions[0].question)
         }
     }
 
+    /// A question's chat goes without its run's state: asking ends the run, so the server calls it completed while the
+    /// agent waits for the answer.
     private var detail: Text {
-        let chat = InboxFormat.title(of: item.session)
-        switch item.request {
-        case .secret(let secret):
-            guard !secret.hosts.isEmpty else { return Text(chat) }
-            return Text("\(chat) · \(secret.saved == true ? "to" : "for") \(Text(secret.hosts.joined(separator: ", ")).font(DSType.codeSmall))")
-        case .question:
-            // Not the run's state: asking a question ends the run, so the server calls it completed ("finished")
-            // while the agent waits for the answer, and the card is itself the news that it waits.
-            return Text(chat)
-        }
-    }
-
-    private var primaryTitle: String {
-        guard let secret else { return "Answer" }
-        return secret.saved == true ? "Review" : "Enter key"
+        let chat = ChatText.title(item.session)
+        guard let secret else { return Text(chat) }
+        let hosts = Text(secret.hosts.joined(separator: ", ")).font(DSType.codeSmall)
+        return Text("\(chat) · \(secret.saved == true ? "to" : "for") \(hosts)")
     }
 
     private var badge: some View {
-        Image(systemName: secret == nil ? "questionmark.circle" : "exclamationmark.shield")
-            .font(.system(size: 18, weight: .medium))
-            .foregroundStyle(DSColor.statusNeedsYou)
-            .frame(width: DSSize.rowIcon, height: DSSize.rowIcon)
-            .background(
-                DSColor.statusNeedsYouSoft,
-                in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
-            )
-            .accessibilityHidden(true)
+        DSSymbol(
+            name: secret == nil ? "questionmark.circle" : "exclamationmark.shield", size: 18, weight: .medium,
+            tint: DSColor.statusNeedsYou
+        )
+        .frame(width: DSSize.rowIcon, height: DSSize.rowIcon)
+        .background(DSColor.statusNeedsYouSoft, in: .rect(cornerRadius: DSRadius.control, style: .continuous))
     }
 }

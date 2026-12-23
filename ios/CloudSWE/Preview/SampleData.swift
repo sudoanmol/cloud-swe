@@ -65,23 +65,21 @@ nonisolated enum Sample {
     /// The server's list (`protocol/src/models.ts`), with the providers in `configured` as the ones that have a key.
     static func models(configured: Set<ModelProvider>) -> ListModelsResponse {
         let efforts = ThinkingEffort.allCases.map(\.rawValue)
-        let listed: [(ModelProvider, [(id: String, name: String, window: Int, efforts: Int)])] = [
+        let listed: [(ModelProvider, [(id: String, name: String, efforts: Int)])] = [
             (.anthropic, [
-                ("claude-opus-5-6", "Claude Opus 5.6", 400_000, 5), ("claude-fable-5-2", "Claude Fable 5.2", 400_000, 5),
-                ("claude-sonnet-5-6", "Claude Sonnet 5.6", 400_000, 5), ("claude-haiku-5-5", "Claude Haiku 5.5", 400_000, 5),
+                ("claude-opus-5-6", "Claude Opus 5.6", 5), ("claude-fable-5-2", "Claude Fable 5.2", 5),
+                ("claude-sonnet-5-6", "Claude Sonnet 5.6", 5), ("claude-haiku-5-5", "Claude Haiku 5.5", 5),
             ]),
             (.google, [
-                ("gemini-4-carbon", "Gemini 4 Carbon", 400_000, 3), ("gemini-helium", "Gemini Helium", 400_000, 4),
-                ("gemini-4-neon", "Gemini 4 Neon", 400_000, 4),
+                ("gemini-4-carbon", "Gemini 4 Carbon", 3), ("gemini-helium", "Gemini Helium", 4),
+                ("gemini-4-neon", "Gemini 4 Neon", 4),
             ]),
-            (.openai, [("gpt-6.3-astra", "GPT-6.3 Astra", 272_000, 5), ("gpt-6.2-sol", "GPT-6.2 Sol", 272_000, 5)]),
+            (.openai, [("gpt-6.3-astra", "GPT-6.3 Astra", 5), ("gpt-6.2-sol", "GPT-6.2 Sol", 5)]),
         ]
         return ListModelsResponse(providers: listed.map { provider, models in
             .init(
                 provider: provider.rawValue, configured: configured.contains(provider),
-                models: models.map {
-                    .init(id: $0.id, name: $0.name, contextWindow: $0.window, efforts: Array(efforts.prefix($0.efforts)))
-                })
+                models: models.map { .init(id: $0.id, name: $0.name, efforts: Array(efforts.prefix($0.efforts))) })
         })
     }
 
@@ -147,7 +145,7 @@ nonisolated enum Sample {
     static func user(
         _ text: String = "Pushes fail on GitHub 429s. Add a retry with backoff to the proxy push path and cover it with a test.",
         id: EntryID = "1", images: [AttachmentID] = [], at date: Date = Sample.ago(minutes: 2),
-        sent: Entry.Message.Sent? = nil
+        sent: Entry.Message.Sent? = .init(operationId: "op-sent", steered: false)
     ) -> Entry {
         let blocks = images.map { ContentBlock.image(ImageRef(attachmentId: $0, mediaType: Open(.png))) }
         return Entry(
@@ -159,50 +157,39 @@ nonisolated enum Sample {
     static func assistant(
         _ text: String? = "I'll find where the proxy forwards pushes, then wrap the upstream call in a bounded retry.",
         reasoning: String? = nil, calls: [ContentBlock.ToolCall] = [], id: EntryID = "2",
-        status: Entry.Message.Status = .committed, at date: Date = Sample.ago(minutes: 1.8)
+        at date: Date = Sample.ago(minutes: 1.8)
     ) -> Entry {
         let content =
             (reasoning.map { [ContentBlock.reasoning($0)] } ?? []) + (text.map { [ContentBlock.text($0)] } ?? [])
             + calls.map(ContentBlock.toolCall)
         return Entry(
             id: id, createdAt: date,
-            body: .message(.init(role: Open(.assistant), content: content, status: Open(status))))
+            body: .message(.init(role: Open(.assistant), content: content, status: Open(.committed))))
     }
 
     static func toolActivity(
         _ name: String = "bash", arguments: [String: JSONValue] = ["command": .string("pnpm --filter server test proxy")],
         outcome: ToolOutcome = .succeeded(output: Sample.testOutput), callID: ToolCallID = "toolu_1",
-        details: JSONValue? = nil, nestedCalls: [NestedCallSummary] = [], images: [ImageRef] = []
+        structuredOutput: JSONValue? = nil, details: JSONValue? = nil, nestedCalls: [NestedCallSummary] = [],
+        images: [ImageRef] = []
     ) -> ToolActivity {
         ToolActivity(
-            toolCallId: callID, parentToolCallId: nil, taskId: nil, name: name, arguments: arguments, outcome: outcome,
-            structuredOutput: nil, details: details, nestedCalls: nestedCalls, images: images)
+            toolCallId: callID, name: name, arguments: arguments, outcome: outcome,
+            structuredOutput: structuredOutput, details: details, nestedCalls: nestedCalls, images: images)
     }
 
     /// A committed tool call. Its call ID comes from the entry ID.
     static func tool(
         _ name: String = "bash", arguments: [String: JSONValue] = ["command": .string("pnpm --filter server test proxy")],
         outcome: ToolOutcome = .succeeded(output: Sample.testOutput), id: EntryID = "3", details: JSONValue? = nil,
-        nestedCalls: [NestedCallSummary] = [], images: [ImageRef] = [], at date: Date = Sample.ago(minutes: 1.5)
+        at date: Date = Sample.ago(minutes: 1.5)
     ) -> Entry {
         Entry(
             id: id, createdAt: date,
             body: .tool(
                 toolActivity(
-                    name, arguments: arguments, outcome: outcome, callID: ToolCallID("toolu_\(id)"), details: details,
-                    nestedCalls: nestedCalls, images: images)))
+                    name, arguments: arguments, outcome: outcome, callID: ToolCallID("toolu_\(id)"), details: details)))
     }
-
-    /// One outcome of each kind, in the order `ToolOutcome` declares them.
-    static let outcomes: [ToolOutcome] = [
-        .unavailable(reason: "The result is no longer kept."),
-        .pending,
-        .running(output: "> node --test test/proxy.test.ts"),
-        .succeeded(output: testOutput),
-        .failed(.init(message: "Command exited with code 2", output: "proxy.ts(44,7): error TS2304: Cannot find name 'retry'.")),
-        .interrupted(.init(reason: "The run was stopped.", output: nil)),
-        .uncertain(.init(operationId: OperationID(uuid(700)), reason: "We can't tell if it finished.", output: nil)),
-    ]
 
     static let testOutput = """
         > server@0.0.0 test
@@ -222,11 +209,9 @@ nonisolated enum Sample {
 
     static func live(
         _ text: String? = nil, tools: [ToolActivity] = [Sample.toolActivity(outcome: .running(output: nil))],
-        toolsTruncated: Bool = false, at date: Date = Sample.ago(minutes: 0.2)
+        at date: Date = Sample.ago(minutes: 0.2)
     ) -> LiveState {
-        LiveState(
-            message: text.map { .init(createdAt: date, content: [.text($0)]) }, tools: tools,
-            toolsTruncated: toolsTruncated)
+        LiveState(message: text.map { .init(createdAt: date, content: [.text($0)]) }, tools: tools)
     }
 
     // MARK: Requests
@@ -269,33 +254,30 @@ nonisolated enum Sample {
     ) -> SecretRequest {
         SecretRequest(
             id: id, environment: environment, name: name, hosts: hosts, header: header, format: format, saved: saved,
-            reason: reason, state: Open(state), createdAt: createdAt, decidedAt: state == .pending ? nil : now)
+            reason: reason, state: Open(state), createdAt: createdAt)
     }
 
     static func todo(
-        _ id: Int = 1, _ subject: String = "Retry 429 and 5xx with jittered backoff",
-        status: Todo.Status = .inProgress, activeForm: String? = nil, blockedBy: [Int] = []
+        _ id: Int = 1, _ subject: String = "Retry 429 and 5xx with jittered backoff", status: Todo.Status = .inProgress
     ) -> Todo {
-        Todo(
-            id: id, subject: subject, description: nil, activeForm: activeForm, status: Open(status),
-            blockedBy: blockedBy)
+        Todo(id: id, subject: subject, description: nil, status: Open(status))
     }
 
     static let todos = [
         todo(1, "Find the push path in the Git proxy", status: .completed),
         todo(2),
-        todo(3, "Cover it in proxy.test.ts", status: .pending, blockedBy: [2]),
+        todo(3, "Cover it in proxy.test.ts", status: .pending),
     ]
 
     // MARK: Background commands
 
     static func backgroundCommand(
         _ command: String = "pnpm dev", state: BackgroundCommand.State = .running(stopping: false),
-        startedAt: Date = Sample.ago(minutes: 12), conversation: ConversationID = "1"
+        startedAt: Date = Sample.ago(minutes: 12)
     ) -> BackgroundCommand {
         BackgroundCommand(
             id: BackgroundCommandID(uuid(for: command)), command: command, cwd: "/home/user/cloud-swe",
-            conversationId: conversation, startedAt: startedAt, checkedAt: ago(minutes: 0.5), state: state)
+            conversationId: "1", startedAt: startedAt, checkedAt: ago(minutes: 0.5), state: state)
     }
 
     static func exited(
@@ -320,11 +302,9 @@ nonisolated enum Sample {
     ]
 
     static func backgroundOutput(
-        _ text: String = Sample.testOutput, command: BackgroundCommand = Sample.backgroundCommand(), offset: Int = 0
+        _ text: String = Sample.testOutput, command: BackgroundCommand = Sample.backgroundCommand()
     ) -> BackgroundOutput {
-        BackgroundOutput(
-            command: command, live: command.isOpen, offset: offset, outputBytes: offset + text.utf8.count,
-            skippedBytes: offset, text: text)
+        BackgroundOutput(command: command, live: command.isOpen, offset: 0, text: text)
     }
 
     // MARK: Account
@@ -336,12 +316,12 @@ nonisolated enum Sample {
             provider: provider.rawValue, source: Open(source), configured: source == .client || source == .server)
     }
 
-    static func variable(_ value: String, at date: Date = Sample.ago(days: 3)) -> EnvironmentView.Variable {
-        .init(value: value, updatedAt: date, updatedBy: .client)
+    static func variable(_ value: String) -> EnvironmentView.Variable {
+        .init(value: value, updatedAt: ago(days: 3))
     }
 
-    static func networkSecret(_ hosts: [String], at date: Date = Sample.ago(days: 3)) -> EnvironmentView.NetworkSecret {
-        .init(hosts: hosts, header: header, format: format, updatedAt: date)
+    static func networkSecret(_ hosts: [String]) -> EnvironmentView.NetworkSecret {
+        .init(hosts: hosts, header: header, format: format, updatedAt: ago(days: 3))
     }
 
     static func environment(
@@ -412,6 +392,7 @@ nonisolated enum Sample {
 
     static let proxyPatch = """
         diff --git a/server/src/git/proxy.ts b/server/src/git/proxy.ts
+        index 3b18e51..a1c2d3e 100644
         --- a/server/src/git/proxy.ts
         +++ b/server/src/git/proxy.ts
         @@ -41,4 +41,7 @@ export async function push
@@ -424,11 +405,43 @@ nonisolated enum Sample {
         +    retryOn: [429, 502, 503],
         +  })
          }
-        @@ -88,0 +92,4 @@
+        @@ -88,2 +91,6 @@
+        \u{20}
         +function backoff(attempt: number) {
         +  const cap = 250 * 2 ** attempt
         +  return Math.random() * cap
         +}
+         export { push }
+
+        """
+
+    private static let testPatch = """
+        diff --git a/server/test/proxy.test.ts b/server/test/proxy.test.ts
+        new file mode 100644
+        index 0000000..b2c3d4e
+        --- /dev/null
+        +++ b/server/test/proxy.test.ts
+        @@ -0,0 +1,6 @@
+        +import { test } from 'node:test'
+        +import { push } from '../src/git/proxy.ts'
+        +
+        +test('retries a 429', async () => {
+        +  await push(new Request('https://example.com/repo'))
+        +})
+
+        """
+
+    private static let docsPatch = """
+        diff --git a/docs/architecture.md b/docs/architecture.md
+        index 1111111..2222222 100644
+        --- a/docs/architecture.md
+        +++ b/docs/architecture.md
+        @@ -10,3 +10,2 @@
+         ## Git proxy
+        -The proxy sends each push once.
+        -A 429 fails the push.
+        +The proxy retries a push that GitHub limits, up to four times.
+
         """
 
     static func fileChange(
@@ -436,22 +449,22 @@ nonisolated enum Sample {
         removed: Int? = 6, patch: String? = Sample.proxyPatch, patchTruncated: Bool = false
     ) -> FileChange {
         FileChange(
-            path: path, oldPath: nil, status: Open(status), added: added, removed: removed, binary: added == nil,
+            path: path, status: Open(status), added: added, removed: removed, binary: added == nil,
             patch: patch, patchTruncated: patchTruncated)
     }
 
     static func changes(
-        repo: String = "cloud-swe", scope: ChangesScope = .branch,
+        repo: String = "cloud-swe",
         files: [FileChange] = [
             Sample.fileChange(),
-            Sample.fileChange("server/test/proxy.test.ts", status: .added, added: 44, removed: 0, patch: nil),
-            Sample.fileChange("docs/architecture.md", added: 4, removed: 6, patch: nil),
-        ], truncated: Bool = false
+            Sample.fileChange("server/test/proxy.test.ts", status: .added, added: 44, removed: 0, patch: Sample.testPatch),
+            Sample.fileChange("docs/architecture.md", added: 4, removed: 6, patch: Sample.docsPatch),
+        ], totals: Changes.Totals? = nil, truncated: Bool = false
     ) -> Changes {
         Changes(
-            repo: repo, scope: Open(scope), base: .init(ref: "origin/main", sha: "9f2c1e7a4b8d"), head: "3a71d05c9e42",
-            files: files,
-            totals: .init(
+            repo: repo, scope: Open(.branch), base: .init(ref: "origin/main", sha: "9f2c1e7a4b8d"),
+            head: "3a71d05c9e42", files: files,
+            totals: totals ?? .init(
                 files: files.count, added: files.reduce(0) { $0 + ($1.added ?? 0) },
                 removed: files.reduce(0) { $0 + ($1.removed ?? 0) }),
             truncated: truncated)
@@ -465,12 +478,8 @@ nonisolated enum Sample {
             .init(name: "origin/staging", remote: true, sha: "51be0d93a6f1"),
         ],
         commits: [GitRefs.Commit] = [
-            .init(
-                sha: "3a71d05c9e42", subject: "Retry 429 and 5xx with jittered backoff", author: "Cloud SWE",
-                committedAt: Sample.ago(minutes: 6)),
-            .init(
-                sha: "9f2c1e7a4b8d", subject: "Refuse a push to main", author: "Cloud SWE",
-                committedAt: Sample.ago(days: 1)),
+            .init(sha: "3a71d05c9e42", subject: "Retry 429 and 5xx with jittered backoff", author: "Cloud SWE"),
+            .init(sha: "9f2c1e7a4b8d", subject: "Refuse a push to main", author: "Cloud SWE"),
         ]
     ) -> GitRefs {
         GitRefs(

@@ -1,17 +1,10 @@
-/**
- * Path: server/src/tools/scripts.ts
- * Used by: server/src/tools/registry.ts.
- * Purpose: codemode: runs each script the model writes in a worker thread of this process, limits its memory, its compute time and how many run at once, and stops the commands a finished script left running.
- */
-
 import { type CodemodeRun, type CodemodeRunOptions, CodemodeSandbox } from '@earendil-works/pi-codemode';
 import type { Extension, ToolExecutionApi, ToolRegistration } from '@earendil-works/pi-durable';
 import { createCodemodeExtension } from '@earendil-works/pi-durable/codemode';
 
-import { interruptCommand } from '../sandbox/command-lifecycle.ts';
-import { openCommands } from '../sandbox/command-records.ts';
-import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
-import { type ImageStore, storedOutput } from './images.ts';
+import { interruptCommands } from '../commands/interrupt.ts';
+import type { ToolHost } from '../core/tool-host.ts';
+import { type ImageStore, storedOutput } from '../images/capture.ts';
 
 // Part of what a script resumes with after a restart: Pi ends one that started under another limit.
 const MEMORY_LIMIT_BYTES = 32 * 1024 * 1024;
@@ -21,7 +14,6 @@ const MEMORY_LIMIT_BYTES = 32 * 1024 * 1024;
  * about 8 MB of the server's memory, and up to 40 MB once its heap is full (measured on Bun 1.5).
  */
 export const MAX_SCRIPTS = 8;
-
 let threads = 0;
 
 /** Takes a thread for a script, or throws what the model reads. The release runs once the thread has really ended. */
@@ -125,13 +117,7 @@ export class ScriptSandbox extends CodemodeSandbox {
  * Pi gives a nested call the ID `<parent call ID>/<key>`.
  */
 async function stopNestedCommands(host: ToolHost, api: ToolExecutionApi) {
-  const children = openCommands(host.store).filter((op) => op.toolCallId.startsWith(`${api.callId}/`));
-
-  if (children.length === 0) return;
-  const workspace = await toolWorkspace(host);
-  const stopped = await Promise.all(children.map((op) => interruptCommand(host, workspace, op)));
-
-  if (!stopped.every(Boolean)) {
+  if (!(await interruptCommands(host, (op) => op.toolCallId.startsWith(`${api.callId}/`)))) {
     api.diagnostic({
       severity: 'error',
       code: 'uncertain',

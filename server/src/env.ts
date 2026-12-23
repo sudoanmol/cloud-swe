@@ -1,21 +1,12 @@
-/**
- * Path: server/src/env.ts
- * Used by: server/src/{auth,credentials,github,index,models,services}.ts, server/src/sandbox/{command-records,host,remote}.ts, server/src/sessions/{create,host,title}.ts, server/src/workspaces/{docker,e2b,index,lifecycle,provision,settings,sweep}.ts.
- * Purpose: The server's settings, read from the process environment once at startup, where a missing or malformed one stops it.
- */
-
 import { createPrivateKey } from 'node:crypto';
 
 import { ARCHIVE_RETENTION_DAYS, MODEL_IDS, TemplateName } from '@cloud-swe/protocol';
-import { SIGN_IN_CODE_TTL_SECONDS } from '@cloud-swe/protocol/credentials';
 import { z } from 'zod';
 
 import { MasterKey } from './db/vault.ts';
 
 const required = z.string().min(1);
-
 const optional = z.string().optional();
-
 const positive = (fallback: number) => z.coerce.number().positive().default(fallback);
 
 /** Whether clients reach the server over https, or on this machine alone, as in local dev. */
@@ -59,7 +50,7 @@ const Env = z.object({
     .pipe(z.tuple([TemplateName], TemplateName)),
   // The default model for a session that names none. It runs at DEFAULT_EFFORT.
   MODEL_ID: z.enum(Object.values(MODEL_IDS).flat()).default('claude-opus-5-6'),
-  // Each provider's key while no client has set one (credentials.ts).
+  // Each provider's key while no client has set one (account/credentials.ts).
   ANTHROPIC_API_KEY: optional,
   GEMINI_API_KEY: optional,
   OPENAI_API_KEY: optional,
@@ -73,7 +64,7 @@ const Env = z.object({
   // A sandbox is deleted after this long without activity, and an archived session this long after it was archived.
   SANDBOX_DELETE_AFTER_DAYS: positive(7),
   ARCHIVE_RETENTION_DAYS: positive(ARCHIVE_RETENTION_DAYS),
-  // How often an active run renews its sandbox's deadline (workspaces/settings.ts).
+  // How often an active run renews its sandbox's deadline (sandboxes/settings.ts).
   KEEPALIVE_INTERVAL_SECONDS: positive(120),
   // Timings only tests change, to avoid waiting on real clocks.
   SANDBOX_STATE_CACHE_MS: positive(15_000),
@@ -82,7 +73,7 @@ const Env = z.object({
   COMMAND_RECONCILE_MS: positive(5_000),
   COMMAND_CONFIRM_MS: positive(2_000),
   BACKGROUND_START_WAIT_MS: positive(5_000),
-  SIGN_IN_CODE_TTL_SECONDS: positive(SIGN_IN_CODE_TTL_SECONDS),
+  SIGN_IN_CODE_TTL_SECONDS: positive(60),
   DELIVERY_INTERVAL_MS: positive(15_000),
   SSE_HEARTBEAT_MS: positive(15_000),
   // How long a session waits for a model's title before it keeps the provisional one.

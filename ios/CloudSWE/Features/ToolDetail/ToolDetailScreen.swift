@@ -1,16 +1,14 @@
 import SwiftUI
 import UIKit
 
-/// A step's detail, made for its kind of tool, in the command output sheet's frame: the sheet, close and copy, a title
-/// line, a row of pills, then the step's own sections. A read, write or edit shows its file or diff in the code viewer;
-/// the rest scroll. Everything comes from the entry: only "Open in Files" and a result that names a file read the
-/// sandbox.
+/// A step's detail in a sheet: a title line, a row of pills, then the step's own sections. A read, write or edit shows
+/// its file or diff in the code viewer; the rest scroll. Everything comes from the entry: only "Open in Files" and a
+/// result that names a file read the sandbox.
 struct ToolDetailScreen: View {
     @Environment(Navigator.self) private var navigator
 
     let store: ConversationStore
     let entryID: EntryID
-    let service: any CloudService
     /// The time a running step counts to. The gallery fixes it.
     let clock: () -> Date
 
@@ -22,15 +20,15 @@ struct ToolDetailScreen: View {
     ) {
         self.store = store
         self.entryID = entryID
-        self.service = service
         self.clock = clock
+        _cache = State(initialValue: store.session.map { ToolImageCache(service: service, session: $0.id) })
     }
 
     var body: some View {
         Group {
             if let detail = ToolDetail(entries: store.entries, live: store.live, id: entryID, session: store.session) {
                 // Redrawn only when the step's own detail changes, not for every event of the chat under the sheet.
-                ToolDetailSheetContent(detail: detail, session: store.session, cache: cache, clock: clock)
+                ToolDetailSheetContent(detail: detail, session: store.session?.id, cache: cache, clock: clock)
                     .equatable()
             } else {
                 missing
@@ -42,23 +40,14 @@ struct ToolDetailScreen: View {
         .presentationBackground(DSColor.background)
         .presentationCornerRadius(DSRadius.sheet)
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear {
-            CodeViewerPool.shared.prepare()
-            if cache == nil, let session = store.session {
-                cache = ToolImageCache(service: service, session: session.id)
-            }
-        }
+        .onAppear { CodeViewerPool.shared.prepare() }
     }
-
-    // MARK: Missing
 
     private var missing: some View {
         VStack(spacing: 0) {
             DSSheetHeader(title: "Step") {
-                DSGlassCircleButton(.close, appearance: .subtle) { navigator.dismissSheet() }
-            } trailing: {
-                EmptyView()
-            }
+                DSGlassCircleButton(icon: .close, appearance: .subtle) { navigator.dismissSheet() }
+            } trailing: {}
             .padding(.horizontal, DSSpacing.screenMargin)
             DSEmptyStateView(
                 systemImage: "list.bullet.rectangle", title: "This step isn't here", actionTitle: "Close",
@@ -75,36 +64,36 @@ private struct ToolDetailSheetContent: View, Equatable {
     @Environment(\.openURL) private var openURL
 
     let detail: ToolDetail
-    let session: Session?
+    let session: SessionID?
     let cache: ToolImageCache?
     let clock: () -> Date
 
-    @State private var copied = false
-    @State private var copyTask: Task<Void, Never>?
+    @State private var copies = 0
+    @State private var showsCopied = false
     @State private var collapsed: Set<String> = []
     /// The code viewer's payload, encoded off the main actor for the viewer it was made for.
-    @State private var encoded: (viewer: ToolDetailViewer, payload: String?)?
+    @State private var encoded: (viewer: ToolDetail.Viewer, payload: String?)?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.detail == rhs.detail && lhs.session == rhs.session && lhs.cache === rhs.cache
+        lhs.detail == rhs.detail && lhs.session == rhs.session
     }
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            if let viewer = ToolDetailViewer(detail.content) {
-                VStack(alignment: .leading, spacing: 0) {
-                    facts
-                        .padding(.horizontal, DSSpacing.screenMargin)
-                    viewerSection(viewer)
-                }
+            if let viewer = detail.viewer {
+                facts
+                    .padding(.horizontal, DSSpacing.screenMargin)
+                viewerSection(viewer)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: DSSpacing.xxl) {
                         facts
-                        ToolDetailSections(detail: detail, actions: actions)
-                            .padding(.top, DSSpacing.xxl)
-                        imagesSection
+                        note
+                        ForEach(detail.sections, id: \.label) { section in
+                            ToolDetailSection(section: section, openFile: openFile)
+                        }
+                        images
                     }
                     .padding(.horizontal, DSSpacing.screenMargin)
                     .padding(.bottom, DSSpacing.xxl)
@@ -112,20 +101,24 @@ private struct ToolDetailSheetContent: View, Equatable {
                 .scrollIndicators(.hidden)
             }
         }
-        .onDisappear { copyTask?.cancel() }
     }
 
-    // MARK: Header
-
     private var header: some View {
-        DSSheetHeader(title: detail.sheetTitle) {
-            DSGlassCircleButton(.close, appearance: .subtle) { navigator.dismissSheet() }
+        DSSheetHeader(title: detail.title) {
+            DSGlassCircleButton(icon: .close, appearance: .subtle) { navigator.dismissSheet() }
         } trailing: {
             DSGlassCircleButton(
-                copied ? .checkmark : .copy, appearance: .subtle,
-                accessibilityLabel: copied ? "Copied" : "Copy"
+                icon: showsCopied ? .checkmark : .copy, appearance: .subtle,
+                accessibilityLabel: showsCopied ? "Copied" : "Copy"
             ) {
-                copy(detail.copyText)
+                UIPasteboard.general.string = detail.copyText
+                copies += 1
+            }
+            .task(id: copies) {
+                guard copies > 0 else { return }
+                showsCopied = true
+                try? await Task.sleep(for: .seconds(1.5))
+                showsCopied = false
             }
         }
         .padding(.horizontal, DSSpacing.screenMargin)
@@ -134,20 +127,20 @@ private struct ToolDetailSheetContent: View, Equatable {
     // MARK: Title line and pills
 
     private var facts: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let headline = detail.content.headline {
-                headlineView(headline)
-                    .padding(.top, DSSpacing.xl)
+        VStack(alignment: .leading, spacing: DSSpacing.md) {
+            if let headline = detail.headline { headlineView(headline) }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DSSpacing.sm) { pills }
+                VStack(alignment: .leading, spacing: DSSpacing.sm) { pills }
             }
-            pills
-                .padding(.top, detail.content.headline == nil ? DSSpacing.xl : DSSpacing.md)
         }
+        .padding(.top, DSSpacing.xl)
     }
 
-    @ViewBuilder private func headlineView(_ headline: String) -> some View {
-        if case .webFetch(let urls, _) = detail.content, let url = urls.first {
+    @ViewBuilder private func headlineView(_ headline: ToolDetail.Headline) -> some View {
+        if case .link(let url) = headline.style {
             Button { openURL(url) } label: {
-                Text(headline)
+                Text(headline.text)
                     .font(DSType.codeStrong)
                     .foregroundStyle(DSColor.accentText)
                     .multilineTextAlignment(.leading)
@@ -157,123 +150,49 @@ private struct ToolDetailSheetContent: View, Equatable {
             .accessibilityHint("Opens in the browser")
         } else {
             HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
-                if detail.kind == .command {
+                if headline.style == .shell {
                     Text("$")
                         .font(DSType.codeStrong)
                         .foregroundStyle(DSColor.accent)
                         .accessibilityHidden(true)
                 }
-                Text(headline)
-                    .font(Self.isProse(detail.content) ? DSType.body : DSType.codeStrong)
+                Text(headline.text)
+                    .font(headline.style == .prose ? DSType.body : DSType.codeStrong)
                     .foregroundStyle(DSColor.textPrimary)
                     .textSelection(.enabled)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(detail.sheetTitle): \(headline)")
+            .accessibilityLabel("\(detail.title): \(headline.text)")
         }
     }
 
-    private var pills: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: DSSpacing.sm) { pillViews }
-            VStack(alignment: .leading, spacing: DSSpacing.sm) { pillViews }
-        }
-    }
-
-    @ViewBuilder private var pillViews: some View {
-        let status = statusPill
-        DSMetadataPill(detail.statusLabel, systemImage: status.symbol, tone: status.tone)
+    @ViewBuilder private var pills: some View {
+        let status = detail.status
+        DSMetadataPill(text: status.word, systemImage: status.symbol, tone: status.tone)
         if detail.isRunning {
             TimelineView(.periodic(from: .now, by: 1)) { _ in secondsPill }
         } else {
             secondsPill
         }
-        switch detail.content {
-        case .command(_, let cwd, _):
-            if let cwd { DSMetadataPill(cwd, tone: .neutral, isMonospaced: true) }
-        case .read(_, _, let lines, _):
-            if let lines {
-                DSMetadataPill(
-                    lines.count == 1 ? "Line \(lines.lowerBound)" : "Lines \(lines.lowerBound)–\(lines.upperBound)",
-                    tone: .neutral)
-            }
-        case .search(_, let results):
-            DSMetadataPill(Self.count(results.count, "result"), tone: .neutral)
-        case .webSearch(_, let results, _):
-            if !results.isEmpty { DSMetadataPill(Self.count(results.count, "result"), tone: .neutral) }
-        case .webFetch(let urls, _):
-            if urls.count > 1 { DSMetadataPill(Self.count(urls.count, "page"), tone: .neutral) }
-        case .script(_, let calls, _):
-            if !calls.isEmpty { DSMetadataPill(Self.count(calls.count, "call"), tone: .neutral) }
-        case .edit, .write, .fields, .environment, .other:
-            EmptyView()
-        }
+        if let tag = detail.tag { DSMetadataPill(text: tag.text, isMonospaced: tag.isCode) }
     }
 
     @ViewBuilder private var secondsPill: some View {
         if let seconds = detail.seconds(at: clock()) {
-            DSMetadataPill(String(format: "%.1f s", max(0, seconds)), tone: .neutral)
+            DSMetadataPill(text: String(format: "%.1f s", seconds))
         }
     }
 
-    private var statusPill: (symbol: String?, tone: DSMetadataPill.Tone) {
-        switch detail.status {
-        case .succeeded(let code):
-            (code ?? 0) == 0 ? ("checkmark", .success) : ("xmark", .error)
-        case .failed:
-            ("xmark", .error)
-        case .running, .pending, .interrupted, .uncertain, .unavailable, .unknown:
-            (nil, .neutral)
+    // MARK: Content
+
+    @ViewBuilder private var note: some View {
+        if let note = detail.note {
+            DSBannerCard(title: note, style: .error(systemImage: "exclamationmark.circle"))
         }
     }
 
-    // MARK: The code viewer
-
-    private func viewerSection(_ viewer: ToolDetailViewer) -> some View {
-        VStack(alignment: .leading, spacing: DSSpacing.sm) {
-            HStack {
-                Text(viewer.label)
-                    .dsSectionHeaderStyle()
-                Spacer(minLength: DSSpacing.sm)
-                if let path = detail.content.workspacePath, session != nil {
-                    Button("Open in Files") { actions.openWorkspaceFile(path, detail.openLine) }
-                        .font(DSType.footnoteStrong)
-                        .foregroundStyle(DSColor.accentText)
-                        .frame(minHeight: DSSize.minTapTarget)
-                        .contentShape(Rectangle())
-                }
-            }
-            .padding(.horizontal, DSSpacing.xs)
-            .frame(minHeight: DSSize.minTapTarget)
-            if let note = detail.note {
-                DSBannerCard(note, style: .error(systemImage: "exclamationmark.circle"))
-            }
-            Group {
-                let payload = encoded?.viewer == viewer ? encoded?.payload : nil
-                switch viewer {
-                case .file(let path, _, _):
-                    CodeFileView(payload: payload, language: CodeLanguage.forPath(path)?.id)
-                case .diff:
-                    CodeDiffView(payload: payload, collapsed: $collapsed)
-                }
-            }
-            .task(id: viewer) { encoded = (viewer, await viewer.payload()) }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
-                    .strokeBorder(DSColor.separator, lineWidth: DSSize.hairline)
-            }
-        }
-        .padding(.top, DSSpacing.lg)
-        .padding(.horizontal, DSSpacing.screenMargin)
-        .padding(.bottom, DSSpacing.lg)
-    }
-
-    // MARK: Images
-
-    @ViewBuilder private var imagesSection: some View {
+    @ViewBuilder private var images: some View {
         if !detail.images.isEmpty {
             VStack(alignment: .leading, spacing: DSSpacing.sm) {
                 Text("Images")
@@ -282,91 +201,54 @@ private struct ToolDetailSheetContent: View, Equatable {
                     ToolImageView(ref: ref, cache: cache)
                 }
             }
-            .padding(.top, DSSpacing.xxl)
         }
     }
 
-    // MARK: Actions
-
-    private var actions: ToolDetailActions {
-        ToolDetailActions(
-            openFile: { path, line in
-                guard let session, let workspace = WorkspacePaths(session: session).resolve(path) else {
-                    return
+    private func viewerSection(_ viewer: ToolDetail.Viewer) -> some View {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            HStack {
+                Text(viewer.label)
+                    .dsSectionHeaderStyle()
+                Spacer(minLength: DSSpacing.sm)
+                if let path = detail.workspacePath, session != nil {
+                    Button("Open in Files") { openFile(path, detail.openLine) }
+                        .font(DSType.footnoteStrong)
+                        .foregroundStyle(DSColor.accentText)
+                        .frame(minHeight: DSSize.minTapTarget)
+                        .contentShape(Rectangle())
                 }
-                navigator.open(.fileView(session.id, path: workspace, line: line))
-            },
-            openWorkspaceFile: { path, line in
-                guard let session else { return }
-                navigator.open(.fileView(session.id, path: path, line: line))
-            },
-            openLink: { url in openURL(url) })
+            }
+            .padding(.horizontal, DSSpacing.xs)
+            .frame(minHeight: DSSize.minTapTarget)
+            note
+            codeViewer(viewer)
+                .task(id: viewer) { encoded = (viewer, await viewer.payload()) }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipShape(.rect(cornerRadius: DSRadius.block, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
+                        .strokeBorder(DSColor.separator, lineWidth: DSSize.hairline)
+                }
+        }
+        .padding(.vertical, DSSpacing.lg)
+        .padding(.horizontal, DSSpacing.screenMargin)
     }
 
-    private func copy(_ text: String) {
-        UIPasteboard.general.string = text
-        copied = true
-        copyTask?.cancel()
-        copyTask = Task {
-            try? await Task.sleep(for: .seconds(1.5))
-            if !Task.isCancelled { copied = false }
+    @ViewBuilder private func codeViewer(_ viewer: ToolDetail.Viewer) -> some View {
+        let payload = encoded?.viewer == viewer ? encoded?.payload : nil
+        switch viewer {
+        case .file(let path, _, _):
+            CodeViewer(content: payload.map(CodeViewerContent.file), path: path)
+        case .diff:
+            CodeViewer(
+                content: payload.map { .diff(payload: $0, collapsed: collapsed) },
+                onToggle: { collapsed.formSymmetricDifference([$0]) })
         }
     }
 
-    /// A web search's query is words, so its headline is in the text font; every other headline is code.
-    private static func isProse(_ content: ToolDetailContent) -> Bool {
-        if case .webSearch = content { true } else { false }
-    }
-
-    private static func count(_ count: Int, _ noun: String) -> String {
-        count == 1 ? "1 \(noun)" : "\(count) \(noun)s"
-    }
-}
-
-/// What a section can ask the screen to do.
-struct ToolDetailActions {
-    /// Opens a file a step's output named, as the tool wrote its path, at a line when it has one.
-    var openFile: (String, Int?) -> Void
-    /// Opens a file by its workspace path, already worked out (`WorkspacePaths`).
-    var openWorkspaceFile: (String, Int?) -> Void
-    var openLink: (URL) -> Void
-}
-
-/// A step whose content is a file or a diff, drawn by the code viewer.
-nonisolated enum ToolDetailViewer: Hashable, Sendable {
-    case file(path: String, text: String, label: String)
-    case diff(CodeDiffFile)
-
-    init?(_ content: ToolDetailContent) {
-        switch content {
-        case .read(let path, let text?, _, _):
-            self = .file(path: path, text: text, label: "Contents")
-        case .write(let path, let text?, _):
-            self = .file(path: path, text: text, label: "Written")
-        case .edit(let path, let patch?, let added, let removed, _):
-            self = .diff(
-                CodeDiffFile(
-                    path: path, oldPath: nil, status: "modified", added: added, removed: removed, binary: false,
-                    patch: patch, patchTruncated: false))
-        default:
-            return nil
-        }
-    }
-
-    /// What the code viewer reads, encoded off the main actor. Nil when it did not encode.
-    func payload() async -> String? {
-        switch self {
-        case .file(let path, let text, _):
-            try? await CodeViewerPayload.file(path: path, text: text, highlight: nil)
-        case .diff(let file):
-            try? await CodeViewerPayload.diff([file], footer: nil, strings: .standard)
-        }
-    }
-
-    var label: String {
-        switch self {
-        case .file(_, _, let label): label
-        case .diff: "Change"
-        }
+    /// - Parameter path: a workspace path (`WorkspacePaths`).
+    private func openFile(_ path: String, _ line: Int?) {
+        guard let session else { return }
+        navigator.open(.fileView(session, path: path, line: line))
     }
 }

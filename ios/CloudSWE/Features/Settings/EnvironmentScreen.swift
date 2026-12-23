@@ -8,20 +8,18 @@ struct EnvironmentScreen: View {
 
     @Environment(Navigator.self) private var navigator
 
-    @State private var variableEdit: VariableEdit?
-    @State private var secretEdit: SecretEdit?
+    @State private var edit: EntrySheet.Edit?
     @State private var isConfirmingDelete = false
     @State private var isDeleting = false
     @State private var deleteError: String?
 
-    init(store: EnvironmentStore, name: String) {
-        self.store = store
-        self.name = name
-    }
-
     var body: some View {
         VStack(spacing: 0) {
-            header
+            DSSheetHeader(title: "Environment", showsGrabber: false) {
+                DSGlassCircleButton(icon: .back) { navigator.back() }
+            } trailing: {}
+            .padding(.horizontal, DSSpacing.screenMargin)
+            .padding(.top, DSSpacing.lineGap)
 
             ScrollView {
                 content
@@ -32,12 +30,7 @@ struct EnvironmentScreen: View {
         .background(DSColor.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .task { await store.environments.refresh() }
-        .sheet(item: $variableEdit) { edit in
-            VariableEditorSheet(environment: name, key: edit.key, store: store)
-        }
-        .sheet(item: $secretEdit) { edit in
-            NetworkSecretEditorSheet(environment: name, key: edit.key, store: store)
-        }
+        .sheet(item: $edit) { EntrySheet(environment: name, edit: $0, store: store) }
         .confirmationDialog(
             "Delete \(name)?", isPresented: $isConfirmingDelete, titleVisibility: .visible
         ) {
@@ -46,41 +39,11 @@ struct EnvironmentScreen: View {
         } message: {
             Text("This can't be undone. Chats using it start without its variables and secrets.")
         }
-        .alert(
-            "Couldn't delete the environment",
-            isPresented: Binding(
-                get: { deleteError != nil },
-                set: { if !$0 { deleteError = nil } }
-            )
-        ) {
+        .alert("Couldn't delete the environment", isPresented: Binding(isPresent: $deleteError)) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(deleteError ?? "")
         }
-    }
-
-    // MARK: Header
-
-    private var header: some View {
-        HStack(spacing: 0) {
-            DSGlassCircleButton(.back) { navigator.back() }
-
-            Spacer(minLength: DSSpacing.sm)
-
-            Text("Environment")
-                .font(DSType.bodyStrong)
-                .foregroundStyle(DSColor.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .accessibilityAddTraits(.isHeader)
-
-            Spacer(minLength: DSSpacing.sm)
-
-            Color.clear
-                .frame(width: DSSize.circleButton, height: DSSize.circleButton)
-        }
-        .padding(.horizontal, DSSpacing.screenMargin)
-        .padding(.top, DSSpacing.lineGap)
     }
 
     // MARK: Content
@@ -100,7 +63,7 @@ struct EnvironmentScreen: View {
                 DSEmptyStateView(
                     systemImage: "exclamationmark.triangle",
                     title: "Couldn't load \(name)",
-                    message: error.settingsMessage,
+                    message: error.sentence,
                     actionTitle: "Try again",
                     action: { Task { await store.environments.refresh() } }
                 )
@@ -127,98 +90,59 @@ struct EnvironmentScreen: View {
                 .padding(.bottom, DSSpacing.lg)
 
             if let failure = store.environments.failure {
-                DSBannerCard(failure.settingsMessage, style: .compact(systemImage: "exclamationmark.triangle"))
+                DSBannerCard(title: failure.sentence, style: .compact(systemImage: "exclamationmark.triangle"))
                     .padding(.horizontal, DSSpacing.screenMargin)
                     .padding(.bottom, DSSpacing.md)
             }
 
-            variablesSection(environment)
-            secretsSection(environment)
+            section("Variables · the agent can read these", adds: .variable) {
+                ForEach(environment.variables.sorted { $0.key < $1.key }, id: \.key) { key, variable in
+                    EntryRow(
+                        name: key, trailing: Text(variable.value).font(DSType.codeSmall),
+                        spoken: "\(key), \(variable.value)", hint: "Edit variable"
+                    ) {
+                        edit = EntrySheet.Edit(kind: .variable, key: key)
+                    }
+                }
+            }
+            section("Secrets · the agent can't read these", adds: .secret) {
+                ForEach(environment.networkSecrets.sorted { $0.key < $1.key }, id: \.key) { key, secret in
+                    EntryRow(
+                        name: key, hosts: secret.hosts, trailing: Text("Replace").font(DSType.detail),
+                        spoken: "\(key). \(EnvironmentRules.hostsSummary(secret.hosts)).", hint: "Replace the value"
+                    ) {
+                        edit = EntrySheet.Edit(kind: .secret, key: key)
+                    }
+                }
+            }
+            .padding(.top, DSSpacing.sectionGap)
             deleteSection
         }
     }
 
-    // MARK: Variables
-
-    private func variablesSection(_ environment: EnvironmentView) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            DSSectionHeader("Variables · the agent can read these")
-                .padding(.bottom, DSSpacing.sm)
-
+    private func section(
+        _ title: String, adds kind: EntrySheet.Kind, @ViewBuilder rows: () -> some View
+    ) -> some View {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            DSSectionHeader(title)
             DSGroupedCard {
-                ForEach(variableKeys(environment), id: \.self) { key in
-                    EnvironmentVariableRow(
-                        name: key,
-                        value: environment.variables[key]?.value ?? ""
-                    ) {
-                        variableEdit = VariableEdit(key: key)
-                    }
-
-                    separator
-                }
-
-                DSActionRow("Add variable", style: .accent(systemImage: "plus")) {
-                    variableEdit = VariableEdit(key: nil)
+                rows()
+                DSActionRow(title: "Add \(kind.rawValue)", style: .accent(systemImage: "plus")) {
+                    edit = EntrySheet.Edit(kind: kind)
                 }
             }
             .padding(.horizontal, DSSpacing.screenMargin)
         }
-    }
-
-    private func variableKeys(_ environment: EnvironmentView) -> [String] {
-        environment.variables.keys.sorted()
-    }
-
-    // MARK: Network secrets
-
-    private func secretsSection(_ environment: EnvironmentView) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            DSSectionHeader("Secrets · the agent can't read these")
-                .padding(.bottom, DSSpacing.sm)
-
-            DSGroupedCard {
-                ForEach(secretKeys(environment), id: \.self) { key in
-                    EnvironmentSecretRow(
-                        name: key,
-                        hosts: environment.networkSecrets[key]?.hosts ?? []
-                    ) {
-                        secretEdit = SecretEdit(key: key)
-                    }
-
-                    separator
-                }
-
-                DSActionRow("Add secret", style: .accent(systemImage: "plus")) {
-                    secretEdit = SecretEdit(key: nil)
-                }
-            }
-            .padding(.horizontal, DSSpacing.screenMargin)
-        }
-        .padding(.top, DSSpacing.sectionGap)
-    }
-
-    private func secretKeys(_ environment: EnvironmentView) -> [String] {
-        environment.networkSecrets.keys.sorted()
     }
 
     private var deleteSection: some View {
         DSGroupedCard {
-            DSActionRow("Delete environment", style: .destructive) {
-                guard !isDeleting else { return }
-                isConfirmingDelete = true
-            }
+            DSActionRow(title: "Delete environment", style: .destructive) { isConfirmingDelete = true }
         }
         .padding(.horizontal, DSSpacing.screenMargin)
         .padding(.top, DSSpacing.xl)
         .opacity(isDeleting ? 0.45 : 1)
         .disabled(isDeleting)
-    }
-
-    private var separator: some View {
-        Rectangle()
-            .fill(DSColor.separatorSubtle)
-            .frame(height: DSSize.hairline)
-            .padding(.horizontal, DSSpacing.lg)
     }
 
     // MARK: Delete
@@ -232,135 +156,65 @@ struct EnvironmentScreen: View {
                 try await store.delete(name)
                 navigator.back()
             } catch {
-                deleteError = ServiceError(thrown: error).settingsMessage
+                deleteError = ServiceError(thrown: error).sentence
                 isDeleting = false
             }
         }
     }
 }
 
-// MARK: - Rows
-
-/// A variable row: the name and its visible value. Tapping edits it in a sheet.
-private struct EnvironmentVariableRow: View {
+/// A variable with its value, or a secret with where it may be sent and "Replace". Tapping edits it in a sheet.
+private struct EntryRow: View {
     let name: String
-    let value: String
+    var hosts: [String]?
+    let trailing: Text
+    let spoken: String
+    let hint: String
     let action: () -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        Button(action: action) {
-            Group {
-                if dynamicTypeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: DSSpacing.xs) {
-                        nameText
-                        valueText
+        let isLarge = dynamicTypeSize.isAccessibilitySize
+        VStack(spacing: 0) {
+            Button(action: action) {
+                DSAdaptiveRow(spacing: 0) {
+                    VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
+                        Text(name)
+                            .font(DSType.code)
+                            .foregroundStyle(DSColor.textPrimary)
+                        if let hosts {
+                            Text(hostsLine(hosts))
+                                .font(DSType.footnote)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                } else {
-                    HStack(spacing: DSSpacing.md) {
-                        nameText
-                        Spacer(minLength: DSSpacing.md)
-                        valueText
-                    }
+                    if !isLarge { Spacer(minLength: DSSpacing.md) }
+                    trailing
                 }
-            }
-            .padding(.horizontal, DSSpacing.lg)
-            .frame(minHeight: DSSize.rowHeight)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(DSPressButtonStyle(.row))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(name), \(value)")
-        .accessibilityHint("Edit variable")
-    }
-
-    private var nameText: some View {
-        Text(name)
-            .font(DSType.code)
-            .foregroundStyle(DSColor.textPrimary)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-    }
-
-    private var valueText: some View {
-        Text(value)
-            .font(DSType.codeSmall)
-            .foregroundStyle(DSColor.textTertiary)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-    }
-}
-
-/// A network secret row: its name, where it may be sent, and Replace. Its value is never here to show.
-private struct EnvironmentSecretRow: View {
-    let name: String
-    let hosts: [String]
-    let action: () -> Void
-
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    var body: some View {
-        Button(action: action) {
-            Group {
-                if dynamicTypeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: DSSpacing.sm) {
-                        details
-                        replaceLabel
-                    }
-                } else {
-                    HStack(spacing: DSSpacing.md) {
-                        details
-                        replaceLabel
-                    }
-                }
-            }
-            .padding(.vertical, DSSpacing.md)
-            .padding(.horizontal, DSSpacing.lg)
-            .frame(minHeight: DSSize.rowHeight)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(DSPressButtonStyle(.row))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(name). \(EnvironmentRules.hostsSummary(hosts)).")
-        .accessibilityHint("Replace the value")
-    }
-
-    private var details: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
-            Text(name)
-                .font(DSType.code)
-                .foregroundStyle(DSColor.textPrimary)
-
-            hostsLine
-                .font(DSType.footnote)
                 .foregroundStyle(DSColor.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(isLarge || hosts != nil ? nil : 1)
+                .padding(.vertical, DSSpacing.md)
+                .padding(.horizontal, DSSpacing.lg)
+                .frame(maxWidth: .infinity, minHeight: DSSize.rowHeight, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(DSPressButtonStyle(.row))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spoken)
+            .accessibilityHint(hint)
+
+            Rectangle()
+                .fill(DSColor.separatorSubtle)
+                .frame(height: DSSize.hairline)
+                .padding(.horizontal, DSSpacing.lg)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// `EnvironmentRules.hostsSummary` with the host name in the code face.
-    private var hostsLine: Text {
-        guard let first = hosts.first else { return Text(EnvironmentRules.hostsSummary(hosts)) }
-        let host = Text(first).font(DSType.codeSmall)
-        if hosts.count == 1 { return Text("Only sent to \(host)") }
-        return Text("Only sent to \(host) and \(hosts.count - 1) more")
+    /// The summary, with the host in the code font.
+    private func hostsLine(_ hosts: [String]) -> AttributedString {
+        var line = AttributedString(EnvironmentRules.hostsSummary(hosts))
+        if let host = hosts.first.flatMap({ line.range(of: $0) }) { line[host].font = DSType.codeSmall }
+        return line
     }
-
-    private var replaceLabel: some View {
-        Text("Replace")
-            .font(DSType.detail)
-            .foregroundStyle(DSColor.textTertiary)
-    }
-}
-
-// MARK: - Sheet items
-
-private struct VariableEdit: Identifiable {
-    let key: String?
-    var id: String { key ?? "new" }
-}
-
-private struct SecretEdit: Identifiable {
-    let key: String?
-    var id: String { key ?? "new" }
 }

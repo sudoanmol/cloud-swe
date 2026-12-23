@@ -1,26 +1,19 @@
-/**
- * Path: protocol/test/protocol.test.ts
- * Used by: bun run test.
- * Purpose: The session, message, history and credential schemas: what each refuses beside what it accepts, and custom transforms (titles, summaries, PKCE sign-in, write-only keys).
- */
-
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { ATTACHMENT_LIMITS } from '../src/attachments.ts';
 import {
   APP_REDIRECT_URI,
+  AuthToken,
   ExchangeSignInCodeRequest,
   LoginQuery,
   ModelCredentialStatus,
   SetModelCredentialRequest,
-  StoredModelCredential,
 } from '../src/credentials.ts';
 import {
   ApiError,
   CancelRunRequest,
   CancelRunResponse,
-  CommandRecord,
   ContentBlock,
   ConversationId,
   CreateSessionRequest,
@@ -38,16 +31,6 @@ import {
   SubmitMessageRequest,
   ToolOutcome,
 } from '../src/index.ts';
-import {
-  CancelOperation,
-  HistoryPosition,
-  MessageOperation,
-  type StoredRepo,
-  StoredSession,
-  summaryView,
-  WorkspaceEntry,
-  WorkspaceRecord,
-} from '../src/storage.ts';
 
 const id = 'fa879d6e-bd71-48df-a621-f070c8df45da';
 const now = '2026-10-29T12:00:00Z';
@@ -69,7 +52,9 @@ const session = {
   questions: [],
   secretRequests: [],
   todos: [],
+  backgroundCommands: [],
   usage: { ...tokens, totalTokens: 0, cost: { ...tokens, total: 0 } },
+  archivedAt: null,
   createdAt: now,
   updatedAt: now,
 };
@@ -94,15 +79,7 @@ test('clients name a template, never a sandbox or path', () => {
   assert.ok(TemplateName.safeParse('cloud-swe.v2').success);
 });
 
-test('sandbox identities stay server-side and are validated per backend', () => {
-  const record = { id, sessionId: id, provider: 'e2b', sandboxId: 'sandbox-1' };
-  assert.ok(WorkspaceRecord.safeParse(record).success);
-  assert.equal(WorkspaceRecord.safeParse({ ...record, provider: 'other' }).success, false);
-  assert.equal(WorkspaceRecord.safeParse({ ...record, sandboxId: '' }).success, false);
-
-  const entry = { ...record, state: 'stopped', lastActiveAt: '2026-10-30T00:00:00.000Z' };
-  assert.ok(WorkspaceEntry.safeParse(entry).success);
-  assert.equal(WorkspaceEntry.safeParse({ ...entry, state: 'starting' }).success, false, 'starting is never stored');
+test('a session shows its sandbox state, never the sandbox ID', () => {
   assert.ok(Session.safeParse({ ...session, workspace: { ...session.workspace, state: 'deleted' } }).success);
   assert.ok(ApiError.safeParse({ error: { code: 'sandbox_limit_reached', message: 'Limit reached' } }).success);
   assert.equal(
@@ -180,90 +157,10 @@ test('cancellation targets a run, and a receipt means admission rather than comp
   assert.equal(OperationReceipt.safeParse({ ...receipt, status: 'completed' }).success, false);
 });
 
-test('message intents retain the request separately from confirmed admission', () => {
-  const operation = {
-    request: { operationId: id, mode: 'reject', text: 'hello' },
-    receipt: {
-      operationId: id,
-      sessionId: id,
-      conversationId: '1',
-      runId: id,
-      action: 'submit_message',
-      status: 'accepted',
-      acceptedAt: now,
-    },
-    state: 'prepared',
-  };
-
-  assert.ok(MessageOperation.safeParse(operation).success);
-  assert.ok(MessageOperation.safeParse({ ...operation, state: 'accepted' }).success);
-  assert.equal(
-    MessageOperation.safeParse({ ...operation, receipt: { ...operation.receipt, action: 'cancel_run' } }).success,
-    false,
-  );
-});
-
-test('cancellation intents bind a receipt to a run and its native message operation', () => {
-  const operation = {
-    request: { operationId: id, runId: id },
-    messageOperationIds: [id],
-    withdrawnSystemIds: [id],
-    receipt: {
-      operationId: id,
-      sessionId: id,
-      conversationId: '1',
-      runId: id,
-      action: 'cancel_run',
-      status: 'accepted',
-      acceptedAt: now,
-      restoredMessages: [],
-    },
-    state: 'prepared',
-  };
-
-  assert.ok(CancelOperation.safeParse(operation).success);
-  assert.equal(CancelOperation.safeParse({ ...operation, withdrawnSystemIds: undefined }).success, false);
-  assert.equal(CancelOperation.safeParse({ ...operation, messageOperationIds: [] }).success, false);
-  assert.equal(
-    CancelOperation.safeParse({ ...operation, receipt: { ...operation.receipt, action: 'submit_message' } }).success,
-    false,
-  );
-});
-
-test('unknown command outcomes cannot masquerade as success', () => {
-  const identity = { workspaceId: id, operationId: id };
-  const open = { identity, cancelRequested: false, heartbeat: 0, lastSeenAt: 0, output: '', outputBytes: 0 };
-  assert.ok(CommandRecord.safeParse({ ...open, kind: 'uncertain', reason: 'Launch receipt lost' }).success);
-  assert.equal(CommandRecord.safeParse({ kind: 'exited', identity, exitCode: null }).success, false);
+test('unknown outcomes cannot masquerade as success', () => {
   assert.equal(ToolOutcome.safeParse({ kind: 'uncertain', reason: 'Lost connection' }).success, false);
   assert.equal(RunState.safeParse({ kind: 'idle', runId: id }).success, false);
   assert.equal(RunState.safeParse({ kind: 'running' }).success, false);
-});
-
-test('a list row takes its repository name from the base repository', () => {
-  const stored = StoredSession.parse({
-    id,
-    runtime: { conversationId: '1' },
-    model: { provider: 'anthropic', id: 'claude-sonnet-5-6' },
-    workspace: { id },
-    environment: null,
-    title: null,
-    titleFrom: null,
-    archivedAt: null,
-    createdAt: now,
-  });
-
-  const row = (...repos: StoredRepo[]) =>
-    summaryView(stored, repos, { preview: null, run: { kind: 'idle' }, openRequests: 0, updatedAt: now }).baseRepo;
-
-  const repo = (url: string, base = true) => ({ url, path: 'checkout', base });
-
-  assert.deepEqual(row(repo('https://github.com/octo/tools', false), repo('https://github.com/octo/hello')), {
-    url: 'https://github.com/octo/hello',
-    name: 'octo/hello',
-  });
-  assert.equal(row(repo('https://gitlab.com/group/repo'))?.name, 'gitlab.com/group/repo');
-  assert.equal(row(), null);
 });
 
 test('conversation IDs are path-safe, and messages allow at most five distinct uploads with no inline image bytes', () => {
@@ -313,6 +210,8 @@ test('app sign-in takes an S256 challenge, and the exchange takes a one-time cod
   for (const codeVerifier of [verifier.slice(1), 'x'.repeat(129), `${verifier}/`]) {
     assert.equal(ExchangeSignInCodeRequest.safeParse({ code: challenge, codeVerifier }).success, false);
   }
+
+  assert.equal(AuthToken.safeParse({ token: '' }).success, false);
 });
 
 test('pagination validates URL query strings and bounds', () => {
@@ -322,9 +221,7 @@ test('pagination validates URL query strings and bounds', () => {
   for (const limit of ['0', '101', '1.5', 'nope', '']) assert.equal(PageQuery.safeParse({ limit }).success, false);
 });
 
-test('history preserves native entries without an app run identity, and a cursor names one conversation', () => {
-  const sessionId = crypto.randomUUID();
-
+test('history preserves native entries without an app run identity', () => {
   const entry = {
     id: crypto.randomUUID(),
     createdAt: new Date().toISOString(),
@@ -337,17 +234,6 @@ test('history preserves native entries without an app run identity, and a cursor
   assert.equal(EntryId.safeParse('').success, false);
   assert.ok(Entry.safeParse(entry).success);
   assert.equal(Entry.safeParse({ ...entry, runId: id }).success, false);
-
-  const position = { sessionId, conversationId: '1', native: { after: 42, order: 'descending' } };
-
-  assert.ok(HistoryPosition.safeParse(position).success);
-  assert.equal(HistoryPosition.safeParse({ ...position, sessionId: '1' }).success, false);
-  assert.equal(HistoryPosition.safeParse({ sessionId, native: position.native }).success, false);
-  assert.equal(HistoryPosition.safeParse({ ...position, native: { ...position.native, after: 0 } }).success, false);
-  assert.equal(
-    HistoryPosition.safeParse({ ...position, native: { ...position.native, order: 'ascending' } }).success,
-    false,
-  );
 });
 
 test('keys are write-only, bounded and separate from credential metadata', () => {
@@ -364,5 +250,4 @@ test('keys are write-only, bounded and separate from credential metadata', () =>
     ModelCredentialStatus.safeParse({ provider: 'anthropic', configured: true, source: 'disabled' }).success,
     false,
   );
-  assert.ok(StoredModelCredential.safeParse({ kind: 'disabled' }).success);
 });

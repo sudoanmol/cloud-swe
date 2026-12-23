@@ -15,8 +15,6 @@ struct FileViewScreen: View {
     @State private var wrap: Bool
     @State private var copies = 0
     @State private var showsCopied = false
-    /// The code viewer is a web view that takes a few seconds to draw a large file after the read is done.
-    @State private var isDrawn = false
 
     init(
         service: any CloudService, session: SessionID, path: String, lines: ClosedRange<Int>? = nil,
@@ -27,7 +25,7 @@ struct FileViewScreen: View {
         self.workspace = workspace
         _wrap = State(initialValue: wrap)
         _file = State(initialValue: SandboxRead {
-            let content = try await service.fileContent(in: session, FilePathQuery(path: path))
+            let content = try await service.fileContent(in: session, path: path)
             CodeViewerLog.mark("file read")
             return await ShownFile(content, highlight: lines)
         })
@@ -40,7 +38,7 @@ struct FileViewScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(DSColor.background)
-        .navigationTitle(FilePaths.name(of: path))
+        .navigationTitle((path as NSString).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(removing: .title)
         .toolbar {
@@ -49,7 +47,7 @@ struct FileViewScreen: View {
                 FileTitle(path: path)
             }
         }
-        .onAppear { CodeViewerPool.shared.prepare(language: CodeLanguage.forPath(path)?.id) }
+        .onAppear { CodeViewerPool.shared.prepare(path: path) }
         .task { if file.value == nil { await file.load() } }
         .sensoryFeedback(.success, trigger: copies)
         .task(id: copies) {
@@ -84,7 +82,7 @@ struct FileViewScreen: View {
 
     @ViewBuilder private var linesChip: some View {
         if let lines {
-            DSMetadataPill(FileViewText.linesChip(lines), tone: .accent)
+            DSMetadataPill(text: FileViewText.lines(lines), tone: .accent)
                 .frame(minHeight: DSSize.controlCompact)
                 .fixedSize()
         }
@@ -93,7 +91,7 @@ struct FileViewScreen: View {
     @ViewBuilder private var buttons: some View {
         WrapChip(isOn: wrap) { wrap.toggle() }
             .fixedSize()
-        DSSecondaryButton(showsCopied ? "Copied" : "Copy path", style: .surface) {
+        DSSecondaryButton(title: showsCopied ? "Copied" : "Copy path", style: .surface) {
             UIPasteboard.general.string = path
             copies += 1
         }
@@ -103,42 +101,31 @@ struct FileViewScreen: View {
     // MARK: The file
 
     @ViewBuilder private var content: some View {
-        switch file.phase(workspace: workspace) {
-        case .loaded(let shown):
-            let content = shown.content
-            switch content.kind {
-            case .text:
-                CodeFileView(payload: shown.payload, wrap: wrap) {
-                    isDrawn = true
+        if let shown = file.value {
+            Group {
+                switch shown.content.kind {
+                case .text:
+                    CodeViewer(
+                        content: shown.payload.map(CodeViewerContent.file), loadingLabel: "Loading the file",
+                        wrap: wrap)
+                case .binary:
+                    DSEmptyStateView(
+                        systemImage: "doc.richtext", title: "This file isn't text",
+                        message: FileViewText.size(shown.content.size))
+                case .tooLarge(let limit):
+                    DSEmptyStateView(
+                        systemImage: "doc.badge.ellipsis", title: "This file is too large to show",
+                        message: FileViewText.tooLarge(size: shown.content.size, limit: limit))
+                case .unknown:
+                    DSEmptyStateView(systemImage: "doc", title: "This file can't be shown here")
                 }
-                .overlay {
-                    if !isDrawn {
-                        ProgressView()
-                            .accessibilityLabel("Loading the file")
-                    }
-                }
-            case .binary:
-                DSEmptyStateView(systemImage: "doc.richtext", title: "This file isn't text", message: FileViewText.size(content.size))
-                    .frame(maxHeight: .infinity)
-            case .tooLarge(let limit):
-                DSEmptyStateView(
-                    systemImage: "doc.badge.ellipsis", title: "This file is too large to show",
-                    message: FileViewText.tooLarge(size: content.size, limit: limit)
-                )
-                .frame(maxHeight: .infinity)
-            case .unknown:
-                DSEmptyStateView(systemImage: "doc", title: "This file can't be shown here")
-                    .frame(maxHeight: .infinity)
             }
-        case .loading(let waking):
-            SandboxStateView(kind: .loading(waking: waking), failureTitle: "", retry: {})
-        case .failed(let failure):
+            .frame(maxHeight: .infinity)
+        } else if let state = file.state(workspace: workspace) {
             SandboxStateView(
-                kind: .failed(failure), failureTitle: "Couldn't open this file",
-                missingTitle: "This file isn't in the sandbox"
-            ) {
-                Task { await file.load() }
-            }
+                state: state, failureTitle: "Couldn't open this file", missingTitle: "This file isn't in the sandbox",
+                retry: file.load)
+            .padding(.bottom, DSSpacing.sectionGap)
         }
     }
 
@@ -174,12 +161,7 @@ private struct WrapChip: View {
             Text("Wrap")
                 .font(DSType.footnoteStrong)
                 .foregroundStyle(isOn ? DSColor.accentText : DSColor.textPrimary)
-                .padding(.horizontal, DSSpacing.md)
-                .padding(.vertical, DSSpacing.xs)
-                .frame(minHeight: DSSize.controlCompact)
-                .background(isOn ? DSColor.accentSoft : DSColor.surface, in: Capsule())
-                .frame(minHeight: DSSize.minTapTarget)
-                .contentShape(Rectangle())
+                .modifier(ChipShape(fill: isOn ? DSColor.accentSoft : DSColor.surface))
         }
         .buttonStyle(DSPressButtonStyle())
         .accessibilityAddTraits(isOn ? .isSelected : [])
@@ -192,10 +174,10 @@ private struct FileTitle: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(FilePaths.name(of: path))
+            Text((path as NSString).lastPathComponent)
                 .font(DSType.codeStrong)
                 .foregroundStyle(DSColor.textPrimary)
-            let folder = FilePaths.folder(of: path)
+            let folder = (path as NSString).deletingLastPathComponent
             if !folder.isEmpty {
                 Text(folder)
                     .font(DSType.codeSmall)
@@ -213,7 +195,7 @@ private struct FileTitle: View {
 
 nonisolated enum FileViewText {
     /// "Lines 42–46", or "Line 42".
-    static func linesChip(_ lines: ClosedRange<Int>) -> String {
+    static func lines(_ lines: ClosedRange<Int>) -> String {
         lines.count == 1 ? "Line \(lines.lowerBound)" : "Lines \(lines.lowerBound)–\(lines.upperBound)"
     }
 

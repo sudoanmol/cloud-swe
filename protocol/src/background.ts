@@ -1,9 +1,3 @@
-/**
- * Path: protocol/src/background.ts
- * Used by: the @cloud-swe/protocol/background package export, protocol/src/index.ts.
- * Purpose: Background commands: the agent's commands that outlive their tool call, as `Session` lists them, and the output and stop routes.
- */
-
 import { z } from 'zod';
 
 import { ConversationId, SessionId, Timestamp } from './primitives.ts';
@@ -15,9 +9,8 @@ export const BACKGROUND_LIMITS = {
   ended: 20,
   // `BackgroundCommand.command` is cut to this many characters. The full text is in the tool call.
   commandPreview: 1000,
-  // A live read returns at most the supervisor's last 64 KB; a saved one at most the last 8 KB the server keeps.
+  // A live read returns at most the supervisor's last 64 KB; a saved one is shorter.
   liveBytes: 64_000,
-  savedBytes: 8192,
 } as const;
 
 export const BackgroundCommandId = z.uuid().brand<'BackgroundCommandId'>();

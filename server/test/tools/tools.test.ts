@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { lifecycleRig } from '../support/lifecycle-rig.ts';
+import { modelAnswer } from '../support/model-answer.ts';
+import { toolResults } from '../support/provider-request.ts';
+import { type Call, model, waitFor } from '../support/rig.ts';
+
+test('native Pi read/write/edit and parallel bash calls use the session sandbox', async () => {
+  await using rig = await lifecycleRig();
+
+  const calls: Call[][] = [
+    [{ id: 'write1', name: 'write', arguments: { path: 'src/example.txt', content: 'hello\nworld\n' } }],
+    [{ id: 'read1', name: 'read', arguments: { path: 'src/example.txt', offset: 2, limit: 1 } }],
+    [
+      {
+        id: 'edit1',
+        name: 'edit',
+        arguments: { path: 'src/example.txt', edits: [{ oldText: 'world', newText: 'Pi' }] },
+      },
+    ],
+    [
+      { id: 'bash1', name: 'bash', arguments: { command: 'printf first; sleep 0.5; cat src/example.txt' } },
+      { id: 'bash2', name: 'bash', arguments: { command: 'printf second; sleep 0.5; printf done' } },
+    ],
+    [{ id: 'bash3', name: 'bash', arguments: { command: 'printf failing; exit 7' } }],
+  ];
+
+  let dispatches = 0;
+  // Whether the second bash call was dispatched while the first one's dispatch was still held open.
+  let overlapped: boolean | undefined;
+  rig.setAnswer(() => modelAnswer(model.id, calls.shift() ?? []));
+
+  rig.setIntercept(async (request) => {
+    if (!request.path.endsWith('/commands')) return undefined;
+    dispatches++;
+
+    // Hold the first dispatch until the second arrives: calls run one after another would never send it.
+    if (dispatches === 1) {
+      overlapped = await waitFor(
+        async () => dispatches,
+        (count) => count >= 2,
+        10_000,
+      ).then(
+        () => true,
+        () => false,
+      );
+    }
+
+    return undefined;
+  });
+
+  const session = await rig.create();
+  await rig.run(session.id, 'Exercise the tools');
+
+  const { bodies } = rig;
+  assert.equal(calls.length, 0);
+  assert.match(toolResults(bodies[2] ?? '').at(-1)?.output ?? '', /world/);
+  assert.match(bodies[4] ?? '', /hello\\nPi/);
+  const failed = toolResults(bodies[5] ?? '').at(-1);
+  assert.equal(failed?.isError, true);
+  assert.match(failed?.output ?? '', /failing/);
+  assert.match(failed?.output ?? '', /exited with code 7/);
+  assert.equal(dispatches, 3);
+  assert.equal(overlapped, true, 'independent calls launch in parallel');
+
+  const history = JSON.stringify(await rig.history(session.id));
+  assert.ok(history.includes('write1'));
+  assert.ok(history.includes('bash2'));
+  assert.ok(bodies.every((body) => body.includes('"name":"read"') && body.includes('"name":"bash"')));
+});

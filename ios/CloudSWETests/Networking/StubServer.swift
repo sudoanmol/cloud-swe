@@ -183,20 +183,6 @@ nonisolated final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     }
 }
 
-/// A fixture decoded as the type the comparison needs.
-nonisolated func fixture<T: Decodable>(_ name: String, as type: T.Type = T.self) throws -> T {
-    try JSONDecoder.cloudSWE.decode(type, from: Fixtures.data(name))
-}
-
-/// Waits up to five seconds for `condition`, checking every 10 ms.
-func eventually(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-    for _ in 0..<500 {
-        if condition() { return }
-        try await Task.sleep(for: .milliseconds(10))
-    }
-    Issue.record("The condition never held", sourceLocation: sourceLocation)
-}
-
 /// Records the tokens a client reported as refused.
 nonisolated final class RefusedTokens: Sendable {
     private let tokens = Mutex<[String]>([])

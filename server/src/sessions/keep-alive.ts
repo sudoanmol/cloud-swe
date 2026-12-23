@@ -1,14 +1,7 @@
-/**
- * Path: server/src/sessions/keep-alive.ts
- * Used by: server/src/sessions/controller.ts.
- * Purpose: One step of keeping a session's sandbox alive while a run is active, and of shortening its life once the run ends.
- */
-
-import { refreshOpenBackground } from '../sandbox/background.ts';
-import { endCommandsOfDeletedSandbox } from '../sandbox/command-lifecycle.ts';
-import { openCommands } from '../sandbox/command-records.ts';
-import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
-import { resyncSandbox } from '../sandbox/sync.ts';
+import { endCommandsOfDeletedSandbox, refreshOpenBackground } from '../commands/background.ts';
+import { openCommands } from '../commands/records.ts';
+import { type ToolHost, toolWorkspace } from '../core/tool-host.ts';
+import { resyncSandbox } from '../environments/sync.ts';
 
 /**
  * Looks whether a run is active and stores the answer, which is what a restarted server goes by. A run is active while
@@ -48,7 +41,7 @@ export async function keepAlive(host: ToolHost, active: boolean, changed: () => 
   // Every step, the final one included, while the sandbox runs anyway: background commands are refreshed only when
   // something reads the sandbox, and after the run nothing does. A failed refresh waits for the next look.
   const refreshed = await toolWorkspace(host).then(
-    (workspace) => refreshOpenBackground(host, workspace),
+    (sandbox) => refreshOpenBackground(host, sandbox),
     () => false,
   );
 

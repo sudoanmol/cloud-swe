@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Path: deploy/deploy.sh
-# Used by: a person or an agent, from any checkout: `deploy/deploy.sh <ssh host> [commit]`.
-# Purpose: Sends one commit (HEAD by default) to the server over SSH and runs it there. Deploying an older commit is the way back.
+# Sends one commit (HEAD by default) to the server over SSH and runs it there. Deploying an older commit is the way
+# back.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
@@ -16,7 +15,7 @@ release=$(git rev-parse --short=12 "${2:-HEAD}^{commit}")
 upload=/tmp/cloud-swe-$release.tar.gz
 
 # Only what runs there. The rest of the repository stays here.
-git archive --format=tar.gz "$release" .bun-version bunfig.toml package.json bun.lock protocol server deploy |
+git archive --format=tar.gz "$release" .bun-version bunfig.toml package.json tsconfig.json bun.lock protocol server deploy |
   ssh "$host" "cat > $upload"
 
 # Unpacked over an earlier copy of the same commit, never in place of it: the server may be running from it.

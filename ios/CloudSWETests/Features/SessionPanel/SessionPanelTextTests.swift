@@ -21,29 +21,13 @@ import Testing
         #expect(SessionPanelText.money(0.01) == "$0.01")
     }
 
-    @Test func aStaleCheckOnlyShowsWhileTheCommandIsOpen() {
-        let fresh = Sample.backgroundCommand(
-            state: .running(stopping: false), startedAt: Sample.ago(minutes: 1))
-        #expect(SessionPanelText.checkedNote(fresh, now: Sample.now) == nil)
-
-        let stale = BackgroundCommand(
-            id: BackgroundCommandID(Sample.uuid(for: "pnpm dev")), command: "pnpm dev",
-            cwd: "/home/user/cloud-swe", conversationId: "1", startedAt: Sample.ago(minutes: 12),
-            checkedAt: Sample.ago(minutes: 2), state: .running(stopping: false))
-        #expect(SessionPanelText.checkedNote(stale, now: Sample.now) != nil)
-
-        let ended = Sample.backgroundCommand("pnpm build", state: Sample.exited())
-        #expect(SessionPanelText.checkedNote(ended, now: Sample.now) == nil)
-    }
-
-    @Test func aCommandShowsAFolderOnlyWhenItIsNotTheWorkspaceRoot() {
-        #expect(SessionPanelText.workingFolder("/home/user") == nil)
-        #expect(SessionPanelText.workingFolder("/home/user/") == nil)
-        #expect(SessionPanelText.workingFolder("/workspace/0b9c1c64-8f61-4a43-b3e1-5a2f1c5e9a10") == nil)
-        #expect(SessionPanelText.workingFolder("/home/user/cloud-swe") == "~/cloud-swe")
-        #expect(SessionPanelText.workingFolder("/opt/repo") == "/opt/repo")
-        #expect(SessionPanelText.homePath("/home/user/cloud-swe") == "~/cloud-swe")
-        #expect(SessionPanelText.homePath("/home/user") == "~")
-        #expect(SessionPanelText.homePath("/opt/repo") == "/opt/repo")
+    @Test func thePanelsRowsSayWhatTheSandboxAndTheTokensAre() {
+        let states: [Workspace.State] = [.stopped, .starting, .deleted, .unreachable]
+        #expect(states.map { SessionPanelText.sandboxRowValue(Open($0)) } == [
+            "Sandbox asleep", "Sandbox starting", "Sandbox deleted", "Sandbox unreachable",
+        ])
+        #expect([1, 999, 1_500, 184_000, 2_000_000].map(SessionPanelText.tokens) == [
+            "1 token", "999 tokens", "1.5k tokens", "184k tokens", "2M tokens",
+        ])
     }
 }

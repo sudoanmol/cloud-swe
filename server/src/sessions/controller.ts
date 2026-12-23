@@ -1,59 +1,50 @@
-/**
- * Path: server/src/sessions/controller.ts
- * Used by: server/src/sessions/{registry,routes}.ts.
- * Purpose: One session at work: the only owner of its Pi harness, wiring its models, tools and background jobs together, and every request a client makes of it.
- */
-
 import { rm } from 'node:fs/promises';
 
-import type {
-  CancelRunRequest,
+import {
+  type CancelRunRequest,
   CancelRunResponse,
-  CompactRequest,
-  OperationReceipt,
-  PageQuery,
-  RewindRequest,
-  Session,
-  Snapshot,
-  SubmitMessageRequest,
-  UpdateSessionRequest,
+  type CompactRequest,
+  type OperationReceipt,
+  type PageQuery,
+  type RewindRequest,
+  type Session,
+  type Snapshot,
+  type SubmitMessageRequest,
+  type UpdateSessionRequest,
 } from '@cloud-swe/protocol';
 import type { AnswerSecretRequest } from '@cloud-swe/protocol/environments';
 import type { AnswerQuestionRequest } from '@cloud-swe/protocol/interaction';
-import type { SessionCreation } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
-import type { Conversation, ConversationView, Harness } from '@earendil-works/pi-durable';
-import { Effect } from 'effect';
+import type { CommitPublication, Conversation, ConversationView, Harness } from '@earendil-works/pi-durable';
 
-import { oneAtATime } from '../concurrency.ts';
-import { type ApiFailure, failure, type Result, success } from '../errors.ts';
-import type { FollowUpHost } from '../follow-ups.ts';
-import { fitsModel } from '../models.ts';
-import { reconcileWithin } from '../sandbox/command-lifecycle.ts';
-import { Job } from '../scheduler.ts';
-import { answerQuestion, deliverAnswers } from '../tools/questions.ts';
-import { answerSecretRequest, deliverSecretAnswers } from '../tools/secret-requests.ts';
-import { releaseSession, sessionCreation } from '../workspaces/store.ts';
-import { movesActivity, saveActivity } from './activity.ts';
-import { type BackgroundAction, backgroundRequest } from './background.ts';
+import { fitsModel } from '../account/models.ts';
+import { commandOutput, stopCommand } from '../commands/background-requests.ts';
+import { reconcileCommands } from '../commands/interrupt.ts';
+import type { FollowUpHost } from '../core/follow-ups.ts';
+import { answerSecretRequest, secretRequests } from '../environments/secret-requests.ts';
+import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
+import { oneAtATime, waitAtMost } from '../lib/concurrency.ts';
+import { type ApiFailure, failure, type Result, success } from '../lib/errors.ts';
+import { Job } from '../lib/job.ts';
+import type { WorkspaceState } from '../sandboxes/provider.ts';
+import { releaseSession, type SessionCreation, sessionCreation } from '../sandboxes/store.ts';
+import { answerQuestion, questions } from '../tools/questions.ts';
 import { admitCancellation, executeCancellation } from './cancellation.ts';
 import { startCompaction } from './compaction.ts';
-import { rewind } from './conversations.ts';
+import { setUpSession } from './create.ts';
 import { events, STREAM_WINDOW } from './events.ts';
-import { piFile, type SessionDeps, type SessionHost, sessionHost } from './host.ts';
 import { checkActive, keepAlive } from './keep-alive.ts';
 import { messageReceipt, operationTaken, resolveUnresolvedMessage, submitMessage } from './messages.ts';
-import { readyProvider } from './models.ts';
-import { conversationCommands, sessionProjection } from './projection.ts';
-import { type SandboxRead, sandboxRead } from './sandbox-reads.ts';
-import { changeModel, setUpSession } from './setup.ts';
+import { changeModel, readyProvider } from './pi-models.ts';
+import { conversationCommands, saveActivity, sessionProjection } from './projection.ts';
+import { rewind } from './rewind.ts';
+import { piFile, type SessionDeps, type SessionHost, sessionHost } from './session-host.ts';
 import { writeTitle } from './title.ts';
 import { conversationState, history } from './transcript.ts';
 import { readyWorkspace } from './workspace-ready.ts';
 
-type WorkspaceState = Session['workspace']['state'];
-
-// Admission waits this long for orphans to stop, so a sandbox outage cannot hold a request open.
+// Admission waits this long for orphans to stop, so a sandbox outage cannot hold a request open. One that is still open
+// keeps blocking admission, and the reconciler tries it again.
 const RECONCILE_BEFORE_ADMISSION_MS = 10_000;
 
 // A session nothing uses closes its Pi file after about this long.
@@ -64,6 +55,13 @@ const ACTIVITY_RETRY_MS = 30_000;
 
 // Closing waits this long for a running step or tool, which a sandbox outage can hold up.
 const CLOSE_WITHIN_MS = 10_000;
+
+/**
+ * Whether a Pi commit can change the list row: one that writes an entry, submission, task or conversation. Commits of
+ * documents alone, such as streamed text or tool output, cannot, and they come many times a second.
+ */
+const movesActivity = ({ changes }: CommitPublication) =>
+  changes.some(({ type }) => type !== 'document' && type !== 'document.copy');
 
 /** Held by whatever decides on the session's state and then writes it: admissions, rewinds, changes and deletion. */
 const admission = oneAtATime<SessionController>();
@@ -112,7 +110,7 @@ export class SessionController {
     this.delivery = new Job({
       name: 'follow-up-delivery',
       step: async () => {
-        const owed = [await deliverAnswers(this.followUps), await deliverSecretAnswers(this.followUps)];
+        const owed = [await questions.deliverAll(this.followUps), await secretRequests.deliverAll(this.followUps)];
 
         return owed.some(Boolean);
       },
@@ -121,11 +119,7 @@ export class SessionController {
 
     this.activity = new Job({
       name: 'activity',
-      step: async () => {
-        await saveActivity(this.host);
-
-        return false;
-      },
+      step: () => saveActivity(this.host).then(() => false),
       everyMs: ACTIVITY_RETRY_MS,
       firstAfterMs: 0,
     });
@@ -169,11 +163,7 @@ export class SessionController {
     const { harness, reconciler } = this.host;
     const jobs = [reconciler, this.keepAlive, this.delivery, this.activity, this.rest];
 
-    await Effect.tryPromise(() => Promise.all([...jobs.map((job) => job.stop()), harness.close()])).pipe(
-      Effect.timeout(CLOSE_WITHIN_MS),
-      Effect.ignore,
-      Effect.runPromise,
-    );
+    await waitAtMost(CLOSE_WITHIN_MS, () => Promise.all([...jobs.map((job) => job.stop()), harness.close()]));
   }
 
   /**
@@ -306,7 +296,7 @@ export class SessionController {
       if (blocked) return blocked;
     }
 
-    await reconcileWithin(host, RECONCILE_BEFORE_ADMISSION_MS);
+    await waitAtMost(RECONCILE_BEFORE_ADMISSION_MS, () => reconcileCommands(host));
     const workspace = await this.workspaceState();
 
     try {
@@ -338,12 +328,13 @@ export class SessionController {
       );
 
       if (!admitted.ok) return admitted;
+      const operation = admitted.value;
 
-      if (admitted.value.kind === 'accepted') return success(admitted.value.receipt);
+      if (operation.state === 'accepted') return success(CancelRunResponse.parse(operation.receipt));
       this.publish();
 
       try {
-        return await executeCancellation(this.host, admitted.value.operation);
+        return await executeCancellation(this.host, operation);
       } finally {
         this.publish();
       }
@@ -396,7 +387,7 @@ export class SessionController {
 
   /** Starts Pi's summary under the lock, so no rewind lands in between; clients follow it in `Session.compaction`. */
   compact(conversationId: string, { instructions }: CompactRequest) {
-    return this.useConversation(conversationId, () =>
+    return this.useConversation(conversationId, (conversation) =>
       this.held(async () => {
         const inactive = this.inactive(conversationId);
 
@@ -404,7 +395,7 @@ export class SessionController {
         // A stop in the middle of the summary: the next start opens the chat, and Pi goes on with it.
         this.store.setAwake(true);
 
-        return startCompaction(this.host.harness, conversationId, instructions);
+        return startCompaction(conversation, instructions);
       }),
     );
   }
@@ -446,9 +437,12 @@ export class SessionController {
     return (await this.admit(conversationId, request, true)).ok;
   }
 
-  /** The app's output reads and stops of background commands. */
-  background(action: BackgroundAction) {
-    return this.use(() => backgroundRequest(this.host, action, () => this.publish()));
+  backgroundOutput(commandId: string, offset: number) {
+    return this.use(() => commandOutput(this.host, commandId, offset, () => this.publish()));
+  }
+
+  stopBackground(commandId: string) {
+    return this.use(() => stopCommand(this.host, commandId, () => this.publish()));
   }
 
   sandboxRead(read: SandboxRead) {

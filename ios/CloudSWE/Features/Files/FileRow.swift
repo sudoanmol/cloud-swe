@@ -20,7 +20,7 @@ struct FileRow: View {
                     .frame(width: chevronWidth)
                     .opacity(entry.opensAsFolder ? 1 : 0)
 
-                Image(systemName: icon)
+                Image(systemName: kind.icon)
                     .font(.system(.subheadline))
                     .foregroundStyle(DSColor.textTertiary)
                     .frame(width: iconWidth)
@@ -54,22 +54,16 @@ struct FileRow: View {
         .listRowSeparator(.hidden)
     }
 
-    private var icon: String {
+    private var kind: (icon: String, word: String) {
         switch entry.kind.known {
-        case .directory: "folder"
-        case .symlink: "link"
-        case .file, .other, nil: "doc"
+        case .directory: ("folder", "Folder")
+        case .symlink: ("link", "Link")
+        case .file, .other, nil: ("doc", "File")
         }
     }
 
     private var accessibilityLabel: String {
-        let kind =
-            switch entry.kind.known {
-            case .directory: "Folder"
-            case .symlink: "Link"
-            case .file, .other, nil: "File"
-            }
         let folder = showsFolder && !entry.folderPath.isEmpty ? ", in \(entry.folderPath)" : ""
-        return "\(kind), \(entry.name)\(folder)"
+        return "\(kind.word), \(entry.name)\(folder)"
     }
 }

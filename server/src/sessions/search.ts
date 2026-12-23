@@ -1,17 +1,12 @@
-/**
- * Path: server/src/sessions/search.ts
- * Used by: server/src/sessions/{activity,conversations,routes}.ts.
- * Purpose: Searching every session by its title, base repository name and messages: the copy of each active conversation's messages in the main database, which rows match and where, and one page of them in list order.
- */
-
-import { NativeContent } from '@cloud-swe/protocol/native';
 import { SEARCH_LIMITS, type SearchSessionsResponse, type SessionMatch } from '@cloud-swe/protocol/search';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import type { EntryId, EntryRecord } from '@earendil-works/pi-durable';
 
+import type { LocalPiHarness } from '../core/pi-harness.ts';
+import { NativeContent } from '../core/pi-records.ts';
+import type { SessionStore } from '../core/session-store.ts';
 import type { StateDb } from '../db/state.ts';
-import type { LocalPiHarness } from '../pi-harness.ts';
-import type { SessionStore } from '../session-store.ts';
+import { cutText } from '../lib/text.ts';
 import { allSummaries, isAfter, pageOf, type Position } from './list.ts';
 import { isModelOnly } from './notice.ts';
 
@@ -52,7 +47,7 @@ export async function copyMessages(store: SessionStore, harness: LocalPiHarness)
   let more = true;
 
   while (more) {
-    // SAFETY: only a lower bound for the scan; it need not name an entry.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only a lower bound for the scan; it need not name an entry.
     const minEntryId = (copiedTo(store) + 1) as EntryId;
     const { items, next } = await conversation.entries({ minEntryId, order: 'ascending' }, COPY_PAGE, undefined, BG);
 
@@ -137,12 +132,7 @@ function snippet(text: string, terms: readonly string[]): string {
   const start = lower.length === text.length ? Math.max(0, lower.indexOf(term) - LEAD) : 0;
   const room = SEARCH_LIMITS.snippet - 2;
 
-  const body = text
-    .slice(start, start + room)
-    .replace(/^[\uDC00-\uDFFF]/, '')
-    .replace(/[\uD800-\uDBFF]$/, '');
-
-  return `${start > 0 ? '…' : ''}${body}${start + room < text.length ? '…' : ''}`;
+  return `${start > 0 ? '…' : ''}${cutText(text, room, start)}${start + room < text.length ? '…' : ''}`;
 }
 
 /**

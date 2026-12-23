@@ -163,7 +163,7 @@ nonisolated struct ConversationStateTests {
     @Test func liveReplacesTheLiveLayerWhole() throws {
         var state = try started()
         let streaming = LiveState(
-            message: LiveState.Message(createdAt: .now, content: [.text("Looking")]), tools: [], toolsTruncated: true)
+            message: LiveState.Message(createdAt: .now, content: [.text("Looking")]), tools: [])
         _ = state.apply(.live(streaming))
         #expect(state.live == streaming)
         _ = state.apply(.live(.idle))
@@ -176,7 +176,7 @@ nonisolated struct ConversationStateTests {
     @Test func anAnswerThatStreamedIsMarkedWhenItsEntryArrives() throws {
         var state = try started()
         let start = Date(timeIntervalSince1970: 1_800_000_000.123)
-        _ = state.apply(.live(LiveState(message: .init(createdAt: start, content: [.text("Done.")]), tools: [], toolsTruncated: false)))
+        _ = state.apply(.live(LiveState(message: .init(createdAt: start, content: [.text("Done.")]), tools: [])))
         let answer = Sample.assistant("Done.", id: "6", at: start)
         // A message that started at another time, such as one from before this app watched, is not marked.
         let other = Sample.assistant("Earlier.", id: "7", at: start.addingTimeInterval(-60))
@@ -217,7 +217,7 @@ nonisolated struct ConversationStateTests {
     @Test func aSessionOnAnotherConversationSwitchesWithoutACursor() throws {
         var state = try started()
         let next = state.apply(.session(try S.session(active: "2")))
-        #expect(next == .switchConversation(.init(conversation: ConversationID("2"), resume: .fresh, dropped: [])))
+        #expect(next == .switched(.fresh))
         #expect(state.conversation == ConversationID("2"))
         #expect(state.lastId.isEmpty)
         // The old conversation's cursor does not work in the new one.
@@ -231,8 +231,8 @@ nonisolated struct ConversationStateTests {
 
         var fromSnapshot = try started()
         let moved = try S.snapshot(conversation: "1", session: try S.session(active: "2"), entries: [try S.message("5")])
-        #expect(fromSnapshot.apply(.snapshot(moved))
-            == .switchConversation(.init(conversation: ConversationID("2"), resume: .fresh, dropped: [])))
+        #expect(fromSnapshot.apply(.snapshot(moved)) == .switched(.fresh))
+        #expect(fromSnapshot.conversation == ConversationID("2"))
     }
 
     @Test func aKnownCutDropsTheCutEntriesAndContinuesAfterTheNewestLeft() throws {
@@ -242,8 +242,8 @@ nonisolated struct ConversationStateTests {
 
         state.expectRewind(to: ConversationID("2"), cut: EntryID("5"))
         let next = state.apply(.session(try S.session(active: "2")))
-        #expect(next == .switchConversation(.init(
-            conversation: ConversationID("2"), resume: .after(EntryID("4")), dropped: [EntryID("5"), EntryID("6")])))
+        #expect(next == .switched(.after(EntryID("4"))))
+        #expect(state.conversation == ConversationID("2"))
         #expect(ids(state) == ["1", "2", "3", "4"])
         #expect(state.lastId == "4")
 
@@ -256,7 +256,8 @@ nonisolated struct ConversationStateTests {
         var state = try started()  // has a cursor to older entries, issued by conversation 1
         state.expectRewind(to: ConversationID("2"), cut: EntryID("5"))
         let next = state.apply(.session(try S.session(active: "2")))
-        #expect(next == .switchConversation(.init(conversation: ConversationID("2"), resume: .fresh, dropped: [EntryID("5")])))
+        #expect(next == .switched(.fresh))
+        #expect(state.conversation == ConversationID("2"))
         #expect(ids(state) == ["3", "4"])
     }
 
@@ -277,7 +278,8 @@ nonisolated struct ConversationStateTests {
         _ = state.apply(.snapshot(try S.snapshot(entries: try (1...3).map { try S.message(String($0)) })))
         state.expectRewind(to: ConversationID("7"), cut: EntryID("2"))
         let next = state.apply(.session(try S.session(active: "2")))
-        #expect(next == .switchConversation(.init(conversation: ConversationID("2"), resume: .fresh, dropped: [])))
+        #expect(next == .switched(.fresh))
+        #expect(state.conversation == ConversationID("2"))
         #expect(ids(state) == ["1", "2", "3"])
     }
 
@@ -293,7 +295,7 @@ nonisolated struct ConversationStateTests {
     // MARK: Helpers
 
     private static func fixtureEntries() throws -> StreamMessage {
-        let event = try S.fixture(SessionEvent.self, "SessionEvent.entries.json")
+        let event = try fixture("SessionEvent.entries.json", as: SessionEvent.self)
         return StreamMessage(id: "5", event: event)
     }
 }

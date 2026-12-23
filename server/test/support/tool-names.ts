@@ -1,0 +1,16 @@
+export const TOOL_NAMES = [
+  'read',
+  'write',
+  'edit',
+  'bash',
+  'bash_background',
+  'bash_output',
+  'bash_stop',
+  'git_clone',
+  'git_set_base_repo',
+  'todo',
+  'ask_user_question',
+  'set_environment_variable',
+  'request_network_secret',
+  'codemode',
+];

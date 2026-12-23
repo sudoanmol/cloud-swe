@@ -25,13 +25,13 @@ struct NewChatChips: View {
 
     @ViewBuilder private var chips: some View {
         DSDropdownChip(
-            model.repo?.title ?? "No repository", systemImage: "folder", action: onRepo
+            title: model.repo?.title ?? "No repository", systemImage: "folder", action: onRepo
         )
         .accessibilityLabel("Repository, \(model.repo?.name ?? "none")")
 
         if model.repo != nil {
             DSDropdownChip(
-                model.branch ?? "Default branch", systemImage: "arrow.triangle.branch",
+                title: model.branch ?? "Default branch", systemImage: "arrow.triangle.branch",
                 isMonospaced: model.branch != nil, showsChevron: false, action: onBranch
             )
             .accessibilityLabel("Branch, \(model.branch ?? "default")")
@@ -51,7 +51,7 @@ struct NewChatChips: View {
                 }
                 .pickerStyle(.inline)
             } else if let error = model.environments.environments.error {
-                Section(ComposerModel.message(for: error)) {
+                Section(error.sentence) {
                     Button("Try again", systemImage: "arrow.clockwise") {
                         Task { await model.environments.environments.refresh() }
                     }
@@ -61,33 +61,9 @@ struct NewChatChips: View {
                     .disabled(true)
             }
         } label: {
-            MenuChipLabel(
-                title: model.environment ?? "No environment", systemImage: "square.2.layers.3d")
+            DSDropdownChip(
+                title: model.environment ?? "No environment", systemImage: "square.2.layers.3d", showsChevron: false)
         }
         .accessibilityLabel("Environment, \(model.environment ?? "none")")
-    }
-}
-
-/// `DSDropdownChip` without the button, for a `Menu`'s label.
-private struct MenuChipLabel: View {
-    let title: String
-    let systemImage: String
-
-    var body: some View {
-        HStack(spacing: DSSpacing.sm) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .semibold))
-                .accessibilityHidden(true)
-            Text(title)
-                .font(DSType.detailStrong)
-                .lineLimit(1)
-        }
-        .foregroundStyle(DSColor.textPrimary)
-        .padding(.horizontal, DSSpacing.md)
-        .padding(.vertical, DSSpacing.xs)
-        .frame(minHeight: DSSize.controlCompact)
-        .background(DSColor.surfaceControl, in: Capsule())
-        .frame(minHeight: DSSize.minTapTarget)
-        .contentShape(Rectangle())
     }
 }

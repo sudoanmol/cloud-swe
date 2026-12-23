@@ -1,68 +1,10 @@
 import Foundation
 import Observation
 
-/// The chips above the chat list. `Archived` is not one of them: it shows `SessionListStore.archived`.
-nonisolated enum ChatFilter: Hashable, Sendable, CaseIterable {
-    case all, running, needsYou
-}
-
-/// One headed group of the chat list, in the order they appear.
-nonisolated struct ChatSection: Identifiable, Hashable, Sendable {
-    enum Kind: Hashable, Sendable, CaseIterable {
-        /// Running, or waiting on the user.
-        case active
-        case today, earlier
-    }
-
-    let kind: Kind
-    let chats: [SessionSummary]
-
-    var id: Kind { kind }
-
-    /// Groups rows that are already in list order. Empty groups are left out.
-    static func group(_ chats: [SessionSummary], now: Date, calendar: Calendar) -> [ChatSection] {
-        let grouped = Dictionary(grouping: chats) { chat -> Kind in
-            if chat.isActive { return .active }
-            return calendar.isDate(chat.updatedAt, inSameDayAs: now) ? .today : .earlier
-        }
-        return Kind.allCases.compactMap { kind in grouped[kind].map { ChatSection(kind: kind, chats: $0) } }
-    }
-}
-
-/// One card of the inbox: a question or a secret request that waits on the user, with its chat's row.
-nonisolated struct InboxItem: Identifiable, Hashable, Sendable {
-    enum Request: Hashable, Sendable {
-        case question(Question)
-        case secret(SecretRequest)
-    }
-
-    let session: SessionSummary
-    let request: Request
-
-    var id: String {
-        switch request {
-        case .question(let question): question.id.rawValue
-        case .secret(let secret): secret.id.rawValue
-        }
-    }
-
-    var createdAt: Date {
-        switch request {
-        case .question(let question): question.createdAt
-        case .secret(let secret): secret.createdAt
-        }
-    }
-}
-
 /// The results of one search. A new query makes a new one.
-final class SessionSearch {
+struct SessionSearch {
     let query: String
     let results: RemoteList<SearchSessionsResponse.Result>
-
-    init(query: String, results: RemoteList<SearchSessionsResponse.Result>) {
-        self.query = query
-        self.results = results
-    }
 }
 
 /// The account's chats as the Inbox, Chats and Search tabs show them. Every list loads when a screen asks, and every
@@ -81,11 +23,7 @@ final class SessionListStore {
     let now: @MainActor () -> Date
 
     private let service: any CloudService
-    @ObservationIgnored private var searching: Task<Void, Never>?
-    @ObservationIgnored private var filtered: [ChatFilter: (change: Int, chats: [SessionSummary])] = [:]
-    @ObservationIgnored private var sectioned: [ChatFilter: (change: Int, day: Date, sections: [ChatSection])] = [:]
-    /// How many times the sections were worked out rather than reused.
-    @ObservationIgnored private(set) var sectionsMade = 0
+    @ObservationIgnored private var sections: [ChatFilter: (rows: [SessionSummary], day: Date, made: [ChatSection])] = [:]
     /// The sessions the app's open chats already know, which can be newer than a row the list last fetched. Set by the
     /// app model; nothing reads it until a screen asks for `foldOpenChats()`.
     @ObservationIgnored var openChatSessions: @MainActor () -> [Session] = { [] }
@@ -101,22 +39,15 @@ final class SessionListStore {
     ) {
         self.service = service
         self.now = now
-        // The next launch shows these at once and refreshes behind them. Written only when they change.
-        let keep: @MainActor ([SessionSummary], [SessionSummary]?) -> Void = { rows, before in
-            let first = rows.prefix(Self.keptRows)
-            guard before.map({ $0.prefix(Self.keptRows) != first }) ?? true else { return }
-            kept.write(Array(first), as: .chats)
-        }
-        let follows: (SessionSummary, SessionSummary) -> Bool = { $0.updatedAt <= $1.updatedAt }
-        chats = RemoteList(now: now, keep: keep, follows: follows, kept: kept.read(.chats)) { cursor in
-            let page = try await service.sessions(ListSessionsQuery(cursor: cursor))
+        chats = RemoteList(
+            now: now, keep: { kept.write(Array($0.prefix(Self.keptRows)), as: .chats) },
+            follows: { $0.updatedAt <= $1.updatedAt }, kept: kept.read(.chats)
+        ) { cursor in
+            let page = try await service.sessions(archived: false, after: cursor)
             return (page.sessions, page.nextCursor)
         }
-        let archivedOrder: (SessionSummary, SessionSummary) -> Bool = {
-            ($0.archivedAt ?? .distantPast) <= ($1.archivedAt ?? .distantPast)
-        }
-        archived = RemoteList(now: now, follows: archivedOrder) { cursor in
-            let page = try await service.sessions(ListSessionsQuery(cursor: cursor, archived: true))
+        archived = RemoteList(now: now, follows: { $0.shelvedAt <= $1.shelvedAt }) { cursor in
+            let page = try await service.sessions(archived: true, after: cursor)
             return (page.sessions, page.nextCursor)
         }
     }
@@ -135,18 +66,12 @@ final class SessionListStore {
     /// `age`, a list fetched more recently than that is left as it is.
     func refreshLoaded(ifOlderThan age: TimeInterval = 0) async {
         foldOpenChats()
-        // Archived is read only once it has been opened.
-        let shownArchive = archived.state.value != nil ? archived : nil
-        let search = searchResults?.results
         async let main: Void = chats.refresh(ifOlderThan: age)
-        async let archive: Void = refresh(shownArchive, ifOlderThan: age)
-        async let found: Void = refresh(search, ifOlderThan: age)
-        _ = await (main, archive, found)
+        // Archived is read only once it has been opened.
+        async let shelf: Void? = archived.state.value == nil ? nil : archived.refresh(ifOlderThan: age)
+        async let found: Void? = searchResults?.results.refresh(ifOlderThan: age)
+        _ = await (main, shelf, found)
         foldOpenChats()
-    }
-
-    private func refresh<Row: Identifiable & Sendable>(_ list: RemoteList<Row>?, ifOlderThan age: TimeInterval) async {
-        await list?.refresh(ifOlderThan: age)
     }
 
     /// Shows the state the open chats already know on their rows, when it is newer than the row's.
@@ -158,10 +83,9 @@ final class SessionListStore {
     /// since the row was fetched is left to the next fetch. The same check guards the edit itself: a list replays it
     /// onto a fetch that was on its way, whose row may be newer than this session.
     func fold(_ session: Session) {
-        guard let row = heldRow(session.id), session.isNewer(than: row), row.updated(from: session) != row
-        else { return }
-        updateRows(of: session.id) { session.isNewer(than: $0) ? $0.updated(from: session) : $0 }
-        chats.apply { rows, _ in rows.sortNewestFirst() }
+        guard let row = heldRow(session.id), session.isNewer(than: row) else { return }
+        updateRows(of: session.id) { if session.isNewer(than: $0) { $0.update(from: session) } }
+        chats.apply { rows, _ in rows.sort { $0.updatedAt > $1.updatedAt } }
     }
 
     // MARK: Chats
@@ -169,29 +93,24 @@ final class SessionListStore {
     /// The `Running` chip's count, over the chats loaded so far.
     var runningCount: Int { chats(matching: .running).count }
 
-    /// Worked out once per change of the rows, not on every draw of the list: a chat's update redraws it.
     func chats(matching filter: ChatFilter) -> [SessionSummary] {
-        let change = chats.rowsChanges
-        if let held = filtered[filter], held.change == change { return held.chats }
-        let found = switch filter {
+        switch filter {
         case .all: chats.rows
         case .running: chats.rows.filter(\.isRunning)
         case .needsYou: chats.rows.filter(\.needsYou)
+        case .archived: archived.rows
         }
-        filtered[filter] = (change, found)
-        return found
     }
 
-    /// Worked out once per change of the rows and per day, since a chat moves from `Today` to `Earlier` at midnight.
+    /// Worked out once per change of the rows, not on every draw of the list, and per day, since a chat moves from
+    /// `Today` to `Earlier` at midnight.
     func chatSections(_ filter: ChatFilter = .all) -> [ChatSection] {
         let calendar = Calendar.current
-        let change = chats.rowsChanges
         let day = calendar.startOfDay(for: now())
-        if let held = sectioned[filter], held.change == change, held.day == day { return held.sections }
-        let sections = ChatSection.group(chats(matching: filter), now: now(), calendar: calendar)
-        sectioned[filter] = (change, day, sections)
-        sectionsMade += 1
-        return sections
+        if let held = sections[filter], held.day == day, held.rows == chats.rows { return held.made }
+        let made = ChatSection.group(chats(matching: filter), now: now(), calendar: calendar)
+        sections[filter] = (chats.rows, day, made)
+        return made
     }
 
     // MARK: Inbox
@@ -215,36 +134,23 @@ final class SessionListStore {
     /// A query is out and has not answered yet.
     var isSearching: Bool { pendingSearch != nil }
 
-    /// Searches every chat, archived ones too. A newer query cancels the one in flight, whose results never show. A
-    /// blank query clears the results.
-    func search(_ text: String) async {
-        searching?.cancel()
-        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Searches every chat, archived ones too. The results of a query a newer one replaced never show. An empty query
+    /// clears the results.
+    func search(_ query: String) async {
         guard !query.isEmpty else {
             pendingSearch = nil
             searchResults = nil
             return
         }
-        let service = service
-        let next = SessionSearch(
-            query: query,
-            results: RemoteList(now: now) { cursor in
-                let page = try await service.searchSessions(SearchSessionsQuery(query: query, cursor: cursor))
-                return (page.results, page.nextCursor)
-            })
-        pendingSearch = next
-        let task = Task {
-            await next.results.refresh()
-            guard !Task.isCancelled else { return }
-            searchResults = next
+        let results = RemoteList(now: now) { [service] cursor in
+            let page = try await service.searchSessions(query, after: cursor)
+            return (page.results, page.nextCursor)
         }
-        searching = task
-        await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            task.cancel()
-        }
-        if pendingSearch === next { pendingSearch = nil }
+        pendingSearch = SessionSearch(query: query, results: results)
+        await results.refresh()
+        guard pendingSearch?.results === results else { return }
+        if !Task.isCancelled { searchResults = pendingSearch }
+        pendingSearch = nil
     }
 
     // MARK: Mutations
@@ -253,29 +159,24 @@ final class SessionListStore {
     /// blank one or one over `SessionLimits.title`.
     func rename(_ id: SessionID, to title: String) async throws {
         let before = heldRow(id)?.title
-        updateRows(of: id) { $0.renamed(to: title) }
+        updateRows(of: id) { $0.title = title }
         do {
             let session = try await service.updateSession(id, UpdateSessionRequest(title: title))
-            updateRows(of: id) { $0.updated(from: session) }
+            updateRows(of: id) { $0.update(from: session) }
         } catch {
-            updateRows(of: id) { $0.renamed(to: before) }
+            updateRows(of: id) { $0.title = before }
             throw error
         }
     }
 
-    /// Moves the chat to Archived at once and back when the server refuses. Archiving an archived chat changes nothing.
-    /// Its Inbox cards go at once too, and again once the server agrees, in case a refresh brought them back meanwhile.
+    /// Moves the chat to Archived at once and back when the server refuses. Its Inbox cards go at once too, and again
+    /// once the server agrees, in case a refresh brought them back meanwhile.
     func archive(_ id: SessionID) async throws {
-        let before = heldRow(id)
-        if let before, before.archivedAt == nil { shelve(before.archived(at: now())) }
         archivedChanged(id, true)
         do {
-            let session = try await service.archiveSession(id)
-            let row = (heldRow(id) ?? before)?.updated(from: session)
-            if let row { shelve(row) }
+            try await move(id, archivedAt: now(), service.archiveSession)
             archivedChanged(id, true)
         } catch {
-            if let before, before.archivedAt == nil { unshelve(before) }
             archivedChanged(id, false)
             throw error
         }
@@ -284,38 +185,44 @@ final class SessionListStore {
     /// Moves the chat back to Chats at once, and to Archived again when the server refuses. Its Inbox cards come back
     /// once the server agrees: a list read before then would still leave the chat out.
     func unarchive(_ id: SessionID) async throws {
+        try await move(id, archivedAt: nil, service.unarchiveSession)
+        archivedChanged(id, false)
+    }
+
+    /// Shows the chat in the other list, and puts it back when `change` is refused. A chat already there stays as it is.
+    private func move(
+        _ id: SessionID, archivedAt: Date?, _ change: (SessionID) async throws -> Session
+    ) async throws {
         let before = heldRow(id)
-        if let before, before.archivedAt != nil { unshelve(before.archived(at: nil)) }
+        let isMoving = (before?.archivedAt == nil) != (archivedAt == nil)
+        if var row = before, isMoving {
+            row.archivedAt = archivedAt
+            place(row)
+        }
         do {
-            let session = try await service.unarchiveSession(id)
-            if let row = (heldRow(id) ?? before)?.updated(from: session) {
-                unshelve(row)
-            } else {
+            let session = try await change(id)
+            if var row = heldRow(id) ?? before {
+                row.update(from: session)
+                place(row)
+            } else if archivedAt == nil {
                 // No list held the chat (Archived was never opened): read Chats again so it shows there.
                 await chats.refresh()
             }
-            archivedChanged(id, false)
         } catch {
-            if let before, before.archivedAt != nil { shelve(before) }
+            if let before, isMoving { place(before) }
             throw error
         }
     }
 
-    /// Puts an archived chat's row in Archived and takes it out of Chats, wherever else it is held.
-    private func shelve(_ row: SessionSummary) {
-        updateRows(of: row.id) { _ in row }
-        chats.apply { rows, _ in rows.removeAll { $0.id == row.id } }
-        archived.apply { rows, isComplete in
-            rows.place(row, isComplete: isComplete) { ($0.archivedAt ?? .distantPast) > ($1.archivedAt ?? .distantPast) }
-        }
-    }
-
-    /// Puts a chat's row in Chats and takes it out of Archived, wherever else it is held.
-    private func unshelve(_ row: SessionSummary) {
-        updateRows(of: row.id) { _ in row }
-        archived.apply { rows, _ in rows.removeAll { $0.id == row.id } }
-        chats.apply { rows, isComplete in
-            rows.place(row, isComplete: isComplete) { $0.updatedAt > $1.updatedAt }
+    /// Puts a chat's row in the list it belongs to and takes it out of the other, wherever else it is held.
+    private func place(_ row: SessionSummary) {
+        updateRows(of: row.id) { $0 = row }
+        let (from, to) = row.archivedAt == nil ? (archived, chats) : (chats, archived)
+        from.apply { rows, _ in rows.removeAll { $0.id == row.id } }
+        to.apply { rows, isComplete in
+            rows.place(row, isComplete: isComplete) {
+                row.archivedAt == nil ? $0.updatedAt > $1.updatedAt : $0.shelvedAt > $1.shelvedAt
+            }
         }
     }
 
@@ -327,13 +234,15 @@ final class SessionListStore {
     }
 
     /// Rewrites every held copy of a chat's row. `change` must be safe to run twice (`RemoteList.Edit`).
-    private func updateRows(of id: SessionID, _ change: @escaping (SessionSummary) -> SessionSummary) {
+    private func updateRows(of id: SessionID, _ change: @escaping (inout SessionSummary) -> Void) {
         for list in [chats, archived] {
-            list.apply { rows, _ in rows = rows.map { $0.id == id ? change($0) : $0 } }
+            list.apply { rows, _ in
+                if let index = rows.firstIndex(where: { $0.id == id }) { change(&rows[index]) }
+            }
         }
         for search in [searchResults, pendingSearch] {
             search?.results.apply { results, _ in
-                results = results.map { $0.id == id ? .init(session: change($0.session), match: $0.match) : $0 }
+                if let index = results.firstIndex(where: { $0.id == id }) { change(&results[index].session) }
             }
         }
     }
@@ -347,12 +256,6 @@ nonisolated extension Session {
     /// At least as new as the row, and on the same side of Archived: what an open chat knows may replace it.
     fileprivate func isNewer(than row: SessionSummary) -> Bool {
         updatedAt >= row.updatedAt && (archivedAt == nil) == (row.archivedAt == nil)
-    }
-
-    /// The questions and secret requests still waiting on the user, which `SessionSummary.openRequests` counts.
-    var pendingRequests: [InboxItem.Request] {
-        questions.filter { $0.state == .pending }.map(InboxItem.Request.question)
-            + secretRequests.filter { $0.state.known == .pending }.map(InboxItem.Request.secret)
     }
 }
 
@@ -378,34 +281,16 @@ nonisolated extension SessionSummary {
         return max(0, Int((left / day).rounded(.up)))
     }
 
-    /// This row after the server answered with `session`. A session carries no preview or repository name, so the row
-    /// keeps its own.
-    func updated(from session: Session) -> SessionSummary {
-        SessionSummary(
-            id: id, title: session.title, preview: preview, run: session.run,
-            openRequests: session.pendingRequests.count, activeConversationId: session.activeConversationId,
-            baseRepo: baseRepo, archivedAt: session.archivedAt, createdAt: session.createdAt,
-            updatedAt: session.updatedAt)
+    /// Takes what the server answered with. A session carries no preview or repository name, so the row keeps its own.
+    mutating func update(from session: Session) {
+        title = session.title
+        run = session.run
+        openRequests = session.pendingRequests.count
+        activeConversationId = session.activeConversationId
+        archivedAt = session.archivedAt
+        updatedAt = session.updatedAt
     }
 
-    fileprivate func renamed(to title: String?) -> SessionSummary {
-        SessionSummary(
-            id: id, title: title, preview: preview, run: run, openRequests: openRequests,
-            activeConversationId: activeConversationId, baseRepo: baseRepo, archivedAt: archivedAt,
-            createdAt: createdAt, updatedAt: updatedAt)
-    }
-
-    fileprivate func archived(at date: Date?) -> SessionSummary {
-        SessionSummary(
-            id: id, title: title, preview: preview, run: run, openRequests: openRequests,
-            activeConversationId: activeConversationId, baseRepo: baseRepo, archivedAt: date,
-            createdAt: createdAt, updatedAt: updatedAt)
-    }
-}
-
-nonisolated extension Array where Element == SessionSummary {
-    /// Newest activity first, keeping the order of rows that changed at the same time.
-    fileprivate mutating func sortNewestFirst() {
-        self = enumerated().sorted { ($0.element.updatedAt, $1.offset) > ($1.element.updatedAt, $0.offset) }.map(\.element)
-    }
+    /// Archived's order.
+    fileprivate var shelvedAt: Date { archivedAt ?? .distantPast }
 }

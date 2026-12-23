@@ -5,8 +5,9 @@ import Observation
 /// sign-in and dropped at sign-out, so nothing of one sign-in is left for the next.
 @Observable
 final class AppModel {
-    let auth: any Authenticating
     let service: any CloudService
+    /// What this phone keeps of the sign-in.
+    let kept: KeptAnswers
     let navigator = Navigator()
     let readState = ReadState()
     let drafts = ComposerDrafts()
@@ -21,7 +22,7 @@ final class AppModel {
     /// The GitHub login and picture, read when Settings first appears and kept on the phone between launches.
     let account: AccountStore
     /// The repositories the GitHub App reaches, read when the new chat's picker opens.
-    let repositories: RepositoriesStore
+    let repositories: RemoteList<AccessibleRepository>
     /// The search tab's text, held here because the field belongs to the tab bar, not to the search screen.
     let search: SearchModel
     let outbox: Outbox
@@ -29,41 +30,41 @@ final class AppModel {
     let newChat: NewChatModel
 
     @ObservationIgnored private var chats: [SessionID: ChatModel] = [:]
+    private let endSignIn: () -> Void
 
     init(
-        auth: any Authenticating, service: any CloudService, outboxDirectory: URL = AppModel.outboxDirectory,
-        kept: KeptAnswers = .none,
-        fetchAvatar: @escaping AccountStore.AvatarFetch = AccountStore.fetchOverNetwork
+        service: any CloudService, outboxDirectory: URL = AppModel.outboxDirectory, kept: KeptAnswers = .none,
+        fetchAvatar: @escaping AccountStore.AvatarFetch = AccountStore.fetchOverNetwork,
+        endSignIn: @escaping () -> Void = {}
     ) {
         self.service = service
+        self.kept = kept
+        self.endSignIn = endSignIn
         sessions = SessionListStore(service: service, kept: kept)
         requests = InboxRequests(service: service, sessions: sessions)
         environments = EnvironmentStore(service: service, kept: kept)
         catalogue = ModelCatalogue(service: service, kept: kept)
         modelKeys = ModelKeyStore(service: service, kept: kept)
         account = AccountStore(service: service, kept: kept, fetchAvatar: fetchAvatar)
-        repositories = RepositoriesStore(service: service)
+        repositories = RemoteList(now: { .now }) { _ in (try await service.repositories().repositories, nil) }
         search = SearchModel(store: sessions)
         outbox = Outbox(service: service, directory: outboxDirectory)
         newChat = NewChatModel(
-            environments: environments, catalogue: catalogue, modelKeys: modelKeys, sessions: sessions, outbox: outbox,
-            drafts: drafts)
-        // An explicit sign-out also forgets what this phone kept of the account; a refused token does not, so the
-        // messages it left unsent go out after the next sign-in.
-        let readState = readState
-        let outbox = outbox
-        self.auth = ExplicitSignOut(wrapping: auth) {
-            // Stopped first, so no worker in backoff sends the dropped messages under the next sign-in's token.
-            outbox.discardAll()
-            try? FileManager.default.removeItem(at: outboxDirectory)
-            readState.reset()
-        }
-        navigator.follow(newChat)
+            environments: environments, catalogue: catalogue, modelKeys: modelKeys, outbox: outbox, drafts: drafts,
+            navigator: navigator)
         sessions.openChatSessions = { [weak self] in self?.chats.values.compactMap { $0.store?.session } ?? [] }
         // A message refused with no one waiting, such as one sent again below, goes back to its chat's composer.
         outbox.onReturned = { [weak self] returned in self?.chat(returned.session).composer.giveBack(returned) }
         // Requests the last run of the app left unanswered are sent again, under their saved operation IDs.
         outbox.resume()
+    }
+
+    /// The sign-out Settings offers, which also forgets the unsent messages and what was read. The one a refused token
+    /// causes doesn't come here, so the messages it left unsent go out after the next sign-in.
+    func signOut() {
+        endSignIn()
+        outbox.discardAll()
+        readState.reset()
     }
 
     /// The chat's model, made the first time the chat is opened.
@@ -72,13 +73,6 @@ final class AppModel {
         let chat = ChatModel(
             id: id, service: service, catalogue: catalogue, sessions: sessions, outbox: outbox, drafts: drafts)
         chats[id] = chat
-        return chat
-    }
-
-    /// A chat this phone just created, whose conversation the creation's answer named: no fetch before its store.
-    func chat(created session: Session) -> ChatModel {
-        let chat = chat(session.id)
-        chat.open(created: session)
         return chat
     }
 
@@ -91,34 +85,20 @@ final class AppModel {
     /// The app is in the foreground again: lists fetched a moment ago stay as they are.
     func becameActive() async {
         outbox.retryNow()
-        await sessions.refreshLoaded(ifOlderThan: SessionListStore.foregroundRefreshAfter)
+        async let lists: Void = sessions.refreshLoaded(ifOlderThan: SessionListStore.foregroundRefreshAfter)
+        async let inbox: Void = requests.refresh(ifOlderThan: InboxRequests.refreshAfter)
+        _ = await (lists, inbox)
     }
 
     /// The network is back: whatever failed for want of it loads again.
     func connectionRestored() async {
         outbox.retryNow()
         async let lists: Void = sessions.refreshLoaded()
-        async let environments: Void = reload(environments.environments)
-        async let models: Void = reloadModels()
-        async let keys: Void = reloadKeys()
-        async let account: Void = reloadAccount()
+        async let environments: Void? = environments.environments.error == nil ? nil : environments.environments.refresh()
+        async let models: Void? = catalogue.answer.error == nil ? nil : catalogue.answer.refresh()
+        async let keys: Void? = modelKeys.error == nil ? nil : modelKeys.refresh()
+        async let account: Void? = account.github.error == nil ? nil : account.refresh()
         _ = await (lists, environments, models, keys, account)
-    }
-
-    private func reload<Row: Identifiable & Sendable & Equatable>(_ list: RemoteList<Row>) async {
-        if list.error != nil { await list.refresh() }
-    }
-
-    private func reloadAccount() async {
-        if account.error != nil { await account.refresh() }
-    }
-
-    private func reloadModels() async {
-        if catalogue.error != nil { await catalogue.refresh() }
-    }
-
-    private func reloadKeys() async {
-        if modelKeys.error != nil { await modelKeys.refresh() }
     }
 
     static var outboxDirectory: URL {
@@ -126,23 +106,13 @@ final class AppModel {
     }
 }
 
-/// The sign-out Settings offers: it forgets the account's local leftovers first, then signs out. The sign-out a refused
-/// token causes goes to the real `Authenticating` and skips this.
-private final class ExplicitSignOut: Authenticating {
-    private let inner: any Authenticating
-    private let forget: () -> Void
-
-    init(wrapping inner: any Authenticating, forget: @escaping () -> Void) {
-        self.inner = inner
-        self.forget = forget
-    }
-
-    var isSignedIn: Bool { inner.isSignedIn }
-
-    func signIn() async throws { try await inner.signIn() }
-
-    func signOut() {
-        inner.signOut()
-        forget()
+#if DEBUG
+extension AppModel {
+    /// The app on a sample account, with no network and nothing kept.
+    static func sample(_ service: SampleService) -> AppModel {
+        AppModel(
+            service: service, outboxDirectory: .temporaryDirectory.appending(path: "sample-outbox-\(UUID().uuidString)"),
+            fetchAvatar: { _ in Sample.avatarBytes() })
     }
 }
+#endif

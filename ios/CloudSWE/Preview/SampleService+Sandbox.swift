@@ -8,21 +8,19 @@ nonisolated extension SampleService {
         _ id: QuestionID, in session: SessionID, _ request: AnswerQuestionRequest
     ) async throws -> Question {
         try await answer(.answerQuestion(id, session, request)) { box in
-            let held = try box.state.session(session)
-            guard let question = held.questions.first(where: { $0.id == id }) else {
-                throw ServiceError.refusal(.questionNotFound)
-            }
+            let questions = try box.state.session(session).questions
+            let index = try require(questions.firstIndex { $0.id == id }, else: .questionNotFound)
+            var question = questions[index]
             guard question.state == .pending else { return question }
-            let decided = Question(
-                id: question.id,
-                // A decided question drops its option previews.
-                questions: question.questions.map(\.withoutPreviews),
-                createdAt: question.createdAt,
-                state: try Sample.decision(on: question.questions, request, at: box.now))
-            _ = try box.change(session) { draft in
-                draft.questions = draft.questions.map { $0.id == id ? decided : $0 }
+            question.state = try Sample.decision(on: question.questions, request)
+            // A decided question drops its option previews.
+            for item in question.questions.indices {
+                for option in question.questions[item].options.indices {
+                    question.questions[item].options[option].preview = nil
+                }
             }
-            return decided
+            try box.change(session) { $0.questions[index] = question }
+            return question
         }
     }
 
@@ -30,33 +28,22 @@ nonisolated extension SampleService {
     func answerSecretRequest(
         _ id: SecretRequestID, in session: SessionID, _ request: AnswerSecretRequest
     ) async throws -> SecretRequest {
-        let call: SampleCall =
-            switch request {
-            case .provide(let value): .answerSecretRequest(id, session, isDeclined: false, valueLength: value.count)
-            case .allow: .answerSecretRequest(id, session, isDeclined: false, valueLength: 0)
-            case .decline: .answerSecretRequest(id, session, isDeclined: true, valueLength: 0)
-            }
+        let value: String? = if case .provide(let value) = request { value } else { nil }
+        let isDeclined = request == .decline
+        let call = SampleCall.answerSecretRequest(
+            id, session, isDeclined: isDeclined, valueLength: value?.count ?? 0)
         return try await answer(call) { box in
-            let held = try box.state.session(session)
-            guard let secret = held.secretRequests.first(where: { $0.id == id }) else {
-                throw ServiceError.refusal(.secretRequestNotFound)
-            }
+            let requests = try box.state.session(session).secretRequests
+            let index = try require(requests.firstIndex { $0.id == id }, else: .secretRequestNotFound)
+            var secret = requests[index]
             guard secret.state.known == .pending else { return secret }
-            if request != .decline {
-                let value: String? = if case .provide(let value) = request { value } else { nil }
-                guard (value == nil) == (secret.saved == true) else { throw ServiceError.refusal(.invalidRequest) }
-                _ = try box.state.saveNetworkSecret(
-                    secret.name, in: secret.environment, value: value, hosts: secret.hosts)
+            if !isDeclined {
+                try require((value == nil) == (secret.saved == true), else: .invalidRequest)
+                _ = try box.saveNetworkSecret(secret.name, in: secret.environment, value: value, hosts: secret.hosts)
             }
-            let decided = SecretRequest(
-                id: secret.id, environment: secret.environment, name: secret.name, hosts: secret.hosts,
-                header: secret.header, format: secret.format, saved: secret.saved, reason: secret.reason,
-                state: Open(request == .decline ? .declined : .provided),
-                createdAt: secret.createdAt, decidedAt: box.now)
-            _ = try box.change(session) { draft in
-                draft.secretRequests = draft.secretRequests.map { $0.id == id ? decided : $0 }
-            }
-            return decided
+            secret.state = Open(isDeclined ? .declined : .provided)
+            try box.change(session) { $0.secretRequests[index] = secret }
+            return secret
         }
     }
 
@@ -64,19 +51,16 @@ nonisolated extension SampleService {
 
     /// The output in `SampleState.outputs` from the asked byte; a command without one has written nothing.
     func backgroundOutput(
-        of command: BackgroundCommandID, in session: SessionID, _ query: BackgroundOutputQuery
+        of command: BackgroundCommandID, in session: SessionID, from offset: Int
     ) async throws -> BackgroundOutput {
-        try await answer(.backgroundOutput(command, session, query)) { box in
-            let held = try box.command(command, in: session)
-            let saved = box.state.outputs[command]
-            let bytes = Data((saved?.text ?? "").utf8)
-            let written = saved?.outputBytes ?? bytes.count
-            let first = saved?.offset ?? 0
-            let start = min(max(query.offset, first), written)
+        try await answer(.backgroundOutput(command, session, from: offset)) { box in
+            let commands = try box.state.session(session).backgroundCommands
+            let held = try require(commands.first { $0.id == command }, else: .backgroundCommandNotFound)
+            let saved = box.state.outputs[command] ?? Sample.backgroundOutput("", command: held)
+            let start = min(max(offset, saved.offset), saved.offset + saved.text.utf8.count)
             return BackgroundOutput(
-                command: held, live: held.isOpen && saved?.live != false, offset: start, outputBytes: written,
-                skippedBytes: max(0, start - query.offset),
-                text: String(decoding: bytes.dropFirst(start - first), as: UTF8.self))
+                command: held, live: held.isOpen && saved.live, offset: start,
+                text: String(decoding: saved.text.utf8.dropFirst(start - saved.offset), as: UTF8.self))
         }
     }
 
@@ -85,51 +69,47 @@ nonisolated extension SampleService {
         _ command: BackgroundCommandID, in session: SessionID
     ) async throws -> BackgroundCommand {
         try await answer(.stopBackgroundCommand(command, session)) { box in
-            let held = try box.command(command, in: session)
-            guard held.isOpen else { return held }
-            let isAwake = try box.state.session(session).workspace.state.known == .running
-            let state: BackgroundCommand.State =
-                isAwake
-                ? .exited(
-                    .init(exitCode: 143, termination: Open(.stopped), stoppedBy: Open(.user), endedAt: box.now))
-                : .running(stopping: true)
-            let stopped = BackgroundCommand(
-                id: held.id, command: held.command, cwd: held.cwd, conversationId: held.conversationId,
-                startedAt: held.startedAt, checkedAt: isAwake ? box.now : held.checkedAt, state: state)
-            _ = try box.change(session) { draft in
-                draft.backgroundCommands = draft.backgroundCommands.map { $0.id == command ? stopped : $0 }
+            let chat = try box.state.session(session)
+            let index = try require(
+                chat.backgroundCommands.firstIndex { $0.id == command }, else: .backgroundCommandNotFound)
+            var stopped = chat.backgroundCommands[index]
+            guard stopped.isOpen else { return stopped }
+            if chat.workspace.state.known == .running {
+                stopped.state = Sample.exited(code: 143, termination: .stopped, at: box.now)
+                stopped.checkedAt = box.now
+            } else {
+                stopped.state = .running(stopping: true)
             }
+            try box.change(session) { $0.backgroundCommands[index] = stopped }
             return stopped
         }
     }
 
     // MARK: Files and changes
 
-    func files(in session: SessionID, _ query: FilePathQuery) async throws -> DirectoryListing {
-        try await answer(.files(session, query)) { box in
+    func files(in session: SessionID, path: String) async throws -> DirectoryListing {
+        try await answer(.files(session, path: path)) { box in
             _ = try box.state.session(session)
-            guard let listing = box.state.directories[query.path] else { throw ServiceError.refusal(.pathNotFound) }
-            return listing
+            return try require(box.state.directories[path], else: .pathNotFound)
         }
     }
 
-    func searchFiles(in session: SessionID, _ query: FileSearchQuery) async throws -> FileSearchResult {
+    func searchFiles(in session: SessionID, for query: String) async throws -> FileSearchResult {
         try await answer(.searchFiles(session, query)) { box in
             _ = try box.state.session(session)
             let matches = box.state.directories.values.flatMap(\.entries)
-                .filter { $0.name.localizedCaseInsensitiveContains(query.query) }
+                .filter { $0.name.localizedCaseInsensitiveContains(query) }
                 .sorted { ($0.path.count, $0.path) < ($1.path.count, $1.path) }
             return FileSearchResult(
-                query: query.query, matches: Array(matches.prefix(FileLimits.matches)),
+                query: query, matches: Array(matches.prefix(FileLimits.matches)),
                 truncated: matches.count > FileLimits.matches)
         }
     }
 
-    func fileContent(in session: SessionID, _ query: FilePathQuery) async throws -> FileContent {
-        try await answer(.fileContent(session, query)) { box in
+    func fileContent(in session: SessionID, path: String) async throws -> FileContent {
+        try await answer(.fileContent(session, path: path)) { box in
             _ = try box.state.session(session)
-            guard let content = box.state.files[query.path] else { throw ServiceError.refusal(.pathNotFound) }
-            return content
+            return try require(box.state.files[path], else: .pathNotFound)
         }
     }
 
@@ -137,28 +117,29 @@ nonisolated extension SampleService {
     func changes(in session: SessionID, _ query: ChangesQuery) async throws -> Changes {
         try await answer(.changes(session, query)) { box in
             _ = try box.state.session(session)
-            guard let held = box.state.changes, query.repo ?? held.repo == held.repo else {
-                throw ServiceError.refusal(.repoNotFound)
-            }
-            let scope: ChangesScope =
+            var changes = try require(box.state.changes, else: .repoNotFound)
+            try require(query.repo ?? changes.repo == changes.repo, else: .repoNotFound)
+            changes.scope =
                 switch query.scope {
-                case .branch: .branch
-                case .uncommitted: .uncommitted
-                case .commit: .commit
+                case .branch: Open(.branch)
+                case .uncommitted: Open(.uncommitted)
+                case .commit: Open(.commit)
                 }
-            return Changes(
-                repo: held.repo, scope: Open(scope), base: held.base, head: held.head,
-                files: query.patches ? held.files : held.files.map(\.withoutPatch), totals: held.totals,
-                truncated: held.truncated)
+            if !query.patches {
+                for index in changes.files.indices {
+                    changes.files[index].patch = nil
+                    changes.files[index].patchTruncated = false
+                }
+            }
+            return changes
         }
     }
 
-    func gitRefs(in session: SessionID, _ query: RefsQuery) async throws -> GitRefs {
-        try await answer(.gitRefs(session, query)) { box in
+    func gitRefs(in session: SessionID, repo: String?) async throws -> GitRefs {
+        try await answer(.gitRefs(session, repo: repo)) { box in
             _ = try box.state.session(session)
-            guard let refs = box.state.refs, query.repo ?? refs.repo == refs.repo else {
-                throw ServiceError.refusal(.repoNotFound)
-            }
+            let refs = try require(box.state.refs, else: .repoNotFound)
+            try require(repo ?? refs.repo == refs.repo, else: .repoNotFound)
             return refs
         }
     }
@@ -171,12 +152,11 @@ nonisolated extension SampleService {
         let call = SampleCall.uploadAttachment(id, session, bytes: data.count, mediaType: mediaType, original: original)
         return try await answer(call) { box in
             _ = try box.state.session(session)
-            if data.count > (original ? AttachmentLimits.originalBytes : AttachmentLimits.modelBytes) {
-                throw ServiceError.refusal(.attachmentTooLarge)
-            }
+            let limit = original ? AttachmentLimits.originalBytes : AttachmentLimits.modelBytes
+            try require(data.count <= limit, else: .attachmentTooLarge)
             let key = SampleAttachmentKey(id: id, original: original)
             let bytes = AttachmentBytes(data: data, mediaType: mediaType.rawValue)
-            if let held = box.state.attachments[key], held != bytes { throw ServiceError.refusal(.operationConflict) }
+            try require(box.state.attachments[key, default: bytes] == bytes, else: .operationConflict)
             box.state.attachments[key] = bytes
             return Attachment(id: id, mediaType: Open(mediaType), bytes: data.count)
         }
@@ -185,79 +165,30 @@ nonisolated extension SampleService {
     func attachment(_ id: AttachmentID, in session: SessionID, original: Bool) async throws -> AttachmentBytes {
         try await answer(.attachment(id, session, original: original)) { box in
             _ = try box.state.session(session)
-            guard let bytes = box.state.attachments[.init(id: id, original: original)] else {
-                throw ServiceError.refusal(.attachmentNotFound)
-            }
-            return bytes
+            return try require(box.state.attachments[.init(id: id, original: original)], else: .attachmentNotFound)
         }
-    }
-}
-
-nonisolated extension SampleBox {
-    func command(_ id: BackgroundCommandID, in session: SessionID) throws -> BackgroundCommand {
-        guard let command = try state.session(session).backgroundCommands.first(where: { $0.id == id }) else {
-            throw ServiceError.refusal(.backgroundCommandNotFound)
-        }
-        return command
-    }
-}
-
-nonisolated extension BackgroundCommand {
-    /// Not ended yet.
-    var isOpen: Bool {
-        switch state {
-        case .starting, .running: true
-        default: false
-        }
-    }
-}
-
-nonisolated extension QuestionItem {
-    var withoutPreviews: QuestionItem {
-        QuestionItem(
-            question: question, header: header,
-            options: options.map { .init(label: $0.label, description: $0.description, preview: nil) },
-            multiSelect: multiSelect)
-    }
-}
-
-nonisolated extension FileChange {
-    var withoutPatch: FileChange {
-        FileChange(
-            path: path, oldPath: oldPath, status: status, added: added, removed: removed, binary: binary, patch: nil,
-            patchTruncated: false)
     }
 }
 
 nonisolated extension Sample {
     /// How the server records an answer (`resolveAnswers` in `protocol/src/interaction.ts`): every question answered
     /// once, or the whole request refused.
-    static func decision(
-        on items: [QuestionItem], _ request: AnswerQuestionRequest, at date: Date
-    ) throws -> Question.State {
-        guard case .answers(let answers, let globalNote) = request else { return .declined(decidedAt: date) }
-        let invalid = ServiceError.refusal(.invalidRequest)
-        guard answers.count == items.count else { throw invalid }
-        let resolved = try items.enumerated().map { index, item in
-            let matching = answers.filter { $0.questionIndex == index }
-            guard matching.count == 1, let answer = matching.first else { throw invalid }
-            let chosen = Set(answer.optionIndexes)
-            let text = answer.text.flatMap { $0.trimmed.isEmpty ? nil : $0 }
-            let count = chosen.count + (text == nil ? 0 : 1)
-            guard chosen.count == answer.optionIndexes.count, chosen.allSatisfy(item.options.indices.contains),
-                (answer.text == nil) == (text == nil), item.multiSelect ? count > 0 : count == 1
-            else { throw invalid }
+    static func decision(on items: [QuestionItem], _ request: AnswerQuestionRequest) throws -> Question.State {
+        guard case .answers(let given, let globalNote) = request else { return .declined }
+        let answers = given.sorted { $0.questionIndex < $1.questionIndex }
+        try require(answers.map(\.questionIndex) == Array(items.indices), else: .invalidRequest)
+        let resolved = try zip(items, answers).map { item, answer in
+            let chosen = Set(answer.optionIndexes).sorted()
+            let count = chosen.count + (answer.text == nil ? 0 : 1)
+            let isWhole =
+                chosen.count == answer.optionIndexes.count && chosen.allSatisfy(item.options.indices.contains)
+                && answer.text?.isBlank != true && (item.multiSelect ? count > 0 : count == 1)
+            try require(isWhole, else: .invalidRequest)
             return ResolvedAnswer(
-                questionIndex: index,
-                selected: item.options.indices.filter(chosen.contains).map { item.options[$0].label },
-                text: text, notes: answer.notes?.trimmed.nonEmpty)
+                questionIndex: answer.questionIndex, selected: chosen.map { item.options[$0].label },
+                text: answer.text, notes: answer.notes?.trimmedOrNil)
         }
-        return .answered(.init(answers: resolved, globalNote: globalNote?.trimmed.nonEmpty, decidedAt: date))
+        return .answered(.init(answers: resolved, globalNote: globalNote?.trimmedOrNil))
     }
-}
-
-nonisolated extension String {
-    fileprivate var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
-    fileprivate var nonEmpty: String? { isEmpty ? nil : self }
 }
 #endif

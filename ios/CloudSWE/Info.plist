@@ -21,5 +21,13 @@
 	<string>Cloud SWE listens only while you dictate a message. Audio is turned into text on this iPhone and is never sent anywhere.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Cloud SWE turns your speech into text on this iPhone so you can dictate a message.</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>Allo-Regular.otf</string>
+		<string>Allo-SemiBold.otf</string>
+		<string>Allo-Bold.otf</string>
+		<string>OpenMono-Regular.ttf</string>
+		<string>OpenMono-SemiBold.ttf</string>
+	</array>
 </dict>
 </plist>

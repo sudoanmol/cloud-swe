@@ -10,6 +10,9 @@ struct StartingChatScreen: View {
     /// No answer yet: the outbox is trying again with the same operation ID.
     let isWaitingForAnswer: Bool
     let back: () -> Void
+    /// Nothing is typed here: it only draws the box the chat will have.
+    @State private var composer = ComposerModel(
+        key: .newChat, drafts: ComposerDrafts(), target: .newChat(submit: { _ in }))
 
     var body: some View {
         transcript
@@ -27,12 +30,12 @@ struct StartingChatScreen: View {
     private var header: some View {
         GlassEffectContainer(spacing: DSSpacing.sm) {
             HStack(spacing: DSSpacing.sm) {
-                DSGlassCircleButton(.back, action: back)
+                DSGlassCircleButton(icon: .back, action: back)
                 DSTitlePill(
                     title: starting.title(live: live), statusTone: .running, statusText: starting.statusLine,
                     action: nil)
                     .accessibilityHint("The chat is starting")
-                DSGlassCircleButton(.more, accessibilityLabel: "Chat actions", isDisabled: true) {}
+                DSGlassCircleButton(icon: .more, accessibilityLabel: "Chat actions", isDisabled: true) {}
             }
         }
         .padding(.horizontal, DSSpacing.screenMargin)
@@ -47,23 +50,17 @@ struct StartingChatScreen: View {
         let actions = actions
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                ForEach(rows) { row in
                     TranscriptRowView(row: row, clock: Date.init, actions: actions)
-                        .padding(.top, Self.gap(at: index, in: rows))
+                        .padding(.top, row == rows[0] ? 0 : ChatScreen.gap(before: row, after: rows[0]))
                 }
             }
             .padding(.horizontal, DSSpacing.screenMargin)
-            .padding(.top, DSSpacing.lg)
-            .padding(.bottom, DSSpacing.lg)
+            .padding(.vertical, DSSpacing.lg)
         }
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.top, for: .alignment)
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
-    }
-
-    /// The chat's own rhythm between rows (`ChatScreen.gap`).
-    private static func gap(at index: Int, in rows: [TranscriptRow]) -> CGFloat {
-        index == 0 ? 0 : ChatScreen<EmptyView, EmptyView, EmptyView>.gap(before: rows[index], after: rows[index - 1])
     }
 
     /// Copy and quote need a chat to act in; only the images load, from the phone itself.
@@ -85,10 +82,9 @@ struct StartingChatScreen: View {
                     .foregroundStyle(DSColor.statusNeedsYouText)
                     .padding(.horizontal, DSSpacing.md)
             }
-            DSComposerShell(
-                text: .constant(""), placeholder: "Steer the agent…", modelName: starting.modelName,
-                modelEffort: starting.modelEffort, trailingAction: .sendDisabled, onAdd: {},
-                onModelTap: {}, onVoiceTap: {}, onTrailingAction: {}
+            ComposerView(
+                model: composer, context: .newChat, modelName: starting.modelName,
+                modelEffort: starting.modelEffort, placeholder: "Steer the agent…"
             )
             .disabled(true)
         }

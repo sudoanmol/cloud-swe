@@ -1,9 +1,3 @@
-/**
- * Path: protocol/src/files.ts
- * Used by: the @cloud-swe/protocol/files package export.
- * Purpose: The read-only file view of a session's sandbox: one directory at a time, a search of file names, and one file as text.
- */
-
 import { z } from 'zod';
 
 export const FILE_LIMITS = {
@@ -29,7 +23,7 @@ export const WorkspacePath = z
   )
   .refine((path) => !/[\0\n]/.test(path), 'Path must not hold a NUL or a newline');
 
-export const FileKind = z.enum(['file', 'directory', 'symlink', 'other']);
+const FileKind = z.enum(['file', 'directory', 'symlink', 'other']);
 
 export const FileEntry = z.strictObject({
   // The last segment of `path`.

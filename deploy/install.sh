@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Path: deploy/install.sh
-# Used by: deploy/deploy.sh, which runs it as root on the server from the release it has just unpacked.
-# Purpose: Makes that release the running one: its Bun, its dependencies, the systemd units, the restart and a check that it answers.
+# Makes that release the running one: its Bun, its dependencies, the systemd units, the restart and a check that it
+# answers.
 set -euo pipefail
 umask 022
 

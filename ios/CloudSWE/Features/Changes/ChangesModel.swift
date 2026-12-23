@@ -7,23 +7,32 @@ import Observation
 final class ChangesModel {
     /// The repository and comparison on screen.
     private(set) var query: ChangesQuery
-    private(set) var changes: Loadable<Changes> = .loading
-    private(set) var refs: Loadable<GitRefs> = .loading
-    /// Why a refresh failed while an answer stayed on screen.
-    private(set) var refreshFailure: ServiceError?
-    /// The diff as the code viewer reads it, worked out once per answer.
-    private(set) var viewer: ChangesViewer?
+    /// Another choice gets a read of its own, so a late answer for the one before is dropped.
+    private(set) var changes: SandboxRead<ShownChanges>
+    private(set) var refs: SandboxRead<GitRefs>
     /// The paths of the folded files.
     var collapsed: Set<String> = []
 
-    private let sessionID: SessionID
-    private let service: any CloudService
+    private let readChanges: (ChangesQuery) -> SandboxRead<ShownChanges>
+    private let readRefs: (String?) -> SandboxRead<GitRefs>
 
     init(session: Session, service: any CloudService) {
-        sessionID = session.id
-        self.service = service
+        let id = session.id
+        readChanges = { query in
+            SandboxRead {
+                let answer = try await service.changes(in: id, query)
+                CodeViewerLog.mark("changes read")
+                return await ShownChanges(answer)
+            }
+        }
+        readRefs = { repo in
+            SandboxRead { try await service.gitRefs(in: id, repo: repo) }
+        }
         // Without a repository the server reads the base one, which a session that only cloned others doesn't have.
-        query = ChangesQuery(repo: session.repos.contains(where: \.base) ? nil : session.repos.first?.path)
+        let query = ChangesQuery(repo: session.repos.contains(where: \.base) ? nil : session.repos.first?.path)
+        self.query = query
+        changes = readChanges(query)
+        refs = readRefs(query.repo)
     }
 
     // MARK: Reading
@@ -31,72 +40,20 @@ final class ChangesModel {
     /// Reads what the choice on screen doesn't have yet. The screen runs it on open and after another choice, so
     /// coming back to a screen that has its answers reads nothing.
     func loadMissing() async {
-        async let diff: Void = loadChangesIfMissing()
-        async let picker: Void = loadRefsIfMissing()
+        async let diff: Void = loadIfUnread(changes)
+        async let picker: Void = loadIfUnread(refs)
         _ = await (diff, picker)
     }
 
-    /// Pull to refresh: reads both again and keeps what is on screen until the answers replace it.
+    private func loadIfUnread(_ read: SandboxRead<some Any>) async {
+        if read.value == nil, read.failure == nil { await read.load() }
+    }
+
+    /// Pull to refresh and "Try again": reads both and keeps what is on screen until the answers replace it.
     func refresh() async {
-        async let diff: Void = readChanges()
-        async let picker: Void = readRefs()
+        async let diff: Void = changes.load()
+        async let picker: Void = refs.load()
         _ = await (diff, picker)
-    }
-
-    /// "Try again" under a failed read.
-    func retry() async {
-        if changes.value == nil { changes = .loading }
-        if refs.value == nil { refs = .loading }
-        await refresh()
-    }
-
-    /// "Try again" in the picker.
-    func retryRefs() async {
-        refs = .loading
-        await readRefs()
-    }
-
-    private func loadChangesIfMissing() async {
-        if case .loading = changes { await readChanges() }
-    }
-
-    private func loadRefsIfMissing() async {
-        if case .loading = refs { await readRefs() }
-    }
-
-    private func readChanges() async {
-        let asked = query
-        do {
-            let answer = try await service.changes(in: sessionID, asked)
-            CodeViewerLog.mark("changes read")
-            let viewer = await ChangesViewer(answer)
-            guard asked == query else { return }
-            changes = .loaded(answer)
-            self.viewer = viewer
-            refreshFailure = nil
-        } catch is CancellationError {
-        } catch {
-            guard asked == query else { return }
-            if changes.value == nil {
-                changes = .failed(ServiceError(thrown: error))
-            } else {
-                refreshFailure = ServiceError(thrown: error)
-            }
-        }
-    }
-
-    private func readRefs() async {
-        let repo = query.repo
-        do {
-            let answer = try await service.gitRefs(in: sessionID, RefsQuery(repo: repo))
-            guard repo == query.repo else { return }
-            refs = .loaded(answer)
-        } catch is CancellationError {
-        } catch {
-            // Held refs stay: a failed refresh is already said for the changes.
-            guard repo == query.repo, refs.value == nil else { return }
-            refs = .failed(ServiceError(thrown: error))
-        }
     }
 
     // MARK: Choosing
@@ -112,20 +69,18 @@ final class ChangesModel {
     func show(repo: String?) {
         guard repo != query.repo else { return }
         query = ChangesQuery(repo: repo)
-        refs = .loading
+        refs = readRefs(repo)
         startOver()
     }
 
     private func startOver() {
-        changes = .loading
-        viewer = nil
-        refreshFailure = nil
+        changes = readChanges(query)
         collapsed = []
     }
 
     // MARK: Folding
 
-    private var foldable: Set<String> { viewer?.foldable ?? [] }
+    private var foldable: Set<String> { changes.value?.foldable ?? [] }
 
     var canFold: Bool { !foldable.isEmpty }
 
@@ -137,17 +92,18 @@ final class ChangesModel {
     }
 }
 
-/// What the code viewer needs from one answer: its payload, which can be megabytes, and the files that have lines to
-/// fold. Both are worked out off the main actor when the answer arrives, never while a screen draws.
-nonisolated struct ChangesViewer: Sendable {
+/// One answer as the screen shows it, with the code viewer's payload, which can be megabytes, and the files that have
+/// lines to fold. Both are worked out off the main actor when the answer arrives, never while a screen draws.
+nonisolated struct ShownChanges: Sendable {
+    let changes: Changes
     /// Nil when the answer did not encode, which leaves the viewer empty.
     let payload: String?
     let foldable: Set<String>
 
     @concurrent init(_ changes: Changes) async {
+        self.changes = changes
         payload = try? await CodeViewerPayload.diff(
-            changes.files.map(CodeDiffFile.init), footer: ChangesFormatting.truncationNote(changes),
-            strings: ChangesFormatting.diffStrings)
+            changes.files.map(CodeDiffFile.init), footer: ChangesFormatting.truncationNote(changes))
         foldable = Set(changes.files.filter(ChangesFormatting.hasHunks).map(\.path))
     }
 }

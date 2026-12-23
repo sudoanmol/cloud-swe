@@ -1,94 +1,29 @@
-/**
- * Path: scripts/verify-drift.mjs
- * Used by: package.json (bun run verify), .github/workflows/ci.yml.
- * Purpose: Checks that every file named in a TLA+ model's "Code it stands for:" list exists, and when given a base ref fails if a modelled source file changed without its spec changing too.
- */
+// Checks that every file named in a TLA+ model's "Code it stands for:" list exists. Given a base ref, also fails when
+// one of those files changed since it and the model didn't.
 
-import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 
-const specs = readdirSync('specs')
-  .filter((name) => name.endsWith('.tla'))
-  .toSorted();
+const [base] = process.argv.slice(2);
+const changed = new Set(base ? (await Bun.$`git diff --name-only ${base}...HEAD`.text()).trim().split('\n') : []);
+const problems = [];
 
-const parseModelledFiles = (specPath) => {
-  const lines = readFileSync(specPath, 'utf8').split('\n');
-  const start = lines.findIndex((line) => /^\s*Code it stands for:\s*$/.test(line));
+for (const spec of new Bun.Glob('specs/*.tla').scanSync()) {
+  const [, list = ''] = /Code it stands for:\n([^]*?)\n\s*(?:\n|\*\))/.exec(await Bun.file(spec).text()) ?? [];
 
-  if (start === -1) return [];
+  const files = list
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/)[0])
+    .filter(Boolean);
 
-  const files = [];
-
-  for (let i = start + 1; i < lines.length; i += 1) {
-    const trimmed = lines[i].trim();
-
-    if (!trimmed || trimmed.startsWith('*)')) break;
-    const file = trimmed.split(/\s+/)[0];
-
-    if (file) files.push(file);
-  }
-
-  return files;
-};
-
-let failed = false;
-const models = [];
-
-for (const name of specs) {
-  const spec = `specs/${name}`;
-  const files = parseModelledFiles(spec);
-
-  if (files.length === 0) {
-    process.stderr.write(`FAIL ${spec}: missing "Code it stands for:" file list\n`);
-    failed = true;
-    continue;
-  }
+  if (files.length === 0) problems.push(`${spec} has no "Code it stands for:" list`);
 
   for (const file of files) {
-    if (!existsSync(file)) {
-      process.stderr.write(`FAIL ${spec}: modelled file does not exist: ${file}\n`);
-      failed = true;
-    }
-  }
+    if (!existsSync(file)) problems.push(`${spec} names ${file}, which doesn't exist`);
 
-  models.push({ spec, files });
-}
-
-const baseRef = process.argv[2];
-const headRef = process.argv[3] ?? 'HEAD';
-
-if (baseRef) {
-  const mergeBase = spawnSync('git', ['merge-base', baseRef, headRef], { encoding: 'utf8' });
-  const diffFrom = mergeBase.status === 0 && mergeBase.stdout.trim() ? mergeBase.stdout.trim() : baseRef;
-  const diff = spawnSync('git', ['diff', '--name-only', diffFrom, headRef], { encoding: 'utf8' });
-
-  if (diff.status !== 0) {
-    process.stderr.write(`FAIL git diff against ${diffFrom} failed: ${diff.stderr}\n`);
-    process.exit(1);
-  }
-
-  const changed = new Set(
-    diff.stdout
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean),
-  );
-
-  for (const { spec, files } of models) {
-    const touched = files.filter((file) => changed.has(file));
-
-    if (touched.length > 0 && !changed.has(spec)) {
-      process.stderr.write(
-        `FAIL ${spec}: modelled code changed (${touched.join(', ')}) without updating ${spec}. ` +
-          `Re-confirm ${spec} against the code and update it in this PR.\n`,
-      );
-      failed = true;
-    }
+    if (changed.has(file) && !changed.has(spec))
+      problems.push(`${file} changed: re-read ${spec} against it, and update the model or its "Last confirmed" line`);
   }
 }
 
-if (!failed) {
-  process.stdout.write(`ok   TLA+ drift check (${models.length} models${baseRef ? `, base ${baseRef}` : ''})\n`);
-}
-
-process.exitCode = failed ? 1 : 0;
+for (const problem of problems) console.error(`FAIL ${problem}`);
+process.exitCode = problems.length > 0 ? 1 : 0;

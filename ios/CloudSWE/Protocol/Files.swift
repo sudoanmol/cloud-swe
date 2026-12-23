@@ -2,8 +2,6 @@ import Foundation
 
 /// `FILE_LIMITS`.
 nonisolated enum FileLimits {
-    /// A directory lists at most this many entries; `truncated` says there were more.
-    static let entries = 1000
     /// A search returns at most this many matches.
     static let matches = 200
     static let query = 200
@@ -12,8 +10,8 @@ nonisolated enum FileLimits {
 }
 
 /// A file or folder in the sandbox's workspace. `path` is relative to the workspace root (`src/index.ts`).
-nonisolated struct FileEntry: Hashable, Sendable, Codable, Identifiable {
-    enum Kind: String, Hashable, Sendable, Codable, CaseIterable {
+nonisolated struct FileEntry: Hashable, Sendable, Decodable, Identifiable {
+    enum Kind: String, Hashable, Sendable, Decodable {
         case file, directory, symlink, other
     }
 
@@ -27,21 +25,21 @@ nonisolated struct FileEntry: Hashable, Sendable, Codable, Identifiable {
 }
 
 /// `GET /v1/sessions/:sessionId/files?path=`: one folder, directories first, then by name.
-nonisolated struct DirectoryListing: Hashable, Sendable, Codable {
+nonisolated struct DirectoryListing: Hashable, Sendable, Decodable {
     let path: String
     let entries: [FileEntry]
     let truncated: Bool
 }
 
 /// `GET …/files/search?query=`: names holding the query, shortest path first.
-nonisolated struct FileSearchResult: Hashable, Sendable, Codable {
+nonisolated struct FileSearchResult: Hashable, Sendable, Decodable {
     let query: String
     let matches: [FileEntry]
     let truncated: Bool
 }
 
 /// `GET …/files/content?path=`: the whole text, or why there is none.
-nonisolated struct FileContent: Hashable, Sendable, Codable {
+nonisolated struct FileContent: Hashable, Sendable, Decodable {
     let path: String
     let size: Int
     let kind: Kind
@@ -52,62 +50,22 @@ nonisolated struct FileContent: Hashable, Sendable, Codable {
         case binary
         /// Over `limit` bytes. No bytes are sent.
         case tooLarge(limit: Int)
-        case unknown(UnknownVariant)
+        case unknown(String)
     }
 
-    private enum CodingKeys: String, CodingKey { case kind, path, size, text, limit }
+    private enum CodingKeys: CodingKey { case kind, path, size, text, limit }
+}
 
-    init(path: String, size: Int, kind: Kind) {
-        self.path = path
-        self.size = size
-        self.kind = kind
-    }
-
+nonisolated extension FileContent {
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         path = try container.decode(String.self, forKey: .path)
         size = try container.decode(Int.self, forKey: .size)
-        let tag = try container.decode(String.self, forKey: .kind)
-        switch tag {
+        switch try container.decode(String.self, forKey: .kind) {
         case "text": kind = .text(try container.decode(String.self, forKey: .text))
         case "binary": kind = .binary
         case "too_large": kind = .tooLarge(limit: try container.decode(Int.self, forKey: .limit))
-        default: kind = .unknown(try UnknownVariant(from: decoder, tag: tag))
+        case let tag: kind = .unknown(tag)
         }
     }
-
-    func encode(to encoder: any Encoder) throws {
-        if case .unknown(let variant) = kind { return try variant.encode(to: encoder) }
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(path, forKey: .path)
-        try container.encode(size, forKey: .size)
-        switch kind {
-        case .text(let text):
-            try container.encode("text", forKey: .kind)
-            try container.encode(text, forKey: .text)
-        case .binary:
-            try container.encode("binary", forKey: .kind)
-        case .tooLarge(let limit):
-            try container.encode("too_large", forKey: .kind)
-            try container.encode(limit, forKey: .limit)
-        case .unknown:
-            break
-        }
-    }
-}
-
-/// `GET …/files?path=` and `GET …/files/content?path=`. The empty path is the workspace root.
-nonisolated struct FilePathQuery: Hashable, Sendable {
-    var path = ""
-
-    var queryItems: [URLQueryItem] {
-        path.isEmpty ? [] : [URLQueryItem(name: "path", value: path)]
-    }
-}
-
-/// `GET …/files/search?query=`: names that hold the query, ignoring case.
-nonisolated struct FileSearchQuery: Hashable, Sendable {
-    var query: String
-
-    var queryItems: [URLQueryItem] { [URLQueryItem(name: "query", value: query)] }
 }

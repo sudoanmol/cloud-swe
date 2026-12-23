@@ -1,45 +1,29 @@
-import Foundation
+import SwiftUI
 
-/// What the Appearance row chooses. The raw value is what the app shell reads from `@AppStorage("appearance")`.
+/// What the Appearance row chooses.
 nonisolated enum SettingsAppearance: String, CaseIterable, Identifiable, Sendable {
     case system
     case light
     case dark
 
     static let storageKey = "appearance"
-    static let defaultValue = SettingsAppearance.system.rawValue
 
-    var id: String { rawValue }
+    var id: Self { self }
+
+    /// Nil follows the system.
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
 
     var title: String {
         switch self {
         case .system: "System"
         case .light: "Light"
         case .dark: "Dark"
-        }
-    }
-}
-
-/// Where the model a new chat starts with is stored. The model picker writes the same three keys, so Settings and New
-/// chat always show one choice.
-nonisolated enum SettingsDefaults {
-    static let providerKey = "defaultProvider"
-    static let modelKey = "defaultModel"
-    static let effortKey = "defaultEffort"
-    static let provider = ModelChoice.standard.provider.rawValue
-    static let model = ModelChoice.standard.id
-    static let effort = ThinkingEffort.default.rawValue
-}
-
-/// The server's messages are written for people and safe to show as they are; these are the app's own for the three
-/// failures that carry no server message.
-nonisolated extension ServiceError {
-    var settingsMessage: String {
-        switch self {
-        case .api(_, let message, _): message
-        case .signedOut: "You're signed out. Sign in again."
-        case .noAnswer: "No connection. Check your network and try again."
-        case .badAnswer: "The server sent an answer the app couldn't read. Try again."
         }
     }
 }
@@ -55,14 +39,6 @@ nonisolated enum EnvironmentRules {
 
     // MARK: Names
 
-    static func variableNameProblem(_ name: String) -> String? {
-        nameProblem(name)
-    }
-
-    static func secretNameProblem(_ name: String) -> String? {
-        nameProblem(name)
-    }
-
     static func environmentNameProblem(_ name: String) -> String? {
         if name.isEmpty { return "Give the environment a name." }
 
@@ -73,7 +49,8 @@ nonisolated enum EnvironmentRules {
         return nil
     }
 
-    private static func nameProblem(_ name: String) -> String? {
+    /// A variable's or a secret's name.
+    static func nameProblem(_ name: String) -> String? {
         if name.isEmpty { return "Give it a name." }
 
         guard name.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_]{0,127}/) != nil else {

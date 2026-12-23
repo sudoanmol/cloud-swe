@@ -15,16 +15,13 @@ import os
 /// copy of it, is dropped, so an answer still on its way to the ended sign-in's stores never keeps that account's rows
 /// for the next one.
 nonisolated struct KeptAnswers: Sendable {
-    enum Name: String {
-        /// The Chats list's first page, as `[SessionSummary]`.
+    enum Name {
+        /// The Chats list's first page.
         case chats
-        case account
-        case picture
-        /// The models each provider offers, as `ListModelsResponse`.
-        case models
-        /// Where each provider's key comes from, as `[ModelCredentialStatus]`.
-        case modelKeys = "model-keys"
-        /// The names only, as `[String]`.
+        case account, picture, models
+        /// Where a provider's key comes from.
+        case modelKey(ModelProvider)
+        /// The names only.
         case environments
     }
 
@@ -69,6 +66,7 @@ nonisolated struct KeptAnswers: Sendable {
     }
 
     private func file(_ name: Name) -> URL? {
-        directory?.appending(path: "\(name.rawValue).json")
+        let title = if case .modelKey(let provider) = name { "model-key-\(provider.rawValue)" } else { "\(name)" }
+        return directory?.appending(path: title + ".json")
     }
 }

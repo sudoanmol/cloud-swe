@@ -1,11 +1,9 @@
 import PhotosUI
 import SwiftUI
 
-/// The message composer docked at the bottom of a chat and on the new-chat screen:
-/// the strips above it (a waiting message, a kept draft, an edit in progress, a notice) and `DSComposerShell`.
-/// The owner places it and gives it the side margins.
+/// The message composer at the bottom of a chat and on the new-chat screen, with the strips above it: a waiting message,
+/// a kept draft, an edit in progress, a notice. The owner gives it the side margins.
 struct ComposerView: View {
-    @Environment(Navigator.self) private var navigator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.followLatest) private var followLatest
     @Environment(\.scenePhase) private var scenePhase
@@ -14,27 +12,19 @@ struct ComposerView: View {
     let context: ComposerContext
     let modelName: String
     let modelEffort: String?
-    let placeholder: String?
+    /// Without one, the box reads "Reply…", or "Steer the agent…" while the agent runs.
+    var placeholder: String?
 
     @State private var isPickingPhotos = false
     @State private var picked: [PhotosPickerItem] = []
 
-    /// `modelName` and `modelEffort` are what the chip shows, such as "Opus 5.6" and "Medium". Without a
-    /// `placeholder`, the box reads "Reply…", or "Steer the agent…" while the agent runs.
-    init(
-        model: ComposerModel, context: ComposerContext, modelName: String, modelEffort: String?, placeholder: String? = nil
-    ) {
-        self.model = model
-        self.context = context
-        self.modelName = modelName
-        self.modelEffort = modelEffort
-        self.placeholder = placeholder
-    }
-
     var body: some View {
         VStack(spacing: DSSpacing.sm) {
             strips
-            shell
+            ComposerBox(
+                model: model, context: context,
+                placeholder: placeholder ?? (context.activeRun == nil ? "Reply…" : "Steer the agent…"),
+                modelName: modelName, modelEffort: modelEffort, isPickingPhotos: $isPickingPhotos)
         }
         .animation(DSMotion.adaptive(reduceMotion: reduceMotion), value: stripIDs)
         // Dictation ends when its composer leaves the screen or the app leaves the foreground, keeping what was
@@ -50,9 +40,16 @@ struct ComposerView: View {
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
             picked = []
-            model.addImages(items.map { item in Self.source(item) })
+            model.addImages(items.map { item in
+                {
+                    guard let data = try await item.loadTransferable(type: Data.self) else {
+                        throw ComposerImageError.unreadable
+                    }
+                    return data
+                }
+            })
         }
-        .alert("Remove what came after?", isPresented: confirmingEdit) {
+        .alert("Remove what came after?", isPresented: Bindable(model).isConfirmingEdit) {
             Button("Remove and send", role: .destructive) {
                 model.confirmEdit(in: context)
                 followLatest()
@@ -75,44 +72,31 @@ struct ComposerView: View {
             SendingLine(sending: sending)
                 .transition(stripTransition)
         }
-        if let notice = notice {
-            DSComposerBannerStrip(error: notice) { model.notice = nil }
-            .transition(stripTransition)
+        if let notice {
+            ComposerStrip(error: notice) { model.notice = nil }
+                .transition(stripTransition)
         }
         if model.edit != nil {
-            DSComposerBannerStrip(
-                kicker: "Editing",
-                leadingSystemImage: "pencil",
-                onDismiss: { model.cancelEditing() }
-            )
-            .transition(stripTransition)
+            ComposerStrip(kicker: "Editing", leadingSystemImage: "pencil") { model.cancelEditing() }
+                .transition(stripTransition)
         }
         if let kept = model.kept {
-            DSComposerBannerStrip(
-                kicker: "Draft kept · Tap to restore", message: kept.summary,
-                onTap: { model.restoreKept() },
-                onDismiss: { model.discardKept() }
+            ComposerStrip(
+                kicker: "Draft kept · Tap to restore", message: kept.summary, onTap: model.restoreKept,
+                onDismiss: model.discardKept
             )
             .accessibilityHint("Puts the kept draft back in the message box")
             .transition(stripTransition)
         }
         ForEach(model.waiting(in: context)) { input in
-            Group {
-                if input.mode.known == .followUp {
-                    DSComposerBannerStrip(
-                        queued: Self.summary(of: input),
-                        onTap: { model.takeBack(input, in: context) },
-                        onSendNow: { model.steerNow(input, in: context) },
-                        onDismiss: { model.discard(input, in: context) }
-                    )
-                } else {
-                    DSComposerBannerStrip(
-                        kicker: "Lands at the next step", message: Self.summary(of: input),
-                        onTap: { model.takeBack(input, in: context) },
-                        onDismiss: { model.discard(input, in: context) }
-                    )
-                }
-            }
+            let isQueued = input.mode.known == .followUp
+            ComposerStrip(
+                kicker: isQueued ? nil : "Lands at the next step",
+                message: ComposerDraft.summary(input.text, images: input.attachments.count),
+                onTap: { model.takeBack(input, in: context) },
+                onSendNow: isQueued ? { model.steerNow(input, in: context) } : nil,
+                onDismiss: { model.discard(input, in: context) }
+            )
             .accessibilityHint("Takes the message back to edit it")
             .transition(stripTransition)
         }
@@ -134,92 +118,6 @@ struct ComposerView: View {
             + [notice, model.edit.map { _ in "edit" }, model.kept.map { _ in "kept" }].compactMap(\.self)
             + model.waiting(in: context).map(\.runId.rawValue)
     }
-
-    // MARK: Shell
-
-    private var shell: some View {
-        shell(mode: model.listening == nil ? .text : .listening(model.wave))
-    }
-
-    private func shell(mode: DSComposerMode) -> some View {
-        DSComposerShell(
-            text: text,
-            placeholder: placeholder ?? model.placeholder(in: context),
-            modelName: modelName,
-            modelEffort: modelEffort,
-            attachments: attachments,
-            mode: mode,
-            trailingAction: model.trailingAction(in: context),
-            onAdd: addPhotos,
-            onModelTap: { navigator.present(.modelPicker) },
-            onVoiceTap: { model.startListening() },
-            onTrailingAction: {
-                let sends = model.trailingAction(in: context) == .sendEnabled && model.edit == nil
-                model.tapTrailing(in: context)
-                if sends { followLatest() }
-            },
-            sendChoices: sendChoices,
-            onRemoveAttachment: { model.removeImage(AttachmentID($0)) },
-            onCancelVoice: { model.cancelListening() },
-            onConfirmVoice: { Task { await model.finishListening() } }
-        )
-        // While a new chat takes the message, nothing in the box can be changed.
-        .disabled(model.isSubmitting)
-    }
-
-    /// What holding Send offers while a tap would steer: steer now, or wait for the end of the turn.
-    private var sendChoices: [DSComposerSendChoice] {
-        guard model.offersSendChoice(in: context) else { return [] }
-        return [
-            DSComposerSendChoice(title: "Steer now", subtitle: "Lands at the agent's next step") {
-                model.send(in: context)
-                followLatest()
-            },
-            DSComposerSendChoice(title: "Queue", subtitle: "Runs after this turn") {
-                model.send(in: context, queueing: true)
-                followLatest()
-            },
-        ]
-    }
-
-    /// While listening the box shows what was heard and can't be typed in.
-    private var text: Binding<String> {
-        Binding(
-            get: { model.listening?.fullText ?? model.text },
-            set: { if model.listening == nil { model.text = $0 } }
-        )
-    }
-
-    private var attachments: [DSComposerAttachment] {
-        model.images.enumerated().map { index, image in
-            let label = image.state == .failed ? "Image \(index + 1), couldn't be read" : "Image \(index + 1)"
-            return DSComposerAttachment(
-                id: image.id.rawValue, label: label, image: image.thumbnail.map { Image(uiImage: $0) })
-        }
-    }
-
-
-    private var confirmingEdit: Binding<Bool> {
-        Binding(get: { model.isConfirmingEdit }, set: { model.isConfirmingEdit = $0 })
-    }
-
-    private func addPhotos() {
-        if model.imageRoom > 0 { isPickingPhotos = true }
-    }
-
-    private static func source(_ item: PhotosPickerItem) -> ComposerImageSource {
-        {
-            guard let data = try await item.loadTransferable(type: Data.self) else { throw ComposerImageError.unreadable }
-            return data
-        }
-    }
-
-    private static func summary(of input: PendingInput) -> String {
-        ComposerDraft(
-            text: input.text,
-            images: input.attachments.map { ComposerImage(id: $0, state: .loading) }
-        ).summary
-    }
 }
 
 /// A message on its way: a small spinner and where it is. A plain system-styled line.
@@ -239,5 +137,86 @@ private struct SendingLine: View {
         .padding(.horizontal, DSSpacing.md)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(sending.line) \(sending.text)")
+    }
+}
+
+/// A glass strip over the composer: a queued message, a kept draft, an edit under way, or an error, which is shown in
+/// full beside a warning mark.
+private struct ComposerStrip: View {
+    /// Something didn't work.
+    var error: String?
+    /// The small label over the text. A message waiting in the queue has none.
+    var kicker: String?
+    var message: String?
+    var leadingSystemImage: String?
+    var onTap: (() -> Void)?
+    /// Sends a queued message now.
+    var onSendNow: (() -> Void)?
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: DSSpacing.sm) {
+            Group {
+                if let onTap {
+                    Button(action: onTap) { label }
+                        .buttonStyle(.plain)
+                } else {
+                    label
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let onSendNow {
+                iconButton("arrow.up", tint: DSColor.accent, label: "Steer now", action: onSendNow)
+            }
+            iconButton("xmark", tint: DSColor.textSecondary, label: dismissLabel, action: onDismiss)
+        }
+        .padding(.vertical, DSSpacing.xs)
+        .padding(.leading, DSSpacing.lg)
+        .padding(.trailing, DSSpacing.sm)
+        .dsGlassSurface(in: .rect(cornerRadius: DSRadius.card, style: .continuous), docked: true)
+    }
+
+    private var label: some View {
+        HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
+            if let icon = error == nil ? leadingSystemImage : "exclamationmark.triangle" {
+                DSSymbol(name: icon, size: 16, tint: error == nil ? DSColor.accent : DSColor.statusError)
+            }
+
+            VStack(alignment: .leading, spacing: DSSpacing.xs) {
+                if let kicker {
+                    Text(kicker)
+                        .dsSectionHeaderStyle()
+                        .lineLimit(1)
+                }
+                if let text = error ?? message {
+                    Text(text)
+                        .font(DSType.detail)
+                        .foregroundStyle(DSColor.textPrimary)
+                        .lineSpacing(2)
+                        .lineLimit(error == nil ? 2 : nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(.vertical, DSSpacing.sm)
+        .contentShape(Rectangle())
+    }
+
+    private var dismissLabel: String {
+        if let kicker { return "Dismiss \(kicker.lowercased())" }
+        return error == nil ? "Remove queued message" : "Dismiss error"
+    }
+
+    private func iconButton(
+        _ systemName: String, tint: Color, label: String, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            DSSymbol(name: systemName, size: 13, weight: .bold, tint: tint)
+                .frame(width: DSSize.minTapTarget, height: DSSize.minTapTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }

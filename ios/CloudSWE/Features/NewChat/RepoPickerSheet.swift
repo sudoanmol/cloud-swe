@@ -5,7 +5,7 @@ import SwiftUI
 /// list is read when the sheet opens. The field filters both lists as it is typed.
 struct RepoPickerSheet: View {
     let sessions: SessionListStore
-    let repositories: RepositoriesStore
+    let repositories: RemoteList<AccessibleRepository>
     @Binding var selection: RepoChoice?
 
     @Environment(\.dismiss) private var dismiss
@@ -17,10 +17,8 @@ struct RepoPickerSheet: View {
         let filter = RepoQuery(text)
         VStack(spacing: DSSpacing.lg) {
             DSSheetHeader(title: "Repository", showsGrabber: false) {
-                DSGlassCircleButton(.back, appearance: .subtle) { dismiss() }
-            } trailing: {
-                EmptyView()
-            }
+                DSGlassCircleButton(icon: .back, appearance: .subtle) { dismiss() }
+            } trailing: {}
                 .padding(.horizontal, DSSpacing.screenMargin)
                 .padding(.top, DSSpacing.xl)
 
@@ -42,24 +40,13 @@ struct RepoPickerSheet: View {
         .task {
             if sessions.chats.state.value == nil { await sessions.chats.refresh() }
         }
-        .task { await repositories.repositories.refresh() }
-    }
-
-    /// The recent repositories the field keeps.
-    private func recentMatches(_ filter: RepoQuery) -> [RepoChoice] {
-        RepoChoice.recent(from: sessions.chats.rows + sessions.archived.rows).filter { filter.matches($0) }
-    }
-
-    /// The reachable repositories the field keeps, less the ones `Recent` already shows.
-    private func repositoryMatches(_ filter: RepoQuery, besides recent: [RepoChoice]) -> [AccessibleRepository] {
-        let shown = Set(recent.map(\.id))
-        return AccessibleRepository.matching(filter, in: repositories.repositories.rows).filter { !shown.contains($0.id) }
+        .task { await repositories.refresh() }
     }
 
     /// Pull to refresh reads both lists again.
     private func load() async {
         async let chats: Void = sessions.chats.refresh()
-        async let repos: Void = repositories.repositories.refresh()
+        async let repos: Void = repositories.refresh()
         _ = await (chats, repos)
     }
 
@@ -122,110 +109,65 @@ struct RepoPickerSheet: View {
     }
 
     /// What the field keeps, or everything while it is empty: what was pasted when it isn't in a list, then `Recent`,
-    /// then the reachable repositories.
+    /// then the other repositories the GitHub App can reach.
     @ViewBuilder private func results(_ filter: RepoQuery) -> some View {
-        let recent = recentMatches(filter)
-        let others = repositoryMatches(filter, besides: recent)
+        let recent = RepoChoice.recent(from: sessions.chats.rows + sessions.archived.rows).filter(filter.matches)
+        let others = AccessibleRepository.matching(filter, in: repositories.rows)
+            .filter { repo in !recent.contains { $0.id == repo.id } }
         if let pasted = filter.pasted, !recent.contains(where: { $0.id == pasted.id }),
             !others.contains(where: { $0.id == pasted.id }) {
-            DSGroupedCard {
-                RepoRow(
-                    title: pasted.title, subtitle: pasted.owner, systemImage: "folder",
-                    isSelected: selection?.id == pasted.id
-                ) { choose(pasted) }
-            }
+            DSGroupedCard { row(pasted, isLast: true) }
         }
         recents(recent, filter: filter)
         reachable(others)
-        if !filter.isEmpty, filter.pasted == nil, recent.isEmpty, others.isEmpty,
-            repositories.repositories.state.value != nil {
-            Text("No repository matches")
-                .font(DSType.footnote)
-                .foregroundStyle(DSColor.textSecondary)
-                .padding(.horizontal, DSSpacing.lg)
+        if !filter.isEmpty, filter.pasted == nil, recent.isEmpty, others.isEmpty, repositories.state.value != nil {
+            note("No repository matches")
         }
     }
 
     @ViewBuilder private func recents(_ repos: [RepoChoice], filter: RepoQuery) -> some View {
         switch sessions.chats.state {
         case .loading:
-            if filter.isEmpty {
-                section("Recent") {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, minHeight: DSSize.rowHeight)
-                        .accessibilityLabel("Loading recent repositories")
-                }
-            }
+            if filter.isEmpty { loading("Recent", label: "Loading recent repositories") }
         case .failed(let error):
-            VStack(alignment: .leading, spacing: DSSpacing.sm) {
-                DSBannerCard(ComposerModel.message(for: error), style: .error(systemImage: "exclamationmark.triangle"))
-                DSSecondaryButton("Try again", style: .outlined) {
-                    Task { await sessions.chats.refresh() }
-                }
-            }
+            failed(error.sentence) { await sessions.chats.refresh() }
         case .loaded:
             if !repos.isEmpty {
                 section("Recent") {
-                    ForEach(repos) { repo in
-                        RepoRow(
-                            title: repo.title, subtitle: repo.owner,
-                            systemImage: "folder", isSelected: selection?.id == repo.id,
-                            showsSeparator: repo.id != repos.last?.id
-                        ) { choose(repo) }
-                    }
+                    ForEach(repos) { row($0, isLast: $0.id == repos.last?.id) }
                 }
             }
         }
     }
 
-    /// Every repository the GitHub App can reach. A failed read says so and leaves the field and `Recent` to use.
+    /// A failed read says so and leaves the field and `Recent` to use.
     @ViewBuilder private func reachable(_ repos: [AccessibleRepository]) -> some View {
-        let list = repositories.repositories
-        switch list.state {
+        switch repositories.state {
         case .loading:
-            section("Repositories") {
-                ProgressView()
-                    .frame(maxWidth: .infinity, minHeight: DSSize.rowHeight)
-                    .accessibilityLabel("Loading repositories")
-            }
+            loading("Repositories", label: "Loading repositories")
         case .failed(let error):
-            VStack(alignment: .leading, spacing: DSSpacing.sm) {
-                DSBannerCard(
-                    "Couldn't load your repositories",
-                    subtitle: error.settingsMessage,
-                    style: .error(systemImage: "exclamationmark.triangle"))
-                DSSecondaryButton("Try again", style: .outlined) {
-                    Task { await list.refresh() }
-                }
-            }
+            failed("Couldn't load your repositories", why: error.sentence) { await repositories.refresh() }
         case .loaded(let all):
             if all.isEmpty {
-                Text("The GitHub App can't reach any repositories yet.")
-                    .font(DSType.footnote)
-                    .foregroundStyle(DSColor.textSecondary)
-                    .padding(.horizontal, DSSpacing.lg)
+                note("The GitHub App can't reach any repositories yet.")
             } else if !repos.isEmpty {
                 section("Repositories") {
                     LazyVStack(spacing: 0) {
-                        ForEach(repos) { repo in
-                            RepoRow(
-                                title: repo.choice.title,
-                                subtitle: repo.isPrivate ? "\(repo.choice.owner) · Private" : repo.choice.owner,
-                                systemImage: repo.isPrivate ? "lock" : "folder",
-                                isSelected: selection?.id == repo.id,
-                                showsSeparator: repo.id != repos.last?.id
-                            ) { choose(repo.choice) }
-                        }
+                        ForEach(repos) { row($0.choice, isPrivate: $0.isPrivate, isLast: $0.id == repos.last?.id) }
                     }
                 }
             }
-            if list.failure != nil {
-                Text("Couldn't refresh the list. Showing the last one.")
-                    .font(DSType.footnote)
-                    .foregroundStyle(DSColor.textSecondary)
-                    .padding(.horizontal, DSSpacing.lg)
+            if repositories.failure != nil {
+                note("Couldn't refresh the list. Showing the last one.")
             }
         }
+    }
+
+    private func row(_ repo: RepoChoice, isPrivate: Bool = false, isLast: Bool) -> some View {
+        RepoRow(
+            title: repo.title, subtitle: isPrivate ? "\(repo.owner) · Private" : repo.owner,
+            systemImage: isPrivate ? "lock" : "folder", isSelected: selection?.id == repo.id, showsSeparator: !isLast
+        ) { choose(repo) }
     }
 
     private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
@@ -233,6 +175,30 @@ struct RepoPickerSheet: View {
             DSSectionHeader(title, alignment: .flush)
             DSGroupedCard { content() }
         }
+    }
+
+    private func loading(_ title: String, label: String) -> some View {
+        section(title) {
+            ProgressView()
+                .frame(maxWidth: .infinity, minHeight: DSSize.rowHeight)
+                .accessibilityLabel(label)
+        }
+    }
+
+    private func failed(
+        _ title: String, why: String? = nil, retry: @escaping () async -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            DSBannerCard(title: title, subtitle: why, style: .error(systemImage: "exclamationmark.triangle"))
+            DSSecondaryButton(title: "Try again", style: .outlined) { Task { await retry() } }
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(DSType.footnote)
+            .foregroundStyle(DSColor.textSecondary)
+            .padding(.horizontal, DSSpacing.lg)
     }
 }
 

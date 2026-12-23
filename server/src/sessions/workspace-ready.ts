@@ -1,23 +1,55 @@
+import { backgroundOfDeletedSandbox, endCommandsOfDeletedSandbox } from '../commands/background.ts';
+import { NOTICE_LIMIT, type StoredSession } from '../core/session-store.ts';
+import type { ToolHost } from '../core/tool-host.ts';
+import { branchSuffix } from '../git/repos.ts';
+import { type ApiFailure, failure } from '../lib/errors.ts';
+
 /**
- * Path: server/src/sessions/workspace-ready.ts
- * Used by: server/src/sessions/controller.ts.
- * Purpose: Makes a session's sandbox usable before a message is admitted: resumes a stopped one, or replaces a deleted one with a new empty sandbox and queues a notice for the model.
+ * The text the model sees once after its sandbox was deleted and replaced.
+ * `repos` describes the repositories and session branches known before the deletion, one per line, and `background`
+ * the background commands that were running in it, which ended with it.
  */
+export function sandboxReplacedNotice(repos: readonly string[], background: readonly string[] = []): string {
+  const ended =
+    background.length === 0
+      ? ''
+      : `\n\nThese background commands were running and ended with the old sandbox; they were not restarted:\n${background
+          .slice(0, 8)
+          .map((command) => `- ${command.slice(0, 200)}`)
+          .join('\n')}`;
 
-import type { StoredSession } from '@cloud-swe/protocol/storage';
+  // An oversized notice would block every later message, so the list gets what the fixed text leaves, with a margin.
+  let room = NOTICE_LIMIT - 1500 - ended.length;
 
-import { type ApiFailure, failure } from '../errors.ts';
-import { branchSuffix } from '../repos.ts';
-import { backgroundOfDeletedSandbox } from '../sandbox/background.ts';
-import { endCommandsOfDeletedSandbox } from '../sandbox/command-lifecycle.ts';
-import type { ToolHost } from '../sandbox/host.ts';
-import { sandboxReplacedNotice } from './notice.ts';
+  const listed = repos
+    .values()
+    .filter((repo) => (room -= repo.length + 3) >= 0)
+    .map((repo) => `- ${repo}`)
+    .toArray();
 
+  const omitted = repos.length - listed.length;
+
+  const known =
+    repos.length === 0
+      ? ''
+      : `\n\nRepositories and session branches known before the deletion:\n${listed.join('\n')}${omitted > 0 ? `\n- and ${omitted} more` : ''}`;
+
+  return (
+    'Your previous sandbox was deleted after a long period of inactivity and this is a new, empty one. ' +
+    'Earlier file edits in this conversation no longer exist here. ' +
+    'Check for pushed work and re-clone it before continuing. ' +
+    "If you can't find the work, tell the user what's gone and ask where to go next instead of guessing." +
+    known +
+    ended
+  );
+}
+
+/** Gives the session a new, empty sandbox in place of its deleted one, or says why it can't have one. */
 async function replaceWorkspace(host: ToolHost, session: StoredSession) {
   const { store, workspaces } = host;
   const replaced = await workspaces.replace(session.id, session.workspace.id);
 
-  if (!replaced.ok) return replaced;
+  if (typeof replaced === 'string') return replaced;
 
   const repos = store
     .repos()
@@ -27,22 +59,22 @@ async function replaceWorkspace(host: ToolHost, session: StoredSession) {
     (row) => `${row.command} (background command ${row.id})`,
   );
 
-  store.rebindWorkspace(replaced.workspaceId, sandboxReplacedNotice(repos, background));
+  store.rebindWorkspace(replaced.id, sandboxReplacedNotice(repos, background));
   // The new sandbox has none of the old one's processes, background commands included.
   endCommandsOfDeletedSandbox(host);
 
-  return replaced;
+  return undefined;
 }
 
 /** Undefined once the sandbox is usable, else the error to answer the message with. */
 export async function readyWorkspace(host: ToolHost): Promise<ApiFailure | undefined> {
   const session = host.store.requireSession();
   const resumed = await host.workspaces.resume(session.id, session.workspace.id);
-  const result = resumed.ok || resumed.reason !== 'expired' ? resumed : await replaceWorkspace(host, session);
+  const refused = resumed === 'expired' ? await replaceWorkspace(host, session) : resumed;
 
-  if (result.ok) return undefined;
+  if (!refused) return undefined;
 
-  return result.reason === 'limit'
+  return refused === 'limit'
     ? failure('sandbox_limit_reached', { limit: host.env.MAX_SANDBOXES })
     : failure('sandbox_not_ready');
 }

@@ -8,45 +8,42 @@ struct CodeViewerPayloadTests {
         try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
     }
 
-    @Test func writesEveryMissingValueAsNull() async throws {
-        let binary = CodeDiffFile(path: "assets/logo.png", oldPath: nil, status: "added", added: nil, removed: nil, binary: true, patch: nil, patchTruncated: false)
-        let payload = try object(await CodeViewerPayload.diff([binary], footer: nil, strings: .standard))
+    @Test func leavesOutEveryMissingValue() async throws {
+        let binary = CodeDiffFile(path: "assets/logo.png", added: nil, removed: nil, binary: true, patch: nil)
+        let payload = try object(await CodeViewerPayload.diff([binary]))
         let file = try #require((payload["files"] as? [[String: Any]])?.first)
-        for key in ["oldPath", "added", "removed", "patch", "language"] {
-            #expect(file[key] is NSNull, "\(key) should be null")
-        }
-        #expect(payload["footer"] is NSNull)
+        #expect(Set(file.keys) == ["path", "binary", "patchTruncated"])
+        #expect(Set(payload.keys) == ["files"])
     }
 
-    @Test func carriesTheServerFieldsAndTheLanguage() async throws {
-        let renamed = CodeDiffFile(
-            path: "src/session.ts", oldPath: "src/auth.ts", status: "renamed", added: 2, removed: 1, binary: false,
-            patch: "diff --git a/src/auth.ts b/src/session.ts\n", patchTruncated: true)
-        let payload = try object(await CodeViewerPayload.diff([renamed], footer: "Showing the first 1,000 changed files.", strings: .standard))
+    @Test func carriesTheServerFields() async throws {
+        let cut = CodeDiffFile(
+            path: "src/session.ts", added: 2, removed: 1, patch: "diff --git a/src/auth.ts b/src/session.ts\n",
+            patchTruncated: true)
+        let payload = try object(
+            await CodeViewerPayload.diff([cut], footer: "Showing the first 1,000 changed files."))
         let file = try #require((payload["files"] as? [[String: Any]])?.first)
         #expect(file["path"] as? String == "src/session.ts")
-        #expect(file["oldPath"] as? String == "src/auth.ts")
         #expect(file["added"] as? Int == 2)
         #expect(file["removed"] as? Int == 1)
+        #expect(file["binary"] as? Bool == false)
+        #expect(file["patch"] as? String == "diff --git a/src/auth.ts b/src/session.ts\n")
         #expect(file["patchTruncated"] as? Bool == true)
-        #expect(file["language"] as? String == "typescript")
         #expect(payload["footer"] as? String == "Showing the first 1,000 changed files.")
-        #expect(payload["notShown"] as? String == CodeViewerPayload.Strings.standard.notShown)
     }
 
     /// Text that looks like markup or script stays a JSON string: the page never parses it as HTML.
     @Test func keepsTextAsData() async throws {
         let text = "</script><script>alert(1)</script>\n\"quoted\" \\ back\u{2028}line"
-        let payload = try object(await CodeViewerPayload.file(path: "a.html", text: text, highlight: nil))
+        let payload = try object(await CodeViewerPayload.file(path: "a.html", text: text))
         #expect(payload["text"] as? String == text)
-        #expect(payload["highlight"] is NSNull)
-        #expect(payload["language"] as? String == "html")
+        #expect(payload["path"] as? String == "a.html")
+        #expect(payload["highlight"] == nil)
     }
 
     @Test func writesTheHighlightedRange() async throws {
         let payload = try object(await CodeViewerPayload.file(path: "a.ts", text: "", highlight: 42...46))
-        let range = try #require(payload["highlight"] as? [String: Int])
-        #expect(range == ["start": 42, "end": 46])
+        #expect(payload["highlight"] as? [Int] == [42, 46])
     }
 
     @Test func readsThePageEvents() {
@@ -59,5 +56,14 @@ struct CodeViewerPayloadTests {
         #expect(CodeViewerEvent(message: ["type": "toggle"]) == nil)
         #expect(CodeViewerEvent(message: ["type": "unknown"]) == nil)
         #expect(CodeViewerEvent(message: "loaded") == nil)
+    }
+
+    /// A dictionary's order changes from one encoder to the next, so an unsorted payload would be sent again.
+    @Test func theSameContentEncodesToTheSameText() async throws {
+        let payload = try await CodeViewerPayload.file(path: "a.ts", text: "let a = 1", highlight: 1...2)
+        let keys = ["\"highlight\"", "\"path\"", "\"text\""]
+        let places = try keys.map { try #require(payload.range(of: $0)).lowerBound }
+        #expect(places == places.sorted())
+        #expect(try await CodeViewerPayload.file(path: "a.ts", text: "let a = 1", highlight: 1...2) == payload)
     }
 }

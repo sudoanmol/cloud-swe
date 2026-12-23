@@ -8,20 +8,20 @@ import Testing
 
     @Test func invalidAndOverlongVariableNamesAreRefused() {
         for invalid in ["", "1ABC", "API-KEY", "API KEY", "API.KEY", "API_KEY\n"] {
-            #expect(EnvironmentRules.variableNameProblem(invalid) != nil)
+            #expect(EnvironmentRules.nameProblem(invalid) != nil)
         }
-        #expect(EnvironmentRules.variableNameProblem(String(repeating: "A", count: 128)) == nil)
-        #expect(EnvironmentRules.variableNameProblem(String(repeating: "A", count: 129)) != nil)
+        #expect(EnvironmentRules.nameProblem(String(repeating: "A", count: 128)) == nil)
+        #expect(EnvironmentRules.nameProblem(String(repeating: "A", count: 129)) != nil)
     }
 
     @Test(arguments: EnvironmentRules.reservedNames)
     func reservedNamesAreRefused(_ name: String) {
-        #expect(EnvironmentRules.variableNameProblem(name) != nil)
+        #expect(EnvironmentRules.nameProblem(name) != nil)
     }
 
     @Test func theCloudSWEPrefixIsRefused() {
-        #expect(EnvironmentRules.variableNameProblem("CLOUD_SWE_TOKEN") != nil)
-        #expect(EnvironmentRules.variableNameProblem("cloud_swe_token") == nil)
+        #expect(EnvironmentRules.nameProblem("CLOUD_SWE_TOKEN") != nil)
+        #expect(EnvironmentRules.nameProblem("cloud_swe_token") == nil)
     }
 
     @Test func invalidAndOverlongEnvironmentNamesAreRefused() {

@@ -6,10 +6,10 @@
 
   Code it stands for:
     server/src/sessions/create.ts      the admission of a session's sandbox
-    server/src/workspaces/provision.ts a replacement's admission, provisioning, the provisioning marker
-    server/src/workspaces/lifecycle.ts inspect, resume, keep-alive, client activity
-    server/src/workspaces/sweep.ts     the delete sweep
-    server/src/workspaces/store.ts     runningCount (what the cap counts), changeWorkspace, adoptWorkspace
+    server/src/sandboxes/provision.ts  a replacement's admission, provisioning, the provisioning marker
+    server/src/sandboxes/lifecycle.ts  inspect, resume, keep-alive, client activity
+    server/src/sandboxes/sweep.ts      the delete sweep
+    server/src/sandboxes/store.ts      runningCount (what the cap counts), changeWorkspace, adoptWorkspace
 
   What one step is. The server is one process, and SQLite answers it synchronously, so nothing else
   runs in the code between two provider calls: that code is one step here. A provider call is always
@@ -27,8 +27,7 @@
     - The provider's `starting` state. inspect() writes it as running with no cap check, and wake()
       skips claim() for it; here it is live = running, which a resume reads the same way.
 
-  The first five switches each bring back a bug this model found (2026-11-29 and 30) and the
-  code has since fixed. LateRequests and RenewResumes are guesses about the provider that the cap
+  The first five switches each bring back a bug this model found and the code has since fixed. LateRequests and RenewResumes are guesses about the provider that the cap
   depends on; the E2B live test checks that setTimeout leaves a paused sandbox paused.
   SandboxCallResumes is true of E2B and not fixed: there the cap can still be passed by one for
   each sandbox that pauses under a run's own call, under an app read of background output that
@@ -39,14 +38,11 @@
   SandboxCap.cfg takes about half a minute with two boxes (12 million states). Three boxes with
   Max = 2 take far longer; run them by hand.
 
-  Last confirmed against the code on 2026-12-21, when the server left Cloudflare for one process over
-  SQLite. The Catalog's alarm became an hourly job and its input gate the synchronous transactions
-  above; every guard and the order of every write stayed. Restart is new: a Durable Object could be
-  evicted in the same way, and no model said so. Earlier (2026-12-14): ResumeApply checks the cap for a
-  resume that read the box stopped only when its entry is stored stopped, as takeSlot() does, and
-  RenewSend also covers the final keep-alive tick, which renews an entry stored stopped. Earlier
-  (2026-12-03): client activity wakes a stopped sandbox through resume(), under the cap, reads, then
-  renews its deadline (RenewSend, RenewLands).
+  Last confirmed against the code on 2026-12-22. ResumeApply checks the cap for a resume that read the
+  box stopped only when its entry is stored stopped, as takeSlot() does. RenewSend also covers a
+  run's final keep-alive tick, which renews an entry stored stopped.
+  Provisioning is Workspaces.ensure(): the intent and its marker are written in the admission's
+  transaction, then come holdSlot(), the provider's create and adoptWorkspace().
 *)
 EXTENDS Naturals, FiniteSets
 
@@ -202,7 +198,7 @@ Expire(b) ==
   /\ live' = [live EXCEPT ![b] = "deleted"]
   /\ UNCHANGED <<renew, stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
-\* e2bSandbox(): every call connects, and connecting resumes. The server makes these calls for a
+\* openSandbox(): every call connects, and connecting resumes. The server makes these calls for a
 \* run's tools and command polls, with a binding it got while the sandbox ran, and for the app's
 \* reads: background output right after a fresh look found it running, and files and
 \* changes right after client activity woke it. The step needs no run, so it covers an idle
@@ -381,7 +377,7 @@ KeepFails(b) ==
   /\ rseen' = TouchResume(b)
   /\ UNCHANGED <<renew, live, stored, marker, create, resume, rsnap, req, probe, psnap, sweep>>
 
----- \* clientActivity(): the app reads files or changes
+---- \* whileActive(): the app reads files or changes
 
 \* Its resume() is ResumeStart and the steps after it, as for a message: a stopped entry comes back
 \* only under the cap, and no run starts. The read runs (a SandboxCall) and then sets the deadline to

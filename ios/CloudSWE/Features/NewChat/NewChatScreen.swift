@@ -4,7 +4,7 @@ import SwiftUI
 /// holds the first message and the model chip. It is a sheet's content. Sending closes it at once and shows the chat
 /// while it starts (`StartingChatHost`); a refusal opens it again with the draft and the reason.
 struct NewChatScreen: View {
-    @Bindable var model: NewChatModel
+    let model: NewChatModel
 
     @Environment(Navigator.self) private var navigator
     @Environment(\.dismiss) private var dismiss
@@ -20,16 +20,14 @@ struct NewChatScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             DSSheetHeader(title: "New chat", showsGrabber: false) {
-                DSGlassCircleButton(.close, appearance: .subtle) { dismiss() }
-            } trailing: {
-                EmptyView()
-            }
+                DSGlassCircleButton(icon: .close, appearance: .subtle) { dismiss() }
+            } trailing: {}
                 .padding(.horizontal, DSSpacing.screenMargin)
                 .padding(.top, DSSpacing.xl)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: DSSpacing.lg) {
-                    NewChatChips(model: model, onRepo: { navigator.present(.repoPicker) }, onBranch: nameBranch)
+                    NewChatChips(model: model, onRepo: { navigator.open(.repoPicker) }, onBranch: nameBranch)
                         .disabled(model.inFlight != nil)
 
                     if let branchProblem {
@@ -39,7 +37,7 @@ struct NewChatScreen: View {
                             .padding(.horizontal, DSSpacing.screenMargin)
                     }
                     if model.modelKeys.needsKey(modelChoice.provider) {
-                        MissingKeyBanner(provider: modelChoice.provider, action: addKey)
+                        MissingKeyBanner(provider: modelChoice.provider)
                             .padding(.horizontal, DSSpacing.screenMargin)
                     }
                     // At accessibility sizes a docked composer fills the sheet and covers all of the above.
@@ -68,7 +66,7 @@ struct NewChatScreen: View {
             Button("Default branch") { model.branch = nil }
             Button("Cancel", role: .cancel) {}
         }
-        .task { await model.catalogue.refresh() }
+        .task { await model.catalogue.answer.refresh() }
         .task { await model.modelKeys.refresh() }
         .task { await model.environments.environments.refresh() }
     }
@@ -111,25 +109,20 @@ struct NewChatScreen: View {
             branchProblem = "“\(name)” isn't a valid branch name."
         }
     }
-
-    /// The API key screen is pushed on the tab, which closes this sheet. The draft and the choices are kept.
-    private func addKey() {
-        navigator.open(.apiKey(modelChoice.provider))
-    }
 }
 
-/// The missing-key banner: a chat can't start without a key for its model's provider, and the whole banner is the way to add one.
+/// A chat can't start without a key for its model's provider, and the whole banner is the way to add one. The key
+/// screen is pushed on the tab, which closes New chat; its draft and choices are kept.
 private struct MissingKeyBanner: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let provider: ModelProvider
-    let action: () -> Void
+
+    @Environment(Navigator.self) private var navigator
 
     var body: some View {
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DSSpacing.sm))
-            : AnyLayout(HStackLayout(spacing: DSSpacing.sm))
-        Button(action: action) {
-            layout {
+        Button {
+            navigator.open(.apiKey(provider))
+        } label: {
+            DSAdaptiveRow {
                 Image(systemName: "key")
                     .font(DSType.body)
                     .accessibilityHidden(true)
@@ -141,8 +134,7 @@ private struct MissingKeyBanner: View {
                     .font(DSType.detailStrong)
             }
             .foregroundStyle(DSColor.statusNeedsYouText)
-            .padding(.horizontal, DSSpacing.md)
-            .padding(.vertical, DSSpacing.md)
+            .padding(DSSpacing.md)
             .frame(minHeight: DSSize.minTapTarget)
             .background(DSColor.statusNeedsYouSoft, in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous))
             .contentShape(Rectangle())

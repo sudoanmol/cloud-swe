@@ -1,7 +1,7 @@
 import Foundation
 
 /// One conversation of one session: the pair every conversation route is addressed by.
-nonisolated struct ConversationRef: Hashable, Sendable {
+nonisolated struct ConversationRef: Codable, Hashable, Sendable {
     let session: SessionID
     let conversation: ConversationID
 }
@@ -21,6 +21,22 @@ nonisolated enum ServiceError: Error, Hashable, Sendable {
     /// The server's code, when it is one this app knows.
     var code: ApiErrorCode? {
         if case .api(let code, _, _) = self { code.known } else { nil }
+    }
+
+    /// A `CloudService` throws only `ServiceError`, or `CancellationError`, which callers handle first; anything else
+    /// counts as an unreadable answer.
+    init(thrown error: any Error) {
+        self = error as? ServiceError ?? .badAnswer(status: 0)
+    }
+
+    /// What a screen says about the failure.
+    var sentence: String {
+        switch self {
+        case .api(_, let message, _): message
+        case .signedOut: "You're signed out. Sign in again."
+        case .noAnswer: "No connection. Check your network and try again."
+        case .badAnswer: "The server sent an answer the app couldn't read. Try again."
+        }
     }
 }
 
@@ -49,7 +65,7 @@ nonisolated struct AttachmentBytes: Hashable, Sendable {
 /// The two reads a conversation's transcript is built from: the stream, whose first event is a snapshot, and older
 /// pages. `ConversationStore` needs nothing else, so its tests script only these.
 nonisolated protocol ConversationFeed: Sendable {
-    func history(of conversation: ConversationRef, _ query: PageQuery) async throws -> HistoryResponse
+    func history(of conversation: ConversationRef, before cursor: Cursor) async throws -> HistoryResponse
     /// The conversation's events until the connection ends. The stream finishes by throwing when the connection
     /// drops or the server closes it; it never reconnects by itself. `ConversationStore` decides when and how.
     func events(of conversation: ConversationRef, resume: StreamResume) -> AsyncThrowingStream<StreamMessage, any Error>
@@ -63,8 +79,8 @@ nonisolated protocol ConversationFeed: Sendable {
 nonisolated protocol CloudService: ConversationFeed {
     // Sessions
     func createSession(_ request: CreateSessionRequest) async throws -> CreateSessionResponse
-    func sessions(_ query: ListSessionsQuery) async throws -> ListSessionsResponse
-    func searchSessions(_ query: SearchSessionsQuery) async throws -> SearchSessionsResponse
+    func sessions(archived: Bool, after cursor: Cursor?) async throws -> ListSessionsResponse
+    func searchSessions(_ query: String, after cursor: Cursor?) async throws -> SearchSessionsResponse
     func session(_ id: SessionID) async throws -> Session
     func updateSession(_ id: SessionID, _ request: UpdateSessionRequest) async throws -> Session
     func archiveSession(_ id: SessionID) async throws -> Session
@@ -73,7 +89,7 @@ nonisolated protocol CloudService: ConversationFeed {
     // One conversation
     func submitMessage(_ request: SubmitMessageRequest, to conversation: ConversationRef) async throws -> OperationReceipt
     func cancelRun(_ request: CancelRunRequest, in conversation: ConversationRef) async throws -> CancelRunResponse
-    func compact(_ request: CompactRequest, in conversation: ConversationRef) async throws
+    func compact(_ conversation: ConversationRef) async throws
     func rewind(_ request: RewindRequest, in conversation: ConversationRef) async throws -> RewindReceipt
 
     // Requests from the agent
@@ -84,16 +100,16 @@ nonisolated protocol CloudService: ConversationFeed {
 
     // Background commands
     func backgroundOutput(
-        of command: BackgroundCommandID, in session: SessionID, _ query: BackgroundOutputQuery
+        of command: BackgroundCommandID, in session: SessionID, from offset: Int
     ) async throws -> BackgroundOutput
     func stopBackgroundCommand(_ command: BackgroundCommandID, in session: SessionID) async throws -> BackgroundCommand
 
     // Files and changes. A read wakes a sleeping sandbox and costs money: call on open and on pull to refresh only.
-    func files(in session: SessionID, _ query: FilePathQuery) async throws -> DirectoryListing
-    func searchFiles(in session: SessionID, _ query: FileSearchQuery) async throws -> FileSearchResult
-    func fileContent(in session: SessionID, _ query: FilePathQuery) async throws -> FileContent
+    func files(in session: SessionID, path: String) async throws -> DirectoryListing
+    func searchFiles(in session: SessionID, for query: String) async throws -> FileSearchResult
+    func fileContent(in session: SessionID, path: String) async throws -> FileContent
     func changes(in session: SessionID, _ query: ChangesQuery) async throws -> Changes
-    func gitRefs(in session: SessionID, _ query: RefsQuery) async throws -> GitRefs
+    func gitRefs(in session: SessionID, repo: String?) async throws -> GitRefs
 
     // Images. `original: false` is the copy the model reads; `true` is the full-size one.
     func uploadAttachment(
@@ -105,11 +121,9 @@ nonisolated protocol CloudService: ConversationFeed {
     func environments() async throws -> ListEnvironmentsResponse
     func putEnvironment(_ name: String) async throws -> EnvironmentView
     func deleteEnvironment(_ name: String) async throws
-    func setVariable(_ key: String, in environment: String, _ request: SetVariableRequest) async throws -> EnvironmentView
+    func setVariable(_ key: String, in environment: String, to value: String) async throws -> EnvironmentView
     func deleteVariable(_ key: String, in environment: String) async throws -> EnvironmentView
-    func setNetworkSecret(
-        _ key: String, in environment: String, _ request: SetNetworkSecretRequest
-    ) async throws -> EnvironmentView
+    func setNetworkSecret(_ key: String, in environment: String, to value: String) async throws -> EnvironmentView
     func deleteNetworkSecret(_ key: String, in environment: String) async throws -> EnvironmentView
 
     // The signed-in GitHub account and the repositories the GitHub App can reach.
@@ -119,16 +133,6 @@ nonisolated protocol CloudService: ConversationFeed {
     // The models and each provider's key. No call ever returns a stored key.
     func models() async throws -> ListModelsResponse
     func modelCredential(_ provider: ModelProvider) async throws -> ModelCredentialStatus
-    func setModelCredential(_ provider: ModelProvider, _ request: SetModelCredentialRequest) async throws -> ModelCredentialStatus
+    func setModelCredential(_ provider: ModelProvider, to key: String) async throws -> ModelCredentialStatus
     func deleteModelCredential(_ provider: ModelProvider) async throws -> ModelCredentialStatus
-}
-
-/// Sign-in state for the whole app. `Networking/` holds the real one (GitHub through
-/// `ASWebAuthenticationSession` with PKCE, token in the Keychain).
-protocol Authenticating: AnyObject, Observable {
-    var isSignedIn: Bool { get }
-    /// Runs the whole sign-in and stores the token. Throws `CancellationError` when the person closes the sheet.
-    func signIn() async throws
-    /// Forgets the token. Also called when any request answers 401.
-    func signOut()
 }

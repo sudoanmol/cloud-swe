@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 
@@ -6,41 +7,36 @@ import UIKit
 
 /// Each step's detail, read from the same samples the gallery draws.
 struct ToolDetailTests {
-    private func detail(_ sample: ToolCallSamples.CommandSample) throws -> ToolDetail {
+    private func detail(_ sample: ToolDetailSample) throws -> ToolDetail {
         try #require(ToolDetail(entries: sample.entries, live: sample.live, id: sample.entry, session: sample.session))
     }
 
-    private func detail(command kind: ToolCallSamples.CommandKind) throws -> ToolDetail {
-        try detail(ToolCallSamples.command(kind))
-    }
-
-    private func detail(_ kind: ToolDetailSamples.Kind) throws -> ToolDetail {
-        try detail(ToolDetailSamples.sample(kind))
-    }
-
-    private func single(_ name: String, _ arguments: [String: JSONValue], outcome: ToolOutcome) throws -> ToolDetail {
-        let entry = ToolCallSamples.tool("1", at: Sample.ago(minutes: 1), name, arguments, outcome: outcome)
-        return try #require(ToolDetail(entries: [entry], id: "1", session: nil))
+    private func single(
+        _ name: String, _ arguments: [String: JSONValue], outcome: ToolOutcome, details: JSONValue? = nil,
+        session: Session? = nil
+    ) throws -> ToolDetail {
+        let entry = Sample.tool(name, arguments: arguments, outcome: outcome, id: "1", details: details)
+        return try #require(ToolDetail(entries: [entry], id: "1", session: session))
     }
 
     // MARK: Commands and notes
 
     @Test func readsCommandStatusTimingAndNotes() throws {
-        let standard = try detail(command: .standard)
-        #expect(standard.status == .succeeded(code: 0))
+        let standard = try detail(ToolDetailSamples.command)
+        #expect(standard.status == ("Exit 0", "checkmark", .success))
         #expect(abs((standard.seconds(at: Sample.now) ?? 0) - 14.2) < 0.01)
         #expect(!standard.isRunning)
         #expect(standard.note == nil)
         #expect(standard.copyText == Sample.testOutput, "Copy takes a command's output")
 
-        let failed = try detail(command: .failed)
-        #expect(failed.status == .failed(code: 2, message: "Command exited with code 2"))
+        let failed = try detail(ToolDetailSamples.failedCommand)
+        #expect(failed.status == ("Exit 2", "xmark", .error))
         #expect(abs((failed.seconds(at: Sample.now) ?? 0) - 1.6) < 0.01)
         // Command views draw their own output, so a failed command with output suppresses note.
         #expect(failed.note == nil)
 
-        let running = try detail(command: .running)
-        #expect(running.status == .running)
+        let running = try detail(ToolDetailSamples.runningCommand)
+        #expect(running.status == ("Running", nil, .neutral))
         #expect(running.isRunning)
         #expect(abs((running.seconds(at: Sample.now) ?? 0) - 8) < 0.01)
     }
@@ -51,7 +47,9 @@ struct ToolDetailTests {
             "bash", ["command": .string("node seed.mjs")],
             outcome: .uncertain(.init(operationId: "op-1", reason: "The sandbox restarted.", output: nil)))
         #expect(noOutput.note == "The sandbox restarted.")
-        #expect(noOutput.content == .command(command: "node seed.mjs", cwd: nil, output: nil))
+        #expect(noOutput.status.word == "Outcome unknown")
+        #expect(noOutput.headline == .init(text: "node seed.mjs", style: .shell))
+        #expect(noOutput.sections == [.init("Output", .nothing("No output"))])
 
         // Output-drawing view with output suppresses the note to avoid duplication.
         let withOutput = try single(
@@ -74,10 +72,9 @@ struct ToolDetailTests {
     /// The sheet redraws only when its step's detail changes: an entry the chat adds after it leaves the detail equal,
     /// and a committed step never reads the live layer, which changes with every streamed token.
     @Test func aCommittedStepIgnoresTheChatMovingOn() throws {
-        let sample = ToolCallSamples.command(.standard)
+        let sample = ToolDetailSamples.command
         let before = try detail(sample)
-        let later = ToolCallSamples.tool(
-            "later", at: Sample.now, "bash", ["command": .string("ls")], outcome: .succeeded(output: "a"))
+        let later = Sample.tool(arguments: ["command": .string("ls")], outcome: .succeeded(output: "a"), id: "later")
 
         // Outside `#require`, which reads every argument to show it on a failure.
         let after = ToolDetail(
@@ -92,21 +89,14 @@ struct ToolDetailTests {
     }
 
     @Test func saysWhenTheEntryIsGone() {
-        let sample = ToolCallSamples.command(.standard)
+        let sample = ToolDetailSamples.command
         #expect(ToolDetail(entries: sample.entries, id: "missing", session: sample.session) == nil)
         #expect(ToolDetail(entries: sample.entries, id: "call", session: sample.session) == nil)
     }
 
     @Test func keepsAnImageAfterTheFirstRead() async throws {
-        let sample = ToolCallSamples.command(.images)
-        let service = SampleService(.chats)
-        service.update { state in
-            state.sessions[sample.session.id] = sample.session
-            for (ref, data) in sample.attachments {
-                state.attachments[SampleAttachmentKey(id: ref.attachmentId, original: false)] = AttachmentBytes(
-                    data: data, mediaType: ref.mediaType.rawValue)
-            }
-        }
+        let sample = ToolDetailSamples.images
+        let service = sample.service
         let images = try detail(sample).images
         #expect(Set(images.map(\.attachmentId)).count == 2, "every image the tool returned is kept, not only the first")
         let ref = try #require(images.first)
@@ -118,12 +108,11 @@ struct ToolDetailTests {
     }
 
     @Test func keepsTheSmallImageNotTheFullOne() async throws {
-        let sample = ToolCallSamples.command(.images)
+        let sample = ToolDetailSamples.images
         let ref = try #require(try detail(sample).images.first)
         let large = try #require(ImageDownsamplerTests.png(width: 2576, height: 1800))
-        let service = SampleService(.chats)
+        let service = sample.service
         service.update { state in
-            state.sessions[sample.session.id] = sample.session
             state.attachments[SampleAttachmentKey(id: ref.attachmentId, original: false)] = AttachmentBytes(
                 data: large, mediaType: ref.mediaType.rawValue)
         }
@@ -142,24 +131,18 @@ struct ToolDetailTests {
     // MARK: Files
 
     @Test func readsRangedAndWholeFileReads() throws {
-        let ranged = try detail(.read)
-        guard case .read(let path, let text, let lines, let workspace) = ranged.content else {
-            Issue.record("not a read")
-            return
-        }
-        #expect(path == ToolDetailSamples.proxyPath)
-        #expect(text == ToolDetailSamples.proxyLines)
-        #expect(lines == 40...53)
-        #expect(workspace == "cloud-swe/server/src/git/proxy.ts")
+        let ranged = try detail(ToolDetailSamples.read)
+        #expect(ranged.headline == .init(text: ToolDetailSamples.proxyPath))
+        #expect(
+            ranged.viewer
+                == .file(path: ToolDetailSamples.proxyPath, text: ToolDetailSamples.proxyLines, label: "Contents"))
+        #expect(ranged.tag == .init(text: "Lines 40–53"))
+        #expect(ranged.workspacePath == "cloud-swe/server/src/git/proxy.ts")
         #expect(ranged.copyText == ToolDetailSamples.proxyLines, "Copy takes a file's text, not its path")
-        #expect(ToolDetailViewer(ranged.content) != nil)
 
         let whole = try single("read", ["path": .string("a.ts")], outcome: .succeeded(output: "x\ny"))
-        guard case .read(_, _, let wholeLines, _) = whole.content else {
-            Issue.record("not a read")
-            return
-        }
-        #expect(wholeLines == nil)
+        #expect(whole.viewer == .file(path: "a.ts", text: "x\ny", label: "Contents"))
+        #expect(whole.tag == nil)
     }
 
     @Test func openInFilesGoesToTheLineARangedReadBeganOrAnEditFirstChanged() throws {
@@ -169,10 +152,9 @@ struct ToolDetailTests {
         #expect(ranged.openLine == 40)
         let whole = try single("read", ["path": .string("a.ts")], outcome: .succeeded(output: "x"))
         #expect(whole.openLine == nil)
-        let entry = ToolCallSamples.tool(
-            "1", at: Sample.ago(minutes: 1), "edit", ["path": .string("a.ts")], outcome: .succeeded(output: nil),
+        let edit = try single(
+            "edit", ["path": .string("a.ts")], outcome: .succeeded(output: nil),
             details: .object(["patch": .string("--- a.ts\n+++ a.ts\n"), "firstChangedLine": .number(17)]))
-        let edit = try #require(ToolDetail(entries: [entry], id: "1", session: nil))
         #expect(edit.openLine == 17)
     }
 
@@ -182,35 +164,38 @@ struct ToolDetailTests {
             "/home/user/cloud-swe-e2e/src/x.ts", "cloud-swe-e2e/src/x.ts", "src/x.ts", "./src/x.ts",
         ]
         for path in paths {
-            let entry = ToolCallSamples.tool("1", at: Sample.ago(minutes: 1), "write", ["path": .string(path)],
-                outcome: .succeeded(output: nil))
-            let detail = try #require(ToolDetail(entries: [entry], id: "1", session: session))
-            #expect(detail.content.workspacePath == "cloud-swe-e2e/src/x.ts", "\(path)")
+            let detail = try single(
+                "write", ["path": .string(path)], outcome: .succeeded(output: nil), session: session)
+            #expect(detail.workspacePath == "cloud-swe-e2e/src/x.ts", "\(path)")
         }
     }
 
     @Test func usesProvidedEditPatchAndShowsFailedEditAttempt() throws {
-        let detail = try detail(.edit)
+        let detail = try detail(ToolDetailSamples.edit)
+        #expect(detail.headline == .init(text: ToolDetailSamples.proxyPath))
         #expect(
-            detail.content == .edit(
-                path: ToolDetailSamples.proxyPath, patch: ToolDetailSamples.proxyPatch, added: 4, removed: 1,
-                workspacePath: "cloud-swe/server/src/git/proxy.ts"))
+            detail.viewer
+                == .diff(
+                    CodeDiffFile(
+                        path: ToolDetailSamples.proxyPath, added: 4, removed: 1, patch: ToolDetailSamples.proxyPatch)))
+        #expect(detail.workspacePath == "cloud-swe/server/src/git/proxy.ts")
         #expect(detail.copyText == ToolDetailSamples.proxyPatch)
 
-        let failed = try self.detail(.failed)
-        guard case .edit(_, let patch, let added, let removed, _) = failed.content else {
+        let failed = try self.detail(ToolDetailSamples.failedEdit)
+        guard case .diff(let file) = failed.viewer else {
             Issue.record("not an edit")
             return
         }
-        #expect(patch?.hasPrefix("--- server/src/git/proxy.ts\n+++ server/src/git/proxy.ts\n@@ -1,2 +1,5 @@") == true)
-        #expect(added == 4)
-        #expect(removed == 1)
+        #expect(
+            file.patch?.hasPrefix("--- server/src/git/proxy.ts\n+++ server/src/git/proxy.ts\n@@ -1,2 +1,5 @@") == true)
+        #expect(file.added == 4)
+        #expect(file.removed == 1)
         #expect(failed.note != nil)
     }
 
     @Test func buildsADiffForAnEditWithoutAPatch() throws {
-        let tool = ToolActivity(
-            toolCallId: "toolu_1", parentToolCallId: nil, taskId: nil, name: "edit",
+        let tool = Sample.toolActivity(
+            "edit",
             arguments: [
                 "path": .string("a.ts"),
                 "edits": .array([
@@ -218,8 +203,8 @@ struct ToolDetailTests {
                     .object(["oldText": .string("last"), "newText": .string("last\nmore\n")]),
                 ]),
             ],
-            outcome: .pending, structuredOutput: nil, details: nil, nestedCalls: [], images: [])
-        let patch = ToolDetailContent.builtPatch(path: "a.ts", tool: tool)
+            outcome: .pending)
+        let patch = ToolReading.builtPatch(path: "a.ts", tool: tool)
         #expect(
             patch == """
                 --- a.ts
@@ -239,71 +224,64 @@ struct ToolDetailTests {
     // MARK: Search and web
 
     @Test func parsesGrepResultsAndSkipsFolderLinksInLs() throws {
-        let grep = try detail(.grep)
-        guard case .search(let query, let results) = grep.content else {
+        let grep = try detail(ToolDetailSamples.grep)
+        guard case .matches(let results) = grep.sections.first?.body else {
             Issue.record("not a search")
             return
         }
-        #expect(query == "retry(")
+        #expect(grep.headline == .init(text: "retry("))
+        #expect(grep.tag == .init(text: "4 results"))
         #expect(results.count == 4)
-        #expect(results.first?.path == "server/src/git/proxy.ts")
+        #expect(results.first?.path == "cloud-swe/server/src/git/proxy.ts")
         #expect(results.first?.line == 42)
 
         let listing = try single("ls", ["path": .string("src")], outcome: .succeeded(output: "git/\nproxy.ts\n"))
-        guard case .search(let lsQuery, let lsResults) = listing.content else {
-            Issue.record("not a listing")
-            return
-        }
-        #expect(lsQuery == "src")
-        #expect(lsResults.map(\.path) == [nil, "src/proxy.ts"])
+        #expect(listing.title == "List")
+        #expect(listing.headline == .init(text: "src"))
+        #expect(
+            listing.sections == [
+                .init("Results", .matches([.init(text: "git/", path: nil), .init(text: "proxy.ts", path: "src/proxy.ts")]))
+            ])
     }
 
     @Test func parsesWebSearchAndDropsNonWebFetchURLs() throws {
-        let search = try detail(.webSearch)
-        guard case .webSearch(let query, let results, _) = search.content else {
+        let search = try detail(ToolDetailSamples.webSearch)
+        guard case .links(let results) = search.sections.first?.body else {
             Issue.record("not a web search")
             return
         }
-        #expect(query == "GitHub secondary rate limit retry-after")
+        #expect(search.headline == .init(text: "GitHub secondary rate limit retry-after", style: .prose))
         #expect(results.count == 3)
         #expect(results.first?.url.absoluteString == ToolDetailSamples.rateLimitsURL)
 
         let detail = try single(
             "web_fetch", ["urls": .array([.string("javascript:alert(1)"), .string("https://a.dev")])],
             outcome: .succeeded(output: "page"))
-        #expect(detail.content == .webFetch(urls: [try #require(URL(string: "https://a.dev"))], output: "page"))
+        let page = try #require(URL(string: "https://a.dev"))
+        #expect(detail.headline == .init(text: "https://a.dev", style: .link(page)))
+        #expect(detail.sections == [.init("Text", .prose("page"))])
     }
 
     // MARK: Live scripts and secrets
 
     @Test func followsALiveCallFromLiveLayerToCommittedEntry() throws {
-        let sample = ToolDetailSamples.sample(.running)
+        let sample = ToolDetailSamples.runningScript
         let live = try detail(sample)
         #expect(live.isRunning)
-        #expect(live.status == .running)
+        #expect(live.status == ("Running", nil, .neutral))
         #expect(abs((live.seconds(at: Sample.now) ?? 0) - 4) < 0.01)
-        guard case .script(_, let calls, let result) = live.content else {
-            Issue.record("not a script")
-            return
-        }
-        #expect(calls.count == 3)
-        #expect(result == nil)
+        #expect(live.sections.map(\.label) == ["Script", "Calls", "Result"])
+        #expect(live.sections[1].body == .calls(sample.tool.nestedCalls))
+        #expect(sample.tool.nestedCalls.count == 3)
+        #expect(live.sections[2].body == .nothing("Not finished"))
 
-        let committed = ToolCallSamples.tool(
-            "9", at: Sample.now, "codemode", ["code": .string("1")], outcome: .succeeded(output: "done"))
-        guard case .tool(let tool) = committed.body else { return }
-        let renamed = Entry(
-            id: "9", createdAt: Sample.now,
-            body: .tool(
-                ToolActivity(
-                    toolCallId: "toolu_script", parentToolCallId: nil, taskId: nil, name: tool.name,
-                    arguments: tool.arguments, outcome: tool.outcome, structuredOutput: nil, details: nil,
-                    nestedCalls: [], images: [])))
+        let done = Sample.toolActivity(
+            "codemode", arguments: ["code": .string("1")], outcome: .succeeded(output: "done"), callID: sample.tool.id)
+        let committed = Entry(id: "9", createdAt: Sample.now, body: .tool(done))
         let detail = try #require(
-            ToolDetail(
-                entries: sample.entries + [renamed], id: sample.entry, session: sample.session))
-        #expect(detail.status == .succeeded(code: nil))
-        #expect(detail.content == .script(code: "1", calls: [], result: "done"))
+            ToolDetail(entries: sample.entries + [committed], id: sample.entry, session: sample.session))
+        #expect(detail.status == ("Passed", "checkmark", .success))
+        #expect(detail.sections == [.init("Script", .code("1")), .init("Result", .code("done"))])
         #expect(detail.copyText == "1", "Copy takes a script's code, not its result")
     }
 
@@ -318,11 +296,37 @@ struct ToolDetailTests {
                 outcome: .failed(.init(message: "No environment", output: nil)))
             #expect(!String(describing: detail).contains(secret), "\(name)")
             #expect(!detail.copyText.contains(secret), "\(name)")
-            #expect(detail.content.headline == "STRIPE_API_KEY")
+            #expect(detail.headline?.text == "STRIPE_API_KEY")
             #expect(detail.note == "No environment")
         }
         // The planted value is findable when a view does show arguments, so the check above can fail.
         let control = try single("image_resize", ["value": .string(secret)], outcome: .succeeded(output: nil))
         #expect(String(describing: control).contains(secret))
+    }
+
+    // MARK: On screen
+
+    @Test(arguments: [
+        ("bash", "No output"), ("grep", "No results"), ("web_search", "No results"), ("write", "No content"),
+        ("deploy", "None"),
+    ])
+    func aStepWithNothingToShowSaysSo(tool: String, words: String) async throws {
+        let detail = try single(tool, [:], outcome: .succeeded(output: nil))
+        let sections = VStack {
+            ForEach(detail.sections, id: \.label) { ToolDetailSection(section: $0, openFile: { _, _ in }) }
+        }
+        try await OnScreen(sections).find(words)
+    }
+
+    @Test func copyTakesTheStepsContentAndShowsACheckmarkForAMoment() async throws {
+        let sample = ToolDetailSamples.command
+        let store = ConversationStore(snapshot: sample.snapshot)
+        let screen = OnScreen(
+            ToolDetailScreen(store: store, entryID: sample.entry, service: SampleService(), clock: { Sample.now })
+                .environment(Navigator()))
+        try await screen.press("Copy")
+        #expect(UIPasteboard.general.string == Sample.testOutput)
+        try await screen.find("Copied")
+        try await screen.find("Copy")
     }
 }

@@ -1,11 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// Docked network-secret request card, built on `DSDockedRequestCard`.
-/// Shows plainly which hosts the agent wants the key sent to, since an injected agent could name a hostile one. The person
-/// enters the key, or only allows the hosts when the environment already holds it.
-/// The key is typed into a `SecureField`, sent straight to `answerSecretRequest`, never persisted, and wiped on
-/// completion or dismissal.
+/// The docked card of one network-secret request. It shows plainly which hosts the agent wants the key sent to, since
+/// an injected agent could name a hostile one. The person enters the key, or only allows the hosts when the environment
+/// already holds it.
 struct SecretRequestCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -14,12 +12,12 @@ struct SecretRequestCard: View {
 
     @FocusState private var isTyping: Bool
 
-    var body: some View {
-        let draft = model.secretDraft(for: request)
-        let submission = model.submission(for: request.id)
-        let isSending = submission.isSending
+    private var value: String { model.secretValue(for: request) }
+    private var submission: RequestSubmission { model.submission(for: request.id) }
+    private var isSaved: Bool { request.saved == true }
 
-        DSDockedRequestCard(
+    var body: some View {
+        RequestCard(
             kicker: "Secret request",
             kickerSystemImage: "key",
             title: request.name,
@@ -28,71 +26,55 @@ struct SecretRequestCard: View {
         ) {
             BoundedCardScrollView(maxHeight: dynamicTypeSize.isAccessibilitySize ? 220 : 360) {
                 VStack(alignment: .leading, spacing: DSSpacing.md) {
-                    if !isSaved { secretValueField(draft: draft, isSending: isSending) }
-                    hostsSection
+                    if !isSaved { valueField }
+                    hosts
 
                     Text("Decline if you don't know this site.")
                         .font(DSType.footnote)
                         .foregroundStyle(DSColor.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    if model.isWaitingForConnection(request.id) {
-                        DSBannerCard("No connection. Sending again…", style: .compact(systemImage: "wifi.slash"))
-                    }
-
-                    if let errorMessage = submission.errorMessage {
-                        DSBannerCard(errorMessage, style: .error(systemImage: "exclamationmark.triangle"))
-                    }
+                    RequestCardStatus(submission: submission, isWaiting: model.isWaitingForConnection(request.id))
                 }
             }
         } footer: {
-            footer(draft: draft, submission: submission)
+            RequestCardFooter(
+                title: isSaved ? "Allow" : "Save key", submission: submission,
+                isDisabled: !isSaved && EnvironmentRules.secretValueProblem(value) != nil
+            ) {
+                isTyping = false
+                model.saveSecret(request)
+            } onDecline: {
+                isTyping = false
+                model.declineSecret(request)
+            } extra: {}
         }
         .accessibilityElement(children: .contain)
         .preference(key: DockTypingKey.self, value: isTyping)
     }
 
-    private var isSaved: Bool { request.saved == true }
-
-    // MARK: - Secret Value
-
-    private func secretValueField(draft: SecretDraft, isSending: Bool) -> some View {
-        let valueBinding = Binding<String>(
-            get: { model.secretDraft(for: request).value },
-            set: { newValue in
-                model.updateSecretDraft(for: request) { $0.value = newValue }
-            }
-        )
-        let valueProblem = draft.value.isEmpty ? nil : EnvironmentRules.secretValueProblem(draft.value)
-        let isHighlighted = isTyping || !draft.value.isEmpty
-        let borderColor: Color =
-            if valueProblem != nil {
-                DSColor.statusError
-            } else if isHighlighted {
-                DSColor.accent
-            } else {
-                DSColor.borderSubtle
-            }
+    private var valueField: some View {
+        let isSending = submission.isSending
+        let problem = value.isEmpty ? nil : EnvironmentRules.secretValueProblem(value)
+        let isHighlighted = isTyping || !value.isEmpty
+        let border = problem != nil ? DSColor.statusError : isHighlighted ? DSColor.accent : DSColor.borderSubtle
+        let shape = RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
 
         return VStack(alignment: .leading, spacing: DSSpacing.xs) {
             HStack(spacing: DSSpacing.sm) {
                 SecureField(
-                    "",
-                    text: valueBinding,
+                    "", text: Binding { value } set: { model.setSecretValue($0, for: request) },
                     prompt: Text("Paste or type the key").foregroundStyle(DSColor.textPlaceholder)
                 )
-                    .font(DSType.body)
-                    .foregroundStyle(DSColor.textPrimary)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($isTyping)
-                    .disabled(isSending)
-                    .accessibilityLabel("Secret value for \(request.name)")
+                .font(DSType.body)
+                .foregroundStyle(DSColor.textPrimary)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .focused($isTyping)
+                .accessibilityLabel("Secret value for \(request.name)")
 
                 Button {
-                    if let pasted = UIPasteboard.general.string {
-                        model.updateSecretDraft(for: request) { $0.value = pasted }
-                    }
+                    if let pasted = UIPasteboard.general.string { model.setSecretValue(pasted, for: request) }
                 } label: {
                     Text("Paste")
                         .font(DSType.detailStrong)
@@ -102,24 +84,18 @@ struct SecretRequestCard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(DSPressButtonStyle())
-                .disabled(isSending)
                 .opacity(isSending ? 0.45 : 1)
                 .accessibilityLabel("Paste secret value")
             }
+            .disabled(isSending)
             .padding(.leading, DSSpacing.md)
             .padding(.trailing, DSSpacing.sm)
             .frame(minHeight: DSSize.fieldHeight)
-            .background(
-                DSColor.surfaceSubtle,
-                in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: (isHighlighted || valueProblem != nil) ? 1.5 : DSSize.hairline)
-            }
+            .background(DSColor.surfaceSubtle, in: shape)
+            .overlay { shape.strokeBorder(border, lineWidth: isHighlighted ? 1.5 : DSSize.hairline) }
 
-            if let valueProblem {
-                Text(valueProblem)
+            if let problem {
+                Text(problem)
                     .font(DSType.footnote)
                     .foregroundStyle(DSColor.statusError)
                     .fixedSize(horizontal: false, vertical: true)
@@ -127,9 +103,7 @@ struct SecretRequestCard: View {
         }
     }
 
-    // MARK: - Hosts
-
-    private var hostsSection: some View {
+    private var hosts: some View {
         VStack(alignment: .leading, spacing: DSSpacing.xs) {
             Text(isSaved ? "Send your saved key to" : "Only sent to")
                 .dsSectionHeaderStyle()
@@ -142,67 +116,5 @@ struct SecretRequestCard: View {
             }
         }
         .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder
-    private func footer(draft: SecretDraft, submission: RequestSubmission) -> some View {
-        let isSending = submission.isSending
-        let isSaving = submission == .sending(isSaved ? .allow : .save)
-        let isDeclining = submission == .sending(.decline)
-        let saveTitle = isSaved ? "Allow" : "Save key"
-        let saveDisabled = isSending || !(isSaved || draft.canSave)
-
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: DSSpacing.sm) {
-                DSPrimaryButton(
-                    saveTitle,
-                    style: .accent,
-                    size: .regular,
-                    fullWidth: true,
-                    isLoading: isSaving,
-                    isDisabled: saveDisabled
-                ) {
-                    isTyping = false
-                    model.saveSecret(request)
-                }
-
-                declineButton(isSending: isSending, isDeclining: isDeclining)
-            }
-        } else {
-            HStack(spacing: DSSpacing.sm) {
-                declineButton(isSending: isSending, isDeclining: isDeclining)
-                Spacer(minLength: DSSpacing.sm)
-                DSPrimaryButton(
-                    saveTitle,
-                    style: .accent,
-                    size: .regular,
-                    isLoading: isSaving,
-                    isDisabled: saveDisabled
-                ) {
-                    isTyping = false
-                    model.saveSecret(request)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func declineButton(isSending: Bool, isDeclining: Bool) -> some View {
-        if isDeclining {
-            HStack(spacing: DSSpacing.sm) {
-                ProgressView()
-                    .tint(DSColor.textSecondary)
-                Text("Declining…")
-                    .font(DSType.detail)
-                    .foregroundStyle(DSColor.textSecondary)
-            }
-            .frame(minHeight: DSSize.minTapTarget)
-            .padding(.horizontal, DSSpacing.sm)
-        } else {
-            DSSecondaryButton("Decline", style: .plain, isDisabled: isSending) {
-                isTyping = false
-                model.declineSecret(request)
-            }
-        }
     }
 }

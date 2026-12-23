@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 import Testing
 
 @testable import CloudSWE
@@ -14,14 +14,7 @@ struct SessionPanelModelTests {
         await model.load()
 
         #expect(model.changes == .loaded(try #require(state.changes).totals))
-        let calls = service.calls(to: .changes)
-        #expect(calls.count == 1)
-        guard case .changes(let id, let query) = try #require(calls.first) else {
-            Issue.record("Expected a changes call")
-            return
-        }
-        #expect(id == session.id)
-        #expect(query.patches == false)
+        #expect(service.calls(to: .changes) == [.changes(session.id, ChangesQuery(patches: false))])
 
         // Opening the panel again inside the same model never asks a second time.
         await model.load()
@@ -86,5 +79,12 @@ struct SessionPanelModelTests {
         }
         state.sessions[session.id] = session
         return (state, session)
+    }
+}
+
+struct SessionPanelOnScreenTests {
+    @Test func aChatWithoutARepositorySaysSo() async throws {
+        let panel = SessionPanelSheet(session: Sample.session(repos: []), service: SampleService())
+        try await OnScreen(panel.environment(Navigator())).find("Changes, No repository")
     }
 }

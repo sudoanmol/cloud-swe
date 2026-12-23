@@ -7,14 +7,10 @@ import Foundation
 nonisolated enum SampleStress {
     static let start = Sample.ago(hours: 6)
 
-    /// `turns` finished turns, oldest first, with IDs counting up from `firstID`.
-    static func entries(turns: Int, steps: Int, firstID: Int = 1) -> [Entry] {
+    /// `turns` finished turns, oldest first, with IDs counting up from 1.
+    static func entries(turns: Int, steps: Int) -> [Entry] {
         var entries: [Entry] = []
-        var next = firstID
-        for turn in 0..<turns {
-            entries += self.turn(turn, steps: steps, firstID: next)
-            next = firstID + entries.count
-        }
+        for number in 0..<turns { entries += turn(number, steps: steps, firstID: entries.count + 1) }
         return entries
     }
 
@@ -71,7 +67,7 @@ nonisolated extension SampleState {
     static var stress: SampleState {
         var state = SampleState()
         // The whole chat in the first snapshot, as if every older page were already loaded.
-        state.snapshotEntries = 2_000
+        state.pageSize = 2_000
         let session = Sample.session(title: "Two thousand entries", run: .completed("run-stress"))
         state.add(session, preview: "Turn 199 is done", entries: SampleStress.entries(turns: 200, steps: 2))
         return state

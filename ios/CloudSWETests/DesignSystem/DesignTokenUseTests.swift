@@ -71,11 +71,7 @@ import Testing
 
     /// Every Swift file of the app, read from the checkout the tests were built from.
     private static func appSources() throws -> [(name: String, text: String)] {
-        let root = URL(filePath: #filePath)
-            .deletingLastPathComponent()  // DesignSystem
-            .deletingLastPathComponent()  // CloudSWETests
-            .deletingLastPathComponent()  // ios
-            .appending(path: "CloudSWE")
+        let root = Fixtures.repository.appending(path: "ios/CloudSWE")
         let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?
             .compactMap { $0 as? URL }
             .filter { $0.pathExtension == "swift" } ?? []
@@ -93,12 +89,12 @@ private nonisolated enum TokenScan {
         var found: [String] = []
         for call in [".padding(", "EdgeInsets("] {
             for start in text.ranges(of: call).map(\.upperBound) {
-                let arguments = balanced(text, from: start)
-                if hasRawNumber(arguments) { found.append(slip(file, text, start, call + arguments + ")")) }
+                let inside = arguments(text, from: start)
+                if hasRawNumber(inside) { found.append(slip(file, text, start, call + inside + ")")) }
             }
         }
         for start in text.ranges(of: "spacing:").map(\.upperBound) {
-            let value = argument(text, from: start)
+            let value = arguments(text, from: start, onlyFirst: true)
             if hasRawNumber(value) { found.append(slip(file, text, start, "spacing:" + value)) }
         }
         return found
@@ -148,36 +144,16 @@ private nonisolated enum TokenScan {
             .joined(separator: "\n")
     }
 
-    /// What is inside the parenthesis that opened just before `start`.
-    private static func balanced(_ text: String, from start: String.Index) -> String {
-        var depth = 1
-        var index = start
-        while index < text.endIndex {
-            if text[index] == "(" { depth += 1 }
-            if text[index] == ")" {
-                depth -= 1
-                if depth == 0 { break }
-            }
-            index = text.index(after: index)
-        }
-        return String(text[start..<index])
-    }
-
-    /// One argument's value: up to the comma or closing parenthesis that ends it.
-    private static func argument(_ text: String, from start: String.Index) -> String {
+    /// A call's arguments from `start` to its closing parenthesis, or `onlyFirst` to the comma that ends the first.
+    private static func arguments(_ text: String, from start: String.Index, onlyFirst: Bool = false) -> String {
         var depth = 0
-        var index = start
-        while index < text.endIndex {
+        for index in text[start...].indices {
             let character = text[index]
+            if depth == 0, character == ")" || (onlyFirst && character == ",") { return String(text[start..<index]) }
             if character == "(" { depth += 1 }
-            if character == ")" {
-                if depth == 0 { break }
-                depth -= 1
-            }
-            if character == ",", depth == 0 { break }
-            index = text.index(after: index)
+            if character == ")" { depth -= 1 }
         }
-        return String(text[start..<index])
+        return String(text[start...])
     }
 
     /// Whether the expression holds a number other than `0`, once names (`DSSpacing.md`, `rows`) and subscripts

@@ -1,12 +1,6 @@
-/**
- * Path: server/src/prompts/index.ts
- * Used by: server/src/sessions/title.ts, server/src/tools/registry.ts.
- * Purpose: The system prompt sections, built-in tool descriptions and the session title prompt. The prose lives in Markdown so it can be read and iterated on directly.
- */
-
-import { promptView } from '../environments.ts';
-import { branchSuffix } from '../repos.ts';
-import type { SessionStore } from '../session-store.ts';
+import type { SessionStore } from '../core/session-store.ts';
+import { promptView } from '../environments/environments.ts';
+import { branchSuffix } from '../git/repos.ts';
 import environmentNotes from './environment.md' with { type: 'text' };
 import system from './system.md' with { type: 'text' };
 import title from './title.md' with { type: 'text' };

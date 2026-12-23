@@ -88,10 +88,10 @@ private nonisolated enum Worst {
 
     static var repositories: [AccessibleRepository] {
         [
-            Sample.repository(repoName, isPrivate: true, pushedAt: Sample.ago(minutes: 1)),
-            Sample.repository("a/b", pushedAt: Sample.ago(days: 400)),
-            Sample.repository("王秀英/计分板", defaultBranch: "release/2026.12.0-\(slug)", pushedAt: Sample.ago(days: 9)),
-            Sample.repository("thisisaverylongusernamethatisallowed-on-github/IMG_20250914_183022_HDR_portrait_edited_edited", pushedAt: nil),
+            Sample.repository(repoName, isPrivate: true),
+            Sample.repository("a/b"),
+            Sample.repository("王秀英/计分板"),
+            Sample.repository("thisisaverylongusernamethatisallowed-on-github/IMG_20250914_183022_HDR_portrait_edited_edited"),
         ]
     }
 

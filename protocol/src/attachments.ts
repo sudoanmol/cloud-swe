@@ -1,9 +1,3 @@
-/**
- * Path: protocol/src/attachments.ts
- * Used by: the @cloud-swe/protocol/attachments package export, protocol/src/{index,native,storage,transcript}.ts.
- * Purpose: Image attachments: the upload and download route shapes and their limits. A message names uploads by ID.
- */
-
 import { z } from 'zod';
 
 import { AttachmentId, SessionId } from './primitives.ts';
@@ -38,8 +32,6 @@ export const Attachment = z.strictObject({
   mediaType: ImageMediaType,
   bytes: z.int().positive().max(ATTACHMENT_LIMITS.originalBytes),
 });
-
-export type Attachment = z.infer<typeof Attachment>;
 
 // The uploads a message sends, in the order the model sees them, after its text. Each needs its model copy.
 export const MessageAttachments = z

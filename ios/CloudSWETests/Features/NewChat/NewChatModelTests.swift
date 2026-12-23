@@ -13,17 +13,16 @@ final class NewChatRig {
     let model: NewChatModel
     let navigator = Navigator()
     private let suite = "new-chat-tests-\(UUID().uuidString)"
+    private let folder = TemporaryFolder()
 
     init(_ state: SampleState = .chats, sleep: @escaping Outbox.Sleep = { _ in }) throws {
         service = SampleService(state)
-        let directory = FileManager.default.temporaryDirectory.appending(path: suite)
-        outbox = Outbox(service: service, directory: directory, sleep: sleep)
+        outbox = Outbox(service: service, directory: folder.url, sleep: sleep)
         defaults = try #require(UserDefaults(suiteName: suite))
         model = NewChatModel(
             environments: EnvironmentStore(service: service), catalogue: ModelCatalogue(service: service),
-            modelKeys: ModelKeyStore(service: service), sessions: SessionListStore(service: service, now: { Sample.now }), outbox: outbox, drafts: drafts,
+            modelKeys: ModelKeyStore(service: service), outbox: outbox, drafts: drafts, navigator: navigator,
             defaults: defaults)
-        navigator.follow(model)
     }
 
     isolated deinit {
@@ -41,6 +40,12 @@ final class NewChatRig {
         model.environment = "staging"
     }
 
+    /// Types a message and presses Send.
+    func typeAndSend(_ text: String = "Add a retry.") {
+        model.composer.text = text
+        model.composer.send(in: .newChat)
+    }
+
     func send(_ text: String = "Add a retry.") async throws {
         try await model.start(ComposerSubmission(operationId: .random(), text: text, images: []))
     }
@@ -56,17 +61,6 @@ final class NewChatRig {
             if case .submitMessage(let request, let conversation) = $0 { (request, conversation) } else { nil }
         }
     }
-}
-
-/// Waits up to five seconds for `condition`, checking every 10 ms.
-@MainActor
-private func waitUntil(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-    for _ in 0..<500 {
-        if condition() { return }
-        try await Task.sleep(for: .milliseconds(10))
-    }
-    Issue.record("The condition never held", sourceLocation: sourceLocation)
-    throw CancellationError()
 }
 
 @MainActor
@@ -98,8 +92,7 @@ struct NewChatModelTests {
     @Test func theFirstMessageStaysInTheBoxUntilTheChatTakesIt() async throws {
         let rig = try NewChatRig()
         let gate = rig.service.holdNext(.createSession)
-        rig.model.composer.text = "Add a retry."
-        rig.model.composer.send(in: .newChat)
+        rig.typeAndSend()
         await gate.arrived()
         #expect(rig.model.composer.isSubmitting)
         #expect(rig.model.composer.trailingAction(in: .newChat) == .sending)
@@ -121,8 +114,8 @@ struct NewChatModelTests {
 
     @Test func startsWithTheStoredModel() async throws {
         let rig = try NewChatRig()
-        rig.defaults.set("claude-sonnet-5-6", forKey: SettingsDefaults.modelKey)
-        rig.defaults.set(ThinkingEffort.xhigh.rawValue, forKey: SettingsDefaults.effortKey)
+        rig.defaults.set("claude-sonnet-5-6", forKey: "defaultModel")
+        rig.defaults.set(ThinkingEffort.xhigh.rawValue, forKey: "defaultEffort")
         try await rig.send()
         #expect(rig.created.first?.model == Sample.sonnet(.xhigh))
         #expect(rig.created.first?.repo == nil)
@@ -131,17 +124,21 @@ struct NewChatModelTests {
 
     @Test func aStoredModelTheServerDroppedStartsOnTheProvidersFirstAtTheSameEffort() async throws {
         let rig = try NewChatRig()
-        rig.defaults.set("claude-sonnet-5-5", forKey: SettingsDefaults.modelKey)
-        rig.defaults.set(ThinkingEffort.low.rawValue, forKey: SettingsDefaults.effortKey)
-        await rig.model.catalogue.refresh()
+        rig.defaults.set("claude-sonnet-5-5", forKey: "defaultModel")
+        rig.defaults.set(ThinkingEffort.low.rawValue, forKey: "defaultEffort")
+        await rig.model.catalogue.answer.refresh()
         try await rig.send()
         #expect(rig.created.first?.model == Sample.opus(.low))
     }
 
     @Test func withoutAKnownStoredModelStartsOnOpusAtHigh() throws {
-        let start = Sample.opus(.high)
-        #expect(try ModelChoice(defaults: NewChatRig().defaults) == start)
-        #expect(ModelChoice(storedProvider: "mistral", storedModel: "large", storedEffort: "extreme") == start)
+        let rig = try NewChatRig()
+        let stored = DefaultModelChoice(store: rig.defaults)
+        #expect(stored.wrappedValue == Sample.opus(.high))
+        rig.defaults.set("mistral", forKey: "defaultProvider")
+        rig.defaults.set("large", forKey: "defaultModel")
+        rig.defaults.set("extreme", forKey: "defaultEffort")
+        #expect(stored.wrappedValue == Sample.opus(.high))
     }
 
     @Test func anotherRepositoryStartsAtItsDefaultBranch() throws {
@@ -156,11 +153,10 @@ struct NewChatModelTests {
     /// The sample account has an Anthropic key only.
     @Test func withoutAKeyForItsProviderNothingIsCreatedAndTheDraftStays() async throws {
         let rig = try NewChatRig()
-        rig.defaults.set("google", forKey: SettingsDefaults.providerKey)
-        rig.defaults.set("gemini-4-carbon", forKey: SettingsDefaults.modelKey)
+        rig.defaults.set("google", forKey: "defaultProvider")
+        rig.defaults.set("gemini-4-carbon", forKey: "defaultModel")
         await rig.model.modelKeys.refresh()
-        rig.model.composer.text = "Add a retry."
-        rig.model.composer.send(in: .newChat)
+        rig.typeAndSend()
         try await waitUntil { rig.model.composer.notice != nil }
         #expect(rig.model.composer.notice == "Add your Google API key to start a chat.")
         #expect(rig.model.composer.text == "Add a retry.")
@@ -171,8 +167,7 @@ struct NewChatModelTests {
         let rig = try NewChatRig()
         rig.service.onNext(.createSession, .fail(.refusal(.sandboxLimitReached)))
         rig.choose()
-        rig.model.composer.text = "Add a retry."
-        rig.model.composer.send(in: .newChat)
+        rig.typeAndSend()
         try await waitUntil { rig.model.composer.notice != nil }
         #expect(rig.model.composer.text == "Add a retry.")
         #expect(rig.model.composer.trailingAction(in: .newChat) == .sendEnabled)
@@ -222,8 +217,7 @@ struct NewChatModelTests {
         let rig = try NewChatRig()
         rig.service.onNext(.createSession, .fail(.signedOut))
         rig.choose()
-        rig.model.composer.text = "Add a retry."
-        rig.model.composer.send(in: .newChat)
+        rig.typeAndSend()
         // The outbox holds the chat and its message as one item, so the box empties.
         try await waitUntil { rig.model.composer.text.isEmpty }
         #expect(rig.model.composer.notice == nil)
@@ -242,8 +236,7 @@ struct NewChatModelTests {
         let rig = try NewChatRig()
         rig.service.onNext(.submitMessage, .fail(.signedOut))
         rig.choose()
-        rig.model.composer.text = "Add a retry."
-        rig.model.composer.send(in: .newChat)
+        rig.typeAndSend()
         try await waitUntil { rig.model.composer.text.isEmpty }
         #expect(rig.model.composer.notice == nil)
         #expect(rig.model.repo == nil)

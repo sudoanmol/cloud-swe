@@ -4,13 +4,5 @@
   "printWidth": 120,
   "trailingComma": "all",
   "sortImports": true,
-  "ignorePatterns": [
-    "ios/CloudSWE/CodeViewer/CodeViewer.bundle/**",
-    "dist",
-    "coverage",
-    "tools/oxlint/anti-slop/**",
-    ".claude/**",
-    ".agents/**",
-    "protocol/fixtures/**"
-  ]
+  "ignorePatterns": ["ios/CloudSWE/CodeViewer/CodeViewer.bundle/**", ".agents/**", "protocol/fixtures/**"]
 }

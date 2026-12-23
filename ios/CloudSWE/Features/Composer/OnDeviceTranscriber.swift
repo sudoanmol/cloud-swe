@@ -3,6 +3,42 @@ import Foundation
 import Speech
 import os
 
+/// What a transcriber reports while it listens.
+nonisolated enum TranscriptionEvent: Equatable, Sendable {
+    /// Everything heard so far: the words that won't change, then the ones that still may.
+    case words(settled: String, volatile: String)
+    /// How loud the voice is now, from 0 to 1, for the wave.
+    case level(Double)
+}
+
+nonisolated enum TranscriptionError: Error, Equatable {
+    case microphoneDenied
+    case unavailable
+    case unsupportedLanguage
+
+    var message: String {
+        switch self {
+        case .microphoneDenied: "Allow the microphone in Settings to dictate a message."
+        case .unavailable: "Dictation isn't available on this iPhone."
+        case .unsupportedLanguage: "Dictation doesn't support your iPhone's language yet."
+        }
+    }
+}
+
+/// Turns speech into text for the composer. The app uses `OnDeviceTranscriber`, which never sends audio anywhere; a
+/// cloud transcriber can replace it later behind this protocol.
+nonisolated protocol Transcribing: AnyObject, Sendable {
+    /// Starts listening. Events arrive until `finish()` or `cancel()`; after `finish()` the last `words` event holds
+    /// every word heard, settled, and then the stream ends. It may take a while to get ready. Stopped meanwhile, it
+    /// either throws `CancellationError` without turning the microphone on, or returns listening, for the caller to
+    /// stop again.
+    func start() async throws -> AsyncThrowingStream<TranscriptionEvent, any Error>
+    /// Stops listening and settles the words still in flight.
+    func finish() async
+    /// Stops listening and drops what was heard.
+    func cancel() async
+}
+
 /// Dictation with `SpeechAnalyzer` and `SpeechTranscriber`, entirely on the iPhone: the microphone's audio goes to the
 /// on-device model and nowhere else. The language model for the iPhone's language is downloaded once if missing.
 actor OnDeviceTranscriber: Transcribing {
@@ -18,7 +54,7 @@ actor OnDeviceTranscriber: Transcribing {
     private var stops = 0
 
     func start() async throws -> AsyncThrowingStream<TranscriptionEvent, any Error> {
-        await stopNow()
+        await cancel()
         let stops = stops
         guard await AVAudioApplication.requestRecordPermission() else { throw TranscriptionError.microphoneDenied }
         guard SpeechTranscriber.isAvailable else { throw TranscriptionError.unavailable }
@@ -91,34 +127,32 @@ actor OnDeviceTranscriber: Transcribing {
     }
 
     func finish() async {
-        stops += 1
-        guard let running else { return }
-        self.running = nil
-        running.engine.stop()
-        running.engine.inputNode.removeTap(onBus: 0)
-        running.inputs.finish()
-        do {
-            try await running.analyzer.finalizeAndFinishThroughEndOfInput()
-        } catch {
-            await running.analyzer.cancelAndFinishNow()
+        await stop { running in
+            do {
+                try await running.analyzer.finalizeAndFinishThroughEndOfInput()
+            } catch {
+                await running.analyzer.cancelAndFinishNow()
+            }
+            await running.results.value
         }
-        await running.results.value
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     func cancel() async {
-        await stopNow()
+        await stop { running in
+            await running.analyzer.cancelAndFinishNow()
+            running.results.cancel()
+        }
     }
 
-    private func stopNow() async {
+    /// Turns the microphone off, then lets `end` settle or drop the words.
+    private func stop(_ end: (Running) async -> Void) async {
         stops += 1
         guard let running else { return }
         self.running = nil
         running.engine.stop()
         running.engine.inputNode.removeTap(onBus: 0)
         running.inputs.finish()
-        await running.analyzer.cancelAndFinishNow()
-        running.results.cancel()
+        await end(running)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 

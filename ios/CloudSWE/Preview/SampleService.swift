@@ -2,14 +2,6 @@
 import Foundation
 import Synchronization
 
-/// What an operation ID was used for, so a retry gets the first answer and a reuse is refused.
-nonisolated enum SampleReceipt: Sendable {
-    case created(CreateSessionRequest, SessionID)
-    case message(SubmitMessageRequest, ConversationRef, OperationReceipt)
-    case cancel(CancelRunRequest, ConversationRef, CancelRunResponse)
-    case rewind(RewindRequest, ConversationRef, RewindReceipt)
-}
-
 /// Everything behind `SampleService`'s lock.
 nonisolated struct SampleBox: Sendable {
     typealias Stream = AsyncThrowingStream<StreamMessage, any Error>.Continuation
@@ -18,31 +10,27 @@ nonisolated struct SampleBox: Sendable {
     var calls: [SampleCall] = []
     var queued: [SampleRoute: [SampleBehaviour]] = [:]
     var standing: [SampleRoute: SampleBehaviour] = [:]
-    var receipts: [OperationID: SampleReceipt] = [:]
+    /// What each operation ID was used for, so a retry gets the first answer and a reuse is refused.
+    var receipts: [OperationID: (call: SampleCall, answer: any Sendable)] = [:]
     var streams: [ConversationRef: [Int: Stream]] = [:]
-    /// Set by `actLikeTheServer()`: new chats start with a running sandbox, and a message that starts a run gets a reply.
-    var playsAgent = false
-    /// The beat between the steps of the sample agent's run.
-    var pace: Duration = .zero
-    /// How long a steer waits before the sample's agent reads it.
-    var reading: Duration = .zero
+    /// The beat between the steps of the sample agent's run. Set by `actLikeTheServer()`: new chats then start with a
+    /// running sandbox, and a message that starts a run gets a reply. Nil when no agent plays.
+    var pace: Duration?
     private var serial = 0
 
     init(state: SampleState) {
         self.state = state
     }
 
-    /// The time a change is stamped with: the sample clock (`Sample.now`), so tests and the gallery read the same
-    /// times every run, or the real time while the sample plays the agent, so its run's clock ticks as it works.
-    var now: Date { playsAgent ? Date() : state.now }
+    /// The time a change is stamped with: the sample clock, so tests and the gallery read the same times every run, or
+    /// the real time while the sample plays the agent, so its run's clock ticks as it works.
+    var now: Date { pace == nil ? Sample.now : Date() }
 
     mutating func receive(_ call: SampleCall) -> SampleBehaviour? {
         calls.append(call)
         let route = call.route
-        guard var next = queued[route], !next.isEmpty else { return standing[route] }
-        let behaviour = next.removeFirst()
-        queued[route] = next
-        return behaviour
+        guard queued[route]?.isEmpty == false else { return standing[route] }
+        return queued[route]?.removeFirst()
     }
 
     /// A number no earlier call to this has returned.
@@ -51,27 +39,44 @@ nonisolated struct SampleBox: Sendable {
         return serial
     }
 
-    func publish(_ event: SessionEvent, id: String? = nil, to conversation: ConversationRef) {
+    // MARK: What the server pushes
+
+    func publish(_ event: SessionEvent, id: EntryID? = nil, to conversation: ConversationRef) {
         for stream in (streams[conversation] ?? [:]).values {
-            stream.yield(StreamMessage(id: id, event: event))
+            stream.yield(StreamMessage(id: id?.rawValue, event: event))
         }
+    }
+
+    /// Adds entries, and pushes them with the right `after`.
+    mutating func commit(_ entries: [Entry], to conversation: ConversationRef) {
+        let after = state.entries[conversation]?.last?.id
+        state.entries[conversation, default: []] += entries
+        publish(.entries(.init(after: after, entries: entries)), id: entries.last?.id, to: conversation)
+    }
+
+    mutating func setLive(_ live: LiveState, in conversation: ConversationRef) {
+        state.live[conversation] = live
+        publish(.live(live), to: conversation)
+    }
+
+    /// Changes a session, keeps it and pushes it into the streams of its active conversation.
+    @discardableResult
+    mutating func change(_ id: SessionID, _ edit: (inout Session) -> Void) throws -> Session {
+        let session = try state.session(id).changing(edit)
+        state.store(session)
+        publish(.session(session), to: ConversationRef(session: id, conversation: session.activeConversationId))
+        return session
     }
 }
 
 /// A `CloudService` that answers every route from `SampleState` in memory, so screens and store tests run without a
 /// network. Mutations change the state the way the server would and push the changed session into open event streams.
-/// It never runs an agent: nothing happens on its own, and `emit` plays the server's side.
+/// It never runs an agent on its own unless `actLikeTheServer()` was called.
 nonisolated final class SampleService: CloudService {
     let box: Mutex<SampleBox>
-    private let sleep: @Sendable (Duration) async throws -> Void
 
-    /// `sleep` is how a `.delay` waits; a test passes its own so nothing waits on real time.
-    init(
-        _ state: SampleState = .chats,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
-    ) {
+    init(_ state: SampleState = .chats) {
         box = Mutex(SampleBox(state: state))
-        self.sleep = sleep
     }
 
     // MARK: State and calls
@@ -109,23 +114,20 @@ nonisolated final class SampleService: CloudService {
     }
 
     /// Holds the next call to the route until the returned gate is released.
-    func holdNext(_ route: SampleRoute) -> SampleGate {
+    @discardableResult func holdNext(_ route: SampleRoute) -> SampleGate {
         let gate = SampleGate()
         onNext(route, .hold(gate))
         return gate
     }
+
+    // MARK: Answering
 
     /// Records the call, lets a knob have its say, then answers under the lock.
     func answer<Value: Sendable>(
         _ call: SampleCall, _ body: (inout SampleBox) throws -> Value
     ) async throws -> Value {
         let behaviour = box.withLock { $0.receive(call) }
-        var late: SampleGate?
-        if case .holdAnswer(let gate) = behaviour {
-            late = gate
-        } else if let behaviour {
-            try await behave(behaviour)
-        }
+        if let behaviour { try await behave(behaviour) }
         try Task.checkCancellation()
         let result: Result<Value, any Error> = box.withLock { box in
             // Answered on a copy, so a refused call changes nothing.
@@ -134,15 +136,32 @@ nonisolated final class SampleService: CloudService {
             if case .success = result { box = copy }
             return result
         }
-        try await late?.pass()
+        if case .holdAnswer(let gate) = behaviour { try await gate.pass() }
         return try result.get()
+    }
+
+    /// `answer` for a call with an operation ID: a repeat gets the first answer back, and another call under the same
+    /// ID is refused.
+    func answerOnce<Value: Sendable>(
+        _ operation: OperationID, _ call: SampleCall, _ body: (inout SampleBox) throws -> Value
+    ) async throws -> Value {
+        try await answer(call) { box in
+            if let first = box.receipts[operation] {
+                try require(first.call == call, else: .operationConflict)
+                return try require(first.answer as? Value, else: .operationConflict)
+            }
+            let value = try body(&box)
+            box.receipts[operation] = (call, value)
+            return value
+        }
     }
 
     private func behave(_ behaviour: SampleBehaviour) async throws {
         switch behaviour {
         case .fail(let error): throw error
-        case .hold(let gate), .holdAnswer(let gate): try await gate.pass()
-        case .delay(let duration): try await sleep(duration)
+        case .hold(let gate): try await gate.pass()
+        case .holdAnswer: break
+        case .delay(let duration): try await Task.sleep(for: duration)
         }
     }
 
@@ -155,8 +174,7 @@ nonisolated final class SampleService: CloudService {
             (box.receive(.events(conversation, resume)), box.nextNumber())
         }
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: StreamMessage.self, throwing: (any Error).self)
-        // Without a knob the stream is open before this returns, so an `emit` right after reaches it.
-        let opening: Task<Void, Never>?
+        var opening: Task<Void, Never>?
         if let behaviour {
             opening = Task {
                 do {
@@ -168,10 +186,10 @@ nonisolated final class SampleService: CloudService {
                 }
             }
         } else {
-            opening = nil
+            // Open before this returns, so an `emit` right after reaches it.
             open(conversation, number, continuation)
         }
-        continuation.onTermination = { [weak self] _ in
+        continuation.onTermination = { [weak self, opening] _ in
             opening?.cancel()
             self?.box.withLock { $0.streams[conversation]?[number] = nil }
         }
@@ -179,17 +197,15 @@ nonisolated final class SampleService: CloudService {
     }
 
     private func open(_ conversation: ConversationRef, _ number: Int, _ continuation: SampleBox.Stream) {
-        let refusal: (any Error)? = box.withLock { box in
+        box.withLock { box in
             do {
                 let snapshot = try box.snapshot(of: conversation)
                 box.streams[conversation, default: [:]][number] = continuation
                 continuation.yield(StreamMessage(id: snapshot.history.entries.last?.id.rawValue, event: .snapshot(snapshot)))
-                return nil
             } catch {
-                return error
+                continuation.finish(throwing: error)
             }
         }
-        if let refusal { continuation.finish(throwing: refusal) }
     }
 
     /// How many streams of the conversation are open.
@@ -197,70 +213,30 @@ nonisolated final class SampleService: CloudService {
         box.withLock { $0.streams[conversation]?.count ?? 0 }
     }
 
-    /// Pushes an event into the conversation's open streams, and keeps what it says, so a later read agrees. A
-    /// `snapshot` or `entries` event gets the conversation's newest entry as its SSE ID.
+    /// Pushes a live layer or a session into the conversation's open streams, and keeps it, so a later read agrees.
     func emit(_ event: SessionEvent, to conversation: ConversationRef) {
         box.withLock { box in
-            let id = box.absorb(event, in: conversation)
-            box.publish(event, id: id, to: conversation)
+            if case .live(let live) = event { box.state.live[conversation] = live }
+            if case .session(let session) = event { box.state.store(session) }
+            box.publish(event, to: conversation)
         }
-    }
-
-    /// Commits entries, replacing those with the same ID, and pushes them with the right `after`.
-    func commit(_ entries: [Entry], to conversation: ConversationRef) {
-        box.withLock { $0.commit(entries, to: conversation) }
     }
 
     /// Ends the conversation's open streams the way a lost connection does.
     func drop(_ conversation: ConversationRef) {
-        let open = box.withLock { box in
-            let open = box.streams[conversation].map { Array($0.values) } ?? []
-            box.streams[conversation] = nil
-            return open
-        }
-        for stream in open { stream.finish(throwing: ServiceError.noAnswer) }
+        let open = box.withLock { $0.streams.removeValue(forKey: conversation) } ?? [:]
+        for stream in open.values { stream.finish(throwing: ServiceError.noAnswer) }
     }
 }
 
-nonisolated extension SampleBox {
-    mutating func commit(_ entries: [Entry], to conversation: ConversationRef) {
-        let after = state.entries[conversation]?.last?.id
-        let event = SessionEvent.entries(.init(after: after, entries: entries))
-        let id = absorb(event, in: conversation)
-        publish(event, id: id, to: conversation)
-    }
+/// Refuses the call with `code` unless the condition holds.
+nonisolated func require(_ condition: Bool, else code: ApiErrorCode) throws(ServiceError) {
+    if !condition { throw .refusal(code) }
+}
 
-    /// Keeps what an event says, and answers the SSE ID it carries.
-    mutating func absorb(_ event: SessionEvent, in conversation: ConversationRef) -> String? {
-        switch event {
-        case .snapshot(let snapshot):
-            state.store(snapshot.session)
-            state.live[conversation] = snapshot.live
-            merge(snapshot.history.entries, into: conversation)
-        case .session(let session):
-            state.store(session)
-            return nil
-        case .entries(let batch):
-            merge(batch.entries, into: conversation)
-        case .live(let live):
-            state.live[conversation] = live
-            return nil
-        case .unknown:
-            return nil
-        }
-        return state.entries[conversation]?.last?.id.rawValue
-    }
-
-    private mutating func merge(_ entries: [Entry], into conversation: ConversationRef) {
-        var held = state.entries[conversation] ?? []
-        for entry in entries {
-            if let index = held.firstIndex(where: { $0.id == entry.id }) {
-                held[index] = entry
-            } else {
-                held.append(entry)
-            }
-        }
-        state.entries[conversation] = held
-    }
+/// The value, or a refusal with `code` when there is none.
+nonisolated func require<Value>(_ value: Value?, else code: ApiErrorCode) throws(ServiceError) -> Value {
+    guard let value else { throw .refusal(code) }
+    return value
 }
 #endif

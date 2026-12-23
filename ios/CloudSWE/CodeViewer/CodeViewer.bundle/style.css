@@ -78,7 +78,6 @@ diffs-container {
 .collapse-toggle svg {
   width: 1em;
   height: 1em;
-  transition: transform 0.2s ease;
 }
 
 .collapse-toggle[data-collapsed='true'] svg {
@@ -118,10 +117,4 @@ diffs-container {
     calc(13px * var(--cv-scale)) / 1.4 'Allo',
     system-ui;
   color: light-dark(#6c6f85, #a6adc8);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .collapse-toggle svg {
-    transition: none;
-  }
 }

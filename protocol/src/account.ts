@@ -1,9 +1,3 @@
-/**
- * Path: protocol/src/account.ts
- * Used by: the @cloud-swe/protocol/account package export.
- * Purpose: Who is signed in (GET /v1/account) and the repositories the GitHub App reaches (GET /v1/repositories).
- */
-
 import { z } from 'zod';
 
 import { RepoUrl } from './git.ts';
@@ -22,8 +16,6 @@ export const Account = z.strictObject({
   }),
 });
 
-export type Account = z.infer<typeof Account>;
-
 // One repository an installation of the GitHub App can reach.
 export const Repository = z.strictObject({
   // Canonical, so it can go straight into CreateSessionRequest.repo.url.
@@ -40,5 +32,3 @@ export type Repository = z.infer<typeof Repository>;
 
 // GET /v1/repositories: every installation's repositories, newest push first (no push last, then by name), each once.
 export const ListRepositoriesResponse = z.strictObject({ repositories: z.array(Repository) });
-
-export type ListRepositoriesResponse = z.infer<typeof ListRepositoriesResponse>;

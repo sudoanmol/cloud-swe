@@ -8,17 +8,13 @@ nonisolated enum SessionLimits {
     static let preview = 200
     /// `PENDING_INPUTS_LIMIT`: messages waiting for the model; one more is refused with `input_queue_full`.
     static let pendingInputs = 100
-    /// `FOLLOW_UP_LIMIT`: questions, and secret requests, a session lists.
-    static let followUps = 100
-    /// Decided questions and secret requests kept after the open ones.
-    static let decidedFollowUps = 20
     /// `ARCHIVE_RETENTION_DAYS`: an archived session is deleted this many days after `archivedAt`.
     static let archiveRetentionDays = 30
 }
 
 /// A session's sandbox, as the provider last reported it (cached up to 15 s; may lag one heartbeat).
-nonisolated struct Workspace: Hashable, Sendable, Codable {
-    enum State: String, Hashable, Sendable, Codable, CaseIterable {
+nonisolated struct Workspace: Hashable, Sendable, Decodable {
+    enum State: String, Hashable, Sendable, Decodable {
         case starting, running, stopped, unreachable
         /// Gone for good; a message makes a new one.
         case deleted
@@ -29,37 +25,23 @@ nonisolated struct Workspace: Hashable, Sendable, Codable {
 }
 
 /// The model and effort the next model request uses.
-nonisolated struct SessionModel: Hashable, Sendable, Codable {
+nonisolated struct SessionModel: Hashable, Sendable, Decodable {
     let provider: String
     /// One the server lists in `GET /v1/models`, or listed when the chat was last changed.
     let id: String
     let effort: Open<ThinkingEffort>
 }
 
-nonisolated enum CompactionReason: String, Hashable, Sendable, Codable, CaseIterable {
-    case manual, threshold, overflow
-}
+/// Pi's compaction running now. The app says only that there is one, so it reads none of its fields.
+nonisolated struct CompactionState: Hashable, Sendable, Decodable {}
 
-/// Pi's compaction running now.
-nonisolated struct CompactionState: Hashable, Sendable, Codable {
-    let reason: Open<CompactionReason>
-    let blocking: Bool
-    let attempt: Int
-    /// Set while backing off before the next attempt.
-    let nextAttemptAt: Date?
-}
-
-/// The newest compaction failure, with a fixed safe message.
-nonisolated struct CompactionFailure: Hashable, Sendable, Codable {
-    let reason: Open<CompactionReason>
-    let code: Open<RunFailureCode>
-    let message: String
-}
+/// The newest compaction failure. The app says it in its own words, so it reads none of its fields.
+nonisolated struct CompactionFailure: Hashable, Sendable, Decodable {}
 
 /// A message the session holds for the model, so every client can show it before it enters the transcript.
-nonisolated struct PendingInput: Hashable, Sendable, Codable, Identifiable {
-    enum Status: String, Hashable, Sendable, Codable, CaseIterable {
-        case queued, running, parked
+nonisolated struct PendingInput: Hashable, Sendable, Decodable, Identifiable {
+    enum Status: String, Hashable, Sendable, Decodable {
+        case queued, running
     }
 
     let operationId: OperationID
@@ -73,7 +55,7 @@ nonisolated struct PendingInput: Hashable, Sendable, Codable, Identifiable {
 }
 
 /// A repository registered on the session. At most one is the base.
-nonisolated struct Repo: Hashable, Sendable, Codable, Identifiable {
+nonisolated struct Repo: Hashable, Sendable, Decodable, Identifiable {
     let url: String
     /// Where it is cloned, relative to the workspace.
     let path: String
@@ -83,8 +65,8 @@ nonisolated struct Repo: Hashable, Sendable, Codable, Identifiable {
 }
 
 /// Pi's tokens and cost summed over every conversation. Cost is US dollars at the catalog price: an estimate.
-nonisolated struct SessionUsage: Hashable, Sendable, Codable {
-    struct Cost: Hashable, Sendable, Codable {
+nonisolated struct SessionUsage: Hashable, Sendable, Decodable {
+    struct Cost: Hashable, Sendable, Decodable {
         let input: Double
         let output: Double
         let cacheRead: Double
@@ -101,32 +83,32 @@ nonisolated struct SessionUsage: Hashable, Sendable, Codable {
 }
 
 /// A session. `run`, `compaction`, `compactionFailure`, `pending` and `todos` describe the active conversation.
-nonisolated struct Session: Hashable, Sendable, Codable, Identifiable {
+nonisolated struct Session: Hashable, Sendable, Decodable, Identifiable {
     let id: SessionID
     /// Null until the first user message is admitted.
-    let title: String?
+    var title: String?
     /// Where messages go. It changes on rewind; the app then moves to the new conversation's routes and stream.
-    let activeConversationId: ConversationID
-    let model: SessionModel
-    let workspace: Workspace
+    var activeConversationId: ConversationID
+    var model: SessionModel
+    var workspace: Workspace
     /// The account environment whose secrets the sandbox gets; null is the empty default.
     let environment: String?
-    let run: RunState
-    let compaction: CompactionState?
+    var run: RunState
+    var compaction: CompactionState?
     let compactionFailure: CompactionFailure?
-    let pending: [PendingInput]
+    var pending: [PendingInput]
     let repos: [Repo]
     /// Open questions plus the most recent answered ones.
-    let questions: [Question]
+    var questions: [Question]
     /// Open secret requests plus the most recent decided ones.
-    let secretRequests: [SecretRequest]
-    let todos: [Todo]
+    var secretRequests: [SecretRequest]
+    var todos: [Todo]
     /// Running commands plus the most recently ended, newest first.
-    let backgroundCommands: [BackgroundCommand]
+    var backgroundCommands: [BackgroundCommand]
     let usage: SessionUsage
-    let archivedAt: Date?
+    var archivedAt: Date?
     let createdAt: Date
-    let updatedAt: Date
+    var updatedAt: Date
 }
 
 /// A row of the session list: enough to draw it and open the active conversation.
@@ -138,27 +120,27 @@ nonisolated struct SessionSummary: Hashable, Sendable, Codable, Identifiable {
     }
 
     let id: SessionID
-    let title: String?
+    var title: String?
     /// The start of the newest message; null before the first one.
-    let preview: String?
-    let run: RunState
+    var preview: String?
+    var run: RunState
     /// Questions and secret requests waiting on the user.
-    let openRequests: Int
-    let activeConversationId: ConversationID
+    var openRequests: Int
+    var activeConversationId: ConversationID
     let baseRepo: BaseRepo?
-    let archivedAt: Date?
+    var archivedAt: Date?
     let createdAt: Date
-    let updatedAt: Date
+    var updatedAt: Date
 }
 
 /// `GET /v1/sessions`: newest `updatedAt` first.
-nonisolated struct ListSessionsResponse: Hashable, Sendable, Codable {
+nonisolated struct ListSessionsResponse: Hashable, Sendable, Decodable {
     let sessions: [SessionSummary]
     let nextCursor: Cursor?
 }
 
 /// `POST /v1/sessions`: 201, or 200 for a retry of the same operation.
-nonisolated struct CreateSessionResponse: Hashable, Sendable, Codable {
+nonisolated struct CreateSessionResponse: Hashable, Sendable, Decodable {
     let operationId: OperationID
     let session: Session
 }
@@ -173,8 +155,6 @@ nonisolated struct InitialRepo: Hashable, Sendable, Codable {
 /// `POST /v1/sessions`. A retry must repeat the body exactly as first sent, defaults left out included.
 nonisolated struct CreateSessionRequest: Hashable, Sendable, Codable {
     var operationId: OperationID
-    /// A template from the server's allowlist; without one, the first.
-    var template: String?
     var environment: String?
     var repo: InitialRepo?
     /// Without one, the server's configured model at `ThinkingEffort.default`.
@@ -185,17 +165,4 @@ nonisolated struct CreateSessionRequest: Hashable, Sendable, Codable {
 nonisolated struct UpdateSessionRequest: Hashable, Sendable, Encodable {
     var title: String?
     var model: ModelChoice?
-}
-
-/// `GET /v1/sessions`: the main list, or with `archived` the archived sessions, most recently archived first.
-nonisolated struct ListSessionsQuery: Hashable, Sendable {
-    var cursor: Cursor?
-    var limit: Int?
-    var archived = false
-
-    var queryItems: [URLQueryItem] {
-        var items = PageQuery(cursor: cursor, limit: limit).queryItems
-        if archived { items.append(URLQueryItem(name: "archived", value: "true")) }
-        return items
-    }
 }

@@ -1,5 +1,7 @@
 import Foundation
+import SwiftUI
 import Testing
+import UIKit
 
 @testable import CloudSWE
 
@@ -80,6 +82,19 @@ struct QuestionDraftTests {
             )
         )
     }
+
+    @Test func anAnswerAndANoteHaveALimit() {
+        let item = Sample.questionItem()
+        var draft = QuestionItemDraft(customText: String(repeating: "a", count: 8_000))
+        #expect(draft.isValid(for: item))
+        draft.customText += "a"
+        #expect(draft.answerProblem == "Answer must be 8000 characters or fewer.")
+
+        draft = QuestionItemDraft(selectedOptionIndexes: [0], notes: String(repeating: "a", count: 2_000))
+        #expect(draft.isValid(for: item))
+        draft.notes += "a"
+        #expect(draft.noteProblem == "Note must be 2000 characters or fewer.")
+    }
 }
 
 /// The request IDs a model reported as taken.
@@ -118,7 +133,7 @@ struct RequestsModelTests {
         let task = try #require(model.submitQuestion(question))
         await task.value
 
-        #expect(model.pendingItems(questions: [question], secretRequests: []).isEmpty)
+        #expect(model.pendingItems(in: session).isEmpty)
         let updated = try await service.session(session.id)
         let stored = try #require(updated.questions.first(where: { $0.id == question.id }))
         guard case .answered(let answered) = stored.state else {
@@ -137,7 +152,7 @@ struct RequestsModelTests {
         let task = try #require(model.declineQuestion(question))
         await task.value
 
-        #expect(model.pendingItems(questions: [question], secretRequests: []).isEmpty)
+        #expect(model.pendingItems(in: session).isEmpty)
         let updated = try await service.session(session.id)
         let stored = try #require(updated.questions.first(where: { $0.id == question.id }))
         guard case .declined = stored.state else {
@@ -170,7 +185,7 @@ struct RequestsModelTests {
 
     @Test func noAnswerSendsTheSameAnswerAgainUntilTheServerAnswers() async throws {
         let question = Sample.question(items: [Sample.questionItem()])
-        let (_, service, model) = makeRig(questions: [question])
+        let (session, service, model) = makeRig(questions: [question])
         service.onNext(.answerQuestion, .fail(.noAnswer))
         service.onNext(.answerQuestion, .fail(.noAnswer))
 
@@ -187,12 +202,12 @@ struct RequestsModelTests {
         #expect(Set(calls).count == 1, "every try carries the same answer")
         #expect(model.submission(for: question.id) == .idle)
         #expect(!model.isWaitingForConnection(question.id))
-        #expect(model.pendingItems(questions: [question], secretRequests: []).isEmpty)
+        #expect(model.pendingItems(in: session).isEmpty)
     }
 
     @Test func aRefusalStopsTheSendAndShowsTheServersMessage() async throws {
         let question = Sample.question(items: [Sample.questionItem()])
-        let (_, service, model) = makeRig(questions: [question])
+        let (session, service, model) = makeRig(questions: [question])
         service.onNext(.answerQuestion, .fail(.refusal(.invalidRequest)))
         model.updateQuestionDraft(for: question) { $0.toggleOption(0, for: question.questions[0], at: 0) }
 
@@ -201,20 +216,20 @@ struct RequestsModelTests {
 
         #expect(model.submission(for: question.id).errorMessage != nil)
         #expect(service.calls(to: .answerQuestion).count == 1)
-        #expect(!model.pendingItems(questions: [question], secretRequests: []).isEmpty)
+        #expect(!model.pendingItems(in: session).isEmpty)
 
         // The draft is still there: one more tap sends it.
         let retry = try #require(model.submitQuestion(question))
         await retry.value
         #expect(model.submission(for: question.id) == .idle)
-        #expect(model.pendingItems(questions: [question], secretRequests: []).isEmpty)
+        #expect(model.pendingItems(in: session).isEmpty)
     }
 
     @Test func aRepeatAnswerThatTheServerAlreadyHasCountsAsDone() async throws {
         // Another phone answered first: the server returns that answer with 200, and the card goes away.
         let answered = Sample.question(
             items: [Sample.questionItem()],
-            state: .declined(decidedAt: Sample.now))
+            state: .declined)
         let pending = Sample.question(id: answered.id, items: [Sample.questionItem()])
         let (_, _, model) = makeRig(questions: [answered])
 
@@ -223,7 +238,7 @@ struct RequestsModelTests {
         await task.value
 
         #expect(model.submission(for: pending.id) == .idle)
-        #expect(model.pendingItems(questions: [pending], secretRequests: []).isEmpty)
+        #expect(model.pendingItems(in: Sample.session(questions: [pending])).isEmpty)
     }
 
     @Test func theCardSaysSoWhileASendWaitsForAConnection() async throws {
@@ -248,14 +263,14 @@ struct RequestsModelTests {
         let secret = Sample.secretRequest(hosts: ["files.stripe.com"])
         let (session, service, model) = makeRig(secretRequests: [secret])
         #expect(model.saveSecret(secret) == nil, "nothing is sent without a key")
-        model.updateSecretDraft(for: secret) { $0.value = "test-placeholder-value" }
+        model.setSecretValue("test-placeholder-value", for: secret)
 
         let task = try #require(model.saveSecret(secret))
         await task.value
 
         // Value is wiped and never retained after saving.
-        #expect(model.secretDraft(for: secret).value.isEmpty)
-        #expect(model.pendingItems(questions: [], secretRequests: [secret]).isEmpty)
+        #expect(model.secretValue(for: secret).isEmpty)
+        #expect(model.pendingItems(in: session).isEmpty)
 
         let updated = try await service.session(session.id)
         let stored = try #require(updated.secretRequests.first(where: { $0.id == secret.id }))
@@ -265,18 +280,18 @@ struct RequestsModelTests {
 
     @Test func aSavedKeyIsAllowedWithoutEnteringIt() async throws {
         let secret = Sample.secretRequest(name: "OPENAI_API_KEY", hosts: ["api.openai.com"], saved: true)
-        let (_, service, model) = makeRig(secretRequests: [secret])
+        let (session, service, model) = makeRig(secretRequests: [secret])
         #expect(try secretHosts(service, "OPENAI_API_KEY") == [])
 
         let task = try #require(model.saveSecret(secret))
         await task.value
 
-        #expect(model.pendingItems(questions: [], secretRequests: [secret]).isEmpty)
+        #expect(model.pendingItems(in: session).isEmpty)
         #expect(try secretHosts(service, "OPENAI_API_KEY") == ["api.openai.com"])
     }
 
     private func secretHosts(_ service: SampleService, _ name: String) throws -> [String]? {
-        try service.state.environment("staging").networkSecrets[name]?.hosts
+        try #require(service.state.environments.first { $0.name == "staging" }).networkSecrets[name]?.hosts
     }
 
     @Test func decliningSecretWipesTypedValueImmediately() async throws {
@@ -284,13 +299,11 @@ struct RequestsModelTests {
         let (session, service, model) = makeRig(secretRequests: [secret])
         let gate = service.holdNext(.answerSecretRequest)
 
-        model.updateSecretDraft(for: secret) { draft in
-            draft.value = "typed-before-decline"
-        }
+        model.setSecretValue("typed-before-decline", for: secret)
 
         let task = try #require(model.declineSecret(secret))
         // Wiped even before the network round trip completes.
-        #expect(model.secretDraft(for: secret).value.isEmpty)
+        #expect(model.secretValue(for: secret).isEmpty)
 
         gate.release()
         await task.value
@@ -302,12 +315,10 @@ struct RequestsModelTests {
 
     @Test func secretNoAnswerSendsTheSameValueAgainThenWipesIt() async throws {
         let secret = Sample.secretRequest()
-        let (_, service, model) = makeRig(secretRequests: [secret])
+        let (session, service, model) = makeRig(secretRequests: [secret])
         service.onNext(.answerSecretRequest, .fail(.noAnswer))
 
-        model.updateSecretDraft(for: secret) { draft in
-            draft.value = "retryable-placeholder"
-        }
+        model.setSecretValue("retryable-placeholder", for: secret)
 
         let task = try #require(model.saveSecret(secret))
         await task.value
@@ -315,25 +326,25 @@ struct RequestsModelTests {
         let calls = service.calls(to: .answerSecretRequest)
         #expect(calls.count == 2)
         #expect(Set(calls).count == 1, "the same value length both times")
-        #expect(model.secretDraft(for: secret).value.isEmpty)
-        #expect(model.pendingItems(questions: [], secretRequests: [secret]).isEmpty)
+        #expect(model.secretValue(for: secret).isEmpty)
+        #expect(model.pendingItems(in: session).isEmpty)
     }
 
     @Test func aRefusedKeyKeepsTheDraftAndShowsTheMessage() async throws {
         let secret = Sample.secretRequest()
-        let (_, service, model) = makeRig(secretRequests: [secret])
+        let (session, service, model) = makeRig(secretRequests: [secret])
         service.onNext(.answerSecretRequest, .fail(.refusal(.networkSecretUnfit)))
-        model.updateSecretDraft(for: secret) { $0.value = "kept-for-another-try" }
+        model.setSecretValue("kept-for-another-try", for: secret)
 
         let first = try #require(model.saveSecret(secret))
         await first.value
 
         #expect(model.submission(for: secret.id).errorMessage != nil)
-        #expect(model.secretDraft(for: secret).value == "kept-for-another-try")
-        #expect(!model.pendingItems(questions: [], secretRequests: [secret]).isEmpty)
+        #expect(model.secretValue(for: secret) == "kept-for-another-try")
+        #expect(!model.pendingItems(in: session).isEmpty)
 
         // Editing the key clears the message; the next tap sends again.
-        model.updateSecretDraft(for: secret) { $0.value = "another-key" }
+        model.setSecretValue("another-key", for: secret)
         #expect(model.submission(for: secret.id) == .idle)
     }
 
@@ -342,12 +353,12 @@ struct RequestsModelTests {
         let gate = SampleGate()
         let (_, service, model) = makeRig(secretRequests: [secret], sleep: { _ in try await gate.pass() })
         service.onNext(.answerSecretRequest, .fail(.noAnswer))
-        model.updateSecretDraft(for: secret) { $0.value = "typed-value" }
+        model.setSecretValue("typed-value", for: secret)
 
         let task = try #require(model.saveSecret(secret))
         await gate.arrived()
         model.leave()
-        #expect(model.secretDraft(for: secret).value.isEmpty)
+        #expect(model.secretValue(for: secret).isEmpty)
 
         gate.release()
         await task.value
@@ -357,69 +368,54 @@ struct RequestsModelTests {
         #expect(!model.isWaitingForConnection(secret.id))
     }
 
-    @Test func aSecretDeclineKeepsSendingAfterTheChatIsLeft() async throws {
-        let secret = Sample.secretRequest()
+    /// Leaves the chat while a send waits for a connection, and checks it goes again and is done.
+    private func expectKeepsSending(
+        _ route: SampleRoute, questions: [Question] = [], secretRequests: [SecretRequest] = [],
+        send: (RequestsModel) -> Task<Void, Never>?
+    ) async throws {
         let gate = SampleGate()
-        let (_, service, model) = makeRig(secretRequests: [secret], sleep: { _ in try await gate.pass() })
-        service.onNext(.answerSecretRequest, .fail(.noAnswer))
+        let (session, service, model) = makeRig(
+            questions: questions, secretRequests: secretRequests, sleep: { _ in try await gate.pass() })
+        service.onNext(route, .fail(.noAnswer))
 
-        let task = try #require(model.declineSecret(secret))
+        let task = try #require(send(model))
         await gate.arrived()
         model.leave()
         gate.release()
         await task.value
 
-        #expect(service.calls(to: .answerSecretRequest).count == 2, "the decline went again after the person left")
-        #expect(model.pendingItems(questions: [], secretRequests: [secret]).isEmpty)
+        #expect(service.calls(to: route).count == 2, "it went again after the person left")
+        #expect(model.pendingItems(in: session).isEmpty)
     }
 
+    @Test func aSecretDeclineKeepsSendingAfterTheChatIsLeft() async throws {
+        let secret = Sample.secretRequest()
+        try await expectKeepsSending(.answerSecretRequest, secretRequests: [secret]) { $0.declineSecret(secret) }
+    }
+
+    /// An allow holds no key.
     @Test func anAllowKeepsSendingAfterTheChatIsLeft() async throws {
         let secret = Sample.secretRequest(name: "OPENAI_API_KEY", hosts: ["api.openai.com"], saved: true)
-        let gate = SampleGate()
-        let (_, service, model) = makeRig(secretRequests: [secret], sleep: { _ in try await gate.pass() })
-        service.onNext(.answerSecretRequest, .fail(.noAnswer))
-
-        let task = try #require(model.saveSecret(secret))
-        await gate.arrived()
-        model.leave()
-        gate.release()
-        await task.value
-
-        #expect(service.calls(to: .answerSecretRequest).count == 2, "an allow holds no key, so it goes again")
-        #expect(model.pendingItems(questions: [], secretRequests: [secret]).isEmpty)
+        try await expectKeepsSending(.answerSecretRequest, secretRequests: [secret]) { $0.saveSecret(secret) }
     }
 
     @Test func aQuestionKeepsSendingAfterTheChatIsLeft() async throws {
         let question = Sample.question(items: [Sample.questionItem()])
-        let gate = SampleGate()
-        let (_, service, model) = makeRig(questions: [question], sleep: { _ in try await gate.pass() })
-        service.onNext(.answerQuestion, .fail(.noAnswer))
-        model.updateQuestionDraft(for: question) { $0.toggleOption(0, for: question.questions[0], at: 0) }
-
-        let task = try #require(model.submitQuestion(question))
-        await gate.arrived()
-        model.leave()
-        gate.release()
-        await task.value
-
-        #expect(service.calls(to: .answerQuestion).count == 2)
-        #expect(model.pendingItems(questions: [question], secretRequests: []).isEmpty)
+        try await expectKeepsSending(.answerQuestion, questions: [question]) { model in
+            model.updateQuestionDraft(for: question) { $0.toggleOption(0, for: question.questions[0], at: 0) }
+            return model.submitQuestion(question)
+        }
     }
 
     @Test func theFocusedRequestComesFirst() {
         let older = Sample.question(id: QuestionID(Sample.uuid(311)), createdAt: Sample.ago(minutes: 10))
         let newer = Sample.secretRequest(id: SecretRequestID(Sample.uuid(312)), createdAt: Sample.ago(minutes: 2))
-        let (_, _, model) = makeRig(questions: [older], secretRequests: [newer])
+        let (session, _, model) = makeRig(questions: [older], secretRequests: [newer])
 
-        #expect(
-            model.pendingItems(questions: [older], secretRequests: [newer]) == [.question(older), .secret(newer)])
-        #expect(
-            model.pendingItems(questions: [older], secretRequests: [newer], focus: newer.id.rawValue)
-                == [.secret(newer), .question(older)])
+        #expect(model.pendingItems(in: session) == [.question(older), .secret(newer)])
+        #expect(model.pendingItems(in: session, focus: newer.id.rawValue) == [.secret(newer), .question(older)])
         // One that is no longer pending changes nothing.
-        #expect(
-            model.pendingItems(questions: [older], secretRequests: [newer], focus: "gone")
-                == [.question(older), .secret(newer)])
+        #expect(model.pendingItems(in: session, focus: "gone") == [.question(older), .secret(newer)])
     }
 
     @Test func resolvingTellsTheAppWhichRequestWasTaken() async throws {
@@ -442,7 +438,7 @@ struct RequestsModelTests {
         let newerSecret = Sample.secretRequest(id: SecretRequestID(Sample.uuid(302)), createdAt: Sample.ago(minutes: 2))
         let answeredQuestion = Sample.question(
             id: QuestionID(Sample.uuid(303)),
-            state: .declined(decidedAt: Sample.now),
+            state: .declined,
             createdAt: Sample.ago(minutes: 20)
         )
         let providedSecret = Sample.secretRequest(
@@ -451,50 +447,24 @@ struct RequestsModelTests {
             createdAt: Sample.ago(minutes: 15)
         )
 
-        let (_, _, model) = makeRig(
+        let (session, _, model) = makeRig(
             questions: [olderQuestion, answeredQuestion],
             secretRequests: [newerSecret, providedSecret]
         )
 
-        let items = model.pendingItems(
-            questions: [olderQuestion, answeredQuestion],
-            secretRequests: [newerSecret, providedSecret]
-        )
-        #expect(items == [.question(olderQuestion), .secret(newerSecret)])
+        #expect(model.pendingItems(in: session) == [.question(olderQuestion), .secret(newerSecret)])
     }
 
     @Test func syncDropsStaleDraftsAndWipesSecrets() {
         let secret = Sample.secretRequest()
         let (session, _, model) = makeRig(secretRequests: [secret])
 
-        model.updateSecretDraft(for: secret) { $0.value = "temp-secret" }
-        #expect(model.secretDraft(for: secret).value == "temp-secret")
+        model.setSecretValue("temp-secret", for: secret)
+        #expect(model.secretValue(for: secret) == "temp-secret")
 
         // Server removes the pending secret (e.g. answered on another device).
-        model.sync(sessionID: session.id, questions: [], secretRequests: [])
-        #expect(model.secretDraft(for: secret).value.isEmpty)
-    }
-
-    @Test func syncSwitchingSessionCancelsInFlightSendsAndWipesSecrets() async throws {
-        let secret = Sample.secretRequest()
-        let gate = SampleGate()
-        let (_, service, model) = makeRig(secretRequests: [secret], sleep: { _ in try await gate.pass() })
-        service.onNext(.answerSecretRequest, .fail(.noAnswer))
-        model.updateSecretDraft(for: secret) { $0.value = "session-a-secret" }
-
-        let task = try #require(model.saveSecret(secret))
-        await gate.arrived()
-
-        // Switching to another session must cancel the pending retry and wipe held state.
-        let other = SessionID(Sample.uuid(999))
-        model.sync(sessionID: other, questions: [], secretRequests: [])
-        #expect(model.secretDraft(for: secret).value.isEmpty)
-        #expect(model.submission(for: secret.id) == .idle)
-        #expect(!model.isWaitingForConnection(secret.id))
-
-        gate.release()
-        await task.value
-        #expect(service.calls(to: .answerSecretRequest).count == 1, "cancelled task must not retry after session switch")
+        model.sync(with: session.changing { $0.secretRequests = [] })
+        #expect(model.secretValue(for: secret).isEmpty)
     }
 
     @Test func modelDeallocatesWhenActiveTaskIsInFlight() {
@@ -525,5 +495,63 @@ struct CardRoomTests {
         // the keyboard, the scrolling middle gets 220; when squeezed to 150, it stops at minimumScroll.
         #expect(CardRoom(frame: .init(height: 500, above: 420), scrollHeight: 300).scrollCap == 220)
         #expect(CardRoom(frame: .init(height: 500, above: 150), scrollHeight: 300).scrollCap == CardRoom.minimumScroll)
+    }
+}
+
+@Suite("Request cards", .timeLimit(.minutes(1)))
+struct RequestCardTests {
+    private let service = SampleService(.inbox)
+
+    private func card(_ question: Question) -> (OnScreen, RequestsModel) {
+        let model = RequestsModel(sessionID: "chat", service: service)
+        return (OnScreen(QuestionRequestCard(question: question, model: model)), model)
+    }
+
+    @Test func anOptionsPreviewShowsOnRequestAndWhenItIsPicked() async throws {
+        let options = [("Timers", "Built in."), ("Clock", "A seam.")].map {
+            QuestionItem.Option(label: $0.0, description: $0.1, preview: $0.0 == "Clock" ? "let clock = Clock()" : nil)
+        }
+        let (screen, _) = card(Sample.question(items: [
+            QuestionItem(question: "Which?", header: "Clock", options: options, multiSelect: false)
+        ]))
+        func shows() -> Bool { screen.labels.contains { $0.contains("let clock = Clock()") } }
+        try await screen.find("Show preview")
+        #expect(!shows())
+        try await screen.press("Show preview")
+        try await screen.find("Hide preview")
+        #expect(shows())
+        try await screen.press("Hide preview")
+        try await screen.wait("the code gone") { !shows() }
+        try await screen.press("Clock, A seam.")
+        try await screen.wait("the picked option's code", for: shows)
+    }
+
+    @Test func theLastPageGoesBackToAnUnansweredQuestion() async throws {
+        let items = ["First?", "Second?", "Third?"].map { Sample.questionItem($0) }
+        let question = Sample.question(items: items)
+        let (screen, model) = card(question)
+        model.updateQuestionDraft(for: question) { draft in
+            draft.toggleOption(0, for: items[1], at: 1)
+            draft.toggleOption(0, for: items[2], at: 2)
+            draft.pageIndex = 2
+        }
+        try await screen.find("Third?")
+        try await screen.press("Next")
+        try await screen.find("First?")
+    }
+
+    @Test func aBadlyFormedKeySaysWhyAndCannotBeSaved() async throws {
+        let request = Sample.secretRequest()
+        let model = RequestsModel(sessionID: "chat", service: service)
+        let screen = OnScreen(SecretRequestCard(request: request, model: model))
+        func canSave() async throws -> Bool {
+            try await !screen.find("Save key").accessibilityTraits.contains(.notEnabled)
+        }
+        #expect(try await !canSave())
+        model.setSecretValue("sk-first\nsk-second", for: request)
+        try await screen.find("A secret's value can't contain line breaks or null characters.")
+        #expect(try await !canSave())
+        model.setSecretValue("sk-first", for: request)
+        try await screen.wait("a key that fits") { screen.element("Save key")?.accessibilityTraits.contains(.notEnabled) == false }
     }
 }

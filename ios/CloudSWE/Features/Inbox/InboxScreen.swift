@@ -1,9 +1,46 @@
 import SwiftUI
 
+/// The four chips above the Inbox.
+nonisolated enum InboxFilter: String, CaseIterable {
+    case all = "All"
+    case needsYou = "Needs you"
+    case unread = "Unread"
+    case done = "Done"
+}
+
+/// What the Inbox shows under the selected chip, taken from what the stores hold.
+nonisolated struct InboxContents: Equatable, Sendable {
+    var requests: [InboxItem] = []
+    /// Chats whose run finished or failed, newest first.
+    var updates: [SessionSummary] = []
+    /// Chats that changed since they were last opened on this phone.
+    var unread: [SessionSummary] = []
+
+    var isEmpty: Bool { requests.isEmpty && updates.isEmpty && unread.isEmpty }
+
+    static func of(
+        _ filter: InboxFilter,
+        requests: [InboxItem],
+        updates: [SessionSummary],
+        chats: [SessionSummary],
+        isUnread: (SessionSummary) -> Bool
+    ) -> InboxContents {
+        switch filter {
+        case .all:
+            InboxContents(requests: requests, updates: updates)
+        case .needsYou:
+            InboxContents(requests: requests)
+        case .unread:
+            InboxContents(unread: chats.filter(isUnread))
+        case .done:
+            InboxContents(updates: updates.filter { if case .completed = $0.run { true } else { false } })
+        }
+    }
+}
+
 /// Inbox: what waits on the person, as cards, and what has just happened, as rows. The chips narrow the list;
 /// requests open their chat, with that request first in its dock, and `Decline` answers a secret request in place.
 /// Loads on open when what it holds is old, on pull to refresh and when the app becomes active again, never on a timer.
-/// While the requests load, the rows the chat list already holds show.
 struct InboxScreen: View {
     let store: SessionListStore
     let requests: InboxRequests
@@ -12,22 +49,26 @@ struct InboxScreen: View {
     @Environment(Navigator.self) private var navigator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var filter: InboxFilter = .all
-    @State private var declining: SecretRequestID?
-    @State private var declineFailure: String?
 
     var body: some View {
         ScrollView {
             // Lazy, so a long list of updates builds only the rows on screen.
             LazyVStack(alignment: .leading, spacing: 0) {
-                header
+                DSFilterChipBar {
+                    ForEach(InboxFilter.allCases, id: \.self) { chip in
+                        DSFilterChip(
+                            title: chip.rawValue, count: chip == .needsYou ? requests.count : 0, countTone: .warning,
+                            isSelected: filter == chip
+                        ) {
+                            filter = chip
+                        }
+                    }
+                }
 
-                switch requests.state {
-                case .loading where !showsRowsWhileLoading:
-                    loading
-                case .failed(let error):
-                    failed(error)
-                case .loading, .loaded:
-                    loaded
+                if case .failed(let error) = requests.state {
+                    ListFailureRow(title: "Can't load your inbox", error: error, retry: refresh)
+                } else {
+                    list
                 }
             }
             .padding(.bottom, DSSpacing.sectionGap)
@@ -42,178 +83,85 @@ struct InboxScreen: View {
         }
         .background(DSColor.background.ignoresSafeArea())
         .tabTitle("Inbox")
-        .alert(
-            "Couldn't decline the request",
-            isPresented: Binding(get: { declineFailure != nil }, set: { if !$0 { declineFailure = nil } })
-        ) {
-            Button("OK", role: .cancel) { declineFailure = nil }
-        } message: {
-            if let declineFailure {
-                Text(declineFailure)
-            }
-        }
     }
 
-    // MARK: Header
-
-    private var header: some View {
-        DSFilterChipBar {
-            ForEach(InboxFilter.allCases) { chip in
-                DSFilterChip(
-                    chip.title,
-                    count: chip == .needsYou ? requests.count : nil,
-                    countTone: .warning,
-                    isSelected: filter == chip
-                ) {
-                    filter = chip
-                }
-            }
-        }
-    }
-
-    // MARK: States
-
-    private var loading: some View {
-        ProgressView()
-            .tint(DSColor.accent)
-            .frame(maxWidth: .infinity)
-            .padding(.top, DSSpacing.emptyStateTop)
-            .accessibilityLabel("Loading your inbox")
-    }
-
-    private func failed(_ error: ServiceError) -> some View {
-        DSEmptyStateView(
-            systemImage: "exclamationmark.triangle",
-            title: "Can't load your inbox",
-            message: InboxFormat.serverMessage(for: error),
-            actionTitle: "Try again"
-        ) {
-            Task { await refresh() }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, DSSpacing.emptyStateTop)
-    }
-
-    /// The requests are still loading: `Needs you` waits for them, the other chips show the chat list's rows.
-    private var isLoadingRequests: Bool {
-        if case .loading = requests.state { true } else { false }
-    }
-
-    private var showsRowsWhileLoading: Bool {
-        filter != .needsYou && store.chats.state.value != nil
-    }
-
-    @ViewBuilder
-    private var loaded: some View {
+    /// The rows are direct children of the lazy stack, so each is built only as it scrolls on screen. While the
+    /// requests still load, the rows the chat list already holds show, and it counts open requests too, so the place
+    /// of the cards is kept.
+    @ViewBuilder private var list: some View {
         let contents = InboxContents.of(
-            filter,
-            requests: requests.items,
-            updates: store.updates,
-            chats: store.chats.rows,
-            isUnread: { readState.isUnread($0) }
-        )
+            filter, requests: requests.items, updates: store.updates, chats: store.chats.rows,
+            isUnread: { readState.isUnread($0) })
+        let isLoading = if case .loading = requests.state { true } else { false }
+        let awaitsRequests = isLoading && filter == .all && requests.count > 0
 
         if let failure = requests.failure {
-            // The refresh that just failed left the last good list on screen: say so, and keep it.
             DSBannerCard(
-                InboxFormat.serverMessage(for: failure) ?? "No connection. Showing the last list.",
+                title: failure == .noAnswer ? "No connection. Showing the last list." : failure.sentence,
                 style: .compact(systemImage: "wifi.slash")
             )
             .padding(.horizontal, DSSpacing.screenMargin)
             .padding(.top, DSSpacing.md)
         }
 
-        // The chat list counts open requests too, so the section's place is kept while its cards load.
-        let awaitsRequests = isLoadingRequests && filter == .all && requests.count > 0
-        if contents.isEmpty && !awaitsRequests {
-            if isLoadingRequests { loading } else { empty }
-        } else {
-            // The rows stay direct children of the lazy stack, so each is built only as it scrolls on screen.
-            let showsRequests = awaitsRequests || !contents.requests.isEmpty
-            if awaitsRequests {
-                loadingRequestsSection
-                    .padding(.top, DSSpacing.md)
-            } else if !contents.requests.isEmpty {
-                requestsSection(contents.requests)
-                    .padding(.top, DSSpacing.md)
-            }
-            if !contents.updates.isEmpty || !contents.unread.isEmpty {
-                rowsSection(contents, top: showsRequests ? DSSpacing.sectionGap : DSSpacing.md)
-            }
-        }
-    }
-
-    private var empty: some View {
-        DSEmptyStateView(systemImage: emptySystemImage, title: emptyTitle)
-        .frame(maxWidth: .infinity)
-        .padding(.top, DSSpacing.emptyStateTop)
-    }
-
-    private var emptySystemImage: String {
-        switch filter {
-        case .all, .needsYou: "tray"
-        case .unread, .done: "checkmark.circle"
-        }
-    }
-
-    private var emptyTitle: String {
-        switch filter {
-        case .all, .needsYou: "Nothing needs you"
-        case .unread: "You're all caught up"
-        case .done: "Nothing finished yet"
-        }
-    }
-
-    // MARK: Sections
-
-    private func requestsSection(_ requests: [InboxItem]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            sectionHeader("Needs you")
-
-            VStack(spacing: DSSpacing.md) {
-                ForEach(requests) { item in
-                    InboxRequestCard(
-                        item: item,
-                        now: store.now,
-                        isDeclining: declining == secretID(of: item),
-                        onOpen: { open(item.session, focusing: item.id) },
-                        onDecline: { decline(item) }
-                    )
-                    .transition(.opacity)
-                }
-            }
-            .padding(.horizontal, DSSpacing.screenMargin)
-            .padding(.top, DSSpacing.md)
-            .animation(DSMotion.adaptive(DSMotion.standard, reduceMotion: reduceMotion), value: requests)
-        }
-    }
-
-    private var loadingRequestsSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            sectionHeader("Needs you")
-            ProgressView()
-                .tint(DSColor.accent)
-                .frame(maxWidth: .infinity)
+        if awaitsRequests || !contents.requests.isEmpty {
+            DSSectionHeader("Needs you")
                 .padding(.top, DSSpacing.md)
-                .accessibilityLabel("Loading what needs you")
+            if awaitsRequests {
+                spinner("Loading what needs you")
+                    .padding(.top, DSSpacing.md)
+            } else {
+                cards(contents.requests)
+            }
+        } else if contents.isEmpty && isLoading {
+            spinner("Loading your inbox")
+                .padding(.top, DSSpacing.emptyStateTop)
+        } else if contents.isEmpty {
+            empty
+        }
+
+        if !contents.updates.isEmpty || !contents.unread.isEmpty {
+            DSSectionHeader(filter == .done ? "Done" : "Updates")
+                .padding(.top, awaitsRequests || !contents.requests.isEmpty ? DSSpacing.sectionGap : DSSpacing.md)
+                .padding(.bottom, DSSpacing.sm)
+            ForEach(contents.updates) { row($0) }
+            ForEach(contents.unread) { row($0, isUnread: true) }
         }
     }
 
-    @ViewBuilder
-    private func rowsSection(_ contents: InboxContents, top: CGFloat) -> some View {
-        sectionHeader(filter == .done ? "Done" : "Updates")
-            .padding(.top, top)
-            .padding(.bottom, DSSpacing.sm)
-        ForEach(contents.updates) { update in
-            InboxUpdateRow(update: update, now: store.now) { open(update.chat) }
-        }
-        ForEach(contents.unread) { chat in
-            InboxUpdateRow(update: .unread(chat), now: store.now) { open(chat) }
+    private func spinner(_ label: String) -> some View {
+        ProgressView()
+            .tint(DSColor.accent)
+            .frame(maxWidth: .infinity)
+            .accessibilityLabel(label)
+    }
+
+    @ViewBuilder private var empty: some View {
+        switch filter {
+        case .all, .needsYou: EmptyListRow(systemImage: "tray", title: "Nothing needs you")
+        case .unread: EmptyListRow(systemImage: "checkmark.circle", title: "You're all caught up")
+        case .done: EmptyListRow(systemImage: "checkmark.circle", title: "Nothing finished yet")
         }
     }
 
-    private func sectionHeader(_ title: String) -> some View {
-        DSSectionHeader(title)
+    private func cards(_ items: [InboxItem]) -> some View {
+        VStack(spacing: DSSpacing.md) {
+            ForEach(items) { item in
+                InboxRequestCard(
+                    item: item, now: store.now, isDeclining: isDeclining(item),
+                    onOpen: { open(item.session, focusing: item.id) },
+                    onDecline: { Task { await decline(item) } }
+                )
+                .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, DSSpacing.screenMargin)
+        .padding(.top, DSSpacing.md)
+        .animation(DSMotion.adaptive(DSMotion.standard, reduceMotion: reduceMotion), value: items)
+    }
+
+    private func row(_ chat: SessionSummary, isUnread: Bool = false) -> some View {
+        InboxUpdateRow(chat: chat, isUnread: isUnread, now: store.now) { open(chat) }
     }
 
     // MARK: Actions
@@ -225,28 +173,25 @@ struct InboxScreen: View {
         _ = await (chats, found)
     }
 
-    /// Every way into a chat from the inbox marks it read first, as opening it means the person has seen it. The chat
-    /// is pushed on this tab, so back returns here.
+    /// Opening a chat means the person has seen it. It is pushed on this tab, so back returns here.
     private func open(_ chat: SessionSummary, focusing request: String? = nil) {
         readState.markRead(chat)
         navigator.open(chat: chat.id, focusing: request)
     }
 
-    private func secretID(of item: InboxItem) -> SecretRequestID? {
-        if case .secret(let secret) = item.request { secret.id } else { nil }
+    private func isDeclining(_ item: InboxItem) -> Bool {
+        guard case .secret(let secret) = item.request else { return false }
+        return requests.model(for: item.session.id).submission(for: secret.id) == .sending(.decline)
     }
 
-    private func decline(_ item: InboxItem) {
+    /// The chat's own request model sends it, so the dock and this card agree, and a decline that gets no answer is
+    /// sent again unchanged.
+    private func decline(_ item: InboxItem) async {
         guard case .secret(let secret) = item.request else { return }
-        // The chat's own request model sends it, so the dock and this card agree, and a decline that gets no answer
-        // is sent again unchanged.
         let model = requests.model(for: item.session.id)
-        guard let sending = model.declineSecret(secret) else { return }
-        declining = secret.id
-        Task {
-            await sending.value
-            declining = nil
-            declineFailure = model.submission(for: secret.id).errorMessage
+        await model.declineSecret(secret)?.value
+        if let message = model.submission(for: secret.id).errorMessage {
+            navigator.refusal = Refusal(title: "Couldn't decline the request", message: message)
         }
     }
 }

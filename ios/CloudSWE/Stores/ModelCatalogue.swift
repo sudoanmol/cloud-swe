@@ -1,9 +1,6 @@
 import Foundation
-import Observation
 
-/// The models the server offers, for the pickers and for the name of the model a chat runs on. The last answer is kept
-/// on the phone and shows until the server answers a different one.
-@Observable
+/// The models the server offers, for the pickers and for the name of the model a chat runs on.
 final class ModelCatalogue {
     /// One provider's models, in the server's order.
     struct Group: Identifiable {
@@ -13,37 +10,10 @@ final class ModelCatalogue {
         var id: ModelProvider { provider }
     }
 
-    private(set) var answer: Loadable<ListModelsResponse> = .loading
-    /// Why the newest refresh failed, whether or not an answer is showing.
-    private(set) var error: ServiceError?
-
-    private let service: any CloudService
-    private let kept: KeptAnswers
+    let answer: RemoteValue<ListModelsResponse>
 
     init(service: any CloudService, kept: KeptAnswers = .none) {
-        self.service = service
-        self.kept = kept
-        if let answer: ListModelsResponse = kept.read(.models) { self.answer = .loaded(answer) }
-    }
-
-    func refresh() async {
-        let before = answer
-        if case .failed = before { answer = .loading }
-        do {
-            let new = try await service.models()
-            if answer != .loaded(new) {
-                answer = .loaded(new)
-                kept.write(new, as: .models)
-            }
-            if error != nil { error = nil }
-        } catch is CancellationError {
-            // The screen that asked is gone: show the failure again, so the spinner doesn't stay for good.
-            if case .loading = answer { answer = before }
-        } catch {
-            let error = ServiceError(thrown: error)
-            if answer.value == nil { answer = .failed(error) }
-            self.error = error
-        }
+        answer = RemoteValue(kept: kept, as: .models) { try await service.models() }
     }
 
     /// What a picker shows. A provider this app has no key screen for is left out.

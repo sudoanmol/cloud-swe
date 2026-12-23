@@ -7,16 +7,10 @@ import UIKit
 /// The app's two type families are bundled, resolve through UIKit, and keep monospaced metrics.
 @MainActor
 @Suite struct TypographyTests {
-    init() {
-        DesignSystem.registerFonts()
-    }
-
     @Test func everyFaceATokenNamesResolves() {
-        for weight in DSType.AlloWeight.allCases {
-            #expect(UIFont(name: weight.postScriptName, size: 17)?.familyName == "Allo", "\(weight.postScriptName)")
-        }
-        for weight in DSType.MonoWeight.allCases {
-            #expect(UIFont(name: weight.postScriptName, size: 13)?.familyName == "OpenMono", "\(weight.postScriptName)")
+        for face in DSType.Face.allCases {
+            let family = face.rawValue.hasPrefix("Allo") ? "Allo" : "OpenMono"
+            #expect(UIFont(name: face.rawValue, size: 17)?.familyName == family, "\(face)")
         }
     }
 
@@ -25,14 +19,13 @@ import UIKit
         let shipped = Set(
             ["ttf", "otf"].flatMap { Bundle.main.paths(forResourcesOfType: $0, inDirectory: nil) }
                 .map { URL(fileURLWithPath: $0).lastPathComponent })
-        let listed = Set(DesignSystem.bundledFontFiles.map { "\($0.name).\($0.ext)" })
-        #expect(shipped == listed)
-        #expect(Set(DSType.AlloWeight.allCases.map(\.postScriptName) + DSType.MonoWeight.allCases.map(\.postScriptName))
-            == Set(DesignSystem.bundledFontFiles.map(\.name)))
+        #expect(shipped == Set(DesignSystem.fontFiles))
+        #expect(Set(DSType.Face.allCases.map(\.rawValue))
+            == Set(shipped.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent }))
     }
 
     @Test func theMeasurementBridgeIsOpenMonoAndMonospaced() {
-        let font = DSType.scaledMonoUIFont(baseSize: 13)
+        let font = DSType.uiFont(.monoRegular, size: 13, scaledFor: .footnote)
         #expect(font.familyName == "OpenMono")
         let width = { (text: String) in (text as NSString).size(withAttributes: [.font: font]).width }
         #expect(abs(width("M") - width("i")) < 0.01)

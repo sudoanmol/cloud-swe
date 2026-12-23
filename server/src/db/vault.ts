@@ -1,15 +1,8 @@
-/**
- * Path: server/src/db/vault.ts
- * Used by: server/src/env.ts, server/src/db/state.ts.
- * Purpose: AES-256-GCM encryption of every secret before it is written to disk, under the master key, so a copy of the database holds no usable key.
- */
-
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 
 import { z } from 'zod';
 
 const NONCE_BYTES = 12;
-
 const TAG_BYTES = 16;
 
 /** MASTER_KEY: 32 random bytes in hex, as `openssl rand -hex 32` prints them. */

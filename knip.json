@@ -1,19 +1,19 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignore": ["tools/oxlint/anti-slop/**", ".agents/**", "ios/CloudSWE/CodeViewer/CodeViewer.bundle/**"],
+  "ignore": [".agents/**", "ios/CloudSWE/CodeViewer/CodeViewer.bundle/**"],
   "ignoreBinaries": ["gitleaks", "openssl"],
   "workspaces": {
     ".": {
-      "entry": ["scripts/*.mjs", "tools/oxlint/cloud-swe/index.ts", "tools/oxlint/cloud-swe/*.test.ts"]
+      "entry": ["scripts/*.mjs"]
     },
     "protocol": {
       "entry": ["test/*.test.ts"]
     },
     "server": {
-      "entry": ["test/*.test.ts", "test/sandbox.ts", "test/killed-server.ts", "scripts/*.ts"]
+      "entry": ["test/**/*.test.ts", "test/support/{sandbox,killed-server,forwarded-fetch}.ts", "scripts/*.ts"]
     },
     "ios/web": {
-      "entry": ["src/main.ts", "src/no-theme-catalog.ts", "src/unused-backend.ts"]
+      "entry": ["src/main.ts", "src/languages.ts", "src/no-theme-catalog.ts", "src/unused-backend.ts", "test/*.test.ts"]
     }
   }
 }

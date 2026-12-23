@@ -3,9 +3,8 @@
 # requires-python = ">=3.12"
 # dependencies = ["pillow"]
 # ///
-# Path: ios/scripts/screens.py
-# Used by: none; run by hand (ios/scripts/screens.py <simulator udid> <built CloudSWE.app> [sheet ...]).
-# Purpose: Installs a build on a booted Simulator, photographs the app's screens from the gallery and joins them into labelled sheets in ios/screens/ of the main checkout, all of them or only the sheets named.
+# Installs a build on a booted Simulator, photographs the app's screens from the gallery and joins them into labelled
+# sheets in ios/screens/ of the main checkout, all of them or only the sheets named.
 
 import datetime
 import pathlib

@@ -8,28 +8,26 @@ struct GalleryEntry: Identifiable {
     let screen: String
     /// `default`, or the state's name: `archived`, `empty`, `offline`.
     let state: String
-    /// The entry's name in the gallery list.
-    let title: String
     let content: @MainActor () -> AnyView
 
     init<Content: View>(
-        _ screen: String, state: String = "default", title: String, @ViewBuilder content: @escaping @MainActor () -> Content
+        _ screen: String, state: String = "default", @ViewBuilder content: @escaping @MainActor () -> Content
     ) {
         self.screen = screen
         self.state = state
-        self.title = title
         self.content = { AnyView(content()) }
     }
 
+    /// The entry's name in the gallery's list.
     var id: String { "\(screen)/\(state)" }
 }
 
-/// Every gallery entry. Each feature fills in its own list in its own folder (`Features/Chats/ChatsGallery.swift`),
+/// Every gallery entry. Each feature fills in its own list in its own folder (`Features/ChatList/ChatsGallery.swift`),
 /// so two features never edit the same file.
 enum GalleryCatalog {
     static var all: [GalleryEntry] {
-        designSystem + auth + inbox + chats + settings + newChat + transcript + composer + requests + toolDetail
-            + chatMenu + sessionPanel + changes + files + codeViewer
+        auth + inbox + chats + settings + newChat + transcript + composer + requests + toolDetail + sessionPanel
+            + backgroundCommands + changes + files
     }
 
     static func entry(screen: String, state: String) -> GalleryEntry? {
@@ -39,9 +37,8 @@ enum GalleryCatalog {
 
 /// What the app shows when launched with `-screen`. An unknown screen, or `-screen gallery`, lists every entry.
 struct GalleryHost: View {
-    let options: LaunchOptions
-
     var body: some View {
+        let options = LaunchOptions.current
         if let screen = options.screen, let entry = GalleryCatalog.entry(screen: screen, state: options.state) {
             entry.content()
         } else {
@@ -50,19 +47,57 @@ struct GalleryHost: View {
     }
 }
 
+/// A screen pushed one level into a navigation stack, so its bar has the back button as in the app.
+struct PushedSample<Screen: View>: View {
+    @ViewBuilder let screen: Screen
+    @State private var isPushed = true
+
+    var body: some View {
+        NavigationStack {
+            DSColor.background
+                .ignoresSafeArea()
+                .navigationDestination(isPresented: $isPushed) { screen }
+        }
+    }
+}
+
+/// A sheet over a plain background.
+struct SheetSample<Sheet: View>: View {
+    @ViewBuilder let sheet: Sheet
+
+    var body: some View {
+        DSColor.background
+            .ignoresSafeArea()
+            .sheet(isPresented: .constant(true)) { sheet }
+    }
+}
+
+/// A screen shown once `prepare` has run, for a state that takes a read or two to reach.
+struct PreparedSample<Screen: View>: View {
+    let prepare: () async -> Void
+    @ViewBuilder let screen: Screen
+    @State private var isReady = false
+
+    var body: some View {
+        if isReady {
+            screen
+        } else {
+            DSColor.background
+                .ignoresSafeArea()
+                .task {
+                    await prepare()
+                    isReady = true
+                }
+        }
+    }
+}
+
 private struct GalleryIndex: View {
     var body: some View {
         NavigationStack {
             List(GalleryCatalog.all) { entry in
-                NavigationLink {
+                NavigationLink(entry.id) {
                     entry.content().navigationBarBackButtonHidden()
-                } label: {
-                    VStack(alignment: .leading) {
-                        Text(entry.title)
-                        Text("-screen \(entry.screen) -state \(entry.state)")
-                            .font(DSType.codeSmall)
-                            .foregroundStyle(.secondary)
-                    }
                 }
             }
             .navigationTitle("Gallery")

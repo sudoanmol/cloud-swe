@@ -40,7 +40,7 @@ struct NavigatorTests {
         navigator.tab = .inbox
         navigator.open(chat: chat)
         navigator.open(.files(chat, path: nil))
-        navigator.present(.sessionPanel(chat))
+        navigator.openPanel(of: chat)
 
         navigator.show(chat: chat)
 
@@ -83,32 +83,32 @@ struct NavigatorTests {
         let navigator = Navigator()
         let source = CGRect(x: 10, y: 20, width: 100, height: 30)
         navigator.open(chat: chat, focusing: "req-1")
-        navigator.present(.sessionPanel(chat), from: source)
+        navigator.openPanel(of: chat, from: source)
         #expect(navigator.panel == chat)
         #expect(navigator.panelSource == source)
-        #expect(navigator.presented.isEmpty)
+        #expect(navigator.sheets.isEmpty)
 
         navigator.open(.backgroundCommands(chat))
         navigator.open(.backgroundOutput(chat, commandID: "bg-1"))
-        navigator.present(.newChat)
-        #expect(navigator.presented.count == 3)
+        navigator.open(.newChat)
+        #expect(navigator.sheets.count == 3)
         #expect(navigator.path == [.chat(chat)])
 
         navigator.dismissSheets(from: 99)
-        #expect(navigator.presented.count == 3)
+        #expect(navigator.sheets.count == 3)
         navigator.dismissSheets(from: 1)
-        #expect(navigator.presented == [.route(.backgroundCommands(chat))])
+        #expect(navigator.sheets == [.backgroundCommands(chat)])
 
         navigator.dismissSheet()
-        #expect(navigator.presented.isEmpty)
+        #expect(navigator.sheets.isEmpty)
         #expect(navigator.panel == chat)
         navigator.dismissSheet()
         #expect(navigator.panel == nil)
 
-        navigator.present(.sessionPanel(chat))
+        navigator.openPanel(of: chat)
         navigator.open(.commandOutput(chat, EntryID("1")))
         navigator.open(.changes(chat))
-        #expect(navigator.presented.isEmpty)
+        #expect(navigator.sheets.isEmpty)
         #expect(navigator.panel == nil)
         #expect(navigator.path == [.chat(chat), .changes(chat)])
 

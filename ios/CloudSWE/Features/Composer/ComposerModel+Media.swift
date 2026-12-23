@@ -14,14 +14,11 @@ struct ComposerListening: Equatable {
     /// is stopped as soon as it has started.
     var isEnding = false
 
-    /// The text before, then the settled words; the volatile ones follow in grey.
-    var settledText: String { Self.join(before, settled) }
-    var fullText: String { Self.join(before, settled + volatile) }
-
-    private static func join(_ before: String, _ heard: String) -> String {
-        let heard = heard.trimmingCharacters(in: .whitespaces)
-        if before.isEmpty || heard.isEmpty { return before + heard }
-        return before.last?.isWhitespace == true ? before + heard : before + " " + heard
+    /// The text before, then every word heard.
+    var fullText: String {
+        let heard = (settled + volatile).trimmingCharacters(in: .whitespaces)
+        if before.isEmpty || heard.isEmpty || before.last?.isWhitespace == true { return before + heard }
+        return before + " " + heard
     }
 }
 
@@ -107,10 +104,8 @@ extension ComposerModel {
 
     /// Changes an image wherever it is now: in the composer or in the kept draft.
     private func updateImage(_ id: AttachmentID, _ change: (inout ComposerImage) -> Void) {
-        var saved = self.saved
         if let index = saved.draft.images.firstIndex(where: { $0.id == id }) { change(&saved.draft.images[index]) }
         if let index = saved.kept?.images.firstIndex(where: { $0.id == id }) { change(&saved.kept!.images[index]) }
-        self.saved = saved
     }
 
     // MARK: Voice
@@ -121,8 +116,8 @@ extension ComposerModel {
         let transcriber = makeTranscriber()
         self.transcriber = transcriber
         notice = nil
-        wave = DSVoiceWaveTrack(barDuration: VoiceMeter.slot)
-        setListening(ComposerListening(before: text))
+        wave = DSVoiceWaveTrack()
+        listening = ComposerListening(before: text)
         listenTask = Task {
             do {
                 let events = try await transcriber.start()
@@ -137,7 +132,7 @@ extension ComposerModel {
             } catch {
                 guard let listening, self.transcriber === transcriber else { return }
                 text = listening.fullText
-                setListening(nil)
+                self.listening = nil
                 self.transcriber = nil
                 // A transcriber stopped while it was getting ready gives up with a cancellation: nothing went wrong.
                 if !(error is CancellationError) { notice = Self.message(for: error) }
@@ -147,14 +142,13 @@ extension ComposerModel {
 
     /// ✓: keeps every word heard in the composer.
     func finishListening() async {
-        guard var ending = listening, let transcriber else { return }
-        ending.isEnding = true
-        setListening(ending)
+        guard listening != nil, let transcriber else { return }
+        listening?.isEnding = true
         await transcriber.finish()
         await listenTask?.value
         guard self.transcriber === transcriber, let listening else { return }
         text = listening.fullText
-        setListening(nil)
+        self.listening = nil
         self.transcriber = nil
         listenTask = nil
     }
@@ -162,7 +156,7 @@ extension ComposerModel {
     /// ✕: throws the words away.
     func cancelListening() {
         guard listening != nil else { return }
-        setListening(nil)
+        listening = nil
         let transcriber = self.transcriber
         self.transcriber = nil
         listenTask?.cancel()
@@ -171,12 +165,11 @@ extension ComposerModel {
     }
 
     private func hear(_ event: TranscriptionEvent) {
-        guard var listening else { return }
+        guard listening != nil else { return }
         switch event {
         case .words(let settled, let volatile):
-            listening.settled = settled
-            listening.volatile = volatile
-            setListening(listening)
+            listening?.settled = settled
+            listening?.volatile = volatile
         case .level(let level):
             // The wave reads its track once a frame, so a level changes nothing the composer observes.
             wave.hear(level)

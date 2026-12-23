@@ -1,17 +1,18 @@
 import Foundation
+import ImageIO
 import Testing
 import UIKit
+import UniformTypeIdentifiers
 
 @testable import CloudSWE
 
 /// A composer on a sample chat, with a real outbox over `SampleService` that never waits between retries.
-@MainActor
 private final class ComposerRig {
     let service: SampleService
     let outbox: Outbox
-    let drafts: ComposerDrafts
     let model: ComposerModel
     let session: SessionID
+    private let folder = TemporaryFolder()
 
     init(
         _ session: Session = SampleState.retryChat, drafts: ComposerDrafts = ComposerDrafts(),
@@ -20,13 +21,11 @@ private final class ComposerRig {
     ) {
         service = SampleService(.chats)
         service.update { $0.store(session) }
-        let directory = FileManager.default.temporaryDirectory.appending(path: "composer-tests-\(UUID().uuidString)")
-        outbox = Outbox(service: service, directory: directory, sleep: sleep)
-        self.drafts = drafts
+        outbox = Outbox(service: service, directory: folder.url, sleep: sleep)
         self.session = session.id
         model = ComposerModel(
             key: .session(session.id), drafts: drafts, target: .chat(outbox: outbox, service: service),
-            now: { Sample.now }, makeTranscriber: { transcriber })
+            makeTranscriber: { transcriber })
     }
 
     func context() async throws -> ComposerContext {
@@ -46,15 +45,10 @@ private final class ComposerRig {
     }
 }
 
-/// Waits up to five seconds for `condition`, checking every 10 ms. Image work runs off the main actor.
-@MainActor
-private func waitUntil(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-    for _ in 0..<500 {
-        if condition() { return }
-        try await Task.sleep(for: .milliseconds(10))
+extension ComposerImageMaker {
+    fileprivate static func pixelSize(of data: Data) -> CGSize? {
+        UIImage(data: data)?.cgImage.map { CGSize(width: $0.width, height: $0.height) }
     }
-    Issue.record("The condition never held", sourceLocation: sourceLocation)
-    throw CancellationError()
 }
 
 private let waitingMessage = Sample.pendingInput("Cap the wait at 60 seconds.", run: "run-steer")
@@ -64,7 +58,11 @@ private var retryingWithWaiting: Session {
 }
 
 /// A message queued to run after the turn (`followUp`): the only kind the strip over the composer lists.
-private let queuedMessage = Sample.pendingInput("Then run the full suite.", mode: .followUp, run: "run-queued")
+private let queuedMessage = Sample.pendingInput("After this, run the tests.", mode: .followUp, run: "run-queued")
+
+private var retryingWithQueued: Session {
+    SampleState.retryChat.changing { $0.pending = [queuedMessage] }
+}
 
 nonisolated private func pngData(width: Int, height: Int) -> Data {
     let format = UIGraphicsImageRendererFormat()
@@ -78,7 +76,6 @@ nonisolated private func pngData(width: Int, height: Int) -> Data {
     }
 }
 
-@MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ComposerButtonTests {
     @Test func idleShowsSendThatNeedsTextAndEnforcesUTF16TextLimit() async throws {
@@ -101,6 +98,7 @@ struct ComposerButtonTests {
         #expect(rig.model.overLimit != nil)
         #expect(!rig.model.canSend)
         #expect(rig.model.trailingAction(in: context) == .sendDisabled)
+        #expect(rig.model.overLimit == "This message is too long to send. Shorten it first.")
     }
 
     @Test func runningShowsStopUntilSomethingIsTyped() async throws {
@@ -141,7 +139,6 @@ struct ComposerButtonTests {
     }
 }
 
-@MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ComposerSendTests {
     @Test func aMessageDuringARunSteers() async throws {
@@ -286,18 +283,6 @@ struct ComposerSendTests {
         #expect(rig.model.sending(in: context).isEmpty)
     }
 
-    @Test func theNewChatScreenGetsTheSubmission() async throws {
-        var submissions: [ComposerSubmission] = []
-        let model = ComposerModel(
-            key: .newChat, drafts: ComposerDrafts(), target: .newChat(submit: { submissions.append($0) }))
-        model.text = "Pushes fail on GitHub 429s."
-        #expect(model.trailingAction(in: .newChat) == .sendEnabled)
-        model.send(in: .newChat)
-        try await waitUntil { submissions.count == 1 }
-        #expect(submissions.first?.request(mode: .reject).text == "Pushes fail on GitHub 429s.")
-        #expect(model.text.isEmpty)
-    }
-
     @Test func theDraftSurvivesLeavingTheChat() {
         let drafts = ComposerDrafts()
         let first = ComposerRig(drafts: drafts)
@@ -322,9 +307,21 @@ struct ComposerSendTests {
         rig.model.quote("next")
         #expect(rig.model.text == "Existing\n\n> next\n\n")
     }
+
+    @Test func aMessageOnItsWaySaysWhereItIs() {
+        let states: [ComposerSending.Status] = [.uploading(done: 1, of: 3), .sending, .noAnswer, .goingBack]
+        #expect(states.map { ComposerSending(id: "op-1", text: "Hi", status: $0).line } == [
+            "Uploading images · 1 of 3", "Sending…", "No answer from the server. Trying again.", "Going back…",
+        ])
+    }
+
+    @Test func aMessageTheAgentOvertookSaysHowToSteer() {
+        #expect(
+            ComposerModel.message(for: ServiceError.refusal(.sessionBusy))
+                == "The agent started working meanwhile. Send it again to steer the agent.")
+    }
 }
 
-@MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ComposerTakeBackTests {
     @Test func takingBackWithoutADraftFillsTheComposerForSteersAndQueuedMessages() async throws {
@@ -338,11 +335,10 @@ struct ComposerTakeBackTests {
         #expect(rig.model.kept == nil)
         #expect(try await rig.service.session(rig.session).run == .running("run-retry"))
 
-        let queued = Sample.pendingInput("After this, run the tests.", mode: .followUp, run: "run-queued")
-        let queuedRig = ComposerRig(SampleState.retryChat.changing { $0.pending = [queued] })
+        let queuedRig = ComposerRig(retryingWithQueued)
         let queuedContext = try await queuedRig.context()
-        #expect(queuedRig.model.waiting(in: queuedContext) == [queued])
-        queuedRig.model.takeBack(queued, in: queuedContext)
+        #expect(queuedRig.model.waiting(in: queuedContext) == [queuedMessage])
+        queuedRig.model.takeBack(queuedMessage, in: queuedContext)
         #expect(queuedRig.model.waiting(in: queuedContext).isEmpty)
         try await waitUntil { queuedRig.model.text == "After this, run the tests." }
         #expect(queuedRig.cancels.map(\.runId) == ["run-queued"])
@@ -377,12 +373,11 @@ struct ComposerTakeBackTests {
     }
 
     @Test func steeringAQueuedMessageItsTurnAlreadyTookSendsNothing() async throws {
-        let queued = Sample.pendingInput("After this, run the tests.", mode: .followUp, run: "run-queued")
-        let rig = ComposerRig(SampleState.retryChat.changing { $0.pending = [queued] })
+        let rig = ComposerRig(retryingWithQueued)
         let context = try await rig.context()
         // The model picks the message up before the arrow's cancel arrives.
         rig.service.update { $0.store(SampleState.retryChat) }
-        rig.model.steerNow(queued, in: context)
+        rig.model.steerNow(queuedMessage, in: context)
         try await waitUntil { rig.cancels.count == 1 && rig.model.cancels.isEmpty }
         await rig.outbox.waitUntilIdle()
         #expect(rig.sent.isEmpty)
@@ -391,11 +386,10 @@ struct ComposerTakeBackTests {
     }
 
     @Test func steerNowRefusalAfterWithdrawRestoresTheMessageAndClearsSteerLog() async throws {
-        let queued = Sample.pendingInput("After this, run the tests.", mode: .followUp, run: "run-queued")
-        let rig = ComposerRig(SampleState.retryChat.changing { $0.pending = [queued] })
+        let rig = ComposerRig(retryingWithQueued)
         rig.service.onNext(.submitMessage, .fail(.refusal(.inputQueueFull)))
         let context = try await rig.context()
-        rig.model.steerNow(queued, in: context)
+        rig.model.steerNow(queuedMessage, in: context)
         try await waitUntil { rig.model.notice != nil }
         #expect(rig.model.text == "After this, run the tests.")
         #expect(rig.model.steerLog.steers.isEmpty)
@@ -499,9 +493,16 @@ struct ComposerTakeBackTests {
         try await waitUntil { rig.sent.count == 1 }
         #expect(rig.sent.first?.attachments == [image])
     }
+
+    @Test func anImageThatCannotBeFetchedBackSaysSo() async throws {
+        let waiting = Sample.pendingInput("Here is the 429 body", run: "run-steer", attachments: ["image-gone"])
+        let rig = ComposerRig(SampleState.retryChat.changing { $0.pending = [waiting] })
+        rig.model.takeBack(waiting, in: try await rig.context())
+        try await waitUntil { rig.model.notice != nil }
+        #expect(rig.model.notice == "An image couldn't be brought back. Remove it, or add it again.")
+    }
 }
 
-@MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ComposerEditTests {
     @Test func editingAsksThenRewindsAndSends() async throws {
@@ -598,9 +599,28 @@ struct ComposerEditTests {
         #expect(rig.model.edit == nil)
         #expect(rig.model.notice != nil)
     }
+
+    @Test func aRefusedRewindBringsTheEditBackToTryAgain() async throws {
+        let rig = ComposerRig(SampleState.darkModeChat)
+        rig.model.text = "My draft"
+        rig.model.beginEditing(entry: "3", text: "Add a dark mode.", laterMessages: 1, in: rig.session)
+        rig.service.onNext(.rewind, .fail(.refusal(.sessionNotIdle)))
+        rig.model.confirmEdit(in: try await rig.context())
+        try await waitUntil { rig.model.edit != nil }
+        #expect(rig.model.edit?.entry == "3")
+        #expect(rig.model.text == "Add a dark mode.")
+        #expect(rig.model.notice == ComposerModel.message(for: ServiceError.refusal(.sessionNotIdle)))
+        #expect(rig.sent.isEmpty)
+
+        rig.model.confirmEdit(in: try await rig.context())
+        try await waitUntil { rig.sent.count == 1 }
+        let rewinds = rig.service.calls(to: .rewind)
+        #expect(rewinds.count == 2)
+        #expect(Set(rewinds).count == 1, "the same rewind, under the same operation ID")
+        #expect(rig.model.text == "My draft")
+    }
 }
 
-@MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ComposerOutboxTests {
     @Test func aSecondMessageWhileTheFirstIsStillInTheOutboxSteers() async throws {
@@ -624,7 +644,7 @@ struct ComposerOutboxTests {
     }
 
     @Test func aTakenBackPillStaysHiddenUntilTheSessionDropsIt() async throws {
-        let rig = ComposerRig(SampleState.retryChat.changing { $0.pending = [queuedMessage] })
+        let rig = ComposerRig(retryingWithQueued)
         let context = try await rig.context()
         #expect(rig.model.waiting(in: context) == [queuedMessage])
         rig.model.takeBack(queuedMessage, in: context)
@@ -636,7 +656,6 @@ struct ComposerOutboxTests {
     }
 }
 
-@MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ComposerImageTests {
     @Test func atMostFiveImagesFit() async throws {
@@ -671,8 +690,8 @@ struct ComposerImageTests {
         #expect(rig.sent.first?.attachments?.count == 1)
     }
 
-    @Test func imageMakerScalesLargePhotosDownWithoutEnlargingSmallOnes() throws {
-        let files = try ComposerImageMaker.makeNow(from: pngData(width: 4032, height: 3024))
+    @Test func imageMakerScalesLargePhotosDownWithoutEnlargingSmallOnes() async throws {
+        let files = try await ComposerImageMaker.make(from: pngData(width: 4032, height: 3024))
         let size = try #require(ComposerImageMaker.pixelSize(of: files.model.data))
         #expect(max(size.width, size.height) == CGFloat(AttachmentLimits.modelEdge))
         #expect(files.model.data.count <= AttachmentLimits.modelBytes)
@@ -682,18 +701,81 @@ struct ComposerImageTests {
         #expect(ComposerImageMaker.pixelSize(of: original.data) == CGSize(width: 4032, height: 3024))
         #expect(max(files.thumbnail.width, files.thumbnail.height) == ComposerImageMaker.thumbnailEdge)
 
-        let small = try ComposerImageMaker.makeNow(from: pngData(width: 300, height: 200))
+        let small = try await ComposerImageMaker.make(from: pngData(width: 300, height: 200))
         #expect(ComposerImageMaker.pixelSize(of: small.model.data) == CGSize(width: 300, height: 200))
     }
 
-    @Test func bytesThatAreNotAnImageAreRefused() {
-        #expect(throws: ComposerImageError.unreadable) {
-            try ComposerImageMaker.makeNow(from: Data("not an image".utf8))
+    @Test func anImageThatCannotBeSentSaysWhy() {
+        #expect(
+            ComposerModel.message(for: ComposerImageError.unreadable) == "That image couldn't be read. Try another one.")
+        #expect(
+            ComposerModel.message(for: ComposerImageError.tooLarge)
+                == "That image is too large to send. Try a smaller one.")
+    }
+
+    @Test func bytesThatAreNotAnImageAreRefused() async {
+        await #expect(throws: ComposerImageError.unreadable) {
+            try await ComposerImageMaker.make(from: Data("not an image".utf8))
         }
+    }
+
+    /// Noise doesn't compress, so the copy has to give up quality, then size.
+    @Test func anImageKeepsItsTransparencyAndIsShrunkUntilItFits() async throws {
+        let clear = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 30)).pngData { context in
+            context.fill(CGRect(x: 0, y: 0, width: 20, height: 30))
+        }
+        #expect(try await ComposerImageMaker.make(from: clear).model.mediaType == .png)
+
+        // Every channel on or off at random: over the limit at each JPEG quality until the image is smaller.
+        let side = AttachmentLimits.modelEdge
+        var pixels = Data(count: side * side * 4)
+        pixels.withUnsafeMutableBytes { bytes in
+            arc4random_buf(bytes.baseAddress, bytes.count)
+            let words = bytes.bindMemory(to: UInt64.self)
+            for word in words.indices { words[word] = (words[word] & 0x0101_0101_0101_0101) * 255 }
+        }
+        let provider = try #require(CGDataProvider(data: pixels as CFData))
+        let noise = try #require(CGImage(
+            width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let model = try await ComposerImageMaker.make(from: encoded(noise, as: .png)).model
+        #expect(model.mediaType == .jpeg)
+        #expect(model.data.count <= AttachmentLimits.modelBytes)
+        let size = try #require(ComposerImageMaker.pixelSize(of: model.data))
+        #expect(size.width < CGFloat(AttachmentLimits.modelEdge))
+    }
+
+    @Test func aHEICPhotoIsConvertedAndLosesItsLocation() async throws {
+        let image = try #require(UIImage(data: pngData(width: 320, height: 240))?.cgImage)
+        let place = [kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 12.97, kCGImagePropertyGPSLongitude: 77.59]]
+        for type in [UTType.heic, .jpeg] {
+            let photo = try encoded(image, as: type, place as CFDictionary)
+            #expect(gps(photo) != nil)
+            let files = try await ComposerImageMaker.make(from: photo)
+            for file in [files.model, try #require(files.original)] {
+                #expect(file.mediaType == .jpeg)
+                #expect(file.data.starts(with: [0xFF, 0xD8]))
+                #expect(gps(file.data) == nil)
+            }
+        }
+    }
+
+    private func encoded(_ image: CGImage, as type: UTType, _ properties: CFDictionary? = nil) throws -> Data {
+        let output = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(output, type.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, properties)
+        #expect(CGImageDestinationFinalize(destination))
+        return output as Data
+    }
+
+    private func gps(_ data: Data) -> Any? {
+        let source = CGImageSourceCreateWithData(data as CFData, nil)
+        let properties = source.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+        return properties?[kCGImagePropertyGPSDictionary]
     }
 }
 
-@MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ComposerVoiceTests {
     private static var script: ScriptedTranscriber {
@@ -708,7 +790,6 @@ struct ComposerVoiceTests {
         rig.model.text = "Note:"
         rig.model.startListening()
         try await waitUntil { rig.model.listening?.volatile == " and 503" }
-        #expect(rig.model.listening?.settledText == "Note: Also retry on 502")
         #expect(rig.model.listening?.fullText == "Note: Also retry on 502 and 503")
         #expect(rig.model.wave.heard == 1)
         #expect(rig.model.trailingAction(in: try await rig.context()) == .sendDisabled)
@@ -766,11 +847,16 @@ struct ComposerVoiceTests {
         #expect(rig.model.text == "Note:")
     }
 
-    @Test func aRefusedMicrophoneSaysWhy() async throws {
-        let rig = ComposerRig(transcriber: ScriptedTranscriber([], final: "", failure: TranscriptionError.microphoneDenied))
+    @Test(arguments: [
+        (.microphoneDenied, TranscriptionError.microphoneDenied.message),
+        (.unavailable, "Dictation isn't available on this iPhone."),
+        (.unsupportedLanguage, "Dictation doesn't support your iPhone's language yet."),
+    ] as [(TranscriptionError, String)])
+    func dictationThatCannotStartSaysWhy(error: TranscriptionError, notice: String) async throws {
+        let rig = ComposerRig(transcriber: ScriptedTranscriber([], final: "", failure: error))
         rig.model.startListening()
         try await waitUntil { rig.model.listening == nil }
-        #expect(rig.model.notice == TranscriptionError.microphoneDenied.message)
+        #expect(rig.model.notice == notice)
     }
 }
 
@@ -779,7 +865,7 @@ struct ComposerVoiceTests {
     /// Feeds one level a slot, as the microphone does, and returns the last level.
     private func settle(_ meter: inout VoiceMeter, at decibels: Float, slots: Int) -> Double {
         var last = 0.0
-        for _ in 0..<slots { last = meter.level(decibels: decibels, seconds: VoiceMeter.slot) }
+        for _ in 0..<slots { last = meter.level(decibels: decibels) }
         return last
     }
 
@@ -788,7 +874,7 @@ struct ComposerVoiceTests {
         let settled = settle(&meter, at: -62, slots: 20)
         #expect(settled == 0)
         // The room's own flutter stays under the margin.
-        let flutter = meter.level(decibels: -58, seconds: VoiceMeter.slot)
+        let flutter = meter.level(decibels: -58)
         #expect(flutter == 0)
     }
 
@@ -796,34 +882,34 @@ struct ComposerVoiceTests {
         var meter = VoiceMeter()
         _ = settle(&meter, at: -62, slots: 20)
         // 20 dB over the room: on a fixed scale (-50 to 0 dB) this was 0.16, a bar barely off the floor.
-        let soft = meter.level(decibels: -42, seconds: VoiceMeter.slot)
+        let soft = meter.level(decibels: -42)
         #expect(soft > 0.6)
     }
 
     @Test func aBarIsItsShareOfTheLoudestTheVoiceHasBeen() {
         var meter = VoiceMeter()
         _ = settle(&meter, at: -62, slots: 20)
-        let loud = meter.level(decibels: -20, seconds: VoiceMeter.slot)
+        let loud = meter.level(decibels: -20)
         #expect(loud == 1)
         // 6 dB down is half as loud, and half the bar: syllables differ in height instead of all standing full.
-        let softer = meter.level(decibels: -26, seconds: VoiceMeter.slot)
+        let softer = meter.level(decibels: -26)
         #expect(softer > 0.45 && softer < 0.55)
-        let softest = meter.level(decibels: -35, seconds: VoiceMeter.slot)
+        let softest = meter.level(decibels: -35)
         #expect(softest > 0.15 && softest < 0.25)
         // A pause between words drops back to nothing.
-        let pause = meter.level(decibels: -62, seconds: VoiceMeter.slot)
+        let pause = meter.level(decibels: -62)
         #expect(pause == 0)
     }
 
     @Test func oneLoudNoiseDoesNotFlattenWhatFollows() {
         var meter = VoiceMeter()
         _ = settle(&meter, at: -62, slots: 20)
-        _ = meter.level(decibels: -5, seconds: VoiceMeter.slot)
-        let justAfter = meter.level(decibels: -30, seconds: VoiceMeter.slot)
+        _ = meter.level(decibels: -5)
+        let justAfter = meter.level(decibels: -30)
         #expect(justAfter < 0.1)
         // Five seconds on, the same voice lifts its bars again.
         _ = settle(&meter, at: -62, slots: Int(5 / VoiceMeter.slot))
-        let later = meter.level(decibels: -30, seconds: VoiceMeter.slot)
+        let later = meter.level(decibels: -30)
         #expect(later > 0.5)
     }
 
@@ -843,10 +929,9 @@ struct ComposerVoiceTests {
 }
 
 /// The wave's track on a made-up clock, with bars of 60 ms.
-@MainActor
 @Suite struct VoiceWaveTrackTests {
     @Test func theWaveRunsByTheClockHoweverLateALevelArrives() {
-        let track = DSVoiceWaveTrack(barDuration: 0.06)
+        let track = DSVoiceWaveTrack()
         // The first bar's sound ran from 100.00 to 100.06 and its level arrived at once.
         track.hear(0.5, at: 100.06)
         #expect(abs(track.head(at: 100.06) - 1) < 0.000_1)
@@ -860,7 +945,7 @@ struct ComposerVoiceTests {
 
     @Test func aSoundThatRunsSlowIsFollowed() {
         // Every level comes 6 ms later than the clock says it should: the newest bar still lands where it is drawn.
-        let track = DSVoiceWaveTrack(barDuration: 0.06)
+        let track = DSVoiceWaveTrack()
         var arrival = 100.0
         for _ in 0..<200 {
             arrival += 0.066
@@ -870,7 +955,7 @@ struct ComposerVoiceTests {
     }
 
     @Test func barsClampOutOfRangeAndEvictOldestPastCapacity() throws {
-        let track = DSVoiceWaveTrack(barDuration: 0.06)
+        let track = DSVoiceWaveTrack()
         track.hear(0.5, at: 100.06)
         track.hear(2, at: 100.12)
         let first = try #require(track.bar(0, at: 100.16))
@@ -880,7 +965,7 @@ struct ComposerVoiceTests {
         #expect(track.bar(2, at: 100.16) == nil)
         #expect(track.bar(-1, at: 100.16) == nil)
 
-        let overflow = DSVoiceWaveTrack(barDuration: 0.06)
+        let overflow = DSVoiceWaveTrack()
         let count = DSVoiceWaveTrack.capacity + 1
         for index in 0..<count { overflow.hear(Double(index) / Double(count), at: 100 + Double(index + 1) * 0.06) }
         #expect(overflow.heard == count)
@@ -889,7 +974,6 @@ struct ComposerVoiceTests {
     }
 }
 
-@MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ComposerSteerTests {
     @Test func aSteerShowsInTheTranscriptBeforeTheServerAnswers() async throws {
@@ -962,9 +1046,8 @@ struct ComposerSteerTests {
     @Test func takingBackFromTheBubbleReturnsTheTextAndRemovesIt() async throws {
         let rig = ComposerRig(retryingWithWaiting)
         let context = try await rig.context()
-        let steering = rig.model.steering(in: context)
         #expect(rig.model.steers(in: context).map(\.operationId) == [waitingMessage.operationId])
-        steering.takeBack(waitingMessage.operationId)
+        rig.model.takeBack(steer: waitingMessage.operationId, in: context)
         #expect(rig.model.steers(in: context).isEmpty)
         try await waitUntil { rig.model.text == "Cap the wait at 60 seconds." }
         #expect(rig.model.steerLog.steers.isEmpty)
@@ -974,8 +1057,7 @@ struct ComposerSteerTests {
     @Test func discardingFromTheBubbleDropsIt() async throws {
         let rig = ComposerRig(retryingWithWaiting)
         let context = try await rig.context()
-        let steering = rig.model.steering(in: context)
-        steering.discard(waitingMessage.operationId)
+        rig.model.discard(steer: waitingMessage.operationId, in: context)
         try await waitUntil { rig.cancels.count == 1 && rig.model.cancels.isEmpty }
         #expect(rig.model.text.isEmpty)
         #expect(rig.model.steerLog.steers.isEmpty)

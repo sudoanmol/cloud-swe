@@ -1,15 +1,10 @@
-/**
- * Path: server/src/tools/todo.ts
- * Used by: server/src/sessions/projection.ts, server/src/tools/registry.ts.
- * Purpose: The todo tool: a per-conversation task list in a Pi document, with the status machine and dependency rules of the Pi package.
- */
-
 import { Todo, TODO_LIMITS, TodoStatus } from '@cloud-swe/protocol/interaction';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import { type ConversationId, defineDoc, defineTool, type Harness } from '@earendil-works/pi-durable';
 import { arr, int, obj, oneOf, opt, type Static, str } from '@earendil-works/pi-schema';
 
-import { text } from '../tool-result.ts';
+import { copyJson } from '../lib/json.ts';
+import { text } from '../lib/tool-result.ts';
 
 // A deleted task stays as a tombstone, so older `blockedBy` references still resolve.
 type Task = Omit<Todo, 'status'> & { status: TodoStatus | 'deleted' };
@@ -91,10 +86,9 @@ function missingDependency(tasks: readonly Task[], label: string, ids: readonly 
 }
 
 function update(state: TodoState, args: Action, task: Task): Applied {
-  const { addBlockedBy = [], removeBlockedBy = [] } = args;
-  const mutable = [args.subject, args.description, args.activeForm, args.status];
+  const { action: _action, id: _id, blockedBy: _set, addBlockedBy = [], removeBlockedBy = [], ...changes } = args;
 
-  if (mutable.every((field) => field === undefined) && addBlockedBy.length + removeBlockedBy.length === 0) {
+  if (Object.keys(changes).length + addBlockedBy.length + removeBlockedBy.length === 0) {
     return {
       error:
         'update requires at least one mutable field: subject, description, activeForm, status, addBlockedBy, or removeBlockedBy',
@@ -115,16 +109,7 @@ function update(state: TodoState, args: Action, task: Task): Applied {
     return { error: 'addBlockedBy would create a cycle in the blockedBy graph' };
 
   const blockedBy = [...new Set([...task.blockedBy, ...addBlockedBy])].filter((id) => !removeBlockedBy.includes(id));
-
-  const next: Task = { ...task, blockedBy };
-
-  if (args.subject !== undefined) next.subject = args.subject;
-
-  if (args.description !== undefined) next.description = args.description;
-
-  if (args.activeForm !== undefined) next.activeForm = args.activeForm;
-
-  if (args.status !== undefined) next.status = args.status;
+  const next: Task = { ...task, ...changes, blockedBy };
 
   if (JSON.stringify(next) === JSON.stringify(task)) {
     return {
@@ -235,8 +220,8 @@ export const todoTool = defineTool({
   async execute(args, api, context) {
     return api.commit(async (tx) => {
       const doc = await tx.doc(TodoDoc, api.conversationId);
-      // SAFETY: a copy of the document, which only this file writes. A draft does not outlive its transaction.
-      const result = applyTodo(JSON.parse(JSON.stringify(doc)) as TodoState, args);
+      // A copy: a draft does not outlive its transaction.
+      const result = applyTodo(copyJson(doc), args);
 
       if ('error' in result) return text(`Error: ${result.error}`, true);
       doc.tasks = result.state.tasks;

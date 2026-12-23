@@ -1,9 +1,3 @@
-/**
- * Path: server/test/killed-server.test.ts
- * Used by: bun run test.
- * Purpose: A server killed outright around a command's dispatch never runs the command twice, and its run ends after the next start.
- */
-
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -13,16 +7,16 @@ import test from 'node:test';
 import { CreateSessionResponse, Session, Snapshot } from '@cloud-swe/protocol';
 
 import { StateDb } from '../src/db/state.ts';
-import { callApi, model, runEnded, waitFor } from './rig.ts';
-import { sandboxFile, sandboxLedger } from './sandbox-reader.ts';
-import { settings, signIn } from './server.ts';
+import { callApi, model, runEnded, waitFor } from './support/rig.ts';
+import { sandboxFile, sandboxLedger } from './support/sandbox-reader.ts';
+import { settings, signIn } from './support/server.ts';
 
 // Slow enough to be going on when the server comes back.
 const COMMAND = 'printf x >> runs.txt; sleep 1; printf ran-; cat runs.txt';
 
 /** A server in a process of its own, and the address it prints once it listens. */
 async function serve(dataDir: string, killAt = '') {
-  const child = Bun.spawn([process.execPath, join(import.meta.dirname, 'killed-server.ts')], {
+  const child = Bun.spawn([process.execPath, join(import.meta.dirname, 'support/killed-server.ts')], {
     env: { ...process.env, COMMAND, DATA_DIR: dataDir, KILL_AT: killAt, MASTER_KEY: settings.MASTER_KEY },
     stdout: 'pipe',
     stderr: 'inherit',
@@ -37,9 +31,9 @@ for (const { killAt, runs, output } of [
   { killAt: 'before', runs: undefined, output: /stopped reporting/ },
   { killAt: 'after', runs: 'x', output: /ran-x/ },
 ])
-  test(`a server killed ${killAt} the sandbox gets a command never sends it again`, { timeout: 60_000 }, async () => {
+  test(`a server killed ${killAt} the sandbox gets a command never sends it again`, async () => {
     const dataDir = await mkdtemp(join(tmpdir(), 'cloud-swe-killed-'));
-    const sandboxes = sandboxLedger();
+    await using sandboxes = sandboxLedger();
     const db = new StateDb(join(dataDir, 'state.db'), settings.MASTER_KEY);
     signIn({ db });
     db.close();
@@ -75,7 +69,6 @@ for (const { killAt, runs, output } of [
     } finally {
       running.child.kill('SIGKILL');
       await running.child.exited;
-      await sandboxes.deleteAll();
       await rm(dataDir, { recursive: true, force: true });
     }
   });

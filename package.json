@@ -3,17 +3,18 @@
   "private": true,
   "workspaces": [
     "server",
-    "protocol"
+    "protocol",
+    "ios/web"
   ],
   "type": "module",
   "scripts": {
     "dev": "bun run --cwd server dev",
     "test": "bun scripts/test.mjs",
-    "test:inside": "bun test ./tools/oxlint/cloud-swe && bun run --cwd protocol test && bun run --cwd server test",
-    "typecheck": "bun run --cwd protocol typecheck && bun run --cwd server typecheck && bun check -p tools && bun run --cwd ios/web typecheck",
+    "test:inside": "bun test && bun run --cwd server test",
+    "typecheck": "bun run --cwd protocol typecheck && bun run --cwd server typecheck && bun run --cwd ios/web typecheck",
     "fmt": "bun fmt",
     "fmt:check": "bun fmt --check",
-    "lint": "bun lint --type-aware",
+    "lint": "bun lint --type-aware && bun scripts/check-folders.mjs",
     "lint:fix": "bun lint --type-aware --fix",
     "knip": "bun x --bun knip",
     "leaks": "gitleaks git --redact --no-banner --log-level warn",
@@ -21,8 +22,7 @@
     "prepare": "bun x --bun husky"
   },
   "devDependencies": {
-    "@oxlint/plugins": "1.98.0",
-    "@types/node": "24.19.5",
+    "@types/bun": "1.4.5",
     "everystate": "0.4.12",
     "husky": "9.1.7",
     "knip": "6.56.0",

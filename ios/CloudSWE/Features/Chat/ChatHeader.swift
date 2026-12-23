@@ -1,0 +1,141 @@
+import SwiftUI
+
+/// What the title pill says of a chat: its title, and "Running · cloud-swe" under it.
+nonisolated struct ChatHeaderStatus: Hashable, Sendable {
+    let title: String
+    let word: String
+    let tone: DSStatusTone
+    /// The word, then the base repository's folder name when the chat has one.
+    let line: String
+
+    /// - Parameter holdsUncertainTool: a committed command's outcome is still unknown.
+    init(session: Session, holdsUncertainTool: Bool) {
+        self.init(
+            title: session.title, repository: (session.repos.first(where: \.base) ?? session.repos.first)?.path,
+            run: session.run, needsYou: !session.pendingRequests.isEmpty, holdsUncertainTool: holdsUncertainTool,
+            isStarting: session.workspace.state.known == .starting, isArchived: session.archivedAt != nil)
+    }
+
+    /// The chat as its row in the list last said, for the header while the chat itself is on its way.
+    init(listed: SessionSummary) {
+        self.init(
+            title: listed.title, repository: listed.baseRepo?.name, run: listed.run, needsYou: listed.needsYou,
+            holdsUncertainTool: false, isStarting: false, isArchived: listed.archivedAt != nil)
+    }
+
+    private init(
+        title: String?, repository: String?, run: RunState, needsYou: Bool, holdsUncertainTool: Bool, isStarting: Bool,
+        isArchived: Bool
+    ) {
+        self.title = title ?? "New chat"
+        switch run {
+        case .failed:
+            (word, tone) = ("Failed", .failed)
+        case _ where needsYou:
+            (word, tone) = ("Needs you", .needsYou)
+        case .uncertain:
+            (word, tone) = ("Checking", .needsYou)
+        case _ where holdsUncertainTool:
+            (word, tone) = ("Checking", .needsYou)
+        case .retrying:
+            (word, tone) = ("Retrying", .needsYou)
+        case .running where isStarting:
+            (word, tone) = ("Starting", .running)
+        case .running:
+            (word, tone) = ("Running", .running)
+        case .cancelling:
+            (word, tone) = ("Stopping", .running)
+        // A settled chat opened from Archived says so, and its menu offers Unarchive.
+        case .cancelled:
+            (word, tone) = isArchived ? ("Archived", .idle) : ("Stopped", .idle)
+        case .idle, .completed, .unknown:
+            (word, tone) = isArchived ? ("Archived", .idle) : ("Done", .done)
+        }
+        line = [word, repository.map(ChatText.shortName)].compactMap(\.self).joined(separator: " · ")
+    }
+}
+
+/// The floating header of 09: back, the title pill that pulls down the session panel, and "…" with the chat's actions.
+struct ChatHeader<Menu: View>: View {
+    @Environment(Navigator.self) private var navigator
+
+    let session: Session?
+    /// The chat as the list last showed it: the pill's title and state until the chat's own session arrives.
+    let listed: SessionSummary?
+    let holdsUncertainTool: Bool
+    @ViewBuilder let menu: () -> Menu
+
+    /// Where the title pill sits on screen, for the panel that grows out of it.
+    @State private var pillFrame: CGRect?
+
+    var body: some View {
+        let status =
+            session.map { ChatHeaderStatus(session: $0, holdsUncertainTool: holdsUncertainTool) }
+            ?? listed.map(ChatHeaderStatus.init(listed:))
+        GlassEffectContainer(spacing: DSSpacing.sm) {
+            HStack(spacing: DSSpacing.sm) {
+                DSGlassCircleButton(icon: .back) { navigator.back() }
+
+                if let status {
+                    // One pill for both, so it stays the same view when the session takes over from the list's row.
+                    // Until the session arrives the pill only names the chat: its panel has nothing to show.
+                    DSTitlePill(
+                        title: status.title, statusTone: status.tone, statusText: status.line,
+                        action: session.map { session in { navigator.openPanel(of: session.id, from: pillFrame) } }
+                    )
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pillFrame = $0 }
+                } else {
+                    Spacer(minLength: 0)
+                }
+
+                SwiftUI.Menu {
+                    menu()
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(DSColor.textPrimary)
+                        .frame(width: DSSize.circleButton, height: DSSize.circleButton)
+                        .contentShape(Circle())
+                        .dsGlassSurface(in: Circle(), interactive: true)
+                }
+                .accessibilityLabel("Chat actions")
+                .disabled(session == nil)
+            }
+        }
+        .padding(.horizontal, DSSpacing.screenMargin)
+        .padding(.top, DSSpacing.xs)
+    }
+}
+
+/// What the "…" button's system `Menu` holds. A view of its own: whether it offers Stop depends on the composer's
+/// draft, and read in the chat's own body that made every keystroke redraw the chat. The rename alert can't hang off
+/// a menu's content, which goes away as the menu closes: `ChatHost` holds it.
+struct ChatMenu: View {
+    @Environment(Navigator.self) private var navigator
+    let chat: ChatModel
+    let session: Session
+    let actions: ChatActions
+
+    var body: some View {
+        let context = ComposerContext(session: session)
+        if chat.composer.offersStopInMenu(in: context) {
+            // Through the composer, which puts the waiting messages back in the box.
+            Button("Stop the run", systemImage: "stop.fill", role: .destructive) { chat.composer.stop(in: context) }
+        }
+        Button("Rename", systemImage: "pencil") { chat.renaming = ChatRename(session.id, title: session.title) }
+        Button("Compact context", systemImage: "rectangle.compress.vertical") {
+            Task { await actions.compact(chat) }
+        }
+        .disabled(chat.isCompacting)
+        if session.archivedAt == nil {
+            Button("Archive", systemImage: "archivebox") {
+                navigator.leave(chat: session.id)
+                Task { await actions.archive(session.id) }
+            }
+        } else {
+            Button("Unarchive", systemImage: "square.and.arrow.up") {
+                Task { await actions.unarchive(session.id) }
+            }
+        }
+    }
+}

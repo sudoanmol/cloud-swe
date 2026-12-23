@@ -17,26 +17,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # Two commits deep: a pull request is checked out merged, so the first parent is the branch it goes into.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
       # Every check here runs on Bun, so this job has no Node.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
-      # The code viewer in ios/web is its own project; lint and typecheck need its types.
-      - run: bun install --frozen-lockfile --cwd ios/web
       - run: bun run lint
       - run: bun run typecheck
       - run: bun run fmt:check
       - run: bun run knip
       # The TLA+ models in specs/.
       - run: bun run verify
-      # Fail any PR that edits a modelled file without also re-confirming its TLA+ model.
-      - name: Check TLA+ models for code drift
-        if: github.event_name == 'pull_request'
-        run: |
-          git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.sha }}"
-          bun scripts/verify-drift.mjs "${{ github.event.pull_request.base.sha }}"
+      # Fails a pull request that changes a modelled file and not its model.
+      - if: github.event_name == 'pull_request'
+        run: bun scripts/verify-drift.mjs HEAD^
 
   leaks:
     runs-on: ubuntu-latest
@@ -68,7 +66,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      # Protocol and server tests, inside Docker. Typecheck runs in checks, beside them.
+      # Every TypeScript test, inside Docker. Typecheck runs in checks, beside them.
       - run: bun scripts/test.mjs
         env:
           COMPOSE_FILE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'compose.yaml:compose.ci.yaml:compose.ci-cache-write.yaml' || 'compose.yaml:compose.ci.yaml' }}

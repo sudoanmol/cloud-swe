@@ -1,9 +1,3 @@
-/**
- * Path: server/src/sessions/failures.ts
- * Used by: server/src/sessions/{compaction,messages,models}.ts.
- * Purpose: Run failure codes and the fixed safe message for each, which replaces provider text everywhere Pi stores it.
- */
-
 import { RunFailureCode } from '@cloud-swe/protocol';
 
 // Pi decides retries and overflow compaction by reading this text, so each one must keep its category's classification.

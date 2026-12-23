@@ -77,11 +77,7 @@ struct EventStreamTests {
         ]))
         let (messages, _) = await drain(server.client().events(of: conversation, resume: .fresh))
         #expect(messages.map(\.id) == [nil, "3"])
-        guard case .unknown(let variant) = messages.first?.event else {
-            Issue.record("An unknown kind should decode as unknown")
-            return
-        }
-        #expect(variant.tag == "novel")
+        #expect(messages.first?.event == .unknown("novel"))
     }
 
     @Test(arguments: ["snapshot", "entries", "session", "live"])
@@ -116,6 +112,17 @@ struct EventStreamTests {
         #expect(error as? ServiceError == .api(code: .known(.conversationNotFound), message: "Plain words.", status: 404))
     }
 
+    /// An `ApiError` longer than the limit is cut, so it no longer reads as one.
+    @Test func anErrorAnswerIsReadToAtMost64KB() async throws {
+        for (length, isWhole) in [(60 * 1024, true), (64 * 1024, false)] {
+            let message = String(repeating: "x", count: length)
+            let server = StubServer(always: .apiError("conversation_not_found", status: 404, message: message))
+            let (_, error) = await drain(server.client().events(of: conversation, resume: .fresh))
+            #expect((error as? ServiceError)?.code == (isWhole ? .conversationNotFound : nil))
+            #expect(isWhole || error as? ServiceError == .badAnswer(status: 404))
+        }
+    }
+
     @Test func aRefusedTokenEndsSignedOut() async throws {
         let refused = RefusedTokens()
         let server = StubServer(always: .apiError("unauthorized", status: 401))
@@ -130,9 +137,9 @@ struct EventStreamTests {
         let consumer = Task {
             for try await _ in stream {}
         }
-        try await eventually { !server.requests.isEmpty }
+        try await waitUntil { !server.requests.isEmpty }
         consumer.cancel()
-        try await eventually { server.stops == 1 }
+        try await waitUntil { server.stops == 1 }
         #expect(server.requests.count == 1)
     }
 
@@ -142,6 +149,6 @@ struct EventStreamTests {
             #expect(message.id == "1")
             break
         }
-        try await eventually { server.stops == 1 }
+        try await waitUntil { server.stops == 1 }
     }
 }

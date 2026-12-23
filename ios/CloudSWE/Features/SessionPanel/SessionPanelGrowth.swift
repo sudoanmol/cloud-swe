@@ -57,15 +57,15 @@ struct PanelCardChrome: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .opacity(source == nil ? 1 : min(1, max(0, (growth - 0.15) / 0.45)))
+            .opacity(min(1, max(0, (growth - 0.15) / 0.45)))
             .background { outline { $0.fill(DSColor.surfaceElevated) } }
             // The elevated surface lets a little through; over a chat the text behind would show in the card.
             .background { outline { $0.fill(DSColor.background) } }
             .mask { outline { $0.fill(.black) } }
             .overlay { outline { $0.stroke(DSColor.glassBorder, lineWidth: DSSize.hairline) } }
             .shadow(color: DSColor.shadow, radius: 24, x: 0, y: 18)
-            // The first moments blend the card into the glass pill under it. With no pill it simply fades.
-            .opacity(source == nil ? min(1, max(0, growth)) : min(1, max(0, growth / 0.12)))
+            // The first moments blend the card into the glass pill under it.
+            .opacity(min(1, max(0, growth / 0.12)))
     }
 
     private func outline(@ViewBuilder _ draw: @escaping (PanelGrowthShape) -> some View) -> some View {

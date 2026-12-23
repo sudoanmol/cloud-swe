@@ -1,9 +1,3 @@
-/**
- * Path: protocol/src/search.ts
- * Used by: the @cloud-swe/protocol/search package export.
- * Purpose: Searching every session of the account by its title, repository and messages: the query, what each result matched, and the page of results.
- */
-
 import { z } from 'zod';
 
 import { PageQuery, SessionSummary } from './index.ts';
@@ -48,8 +42,6 @@ export const SearchSessionsResponse = z.strictObject({
   results: z.array(z.strictObject({ session: SessionSummary, match: SessionMatch })).max(100),
   nextCursor: Cursor.nullable(),
 });
-
-export type SearchSessionsQuery = z.infer<typeof SearchSessionsQuery>;
 
 export type SessionMatch = z.infer<typeof SessionMatch>;
 

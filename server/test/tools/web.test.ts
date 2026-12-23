@@ -1,0 +1,361 @@
+import assert from 'node:assert/strict';
+import test, { afterEach } from 'node:test';
+
+import type { JsonValue } from '@earendil-works/chord/json';
+
+import { rejectUrl } from '../../src/tools/web/firecrawl.ts';
+import { runFetch, runSearch, withFullOutput } from '../../src/tools/web/web-tools.ts';
+import { lifecycleRig } from '../support/lifecycle-rig.ts';
+import { answerFetch, realFetch } from '../support/server.ts';
+
+const KEY = 'fc-secret-key';
+const raw = 'raw-upstream-text-never-echo';
+
+type Call = { url: string; auth: string | null; body: Record<string, JsonValue> };
+
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+function upstream(respond: (call: Call) => Response) {
+  const calls: Call[] = [];
+
+  answerFetch(async (request) => {
+    const call = {
+      url: request.url,
+      auth: request.headers.get('Authorization'),
+      body: JSON.parse(await request.text()),
+    };
+
+    calls.push(call);
+
+    return respond(call);
+  });
+
+  return { calls };
+}
+
+test('search sends key, filters, defaults, scrape flag, merges web and news, and handles empty results', async () => {
+  const { calls } = upstream(() =>
+    Response.json({
+      success: true,
+      data: {
+        web: [{ title: 'A', url: 'https://a.test/', description: 'about **a**', extra: 'ignored' }],
+        news: [{ title: 'N', url: 'https://n.test/', snippet: 'news', date: '1 day ago' }],
+      },
+    }),
+  );
+
+  const outcome = await runSearch(KEY, {
+    query: 'pi durable',
+    limit: 10,
+    sources: ['web', 'news'],
+    categories: ['developer'],
+    recency: 'week',
+    includeDomains: ['a.test'],
+  });
+
+  assert.equal(outcome.isError, false);
+  assert.equal(calls[0]?.url, 'https://api.firecrawl.dev/v2/search');
+  assert.equal(calls[0]?.auth, `Bearer ${KEY}`);
+
+  assert.deepEqual(
+    { ...calls[0]?.body, timeout: undefined },
+    {
+      query: 'pi durable',
+      limit: 10,
+      sources: [{ type: 'web' }, { type: 'news' }],
+      categories: [{ type: 'developer' }],
+      tbs: 'qdr:w',
+      includeDomains: ['a.test'],
+      timeout: undefined,
+    },
+  );
+
+  assert.match(outcome.text, /1\. A\n {3}https:\/\/a\.test\/\n {3}about \*\*a\*\*/);
+  assert.match(outcome.text, /2\. N/);
+  assert.equal(outcome.text.includes(KEY), false);
+
+  assert.deepEqual(outcome.structured, {
+    results: [
+      { title: 'A', url: 'https://a.test/', snippet: 'about **a**' },
+      { title: 'N', url: 'https://n.test/', snippet: 'news', date: '1 day ago' },
+    ],
+  });
+
+  const defaults = upstream(() => Response.json({ success: true, data: { web: [] } }));
+  const empty = await runSearch(KEY, { query: 'nothing' });
+  assert.equal(empty.isError, false);
+  assert.match(empty.text, /No results/);
+  assert.deepEqual(
+    [defaults.calls[0]?.body.limit, defaults.calls[0]?.body.sources, defaults.calls[0]?.body.scrapeOptions],
+    [5, [{ type: 'web' }], undefined],
+  );
+
+  await runSearch(KEY, { query: 'x', scrape: true });
+  assert.deepEqual(defaults.calls[1]?.body.scrapeOptions, { formats: ['markdown'], onlyMainContent: true });
+});
+
+test('upstream failures and scrape errors become fixed messages that never echo upstream text or the key', async () => {
+  const expected: [number, RegExp][] = [
+    [401, /rejected the server API key/],
+    [402, /credits are exhausted/],
+    [429, /rate limit/],
+    [504, /timed out/],
+    [500, /HTTP 500/],
+  ];
+
+  for (const [status, message] of expected) {
+    upstream(() => Response.json({ error: raw + KEY }, { status }));
+
+    for (const outcome of [
+      await runSearch(KEY, { query: 'q' }),
+      await runFetch(KEY, { urls: ['https://example.com/'] }),
+    ]) {
+      assert.equal(outcome.isError, true);
+      assert.match(outcome.text, message);
+      assert.equal(outcome.text.includes(raw) || outcome.text.includes(KEY), false);
+    }
+  }
+
+  upstream(() => Response.json({ success: true, data: { web: 'nope' } }));
+  assert.match((await runSearch(KEY, { query: 'q' })).text, /unexpected response/);
+
+  const page = { urls: ['https://example.com/'] };
+  upstream(() => Response.json({ success: false, code: 'SCRAPE_DNS_RESOLUTION_ERROR', error: raw }));
+  const unresolved = await runFetch(KEY, page);
+  assert.equal(unresolved.isError, true);
+  assert.match(unresolved.text, /hostname does not resolve/);
+
+  upstream(() => Response.json({ success: false, code: 'SCRAPE_SITE_ERROR', error: raw }, { status: 500 }));
+  const refused = await runFetch(KEY, page);
+  assert.equal(refused.isError, true);
+  assert.match(refused.text, /site failed or refused/);
+  assert.equal(refused.text.includes(raw), false);
+
+  upstream(() => Response.json({ success: true, data: { markdown: 'Not found', metadata: { statusCode: 404 } } }));
+  const notFound = await runFetch(KEY, page);
+  assert.match(notFound.text, /HTTP 404/);
+  assert.deepEqual(notFound.structured, { pages: [{ url: page.urls[0], status: 404 }], truncated: false });
+
+  answerFetch(() => {
+    throw new Error(raw + KEY);
+  });
+
+  const failed = await runSearch(KEY, { query: 'q' });
+  assert.equal(failed.isError, true);
+  assert.equal(failed.text.includes(raw) || failed.text.includes(KEY), false);
+});
+
+test('fetch rejects unsafe URLs before any request, in every spelling of a private host', async () => {
+  const rejected = [
+    'ftp://example.com/file',
+    'file:///etc/passwd',
+    'javascript:alert(1)',
+    'not a url',
+    'https://user:pass@example.com/',
+    'https://user@example.com/',
+    'http://example.com:8080/',
+    'https://example.com:22/',
+    'http://localhost/',
+    'http://app.localhost/',
+    'http://printer.local/',
+    'http://db.internal/',
+    'http://intranet/',
+    'http://127.0.0.1/',
+    'http://127.1/',
+    'http://0.0.0.0/',
+    'http://2130706433/',
+    'http://0x7f000001/',
+    'http://0177.0.0.1/',
+    'http://10.0.0.5/',
+    'http://172.16.0.1/',
+    'http://172.31.255.255/',
+    'http://192.168.1.1/',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://100.64.0.1/',
+    'http://[::1]/',
+    'http://[::]/',
+    'http://[::ffff:127.0.0.1]/',
+    'http://[::ffff:7f00:1]/',
+    'http://[::ffff:a9fe:a9fe]/',
+    'http://[fe80::1]/',
+    'http://[fd00::1]/',
+    'http://[fc00::1]/',
+    'http://[fec0::1]/',
+    'http://[fed0::1]/',
+    'http://[fee0::1]/',
+    'http://[fef0::1]/',
+    'http://localhost./',
+    'http://localhost../',
+    'http://app.localhost./',
+    'http://printer.local./',
+    'http://db.internal./',
+    'http://intranet./',
+    'http://127.0.0.1./',
+  ];
+
+  const { calls } = upstream(() => Response.json({ success: true, data: { markdown: 'x' } }));
+
+  for (const url of rejected) {
+    assert.notEqual(rejectUrl(url), undefined, url);
+    const outcome = await runFetch(KEY, { urls: [url] });
+    assert.equal(outcome.isError, true, url);
+  }
+
+  assert.equal(calls.length, 0);
+
+  for (const url of ['https://example.com/', 'http://example.com:80/x', 'https://example.com:443/', 'https://8.8.8.8/'])
+    assert.equal(rejectUrl(url), undefined, url);
+});
+
+test('fetch returns the answer first, then the page, and passes the question and cache age through', async () => {
+  const { calls } = upstream(() =>
+    Response.json({
+      success: true,
+      data: {
+        markdown: '# Page\n\nBody',
+        answer: 'It is 42.',
+        metadata: { title: 'The Page', sourceURL: 'https://example.com/doc.pdf' },
+      },
+    }),
+  );
+
+  const outcome = await runFetch(KEY, {
+    urls: ['https://example.com/doc.pdf'],
+    query: 'What is it?',
+    onlyMainContent: false,
+    maxAge: 0,
+  });
+
+  assert.equal(calls[0]?.url, 'https://api.firecrawl.dev/v2/scrape');
+  assert.equal(calls[0]?.auth, `Bearer ${KEY}`);
+  assert.deepEqual(
+    [calls[0]?.body.formats, calls[0]?.body.onlyMainContent, calls[0]?.body.maxAge],
+    [['markdown', { type: 'question', question: 'What is it?' }], false, 0],
+  );
+
+  assert.equal(outcome.isError, false);
+  assert.match(outcome.text, /^The Page\nhttps:\/\/example\.com\/doc\.pdf\n\nAnswer: It is 42\.\n\n# Page/);
+  assert.deepEqual(outcome.structured, {
+    pages: [{ url: 'https://example.com/doc.pdf', title: 'The Page', answer: 'It is 42.' }],
+    truncated: false,
+  });
+
+  await runFetch(KEY, { urls: ['https://example.com/'] });
+  assert.deepEqual(
+    [calls[1]?.body.formats, calls[1]?.body.onlyMainContent, 'maxAge' in (calls[1]?.body ?? {})],
+    [['markdown'], true, false],
+  );
+});
+
+test('a large page is cut for the model, with its full text kept for the file', async () => {
+  upstream(() => Response.json({ success: true, data: { markdown: 'a'.repeat(200_000) } }));
+  const outcome = await runFetch(KEY, { urls: ['https://example.com/big'] });
+
+  assert.equal(outcome.isError, false);
+  assert.ok(outcome.text.length < 51_000, String(outcome.text.length));
+  assert.ok(outcome.full?.includes('a'.repeat(200_000)));
+  assert.deepEqual(outcome.structured, { pages: [{ url: 'https://example.com/big' }], truncated: true });
+
+  const saved = await withFullOutput(outcome, async () => ['/root/.cloud-swe/web/call.md']);
+  assert.match(saved.text, /Output truncated\. Full output \(\d+ characters\)[^]*\/root\/\.cloud-swe\/web\/call\.md$/);
+  assert.deepEqual(saved.structured?.fullOutputPaths, ['/root/.cloud-swe/web/call.md']);
+
+  const refused = await withFullOutput(outcome, async () => {
+    throw new Error(raw);
+  });
+
+  assert.match(refused.text, /could not store the rest/);
+  assert.equal(refused.text.includes(raw), false);
+
+  upstream(() => Response.json({ success: true, data: {} }));
+  assert.equal((await runFetch(KEY, { urls: ['https://example.com/'] })).isError, true);
+});
+
+test('several fetches share one output, and each search result keeps a place when the output is cut', async () => {
+  const pages = upstream((call) =>
+    String(call.body.url).endsWith('/bad')
+      ? Response.json({ success: false, code: 'SCRAPE_SITE_ERROR' })
+      : Response.json({ data: { markdown: `${call.body.url} `.repeat(4_000) } }),
+  );
+
+  const urls = ['https://a.example/', 'https://b.example/', 'https://c.example/bad', 'http://localhost/'];
+  const fetched = await runFetch(KEY, { urls });
+  assert.equal(fetched.isError, false, 'one good page is a result');
+  assert.equal(pages.calls.length, 3, 'a private host is never requested');
+  assert.ok(fetched.text.length <= 50_100);
+
+  for (const expected of ['a.example', 'b.example', 'site failed or refused', 'Private, local'])
+    assert.ok(fetched.text.includes(expected) && fetched.full?.includes(expected), expected);
+
+  upstream(() =>
+    Response.json({
+      data: {
+        web: [
+          { url: 'https://a.example/', description: 'x'.repeat(40_000) + 'END-A' },
+          { url: 'https://b.example/', description: 'y'.repeat(40_000) + 'END-B' },
+        ],
+      },
+    }),
+  );
+
+  const found = await runSearch(KEY, { query: 'q' });
+  assert.ok(found.text.includes('https://b.example/'), 'the second result is shown');
+  assert.equal(found.text.includes('END-A'), false);
+  assert.ok(found.full?.includes('END-A') && found.full.includes('END-B'));
+  assert.ok(JSON.stringify(found.structured).length < 60_000, 'structured output is bounded');
+
+  upstream(() => Response.json({ data: { web: [{ url: 'https://a.example/', description: 'z'.repeat(30_000) }] } }));
+
+  const whole = await runSearch(KEY, { query: 'q' });
+  assert.ok(whole.text.includes('z'.repeat(30_000)), 'an output under the limit is not cut');
+  assert.equal(whole.full, undefined);
+});
+
+test('a cut web output is saved whole in one sandbox file, split only past the write limit', async () => {
+  await using rig = await lifecycleRig({ FIRECRAWL_API_KEY: 'fc-test' });
+
+  const session = await rig.create();
+  const names = ['one', 'two', 'three', 'four', 'five'];
+  let size = 0;
+  const page = (name: string) => `START-${name} ${'p'.repeat(size)} END-${name}`;
+
+  rig.setIntercept(({ path }) =>
+    path === '/v2/search'
+      ? Response.json({
+          data: { web: names.map((name) => ({ url: `https://${name}.example/`, markdown: page(name) })) },
+        })
+      : undefined,
+  );
+
+  const search = async (pageSize: number, id: string) => {
+    size = pageSize;
+    const call = { id, name: 'web_search', arguments: { query: 'q', limit: 5, scrape: true } };
+    await rig.run(session.id, 'Search', call);
+    const output = rig.lastOutput();
+    assert.ok(output.length < 52_000, String(output.length));
+    assert.match(output, /Output truncated\. Full output/);
+    const paths = output.split('\n').filter((line) => line.startsWith('/'));
+
+    const parts = await Promise.all(
+      paths.map(async (path) => {
+        const response = await rig.sandbox(session.workspace.id, '/bytes?path=' + encodeURIComponent(path));
+
+        return response.text();
+      }),
+    );
+
+    const whole = parts.join('');
+
+    for (const name of names) assert.ok(whole.includes(page(name)), name);
+
+    return paths;
+  };
+
+  const single = await search(150_000, 'call/1');
+  assert.equal(single.length, 1, 'all five pages in one file');
+  assert.ok(single[0]?.includes('/.cloud-swe/web/call_1.md'));
+
+  assert.equal((await search(1_200_000, 'call-2')).length, 4, 'past 5 MiB it takes parts of 1.7M characters');
+});

@@ -1,9 +1,3 @@
-/**
- * Path: server/src/sessions/messages.ts
- * Used by: server/src/sessions/{cancellation,controller,conversations,host,projection}.ts.
- * Purpose: Message admission through Pi inbox and receipt lookup, and the projection of native input state onto the session (pending inputs, run, failure).
- */
-
 import {
   CancelRunResponse,
   type ModelProvider,
@@ -12,30 +6,28 @@ import {
   type Session,
   type SubmitMessageRequest,
 } from '@cloud-swe/protocol';
-import { NativeDetail } from '@cloud-swe/protocol/native';
-import { MessageOperation } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import { ConversationBusy, LiveDoc } from '@earendil-works/pi-durable';
 
-import type { Attachments } from '../attachments.ts';
+import type { LocalPiHarness } from '../core/pi-harness.ts';
+import { NativeDetail } from '../core/pi-records.ts';
+import { MessageOperation, type SessionStore } from '../core/session-store.ts';
 import { sameRequest } from '../db/state.ts';
-import { type ApiFailure, failure, type Result, success } from '../errors.ts';
-import type { LocalPiHarness } from '../pi-harness.ts';
-import type { SessionStore } from '../session-store.ts';
+import type { Attachments } from '../images/attachments.ts';
+import { type MessageInput, messageInput } from '../images/image-refs.ts';
+import { type ApiFailure, failure, type Result, success } from '../lib/errors.ts';
 import { failureFromDetail } from './failures.ts';
-import { type MessageInput, messageInput } from './image-refs.ts';
 import { writeNotice } from './notice.ts';
 
-export type MessageHost = { store: SessionStore; harness: LocalPiHarness; attachments: Attachments };
+type Stored = { store: SessionStore; harness: LocalPiHarness };
+
+export type MessageHost = Stored & { attachments: Attachments };
 
 /** Pi's submission for a message, looked up in the conversation its receipt names. */
-export const nativeMessage = ({ harness }: Pick<MessageHost, 'harness'>, { receipt, request }: MessageOperation) =>
+export const nativeMessage = ({ harness }: Pick<Stored, 'harness'>, { receipt, request }: MessageOperation) =>
   harness.submission(receipt.conversationId, request.operationId);
 
-export async function pendingMessages(
-  { store, harness }: Pick<MessageHost, 'store' | 'harness'>,
-  conversationId: string,
-) {
+export async function pendingMessages({ store, harness }: Stored, conversationId: string) {
   const native = await harness.pending(conversationId);
 
   return native.map(({ operationId, status }) => ({ operation: store.requireMessage(operationId), status }));
@@ -44,9 +36,7 @@ export async function pendingMessages(
 // Only model errors carry provider-derived text; every other settlement is our own fault to report, not a model failure.
 function settledFailure(reason: string | undefined, detail: string | undefined) {
   if (reason === 'model_error') return failureFromDetail(detail);
-
   if (reason === 'no_model') return { code: 'internal', message: 'The configured model is not available' } as const;
-
   if (reason === 'stale') return { code: 'internal', message: 'The message was discarded before it ran' } as const;
 
   return { code: 'internal', message: 'The run ended because of an internal fault' } as const;
@@ -65,36 +55,12 @@ async function liveRunState(harness: LocalPiHarness, conversationId: string) {
   }, BG);
 }
 
-/** The conversation's run and its messages Pi has not settled. */
-export async function messageState(
-  host: Pick<MessageHost, 'store' | 'harness'>,
+/** The conversation's run, given its messages Pi has not settled. */
+async function runState(
+  { store, harness }: Stored,
   conversationId: string,
-): Promise<Pick<Session, 'run' | 'pending'>> {
-  const { store, harness } = host;
-  const last = store.currentMessage(conversationId);
-  const native = last && (await nativeMessage(host, last));
-  const messages = await pendingMessages(host, conversationId);
-
-  const pending = messages.map(({ operation, status }) => ({
-    operationId: operation.request.operationId,
-    runId: operation.receipt.runId,
-    mode: operation.request.mode,
-    status,
-    text: operation.request.text,
-    attachments: operation.request.attachments ?? [],
-  }));
-
-  if (last && !native)
-    return {
-      run: {
-        kind: 'uncertain',
-        runId: last.receipt.runId,
-        operationId: last.request.operationId,
-        reason: 'Message admission is unresolved; retry the original operation',
-      },
-      pending,
-    };
-
+  messages: Awaited<ReturnType<typeof pendingMessages>>,
+): Promise<Session['run']> {
   // Pi owns ordering. A queued steer may join the current generation; follow-ups wait for its end. A run that failed
   // leaves the inputs queued behind it waiting for the next one, so with no run they show the run that ended.
   const live = await liveRunState(harness, conversationId);
@@ -113,45 +79,63 @@ export async function messageState(
             message.status !== 'queued',
         ))
     )
-      return { run: { kind: 'cancelling', runId }, pending };
+      return { kind: 'cancelling', runId };
 
     const { retry } = live;
 
-    if (retry)
-      return {
-        run: {
+    return retry
+      ? {
           kind: 'retrying',
           runId,
           ...failureFromDetail(retry.error),
           nextAttemptAt: new Date(retry.at).toISOString(),
-        },
-        pending,
-      };
-
-    return { run: { kind: 'running', runId }, pending };
+        }
+      : { kind: 'running', runId };
   }
 
   // The newest admitted message may never have run, or may have run before one admitted earlier.
   const ended = await harness.lastPlaced(conversationId);
 
-  if (!ended) return { run: { kind: 'idle' }, pending };
+  if (!ended) return { kind: 'idle' };
 
   if (ended.requestId === undefined) throw new Error('Pi holds an input the session never sent');
   const { runId } = store.requireMessage(ended.requestId).receipt;
 
-  if (ended.status === 'done') return { run: { kind: 'completed', runId }, pending };
+  if (ended.status === 'done') return { kind: 'completed', runId };
 
   if (ended.status === 'unanswered')
-    return {
-      run:
-        ended.reason === 'aborted'
-          ? { kind: 'cancelled', runId }
-          : { kind: 'failed', runId, ...settledFailure(ended.reason, NativeDetail.parse(ended.detail)) },
-      pending,
-    };
+    return ended.reason === 'aborted'
+      ? { kind: 'cancelled', runId }
+      : { kind: 'failed', runId, ...settledFailure(ended.reason, NativeDetail.parse(ended.detail)) };
 
   // Native admission and the pending scan are separate committed reads; a transition can fall between them.
-  return { run: { kind: 'running', runId }, pending };
+  return { kind: 'running', runId };
+}
+
+/** The conversation's run and its messages Pi has not settled. */
+export async function messageState(host: Stored, conversationId: string): Promise<Pick<Session, 'run' | 'pending'>> {
+  const last = host.store.currentMessage(conversationId);
+  const unresolved = last && !(await nativeMessage(host, last));
+  const messages = await pendingMessages(host, conversationId);
+
+  return {
+    run: unresolved
+      ? {
+          kind: 'uncertain',
+          runId: last.receipt.runId,
+          operationId: last.request.operationId,
+          reason: 'Message admission is unresolved; retry the original operation',
+        }
+      : await runState(host, conversationId, messages),
+    pending: messages.map(({ operation: { request, receipt }, status }) => ({
+      operationId: request.operationId,
+      runId: receipt.runId,
+      mode: request.mode,
+      status,
+      text: request.text,
+      attachments: request.attachments ?? [],
+    })),
+  };
 }
 
 /** Why the active conversation can't take a new message now, if it can't. */
@@ -161,9 +145,7 @@ async function admissionRefusal(
   request: SubmitMessageRequest,
 ): Promise<ApiFailure | undefined> {
   if (session.pending.length >= PENDING_INPUTS_LIMIT) return failure('input_queue_full');
-
   if (session.run.kind === 'uncertain' || session.run.kind === 'cancelling') return failure('session_settling');
-
   if (request.mode !== 'reject') return undefined;
 
   const busy =
@@ -237,7 +219,7 @@ export async function resolveUnresolvedMessage(
   host: MessageHost,
   conversationId: string,
   modelReady: boolean,
-  skipOperationId?: string,
+  skipOperationId: string,
 ): Promise<void> {
   const operation = host.store.currentMessage(conversationId);
 

@@ -13,11 +13,62 @@ nonisolated enum Loadable<Value> {
 nonisolated extension Loadable: Equatable where Value: Equatable {}
 nonisolated extension Loadable: Sendable where Value: Sendable {}
 
-nonisolated extension ServiceError {
-    /// What a store keeps of a thrown error. A `CloudService` throws only `ServiceError`, or `CancellationError`, which
-    /// a store handles first; anything else counts as an unreadable answer.
-    init(thrown error: any Error) {
-        self = error as? ServiceError ?? .badAnswer(status: 0)
+/// One value read from the server and held for the screens that show it. The last answer is kept on the phone and
+/// shows at once on the next launch. A failed read never takes the value away, a cancelled one changes nothing, and
+/// so does an answer with the value already showing.
+@Observable
+final class RemoteValue<Value: Codable & Sendable & Equatable> {
+    private(set) var state: Loadable<Value>
+    /// Why the newest read failed, whether or not a value is showing.
+    private(set) var error: ServiceError?
+    /// The server has answered in this launch. Until then a kept value is only the last one known.
+    private(set) var isFresh = false
+
+    private let kept: KeptAnswers
+    private let name: KeptAnswers.Name
+    private let fetch: @MainActor () async throws -> Value
+    /// Counts the changes made here, so a read that started before one doesn't put the older value back.
+    @ObservationIgnored private var changes = 0
+
+    init(kept: KeptAnswers, as name: KeptAnswers.Name, fetch: @escaping @MainActor () async throws -> Value) {
+        self.kept = kept
+        self.name = name
+        self.fetch = fetch
+        state = kept.read(name).map(Loadable.loaded) ?? .loading
+    }
+
+    var value: Value? { state.value }
+
+    func refresh() async {
+        let before = state
+        if case .failed = before { state = .loading }
+        let seen = changes
+        do {
+            let answer = try await fetch()
+            if seen == changes { show(answer) }
+        } catch is CancellationError {
+            // The screen that asked is gone: show the failure again, so the spinner doesn't stay for good.
+            if case .loading = state { state = before }
+        } catch {
+            guard seen == changes else { return }
+            let failure = ServiceError(thrown: error)
+            self.error = failure
+            if value == nil { state = .failed(failure) }
+        }
+    }
+
+    /// The server's answer to a change made here.
+    func change(to answer: Value) {
+        changes += 1
+        show(answer)
+    }
+
+    private func show(_ answer: Value) {
+        isFresh = true
+        error = nil
+        guard value != answer else { return }
+        state = .loaded(answer)
+        kept.write(answer, as: name)
     }
 }
 
@@ -39,8 +90,6 @@ final class RemoteList<Row: Identifiable & Sendable & Equatable> {
     /// When the first page now on screen was fetched.
     private(set) var loadedAt: Date?
     private(set) var isLoadingMore = false
-    /// Counts the changes of `rows`, so a reader can keep what it works out of them until they change.
-    private(set) var rowsChanges = 0
     /// Where the next page starts. Nil when the list holds its last page.
     private(set) var nextCursor: Cursor?
 
@@ -49,9 +98,8 @@ final class RemoteList<Row: Identifiable & Sendable & Equatable> {
     /// True when `row` comes after `last` in the server's order. With it, a refresh keeps the pages loaded after the
     /// first; without it, a refresh replaces the list with the first page.
     private let follows: ((_ row: Row, _ last: Row) -> Bool)?
-    /// Called with the rows each time they change, and the rows before, for a store that keeps something of them on
-    /// the phone.
-    private let keep: (@MainActor (_ rows: [Row], _ before: [Row]?) -> Void)?
+    /// Told the rows each time they change, for a store that keeps something of them on the phone.
+    private let keep: @MainActor (_ rows: [Row]) -> Void
     /// Refreshes are numbered as they start, so an older answer never replaces a newer one.
     @ObservationIgnored private var started = 0
     @ObservationIgnored private var applied = 0
@@ -68,7 +116,7 @@ final class RemoteList<Row: Identifiable & Sendable & Equatable> {
     @ObservationIgnored private var showsKept = false
 
     init(
-        now: @escaping @MainActor () -> Date, keep: (@MainActor (_ rows: [Row], _ before: [Row]?) -> Void)? = nil,
+        now: @escaping @MainActor () -> Date, keep: @escaping @MainActor (_ rows: [Row]) -> Void = { _ in },
         follows: ((_ row: Row, _ last: Row) -> Bool)? = nil, kept: [Row]? = nil,
         fetch: @escaping @MainActor (Cursor?) async throws -> Page
     ) {
@@ -116,7 +164,7 @@ final class RemoteList<Row: Identifiable & Sendable & Equatable> {
             nextCursor = page.next
             unchecked = Set(kept.map(\.id))
             showsKept = false
-            if failure != nil { failure = nil }
+            failure = nil
             loadedAt = now()
         } catch is CancellationError {
             return
@@ -172,7 +220,7 @@ final class RemoteList<Row: Identifiable & Sendable & Equatable> {
         replay(since: mark, on: &rows, isComplete: page.next == nil)
         show(rows)
         nextCursor = page.next
-        if failure != nil { failure = nil }
+        failure = nil
     }
 
     /// Appends the next page. Does nothing while one is already on its way or when there is none. A cursor the server no
@@ -211,11 +259,9 @@ final class RemoteList<Row: Identifiable & Sendable & Equatable> {
 
     /// Puts the rows on screen when they differ from the ones there, so the same answer redraws nothing.
     private func show(_ rows: [Row]) {
-        let before = state.value
-        guard before != rows else { return }
+        guard state.value != rows else { return }
         state = .loaded(rows)
-        rowsChanges += 1
-        keep?(rows, before)
+        keep(rows)
     }
 
     private func fail(_ error: ServiceError) {

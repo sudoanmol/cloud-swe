@@ -13,11 +13,11 @@
     EndIsFinal     an ended record never changes
 
   Code it stands for:
-    server/src/sandbox/commands.ts           prepare, dispatch and the tool call's poll
-    server/src/sandbox/command-records.ts    the record, readProgress, judge, reconcileCommand
-    server/src/sandbox/command-lifecycle.ts  interruptCommand, from a cancel or the reconciler
-    server/src/sandbox/runner.ts             the supervisor that runs inside the sandbox
-    server/src/sandbox/background.ts         startBackground and refreshBackground (see below)
+    server/src/commands/run.ts         prepare, dispatch and the tool call's poll
+    server/src/commands/records.ts     the record, readProgress, judge, look, reconcileCommand
+    server/src/commands/interrupt.ts   interruptCommands, for a cancel, the reconciler or a script's end
+    server/src/commands/supervisor.ts  the supervisor that runs inside the sandbox
+    server/src/commands/background.ts  startBackground and refreshBackground (see below)
 
   The background path is covered for the marker before `lost` and the single dispatch only. Its
   refresh judges from an earlier read, and its update keeps the newer heartbeat when another refresh
@@ -37,19 +37,18 @@
   runs at once would dispatch two commands.
 
   A saved record is on the disk before the server acts on it (`synchronous = FULL` in db/state.ts, and
-  for Pi's file in pi-harness.ts). CommitLost brings back `synchronous = NORMAL`,
+  for Pi's file in core/pi-harness.ts). CommitLost brings back `synchronous = NORMAL`,
   SQLite's usual setting in this mode, under which a power cut may take the newest commit: the record of a dispatched command
   went, Pi replayed the call, found no record and ran the command again.
 
   Each switch has a .cfg that sets it alone and must fail. Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-21, when the server left Cloudflare for one process over
-  SQLite. The record and the supervisor's last report are one row, and updateOpen() is a synchronous
-  transaction; the reads, the writes and their order are as before. A silent verdict on a command nobody
-  asked to stop is now confirmed first, by watching for one more heartbeat, as background commands
-  already did: that read is one more ToolRead before ToolSilent, and time is left out, so no step
-  changed. A call aborted before its record is saved saves none, and one aborted later leaves the record as
-  it is, so stopping the server is the same step as a crash.
+  Last confirmed against the code on 2026-12-22. A silent verdict on a command nobody asked to stop
+  is confirmed by watching for one more heartbeat: that is one more ToolRead before ToolSilent, and
+  time is left out, so it has no step of its own. A call aborted after its record is saved leaves the
+  record as it is, so stopping the server is the same step as a crash. A cancel's check and the
+  reconciler share one read, of the open records and then of their owners. A script that returned
+  stops the commands it left open the way a cancel does, which Interrupt allows at any time.
 *)
 EXTENDS Naturals
 
@@ -108,7 +107,7 @@ Begin ==
   /\ tool' = IF rec = "none" THEN "preparing" ELSE "polling"
   /\ UNCHANGED <<rec, cancelReq, tseen, intr, iseen, flying, sup, lock, file, marker, child, spawns, gone>>
 
-\* saveCommand(), then dispatchRemoteCommand() in the same step: the intent is durable before the one
+\* saveCommand(), then sandbox.dispatch() in the same step: the intent is durable before the one
 \* request is sent. Its receipt does not matter; the poll finds out what happened.
 SaveAndDispatch ==
   /\ tool = "preparing"
@@ -152,14 +151,7 @@ ToolSeesBeat ==
   /\ tseen' = "none"
   /\ UNCHANGED <<cancelReq, live, tool, intr, iseen, flying, sup, lock, file, marker, child, spawns, gone>>
 
-\* ... on silence in a deleted sandbox: its processes are gone, so the command ends now.
-ToolSeesDeleted ==
-  /\ tool = "polling" /\ tseen = "missing" /\ gone
-  /\ rec' = Update("lost")
-  /\ tseen' = "none"
-  /\ UNCHANGED <<cancelReq, live, tool, intr, iseen, flying, sup, lock, file, marker, child, spawns, gone>>
-
-\* ... on silence otherwise: the cancel marker goes first, then the record.
+\* ... on silence: the cancel marker goes first, then the record.
 ToolSilent ==
   /\ tool = "polling" /\ tseen \in {"missing", "running"}
   /\ tseen' = "none"
@@ -265,12 +257,6 @@ IntrSeesBeat ==
   /\ iseen' = "none"
   /\ UNCHANGED <<cancelReq, live, tool, tseen, intr, flying, sup, lock, file, marker, child, spawns, gone>>
 
-IntrSeesDeleted ==
-  /\ intr = "polling" /\ iseen = "missing" /\ gone
-  /\ rec' = Update("lost")
-  /\ iseen' = "none"
-  /\ UNCHANGED <<cancelReq, live, tool, tseen, intr, flying, sup, lock, file, marker, child, spawns, gone>>
-
 \* STOPPING: a missing file is silence at once, a frozen one after a few seconds. The marker is
 \* written again before the record.
 IntrSilent ==
@@ -301,7 +287,7 @@ IntrFails ==
   /\ iseen' = "none"
   /\ UNCHANGED <<cancelReq, live, tool, tseen, flying, sup, lock, file, marker, child, spawns, gone>>
 
----- \* The sandbox: runner.ts
+---- \* The sandbox: supervisor.ts
 
 \* A dispatch request arrives and its supervisor process starts.
 Land(p) ==
@@ -402,15 +388,21 @@ Delete ==
   /\ child' = IF child = "running" THEN "done" ELSE child
   /\ UNCHANGED <<rec, cancelReq, live, tool, tseen, intr, iseen, flying, sup, lock, file, marker, spawns>>
 
+\* Whoever learns of it (a poll that asks, the keep-alive tick) ends the open command: its process is gone.
+EndDeleted ==
+  /\ gone
+  /\ rec' = Update("lost")
+  /\ UNCHANGED <<cancelReq, live, tool, tseen, intr, iseen, flying, sup, lock, file, marker, child, spawns, gone>>
+
 ----
 
 Next ==
   \/ Begin \/ SaveAndDispatch \/ SaveThenCrash \/ AbortBeforeSave
-  \/ ToolRead \/ ToolSeesExit \/ ToolSeesBeat \/ ToolSeesDeleted \/ ToolSilent
+  \/ ToolRead \/ ToolSeesExit \/ ToolSeesBeat \/ ToolSilent
   \/ ToolMarkerLands \/ ToolMarksLost \/ ToolReturns \/ ToolFails \/ ToolAborted \/ Crash \/ PowerCut
-  \/ Interrupt \/ IntrMarkerLands \/ IntrRead \/ IntrSeesExit \/ IntrSeesBeat \/ IntrSeesDeleted
+  \/ Interrupt \/ IntrMarkerLands \/ IntrRead \/ IntrSeesExit \/ IntrSeesBeat
   \/ IntrSilent \/ IntrMarksLost \/ IntrDone \/ IntrFails
-  \/ Drop \/ Delete
+  \/ Drop \/ Delete \/ EndDeleted
   \/ \E p \in Procs :
        \/ Land(p) \/ TakeLock(p) \/ FirstSave(p) \/ CheckAndSpawn(p) \/ CheckFirst(p) \/ SaveAndSpawn(p)
        \/ TickStops(p) \/ ChildExits(p) \/ SupervisorDies(p)

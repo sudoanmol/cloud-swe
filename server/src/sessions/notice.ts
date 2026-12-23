@@ -1,10 +1,3 @@
-/**
- * Path: server/src/sessions/notice.ts
- * Used by: server/src/sessions/{cancellation,conversations,messages,projection,search,transcript,workspace-ready}.ts.
- * Purpose: Server-written notices for the model (a replaced sandbox, or a follow-up a cancellation withdrew) and the native Pi entry that carries them.
- */
-
-import { NOTICE_LIMIT } from '@cloud-swe/protocol/storage';
 import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import {
   CompactionEntry,
@@ -14,7 +7,7 @@ import {
   ResetEntry,
 } from '@earendil-works/pi-durable';
 
-import type { LocalPiHarness } from '../pi-harness.ts';
+import type { LocalPiHarness } from '../core/pi-harness.ts';
 
 // Not `pi.*`: an application kind. The entry's model message is the notice; clients never see it.
 export const NOTICE_KIND = 'cloud-swe.notice';
@@ -43,46 +36,6 @@ export async function newestMessageTimes(conversation: Pick<Conversation, 'entri
     if (times.length > 0 || page.next === undefined) return times;
     page = await conversation.entries({ order: 'descending' }, 16, page.next, BG);
   }
-}
-
-/**
- * The text the model sees once after its sandbox was deleted and replaced.
- * `repos` describes the repositories and session branches known before the deletion, one per line, and `background`
- * the background commands that were running in it, which ended with it.
- */
-export function sandboxReplacedNotice(repos: readonly string[], background: readonly string[] = []): string {
-  const ended =
-    background.length === 0
-      ? ''
-      : `\n\nThese background commands were running and ended with the old sandbox; they were not restarted:\n${background
-          .slice(0, 8)
-          .map((command) => `- ${command.slice(0, 200)}`)
-          .join('\n')}`;
-
-  // An oversized notice would block every later message, so the list gets what the fixed text leaves, with a margin.
-  let room = NOTICE_LIMIT - 1500 - ended.length;
-
-  const listed = repos
-    .values()
-    .filter((repo) => (room -= repo.length + 3) >= 0)
-    .map((repo) => `- ${repo}`)
-    .toArray();
-
-  const omitted = repos.length - listed.length;
-
-  const known =
-    repos.length === 0
-      ? ''
-      : `\n\nRepositories and session branches known before the deletion:\n${listed.join('\n')}${omitted > 0 ? `\n- and ${omitted} more` : ''}`;
-
-  return (
-    'Your previous sandbox was deleted after a long period of inactivity and this is a new, empty one. ' +
-    'Earlier file edits in this conversation no longer exist here. ' +
-    'Check for pushed work and re-clone it before continuing. ' +
-    "If you can't find the work, tell the user what's gone and ask where to go next instead of guessing." +
-    known +
-    ended
-  );
 }
 
 /**

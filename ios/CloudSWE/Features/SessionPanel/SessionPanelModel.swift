@@ -22,8 +22,7 @@ final class SessionPanelModel {
     private let session: SessionID
     private let service: any CloudService
     private let kept: KeptChangeTotals
-    private let reads: Bool
-    @ObservationIgnored private var didLoad = false
+    @ObservationIgnored private var reads: Bool
 
     init(session: Session, service: any CloudService, kept: KeptChangeTotals = .shared) {
         self.session = session.id
@@ -37,9 +36,8 @@ final class SessionPanelModel {
     }
 
     func load() async {
-        guard !didLoad else { return }
-        didLoad = true
         guard reads else { return }
+        reads = false
         do {
             let answer = try await service.changes(in: session, ChangesQuery(patches: false))
             kept.totals[session] = answer.totals

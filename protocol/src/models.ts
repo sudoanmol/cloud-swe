@@ -1,9 +1,3 @@
-/**
- * Path: protocol/src/models.ts
- * Used by: protocol/src/{credentials,index}.ts.
- * Purpose: The model providers, the models and thinking efforts a session may run with, the choice a client sends to pick them, and the catalog it picks from.
- */
-
 import { z } from 'zod';
 
 export const ModelProvider = z.enum(['anthropic', 'google', 'openai']);
@@ -56,5 +50,3 @@ export const ListModelsResponse = z.strictObject({
     z.strictObject({ provider: ModelProvider, configured: z.boolean(), models: z.array(AvailableModel).min(1) }),
   ),
 });
-
-export type ListModelsResponse = z.infer<typeof ListModelsResponse>;

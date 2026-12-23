@@ -1,6 +1,5 @@
-# Path: server/scripts/e2b-template/sandbox-ca.sh, installed in /etc/profile.d, which every E2B command reads.
-# Used by: server/scripts/e2b-template.ts.
-# Purpose: Makes programs with a certificate list of their own trust E2B's. E2B adds a header to a request by answering for the host itself, with a certificate it puts in the system's list when the sandbox starts.
+# Makes programs with a certificate list of their own trust E2B's. E2B adds a header to a request by answering for the
+# host itself, with a certificate it puts in the system's list when the sandbox starts.
 
 # Node, Python (requests, httplib2, gRPC), Deno, and what reads OpenSSL's variable, such as uv. The protocol reserves these names.
 export NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt

@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """
-Path: deploy/backup.py
-Used by: deploy/cloud-swe-backup.service.
-Purpose: Copies the server's databases while it runs, then sends the copies and the image files to the encrypted restic
+Copies the server's databases while it runs, then sends the copies and the image files to the encrypted restic
 repository. Standard library only, plus the restic command.
 
 The chats' databases are copied before state.db, so a restored server knows of everything a restored chat did, and maybe

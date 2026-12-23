@@ -28,8 +28,6 @@ struct CompareSheet: View {
         _choice = State(initialValue: model.query.scope)
         if case .branch(let chosen) = model.query.scope {
             _base = State(initialValue: chosen)
-        } else {
-            _base = State(initialValue: nil)
         }
     }
 
@@ -64,13 +62,10 @@ struct CompareSheet: View {
     private var header: some View {
         DSSheetHeader(title: page == .commits ? "Commit" : "Compare", showsGrabber: false) {
             if page == .commits {
-                DSGlassCircleButton(.back, appearance: .muted) { page = .comparisons }
-            } else {
-                Color.clear
-                    .frame(width: DSSize.circleButton, height: DSSize.circleButton)
+                DSGlassCircleButton(icon: .back, appearance: .muted) { page = .comparisons }
             }
         } trailing: {
-            DSGlassCircleButton(.checkmark, appearance: .muted) {
+            DSGlassCircleButton(icon: .checkmark, appearance: .muted) {
                 model.compare(choice)
                 dismiss()
             }
@@ -81,8 +76,9 @@ struct CompareSheet: View {
     // MARK: Pages
 
     @ViewBuilder private var comparisons: some View {
-        sectionTitle("Show")
+        DSSectionHeader("Show")
             .padding(.top, DSSpacing.md)
+            .padding(.bottom, DSSpacing.sm)
 
         CompareCard {
             CompareRow(isSelected: isBranch) {
@@ -90,13 +86,13 @@ struct CompareSheet: View {
             } label: {
                 title("Changes on this branch")
             }
-            CompareSeparator()
+            DSSeparator()
             CompareRow(isSelected: choice == .uncommitted) {
                 choice = .uncommitted
             } label: {
                 title("Uncommitted")
             }
-            CompareSeparator()
+            DSSeparator()
             CompareRow(isSelected: chosenCommit != nil, opensPage: true) {
                 search = ""
                 page = .commits
@@ -113,25 +109,26 @@ struct CompareSheet: View {
         }
 
         if isBranch {
-            sectionTitle("Against")
+            DSSectionHeader("Against")
                 .padding(.top, DSSpacing.xxl)
+                .padding(.bottom, DSSpacing.sm)
 
             CompareCard {
-                CompareSearchRow(prompt: "Search refs", text: $search)
+                CompareSearchRow(text: $search)
+                DSSeparator()
                 fromRefs { refs in
                     let found = ChangesFormatting.branches(refs, matching: search)
                     if found.isEmpty {
-                        CompareSeparator()
                         note(search.isEmpty ? "No branches" : "No matching refs")
                     }
                     LazyVStack(spacing: 0) {
                         ForEach(found) { ref in
-                            CompareSeparator()
+                            if ref.id != found.first?.id {
+                                DSSeparator()
+                            }
                             branchRow(ref, isSelected: ref.name == base ?? refs.defaultBase, refs: refs)
                         }
                     }
-                } waiting: {
-                    CompareSeparator()
                 }
             }
         }
@@ -145,7 +142,7 @@ struct CompareSheet: View {
                 }
                 ForEach(refs.commits) { commit in
                     if commit.id != refs.commits.first?.id {
-                        CompareSeparator()
+                        DSSeparator()
                     }
                     commitRow(commit)
                 }
@@ -181,8 +178,7 @@ struct CompareSheet: View {
     }
 
     private func commitRow(_ commit: GitRefs.Commit) -> some View {
-        let isSelected = chosenCommit == commit.sha
-        return CompareRow(isSelected: isSelected) {
+        CompareRow(isSelected: chosenCommit == commit.sha) {
             choice = .commit(sha: commit.sha)
         } label: {
             let sha = Text(ChangesFormatting.shortSHA(commit.sha)).font(DSType.codeSmall)
@@ -208,39 +204,26 @@ struct CompareSheet: View {
     }
 
     /// The rows that come from the server's refs: a spinner while they load, and why they didn't.
-    @ViewBuilder private func fromRefs(
-        @ViewBuilder rows: (GitRefs) -> some View, @ViewBuilder waiting: () -> some View = { EmptyView() }
-    ) -> some View {
-        switch model.refs {
-        case .loading:
-            waiting()
-            ProgressView()
-                .accessibilityLabel("Loading branches and commits")
-                .frame(maxWidth: .infinity, minHeight: DSSize.menuRowHeight)
-        case .failed(let error):
-            waiting()
+    @ViewBuilder private func fromRefs(@ViewBuilder rows: (GitRefs) -> some View) -> some View {
+        if let refs = model.refs.value {
+            rows(refs)
+        } else if case .failed(let error) = model.refs.state() {
             VStack(spacing: DSSpacing.sm) {
-                Text(error.readMessage)
+                Text(error.sentence)
                     .font(DSType.footnote)
                     .foregroundStyle(DSColor.textSecondary)
                     .multilineTextAlignment(.center)
-                DSSecondaryButton("Try again", style: .outlined) {
-                    Task { await model.retryRefs() }
+                DSSecondaryButton(title: "Try again", style: .outlined) {
+                    Task { await model.refs.load() }
                 }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, DSSpacing.md)
-        case .loaded(let refs):
-            rows(refs)
+        } else {
+            ProgressView()
+                .accessibilityLabel("Loading branches and commits")
+                .frame(maxWidth: .infinity, minHeight: DSSize.menuRowHeight)
         }
-    }
-
-    private func sectionTitle(_ text: String) -> some View {
-        Text(text)
-            .dsSectionHeaderStyle()
-            .padding(.horizontal, DSSpacing.screenMargin)
-            .padding(.bottom, DSSpacing.sm)
-            .accessibilityAddTraits(.isHeader)
     }
 
     private func title(_ text: String) -> some View {
@@ -263,5 +246,87 @@ struct CompareSheet: View {
 
     private var chosenCommit: String? {
         if case .commit(let sha) = choice { sha } else { nil }
+    }
+}
+
+/// A card of rows tighter than the settings rows.
+private struct CompareCard<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        DSGroupedCard {
+            VStack(spacing: 0) {
+                content
+            }
+            .padding(.horizontal, DSSpacing.lg)
+        }
+    }
+}
+
+/// A row that is one choice: a checkmark when it is the chosen one, a chevron when it opens a list.
+private struct CompareRow<Label: View>: View {
+    let isSelected: Bool
+    var opensPage = false
+    let action: () -> Void
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: DSSpacing.md) {
+                label
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(DSType.bodyStrong)
+                        .foregroundStyle(DSColor.accent)
+                        .accessibilityHidden(true)
+                }
+                if opensPage {
+                    Image(systemName: "chevron.right")
+                        .font(DSType.footnoteStrong)
+                        .foregroundStyle(DSColor.chevron)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.vertical, DSSpacing.sm)
+            .frame(minHeight: DSSize.menuRowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(DSPressButtonStyle(.row))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct CompareSearchRow: View {
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: DSSpacing.sm) {
+            Image(systemName: "magnifyingglass")
+                .font(DSType.body)
+                .foregroundStyle(DSColor.textTertiary)
+                .accessibilityHidden(true)
+            TextField("Search refs", text: $text, prompt: Text("Search refs").foregroundStyle(DSColor.textTertiary))
+                .font(DSType.body)
+                .foregroundStyle(DSColor.textPrimary)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(DSType.body)
+                        .foregroundStyle(DSColor.iconMuted)
+                        .frame(width: DSSize.minTapTarget, height: DSSize.minTapTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .frame(minHeight: DSSize.menuRowHeight)
     }
 }

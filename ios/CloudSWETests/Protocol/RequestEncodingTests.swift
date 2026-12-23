@@ -17,11 +17,11 @@ struct RequestEncodingTests {
     @Test func createSession() throws {
         try expect(CreateSessionRequest(operationId: operation), #"{ "operationId": "\#(operation)" }"#)
         let full = CreateSessionRequest(
-            operationId: operation, template: "cloud-swe", environment: "dev",
+            operationId: operation, environment: "dev",
             repo: InitialRepo(url: "https://github.com/octo/hello", branch: "main"),
             model: Sample.opus(.medium))
         try expect(full, #"""
-            { "operationId": "\#(operation)", "template": "cloud-swe", "environment": "dev",
+            { "operationId": "\#(operation)", "environment": "dev",
               "repo": { "url": "https://github.com/octo/hello", "branch": "main" },
               "model": { "provider": "anthropic", "id": "claude-opus-5-6", "effort": "medium" } }
             """#)
@@ -50,8 +50,6 @@ struct RequestEncodingTests {
 
     @Test func runControls() throws {
         try expect(CancelRunRequest(operationId: operation, runId: run), #"{ "operationId": "\#(operation)", "runId": "\#(run)" }"#)
-        try expect(CompactRequest(), "{}")
-        try expect(CompactRequest(instructions: "Keep the plan"), #"{ "instructions": "Keep the plan" }"#)
         try expect(RewindRequest(operationId: operation, before: EntryID("12")), #"{ "operationId": "\#(operation)", "before": "12" }"#)
     }
 
@@ -76,12 +74,6 @@ struct RequestEncodingTests {
         try expect(AnswerSecretRequest.decline, #"{ "decline": true }"#)
     }
 
-    @Test func environments() throws {
-        try expect(PutEnvironmentRequest(), "{}")
-        try expect(SetVariableRequest(value: "postgres://localhost/dev"), #"{ "value": "postgres://localhost/dev" }"#)
-        try expect(SetNetworkSecretRequest(value: "sk-test"), #"{ "value": "sk-test" }"#)
-    }
-
     @Test func cloudSWEEncoderWritesDeterministicBytesWithoutEscapingSlashes() throws {
         let body = CreateSessionRequest(
             operationId: operation, environment: "dev",
@@ -97,21 +89,15 @@ struct RequestEncodingTests {
 
 /// Query parameters as the server's query schemas read them; a default is left out.
 struct QueryTests {
-    private func pairs(_ items: [URLQueryItem]) -> [String] { items.map { "\($0.name)=\($0.value ?? "")" } }
-
-    @Test func defaultsOmitUnsetParameters() {
-        #expect(pairs(ListSessionsQuery().queryItems).isEmpty)
-        #expect(pairs(PageQuery(cursor: Cursor("abc")).queryItems) == ["cursor=abc"])
-        #expect(pairs(EventsQuery().queryItems).isEmpty)
-        #expect(pairs(FilePathQuery().queryItems).isEmpty)
-        #expect(pairs(RefsQuery().queryItems).isEmpty)
+    private func pairs(_ parameters: KeyValuePairs<String, String?>) -> [String] {
+        parameters.compactMap { name, value in value.map { "\(name)=\($0)" } }
     }
 
     @Test func changes() {
-        #expect(pairs(ChangesQuery().queryItems) == ["scope=branch"])
-        #expect(pairs(ChangesQuery(scope: .branch(base: "origin/dev"), patches: false).queryItems)
+        #expect(pairs(ChangesQuery().parameters) == ["scope=branch"])
+        #expect(pairs(ChangesQuery(scope: .branch(base: "origin/dev"), patches: false).parameters)
             == ["scope=branch", "base=origin/dev", "patches=false"])
-        #expect(pairs(ChangesQuery(repo: "hello", scope: .uncommitted).queryItems) == ["repo=hello", "scope=uncommitted"])
-        #expect(pairs(ChangesQuery(scope: .commit(sha: "c0ffee5")).queryItems) == ["scope=commit", "commit=c0ffee5"])
+        #expect(pairs(ChangesQuery(repo: "hello", scope: .uncommitted).parameters) == ["repo=hello", "scope=uncommitted"])
+        #expect(pairs(ChangesQuery(scope: .commit(sha: "c0ffee5")).parameters) == ["scope=commit", "commit=c0ffee5"])
     }
 }

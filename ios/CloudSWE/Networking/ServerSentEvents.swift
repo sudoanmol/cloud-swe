@@ -7,7 +7,6 @@ nonisolated struct ServerSentEvent: Hashable, Sendable {
     var payload: Data
     /// Nil when the frame had no `id:` line; empty when it had an empty one.
     var id: String?
-
 }
 
 /// Reads a `text/event-stream` as it arrives, following the WHATWG event-stream rules: lines end with `\n`, `\r\n`
@@ -20,20 +19,8 @@ nonisolated struct ServerSentEventParser: Sendable {
     private var line: [UInt8] = []
     private var afterCR = false
     private var event: String?
-    private var data = Data()
-    private var hasData = false
+    private var data: Data?
     private var id: String?
-
-    init() {}
-
-    /// Takes the next bytes and returns the frames they finish, in order.
-    mutating func feed(_ bytes: some Sequence<UInt8>) -> [ServerSentEvent] {
-        var frames: [ServerSentEvent] = []
-        for byte in bytes {
-            if let frame = feed(byte) { frames.append(frame) }
-        }
-        return frames
-    }
 
     /// Takes one byte and returns the frame it finishes, if any.
     mutating func feed(_ byte: UInt8) -> ServerSentEvent? {
@@ -65,9 +52,8 @@ nonisolated struct ServerSentEventParser: Sendable {
         let field = line[..<fieldEnd]
         let value = line[valueStart...]
         if field.elementsEqual("data".utf8) {
-            if hasData { data.append(UInt8(ascii: "\n")) }
-            data.append(contentsOf: value)
-            hasData = true
+            data = data.map { $0 + "\n".utf8 } ?? Data()
+            data?.append(contentsOf: value)
         } else if field.elementsEqual("event".utf8) {
             event = String(decoding: value, as: UTF8.self)
         } else if field.elementsEqual("id".utf8), !value.contains(0) {
@@ -79,11 +65,9 @@ nonisolated struct ServerSentEventParser: Sendable {
     private mutating func dispatch() -> ServerSentEvent? {
         defer {
             event = nil
-            data = Data()
-            hasData = false
+            data = nil
             id = nil
         }
-        guard hasData else { return nil }
-        return ServerSentEvent(event: event, payload: data, id: id)
+        return data.map { ServerSentEvent(event: event, payload: $0, id: id) }
     }
 }

@@ -8,142 +8,84 @@ import os
 /// without sending the message.
 @Suite("Outbox: editing a message")
 struct OutboxEditTests {
-    private let chat = ConversationRef(
-        session: SessionID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), conversation: ConversationID("1"))
-    /// The conversation `OutboxTestService.sampleRewindReceipt` makes.
-    private var rewound: ConversationRef { ConversationRef(session: chat.session, conversation: ConversationID("2")) }
-
-    private func makeTempDir() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory
-            .appending(component: "cloudswe-edit-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
-
-    private func rewind() -> RewindRequest {
-        RewindRequest(operationId: .random(), before: EntryID("3"))
-    }
-
-    private func edited(_ text: String = "Add a dark mode.") -> SubmitMessageRequest {
-        SubmitMessageRequest(operationId: .random(), mode: .reject, text: text)
-    }
+    private let folder = TemporaryFolder()
+    private let rewind = RewindRequest(operationId: .random(), before: EntryID("3"))
+    private let edited = SubmitMessageRequest.new("Add a dark mode.")
 
     @Test("Rewinds, tells the caller, then sends the edited message to the new conversation")
     func rewindsThenSends() async throws {
-        let dir = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
         let service = OutboxTestService()
-        let outbox = Outbox(service: service, directory: dir, sleep: { _ in })
-        let request = rewind()
-        let message = edited()
+        let outbox = folder.outbox(service)
 
         var told: [ConversationID] = []
-        let receipt = try await outbox.rewind(request, in: chat, thenSend: message) { told.append($0.conversationId) }
+        let receipt = try await outbox.rewind(rewind, in: .testChat, thenSend: edited) {
+            told.append($0.conversationId)
+        }
 
-        #expect(told == [rewound.conversation])
-        #expect(receipt.operationId == message.operationId)
-        #expect(receipt.conversationId == rewound.conversation)
+        #expect(told == [ConversationRef.rewoundTestChat.conversation])
+        #expect(receipt.operationId == edited.operationId)
+        #expect(receipt.conversationId == ConversationRef.rewoundTestChat.conversation)
         #expect(await service.calls == [
-            .rewind(operationId: request.operationId, conversation: chat, body: try JSONEncoder.cloudSWE.encode(request)),
-            .submitMessage(
-                operationId: message.operationId, conversation: rewound, body: try JSONEncoder.cloudSWE.encode(message)),
+            .rewind(rewind, in: .testChat), .submitMessage(edited, to: .rewoundTestChat),
         ])
         #expect(outbox.pending.isEmpty)
         await outbox.waitUntilIdle()
-        #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
+        #expect(folder.storage.loadAll().isEmpty)
     }
 
     @Test("The rewind's answer is lost and the app dies: the next launch finishes the rewind, then sends the message once")
     func lostRewindAnswerThenRelaunch() async throws {
-        let dir = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let request = rewind()
-        let message = edited("Never lose this one")
-        let entered = AsyncGate()
+        await folder.launchKilledMidCall { answer in
+            OutboxTestService(onRewind: { _, _, _ in try await answer() })
+        } sending: {
+            try await $0.rewind(rewind, in: .testChat, thenSend: edited)
+        }
 
-        var outbox1: Outbox? = Outbox(
-            service: OutboxTestService(onRewind: { _, _, _ in
-                try await entered.wait()
-                throw ServiceError.noAnswer
-            }),
-            directory: dir,
-            sleep: { _ in })
-        let editing = Task { [outbox1] in try await outbox1?.rewind(request, in: chat, thenSend: message) }
-        await entered.waitUntilEntered()
-        editing.cancel()
-        _ = await editing.result
-        outbox1 = nil
+        let service = OutboxTestService()
+        let outbox = folder.outbox(service)
+        #expect(outbox.pending.map(\.id) == [rewind.operationId])
+        #expect(outbox.pendingMessages(in: .rewoundTestChat).isEmpty)
 
-        let service2 = OutboxTestService()
-        let outbox2 = Outbox(service: service2, directory: dir, sleep: { _ in })
-        #expect(outbox2.pending.map(\.id) == [request.operationId])
-        #expect(outbox2.pendingMessages(in: rewound).isEmpty)
-
-        outbox2.resume()
-        await outbox2.waitUntilIdle()
-        #expect(await service2.calls == [
-            .rewind(operationId: request.operationId, conversation: chat, body: try JSONEncoder.cloudSWE.encode(request)),
-            .submitMessage(
-                operationId: message.operationId, conversation: rewound, body: try JSONEncoder.cloudSWE.encode(message)),
+        outbox.resume()
+        await outbox.waitUntilIdle()
+        #expect(await service.calls == [
+            .rewind(rewind, in: .testChat), .submitMessage(edited, to: .rewoundTestChat),
         ])
-        #expect(outbox2.pending.isEmpty)
-        await outbox2.waitUntilIdle()
-        #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
+        #expect(outbox.pending.isEmpty)
+        #expect(folder.storage.loadAll().isEmpty)
     }
 
     @Test("After the rewind's answer the saved record holds the message and its new conversation; a relaunch sends only the message")
     func killedBetweenRewindAndMessage() async throws {
-        let dir = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let request = rewind()
-        let message = edited()
-        let entered = AsyncGate()
+        await folder.launchKilledMidCall { answer in
+            OutboxTestService(onSubmit: { _, _, _ in try await answer() })
+        } look: { outbox in
+            let saved = folder.storage.loadAll()
+            #expect(saved.map(\.id) == [rewind.operationId])
+            #expect(saved.first?.message == edited)
+            #expect(saved.first?.target == .rewoundTestChat)
+            #expect(outbox.pendingMessages(in: .rewoundTestChat).map(\.id) == [rewind.operationId])
+        } sending: {
+            try await $0.rewind(rewind, in: .testChat, thenSend: edited)
+        }
 
-        var outbox1: Outbox? = Outbox(
-            service: OutboxTestService(onSubmit: { _, _, _ in
-                try await entered.wait()
-                throw ServiceError.noAnswer
-            }),
-            directory: dir,
-            sleep: { _ in })
-        let editing = Task { [outbox1] in try await outbox1?.rewind(request, in: chat, thenSend: message) }
-        await entered.waitUntilEntered()
-
-        let saved = OutboxStorage(directory: dir).loadAll()
-        #expect(saved.map(\.operationId) == [request.operationId])
-        #expect(saved.first?.followUp?.operationId == message.operationId)
-        #expect(saved.first?.followUp?.target == rewound)
-        #expect(outbox1?.pendingMessages(in: rewound).map(\.id) == [request.operationId])
-
-        editing.cancel()
-        _ = await editing.result
-        outbox1 = nil
-
-        let service2 = OutboxTestService()
-        let outbox2 = Outbox(service: service2, directory: dir, sleep: { _ in })
-        outbox2.resume()
-        await outbox2.waitUntilIdle()
-        #expect(await service2.calls == [
-            .submitMessage(
-                operationId: message.operationId, conversation: rewound, body: try JSONEncoder.cloudSWE.encode(message))
-        ])
-        await outbox2.waitUntilIdle()
-        #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
+        let service = OutboxTestService()
+        await folder.relaunch(service)
+        #expect(await service.calls == [.submitMessage(edited, to: .rewoundTestChat)])
+        #expect(folder.storage.loadAll().isEmpty)
     }
 
     @Test("A refused rewind fails its message too, and the message is never sent")
     func refusedRewindFailsBoth() async throws {
-        let dir = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let refusal = ServiceError.api(code: .known(.sessionNotIdle), message: "Wait for the agent.", status: 409)
+        let refusal = ServiceError.refusal(.sessionNotIdle)
         let service = OutboxTestService(onRewind: { _, _, _ in throw refusal })
-        let outbox = Outbox(service: service, directory: dir, sleep: { _ in })
+        let outbox = folder.outbox(service)
         var returned: [OutboxReturned] = []
         outbox.onReturned = { returned.append($0) }
 
         var told = false
         await #expect(throws: refusal) {
-            try await outbox.rewind(rewind(), in: chat, thenSend: edited()) { _ in told = true }
+            try await outbox.rewind(rewind, in: .testChat, thenSend: edited) { _ in told = true }
         }
         await outbox.waitUntilIdle()
         #expect(!told)
@@ -151,40 +93,36 @@ struct OutboxEditTests {
         #expect(outbox.pending.isEmpty)
         // Its caller heard, so nothing is handed back on top.
         #expect(returned.isEmpty)
-        await outbox.waitUntilIdle()
-        #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
+        #expect(folder.storage.loadAll().isEmpty)
     }
 
     @Test("An edit tried again under its rewind's ID, while the refused one is still leaving the disk, stays saved")
     func aRetriedEditOutlivesTheRefusedOnesRemoval() async throws {
-        let dir = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
         let network = SampleGate()
         let retried = SampleGate()
         let disk = SampleGate()
         let diskIsSlow = OSAllocatedUnfairLock(initialState: false)
-        let refusal = ServiceError.api(code: .known(.sessionNotIdle), message: "Wait for the agent.", status: 409)
-        let service = OutboxTestService(onRewind: { request, conversation, attempt in
+        let refusal = ServiceError.refusal(.sessionNotIdle)
+        let service = OutboxTestService(onRewind: { request, _, attempt in
             if attempt == 1 {
                 try await network.pass()
                 throw refusal
             }
             try await retried.pass()
-            return OutboxTestService.sampleRewindReceipt(for: request.operationId, in: conversation)
+            return OutboxTestService.receipt(for: request)
         })
         let outbox = Outbox(
-            service: service, directory: dir, sleep: { _ in },
+            service: service, directory: folder.url, sleep: { _ in },
             beforeWrite: { if diskIsSlow.withLock({ $0 }) { try? await disk.pass() } })
-        // The composer keeps one rewind ID for the message being edited, and makes a new ID for each message.
-        let rewind = rewind()
 
-        let first = Task { try await outbox.rewind(rewind, in: chat, thenSend: edited("First try")) }
+        // The composer keeps one rewind ID for the message being edited, and makes a new ID for each message.
+        let first = Task { try await outbox.rewind(rewind, in: .testChat, thenSend: .new("First try")) }
         await network.arrived()
         diskIsSlow.withLock { $0 = true }
         network.release()
         await disk.arrived()
         // The refused item's removal is waiting on the disk when the same rewind is asked for again.
-        let second = Task { try await outbox.rewind(rewind, in: chat, thenSend: edited("Second try")) }
+        let second = Task { try await outbox.rewind(rewind, in: .testChat, thenSend: .new("Second try")) }
         for _ in 0..<50 { await Task.yield() }
         diskIsSlow.withLock { $0 = false }
         disk.release()
@@ -192,83 +130,48 @@ struct OutboxEditTests {
 
         await retried.arrived()
         // In flight: a kill now must find the second try on disk, not removed by the first one's cleanup.
-        let saved = OutboxStorage(directory: dir).loadAll()
-        #expect(saved.map(\.operationId) == [rewind.operationId])
+        #expect(folder.storage.loadAll().map(\.id) == [rewind.operationId])
         #expect(outbox.pending.count == 1)
         retried.release()
-        let receipt = try await second.value
-        #expect(receipt.conversationId == rewound.conversation)
+        #expect(try await second.value.conversationId == ConversationRef.rewoundTestChat.conversation)
         await outbox.waitUntilIdle()
-        #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
+        #expect(folder.storage.loadAll().isEmpty)
     }
 }
 
 /// A message refused for good with no caller to hear it, as after a relaunch, is handed back with its images.
 @Suite("Outbox: handing back refused messages")
 struct OutboxReturnTests {
-    private let chat = ConversationRef(
-        session: SessionID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), conversation: ConversationID("1"))
-    private let refusal = ServiceError.api(
-        code: .known(.conversationNotActive), message: "This conversation was rewound.", status: 409)
-
-    private func makeTempDir() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory
-            .appending(component: "cloudswe-return-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
-
-    /// Leaves a message on disk the way a 401 does, and drops that outbox.
-    private func leaveUnsent(_ message: SubmitMessageRequest, images: [OutboxImage], in dir: URL) async {
-        var outbox: Outbox? = Outbox(
-            service: OutboxTestService(onSubmit: { _, _, _ in throw ServiceError.signedOut }), directory: dir,
-            sleep: { _ in })
-        await #expect(throws: ServiceError.signedOut) {
-            try await outbox?.send(message, images: images, to: chat)
-        }
-        outbox = nil
-    }
+    private let folder = TemporaryFolder()
+    private let refusal = ServiceError.refusal(.conversationNotActive)
 
     @Test("A relaunch resends a message, the server refuses it: it is handed back with its images")
     func relaunchedRefusalIsHandedBack() async throws {
-        let dir = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let image = OutboxImage(id: .random(), model: OutboxImageFile(data: Data([1, 2, 3]), mediaType: .png))
-        let message = SubmitMessageRequest(
-            operationId: .random(), mode: .reject, text: "Fix the header", attachments: [image.id])
-        await leaveUnsent(message, images: [image], in: dir)
+        let image = OutboxImage.dot
+        let message = SubmitMessageRequest.new(attachments: [image.id])
+        await folder.launchSignedOut(sending: message, images: [image])
 
-        let refusal = self.refusal
-        let outbox = Outbox(
-            service: OutboxTestService(onSubmit: { _, _, _ in throw refusal }), directory: dir, sleep: { _ in })
         var returned: [OutboxReturned] = []
-        outbox.onReturned = { returned.append($0) }
-        outbox.resume()
-        await outbox.waitUntilIdle()
+        let outbox = await folder.relaunch(OutboxTestService(onSubmit: { [refusal] _, _, _ in throw refusal })) {
+            returned.append($0)
+        }
 
         #expect(returned.count == 1)
-        #expect(returned.first?.session == chat.session)
+        #expect(returned.first?.session == ConversationRef.testChat.session)
         #expect(returned.first?.message == message)
         #expect(returned.first?.images == [image])
         #expect(returned.first?.error == refusal)
         #expect(outbox.pending.isEmpty)
-        await outbox.waitUntilIdle()
-        #expect(OutboxStorage(directory: dir).loadAll().isEmpty)
+        #expect(folder.storage.loadAll().isEmpty)
     }
 
     @Test("A refusal its caller hears is not handed back as well")
     func heardRefusalIsNotHandedBack() async throws {
-        let dir = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let refusal = self.refusal
-        let outbox = Outbox(
-            service: OutboxTestService(onSubmit: { _, _, _ in throw refusal }), directory: dir, sleep: { _ in })
+        let outbox = folder.outbox(OutboxTestService(onSubmit: { [refusal] _, _, _ in throw refusal }))
         var returned: [OutboxReturned] = []
         outbox.onReturned = { returned.append($0) }
 
-        await #expect(throws: refusal) {
-            try await outbox.send(SubmitMessageRequest(operationId: .random(), mode: .reject, text: "Hi"), to: chat)
-        }
+        await #expect(throws: refusal) { try await outbox.send(.new(), to: .testChat) }
         await outbox.waitUntilIdle()
         #expect(returned.isEmpty)
     }

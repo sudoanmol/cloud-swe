@@ -3,19 +3,6 @@ import Testing
 
 @testable import CloudSWE
 
-private func makeStore(_ state: SampleState = .chats, now: @escaping @MainActor () -> Date = { Sample.now })
-    -> (SampleService, SessionListStore)
-{
-    let service = SampleService(state)
-    return (service, SessionListStore(service: service, now: now))
-}
-
-private func paged(_ state: SampleState, by size: Int) -> SampleState {
-    var state = state
-    state.pageSize = size
-    return state
-}
-
 /// A newer copy of a chat's session, the way an open chat's stream would hold it.
 private func newer(_ row: SessionSummary, run: RunState, by seconds: TimeInterval = 60) -> Session {
     Sample.session(
@@ -26,7 +13,7 @@ private func newer(_ row: SessionSummary, run: RunState, by seconds: TimeInterva
 @Suite(.timeLimit(.minutes(1)))
 struct SessionListPagingTests {
     @Test func aRefusedCursorLoadsTheListAgainFromTheTop() async {
-        let (service, store) = makeStore(paged(.chats, by: 4))
+        let (service, store) = sessionList(.chats.paged(by: 4))
         await store.chats.refresh()
         service.onNext(.sessions, .fail(.refusal(.invalidCursor)))
         await store.chats.loadMore()
@@ -37,14 +24,14 @@ struct SessionListPagingTests {
         // The first page, the refused page, and the list loaded again with no cursor.
         let calls = service.calls(to: .sessions)
         #expect(calls.count == 3)
-        guard case .sessions(let again) = calls.last else { return }
-        #expect(again.cursor == nil)
+        guard case .sessions(_, let cursor) = calls.last else { return }
+        #expect(cursor == nil)
         await store.chats.loadMore()
         #expect(store.chats.titles == Board.chats)
     }
 
     @Test func aRowThatMovedBetweenPagesIsNeverListedTwice() async throws {
-        let (service, store) = makeStore(paged(.chats, by: 3))
+        let (service, store) = sessionList(.chats.paged(by: 3))
         await store.chats.refresh()
         let gate = SampleGate()
         service.onNext(.sessions, .holdAnswer(gate))
@@ -68,7 +55,7 @@ struct SessionListPagingTests {
 @Suite(.timeLimit(.minutes(1)))
 struct SessionListOptimisticTests {
     @Test func archiveMovesTheRowBeforeTheServerAnswers() async throws {
-        let (service, store) = makeStore()
+        let (service, store) = sessionList()
         await store.chats.refresh()
         await store.archived.refresh()
         let id = try service.chat("Fix the flaky keep-alive test").id
@@ -86,7 +73,7 @@ struct SessionListOptimisticTests {
     }
 
     @Test func unarchiveMovesTheRowBeforeTheServerAnswersByActivity() async throws {
-        let (service, store) = makeStore()
+        let (service, store) = sessionList()
         await store.chats.refresh()
         await store.archived.refresh()
         let id = try service.chat("Move sign-in to PKCE").id
@@ -101,7 +88,7 @@ struct SessionListOptimisticTests {
     }
 
     @Test func renameShowsTheNewTitleBeforeTheServerAnswers() async throws {
-        let (service, store) = makeStore()
+        let (service, store) = sessionList()
         await store.chats.refresh()
         let id = try service.chat("Dark mode for the scoreboard").id
         let gate = service.holdNext(.updateSession)
@@ -114,7 +101,7 @@ struct SessionListOptimisticTests {
     }
 
     @Test func aRefusedChangePutsEveryRowBackWhereItWas() async throws {
-        let (service, store) = makeStore()
+        let (service, store) = sessionList()
         await store.chats.refresh()
         await store.archived.refresh()
         let chats = store.chats.rows
@@ -137,7 +124,7 @@ struct SessionListOptimisticTests {
     }
 
     @Test func aRefusedArchiveAlsoRestoresTheSearchResult() async throws {
-        let (service, store) = makeStore(.search)
+        let (service, store) = sessionList(.search)
         await store.search("retry")
         let before = try #require(store.searchResults).results.rows
         let id = try service.chat("Retry Git proxy pushes on 429").id
@@ -147,7 +134,7 @@ struct SessionListOptimisticTests {
     }
 
     @Test func archivingAnArchivedChatChangesNothing() async throws {
-        let (service, store) = makeStore()
+        let (service, store) = sessionList()
         await store.chats.refresh()
         await store.archived.refresh()
         let id = try service.chat("Dark mode for the scoreboard").id
@@ -163,7 +150,7 @@ struct SessionListOptimisticTests {
 @Suite(.timeLimit(.minutes(1)))
 struct SessionListCurrentTests {
     @Test func anOpenChatsNewerStateShowsOnItsRow() async throws {
-        let (service, store) = makeStore()
+        let (service, store) = sessionList()
         await store.chats.refresh()
         let row = try #require(store.chats.rows.first { $0.title == "Dark mode for the scoreboard" })
         #expect(!row.isRunning)
@@ -181,7 +168,7 @@ struct SessionListCurrentTests {
     }
 
     @Test func anOlderStateOrAnArchivedOneNeverReplacesTheRow() async throws {
-        let (_, store) = makeStore()
+        let (_, store) = sessionList()
         await store.chats.refresh()
         let row = try #require(store.chats.rows.first { $0.title == "Dark mode for the scoreboard" })
         store.fold(newer(row, run: .running(RunID(Sample.uuid(1))), by: -60))
@@ -194,7 +181,7 @@ struct SessionListCurrentTests {
     }
 
     @Test func openChatsAreFoldedBeforeTheServerAnswers() async throws {
-        let (service, store) = makeStore()
+        let (service, store) = sessionList()
         await store.chats.refresh()
         let row = try #require(store.chats.rows.first { $0.title == "Dark mode for the scoreboard" })
         let session = newer(row, run: .running(RunID(Sample.uuid(1))))
@@ -208,7 +195,7 @@ struct SessionListCurrentTests {
     }
 
     @Test func anOpenChatsStateNeverReplacesANewerRowFromAFetchOnItsWay() async throws {
-        let (service, store) = makeStore()
+        let (service, store) = sessionList()
         await store.chats.refresh()
         let row = try #require(store.chats.rows.first { $0.title == "Dark mode for the scoreboard" })
         // On the server the run finished two minutes after the row; the phone's chat last saw it running at one minute.
@@ -234,7 +221,7 @@ struct SessionListCurrentTests {
 
     @Test func comingBackRefreshesWhatWasLoadedAndLeavesFreshListsAlone() async {
         let clock = TestClock()
-        let (service, store) = makeStore(now: { clock.date })
+        let (service, store) = sessionList(now: { clock.date })
         await store.chats.refresh()
         await store.refreshLoaded(ifOlderThan: 5)
         #expect(service.calls(to: .sessions).count == 1)
@@ -248,5 +235,17 @@ struct SessionListCurrentTests {
         clock.date = clock.date.addingTimeInterval(10)
         await store.refreshLoaded()
         #expect(service.calls(to: .sessions).count > before)
+    }
+
+    @Test func aClosedChatRefreshesAListReadMoreThanASecondAgo() async {
+        let clock = TestClock()
+        let (service, store) = sessionList(now: { clock.date })
+        await store.chats.refresh()
+        clock.date = clock.date.addingTimeInterval(0.9)
+        await store.refreshLoaded(ifOlderThan: SessionListStore.chatClosedRefreshAfter)
+        #expect(service.calls(to: .sessions).count == 1)
+        clock.date = clock.date.addingTimeInterval(0.1)
+        await store.refreshLoaded(ifOlderThan: SessionListStore.chatClosedRefreshAfter)
+        #expect(service.calls(to: .sessions).count == 2)
     }
 }

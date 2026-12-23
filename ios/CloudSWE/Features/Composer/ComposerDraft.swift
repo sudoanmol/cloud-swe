@@ -29,11 +29,12 @@ struct ComposerDraft: Equatable {
     var isEmpty: Bool { trimmedText.isEmpty && images.isEmpty }
 
     /// The pill's line: the text's first line, then the image count ("Here is the 429 body · 2 images").
-    var summary: String {
-        let firstLine = trimmedText.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
-        let count = images.count
+    var summary: String { Self.summary(text, images: images.count) }
+
+    static func summary(_ text: String, images count: Int) -> String {
+        let firstLine = text.trimmedOrNil?.split(separator: "\n", maxSplits: 1).first.map(String.init)
         let photos = count == 0 ? nil : count == 1 ? "1 image" : "\(count) images"
-        return [firstLine.isEmpty ? nil : firstLine, photos].compactMap(\.self).joined(separator: " · ")
+        return [firstLine, photos].compactMap(\.self).joined(separator: " · ")
     }
 }
 
@@ -46,14 +47,6 @@ struct ComposerEdit: Equatable {
     let stashed: ComposerDraft
     /// Set when a refused rewind brings the edit back, and reused if it is confirmed again.
     var rewindOperation: OperationID?
-}
-
-/// Everything the composer keeps for one chat.
-struct ComposerSaved: Equatable {
-    var draft = ComposerDraft()
-    /// A draft set aside when a waiting message was taken back over it ("Draft kept · Tap to restore").
-    var kept: ComposerDraft?
-    var edit: ComposerEdit?
 }
 
 /// The composers' drafts, per chat, in memory. Whoever owns the chat screens holds one, so a draft survives leaving a
@@ -70,30 +63,18 @@ final class ComposerDrafts {
     @Observable
     final class Slot {
         var draft = ComposerDraft()
+        /// A draft set aside when a waiting message was taken back over it ("Draft kept · Tap to restore").
         var kept: ComposerDraft?
         var edit: ComposerEdit?
     }
 
     private var slots: [Key: Slot] = [:]
 
-    func slot(_ key: Key) -> Slot {
+    subscript(key: Key) -> Slot {
         if let slot = slots[key] { return slot }
         let slot = Slot()
         slots[key] = slot
         return slot
-    }
-
-    subscript(key: Key) -> ComposerSaved {
-        get {
-            let slot = slot(key)
-            return ComposerSaved(draft: slot.draft, kept: slot.kept, edit: slot.edit)
-        }
-        set {
-            let slot = slot(key)
-            if slot.draft != newValue.draft { slot.draft = newValue.draft }
-            if slot.kept != newValue.kept { slot.kept = newValue.kept }
-            if slot.edit != newValue.edit { slot.edit = newValue.edit }
-        }
     }
 }
 
@@ -140,44 +121,44 @@ nonisolated struct ComposerSending: Hashable, Sendable, Identifiable {
 nonisolated struct ComposerContext: Equatable, Sendable {
     /// Where messages go; nil before the chat exists.
     var conversation: ConversationRef?
-    /// The run the agent is working on, while it works. Stop cancels it, and a message sent meanwhile steers, or queues from the send button's menu.
+    /// The run the agent is working on, while it works. Stop cancels it, and a message sent meanwhile steers, or
+    /// queues from the send button's menu.
     var activeRun: RunID?
     /// True once a stop was asked for and the run hasn't ended yet.
     var isStopping = false
-    /// The session can't take a `reject` message now: a run is going, messages wait for the model, or a message's
-    /// admission is still being settled (`uncertain`, which the server finishes on the next message request). A
-    /// message sent now steers instead of being refused with `session_busy`.
-    var isBusy = false
+    /// A message's admission is still being settled (`uncertain`), which the server finishes on the next message.
+    var isSettling = false
     /// The messages waiting for the model (`Session.pending`).
     var pending: [PendingInput] = []
 
     static let newChat = ComposerContext()
 
-    init(conversation: ConversationRef? = nil, activeRun: RunID? = nil, isStopping: Bool = false, pending: [PendingInput] = []) {
-        self.conversation = conversation
-        self.activeRun = activeRun
-        self.isStopping = isStopping
-        self.pending = pending
-        isBusy = activeRun != nil || !pending.isEmpty
+    /// The session can't take a `reject` message now. One sent now steers instead of being refused with `session_busy`.
+    var isBusy: Bool { activeRun != nil || !pending.isEmpty || isSettling }
+
+    /// The waiting messages the person can still take back: the ones the model hasn't picked up.
+    var waiting: [PendingInput] {
+        pending.filter { $0.status.known != .running }
     }
 
+    func pending(_ operation: OperationID) -> PendingInput? {
+        pending.first { $0.operationId == operation }
+    }
+}
+
+nonisolated extension ComposerContext {
     init(session: Session) {
-        conversation = ConversationRef(session: session.id, conversation: session.activeConversationId)
-        pending = session.pending
+        self.init(
+            conversation: ConversationRef(session: session.id, conversation: session.activeConversationId),
+            pending: session.pending)
         switch session.run {
         case .running(let run): activeRun = run
         case .retrying(let retrying): activeRun = retrying.runId
         case .cancelling(let run):
             activeRun = run
             isStopping = true
-        default: activeRun = nil
+        case .uncertain: isSettling = true
+        default: break
         }
-        let settling = if case .uncertain = session.run { true } else { false }
-        isBusy = activeRun != nil || !pending.isEmpty || settling
-    }
-
-    /// The waiting messages the person can still take back: the ones the model hasn't picked up.
-    var waiting: [PendingInput] {
-        pending.filter { $0.status.known != .running }
     }
 }

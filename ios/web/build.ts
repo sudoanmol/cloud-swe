@@ -1,18 +1,9 @@
-/**
- * Path: ios/web/build.ts
- * Used by: none; run by `bun run build` in ios/web.
- * Purpose: Bundles the code viewer page into ios/CloudSWE/CodeViewer/CodeViewer.bundle, which the app ships as is.
- */
-
-import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { build, type Plugin } from 'esbuild';
-
-import { bundledLanguages } from './src/languages.ts';
+import { $ } from 'bun';
 
 const source = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
-const out = source('../CloudSWE/CodeViewer/CodeViewer.bundle/');
+const out = source('../CloudSWE/CodeViewer/CodeViewer.bundle');
 
 // The library reaches for every Shiki grammar and every theme it knows. The app ships only its own list.
 // It also reaches for two WebAssembly highlighters it loads only when asked, and the viewer never asks.
@@ -22,39 +13,26 @@ const replacements: [RegExp, string][] = [
   [/^(shiki\/wasm|shiki\/engine\/oniguruma|\.\/backends\/highlights(\.js)?)$/, source('src/unused-backend.ts')],
 ];
 
-const replace: Plugin = {
-  name: 'replace',
-  setup(builder) {
-    for (const [filter, path] of replacements) builder.onResolve({ filter }, () => ({ path }));
-  },
-};
+await $`rm -rf ${out} && mkdir -p ${out}`;
 
-rmSync(out, { recursive: true, force: true });
-
-mkdirSync(out, { recursive: true });
-
-const result = await build({
-  entryPoints: [source('src/main.ts')],
-  bundle: true,
-  splitting: true,
-  format: 'esm',
-  target: 'safari26',
-  minify: true,
-  legalComments: 'none',
+const { outputs } = await Bun.build({
+  entrypoints: [source('src/main.ts')],
   outdir: out,
-  chunkNames: 'chunks/[name]-[hash]',
-  metafile: true,
-  plugins: [replace],
+  splitting: true,
+  minify: true,
+  naming: { chunk: 'chunks/[name]-[hash].[ext]' },
+  plugins: [
+    {
+      name: 'replace',
+      setup(builder) {
+        for (const [filter, path] of replacements) builder.onResolve({ filter }, () => ({ path }));
+      },
+    },
+  ],
 });
 
-copyFileSync(source('src/index.html'), `${out}index.html`);
+await $`cp ${source('src/index.html')} ${source('src/style.css')} ${out}`;
 
-copyFileSync(source('src/style.css'), `${out}style.css`);
+const megabytes = outputs.reduce((sum, { size }) => sum + size, 0) / 1024 / 1024;
 
-// The Swift tests read this to check that every language the app picks is bundled.
-writeFileSync(`${out}languages.json`, `${JSON.stringify(Object.keys(bundledLanguages).sort())}\n`);
-
-const bytes = Object.values(result.metafile.outputs).reduce((sum, output) => sum + output.bytes, 0);
-const files = Object.keys(result.metafile.outputs).length;
-
-process.stdout.write(`Built ${files} scripts, ${(bytes / 1024 / 1024).toFixed(2)} MB, into ${out}\n`);
+process.stdout.write(`Built ${outputs.length} scripts, ${megabytes.toFixed(2)} MB, into ${out}\n`);

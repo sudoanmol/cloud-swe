@@ -1,15 +1,4 @@
-/**
- * Path: protocol/src/index.ts
- * Used by: the @cloud-swe/protocol package export; the server and any client, protocol/src/{native,search,storage,tools}.ts.
- * Purpose: The public API contract: sessions, the session list, messages, receipts, snapshots, events and error envelopes.
- */
-
-/*
- * Tolerance: an older client must read a newer server. Every enum and tagged union in a response is open: a newer
- * server may add a value or a variant, and a client keeps an unknown enum value as its raw string and decodes an
- * unknown variant as unknown. A response field is only ever added, never renamed, retyped or removed, without a
- * protocol change. Request enums are closed: the server rejects a value it does not know.
- */
+// Older apps read these responses, so fields and variants are only added: "Tolerance and samples" in README.md.
 
 import { z } from 'zod';
 
@@ -30,8 +19,6 @@ import {
   WorkspaceId,
 } from './primitives.ts';
 import { Entry, HISTORY_PAGE_LIMIT, HistoryResponse, LiveState } from './transcript.ts';
-
-export * from './commands.ts';
 
 export * from './models.ts';
 
@@ -188,8 +175,7 @@ const CompactionFailure = z.strictObject({
   message: z.string().min(1),
 });
 
-const MessageMode = z.enum(['reject', 'steer', 'followUp']);
-
+export const MessageMode = z.enum(['reject', 'steer', 'followUp']);
 const MessageText = z.string().min(1).max(64_000);
 
 // Inputs a session holds waiting for the model; a message past this is refused.
@@ -243,41 +229,37 @@ export const Session = z.strictObject({
   }),
   workspace: Workspace,
   // The account environment whose secrets the sandbox gets; null is the empty default.
-  environment: EnvironmentName.nullable().default(null),
+  environment: EnvironmentName.nullable(),
   run: RunState,
-  compaction: CompactionState.nullable().default(null),
-  compactionFailure: CompactionFailure.nullable().default(null),
+  compaction: CompactionState.nullable(),
+  compactionFailure: CompactionFailure.nullable(),
   pending: z
     .array(
       z.strictObject({
         operationId: OperationId,
         runId: RunId,
         mode: MessageMode,
-        status: z.enum(['queued', 'running', 'parked']),
+        status: z.enum(['queued', 'running']),
         // What was sent, so every client can show a message before it enters the transcript.
         text: MessageText,
-        attachments: MessageAttachments.default([]),
+        attachments: MessageAttachments,
       }),
     )
-    .max(PENDING_INPUTS_LIMIT)
-    .default([]),
+    .max(PENDING_INPUTS_LIMIT),
   // Registered repositories; registration is the authorization to fetch them. At most one is the base.
-  repos: z.array(Repo).max(50).default([]),
+  repos: z.array(Repo).max(50),
   // Open questions to the user plus the most recent answered ones.
-  questions: z.array(Question).max(FOLLOW_UP_LIMIT).default([]),
+  questions: z.array(Question).max(FOLLOW_UP_LIMIT),
   // Open requests for network secrets plus the most recent decided ones. Never a value.
-  secretRequests: z.array(SecretRequest).max(FOLLOW_UP_LIMIT).default([]),
+  secretRequests: z.array(SecretRequest).max(FOLLOW_UP_LIMIT),
   // The agent's task list, as of the conversation's current point.
-  todos: z.array(Todo).max(TODO_LIMITS.tasks).default([]),
+  todos: z.array(Todo).max(TODO_LIMITS.tasks),
   // The agent's running background commands plus the most recent ended ones, newest first.
-  backgroundCommands: z
-    .array(BackgroundCommand)
-    .max(BACKGROUND_LIMITS.running + BACKGROUND_LIMITS.ended)
-    .default([]),
+  backgroundCommands: z.array(BackgroundCommand).max(BACKGROUND_LIMITS.running + BACKGROUND_LIMITS.ended),
   usage: SessionUsage,
   // Set while the session is archived: it leaves the main list, and is deleted for good ARCHIVE_RETENTION_DAYS later.
   // Sending it a message unarchives it.
-  archivedAt: Timestamp.nullable().default(null),
+  archivedAt: Timestamp.nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
@@ -413,24 +395,7 @@ export const EventsQuery = z.strictObject({ after: EntryId.optional() });
 
 /**
  * GET /v1/sessions/:sessionId/conversations/:conversationId/events streams these as server-sent events: `event:` is
- * the kind and `data:` the JSON. Events are ordered within a connection.
- *
- * - `snapshot` replaces everything the client holds live for the conversation: the session, the committed tail and the
- *   live layer. Older pages it fetched through history stay cached by entry ID. A connection starts with one unless it
- *   resumes, and the server may send one at any other time (a reset) when it cannot express a change as the events
- *   below, so a client accepts it whenever it comes.
- * - `session` replaces the session. It doubles as the heartbeat, at least every 15 seconds, because the workspace
- *   state changes without a transcript change.
- * - `entries` carries committed entries in transcript order. Each replaces the entry with the same ID if the client
- *   holds it, and is appended otherwise. `after` is the newest committed entry ID this connection had sent before it
- *   (null if none); a client whose own newest entry differs has missed some, and reconnects.
- * - `live` replaces the live layer whole: the streaming message and running tools. Sent at most about every 100 ms.
- *
- * Resume: `snapshot` and `entries` events set the SSE `id:` to the newest committed entry they leave the client with;
- * other events set none, so the last one stands. A reconnect sends it as `Last-Event-ID` (EventSource does) or as
- * `?after=` (a fresh connection from a cached transcript). When that ID is a committed entry of this conversation and
- * at most HISTORY_PAGE_LIMIT entries behind the newest, the stream starts with `session`, then `entries` after it (none
- * when it is the newest), then `live`. Otherwise, or with no ID, it starts with `snapshot`.
+ * the kind and `data:` the JSON. What each means to a client, and how one resumes, is in README.md.
  */
 export const SessionEvent = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('snapshot'), snapshot: Snapshot }),
@@ -444,31 +409,16 @@ export const SessionEvent = z.discriminatedUnion('kind', [
 ]);
 
 export type ApiErrorCode = z.infer<typeof ApiErrorCode>;
-
-export type ApiError = z.infer<typeof ApiError>;
-
 export type Session = z.infer<typeof Session>;
-
 export type CreateSessionRequest = z.infer<typeof CreateSessionRequest>;
-
 export type UpdateSessionRequest = z.infer<typeof UpdateSessionRequest>;
-
 export type SubmitMessageRequest = z.infer<typeof SubmitMessageRequest>;
-
 export type CancelRunRequest = z.infer<typeof CancelRunRequest>;
-
 export type CompactRequest = z.infer<typeof CompactRequest>;
-
 export type OperationReceipt = z.infer<typeof OperationReceipt>;
-
 export type CancelRunResponse = z.infer<typeof CancelRunResponse>;
-
 export type RewindRequest = z.infer<typeof RewindRequest>;
-
 export type RewindReceipt = z.infer<typeof RewindReceipt>;
-
 export type PageQuery = z.infer<typeof PageQuery>;
-
 export type Snapshot = z.infer<typeof Snapshot>;
-
 export type SessionEvent = z.infer<typeof SessionEvent>;

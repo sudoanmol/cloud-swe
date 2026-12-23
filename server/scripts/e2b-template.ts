@@ -1,8 +1,5 @@
-/**
- * Path: server/scripts/e2b-template.ts
- * Used by: server/package.json (bun run --cwd server e2b:template).
- * Purpose: Builds the `cloud-swe` E2B template that sessions run in. Rerun it after changing this recipe or the files in e2b-template/. Given another name, it builds that one instead, to try a change without touching live sessions.
- */
+// Builds the `cloud-swe` E2B template that sessions run in. Rerun it after changing this recipe or the files in
+// e2b-template/. Given another name, it builds that one instead, to try a change without touching live sessions.
 
 import { defaultBuildLogger, Template } from 'e2b';
 

@@ -1,10 +1,4 @@
 /**
- * Path: server/src/db/migrations.ts
- * Used by: server/src/db/state.ts.
- * Purpose: The main database's tables, as an ordered list of changes. A change that has shipped is never edited: add another.
- */
-
-/**
  * A `record` column is one JSON record, checked by its schema on every read and write; the other columns are what a
  * query filters or sorts by. A `sealed` column is encrypted (vault.ts). Everything that belongs to a session goes with
  * its row.

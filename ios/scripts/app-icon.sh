@@ -1,7 +1,5 @@
 #!/bin/bash
-# Path: ios/scripts/app-icon.sh
-# Used by: none; run by hand after editing ios/design/app-icon/*.svg.
-# Purpose: Renders the app icon's light, dark and tinted sources into AppIcon.appiconset as 1024-point PNGs.
+# Renders the app icon's light, dark and tinted sources into AppIcon.appiconset as 1024-point PNGs.
 
 set -euo pipefail
 

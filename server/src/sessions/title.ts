@@ -1,19 +1,14 @@
-/**
- * Path: server/src/sessions/title.ts
- * Used by: server/src/sessions/controller.ts.
- * Purpose: A session's title from a model: one request to a small model of the session's provider about the first user message, made beside the run, whose answer replaces the provisional first-line title unless a rename came first.
- */
-
 import { type ModelProvider, SESSION_TITLE_LIMIT } from '@cloud-swe/protocol';
 import { repoName } from '@cloud-swe/protocol/git';
 import type { AssistantMessage, StreamOptions } from '@earendil-works/pi-ai';
 import { z } from 'zod';
 
+import type { SessionStore } from '../core/session-store.ts';
 import type { Env } from '../env.ts';
-import { logEvent } from '../errors.ts';
+import { logEvent } from '../lib/errors.ts';
+import { cutText } from '../lib/text.ts';
 import { titlePrompt } from '../prompts/index.ts';
-import type { SessionStore } from '../session-store.ts';
-import type { sessionModels } from './models.ts';
+import type { sessionModels } from './pi-models.ts';
 
 /** Each provider's title model: small and quick. A session is titled by the provider it runs on, whose key is there. */
 const TITLE_MODELS = {
@@ -28,12 +23,8 @@ const TITLE_EFFORT = 'medium';
 // The model reads at most this much of the message, as T3 Code does; a title needs the start, not every detail.
 export const TITLE_INPUT_LIMIT = 8_000;
 
-// Cuts count UTF-16 units, so one can split an emoji; a lone high surrogate left at the end is dropped.
-const LONE_HIGH = /[\uD800-\uDBFF]$/;
-
 // Room for medium thinking and a short answer. A cut-off answer is a failure, like any other.
 const TITLE_MAX_TOKENS = 8_000;
-
 const TitleAnswer = z.object({ title: z.string() });
 
 // The answer is JSON with one field: asked for plain text, the model sometimes writes its reasoning before the title.
@@ -83,8 +74,7 @@ export type TitleHost = {
 /** What the model reads: the repository to leave out, then the message as material, cut to TITLE_INPUT_LIMIT. */
 export function titleRequest(text: string, repository: string | undefined): string {
   const cut = text.length > TITLE_INPUT_LIMIT;
-  const kept = cut ? text.slice(0, TITLE_INPUT_LIMIT).replace(LONE_HIGH, '') : text;
-  const message = cut ? kept + '\n[The rest of the message is cut]' : text;
+  const message = cut ? cutText(text, TITLE_INPUT_LIMIT) + '\n[The rest of the message is cut]' : text;
   const named = repository ? `Repository: ${repository} (leave it out of the title)` : 'Repository: none';
 
   return `${named}\n\n<message>\n${message}\n</message>`;
@@ -111,7 +101,7 @@ export function cleanTitle(answer: string): string | undefined {
   }
 
   if (bare.length <= SESSION_TITLE_LIMIT) return bare || undefined;
-  const cut = bare.slice(0, SESSION_TITLE_LIMIT).replace(LONE_HIGH, '');
+  const cut = cutText(bare, SESSION_TITLE_LIMIT);
   const space = cut.lastIndexOf(' ');
 
   // Words cut at the limit can leave only end punctuation, which is no title.

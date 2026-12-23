@@ -6,7 +6,7 @@ nonisolated extension APIClient {
         ["v1", "sessions", id.rawValue] + rest
     }
 
-    private static func conversationPath(_ ref: ConversationRef, _ rest: String...) -> [String] {
+    static func conversationPath(_ ref: ConversationRef, _ rest: String...) -> [String] {
         ["v1", "sessions", ref.session.rawValue, "conversations", ref.conversation.rawValue] + rest
     }
 
@@ -20,12 +20,13 @@ nonisolated extension APIClient {
         try await send(Call(.post, ["v1", "sessions"], json: request))
     }
 
-    func sessions(_ query: ListSessionsQuery) async throws -> ListSessionsResponse {
-        try await send(Call(.get, ["v1", "sessions"], query: query.queryItems))
+    func sessions(archived: Bool, after cursor: Cursor?) async throws -> ListSessionsResponse {
+        let query: KeyValuePairs = ["cursor": cursor?.rawValue, "archived": archived ? "true" : nil]
+        return try await send(Call(.get, ["v1", "sessions"], query: query))
     }
 
-    func searchSessions(_ query: SearchSessionsQuery) async throws -> SearchSessionsResponse {
-        try await send(Call(.get, ["v1", "sessions", "search"], query: query.queryItems))
+    func searchSessions(_ query: String, after cursor: Cursor?) async throws -> SearchSessionsResponse {
+        try await send(Call(.get, ["v1", "sessions", "search"], query: ["query": query, "cursor": cursor?.rawValue]))
     }
 
     func session(_ id: SessionID) async throws -> Session {
@@ -54,16 +55,17 @@ nonisolated extension APIClient {
         try await send(Call(.post, Self.conversationPath(conversation, "cancel"), json: request))
     }
 
-    func compact(_ request: CompactRequest, in conversation: ConversationRef) async throws {
-        _ = try await answer(Call(.post, Self.conversationPath(conversation, "compact"), json: request))
+    func compact(_ conversation: ConversationRef) async throws {
+        _ = try await answer(Call(.post, Self.conversationPath(conversation, "compact"), json: [String: String]()))
     }
 
     func rewind(_ request: RewindRequest, in conversation: ConversationRef) async throws -> RewindReceipt {
         try await send(Call(.post, Self.conversationPath(conversation, "rewind"), json: request))
     }
 
-    func history(of conversation: ConversationRef, _ query: PageQuery) async throws -> HistoryResponse {
-        try await send(Call(.get, Self.conversationPath(conversation, "history"), query: query.queryItems))
+    func history(of conversation: ConversationRef, before cursor: Cursor) async throws -> HistoryResponse {
+        let path = Self.conversationPath(conversation, "history")
+        return try await send(Call(.get, path, query: ["cursor": cursor.rawValue, "limit": "\(HistoryLimits.page)"]))
     }
 
     // MARK: Requests from the agent
@@ -81,10 +83,10 @@ nonisolated extension APIClient {
     // MARK: Background commands
 
     func backgroundOutput(
-        of command: BackgroundCommandID, in session: SessionID, _ query: BackgroundOutputQuery
+        of command: BackgroundCommandID, in session: SessionID, from offset: Int
     ) async throws -> BackgroundOutput {
         let path = Self.sessionPath(session, "background-commands", command.rawValue, "output")
-        return try await send(Call(.get, path, query: query.queryItems))
+        return try await send(Call(.get, path, query: ["offset": "\(offset)"]))
     }
 
     func stopBackgroundCommand(_ command: BackgroundCommandID, in session: SessionID) async throws -> BackgroundCommand {
@@ -93,24 +95,24 @@ nonisolated extension APIClient {
 
     // MARK: Files and changes
 
-    func files(in session: SessionID, _ query: FilePathQuery) async throws -> DirectoryListing {
-        try await send(Call(.get, Self.sessionPath(session, "files"), query: query.queryItems))
+    func files(in session: SessionID, path: String) async throws -> DirectoryListing {
+        try await send(Call(.get, Self.sessionPath(session, "files"), query: ["path": path.isEmpty ? nil : path]))
     }
 
-    func searchFiles(in session: SessionID, _ query: FileSearchQuery) async throws -> FileSearchResult {
-        try await send(Call(.get, Self.sessionPath(session, "files", "search"), query: query.queryItems))
+    func searchFiles(in session: SessionID, for query: String) async throws -> FileSearchResult {
+        try await send(Call(.get, Self.sessionPath(session, "files", "search"), query: ["query": query]))
     }
 
-    func fileContent(in session: SessionID, _ query: FilePathQuery) async throws -> FileContent {
-        try await send(Call(.get, Self.sessionPath(session, "files", "content"), query: query.queryItems))
+    func fileContent(in session: SessionID, path: String) async throws -> FileContent {
+        try await send(Call(.get, Self.sessionPath(session, "files", "content"), query: ["path": path]))
     }
 
     func changes(in session: SessionID, _ query: ChangesQuery) async throws -> Changes {
-        try await send(Call(.get, Self.sessionPath(session, "changes"), query: query.queryItems))
+        try await send(Call(.get, Self.sessionPath(session, "changes"), query: query.parameters))
     }
 
-    func gitRefs(in session: SessionID, _ query: RefsQuery) async throws -> GitRefs {
-        try await send(Call(.get, Self.sessionPath(session, "changes", "refs"), query: query.queryItems))
+    func gitRefs(in session: SessionID, repo: String?) async throws -> GitRefs {
+        try await send(Call(.get, Self.sessionPath(session, "changes", "refs"), query: ["repo": repo]))
     }
 
     // MARK: Images
@@ -129,11 +131,11 @@ nonisolated extension APIClient {
     }
 
     func attachment(_ id: AttachmentID, in session: SessionID, original: Bool) async throws -> AttachmentBytes {
-        let answer = try await answer(Call(.get, Self.attachmentPath(id, in: session, original: original)))
-        guard let mediaType = answer.response.value(forHTTPHeaderField: "Content-Type") else {
-            throw ServiceError.badAnswer(status: answer.status)
+        let (data, response) = try await answer(Call(.get, Self.attachmentPath(id, in: session, original: original)))
+        guard let mediaType = response.value(forHTTPHeaderField: "Content-Type") else {
+            throw ServiceError.badAnswer(status: response.statusCode)
         }
-        return AttachmentBytes(data: answer.data, mediaType: mediaType)
+        return AttachmentBytes(data: data, mediaType: mediaType)
     }
 
     // MARK: Environments
@@ -143,25 +145,23 @@ nonisolated extension APIClient {
     }
 
     func putEnvironment(_ name: String) async throws -> EnvironmentView {
-        try await send(Call(.put, Self.environmentPath(name), json: PutEnvironmentRequest()))
+        try await send(Call(.put, Self.environmentPath(name), json: [String: String]()))
     }
 
     func deleteEnvironment(_ name: String) async throws {
         _ = try await answer(Call(.delete, Self.environmentPath(name)))
     }
 
-    func setVariable(_ key: String, in environment: String, _ request: SetVariableRequest) async throws -> EnvironmentView {
-        try await send(Call(.put, Self.environmentPath(environment, "variables", key), json: request))
+    func setVariable(_ key: String, in environment: String, to value: String) async throws -> EnvironmentView {
+        try await send(Call(.put, Self.environmentPath(environment, "variables", key), json: ["value": value]))
     }
 
     func deleteVariable(_ key: String, in environment: String) async throws -> EnvironmentView {
         try await send(Call(.delete, Self.environmentPath(environment, "variables", key)))
     }
 
-    func setNetworkSecret(
-        _ key: String, in environment: String, _ request: SetNetworkSecretRequest
-    ) async throws -> EnvironmentView {
-        try await send(Call(.put, Self.environmentPath(environment, "network-secrets", key), json: request))
+    func setNetworkSecret(_ key: String, in environment: String, to value: String) async throws -> EnvironmentView {
+        try await send(Call(.put, Self.environmentPath(environment, "network-secrets", key), json: ["value": value]))
     }
 
     func deleteNetworkSecret(_ key: String, in environment: String) async throws -> EnvironmentView {
@@ -192,8 +192,8 @@ nonisolated extension APIClient {
         try await send(Call(.get, Self.credentialPath(provider)))
     }
 
-    func setModelCredential(_ provider: ModelProvider, _ request: SetModelCredentialRequest) async throws -> ModelCredentialStatus {
-        try await send(Call(.put, Self.credentialPath(provider), json: request))
+    func setModelCredential(_ provider: ModelProvider, to key: String) async throws -> ModelCredentialStatus {
+        try await send(Call(.put, Self.credentialPath(provider), json: ["key": key]))
     }
 
     func deleteModelCredential(_ provider: ModelProvider) async throws -> ModelCredentialStatus {
@@ -203,8 +203,8 @@ nonisolated extension APIClient {
     // MARK: Sign-in
 
     /// `POST /v1/auth/exchange`: the code from the sign-in redirect and its verifier, for the token. Sent without one.
-    func exchangeSignInCode(_ request: ExchangeSignInCodeRequest) async throws -> AuthToken {
-        var call = Call(.post, ["v1", "auth", "exchange"], json: request)
+    func exchangeSignInCode(_ code: String, verifier: String) async throws -> AuthToken {
+        var call = Call(.post, ["v1", "auth", "exchange"], json: ["code": code, "codeVerifier": verifier])
         call.authorized = false
         return try await send(call)
     }

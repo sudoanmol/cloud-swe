@@ -3,21 +3,29 @@ import Testing
 
 @testable import CloudSWE
 
-private func makeStore(_ state: SampleState = .chats) -> (SampleService, SessionListStore) {
+/// A session list over a sample account, and the service it reads.
+func sessionList(
+    _ state: SampleState = .chats, kept: KeptAnswers = .none, now: @escaping @MainActor () -> Date = { Sample.now }
+) -> (SampleService, SessionListStore) {
     let service = SampleService(state)
-    return (service, SessionListStore(service: service, now: { Sample.now }))
+    return (service, SessionListStore(service: service, kept: kept, now: now))
 }
 
-private func paged(_ state: SampleState, by size: Int) -> SampleState {
-    var state = state
-    state.pageSize = size
-    return state
+extension SampleState {
+    /// The same account, answered `size` rows at a time.
+    func paged(by size: Int) -> SampleState {
+        var state = self
+        state.pageSize = size
+        return state
+    }
 }
 
 @Suite(.timeLimit(.minutes(1)))
 struct SessionListLoadingTests {
+    private let folder = TemporaryFolder()
+
     @Test func firstLoadShowsTheBoardsChats() async {
-        let (_, store) = makeStore()
+        let (_, store) = sessionList()
         #expect(store.chats.state == .loading)
         await store.chats.refresh()
         #expect(store.chats.titles == Board.chats)
@@ -36,14 +44,14 @@ struct SessionListLoadingTests {
     }
 
     @Test func archivedListSaysWhenEachChatGoes() async {
-        let (_, store) = makeStore()
+        let (_, store) = sessionList()
         await store.archived.refresh()
         #expect(store.archived.titles == Board.archived)
         #expect(store.archived.rows.map { $0.daysUntilDeletion(now: Sample.now) } == [27, 19, 6, 1])
     }
 
     @Test func pagesByCursorUntilTheEnd() async {
-        let (service, store) = makeStore(paged(.chats, by: 4))
+        let (service, store) = sessionList(.chats.paged(by: 4))
         await store.chats.refresh()
         #expect(store.chats.titles == Array(Board.chats.prefix(4)))
         #expect(store.chats.hasMore)
@@ -53,13 +61,13 @@ struct SessionListLoadingTests {
         await store.chats.loadMore()
         let calls = service.calls(to: .sessions)
         #expect(calls.count == 2)
-        guard case .sessions(let second) = calls.last else { return }
-        #expect(second.cursor != nil)
-        #expect(!second.archived)
+        guard case .sessions(let archived, let cursor) = calls.last else { return }
+        #expect(cursor != nil)
+        #expect(!archived)
     }
 
     @Test func neverLoadsTwoPagesAtOnce() async {
-        let (service, store) = makeStore(paged(.chats, by: 2))
+        let (service, store) = sessionList(.chats.paged(by: 2))
         await store.chats.refresh()
         let gate = service.holdNext(.sessions)
         let first = Task { await store.chats.loadMore() }
@@ -74,7 +82,7 @@ struct SessionListLoadingTests {
     }
 
     @Test func aPageThatARefreshOvertookIsDropped() async {
-        let (service, store) = makeStore(paged(.chats, by: 2))
+        let (service, store) = sessionList(.chats.paged(by: 2))
         await store.chats.refresh()
         let gate = service.holdNext(.sessions)
         let page = Task { await store.chats.loadMore() }
@@ -87,7 +95,7 @@ struct SessionListLoadingTests {
     }
 
     @Test func aRefreshKeepsThePagesLoadedAfterTheFirst() async {
-        let (service, store) = makeStore(paged(.chats, by: 2))
+        let (service, store) = sessionList(.chats.paged(by: 2))
         await store.chats.refresh()
         await store.chats.loadMore()
         #expect(store.chats.titles == Array(Board.chats.prefix(4)))
@@ -100,7 +108,7 @@ struct SessionListLoadingTests {
     }
 
     @Test func aChatAddedUnderTheFirstPageShowsAfterARefresh() async {
-        let (service, store) = makeStore(paged(.chats, by: 2))
+        let (service, store) = sessionList(.chats.paged(by: 2))
         await store.chats.refresh()
         await store.chats.loadMore()
         await store.chats.loadMore()
@@ -116,7 +124,7 @@ struct SessionListLoadingTests {
     }
 
     @Test func aScreenThatLeavesMidReadDoesNotStrandTheNextOne() async {
-        let (service, store) = makeStore()
+        let (service, store) = sessionList()
         let gate = service.holdNext(.sessions)
         let chatsTab = Task { await store.chats.refresh(ifOlderThan: SessionListStore.foregroundRefreshAfter) }
         await gate.arrived()
@@ -130,7 +138,7 @@ struct SessionListLoadingTests {
     }
 
     @Test func aRowThatMovedIntoTheFirstPageShowsOnce() async {
-        let (service, store) = makeStore(paged(.chats, by: 2))
+        let (service, store) = sessionList(.chats.paged(by: 2))
         await store.chats.refresh()
         await store.chats.loadMore()
         service.update { state in
@@ -144,7 +152,7 @@ struct SessionListLoadingTests {
     }
 
     @Test func aChatGoneFromTheFirstPageLeavesTheList() async {
-        let (service, store) = makeStore(paged(.chats, by: 2))
+        let (service, store) = sessionList(.chats.paged(by: 2))
         await store.chats.refresh()
         await store.chats.loadMore()
         service.update { $0.summaries.removeAll { $0.title == Board.chats[1] } }
@@ -155,8 +163,7 @@ struct SessionListLoadingTests {
 
     @Test func aRefreshAskedForWhileOneIsOnItsWayOrJustAnsweredFetchesNothing() async {
         let clock = TestClock()
-        let service = SampleService(.chats)
-        let store = SessionListStore(service: service, now: { clock.date })
+        let (service, store) = sessionList(now: { clock.date })
         let gate = service.holdNext(.sessions)
         let first = Task { await store.chats.refresh(ifOlderThan: SessionListStore.foregroundRefreshAfter) }
         await gate.arrived()
@@ -172,23 +179,42 @@ struct SessionListLoadingTests {
     }
 
     @Test func theSectionsAreWorkedOutOncePerChangeOfTheRows() async throws {
-        let (_, store) = makeStore()
+        let (_, store) = sessionList()
         await store.chats.refresh()
-        _ = store.chatSections()
-        _ = store.chatSections()
-        #expect(store.sectionsMade == 1)
+        // The same array, not an equal one made again.
+        let storage = store.chatSections().withUnsafeBufferPointer(\.baseAddress)
+        #expect(store.chatSections().withUnsafeBufferPointer(\.baseAddress) == storage)
         let first = try #require(store.chats.rows.first)
         try await store.rename(first.id, to: "Renamed")
         #expect(store.chatSections().flatMap(\.chats).first?.title == "Renamed")
-        #expect(store.sectionsMade == 2)
+    }
+
+    @Test func aChatMovesToEarlierAtMidnightWithoutAFetch() async {
+        let clock = TestClock()
+        let (service, store) = sessionList(now: { clock.date })
+        await store.chats.refresh()
+        let today = store.chatSections().first { $0.kind == .today }?.chats ?? []
+        #expect(!today.isEmpty)
+        clock.date = clock.date.addingTimeInterval(86_400)
+        #expect(!store.chatSections().contains { $0.kind == .today })
+        #expect(store.chatSections().first { $0.kind == .earlier }?.chats.starts(with: today) == true)
+        #expect(service.calls(to: .sessions).count == 1)
+    }
+
+    @Test func keepsTheFirstFiftyRowsForTheNextLaunch() async {
+        let kept = folder.kept
+        var state = SampleState()
+        state.summaries = (0..<60).map { Sample.summary(title: "Chat \($0)", updatedAt: Sample.ago(minutes: Double($0))) }
+        let (_, store) = sessionList(state, kept: kept)
+        await store.chats.refresh()
+        await store.chats.loadMore()
+        #expect(store.chats.rows.count == 60)
+        #expect(kept.read(.chats, as: [SessionSummary].self) == Array(store.chats.rows.prefix(50)))
     }
 
     @Test func aLaunchShowsTheChatsTheLastOneKeptAndReplacesThemWithTheFirstPage() async {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "kept-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let kept = KeptAnswers(directory: directory)
-        let service = SampleService(paged(.chats, by: 4))
-        let first = SessionListStore(service: service, kept: kept, now: { Sample.now })
+        let kept = folder.kept
+        let (service, first) = sessionList(.chats.paged(by: 4), kept: kept)
         await first.chats.refresh()
         await first.chats.loadMore()
 
@@ -206,11 +232,8 @@ struct SessionListLoadingTests {
     }
 
     @Test func aRefreshThatAnswersAfterSignOutKeepsNoChats() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "kept-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let kept = KeptAnswers(directory: directory)
-        let service = SampleService(.chats)
-        let store = SessionListStore(service: service, kept: kept, now: { Sample.now })
+        let kept = folder.kept
+        let (service, store) = sessionList(kept: kept)
         let gate = SampleGate()
         service.onNext(.sessions, .holdAnswer(gate))
         let late = Task { await store.chats.refresh() }
@@ -220,12 +243,12 @@ struct SessionListLoadingTests {
         gate.release()
         await late.value
         #expect(store.chats.titles == Board.chats, "the old store still got its answer")
-        let next = SessionListStore(service: service, kept: KeptAnswers(directory: directory), now: { Sample.now })
+        let next = SessionListStore(service: service, kept: folder.kept, now: { Sample.now })
         #expect(next.chats.state == .loading, "nothing of the last sign-in shows before the next one's own answer")
     }
 
     @Test func anOlderRefreshNeverReplacesANewerOne() async throws {
-        let (service, store) = makeStore()
+        let (service, store) = sessionList()
         let gate = SampleGate()
         service.onNext(.sessions, .holdAnswer(gate))
         let older = Task { await store.chats.refresh() }
@@ -239,8 +262,7 @@ struct SessionListLoadingTests {
 
     @Test func offlineKeepsTheLastGoodList() async {
         let clock = TestClock()
-        let service = SampleService()
-        let store = SessionListStore(service: service, now: { clock.date })
+        let (service, store) = sessionList(now: { clock.date })
         await store.chats.refresh()
         clock.date = Sample.now.addingTimeInterval(120)
         service.onNext(.sessions, .fail(.noAnswer))
@@ -255,7 +277,7 @@ struct SessionListLoadingTests {
     }
 
     @Test func aFailedFirstLoadFailsAndLoadsAgain() async {
-        let (service, store) = makeStore()
+        let (service, store) = sessionList()
         service.onNext(.sessions, .fail(.noAnswer))
         await store.chats.refresh()
         #expect(store.chats.state == .failed(.noAnswer))
@@ -271,7 +293,7 @@ struct SessionListLoadingTests {
     }
 
     @Test func aRefusedRefreshKeepsTheRowsWithoutGoingOffline() async {
-        let (service, store) = makeStore()
+        let (service, store) = sessionList()
         await store.chats.refresh()
         service.onNext(.sessions, .fail(.signedOut))
         await store.chats.refresh()
@@ -281,7 +303,7 @@ struct SessionListLoadingTests {
     }
 
     @Test func aFailedPageKeepsTheRowsAndCanBeAskedAgain() async {
-        let (service, store) = makeStore(paged(.chats, by: 4))
+        let (service, store) = sessionList(.chats.paged(by: 4))
         await store.chats.refresh()
         service.onNext(.sessions, .fail(.refusal(.invalidRequest)))
         await store.chats.loadMore()
@@ -300,7 +322,7 @@ struct SessionListLoadingTests {
     }
 
     @Test func aCancelledLoadChangesNothing() async {
-        let (service, store) = makeStore()
+        let (service, store) = sessionList()
         let gate = service.holdNext(.sessions)
         let load = Task { await store.chats.refresh() }
         await gate.arrived()
@@ -314,7 +336,7 @@ struct SessionListLoadingTests {
 @Suite(.timeLimit(.minutes(1)))
 struct SessionListMutationTests {
     @Test func renameTakesTheServersTitle() async throws {
-        let (service, store) = makeStore()
+        let (service, store) = sessionList()
         await store.chats.refresh()
         let id = try service.chat("Dark mode for the scoreboard").id
         try await store.rename(id, to: "  Dark mode  ")
@@ -326,7 +348,7 @@ struct SessionListMutationTests {
     }
 
     @Test func aRowOlderThanTheLoadedPagesWaitsForItsPage() async throws {
-        let (service, store) = makeStore(paged(.chats, by: 4))
+        let (service, store) = sessionList(.chats.paged(by: 4))
         await store.chats.refresh()
         await store.archived.refresh()
         let id = try service.chat("Move sign-in to PKCE").id
@@ -337,7 +359,7 @@ struct SessionListMutationTests {
     }
 
     @Test func aRefreshAnsweredBeforeAnArchiveCannotBringTheRowBack() async throws {
-        let (service, store) = makeStore()
+        let (service, store) = sessionList()
         await store.chats.refresh()
         let id = try service.chat("Dark mode for the scoreboard").id
         let gate = SampleGate()
@@ -355,8 +377,8 @@ struct SessionListMutationTests {
 @Suite(.timeLimit(.minutes(1)))
 struct SessionListSearchTests {
     @Test func findsEveryChatAndPages() async throws {
-        let (service, store) = makeStore(paged(.search, by: 3))
-        await store.search("  retry ")
+        let (service, store) = sessionList(.search.paged(by: 3))
+        await store.search("retry")
         let search = try #require(store.searchResults)
         #expect(search.query == "retry")
         #expect(search.results.rows.count == 3)
@@ -367,23 +389,23 @@ struct SessionListSearchTests {
         #expect(service.calls(to: .searchSessions).count == 2)
     }
 
-    @Test func aNewerQueryCancelsTheOlder() async {
-        let (service, store) = makeStore(.search)
+    @Test func aNewerQueryReplacesTheOlder() async {
+        let (service, store) = sessionList(.search)
         let gate = service.holdNext(.searchSessions)
         let older = Task { await store.search("retry") }
         await gate.arrived()
         #expect(store.isSearching)
         await store.search("keep-alive")
-        // The older call was cancelled, so this returns without the gate being released.
-        await older.value
         #expect(store.searchResults?.query == "keep-alive")
         gate.release()
+        await older.value
+        #expect(store.searchResults?.query == "keep-alive")
         #expect(store.searchResults?.results.rows.map(\.session.title) == ["Fix the flaky keep-alive test"])
         #expect(!store.isSearching)
     }
 
     @Test func theLastResultsStayUntilTheNextAnswer() async {
-        let (service, store) = makeStore(.search)
+        let (service, store) = sessionList(.search)
         await store.search("retry")
         let gate = service.holdNext(.searchSessions)
         let next = Task { await store.search("scoreboard") }
@@ -396,16 +418,16 @@ struct SessionListSearchTests {
     }
 
     @Test func aBlankQueryClearsTheResults() async {
-        let (service, store) = makeStore(.search)
+        let (service, store) = sessionList(.search)
         await store.search("retry")
-        await store.search("   ")
+        await store.search("")
         #expect(store.searchResults == nil)
         #expect(!store.isSearching)
         #expect(service.calls(to: .searchSessions).count == 1)
     }
 
     @Test func aCancelledCallerCancelsItsSearch() async {
-        let (service, store) = makeStore(.search)
+        let (service, store) = sessionList(.search)
         let gate = service.holdNext(.searchSessions)
         let search = Task { await store.search("retry") }
         await gate.arrived()
@@ -416,14 +438,14 @@ struct SessionListSearchTests {
     }
 
     @Test func aFailedSearchSaysWhy() async {
-        let (service, store) = makeStore(.search)
+        let (service, store) = sessionList(.search)
         service.onNext(.searchSessions, .fail(.noAnswer))
         await store.search("retry")
         #expect(store.searchResults?.results.state == .failed(.noAnswer))
     }
 
     @Test func mutationsReachTheResults() async throws {
-        let (service, store) = makeStore(.search)
+        let (service, store) = sessionList(.search)
         await store.search("retry")
         await store.archived.refresh()
         let id = try service.chat("Back off and retry follow-up delivery").id
@@ -439,12 +461,12 @@ struct SessionListSearchTests {
 @Suite(.timeLimit(.minutes(1)))
 struct SessionListInboxTests {
     @Test func countsWhatWaitsAndListsFinishedChatsAsUpdates() async {
-        let (_, inboxStore) = makeStore(.inbox)
+        let (_, inboxStore) = sessionList(.inbox)
         await inboxStore.chats.refresh()
         #expect(inboxStore.openRequestCount == 2)
         #expect(inboxStore.updates.map(\.title) == ["Bump Pi and rerun codemode tests", "Audit the sandbox_not_ready path"])
 
-        let (_, store) = makeStore()
+        let (_, store) = sessionList()
         await store.chats.refresh()
         #expect(store.chats(matching: .needsYou).count == 1)
         #expect(store.openRequestCount == 2)

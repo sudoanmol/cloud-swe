@@ -1,6 +1,6 @@
 # Running the server
 
-How to deploy the server to a machine of your own, back it up and bring it back. The design is in [`architecture.md`](../docs/architecture.md#running-the-server).
+How to deploy the server to a machine of your own, back it up and bring it back. How it starts and stops: [`architecture.md`](../docs/architecture.md#starting-and-stopping).
 
 **You need** a Linux machine with systemd that you reach over SSH and that lets you use `sudo` without a password, with `curl`, `python3` and `restic` 0.17 or later installed (`apt install curl python3 restic`, on Debian 13 or Ubuntu 25.04 and newer), on a [Tailscale](https://tailscale.com) network that has HTTPS certificates turned on. The phone joins the same network. Below, `my-server` stands for the machine's SSH name.
 

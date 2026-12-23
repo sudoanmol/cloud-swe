@@ -1,21 +1,16 @@
-/**
- * Path: server/src/git/tools.ts
- * Used by: server/src/tools/registry.ts.
- * Purpose: The git_clone and git_set_base_repo tools.
- */
-
 import { BranchName, defaultRepoPath, RepoPath, RepoUrl } from '@cloud-swe/protocol/git';
-import { ShellInput } from '@cloud-swe/protocol/tools';
 import { defineTool, type ToolRegistration } from '@earendil-works/pi-durable';
 import { obj, opt, str } from '@earendil-works/pi-schema';
 
-import { registerRepo, setBaseRepo, settleRepo } from '../repos.ts';
-import { readCommand } from '../sandbox/command-records.ts';
-import { executeCommand } from '../sandbox/commands.ts';
-import { type ToolHost, toolWorkspace } from '../sandbox/host.ts';
-import { otherAccountNote } from '../sandbox/sync.ts';
-import { text } from '../tool-result.ts';
+import { readCommand } from '../commands/records.ts';
+import { executeCommand } from '../commands/run.ts';
+import { ShellInput } from '../commands/supervisor.ts';
+import { type ToolHost, toolWorkspace } from '../core/tool-host.ts';
+import { decode } from '../db/state.ts';
+import { otherAccountNote } from '../environments/sync.ts';
+import { text } from '../lib/tool-result.ts';
 import { creditsCoAuthor, prepareClone } from './clone.ts';
+import { registerRepo, setBaseRepo, settleRepo } from './repos.ts';
 
 const CLONE_TIMEOUT_SECONDS = 600;
 
@@ -47,7 +42,7 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
       if (!path.success)
         return text('Invalid path: use a relative path of letters, digits, dot, dash and underscore', true);
 
-      const workspace = await toolWorkspace(host);
+      const sandbox = await toolWorkspace(host);
 
       try {
         registerRepo(host.store, url.data, path.data, api.taskId);
@@ -56,7 +51,7 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
       }
 
       /** Ends this call's claim on the repository; a clone known not to have happened takes its registration back. */
-      const release = (failed: boolean) => settleRepo(host.store, url.data, api.taskId, !failed);
+      const settle = (cloned: boolean) => settleRepo(host.store, url.data, api.taskId, cloned);
 
       // A replay reattaches to the command it saved, with that command's own script and directory: it prepares nothing
       // again, so an outage now can't take back a clone that already ran, and a co-author who has since changed can't
@@ -65,15 +60,15 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
 
       const planned = async () => {
         if (saved) {
-          const { command: script, cwd: root } = ShellInput.parse(JSON.parse(saved.intent));
+          const { command: script, cwd: root } = decode(ShellInput, saved.intent);
 
           return { script, root };
         }
 
         try {
-          return await prepareClone(host, workspace, { url: url.data, path: path.data, branch: branch?.data });
+          return await prepareClone(host, sandbox, { url: url.data, path: path.data, branch: branch?.data });
         } catch (error) {
-          release(true);
+          settle(false);
           throw error;
         }
       };
@@ -84,7 +79,7 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
 
       const result = await executeCommand(
         host,
-        workspace,
+        sandbox,
         api,
         clone.script,
         {
@@ -103,7 +98,7 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
         ? result.value.exitCode !== 0
         : result.error.code !== 'unknown' || !readCommand(host.store, api.taskId);
 
-      release(failed);
+      settle(!failed);
 
       if (!result.ok || result.value.exitCode !== 0) {
         const why = failed ? otherAccountNote(host.store, url.data) : undefined;

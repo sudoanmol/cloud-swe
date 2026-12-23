@@ -2,7 +2,7 @@
 services:
   sandbox:
     build: .
-    command: [node, --experimental-strip-types, server/test/sandbox.ts]
+    command: [node, --experimental-strip-types, server/test/support/sandbox.ts]
     user: node
     read_only: true
     tmpfs:

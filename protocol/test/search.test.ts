@@ -1,9 +1,3 @@
-/**
- * Path: protocol/test/search.test.ts
- * Used by: bun run test.
- * Purpose: Validation rules for session search queries (trimming, NUL rejection and term cap).
- */
-
 import assert from 'node:assert/strict';
 import test from 'node:test';
 

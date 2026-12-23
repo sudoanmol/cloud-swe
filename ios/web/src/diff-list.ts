@@ -1,24 +1,16 @@
-/**
- * Path: ios/web/src/diff-list.ts
- * Used by: ios/web/src/main module
- * Purpose: Turns the changed files the app sends into CodeView items, one per file, and fills the slots of the library's own file header.
- */
-
 import { type CodeViewItem, type FileDiffMetadata, parsePatchFiles } from '@pierre/diffs';
 
 import { post } from './bridge.ts';
-import type { DiffFile, DiffPayload } from './payload.ts';
-
-// What a file shows under its header. `none` has nothing to expand, such as a pure rename; it keeps the parsed diff
-// when there is one, so the header still shows the old name.
-type Body =
-  | { kind: 'diff'; diff: FileDiffMetadata }
-  | { kind: 'note'; text: string }
-  | { kind: 'none'; diff: FileDiffMetadata | null };
+import { languageOf } from './languages.ts';
+import type { DiffFile } from './payload.ts';
 
 interface Card {
   file: DiffFile;
-  body: Body;
+  // The parsed patch. A pure rename has one without lines, so its header still shows the old name.
+  diff?: FileDiffMetadata;
+  // Why the file shows less than all of its change, after its name.
+  note?: string;
+  folds: boolean;
   version: number;
 }
 
@@ -30,41 +22,37 @@ export const hideLibraryCounts = '[data-additions-count], [data-deletions-count]
 let versions = 0;
 
 export class DiffList {
-  private cards = new Map<string, Card>();
-  private collapsed = new Set<string>();
+  private readonly cards: Map<string, Card>;
 
-  constructor(private readonly payload: DiffPayload) {
-    for (const file of payload.files)
-      this.cards.set(file.path, { file, body: bodyOf(file, payload), version: ++versions });
+  constructor(
+    files: DiffFile[],
+    private collapsed: Set<string>,
+  ) {
+    this.cards = new Map(files.map((file) => [file.path, cardOf(file)]));
   }
 
-  items(collapsed: Set<string>): CodeViewItem<undefined>[] {
-    this.collapsed = collapsed;
-
+  items(): CodeViewItem<undefined>[] {
     return [...this.cards.values()].map((card) => this.item(card));
   }
 
   // The items whose collapsed state changed, with their versions bumped so CodeView renders them again.
-  changed(collapsed: Set<string>): CodeViewItem<undefined>[] {
-    const before = this.collapsed;
+  collapse(collapsed: Set<string>): CodeViewItem<undefined>[] {
+    const changed = [...this.cards.values()].filter(
+      ({ file }) => this.collapsed.has(file.path) !== collapsed.has(file.path),
+    );
     this.collapsed = collapsed;
-    const changed: CodeViewItem<undefined>[] = [];
 
-    for (const card of this.cards.values()) {
-      if (before.has(card.file.path) === collapsed.has(card.file.path)) continue;
+    return changed.map((card) => {
       card.version = ++versions;
-      changed.push(this.item(card));
-    }
 
-    return changed;
+      return this.item(card);
+    });
   }
 
   // A button before the file name that collapses or expands the file. The library has no collapse control of its
   // own; T3 Code puts its toggle in the same slot.
   prefix(id: string): HTMLElement | undefined {
-    const card = this.cards.get(id);
-
-    if (card?.body.kind !== 'diff') return undefined;
+    if (this.cards.get(id)?.folds !== true) return undefined;
     const collapsed = this.collapsed.has(id);
     const button = document.createElement('button');
     button.className = 'collapse-toggle';
@@ -78,14 +66,10 @@ export class DiffList {
     return button;
   }
 
-  // A short note after the file name when the file shows less than all of its change.
   suffix(id: string): HTMLElement | undefined {
-    const card = this.cards.get(id);
-    const note = card === undefined ? null : noteOf(card, this.payload);
+    const note = this.cards.get(id)?.note;
 
-    if (note === null) return undefined;
-
-    return span('note', note);
+    return note === undefined ? undefined : span('note', note);
   }
 
   // The server's line counts, or the binary label, where the library puts its own counts.
@@ -93,62 +77,49 @@ export class DiffList {
     const file = this.cards.get(id)?.file;
 
     if (file === undefined) return undefined;
+    const { added, removed } = file;
 
-    if (file.binary || file.added === null || file.removed === null) return span('note', this.payload.binary);
-    const counts = document.createElement('span');
-    counts.className = 'counts';
+    if (file.binary || added === undefined || removed === undefined) return span('note', 'Binary file');
+    const counts = span('counts');
 
     // The library's own rule: deletions when there are any, additions when there are any, and +0 for neither.
-    if (file.removed > 0 || file.added === 0) counts.append(span('deletions', `-${file.removed.toLocaleString()}`));
+    if (removed > 0 || added === 0) counts.append(span('deletions', `-${removed.toLocaleString()}`));
 
-    if (file.added > 0 || file.removed === 0) counts.append(span('additions', `+${file.added.toLocaleString()}`));
+    if (added > 0 || removed === 0) counts.append(span('additions', `+${added.toLocaleString()}`));
 
     return counts;
   }
 
-  private item(card: Card): CodeViewItem<undefined> {
-    const id = card.file.path;
-    const { body, version } = card;
-
-    if (body.kind === 'diff')
-      return { id, type: 'diff', fileDiff: body.diff, version, collapsed: this.collapsed.has(id) };
-
-    if (body.kind === 'none' && body.diff !== null)
-      return { id, type: 'diff', fileDiff: body.diff, version, collapsed: true };
+  private item({ file: { path: id }, diff, folds, version }: Card): CodeViewItem<undefined> {
+    if (diff !== undefined)
+      return { id, type: 'diff', fileDiff: diff, version, collapsed: !folds || this.collapsed.has(id) };
 
     // A file with no diff to show is a collapsed empty file: CodeView draws only its header.
     return { id, type: 'file', file: { name: id, contents: '', lang: 'text' }, version, collapsed: true };
   }
 }
 
-function bodyOf(file: DiffFile, payload: DiffPayload): Body {
-  if (file.binary) return { kind: 'none', diff: null };
+function cardOf(file: DiffFile): Card {
+  const card: Card = { file, folds: false, version: ++versions };
 
-  if (file.patch === null) return { kind: 'note', text: payload.notShown };
+  if (file.binary) return card;
 
-  try {
-    const diff = parsePatchFiles(file.patch, { cacheKeyPrefix: `${++versions}:${file.path}` })
-      .at(0)
-      ?.files.at(0);
+  if (file.patch === undefined) return { ...card, note: 'Diff not shown' };
 
-    if (diff === undefined) return { kind: 'none', diff: null };
-    diff.lang = file.language ?? 'text';
+  // A patch the library can't read gives no diff. It writes why to the web console.
+  const diff = parsePatchFiles(file.patch, { cacheKeyPrefix: `${versions}:${file.path}` })
+    .at(0)
+    ?.files.at(0);
 
-    return diff.hunks.length === 0 ? { kind: 'none', diff } : { kind: 'diff', diff };
-  } catch (error) {
-    post({ type: 'error', message: `Patch for ${file.path} did not parse: ${String(error)}` });
+  if (diff === undefined) return card;
+  diff.lang = languageOf(file.path);
 
-    return { kind: 'none', diff: null };
-  }
+  if (diff.hunks.length === 0) return { ...card, diff };
+
+  return { ...card, diff, folds: true, ...(file.patchTruncated && { note: 'Cut short' }) };
 }
 
-function noteOf({ file, body }: Card, payload: DiffPayload): string | null {
-  if (body.kind === 'note') return body.text;
-
-  return body.kind === 'diff' && file.patchTruncated ? payload.cutShort : null;
-}
-
-function span(className: string, text: string): HTMLElement {
+function span(className: string, text = ''): HTMLElement {
   const element = document.createElement('span');
   element.className = className;
   element.textContent = text;

@@ -1,50 +1,83 @@
 #if DEBUG
-import Observation
 import SwiftUI
 
 extension GalleryCatalog {
-    /// The screens this folder owns: Settings and Environment, plus their loading and failed states.
+    /// The screens this folder owns: the API key, Settings and Environment, in each of their states and load paths.
     static var settings: [GalleryEntry] {
-        SettingsGallery.entries
-    }
-}
-
-private enum SettingsGallery {
-    static var entries: [GalleryEntry] {
         [
-            GalleryEntry("settings", title: "Settings") {
+            GalleryEntry("api-key", state: "none") {
+                keyScreen(keyService(.noKey))
+            },
+            GalleryEntry("api-key", state: "added") {
+                keyScreen(keyService(.client))
+            },
+            GalleryEntry("api-key", state: "server-key") {
+                keyScreen(keyService(.server))
+            },
+            GalleryEntry("api-key", state: "google") {
+                keyScreen(SampleService(SampleState()), provider: .google)
+            },
+            GalleryEntry("api-key", state: "openai") {
+                keyScreen(SampleService(SampleState()), provider: .openai)
+            },
+            GalleryEntry("api-key", state: "saving") {
+                let service = keyService(.noKey)
+                _ = service.holdNext(.setModelCredential)
+                return keyScreen(service, savesAtOnce: "sk-ant-api03-gallery")
+            },
+            GalleryEntry("api-key", state: "failed") {
+                let service = keyService(.noKey)
+                service.onEvery(.setModelCredential, .fail(.noAnswer))
+                return keyScreen(service, savesAtOnce: "sk-ant-api03-gallery")
+            },
+            GalleryEntry("api-key", state: "loading") {
+                let service = keyService(.noKey)
+                _ = service.holdNext(.modelCredential)
+                return keyScreen(service)
+            },
+            GalleryEntry("api-key", state: "load-failed") {
+                let service = keyService(.noKey)
+                service.onEvery(.modelCredential, .fail(.noAnswer))
+                return keyScreen(service)
+            },
+            GalleryEntry("settings") {
                 settingsScreen(SampleService(.chats))
             },
-            GalleryEntry("settings", state: "loading", title: "Settings") {
+            GalleryEntry("settings", state: "loading") {
                 settingsScreen(loadingService())
             },
-            GalleryEntry("settings", state: "failed", title: "Settings") {
+            GalleryEntry("settings", state: "failed") {
                 settingsScreen(failingService())
             },
-            GalleryEntry("environment", title: "Environment") {
+            GalleryEntry("environment") {
                 environmentScreen(SampleService(.chats))
             },
-            GalleryEntry("environment", state: "empty", title: "Environment") {
+            GalleryEntry("environment", state: "empty") {
                 environmentScreen(SampleService(emptyState()))
             },
-            GalleryEntry("environment", state: "loading", title: "Environment") {
+            GalleryEntry("environment", state: "loading") {
                 environmentScreen(loadingService())
             },
-            GalleryEntry("environment", state: "failed", title: "Environment") {
+            GalleryEntry("environment", state: "failed") {
                 environmentScreen(failingService())
             },
         ]
     }
 
-    /// Settings' three environments, the saved Anthropic key and the staging environment.
+    private static func keyScreen(
+        _ service: SampleService, provider: ModelProvider = .anthropic, savesAtOnce: String? = nil
+    ) -> some View {
+        APIKeyScreen(provider: provider, store: ModelKeyStore(service: service), savesAtOnce: savesAtOnce)
+    }
+
+    private static func keyService(_ source: ModelCredentialSource) -> SampleService {
+        var state = SampleState()
+        state.modelKeys[.anthropic] = source
+        return SampleService(state)
+    }
+
     private static func settingsScreen(_ service: SampleService) -> some View {
-        SettingsScreen(
-            environmentStore: EnvironmentStore(service: service),
-            catalogue: ModelCatalogue(service: service),
-            modelKeys: ModelKeyStore(service: service),
-            accountStore: AccountStore(service: service, fetchAvatar: { _ in Sample.avatarBytes() }),
-            auth: SettingsGalleryAuth()
-        )
+        SettingsScreen(app: .sample(service))
     }
 
     private static func environmentScreen(_ service: SampleService) -> some View {
@@ -73,18 +106,6 @@ private enum SettingsGallery {
         var state = SampleState()
         state.environments = [Sample.environment("staging", variables: [:], secrets: [:])]
         return state
-    }
-}
-
-/// Sign-out needs something to call. The gallery isn't signed in at all.
-@Observable
-private final class SettingsGalleryAuth: Authenticating {
-    var isSignedIn = true
-
-    func signIn() async throws {}
-
-    func signOut() {
-        isSignedIn = false
     }
 }
 #endif

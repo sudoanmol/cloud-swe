@@ -1,10 +1,4 @@
-/**
- * Path: server/src/db/state.ts
- * Used by: server/src/{attachments,auth,credentials,environments,follow-ups,services,session-store}.ts, server/src/sandbox/{background,command-records,sync}.ts, server/src/sessions/{cancellation,create,host,list,messages,search}.ts, server/src/workspaces/{lifecycle,provision,store,sweep}.ts.
- * Purpose: The main SQLite database (state.db): opening and migrating it, transactions, and JSON and sealed columns.
- */
-
-import { Database } from 'bun:sqlite';
+import { Database, type SQLQueryBindings } from 'bun:sqlite';
 
 import type { z } from 'zod';
 
@@ -49,6 +43,28 @@ export class StateDb {
    */
   transaction<T>(work: () => T extends Promise<infer _> ? never : T): T {
     return this.sql.transaction(work).immediate();
+  }
+
+  /** The records in the `record` column of the rows `sql` selects, each checked by its schema. */
+  records<S extends z.ZodType>(schema: S, sql: string, ...params: SQLQueryBindings[]): z.output<S>[] {
+    return this.sql
+      .query<{ record: string }, SQLQueryBindings[]>(sql)
+      .all(...params)
+      .map(({ record }) => decode(schema, record));
+  }
+
+  /** The record of the one row `sql` selects, if there is one. */
+  record<S extends z.ZodType>(schema: S, sql: string, ...params: SQLQueryBindings[]): z.output<S> | undefined {
+    return this.records(schema, sql, ...params)[0];
+  }
+
+  /** One of the server's own settings. */
+  value(key: string): Uint8Array | undefined {
+    return this.sql.query<{ value: Uint8Array }, [string]>('SELECT value FROM kv WHERE key = ?').get(key)?.value;
+  }
+
+  setValue(key: string, value: Uint8Array) {
+    this.sql.query('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)').run(key, value);
   }
 
   close() {

@@ -62,7 +62,7 @@ struct FilesScreen: View {
                 }
             } footer: {
                 if listing.truncated {
-                    CutShortNote("Showing the first \(listing.entries.count.formatted()) items in this folder.")
+                    CutShortNote(text: "Showing the first \(listing.entries.count.formatted()) items in this folder.")
                 }
             }
             if let failure = model.folder.failure {
@@ -81,7 +81,7 @@ struct FilesScreen: View {
                 }
             } footer: {
                 if result.truncated {
-                    CutShortNote("Showing the first \(result.matches.count.formatted()) matches.")
+                    CutShortNote(text: "Showing the first \(result.matches.count.formatted()) matches.")
                 }
             }
             if let failure = model.search?.failure {
@@ -94,31 +94,21 @@ struct FilesScreen: View {
 
     @ViewBuilder private var state: some View {
         if model.isSearching {
-            searchState
-        } else if let view = SandboxStateView(
-            model.folder.phase(workspace: workspace), failureTitle: "Couldn't load this folder",
-            missingTitle: "This folder isn't in the sandbox",
-            retry: { Task { await model.folder.load() } })
-        {
-            view
+            if let state = model.search.map({ $0.state(workspace: workspace) }) ?? .loading(waking: false) {
+                SandboxStateView(
+                    state: state, failureTitle: "Search didn't work", missingTitle: "Search didn't work",
+                    retry: { await model.search?.load() })
+                .padding(.bottom, DSSpacing.sectionGap)
+            } else if let result = model.search?.value, result.matches.isEmpty {
+                DSEmptyStateView(systemImage: "magnifyingglass", title: "No files match “\(result.query)”")
+            }
+        } else if let state = model.folder.state(workspace: workspace) {
+            SandboxStateView(
+                state: state, failureTitle: "Couldn't load this folder",
+                missingTitle: "This folder isn't in the sandbox", retry: model.folder.load)
+            .padding(.bottom, DSSpacing.sectionGap)
         } else if model.folder.value?.entries.isEmpty == true {
             DSEmptyStateView(systemImage: "folder", title: "This folder is empty")
-        }
-    }
-
-    @ViewBuilder private var searchState: some View {
-        if let search = model.search {
-            if let view = SandboxStateView(
-                search.phase(workspace: workspace), failureTitle: "Search didn't work",
-                missingTitle: "Search didn't work",
-                retry: { Task { await search.load() } })
-            {
-                view
-            } else if search.value?.matches.isEmpty == true {
-                DSEmptyStateView(systemImage: "magnifyingglass", title: "No files match “\(model.searchedQuery ?? "")”")
-            }
-        } else {
-            SandboxStateView(kind: .loading(waking: false), failureTitle: "", retry: {})
         }
     }
 
@@ -131,7 +121,7 @@ struct FilesScreen: View {
     }
 }
 
-/// "In the sandbox · cloud-swe/server" and the Refresh button, over the folder's card.
+/// "cloud-swe/server" and the Refresh button, over the folder's card.
 private struct FolderHeader: View {
     let path: String
     let isLoading: Bool
@@ -163,10 +153,6 @@ private struct FolderHeader: View {
 private struct CutShortNote: View {
     let text: String
 
-    init(_ text: String) {
-        self.text = text
-    }
-
     var body: some View {
         Text(text)
             .font(DSType.footnote)
@@ -182,7 +168,7 @@ private struct FailureBanner: View {
     let failure: ServiceError
 
     var body: some View {
-        DSBannerCard(failure.readMessage, style: .compact(systemImage: "exclamationmark.triangle"))
+        DSBannerCard(title: failure.sentence, style: .compact(systemImage: "exclamationmark.triangle"))
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
     }

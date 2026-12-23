@@ -1,9 +1,3 @@
-/**
- * Path: server/src/index.ts
- * Used by: server/package.json (bun run start).
- * Purpose: The server process: reads the settings, opens the databases, listens on loopback, and closes both in order when it is told to stop.
- */
-
 import { createApp } from './app.ts';
 import { readEnv } from './env.ts';
 import { Services } from './services.ts';
@@ -12,9 +6,7 @@ import { Services } from './services.ts';
 process.umask(0o077);
 
 const env = readEnv(process.env);
-
 const services = new Services(env);
-
 const app = createApp(services);
 
 // Loopback only: Tailscale terminates https and forwards to it, so nothing outside the tailnet can reach the API.

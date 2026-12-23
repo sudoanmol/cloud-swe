@@ -10,13 +10,5 @@
     "@pierre/diffs": "1.7.3",
     "@shikijs/langs": "4.6.1",
     "@shikijs/themes": "4.6.1"
-  },
-  "devDependencies": {
-    "@types/node": "24.19.5",
-    "esbuild": "0.28.2",
-    "typescript": "7.0.2"
-  },
-  "trustedDependencies": [
-    "esbuild"
-  ]
+  }
 }

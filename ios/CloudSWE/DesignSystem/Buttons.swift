@@ -1,102 +1,50 @@
 import SwiftUI
 
-// MARK: - Primary Button
-
-/// Rounded pill primary CTA in three visual sizes (`large` 56pt full-width,
-/// `regular` 44pt pill, `compact` 36pt inline card pill with a 44pt tap region).
+/// A pill for the main action, inside a 44pt tap region whatever its size.
 struct DSPrimaryButton: View {
     enum Style {
-        /// Purple accent fill with high-contrast label (`Save key`, `Next`, `Save secret`, `New chat`).
         case accent
-        /// Inverted ink fill (`Continue with GitHub` on Sign in).
+        /// Ink on paper, for an action that floats over content.
         case inverted
-        /// Soft destructive red pill (`Stop` in Background commands).
         case destructiveTinted
     }
 
     enum Size {
-        /// 56pt full-width pill (onboarding primary actions).
+        /// The one action of a whole screen.
         case large
-        /// 44pt pill (docked request cards, empty states).
         case regular
-        /// 36pt visual pill inside cards, wrapped in a 44pt hit target (`Enter secret`, `Answer`, `Stop`).
+        /// Inside a card.
         case compact
-
-        var minHeight: CGFloat {
-            switch self {
-            case .large: DSSize.buttonLarge
-            case .regular: DSSize.buttonRegular
-            case .compact: DSSize.controlCompact
-            }
-        }
-
-        var horizontalPadding: CGFloat {
-            switch self {
-            case .large: DSSpacing.xxl
-            case .regular: DSSpacing.xxl
-            case .compact: 18
-            }
-        }
-
-        var font: Font {
-            switch self {
-            case .large: DSType.bodyStrong
-            case .regular: DSType.bodyStrong
-            case .compact: DSType.detailStrong
-            }
-        }
     }
 
     let title: String
-    let systemImage: String?
-    let style: Style
-    let size: Size
-    let fullWidth: Bool
-    let isLoading: Bool
-    let isDisabled: Bool
+    var systemImage: String?
+    var style = Style.accent
+    var size = Size.regular
+    var fullWidth = false
+    var isLoading = false
+    var isDisabled = false
     let action: () -> Void
-
-    init(
-        _ title: String,
-        systemImage: String? = nil,
-        style: Style = .accent,
-        size: Size = .regular,
-        fullWidth: Bool = false,
-        isLoading: Bool = false,
-        isDisabled: Bool = false,
-        action: @escaping () -> Void
-    ) {
-        self.title = title
-        self.systemImage = systemImage
-        self.style = style
-        self.size = size
-        self.fullWidth = fullWidth
-        self.isLoading = isLoading
-        self.isDisabled = isDisabled
-        self.action = action
-    }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: DSSpacing.sm) {
                 if isLoading {
                     ProgressView()
-                        .tint(foregroundColor)
+                        .tint(colors.label)
                 } else if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.system(size: 16, weight: .semibold))
-                        .accessibilityHidden(true)
+                    DSSymbol(name: systemImage, size: 16)
                 }
                 Text(title)
-                    .font(size.font)
+                    .font(size == .compact ? DSType.detailStrong : DSType.bodyStrong)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
             }
-            .foregroundStyle(foregroundColor)
-            .padding(.horizontal, size.horizontalPadding)
+            .foregroundStyle(colors.label)
+            .padding(.horizontal, size == .compact ? DSSize.compactInset : DSSpacing.xxl)
             .padding(.vertical, DSSpacing.sm)
-            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: size.minHeight)
-            .background(backgroundColor, in: Capsule())
+            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: minHeight)
+            .background(colors.fill, in: Capsule())
             .frame(minHeight: DSSize.minTapTarget)
             .contentShape(Rectangle())
         }
@@ -105,75 +53,57 @@ struct DSPrimaryButton: View {
         .opacity(isDisabled ? 0.45 : 1.0)
     }
 
-    private var backgroundColor: Color {
-        switch style {
-        case .accent: DSColor.accent
-        case .inverted: DSColor.invertedSurface
-        case .destructiveTinted: DSColor.statusErrorSoft
+    private var minHeight: CGFloat {
+        switch size {
+        case .large: DSSize.buttonLarge
+        case .regular: DSSize.minTapTarget
+        case .compact: DSSize.controlCompact
         }
     }
 
-    private var foregroundColor: Color {
+    private var colors: (fill: Color, label: Color) {
         switch style {
-        case .accent: DSColor.textOnAccent
-        case .inverted: DSColor.textOnInverted
-        case .destructiveTinted: DSColor.statusError
+        case .accent: (DSColor.accent, DSColor.textOnAccent)
+        case .inverted: (DSColor.invertedSurface, DSColor.textOnInverted)
+        case .destructiveTinted: (DSColor.statusErrorSoft, DSColor.statusError)
         }
     }
 }
 
-// MARK: - Secondary Button
-
-/// Secondary pill or text button (`Decline`, `Paste`, `Try again`, `I'll add it later`).
 struct DSSecondaryButton: View {
     enum Style {
-        /// Subtle filled capsule (`Decline` on Inbox card, `Paste` inside key field).
-        case filled
-        /// Bordered capsule (`Try again` on inline failure state).
-        case outlined
-        /// Text-only secondary action (`Decline` on docked request cards, `I'll add it later`).
+        case filled, outlined
+        /// Text alone.
         case plain
-        /// Surface-filled pill (`Wrap`, `Copy path` on File view).
+        /// A white pill over the screen's background.
         case surface
     }
 
     let title: String
-    let systemImage: String?
+    var systemImage: String?
     let style: Style
-    let isDisabled: Bool
+    var isDisabled = false
     let action: () -> Void
-
-    init(
-        _ title: String,
-        systemImage: String? = nil,
-        style: Style = .filled,
-        isDisabled: Bool = false,
-        action: @escaping () -> Void
-    ) {
-        self.title = title
-        self.systemImage = systemImage
-        self.style = style
-        self.isDisabled = isDisabled
-        self.action = action
-    }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: DSSpacing.sm) {
                 if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.system(size: 14, weight: .semibold))
-                        .accessibilityHidden(true)
+                    DSSymbol(name: systemImage, size: 14)
                 }
                 Text(title)
-                    .font(labelFont)
+                    .font(style == .surface ? DSType.footnoteStrong : DSType.detailStrong)
                     .lineLimit(2)
             }
-            .foregroundStyle(foregroundColor)
-            .padding(.horizontal, horizontalPadding)
+            .foregroundStyle(style == .plain ? DSColor.textSecondary : DSColor.textPrimary)
+            .padding(.horizontal, look.inset)
             .padding(.vertical, DSSpacing.xs)
-            .frame(minHeight: visualMinHeight)
-            .background(backgroundView)
+            .frame(minHeight: DSSize.controlCompact)
+            .background {
+                Capsule()
+                    .fill(look.fill)
+                    .strokeBorder(style == .outlined ? DSColor.borderSubtle : .clear, lineWidth: DSSize.hairline)
+            }
             .frame(minHeight: DSSize.minTapTarget)
             .contentShape(Rectangle())
         }
@@ -182,123 +112,50 @@ struct DSSecondaryButton: View {
         .opacity(isDisabled ? 0.45 : 1.0)
     }
 
-    private var labelFont: Font {
+    private var look: (inset: CGFloat, fill: Color) {
         switch style {
-        case .filled, .outlined, .plain: DSType.detailStrong
-        case .surface: DSType.footnoteStrong
-        }
-    }
-
-    private var foregroundColor: Color {
-        switch style {
-        case .filled, .outlined, .surface: DSColor.textPrimary
-        case .plain: DSColor.textSecondary
-        }
-    }
-
-    private var horizontalPadding: CGFloat {
-        switch style {
-        case .filled: 18
-        case .outlined: DSSpacing.lg
-        case .plain: DSSpacing.sm
-        case .surface: DSSpacing.md
-        }
-    }
-
-    private var visualMinHeight: CGFloat {
-        switch style {
-        case .filled, .outlined: DSSize.controlCompact
-        case .plain: DSSize.minTapTarget
-        case .surface: DSSize.controlCompact
-        }
-    }
-
-    @ViewBuilder
-    private var backgroundView: some View {
-        switch style {
-        case .filled:
-            Capsule().fill(DSColor.surfaceSubtle)
-        case .outlined:
-            Capsule().strokeBorder(DSColor.borderSubtle, lineWidth: 1)
-        case .plain:
-            Color.clear
-        case .surface:
-            Capsule().fill(DSColor.surface)
+        case .filled: (DSSize.compactInset, DSColor.surfaceSubtle)
+        case .outlined: (DSSpacing.lg, .clear)
+        case .plain: (DSSpacing.sm, .clear)
+        case .surface: (DSSpacing.md, DSColor.surface)
         }
     }
 }
 
-// MARK: - Filter Chip
-
-/// Selectable horizontal filter chip (`All`, `Running 2`, `Needs you 2`, `Archived`).
-/// Renders as a 32pt visual capsule inside a 44pt minimum tap region.
+/// A chip that filters a list. A count of zero isn't shown.
 struct DSFilterChip: View {
     enum CountTone {
-        case accent
-        case warning
-        case neutral
-
-        var color: Color {
-            switch self {
-            case .accent: DSColor.accent
-            case .warning: DSColor.statusNeedsYouText
-            case .neutral: DSColor.textSecondary
-            }
-        }
+        case accent, warning
     }
 
     let title: String
-    let count: Int?
-    let countTone: CountTone
+    var count = 0
+    var countTone = CountTone.accent
     let isSelected: Bool
     let action: () -> Void
-
-    init(
-        _ title: String,
-        count: Int? = nil,
-        countTone: CountTone = .accent,
-        isSelected: Bool,
-        action: @escaping () -> Void
-    ) {
-        self.title = title
-        self.count = count
-        self.countTone = countTone
-        self.isSelected = isSelected
-        self.action = action
-    }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: DSSpacing.sm) {
                 Text(title)
-                    .font(DSType.detailStrong)
                     .foregroundStyle(isSelected ? DSColor.textOnInverted : DSColor.textPrimary)
-
-                if let count, count > 0 {
+                if count > 0 {
                     Text("\(count)")
-                        .font(DSType.detailStrong)
                         .monospacedDigit()
-                        .foregroundStyle(isSelected ? DSColor.textOnInverted : countTone.color)
+                        .foregroundStyle(isSelected ? DSColor.textOnInverted : countColor)
                 }
             }
+            .font(DSType.detailStrong)
             .lineLimit(1)
-            .padding(.horizontal, DSSpacing.md)
-            .padding(.vertical, DSSpacing.xs)
-            .frame(minHeight: DSSize.controlCompact)
-            .background(isSelected ? DSColor.invertedSurface : DSColor.surfaceSubtle, in: Capsule())
-            .frame(minHeight: DSSize.minTapTarget)
-            .contentShape(Rectangle())
+            .modifier(ChipShape(fill: isSelected ? DSColor.invertedSurface : DSColor.surfaceSubtle))
         }
         .buttonStyle(DSPressButtonStyle())
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityLabel(accessibilityLabel)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityLabel(count > 0 ? "\(title), \(count)" : title)
     }
 
-    private var accessibilityLabel: String {
-        if let count, count > 0 {
-            return "\(title), \(count)"
-        }
-        return title
+    private var countColor: Color {
+        countTone == .accent ? DSColor.accent : DSColor.statusNeedsYouText
     }
 }
 
@@ -320,86 +177,45 @@ struct DSFilterChipBar<Chips: View>: View {
     }
 }
 
-// MARK: - Dropdown / Metadata Chip
-
-/// Tappable pill chip with optional leading icon, optional secondary label, and trailing chevron
-/// (`cloud-swe ⌄`, `Opus 5.6 Medium ⌄`, `Changes ⌄`, `retry-429 → origin/main ⌄`).
+/// A chip that opens a choice. Without an action it is only drawn, as the label of a `Menu`.
 struct DSDropdownChip: View {
     enum Surface {
-        /// Translucent control fill inside the composer (`surfaceControl`).
+        /// Inside the composer.
         case control
-        /// Screen-background pill inside sheets (`New chat`).
-        case background
-        /// Elevated card surface pill (`Changes` scope/ref selectors).
+        /// Over the screen's background.
         case surface
-
-        var fill: Color {
-            switch self {
-            case .control: DSColor.surfaceControl
-            case .background: DSColor.background
-            case .surface: DSColor.surface
-            }
-        }
     }
 
     let title: String
-    let secondaryTitle: String?
-    let systemImage: String?
-    let iconColor: Color
-    let isMonospaced: Bool
-    let showsChevron: Bool
-    let surface: Surface
-    let action: () -> Void
-
-    init(
-        _ title: String,
-        secondaryTitle: String? = nil,
-        systemImage: String? = nil,
-        iconColor: Color = DSColor.textPrimary,
-        isMonospaced: Bool = false,
-        showsChevron: Bool = true,
-        surface: Surface = .control,
-        action: @escaping () -> Void
-    ) {
-        self.title = title
-        self.secondaryTitle = secondaryTitle
-        self.systemImage = systemImage
-        self.iconColor = iconColor
-        self.isMonospaced = isMonospaced
-        self.showsChevron = showsChevron
-        self.surface = surface
-        self.action = action
-    }
+    var secondaryTitle: String?
+    var systemImage: String?
+    var isMonospaced = false
+    var showsChevron = true
+    var surface = Surface.control
+    var action: (() -> Void)?
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: DSSpacing.sm) {
-                if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(iconColor)
-                        .accessibilityHidden(true)
-                }
-
-                label
-                    .lineLimit(1)
-
-                if showsChevron {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(DSColor.textTertiary)
-                        .accessibilityHidden(true)
-                }
-            }
-            .padding(.horizontal, DSSpacing.md)
-            .padding(.vertical, DSSpacing.xs)
-            .frame(minHeight: DSSize.controlCompact)
-            .background(surface.fill, in: Capsule())
-            .frame(minHeight: DSSize.minTapTarget)
-            .contentShape(Rectangle())
+        if let action {
+            Button(action: action) { chip }
+                .buttonStyle(DSPressButtonStyle())
+                .accessibilityLabel(secondaryTitle.map { "\(title) \($0)" } ?? title)
+        } else {
+            chip
         }
-        .buttonStyle(DSPressButtonStyle())
-        .accessibilityLabel(secondaryTitle.map { "\(title) \($0)" } ?? title)
+    }
+
+    private var chip: some View {
+        HStack(spacing: DSSpacing.sm) {
+            if let systemImage {
+                DSSymbol(name: systemImage, size: 13, tint: DSColor.textPrimary)
+            }
+            label
+                .lineLimit(1)
+            if showsChevron {
+                DSSymbol(name: "chevron.down", size: 10, weight: .bold, tint: DSColor.textTertiary)
+            }
+        }
+        .modifier(ChipShape(fill: surface == .control ? DSColor.surfaceControl : DSColor.surface))
     }
 
     /// One text, so a label too long for its place shrinks evenly, and the title is the last to be cut.
@@ -410,5 +226,20 @@ struct DSDropdownChip: View {
         guard let secondaryTitle else { return title }
         let secondary = Text(secondaryTitle).font(DSType.detail).foregroundStyle(DSColor.textSecondary)
         return Text("\(title) \(secondary)")
+    }
+}
+
+/// A 36pt capsule in a 44pt tap region.
+struct ChipShape: ViewModifier {
+    let fill: Color
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, DSSpacing.md)
+            .padding(.vertical, DSSpacing.xs)
+            .frame(minHeight: DSSize.controlCompact)
+            .background(fill, in: Capsule())
+            .frame(minHeight: DSSize.minTapTarget)
+            .contentShape(Rectangle())
     }
 }

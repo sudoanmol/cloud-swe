@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Docked question card, built on `DSDockedRequestCard`. Supports single- and multi-select
-/// options, option previews, "Something else…" free text, optional notes, multi-question paging, and decline.
+/// The docked card of one question: its options with their previews, "Something else…", an optional note, and a page
+/// for each part when it has several.
 struct QuestionRequestCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -9,356 +9,195 @@ struct QuestionRequestCard: View {
     let question: Question
     let model: RequestsModel
 
-    @State private var expandedPreviewOptions: Set<String> = []
+    @State private var openPreviews: Set<String> = []
     /// The field being typed into, named by its accessibility label.
     @FocusState private var typing: String?
 
+    private var draft: QuestionDraft { model.questionDraft(for: question) }
+    private var submission: RequestSubmission { model.submission(for: question.id) }
+    private var isSending: Bool { submission.isSending }
+    private var page: Int { draft.pageIndex }
+    private var pageCount: Int { question.questions.count }
+    private var item: QuestionItem { question.questions[page] }
+    private var itemDraft: QuestionItemDraft { draft.items[page] }
+
     var body: some View {
-        let draft = model.questionDraft(for: question)
-        let submission = model.submission(for: question.id)
-        let isSending = submission.isSending
-        let itemIndex = min(draft.pageIndex, max(0, question.questions.count - 1))
-
-        if question.questions.indices.contains(itemIndex) {
-            let currentItem = question.questions[itemIndex]
-            let itemDraft = draft.items.indices.contains(itemIndex) ? draft.items[itemIndex] : QuestionItemDraft()
-
-            DSDockedRequestCard(
-                kicker: currentItem.header,
-                kickerSystemImage: "questionmark.circle",
-                title: currentItem.question,
-                pager: question.questions.count > 1
-                    ? .init(
-                        currentIndex: draft.pageIndex,
-                        totalCount: question.questions.count,
-                        onPrevious: (!isSending && draft.pageIndex > 0) ? { movePage(by: -1) } : nil,
-                        onNext: (!isSending && draft.pageIndex + 1 < question.questions.count) ? { movePage(by: 1) } : nil
-                    )
-                    : nil
-            ) {
-                VStack(alignment: .leading, spacing: DSSpacing.sm) {
-                    BoundedCardScrollView(maxHeight: dynamicTypeSize.isAccessibilitySize ? 280 : 340) {
-                        VStack(alignment: .leading, spacing: DSSpacing.sm) {
-                            optionsList(item: currentItem, itemIndex: itemIndex, itemDraft: itemDraft, isSending: isSending)
-                            somethingElseField(item: currentItem, itemIndex: itemIndex, itemDraft: itemDraft, isSending: isSending)
-                            if draft.isNotesExpanded || hasNotesText(draft: draft, itemDraft: itemDraft) {
-                                notesFields(itemIndex: itemIndex, itemDraft: itemDraft, draft: draft, isSending: isSending)
-                            }
+        RequestCard(
+            kicker: item.header,
+            kickerSystemImage: "questionmark.circle",
+            title: item.question,
+            pager: .init(
+                currentIndex: page, totalCount: pageCount,
+                onPrevious: !isSending && page > 0 ? { edit { $0.pageIndex -= 1 } } : nil,
+                onNext: !isSending && page + 1 < pageCount ? { edit { $0.pageIndex += 1 } } : nil)
+        ) {
+            VStack(alignment: .leading, spacing: DSSpacing.sm) {
+                BoundedCardScrollView(maxHeight: dynamicTypeSize.isAccessibilitySize ? 280 : 340) {
+                    VStack(alignment: .leading, spacing: DSSpacing.sm) {
+                        ForEach(item.options.indices, id: \.self) { option($0) }
+                        somethingElseField
+                        if draft.isNotesExpanded || itemDraft.notes.trimmedOrNil != nil
+                            || draft.globalNote.trimmedOrNil != nil
+                        {
+                            notesFields
                         }
-                    }
-
-                    if model.isWaitingForConnection(question.id) {
-                        DSBannerCard("No connection. Sending again…", style: .compact(systemImage: "wifi.slash"))
-                    }
-
-                    if let errorMessage = submission.errorMessage {
-                        DSBannerCard(errorMessage, style: .error(systemImage: "exclamationmark.triangle"))
                     }
                 }
-            } footer: {
-                footer(draft: draft, currentItem: currentItem, itemDraft: itemDraft, submission: submission)
+                RequestCardStatus(submission: submission, isWaiting: model.isWaitingForConnection(question.id))
             }
-            .accessibilityElement(children: .contain)
-            .preference(key: DockTypingKey.self, value: typing != nil)
+        } footer: {
+            footer
         }
+        .accessibilityElement(children: .contain)
+        .preference(key: DockTypingKey.self, value: typing != nil)
     }
 
-    // MARK: - Pager
-
-    private func movePage(by delta: Int) {
+    private func edit(_ change: (inout QuestionDraft) -> Void) {
         withAnimation(DSMotion.adaptive(DSMotion.snappy, reduceMotion: reduceMotion)) {
-            model.updateQuestionDraft(for: question) { draft in
-                let next = draft.pageIndex + delta
-                draft.pageIndex = min(max(0, next), max(0, question.questions.count - 1))
-            }
+            model.updateQuestionDraft(for: question, change)
         }
     }
 
-    // MARK: - Options
+    // MARK: Options
 
-    @ViewBuilder
-    private func optionsList(
-        item: QuestionItem,
-        itemIndex: Int,
-        itemDraft: QuestionItemDraft,
-        isSending: Bool
-    ) -> some View {
-        ForEach(Array(item.options.enumerated()), id: \.offset) { optionIndex, option in
-            let isSelected = itemDraft.selectedOptionIndexes.contains(optionIndex)
-            let previewKey = "\(itemIndex):\(optionIndex)"
-            let hasPreview = option.preview.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
-            let showsPreview = hasPreview && (isSelected || expandedPreviewOptions.contains(previewKey))
+    private func option(_ index: Int) -> some View {
+        let option = item.options[index]
+        let isSelected = itemDraft.selectedOptionIndexes.contains(index)
+        let preview = option.preview.flatMap { $0.trimmedOrNil == nil ? nil : $0 }
+        let key = "\(page):\(index)"
 
-            QuestionOptionRow(
-                option: option,
-                multiSelect: item.multiSelect,
-                isSelected: isSelected,
-                showsPreview: showsPreview,
-                isDisabled: isSending,
-                onSelect: {
-                    withAnimation(DSMotion.adaptive(DSMotion.snappy, reduceMotion: reduceMotion)) {
-                        model.updateQuestionDraft(for: question) { draft in
-                            draft.toggleOption(optionIndex, for: item, at: itemIndex)
-                        }
-                    }
-                },
-                onTogglePreview: hasPreview ? {
-                    withAnimation(DSMotion.adaptive(DSMotion.snappy, reduceMotion: reduceMotion)) {
-                        if expandedPreviewOptions.contains(previewKey) {
-                            expandedPreviewOptions.remove(previewKey)
-                        } else {
-                            expandedPreviewOptions.insert(previewKey)
-                        }
-                    }
-                } : nil
-            )
-        }
-    }
-
-    // MARK: - Something else…
-
-    private func somethingElseField(
-        item: QuestionItem,
-        itemIndex: Int,
-        itemDraft: QuestionItemDraft,
-        isSending: Bool
-    ) -> some View {
-        let isActive = itemDraft.trimmedCustomText != nil
-        let binding = Binding<String>(
-            get: { model.questionDraft(for: question).items[itemIndex].customText },
-            set: { newValue in
-                model.updateQuestionDraft(for: question) { draft in
-                    draft.setCustomText(newValue, for: item, at: itemIndex)
+        return QuestionOptionRow(
+            option: option,
+            multiSelect: item.multiSelect,
+            isSelected: isSelected,
+            preview: isSelected || openPreviews.contains(key) ? preview : nil,
+            onSelect: { edit { $0.toggleOption(index, for: item, at: page) } },
+            onTogglePreview: preview == nil || isSelected ? nil : {
+                withAnimation(DSMotion.adaptive(DSMotion.snappy, reduceMotion: reduceMotion)) {
+                    openPreviews.formSymmetricDifference([key])
                 }
             }
         )
+        .disabled(isSending)
+        .opacity(isSending ? 0.6 : 1)
+    }
+
+    // MARK: Typed answers
+
+    private var somethingElseField: some View {
+        let isActive = itemDraft.customText.trimmedOrNil != nil
+        let shape = RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
+        let text = Binding {
+            itemDraft.customText
+        } set: { text in
+            model.updateQuestionDraft(for: question) { $0.setCustomText(text, for: item, at: page) }
+        }
 
         return VStack(alignment: .leading, spacing: DSSpacing.xs) {
-            HStack(alignment: .center, spacing: DSSpacing.sm) {
-                Image(systemName: "pencil.line")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(isActive ? DSColor.accent : DSColor.iconMuted)
-                    .accessibilityHidden(true)
-
-                TextField(
-                    "",
-                    text: binding,
-                    prompt: Text("Something else…").foregroundStyle(DSColor.textPlaceholder),
-                    axis: .vertical
-                )
-                    .font(DSType.body)
-                    .foregroundStyle(DSColor.textPrimary)
-                    .lineLimit(1...4)
-                    .disabled(isSending)
-                    .focused($typing, equals: "Something else")
-                    .accessibilityLabel("Something else")
+            HStack(spacing: DSSpacing.sm) {
+                DSSymbol(
+                    name: "pencil.line", size: 15, weight: .medium, tint: isActive ? DSColor.accent : DSColor.iconMuted)
+                field("Something else…", text: text, label: "Something else", lines: 4)
             }
-            .padding(.horizontal, DSSpacing.md)
-            .padding(.vertical, DSSpacing.md)
+            .padding(DSSpacing.md)
             .frame(minHeight: DSSize.fieldHeight)
-            .background(
-                isActive ? DSColor.accentSoft : DSColor.surfaceSubtle,
-                in: RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
-                    .strokeBorder(isActive ? DSColor.accent : .clear, lineWidth: 1.5)
-            }
+            .background(isActive ? DSColor.accentSoft : DSColor.surfaceSubtle, in: shape)
+            .overlay { shape.strokeBorder(isActive ? DSColor.accent : .clear, lineWidth: 1.5) }
 
-            if itemDraft.customText.utf16.count > QuestionLimits.answer {
-                Text("Answer must be \(QuestionLimits.answer) characters or fewer.")
-                    .font(DSType.footnote)
-                    .foregroundStyle(DSColor.statusError)
-            }
+            problem(itemDraft.answerProblem)
         }
     }
 
-    // MARK: - Optional Notes
-
-    private func hasNotesText(draft: QuestionDraft, itemDraft: QuestionItemDraft) -> Bool {
-        itemDraft.trimmedNotes != nil || !draft.globalNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private func notesFields(
-        itemIndex: Int,
-        itemDraft: QuestionItemDraft,
-        draft: QuestionDraft,
-        isSending: Bool
-    ) -> some View {
-        let noteBinding = Binding<String>(
-            get: { model.questionDraft(for: question).items[itemIndex].notes },
-            set: { newValue in
-                model.updateQuestionDraft(for: question) { draft in
-                    draft.items[itemIndex].notes = newValue
-                }
-            }
-        )
-
-        let globalBinding = Binding<String>(
-            get: { model.questionDraft(for: question).globalNote },
-            set: { newValue in
-                model.updateQuestionDraft(for: question) { draft in
-                    draft.globalNote = newValue
-                }
-            }
-        )
-
-        return VStack(alignment: .leading, spacing: DSSpacing.sm) {
+    private var notesFields: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
             noteField(
-                placeholder: question.questions.count > 1 ? "Note for this question (optional)" : "Note (optional)",
-                text: noteBinding,
-                accessibilityLabel: "Optional note",
-                isDisabled: isSending
-            )
+                pageCount > 1 ? "Note for this question (optional)" : "Note (optional)", \.items[page].notes,
+                label: "Optional note")
+            problem(itemDraft.noteProblem)
 
-            if itemDraft.notes.utf16.count > QuestionLimits.note {
-                Text("Note must be \(QuestionLimits.note) characters or fewer.")
-                    .font(DSType.footnote)
-                    .foregroundStyle(DSColor.statusError)
-            }
-
-            if question.questions.count > 1 {
+            if pageCount > 1 {
                 noteField(
-                    placeholder: "Note for all questions (optional)",
-                    text: globalBinding,
-                    accessibilityLabel: "Optional note for all questions",
-                    isDisabled: isSending
-                )
-
-                if draft.globalNote.utf16.count > QuestionLimits.note {
-                    Text("Note must be \(QuestionLimits.note) characters or fewer.")
-                        .font(DSType.footnote)
-                        .foregroundStyle(DSColor.statusError)
-                }
+                    "Note for all questions (optional)", \.globalNote, label: "Optional note for all questions")
+                problem(QuestionItemDraft.noteProblem(draft.globalNote))
             }
         }
     }
 
     private func noteField(
-        placeholder: String,
-        text: Binding<String>,
-        accessibilityLabel: String,
-        isDisabled: Bool
+        _ placeholder: String, _ note: WritableKeyPath<QuestionDraft, String>, label: String
     ) -> some View {
+        let text = Binding {
+            draft[keyPath: note]
+        } set: { text in
+            model.updateQuestionDraft(for: question) { $0[keyPath: note] = text }
+        }
+        return field(placeholder, text: text, label: label, lines: 3)
+            .padding(DSSpacing.md)
+            .frame(minHeight: DSSize.minTapTarget)
+            .background(DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous))
+    }
+
+    private func field(_ placeholder: String, text: Binding<String>, label: String, lines: Int) -> some View {
         TextField("", text: text, prompt: Text(placeholder).foregroundStyle(DSColor.textPlaceholder), axis: .vertical)
             .font(DSType.body)
             .foregroundStyle(DSColor.textPrimary)
-            .lineLimit(1...3)
-            .disabled(isDisabled)
-            .focused($typing, equals: accessibilityLabel)
-            .padding(.horizontal, DSSpacing.md)
-            .padding(.vertical, DSSpacing.md)
-            .frame(minHeight: DSSize.minTapTarget)
-            .background(DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous))
-            .accessibilityLabel(accessibilityLabel)
+            .lineLimit(1...lines)
+            .disabled(isSending)
+            .focused($typing, equals: label)
+            .accessibilityLabel(label)
     }
 
-    // MARK: - Footer
-
     @ViewBuilder
-    private func footer(
-        draft: QuestionDraft,
-        currentItem: QuestionItem,
-        itemDraft: QuestionItemDraft,
-        submission: RequestSubmission
-    ) -> some View {
-        let isSending = submission.isSending
-        let isDeclining = submission == .sending(.decline)
-        let isSubmittingAnswer = submission == .sending(.answer)
-        let isLastPage = draft.pageIndex + 1 >= question.questions.count
-        let currentValid = itemDraft.isValid(for: currentItem)
-        let allValid = draft.allValid(for: question)
+    private func problem(_ words: String?) -> some View {
+        if let words {
+            Text(words)
+                .font(DSType.footnote)
+                .foregroundStyle(DSColor.statusError)
+        }
+    }
 
-        let primaryTitle = (isLastPage && allValid) || (question.questions.count == 1) ? "Answer" : "Next"
-        let primaryDisabled = isSending || !currentValid
-        let primaryAction: () -> Void = {
-            if isLastPage && allValid {
+    // MARK: Footer
+
+    private var footer: some View {
+        let isLastPage = page + 1 == pageCount
+        let isReady = draft.allValid(for: question)
+
+        return RequestCardFooter(
+            title: (isLastPage && isReady) || pageCount == 1 ? "Answer" : "Next",
+            submission: submission,
+            isDisabled: !itemDraft.isValid(for: item)
+        ) {
+            if !isLastPage {
+                edit { $0.pageIndex += 1 }
+            } else if isReady {
                 model.submitQuestion(question)
-            } else if !isLastPage {
-                movePage(by: 1)
             } else if let missing = draft.firstUnansweredIndex(for: question) {
-                withAnimation(DSMotion.adaptive(DSMotion.snappy, reduceMotion: reduceMotion)) {
-                    model.updateQuestionDraft(for: question) { $0.pageIndex = missing }
-                }
+                edit { $0.pageIndex = missing }
             }
-        }
-
-        let hasAnyNote = draft.items.contains { $0.trimmedNotes != nil }
-            || !draft.globalNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: DSSpacing.sm) {
-                DSPrimaryButton(
-                    primaryTitle,
-                    style: .accent,
-                    size: .regular,
-                    fullWidth: true,
-                    isLoading: isSubmittingAnswer,
-                    isDisabled: primaryDisabled,
-                    action: primaryAction
-                )
-                HStack(spacing: DSSpacing.sm) {
-                    declineButton(isSending: isSending, isDeclining: isDeclining)
-                    Spacer(minLength: DSSpacing.sm)
-                    noteToggleButton(isExpanded: draft.isNotesExpanded, hasAnyNote: hasAnyNote, isDisabled: isSending)
-                }
-            }
-        } else {
-            HStack(spacing: DSSpacing.sm) {
-                declineButton(isSending: isSending, isDeclining: isDeclining)
-                noteToggleButton(isExpanded: draft.isNotesExpanded, hasAnyNote: hasAnyNote, isDisabled: isSending)
-                Spacer(minLength: DSSpacing.sm)
-                DSPrimaryButton(
-                    primaryTitle,
-                    style: .accent,
-                    size: .regular,
-                    isLoading: isSubmittingAnswer,
-                    isDisabled: primaryDisabled,
-                    action: primaryAction
-                )
-            }
+        } onDecline: {
+            model.declineQuestion(question)
+        } extra: {
+            noteToggle
         }
     }
 
-    @ViewBuilder
-    private func declineButton(isSending: Bool, isDeclining: Bool) -> some View {
-        if isDeclining {
-            HStack(spacing: DSSpacing.sm) {
-                ProgressView()
-                    .tint(DSColor.textSecondary)
-                Text("Declining…")
-                    .font(DSType.detail)
-                    .foregroundStyle(DSColor.textSecondary)
-            }
-            .frame(minHeight: DSSize.minTapTarget)
-            .padding(.horizontal, DSSpacing.sm)
-        } else {
-            DSSecondaryButton("Decline", style: .plain, isDisabled: isSending) {
-                model.declineQuestion(question)
-            }
-        }
-    }
-
-    private func noteToggleButton(isExpanded: Bool, hasAnyNote: Bool, isDisabled: Bool) -> some View {
-        Button {
-            withAnimation(DSMotion.adaptive(DSMotion.snappy, reduceMotion: reduceMotion)) {
-                model.updateQuestionDraft(for: question) { $0.isNotesExpanded.toggle() }
-            }
+    private var noteToggle: some View {
+        let hasNote = draft.globalNote.trimmedOrNil != nil || draft.items.contains { $0.notes.trimmedOrNil != nil }
+        return Button {
+            edit { $0.isNotesExpanded.toggle() }
         } label: {
-            Image(systemName: hasAnyNote ? "note.text" : "note.text.badge.plus")
+            Image(systemName: hasNote ? "note.text" : "note.text.badge.plus")
                 .font(.system(size: 16, weight: .medium))
-                .foregroundStyle((isExpanded || hasAnyNote) ? DSColor.accentText : DSColor.iconMuted)
+                .foregroundStyle(draft.isNotesExpanded || hasNote ? DSColor.accentText : DSColor.iconMuted)
                 .frame(width: DSSize.minTapTarget, height: DSSize.minTapTarget)
                 .contentShape(Rectangle())
         }
         .buttonStyle(DSPressButtonStyle())
-        .disabled(isDisabled)
-        .opacity(isDisabled ? 0.45 : 1)
-        .accessibilityLabel(hasAnyNote ? "Edit note" : (isExpanded ? "Hide note" : "Add note"))
+        .disabled(isSending)
+        .opacity(isSending ? 0.45 : 1)
+        .accessibilityLabel(hasNote ? "Edit note" : draft.isNotesExpanded ? "Hide note" : "Add note")
     }
 }
-
-// MARK: - Option Row
 
 private struct QuestionOptionRow: View {
     /// The radio or checkbox: the preview and its toggle start past it, under the option's label.
@@ -367,12 +206,15 @@ private struct QuestionOptionRow: View {
     let option: QuestionItem.Option
     let multiSelect: Bool
     let isSelected: Bool
-    let showsPreview: Bool
-    let isDisabled: Bool
+    /// The preview while it shows.
+    let preview: String?
     let onSelect: () -> Void
+    /// Nil without a preview, and for a selected option, whose preview always shows.
     let onTogglePreview: (() -> Void)?
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
+
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
             Button(action: onSelect) {
                 HStack(alignment: .top, spacing: DSSpacing.md) {
@@ -383,28 +225,23 @@ private struct QuestionOptionRow: View {
                         Text(option.label)
                             .font(DSType.bodyStrong)
                             .foregroundStyle(DSColor.textPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        if !option.description.isEmpty {
-                            Text(formattedDescription(option.description))
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                        if !option.description.isEmpty { description }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(isDisabled)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
             .accessibilityHint(multiSelect ? "Double tap to toggle" : "")
 
-            if let onTogglePreview, !isSelected {
+            if let onTogglePreview {
                 Button(action: onTogglePreview) {
                     Label(
-                        showsPreview ? "Hide preview" : "Show preview",
-                        systemImage: showsPreview ? "chevron.up" : "chevron.down"
+                        preview == nil ? "Show preview" : "Hide preview",
+                        systemImage: preview == nil ? "chevron.down" : "chevron.up"
                     )
                     .font(DSType.footnoteStrong)
                     .foregroundStyle(DSColor.accentText)
@@ -412,44 +249,31 @@ private struct QuestionOptionRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(isDisabled)
                 .padding(.leading, Self.indicatorSize + DSSpacing.md)
                 .padding(.vertical, -DSSpacing.sm)
             }
 
-            if showsPreview, let preview = option.preview {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    Text(preview)
-                        .font(DSType.codeSmall)
-                        .foregroundStyle(DSColor.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(DSSpacing.md)
+            if let preview { previewBox(preview) }
+        }
+        .padding(DSSpacing.md)
+        .background(isSelected ? DSColor.accentSoft : DSColor.surfaceSubtle, in: shape)
+        .overlay { shape.strokeBorder(isSelected ? DSColor.accent : .clear, lineWidth: 1.5) }
+    }
+
+    private func previewBox(_ preview: String) -> some View {
+        let shape = RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            Text(preview)
+                .font(DSType.codeSmall)
+                .foregroundStyle(DSColor.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    DSColor.surface,
-                    in: RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
-                )
-                .overlay {
-                    RoundedRectangle(cornerRadius: DSRadius.control, style: .continuous)
-                        .strokeBorder(DSColor.separatorSubtle, lineWidth: DSSize.hairline)
-                }
-                .padding(.leading, Self.indicatorSize + DSSpacing.md)
-                .accessibilityLabel("Preview: \(preview)")
-            }
         }
-        .padding(.vertical, DSSpacing.md)
-        .padding(.horizontal, DSSpacing.md)
-        .background(
-            isSelected ? DSColor.accentSoft : DSColor.surfaceSubtle,
-            in: RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
-                .strokeBorder(isSelected ? DSColor.accent : .clear, lineWidth: 1.5)
-        }
-        .opacity(isDisabled ? 0.6 : 1)
+        .padding(DSSpacing.md)
+        .background(DSColor.surface, in: shape)
+        .overlay { shape.strokeBorder(DSColor.separatorSubtle, lineWidth: DSSize.hairline) }
+        .padding(.leading, Self.indicatorSize + DSSpacing.md)
+        .accessibilityLabel("Preview: \(preview)")
     }
 
     private var indicator: some View {
@@ -457,9 +281,7 @@ private struct QuestionOptionRow: View {
         return ZStack {
             if isSelected {
                 shape.fill(DSColor.accent)
-                Image(systemName: "checkmark")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(DSColor.textOnAccent)
+                DSSymbol(name: "checkmark", size: 11, weight: .bold, tint: DSColor.textOnAccent)
             } else {
                 shape.strokeBorder(DSColor.controlTrack, lineWidth: 1.8)
             }
@@ -468,24 +290,10 @@ private struct QuestionOptionRow: View {
         .accessibilityHidden(true)
     }
 
-    /// Highlights a leading "Recommended." label in the accent colour.
-    private func formattedDescription(_ text: String) -> AttributedString {
-        let prefix = "Recommended."
-        if text.hasPrefix(prefix) {
-            var lead = AttributedString(prefix)
-            lead.font = DSType.detailStrong
-            lead.foregroundColor = DSColor.accentText
-
-            var rest = AttributedString(String(text.dropFirst(prefix.count)))
-            rest.font = DSType.detail
-            rest.foregroundColor = DSColor.textSecondary
-
-            return lead + rest
-        }
-
-        var plain = AttributedString(text)
-        plain.font = DSType.detail
-        plain.foregroundColor = DSColor.textSecondary
-        return plain
+    /// With a leading "Recommended." in the accent colour.
+    private var description: Text {
+        let lead = option.description.hasPrefix("Recommended.") ? "Recommended." : ""
+        let rest = Text(option.description.dropFirst(lead.count)).font(DSType.detail).foregroundStyle(DSColor.textSecondary)
+        return Text("\(Text(lead).font(DSType.detailStrong).foregroundStyle(DSColor.accentText))\(rest)")
     }
 }

@@ -26,6 +26,16 @@ struct RepoChoiceTests {
         #expect(RepoChoice(pasted: text) == nil)
     }
 
+    @Test func recentListsEachChatsRepositoryOnceNewestFirst() {
+        let recent = RepoChoice.recent(from: [
+            Sample.summary(title: "a", repo: "sudoanmol/old", updatedAt: Sample.ago(days: 3)),
+            Sample.summary(title: "b", repo: nil),
+            Sample.summary(title: "c", repo: "sudoanmol/cloud-swe", updatedAt: Sample.ago(days: 2)),
+            Sample.summary(title: "d", repo: "SudoAnmol/Cloud-SWE", updatedAt: Sample.ago(days: 1)),
+        ])
+        #expect(recent.map(\.name) == ["SudoAnmol/Cloud-SWE", "sudoanmol/old"])
+    }
+
     @Test func branchRulesValidateNames() {
         for valid in ["main", "release/2.0", "t3/ios-new-chat", "v1.2_x", "_wip"] {
             #expect(BranchRules.isValid(valid), "expected valid: \(valid)")

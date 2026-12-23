@@ -1,7 +1,7 @@
 import Foundation
 
 /// The image types the server takes. An upload's `Content-Type` is one of these; responses read it through `Open`.
-nonisolated enum ImageMediaType: String, Hashable, Sendable, Codable, CaseIterable {
+nonisolated enum ImageMediaType: String, Hashable, Sendable, Codable {
     case png = "image/png"
     case jpeg = "image/jpeg"
     case gif = "image/gif"
@@ -17,14 +17,14 @@ nonisolated enum AttachmentLimits {
 }
 
 /// The answer to `PUT …/attachments/:attachmentId` and `…/original`: 201, or 200 when a retry finds it stored.
-nonisolated struct Attachment: Hashable, Sendable, Codable, Identifiable {
+nonisolated struct Attachment: Hashable, Sendable, Decodable, Identifiable {
     let id: AttachmentID
     let mediaType: Open<ImageMediaType>
     let bytes: Int
 }
 
 /// An image in a message or a tool's result. Its bytes are at `GET …/attachments/:attachmentId`.
-nonisolated struct ImageRef: Hashable, Sendable, Codable {
+nonisolated struct ImageRef: Hashable, Sendable, Decodable {
     let attachmentId: AttachmentID
     let mediaType: Open<ImageMediaType>
 }

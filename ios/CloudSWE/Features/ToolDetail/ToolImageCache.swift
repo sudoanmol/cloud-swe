@@ -30,7 +30,7 @@ final class ToolImageCache {
         if let image = images.object(forKey: key) { return image }
         let bytes = try await service.attachment(ref.attachmentId, in: session, original: false)
         guard let image = await Self.downsample(bytes.data, shorterSide: shorterSide) else {
-            throw ToolImageError.unreadable
+            throw URLError(.cannotDecodeContentData)
         }
         images.setObject(image, forKey: key, cost: Int(image.size.width * image.size.height) * 4)
         return image
@@ -42,9 +42,18 @@ final class ToolImageCache {
     }
 }
 
-/// The bytes were not an image this phone can draw.
-nonisolated enum ToolImageError: Error, Equatable {
-    case unreadable
+/// Decodes an image straight to the size it will be drawn at. A model copy can be 2,576 px (about 26 MB decoded), and
+/// a 56 pt thumbnail needs a few hundred pixels of it.
+nonisolated enum ImageDownsampler {
+    /// The image, scaled down so its shorter side is about `shorterSide` pixels, never up: a thumbnail fills a square
+    /// and a detail view its width, so a tall screenshot limited by its longer side would be stretched blurry.
+    /// Nil when the bytes aren't an image. Runs on the calling thread: call it off the main actor.
+    static func downsample(_ data: Data, shorterSide: Int) -> UIImage? {
+        guard let image = UIImage(data: data) else { return nil }
+        let scale = CGFloat(shorterSide) / min(image.size.width, image.size.height)
+        guard scale < 1 else { return image.preparingForDisplay() }
+        return image.preparingThumbnail(of: image.size.applying(CGAffineTransform(scaleX: scale, y: scale)))
+    }
 }
 
 /// One image a tool returned: its placeholder keeps the row's height steady until the bytes arrive.
@@ -70,33 +79,20 @@ struct ToolImageView: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
-            } else if failed {
-                VStack(spacing: DSSpacing.sm) {
-                    Image(systemName: "photo.badge.exclamationmark")
-                        .font(.system(size: 22, weight: .regular))
-                        .accessibilityHidden(true)
-                    Text("Couldn't load this image")
-                        .font(DSType.footnote)
-                }
-                .foregroundStyle(DSColor.textSecondary)
-                .frame(maxWidth: .infinity)
-                .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                .background(DSColor.surfaceSubtle, in: RoundedRectangle(cornerRadius: DSRadius.block))
             } else {
-                RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
-                    .fill(DSColor.surfaceSubtle)
+                DSColor.surfaceSubtle
                     .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                    .overlay { ProgressView() }
+                    .overlay { if failed { failure } else { ProgressView() } }
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous))
+        .clipShape(.rect(cornerRadius: DSRadius.block, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: DSRadius.block, style: .continuous)
                 .strokeBorder(DSColor.separator, lineWidth: DSSize.hairline)
         }
         .accessibilityLabel("Image the tool returned")
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .task(id: LoadKey(id: ref.attachmentId, pixels: pixels, cache: cache.map(ObjectIdentifier.init))) {
+        .task(id: pixels) {
             guard let cache, pixels > 0 else { return }
             do {
                 image = try await cache.image(ref, shorterSide: pixels)
@@ -106,11 +102,13 @@ struct ToolImageView: View {
             }
         }
     }
-}
 
-/// What a load depends on. The sheet makes its cache when it appears, so an image asks again once the cache is there.
-private struct LoadKey: Hashable {
-    let id: AttachmentID
-    let pixels: Int
-    let cache: ObjectIdentifier?
+    private var failure: some View {
+        VStack(spacing: DSSpacing.sm) {
+            DSSymbol(name: "photo.badge.exclamationmark", size: 22, weight: .regular)
+            Text("Couldn't load this image")
+                .font(DSType.footnote)
+        }
+        .foregroundStyle(DSColor.textSecondary)
+    }
 }

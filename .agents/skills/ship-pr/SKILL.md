@@ -14,7 +14,7 @@ At any step, if you need a question answered or a requirement clarified, ask the
 
 Treat the arguments as the task. If they are missing or too vague to act on, ask what to build and stop until the user answers. Do not invent work.
 
-Check the task against the immediate priorities in `docs/mvp.md`. If it is V1 or backlog work that isn't yet prioritized, ask before starting.
+If the task is an issue in Linear's Backlog, ask before starting: it was parked on purpose.
 
 ## 2. Prepare the worktree
 
@@ -25,17 +25,17 @@ Check the task against the immediate priorities in `docs/mvp.md`. If it is V1 or
   cp "$(git worktree list --porcelain | awk 'NR==1 {print $2}')/.env" .env
   ```
 
-- Run `bun install`, then `bun install --frozen-lockfile --cwd ios/web`: `ios/web` is its own project, and lint and typecheck fail without its packages.
+- Run `bun install`.
 
 ## 3. Implement
 
-Read `AGENTS.md`, the `AGENTS.md` of each folder you touch (`protocol/`, `server/`, `ios/`), and the docs they point to (`docs/architecture.md`, `docs/mvp.md`, `docs/effect.md`, `docs/infra-decisions.md`) for the area you touch, then make the change. Keep to the task.
+Read `AGENTS.md`, the `AGENTS.md` of each folder you touch (`protocol/`, `server/`, `ios/`), and what `docs/decisions.md` says about the area, then make the change. Keep to the task.
 
 Keep notes for the PR description as you go, because they are hard to rebuild at the end: each decision and the options you rejected, anything out of scope you noticed (for **Still to do**), limits you chose to accept, and anything the owner must do before merging. For a visible change, capture the before state now, ahead of your first edit.
 
-Follow the build order: protocol (`protocol/`) and its tests first, then the backend (`server/`), then its API routes. Follow the rest of `AGENTS.md`'s **Working rules** and **Boundaries**, and walk its **Hit every surface** checklist before calling the change done.
+Follow `AGENTS.md`'s **Working rules** and **Boundaries**, and its **Before you call a change done** list.
 
-Update the docs in the same change: record each decision in `docs/architecture.md` Decisions with a date, and update status rows in `docs/architecture.md` and `docs/mvp.md` when implementation lands.
+Update the docs in the same change, as **Keeping the docs true** in `AGENTS.md` says.
 
 Commit as you go, one logical chunk at a time: a protocol change with its tests, a backend behavior with its tests, a route. Each commit should pass the checks for what it touches, so it can be reviewed and reverted on its own. Use the `commit` skill's format (`<type>(<scope>): <summary>`, no attributions). Don't save everything for one commit at the end, and don't commit broken intermediate states. The pre-commit hook runs gitleaks, `bun fmt` and `bun lint` on staged files, and `bun run lint`; fix what it reports rather than skipping it.
 

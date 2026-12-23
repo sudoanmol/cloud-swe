@@ -5,7 +5,7 @@ import Testing
 
 private typealias S = ConversationSamples
 
-/// The property `server/test/event-stream.ts` holds the server to: applying every event to the first snapshot gives
+/// The property `server/test/support/event-stream.ts` holds the server to: applying every event to the first snapshot gives
 /// exactly what a fresh snapshot at that point would. Each sequence ends with the snapshot the server would then send.
 nonisolated struct ConversationReplayTests {
     struct Replay: CustomTestStringConvertible, Sendable {
@@ -24,7 +24,7 @@ nonisolated struct ConversationReplayTests {
             events: {
                 let running = LiveState(
                     message: LiveState.Message(createdAt: .now, content: [.text("Running the tests")]),
-                    tools: [], toolsTruncated: false)
+                    tools: [])
                 return [
                     .live(running),
                     .entries(after: "5", [try S.message("6", "Running the tests")]),
@@ -86,13 +86,13 @@ nonisolated struct ConversationReplayTests {
             name: "every fixture event in protocol order",
             events: {
                 try ["SessionEvent.live.json", "SessionEvent.session.json"].map {
-                    StreamMessage(id: nil, event: try S.fixture(SessionEvent.self, $0))
+                    StreamMessage(id: nil, event: try fixture($0, as: SessionEvent.self))
                 } + [.entries(after: "5", [try S.message("6")])]
             },
             expected: {
                 let base = try S.snapshot()
                 return try S.snapshot(
-                    session: try S.fixture(Session.self, "Session.json"),
+                    session: try fixture("Session.json", as: Session.self),
                     entries: base.history.entries + [try S.message("6")], cursor: cursor, live: try S.live())
             }
         ),
@@ -104,7 +104,7 @@ nonisolated struct ConversationReplayTests {
         for message in try replay.events() {
             #expect(state.apply(message) == .proceed)
         }
-        // As `sameState` in `server/test/event-stream.ts`: the client may hold older entries than the snapshot's page,
+        // As `sameState` in `server/test/support/event-stream.ts`: the client may hold older entries than the snapshot's page,
         // so its newest ones are compared.
         let expected = try replay.expected()
         let fresh = ConversationState(snapshot: expected)

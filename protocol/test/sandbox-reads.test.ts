@@ -1,14 +1,9 @@
-/**
- * Path: protocol/test/sandbox-reads.test.ts
- * Used by: bun run test.
- * Purpose: The inputs of the file and changes reads: paths that stay inside the workspace, search queries, and change scopes whose refs can never be read as options.
- */
-
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { ChangesQuery, GitRef } from '../src/changes.ts';
+import { ChangesQuery } from '../src/changes.ts';
 import { FilePathQuery, FileSearchQuery, WorkspacePath } from '../src/files.ts';
+import { GitRef } from '../src/git.ts';
 
 test('a file path stays inside the workspace', () => {
   for (const good of ['', 'hello', 'hello/src/index.ts', '.github/workflows/ci.yml', 'a b/c']) {

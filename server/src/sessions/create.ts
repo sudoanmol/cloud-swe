@@ -1,20 +1,17 @@
-/**
- * Path: server/src/sessions/create.ts
- * Used by: server/src/sessions/routes.ts.
- * Purpose: Creating a session once per operation ID: its admission under the MAX_SANDBOXES cap, which records the intent before any side effect, then its sandbox, then the session itself.
- */
-
 import { type CreateSessionRequest, DEFAULT_EFFORT, type Session } from '@cloud-swe/protocol';
-import { SessionCreation } from '@cloud-swe/protocol/storage';
 
+import { configuredModel, fitsModel, nearestEffort } from '../account/models.ts';
+import { FIRST_CONVERSATION } from '../core/pi-harness.ts';
+import type { ToolHost } from '../core/tool-host.ts';
 import { type StateDb, sameRequest } from '../db/state.ts';
 import type { Env } from '../env.ts';
-import { hasEnvironment } from '../environments.ts';
-import { failure, type Result, success } from '../errors.ts';
-import { configuredModel, fitsModel, nearestEffort } from '../models.ts';
+import { hasEnvironment } from '../environments/environments.ts';
+import { initialRepos, startInitialClone } from '../git/clone.ts';
+import { failure, type Result, success } from '../lib/errors.ts';
+import { atCapacity, newCreation } from '../sandboxes/provision.ts';
+import { readCreation, SessionCreation, writeCreation } from '../sandboxes/store.ts';
 import type { Services } from '../services.ts';
-import { atCapacity, newCreation } from '../workspaces/provision.ts';
-import { readCreation, writeCreation } from '../workspaces/store.ts';
+import { configureModel } from './pi-models.ts';
 
 type Admitted = { creation: SessionCreation; replay: boolean };
 
@@ -66,8 +63,33 @@ export async function createSession(
 
   if (!admitted.ok) return admitted;
   const { creation, replay } = admitted.value;
-  await workspaces.ensure(creation);
+  const made = await workspaces.ensure(creation);
+
+  if (!made.ok) return made;
   const created = await sessions.initialize(creation);
 
   return created.ok ? success({ session: created.value, replay }) : created;
+}
+
+/** Writes a new session: its model on Pi's first conversation, then its row with the repository, in one write. */
+export async function setUpSession(host: ToolHost, creation: SessionCreation): Promise<void> {
+  // Pi makes its first conversation only when asked, and keeps it when a crash loses what came after.
+  await configureModel(await host.harness.root(), creation.model);
+  const { repo, environment } = creation.request;
+
+  host.store.createSession(
+    {
+      id: creation.sessionId,
+      runtime: { conversationId: FIRST_CONVERSATION },
+      workspace: { id: creation.workspaceId },
+      environment: environment ?? null,
+      title: null,
+      titleFrom: null,
+      archivedAt: null,
+      createdAt: creation.createdAt,
+    },
+    initialRepos(repo),
+  );
+
+  if (repo) await startInitialClone(host, repo);
 }

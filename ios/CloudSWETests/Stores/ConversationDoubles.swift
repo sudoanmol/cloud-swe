@@ -89,14 +89,14 @@ nonisolated final class ConversationScriptedFeed: ConversationFeed {
         var opened: [Opened] = []
         /// Indexes into `opened` of the streams whose reader cancelled them.
         var cancelled: Set<Int> = []
-        var historyAsked: [PageQuery] = []
+        var historyAsked: [Cursor] = []
         var historyWaiting: [CheckedContinuation<HistoryResponse, any Error>] = []
     }
 
     private let state = Mutex(State())
 
     var opened: [Opened] { state.withLock { $0.opened } }
-    var historyAsked: [PageQuery] { state.withLock { $0.historyAsked } }
+    var historyAsked: [Cursor] { state.withLock { $0.historyAsked } }
 
     func wasCancelled(_ index: Int) -> Bool { state.withLock { $0.cancelled.contains(index) } }
 
@@ -118,10 +118,10 @@ nonisolated final class ConversationScriptedFeed: ConversationFeed {
         waiting?.resume(with: result)
     }
 
-    func history(of conversation: ConversationRef, _ query: PageQuery) async throws -> HistoryResponse {
+    func history(of conversation: ConversationRef, before cursor: Cursor) async throws -> HistoryResponse {
         try await withCheckedThrowingContinuation { continuation in
             state.withLock { state in
-                state.historyAsked.append(query)
+                state.historyAsked.append(cursor)
                 state.historyWaiting.append(continuation)
             }
         }
@@ -138,21 +138,6 @@ nonisolated final class ConversationScriptedFeed: ConversationFeed {
         }
         return stream
     }
-}
-
-/// Lets the store's tasks run until `condition` holds, without waiting on real time. Throws, failing the test, if it
-/// never does, so the test stops before reading state that isn't there.
-@MainActor
-func eventually(_ condition: () -> Bool) async throws {
-    for _ in 0..<10_000 {
-        if condition() { return }
-        await Task.yield()
-    }
-    throw ConditionNeverHeld()
-}
-
-struct ConditionNeverHeld: Error, CustomStringConvertible {
-    var description: String { "The condition never held while the store's tasks ran" }
 }
 
 /// Lets every task that is ready run, so a test can check that nothing happened.

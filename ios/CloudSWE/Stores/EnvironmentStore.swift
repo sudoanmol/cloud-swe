@@ -16,17 +16,14 @@ final class EnvironmentStore {
     /// The names as the last launch left them. Nil when none were kept.
     private let keptNames: [String]?
     /// The read of the list that follows the newest change.
-    @ObservationIgnored private var reread: Task<Void, Never>?
+    @ObservationIgnored private(set) var reread: Task<Void, Never>?
 
     init(
         service: any CloudService, kept: KeptAnswers = .none, now: @escaping @MainActor () -> Date = { .now }
     ) {
         self.service = service
         keptNames = kept.read(.environments)
-        let keep: @MainActor ([EnvironmentView], [EnvironmentView]?) -> Void = { rows, _ in
-            kept.write(rows.map(\.name), as: .environments)
-        }
-        environments = RemoteList(now: now, keep: keep) { _ in
+        environments = RemoteList(now: now, keep: { kept.write($0.map(\.name), as: .environments) }) { _ in
             (try await service.environments().environments, nil)
         }
     }
@@ -57,7 +54,7 @@ final class EnvironmentStore {
     }
 
     func setVariable(_ key: String, to value: String, in environment: String) async throws {
-        hold(try await service.setVariable(key, in: environment, SetVariableRequest(value: value)))
+        hold(try await service.setVariable(key, in: environment, to: value))
     }
 
     func deleteVariable(_ key: String, in environment: String) async throws {
@@ -66,7 +63,7 @@ final class EnvironmentStore {
 
     /// Adds or replaces a network secret. The value passes through to the server and is not kept.
     func setNetworkSecret(_ key: String, value: String, in environment: String) async throws {
-        hold(try await service.setNetworkSecret(key, in: environment, SetNetworkSecretRequest(value: value)))
+        hold(try await service.setNetworkSecret(key, in: environment, to: value))
     }
 
     func deleteNetworkSecret(_ key: String, in environment: String) async throws {
@@ -83,12 +80,6 @@ final class EnvironmentStore {
     /// Reads the list again without making the change's caller wait for it. A read that answers before an earlier one
     /// wins, and a change made while one is on its way is kept (`RemoteList.apply`).
     private func readAgain() {
-        let environments = environments
-        reread = Task { await environments.refresh() }
-    }
-
-    /// Waits for the read that follows the newest change, so a test can look at the result.
-    func rereadSettled() async {
-        await reread?.value
+        reread = Task { [environments] in await environments.refresh() }
     }
 }

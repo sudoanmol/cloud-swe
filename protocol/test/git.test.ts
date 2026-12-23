@@ -1,13 +1,6 @@
-/**
- * Path: protocol/test/git.test.ts
- * Used by: bun run test.
- * Purpose: Security and canonicalization tests for repository URLs, default checkout directories, checkout paths and branches.
- */
-
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { AuthToken, GitIdentity } from '../src/credentials.ts';
 import { BranchName, canonicalRepoUrl, defaultRepoPath, InitialRepo, RepoPath, RepoUrl } from '../src/git.ts';
 
 test('repository URLs are canonical https without credentials, ssh or odd hosts', () => {
@@ -58,10 +51,4 @@ test('checkout paths and branches are single safe shell words', () => {
 
   for (const bad of ['-x', 'a..b', 'a b', 'x.lock', 'a/', '$(x)', '--upload-pack=x'])
     assert.equal(BranchName.safeParse(bad).success, false, bad);
-});
-
-test('the auth token response and Git identity are strict', () => {
-  assert.equal(AuthToken.safeParse({ token: '' }).success, false);
-  const identity = { login: 'me', name: 'Me', email: '1+me@users.noreply.github.com' };
-  assert.equal(GitIdentity.safeParse({ ...identity, token: 'x' }).success, false);
 });

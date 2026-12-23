@@ -39,3 +39,27 @@ struct ImageDownsamplerTests {
         #expect(ImageDownsampler.downsample(Data(), shorterSide: 168) == nil)
     }
 }
+
+@Suite(.timeLimit(.minutes(1)))
+struct ToolImageCacheTests {
+    /// Each image is 16 MB decoded, so the fourth is over the limit and one of the first is let go.
+    @Test func keptImagesAreLimitedToTheirDecodedSize() async throws {
+        let png = try #require(ImageDownsamplerTests.png(width: 2_048, height: 2_048))
+        let ids = (1...4).map { AttachmentID("image-\($0)") }
+        var state = SampleState.chats
+        for id in ids {
+            state.attachments[.init(id: id, original: false)] = AttachmentBytes(data: png, mediaType: "image/png")
+        }
+        let service = SampleService(state)
+        let cache = ToolImageCache(service: service, session: SampleState.retryChat.id)
+        func read(_ ids: ArraySlice<AttachmentID>) async throws {
+            for id in ids { _ = try await cache.image(ImageRef(attachmentId: id, mediaType: Open(.png)), shorterSide: 2_048) }
+        }
+        try await read(ids.prefix(2))
+        try await read(ids.prefix(2))
+        #expect(service.calls(to: .attachment).count == 2, "both fit")
+        try await read(ids[...])
+        try await read(ids[...])
+        #expect(service.calls(to: .attachment).count > 4, "the four don't")
+    }
+}

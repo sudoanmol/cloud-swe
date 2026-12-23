@@ -1,7 +1,7 @@
 import Foundation
 
 /// Where the server's key for a model provider comes from.
-nonisolated enum ModelCredentialSource: String, Hashable, Sendable, Codable, CaseIterable {
+nonisolated enum ModelCredentialSource: String, Hashable, Sendable, Codable {
     /// A key the user saved.
     case client
     /// The server's own key.
@@ -19,40 +19,7 @@ nonisolated struct ModelCredentialStatus: Hashable, Sendable, Codable {
     let configured: Bool
 }
 
-/// `PUT /v1/credentials/models/:provider`.
-nonisolated struct SetModelCredentialRequest: Hashable, Sendable, Encodable {
-    var key: String
-}
-
 /// `POST /v1/auth/exchange`: the token the app sends as `Authorization: Bearer <token>`.
-nonisolated struct AuthToken: Hashable, Sendable, Codable {
+nonisolated struct AuthToken: Hashable, Sendable, Decodable {
     let token: String
-}
-
-/// `GET /v1/auth/login` for the app (RFC 8252 with PKCE). The redirect is `AppConfig.signInRedirect`, the only one
-/// the server accepts.
-nonisolated struct AppSignInQuery: Hashable, Sendable {
-    var redirectURI: String
-    /// base64url of the SHA-256 of the verifier, unpadded (43 characters).
-    var codeChallenge: String
-
-    var queryItems: [URLQueryItem] {
-        [
-            URLQueryItem(name: "redirect_uri", value: redirectURI),
-            URLQueryItem(name: "code_challenge", value: codeChallenge),
-            URLQueryItem(name: "code_challenge_method", value: "S256"),
-        ]
-    }
-}
-
-/// `POST /v1/auth/exchange`: the code from the redirect and the verifier it was made from.
-nonisolated struct ExchangeSignInCodeRequest: Hashable, Sendable, Encodable {
-    var code: String
-    /// 43 to 128 characters of `A-Z a-z 0-9 . _ ~ -`.
-    var codeVerifier: String
-}
-
-nonisolated enum SignInLimits {
-    /// `SIGN_IN_CODE_TTL_SECONDS`: a code is good for one exchange within this many seconds.
-    static let codeTTLSeconds = 60
 }

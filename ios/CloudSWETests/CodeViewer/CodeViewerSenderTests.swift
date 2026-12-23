@@ -11,131 +11,113 @@ struct CodeViewerSenderTests {
         var commands: [String] = []
         var arguments: [[String: Any]] = []
 
-        func sender() -> CodeViewerSender {
-            CodeViewerSender { [self] command, arguments in
-                commands.append(String(command.prefix(while: { $0 != "(" })))
-                self.arguments.append(arguments)
-            }
+        lazy var sender = CodeViewerSender { [unowned self] command, arguments in
+            commands.append(String(command.prefix(while: { $0 != "(" })))
+            self.arguments.append(arguments)
         }
     }
 
-    private let light = CodeViewerPayload.Appearance(scheme: "light", fontScale: 1, wrap: false)
-    private let dark = CodeViewerPayload.Appearance(scheme: "dark", fontScale: 1, wrap: false)
+    private let page = Page()
+    private let light = CodeViewerAppearance(scheme: "light", fontScale: 1, wrap: false)
+    private let dark = CodeViewerAppearance(scheme: "dark", fontScale: 1, wrap: false)
     private let diff = String(repeating: "{\"files\":[]}", count: 1_000)
 
     private func request(
-        _ content: CodeViewerContent?, language: String? = nil, appearance: CodeViewerPayload.Appearance? = nil
+        _ content: CodeViewerContent?, path: String? = nil, appearance: CodeViewerAppearance? = nil
     ) -> CodeViewerRequest {
-        CodeViewerRequest(content: content, language: language, appearance: appearance ?? light)
+        CodeViewerRequest(content: content, path: path, appearance: appearance ?? light)
     }
 
     @Test func sendsNothingUntilThePageRunsThenEverythingOnce() {
-        let page = Page()
-        var sender = page.sender()
-        sender.show(request(.diff(payload: diff, collapsed: ["b.ts", "a.ts"])))
+        page.sender.show(request(.diff(payload: diff, collapsed: ["b.ts", "a.ts"])))
         #expect(page.commands.isEmpty)
 
-        sender.pageLoaded()
-        sender.show(request(.diff(payload: diff, collapsed: ["b.ts", "a.ts"])))
+        page.sender.pageLoaded()
+        page.sender.show(request(.diff(payload: diff, collapsed: ["b.ts", "a.ts"])))
 
         #expect(page.commands == ["setAppearance", "showDiff"])
         #expect(page.arguments[1]["c"] as? [String] == ["a.ts", "b.ts"])
-        #expect(page.arguments[1]["n"] as? Int == sender.shown)
+        #expect(page.arguments[1]["n"] as? Int == page.sender.shown)
     }
 
     @Test func aFoldSendsTheFoldedPathsAndNotTheDiff() {
-        let page = Page()
-        var sender = page.sender()
-        sender.pageLoaded()
-        sender.show(request(.diff(payload: diff, collapsed: [])))
-        let shown = sender.shown
+        page.sender.pageLoaded()
+        page.sender.show(request(.diff(payload: diff, collapsed: [])))
+        let shown = page.sender.shown
 
-        sender.show(request(.diff(payload: diff, collapsed: ["a.ts"])))
-        sender.show(request(.diff(payload: diff, collapsed: [])))
+        page.sender.show(request(.diff(payload: diff, collapsed: ["a.ts"])))
+        page.sender.show(request(.diff(payload: diff, collapsed: [])))
 
         #expect(page.commands == ["setAppearance", "showDiff", "setCollapsed", "setCollapsed"])
-        #expect(sender.shown == shown)
+        #expect(page.sender.shown == shown)
     }
 
     @Test func aNewTextSizeOrSchemeSendsOnlyTheAppearance() {
-        let page = Page()
-        var sender = page.sender()
-        sender.pageLoaded()
-        sender.show(request(.file(payload: diff)))
+        page.sender.pageLoaded()
+        page.sender.show(request(.file(payload: diff)))
 
-        sender.show(request(.file(payload: diff), appearance: dark))
-        sender.show(request(.file(payload: diff), appearance: dark))
+        page.sender.show(request(.file(payload: diff), appearance: dark))
+        page.sender.show(request(.file(payload: diff), appearance: dark))
 
         #expect(page.commands == ["setAppearance", "showFile", "setAppearance"])
     }
 
     @Test func newContentIsShownUnderANewNumber() {
-        let page = Page()
-        var sender = page.sender()
-        sender.pageLoaded()
-        sender.show(request(.file(payload: "{\"text\":\"a\"}")))
-        let first = sender.shown
+        page.sender.pageLoaded()
+        page.sender.show(request(.file(payload: "{\"text\":\"a\"}")))
+        let first = page.sender.shown
 
-        sender.show(request(.file(payload: "{\"text\":\"b\"}")))
+        page.sender.show(request(.file(payload: "{\"text\":\"b\"}")))
 
         #expect(page.commands == ["setAppearance", "showFile", "showFile"])
-        #expect(sender.shown == first + 1)
+        #expect(page.sender.shown == first + 1)
     }
 
-    @Test func theLanguageGoesAheadOfTheTextOnce() {
-        let page = Page()
-        var sender = page.sender()
-        sender.pageLoaded()
+    @Test func thePathGoesAheadOfTheTextOnce() {
+        page.sender.pageLoaded()
 
-        sender.show(request(nil, language: "typescript"))
-        sender.show(request(nil, language: "typescript"))
-        sender.show(request(.file(payload: diff), language: "typescript"))
-        sender.show(request(.file(payload: diff), language: "swift"))
+        page.sender.show(request(nil, path: "a.ts"))
+        page.sender.show(request(nil, path: "a.ts"))
+        page.sender.show(request(.file(payload: diff), path: "a.ts"))
+        page.sender.show(request(.file(payload: diff), path: "a.swift"))
 
         #expect(page.commands == ["setAppearance", "prepare", "showFile"])
     }
 
     /// The pool empties a page when its screen goes; the next screen shows its content afresh, even the same content.
     @Test func aClearedPageShowsTheSameContentAgain() {
-        let page = Page()
-        var sender = page.sender()
-        sender.clear()
+        page.sender.clear()
         #expect(page.commands.isEmpty)
 
-        sender.pageLoaded()
-        sender.show(request(.file(payload: diff)))
-        sender.clear()
-        sender.clear()
-        sender.show(request(.file(payload: diff)))
+        page.sender.pageLoaded()
+        page.sender.show(request(.file(payload: diff)))
+        page.sender.clear()
+        page.sender.clear()
+        page.sender.show(request(.file(payload: diff)))
 
         #expect(page.commands == ["setAppearance", "showFile", "clear", "showFile"])
     }
 
     @Test func aPageWhoseProcessEndedHearsEverythingAgain() {
-        let page = Page()
-        var sender = page.sender()
-        sender.pageLoaded()
-        sender.show(request(.diff(payload: diff, collapsed: ["a.ts"])))
+        page.sender.pageLoaded()
+        page.sender.show(request(.diff(payload: diff, collapsed: ["a.ts"])))
 
-        sender.pageLost()
-        sender.show(request(.diff(payload: diff, collapsed: ["a.ts"])))
+        page.sender.pageLost()
+        page.sender.show(request(.diff(payload: diff, collapsed: ["a.ts"])))
         #expect(page.commands == ["setAppearance", "showDiff"])
 
-        sender.pageLoaded()
+        page.sender.pageLoaded()
         #expect(page.commands == ["setAppearance", "showDiff", "setAppearance", "showDiff"])
     }
 
-    @Test func sendingEncodesNothing() {
-        let encodes = CodeViewerPayload.EncodeCount()
-        CodeViewerPayload.$encodes.withValue(encodes) {
-            let page = Page()
-            var sender = page.sender()
-            sender.pageLoaded()
-            sender.show(request(.diff(payload: diff, collapsed: [])))
-            sender.show(request(.diff(payload: diff, collapsed: ["a.ts"]), appearance: dark))
-            sender.clear()
+    @Test func sendingEncodesNothing() async {
+        let encoded = await payloadsEncoded {
+            page.sender.pageLoaded()
+            page.sender.show(request(.diff(payload: diff, collapsed: [])))
+            page.sender.show(request(.diff(payload: diff, collapsed: ["a.ts"]), appearance: dark))
+            page.sender.clear()
         }
-        #expect(encodes.value == 0)
+        #expect(encoded == 0)
     }
 }
 

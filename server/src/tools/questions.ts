@@ -1,40 +1,72 @@
-/**
- * Path: server/src/tools/questions.ts
- * Used by: server/src/sessions/{controller,conversations,projection}.ts, server/src/tools/registry.ts.
- * Purpose: ask_user_question: files durable questions and returns at once, then delivers the user's answer as one steering message.
- */
-
 import { FOLLOW_UP_LIMIT } from '@cloud-swe/protocol';
-import {
-  type AnswerQuestionRequest,
-  answerMessage,
-  type Question,
-  QUESTION_LIMITS,
-  QuestionItems,
-  resolveAnswers,
-} from '@cloud-swe/protocol/interaction';
-import { questionView, StoredQuestion } from '@cloud-swe/protocol/storage';
+import { type AnswerQuestionRequest, Question, QUESTION_LIMITS, QuestionItems } from '@cloud-swe/protocol/interaction';
 import { defineTool } from '@earendil-works/pi-durable';
 import { arr, bool, obj, opt, str } from '@earendil-works/pi-schema';
 
-import { failure, type Result, success } from '../errors.ts';
-import { type FollowUpHost, followUps, newestEntry, RECENT } from '../follow-ups.ts';
-import { deterministicUuid } from '../ids.ts';
-import type { SessionStore } from '../session-store.ts';
-import { text } from '../tool-result.ts';
+import { type FollowUpHost, followUps, newestEntry, RECENT } from '../core/follow-ups.ts';
+import type { SessionStore } from '../core/session-store.ts';
+import { failure, success } from '../lib/errors.ts';
+import { deterministicUuid } from '../lib/ids.ts';
+import { text } from '../lib/tool-result.ts';
+
+type ResolvedAnswer = Extract<Question, { state: 'answered' }>['answers'][number];
+
+/** All or nothing: every question answered once, or undefined. A partial answer would read to the model as complete. */
+export function resolveAnswers(
+  items: QuestionItems,
+  answers: Extract<AnswerQuestionRequest, { answers: unknown }>['answers'],
+): ResolvedAnswer[] | undefined {
+  if (answers.length !== items.length) return undefined;
+  const resolved: ResolvedAnswer[] = [];
+
+  for (const [questionIndex, item] of items.entries()) {
+    const answer = answers.find((each) => each.questionIndex === questionIndex);
+
+    if (!answer) return undefined;
+    const { optionIndexes, text } = answer;
+    const selected = item.options.filter((_, index) => optionIndexes.includes(index)).map((option) => option.label);
+
+    // An index named twice, or past the options.
+    if (selected.length !== optionIndexes.length) return undefined;
+
+    if (text?.trim() === '') return undefined;
+    const choices = selected.length + (text === undefined ? 0 : 1);
+
+    // One choice on a single-select question: an option or the user's own words.
+    if (choices === 0 || (choices > 1 && !item.multiSelect)) return undefined;
+    const notes = answer.notes?.trim();
+    resolved.push({ questionIndex, selected, ...(text !== undefined && { text }), ...(notes && { notes }) });
+  }
+
+  return resolved;
+}
+
+/** What the model receives, in the words of the Pi package this tool follows. */
+export function answerMessage(question: Question): string {
+  if (question.state !== 'answered') return 'User declined to answer questions';
+
+  const segments = question.answers.map(({ questionIndex, selected, text, notes }) => {
+    const answer = [...selected, ...(text === undefined ? [] : [text])].join(', ');
+    const segment = `"${question.questions[questionIndex]?.question}"="${answer}"`;
+
+    return notes === undefined ? `${segment}.` : `${segment}. user notes: ${notes}.`;
+  });
+
+  if (question.globalNote !== undefined) segments.push(`global note: ${question.globalNote}.`);
+
+  return `User has answered your questions: ${segments.join(' ')} You can now continue with the user's answers in mind.`;
+}
 
 // Open questions plus the answered ones that stay visible must fit Session.questions.
 const MAX_OPEN = FOLLOW_UP_LIMIT - RECENT;
 
-const questions = followUps({
+export const questions = followUps({
   name: 'question',
-  schema: StoredQuestion,
-  item: (stored) => stored.question,
-  outcome: (question) =>
-    question.state === 'pending'
-      ? undefined
-      : // Reaches an agent that is still working at its next tool boundary, and starts a run if it has stopped.
-        { key: 'question-answer:' + question.id, mode: 'steer', text: answerMessage(question) },
+  field: 'question',
+  schema: Question,
+  outcome: 'question-answer',
+  message: answerMessage,
+  notFound: 'question_not_found',
 });
 
 const DESCRIPTION = `Ask the user one or more structured questions. Use when you need to:
@@ -89,9 +121,9 @@ export function questionTool(store: SessionStore) {
       const items = QuestionItems.safeParse(args.questions);
 
       if (!items.success) return text(items.error.issues[0]?.message ?? 'Invalid questions', true);
-      const id = await deterministicUuid('question:' + api.callId);
+      const id = deterministicUuid('question:' + api.callId);
 
-      if (!questions.read(store, id)) {
+      if (!questions.has(store, id)) {
         // Read before the count, so nothing else runs between counting and writing.
         const afterEntry = await newestEntry(api, context);
 
@@ -102,11 +134,8 @@ export function questionTool(store: SessionStore) {
           );
         }
 
-        questions.write(store, {
-          delivered: false,
-          afterEntry,
-          question: { id, state: 'pending', questions: items.data, createdAt: new Date().toISOString() },
-        });
+        const createdAt = new Date().toISOString();
+        questions.file(store, { id, state: 'pending', questions: items.data, createdAt }, afterEntry);
       }
 
       return text(
@@ -127,49 +156,17 @@ const withoutPreviews = (question: Question): Question => ({
 
 /** Open questions plus the newest answered ones, oldest first. */
 export const questionProjection = (store: SessionStore): Question[] =>
-  questions
-    .visible(store)
-    .map(questionView)
-    .map((question) => (question.state === 'pending' ? question : withoutPreviews(question)));
+  questions.visible(store).map((question) => (question.state === 'pending' ? question : withoutPreviews(question)));
 
-export const deliverAnswers = (host: FollowUpHost) => questions.deliverAll(host);
-
-export const dropCutQuestions = questions.dropCut;
-
-/**
- * The first answer wins and is saved before delivery. A refused delivery is left to the delivery job, so the answer
- * reaches the agent once the session can admit it, without any client retrying.
- */
-export async function answerQuestion(
-  host: FollowUpHost,
-  id: string,
-  request: AnswerQuestionRequest,
-): Promise<Result<Question>> {
-  let stored = questions.read(host.store, id);
-
-  if (!stored) return failure('question_not_found');
-
-  if (stored.question.state === 'pending') {
-    const { question } = stored;
+export const answerQuestion = (host: FollowUpHost, id: string, request: AnswerQuestionRequest) =>
+  questions.decide(host, id, (question) => {
     const decidedAt = new Date().toISOString();
-    let next: Question = { ...question, state: 'declined', decidedAt };
 
-    if ('answers' in request) {
-      const answers = resolveAnswers(question.questions, request.answers);
+    if ('decline' in request) return success({ ...question, state: 'declined', decidedAt });
+    const answers = resolveAnswers(question.questions, request.answers);
 
-      if (!answers) return failure('invalid_request');
-      next = { ...question, state: 'answered', answers, decidedAt };
-      const globalNote = request.globalNote?.trim();
+    if (!answers) return failure('invalid_request');
+    const globalNote = request.globalNote?.trim();
 
-      if (globalNote) next.globalNote = globalNote;
-    }
-
-    stored = questions.write(host.store, { ...stored, question: next, delivered: false });
-    host.armDelivery();
-    host.changed();
-  }
-
-  await questions.deliver(host, stored);
-
-  return success(questionView(stored.question));
-}
+    return success({ ...question, state: 'answered', answers, decidedAt, ...(globalNote && { globalNote }) });
+  });

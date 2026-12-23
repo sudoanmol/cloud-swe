@@ -12,7 +12,6 @@ final class FilesModel {
     var text: String
     /// The newest search sent, or nil while the field is empty.
     private(set) var search: SandboxRead<FileSearchResult>?
-    private(set) var searchedQuery: String?
 
     static let debounce: Duration = .milliseconds(300)
 
@@ -30,7 +29,7 @@ final class FilesModel {
         self.session = session
         self.text = text
         self.sleep = sleep
-        folder = SandboxRead { try await service.files(in: session, FilePathQuery(path: path)) }
+        folder = SandboxRead { try await service.files(in: session, path: path) }
     }
 
     /// The text as it is sent: trimmed, and cut to what the server accepts.
@@ -56,36 +55,22 @@ final class FilesModel {
         let query = query
         guard !query.isEmpty else {
             search = nil
-            searchedQuery = nil
             return
         }
-        if searchedQuery == query, let search, search.value != nil, search.failure == nil { return }
+        if let search, search.value?.query == query, search.failure == nil { return }
         do { try await sleep(Self.debounce) } catch { return }
         let read = SandboxRead { [service, session] in
-            try await service.searchFiles(in: session, FileSearchQuery(query: query))
+            try await service.searchFiles(in: session, for: query)
         }
         search = read
-        searchedQuery = query
         await read.load()
     }
 }
 
 nonisolated extension FileEntry {
     /// The folder that holds it, relative to the workspace root: `server/src/git` for `server/src/git/proxy.ts`.
-    var folderPath: String { FilePaths.folder(of: path) }
+    var folderPath: String { (path as NSString).deletingLastPathComponent }
 
     /// A folder opens as a folder; a file, a link or anything else opens in the file view.
     var opensAsFolder: Bool { kind.known == .directory }
-}
-
-nonisolated enum FilePaths {
-    static func folder(of path: String) -> String {
-        guard let slash = path.lastIndex(of: "/") else { return "" }
-        return String(path[..<slash])
-    }
-
-    static func name(of path: String) -> String {
-        guard let slash = path.lastIndex(of: "/") else { return path }
-        return String(path[path.index(after: slash)...])
-    }
 }

@@ -2,13 +2,6 @@ import Foundation
 
 /// The words on Changes and Compare, and what they read out of the server's answers.
 nonisolated enum ChangesFormatting {
-    /// The notes the code viewer puts in a file's header, in the app's words.
-    static var diffStrings: CodeViewerPayload.Strings {
-        var strings = CodeViewerPayload.Strings.standard
-        strings.notShown = String(localized: "Diff not shown")
-        return strings
-    }
-
     static func shortSHA(_ sha: String) -> String {
         String(sha.prefix(7))
     }
@@ -31,8 +24,8 @@ nonisolated enum ChangesFormatting {
 
     /// The headline when the server can't find what the screen asked for: no repository in the chat yet, or a branch or
     /// commit that isn't in it.
-    static func missingTitle(_ error: ServiceError) -> String {
-        error.code == .refNotFound ? "That branch isn’t there" : "No repository yet"
+    static func missingTitle(_ error: ServiceError?) -> String {
+        error?.code == .refNotFound ? "That branch isn’t there" : "No repository yet"
     }
 
     /// What the chip beside the scope chip says, on screen and to VoiceOver.
@@ -92,7 +85,7 @@ nonisolated enum ChangesFormatting {
 nonisolated extension CodeDiffFile {
     init(_ file: FileChange) {
         self.init(
-            path: file.path, oldPath: file.oldPath, status: file.status.rawValue, added: file.added,
-            removed: file.removed, binary: file.binary, patch: file.patch, patchTruncated: file.patchTruncated)
+            path: file.path, added: file.added, removed: file.removed, binary: file.binary, patch: file.patch,
+            patchTruncated: file.patchTruncated)
     }
 }

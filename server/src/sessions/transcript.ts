@@ -1,46 +1,58 @@
-/**
- * Path: server/src/sessions/transcript.ts
- * Used by: server/src/sessions/{controller,events}.ts.
- * Purpose: Projects Pi transcript and live tool state into history pages, snapshots and stream events, without copying them into another store.
- */
-
 import {
   Entry,
-  EntryId,
   HISTORY_PAGE_LIMIT,
   SNAPSHOT_TOOLS_LIMIT,
   HistoryResponse,
   LiveState,
-  NestedCallSummary,
   type PageQuery,
   type SentMessage,
   type Session,
   Snapshot,
   ToolActivity,
+  SessionId,
 } from '@cloud-swe/protocol';
+import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
+import {
+  type Conversation,
+  type ConversationView,
+  type Cursor,
+  type EntryRecord,
+  LiveDoc,
+  NestedCallDoc,
+} from '@earendil-works/pi-durable';
+import { z } from 'zod';
+
+import type { OpenCommandOperation } from '../commands/records.ts';
+import type { LocalPiHarness } from '../core/pi-harness.ts';
 import {
   NativeCodemodeDetails,
   NativeContent,
   type NativeDiagnostic,
   NativeLive,
-  type NativeNestedResult,
+  NativeNestedResult,
   NativeNestedText,
   NativeToolData,
-  NativeToolOutput,
   NativeToolResult,
-} from '@cloud-swe/protocol/native';
-import { HistoryPosition } from '@cloud-swe/protocol/storage';
-import type { OpenCommandOperation } from '@cloud-swe/protocol/tools';
-import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
-import type { Conversation, ConversationView, Cursor, EntryRecord } from '@earendil-works/pi-durable';
-
-import { failure, type Result, success } from '../errors.ts';
-import type { LocalPiHarness } from '../pi-harness.ts';
-import { imageBlocks } from './image-refs.ts';
+} from '../core/pi-records.ts';
+import { imageBlocks, imageReplacer, toolImages } from '../images/image-refs.ts';
+import { failure, type Result, success } from '../lib/errors.ts';
+import { copyJson } from '../lib/json.ts';
 import { isModelOnly, NOTICE_KIND } from './notice.ts';
 import { sentMessages } from './sent.ts';
-import { imageReplacer, nestedResults, toolImages } from './tool-images.ts';
 
+// A history cursor: bound to one conversation, so it is refused on another.
+export const HistoryPosition = z.strictObject({
+  sessionId: SessionId,
+  conversationId: z.string(),
+  native: z.strictObject({
+    after: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    order: z.literal('descending'),
+  }),
+});
+
+export type HistoryPosition = z.infer<typeof HistoryPosition>;
+
+/** Each tool call's arguments, by call ID, from records in ID order. A call ID can come again in a later message. */
 function toolArguments(records: readonly EntryRecord[]) {
   const argumentsByCall = new Map<string, Array<{ entryId: number; arguments: ToolActivity['arguments'] }>>();
 
@@ -57,8 +69,6 @@ function toolArguments(records: readonly EntryRecord[]) {
       }
     }
   }
-
-  for (const entries of argumentsByCall.values()) entries.sort((a, b) => a.entryId - b.entryId);
 
   return argumentsByCall;
 }
@@ -98,16 +108,14 @@ function nestedSummary(name: string, details: ToolActivity['details']) {
   if (!parsed.success) return [];
   const statuses = { running: 'running', ok: 'succeeded', error: 'failed', cancelled: 'interrupted' };
 
-  return parsed.data.calls.map((call) =>
-    NestedCallSummary.parse({
-      localId: call.id,
-      name: call.name,
-      argumentsPreview: call.args,
-      status: statuses[call.status],
-      durationMs: call.durationMs,
-      error: call.error,
-    }),
-  );
+  return parsed.data.calls.map((call) => ({
+    localId: call.id,
+    name: call.name,
+    argumentsPreview: call.args,
+    status: statuses[call.status],
+    durationMs: call.durationMs,
+    error: call.error,
+  }));
 }
 
 function toolResultEntry(
@@ -115,7 +123,8 @@ function toolResultEntry(
   argumentsByCall: ReturnType<typeof toolArguments>,
   commands: readonly OpenCommandOperation[],
 ): Entry | undefined {
-  const parsed = NativeToolResult.safeParse(record.model?.length === 1 ? record.model[0] : undefined);
+  const native = record.model?.length === 1 ? record.model[0] : undefined;
+  const parsed = NativeToolResult.safeParse(native);
 
   if (!parsed.success) return undefined;
   const message = parsed.data;
@@ -127,8 +136,7 @@ function toolResultEntry(
 
   const diagnostics = NativeToolData.safeParse(record.data);
   const command = commands.find((operation) => operation.nativeTaskId === record.byTaskId);
-  const parts = NativeToolOutput.safeParse(record.model?.[0]);
-  const shown = toolImages(parts.success ? parts.data : {});
+  const shown = toolImages({ ...message, content: native?.content });
 
   return Entry.parse({
     id: String(record.id),
@@ -173,6 +181,27 @@ function slotOutcome(
   return slot.summary.isError
     ? { kind: 'failed', message: slot.summary.error || 'Nested tool failed', output: slot.output }
     : { kind: 'succeeded', output: slot.output ?? null };
+}
+
+/** The results of a conversation's finished nested calls among `callIds`, while their caller still runs. */
+async function nestedResults(harness: LocalPiHarness, conversationId: string, callIds: ReadonlySet<string>) {
+  const results = new Map<string, NativeNestedResult>();
+
+  if (callIds.size === 0) return results;
+  const pi = await harness.pi();
+  const conversation = await harness.requireConversation(conversationId);
+  const live = await pi.snapshot(LiveDoc, conversation.id, BG);
+
+  // Use native typed parent IDs, never cast an unvalidated JSON number to a Pi TaskId.
+  for (const slot of live?.nestedTools ?? []) {
+    if (!callIds.has(slot.callId) || slot.status !== 'done') continue;
+    const key = slot.callId.slice(slot.parentCallId.length + 1);
+    const state = await pi.snapshot(NestedCallDoc, slot.parentTaskId, key, BG);
+
+    if (state?.result) results.set(slot.callId, NativeNestedResult.parse(state.result));
+  }
+
+  return results;
 }
 
 async function liveTools(
@@ -279,8 +308,11 @@ const visible = (record: EntryRecord): EntryRecord =>
   record.kind === NOTICE_KIND ? { ...record, model: undefined } : record;
 
 // No image data leaves the server in a record: the projected message names its attachment instead.
-const plain = (record: EntryRecord): NonNullable<Entry['native']> =>
-  JSON.parse(JSON.stringify(record, imageReplacer()));
+const plain = (record: EntryRecord) => copyJson<NonNullable<Entry['native']>>(record, imageReplacer());
+
+/** A record as Pi stores it: one that is neither a message nor a tool result, or that can't be read as either. */
+const rawEntry = (record: EntryRecord, createdAt: string) =>
+  Entry.parse({ id: String(record.id), createdAt, kind: 'native', nativeKind: record.kind, payload: plain(record) });
 
 // Entries carry no raw `native` record; paginated history adds it, snapshots and SSE frames stay small.
 function projectRecord(
@@ -293,7 +325,6 @@ function projectRecord(
   const tool = toolResultEntry(record, args, commands);
 
   if (tool) return tool;
-  const id = EntryId.parse(String(record.id));
   const message = record.model?.length === 1 ? record.model[0] : undefined;
   const createdAt = message ? new Date(message.timestamp).toISOString() : session.createdAt;
   const content = message ? [...NativeContent.parse(message.content), ...imageBlocks(record)] : [];
@@ -305,7 +336,7 @@ function projectRecord(
     content.length > 0
   ) {
     return Entry.parse({
-      id,
+      id: String(record.id),
       createdAt,
       kind: 'message',
       role: message.role,
@@ -315,7 +346,7 @@ function projectRecord(
     });
   }
 
-  return Entry.parse({ id, createdAt, kind: 'native', nativeKind: record.kind, payload: plain(record) });
+  return rawEntry(record, createdAt);
 }
 
 /**
@@ -328,13 +359,7 @@ function project(...args: Parameters<typeof projectRecord>): Entry {
   } catch {
     const [session, record] = args;
 
-    return Entry.parse({
-      id: String(record.id),
-      createdAt: session.createdAt,
-      kind: 'native',
-      nativeKind: record.kind,
-      payload: plain(record),
-    });
+    return rawEntry(record, session.createdAt);
   }
 }
 
@@ -375,7 +400,7 @@ export async function history(
   const conversation = await harness.requireConversation(conversationId);
   const page = await conversation.entries({ order: 'descending' }, query.limit, native, BG);
 
-  const records = [...page.items].reverse().map(visible);
+  const records = page.items.toReversed().map(visible);
   const sent = await sentMessages(records, earlierRecords(conversation));
 
   const projectAll = (args: ReturnType<typeof toolArguments>) =>
@@ -388,7 +413,7 @@ export async function history(
   if (page.next && entries.some((entry) => entry.kind === 'tool' && entry.arguments === null)) {
     const older = await conversation.entries({ order: 'descending' }, HISTORY_PAGE_LIMIT, page.next, BG);
 
-    entries = projectAll(toolArguments([...older.items, ...records]));
+    entries = projectAll(toolArguments([...older.items.toReversed(), ...records]));
   }
 
   return success(

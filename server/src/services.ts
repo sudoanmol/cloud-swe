@@ -1,22 +1,15 @@
-/**
- * Path: server/src/services.ts
- * Used by: server/src/{account,app,auth,environments,index,models}.ts, server/src/sessions/{attachment-routes,create,routes}.ts.
- * Purpose: What the whole server shares, opened once: its settings, main database, account credentials, sandboxes, sessions and the hourly sweep.
- */
-
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { Effect } from 'effect';
-
-import { Credentials } from './credentials.ts';
+import { Credentials } from './account/credentials.ts';
 import { StateDb } from './db/state.ts';
 import type { Env } from './env.ts';
-import { Job } from './scheduler.ts';
-import { sessionsRoot } from './sessions/host.ts';
+import { waitAtMost } from './lib/concurrency.ts';
+import { Job } from './lib/job.ts';
+import { Workspaces } from './sandboxes/lifecycle.ts';
+import { sweepSandboxes } from './sandboxes/sweep.ts';
 import { Sessions } from './sessions/registry.ts';
-import { Workspaces } from './workspaces/lifecycle.ts';
-import { sweepSandboxes } from './workspaces/sweep.ts';
+import { sessionsRoot } from './sessions/session-host.ts';
 
 const SWEEP_MS = 60 * 60 * 1000;
 
@@ -80,8 +73,7 @@ export class Services {
   async close(): Promise<void> {
     // Together, so a sweep waiting on the sandboxes' provider can't use up the time the chats have to close. One cut
     // short is finished by the next.
-    const swept = Effect.promise(() => this.sweeper.stop()).pipe(Effect.timeout('10 seconds'), Effect.ignore);
-    await Promise.all([this.sessions.close(), Effect.runPromise(swept)]);
+    await Promise.all([this.sessions.close(), waitAtMost(10_000, () => this.sweeper.stop())]);
     this.db.close();
   }
 }

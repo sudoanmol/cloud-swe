@@ -1,9 +1,3 @@
-/**
- * Path: protocol/src/interaction.ts
- * Used by: the @cloud-swe/protocol/interaction package export, protocol/src/{index,storage}.ts.
- * Purpose: The contracts of ask_user_question and todo: questions, answers and how an answer reads to the model, and the todo list.
- */
-
 import { z } from 'zod';
 
 import { SessionId, Timestamp } from './primitives.ts';
@@ -76,8 +70,6 @@ const ResolvedAnswer = z.strictObject({
   notes: z.string().min(1).max(QUESTION_LIMITS.note).optional(),
 });
 
-type ResolvedAnswer = z.infer<typeof ResolvedAnswer>;
-
 const questionFields = { id: z.uuid(), questions: QuestionItems, createdAt: Timestamp };
 
 export const Question = z.discriminatedUnion('state', [
@@ -112,64 +104,7 @@ export const AnswerQuestionRequest = z.union([
 export type AnswerQuestionRequest = z.infer<typeof AnswerQuestionRequest>;
 
 export const QuestionParams = z.strictObject({ sessionId: SessionId, questionId: z.uuid() });
-
-/** All or nothing: every question answered once, or undefined. A partial answer would read to the model as complete. */
-export function resolveAnswers(
-  items: QuestionItems,
-  answers: readonly z.infer<typeof AnswerItem>[],
-): ResolvedAnswer[] | undefined {
-  if (answers.length !== items.length) return undefined;
-  const resolved: ResolvedAnswer[] = [];
-
-  for (const [questionIndex, item] of items.entries()) {
-    const matching = answers.filter((answer) => answer.questionIndex === questionIndex);
-    const [answer] = matching;
-
-    if (!answer || matching.length !== 1) return undefined;
-    const { optionIndexes } = answer;
-    const text = answer.text?.trim() ? answer.text : undefined;
-
-    if (answer.text !== undefined && text === undefined) return undefined;
-
-    if (new Set(optionIndexes).size !== optionIndexes.length) return undefined;
-
-    if (optionIndexes.length === 0 && text === undefined) return undefined;
-
-    // One choice on a single-select question: an option or the user's own words.
-    if (!item.multiSelect && optionIndexes.length + (text === undefined ? 0 : 1) !== 1) return undefined;
-
-    if (optionIndexes.some((index) => index >= item.options.length)) return undefined;
-    const selected = item.options.filter((_, index) => optionIndexes.includes(index)).map((option) => option.label);
-    const entry: ResolvedAnswer = { questionIndex, selected };
-
-    if (text !== undefined) entry.text = text;
-    const notes = answer.notes?.trim();
-
-    if (notes) entry.notes = notes;
-    resolved.push(entry);
-  }
-
-  return resolved;
-}
-
-/** What the model receives, in the words of the Pi package this tool follows. */
-export function answerMessage(question: Question): string {
-  if (question.state !== 'answered') return 'User declined to answer questions';
-
-  const segments = question.answers.map(({ questionIndex, selected, text, notes }) => {
-    const answer = [...selected, ...(text === undefined ? [] : [text])].join(', ');
-    const segment = `"${question.questions[questionIndex]?.question}"="${answer}"`;
-
-    return notes === undefined ? `${segment}.` : `${segment}. user notes: ${notes}.`;
-  });
-
-  if (question.globalNote !== undefined) segments.push(`global note: ${question.globalNote}.`);
-
-  return `User has answered your questions: ${segments.join(' ')} You can now continue with the user's answers in mind.`;
-}
-
 export const TODO_LIMITS = { tasks: 100, subject: 500, description: 2000, activeForm: 200 } as const;
-
 export const TodoStatus = z.enum(['pending', 'in_progress', 'completed']);
 
 export type TodoStatus = z.infer<typeof TodoStatus>;

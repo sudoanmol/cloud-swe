@@ -11,39 +11,27 @@ nonisolated struct APIClient: CloudService {
     /// The sign-in token, or nil when signed out.
     let token: @Sendable () async -> String?
     /// Called with the token the server answered 401 to, so the app can sign out.
-    let tokenRefused: @Sendable (String) async -> Void
-
-    init(
-        baseURL: URL,
-        session: URLSession,
-        token: @escaping @Sendable () async -> String?,
-        tokenRefused: @escaping @Sendable (String) async -> Void = { _ in }
-    ) {
-        self.baseURL = baseURL
-        self.session = session
-        self.token = token
-        self.tokenRefused = tokenRefused
-    }
+    var tokenRefused: @Sendable (String) async -> Void = { _ in }
 }
 
 // MARK: - Requests
 
 nonisolated extension APIClient {
-    enum Method: String, Sendable {
+    enum Method: String {
         case get = "GET", post = "POST", put = "PUT", patch = "PATCH", delete = "DELETE"
     }
 
     /// A request before the token is added.
-    struct Call: Sendable {
+    struct Call {
         var method: Method
         var path: [String]
-        var query: [URLQueryItem] = []
+        var query: KeyValuePairs<String, String?> = [:]
         var body: Data?
         var contentType: String?
         /// False only for the sign-in exchange, which has no token yet.
         var authorized = true
 
-        init(_ method: Method, _ path: [String], query: [URLQueryItem] = []) {
+        init(_ method: Method, _ path: [String], query: KeyValuePairs<String, String?> = [:]) {
             self.method = method
             self.path = path
             self.query = query
@@ -59,18 +47,13 @@ nonisolated extension APIClient {
     }
 
     /// `base` with `path` appended one percent-encoded segment at a time and `query` encoded strictly, so a segment
-    /// or value can hold `/`, `?`, `+` or `%` and still arrive as written.
-    static func url(base: URL, path: [String], query: [URLQueryItem] = []) -> URL {
-        guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
-            preconditionFailure("The server URL isn't a URL: \(base)")
-        }
-        let prefix = components.percentEncodedPath.hasSuffix("/")
-            ? String(components.percentEncodedPath.dropLast()) : components.percentEncodedPath
-        components.percentEncodedPath = prefix + "/" + path.map(encoded).joined(separator: "/")
-        components.percentEncodedQuery = query.isEmpty
-            ? nil
-            : query.map { encoded($0.name) + "=" + encoded($0.value ?? "") }.joined(separator: "&")
-        guard let url = components.url else { preconditionFailure("A route didn't make a URL: \(path)") }
+    /// or value can hold `/`, `?`, `+` or `%` and still arrive as written. A nil value leaves its name out.
+    static func url(base: URL, path: [String], query: KeyValuePairs<String, String?> = [:]) -> URL {
+        let root = base.absoluteString
+        var text = (root.hasSuffix("/") ? root : root + "/") + path.map(encoded).joined(separator: "/")
+        let pairs = query.compactMap { name, value in value.map { encoded(name) + "=" + encoded($0) } }
+        if !pairs.isEmpty { text += "?" + pairs.joined(separator: "&") }
+        guard let url = URL(string: text) else { preconditionFailure("A route didn't make a URL: \(path)") }
         return url
     }
 
@@ -98,15 +81,8 @@ nonisolated extension APIClient {
 // MARK: - Sending
 
 nonisolated extension APIClient {
-    /// The raw answer to a call with a 2xx status. Any other status, or no answer, throws.
-    struct Answer: Sendable {
-        let status: Int
-        let data: Data
-        let response: HTTPURLResponse
-    }
-
-    /// Sends a call once and returns its 2xx answer.
-    @concurrent func answer(_ call: Call) async throws -> Answer {
+    /// Sends a call once and returns its 2xx answer. Any other status, or no answer, throws.
+    @concurrent func answer(_ call: Call) async throws -> (data: Data, response: HTTPURLResponse) {
         var (request, token) = try await urlRequest(for: call)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let data: Data
@@ -120,22 +96,16 @@ nonisolated extension APIClient {
         guard (200..<300).contains(http.statusCode) else {
             throw await failure(status: http.statusCode, body: data, token: token)
         }
-        return Answer(status: http.statusCode, data: data, response: http)
+        return (data, http)
     }
 
     /// Sends a call and decodes its JSON answer, off the main actor, because a snapshot can be large to read.
-    @concurrent func send<Response: Decodable & Sendable>(
-        _ call: Call, as type: Response.Type = Response.self
-    ) async throws -> Response {
-        let answer = try await answer(call)
-        return try Self.decode(type, answer.data, status: answer.status)
-    }
-
-    static func decode<Response: Decodable>(_ type: Response.Type, _ data: Data, status: Int) throws(ServiceError) -> Response {
+    @concurrent func send<Response: Decodable & Sendable>(_ call: Call) async throws -> Response {
+        let (data, response) = try await answer(call)
         do {
-            return try JSONDecoder.cloudSWE.decode(type, from: data)
+            return try JSONDecoder.cloudSWE.decode(Response.self, from: data)
         } catch {
-            throw .badAnswer(status: status)
+            throw ServiceError.badAnswer(status: response.statusCode)
         }
     }
 

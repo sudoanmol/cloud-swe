@@ -22,9 +22,9 @@
   Code it stands for:
     server/src/sessions/messages.ts      submitMessage, messageState, admissionRefusal
     server/src/sessions/cancellation.ts  admitCancellation, executeCancellation
-    server/src/follow-ups.ts             send, deliverAll (the delivery job)
+    server/src/core/follow-ups.ts        deliver, deliverAll (the delivery job)
     server/src/sessions/controller.ts    admit, cancelRun, deliverFollowUp and the admission lock
-    server/src/session-store.ts          the stored intents
+    server/src/core/session-store.ts     the stored intents
 
   What one step is. Admission runs under the session's lock (the gate here), so nothing else is
   admitted until it ends, but the server can still restart in the middle. What was saved survives
@@ -40,45 +40,26 @@
   are what the app must never do. A cancel that was answered "unconfirmed" is different: trying
   again is the user's choice, so no promise but TextKept may lean on it.
 
-  NoticeAfterStop is the order the code had until 2026-11-30: the withdrawn answer was written
-  only after the commands were confirmed stopped, so a cancel that could not confirm it lost
-  the answer. RestoredUnseen is a wish the code does not grant. Both are .cfg files that must fail.
+  NoticeAfterStop writes a withdrawn answer only after the commands are confirmed stopped, so a
+  cancel that cannot confirm it loses the answer. QueuedReadsRunning reports the oldest waiting input
+  as the running one when nothing is placed, so an input behind a failed run reads running for good
+  and the failure never shows. RestoredUnseen is a wish the code does not grant. Each is a .cfg file
+  that must fail.
 
-  QueuedReadsRunning is the projection the code had until 2026-12-14: with nothing placed, the
-  oldest waiting input was reported as the running one, so an input stranded behind a failed run
-  read running for good, the failure never showed, and a `reject` message was refused as busy. It
-  is a .cfg that must fail.
-
-  Left out: rewind, compaction, attachments, the queue limit, more than one of each input, and
-  a model change. A cancel of a waiting input that Pi places before the cancel reaches it aborts
-  that input's whole run in the code; here it aborts the input alone. Modes are left out too: U and A are never refused as busy (A is a steer). So is
-  the way out of a message refused on a retry: a stored intent that Pi refuses as busy (a `reject`
-  message), whose upload is gone, or whose conversation has no usable model is withdrawn or
-  refused, and the client sends it again as a new message. A notice write admitted behind a
-  failed run would also place the waiting inputs, as an input does. A retry is matched by its
-  operation and request alone (since 2026-12-02): until then submitMessage also compared the model
-  saved with the message to the session's current one, so a PATCH of the model between a message
-  and its retry made the retry a conflict, breaking the promise that retrying the same request
-  finds its receipt. This model has no model step and could not see that; messages.test.ts
-  replays it.
+  Left out: rewind, compaction, attachments, the queue limit, more than one of each input, and a
+  model change (messages.test.ts replays one between a message and its retry). A cancel of a waiting
+  input that Pi places before the cancel reaches it aborts that input's whole run in the code; here
+  it aborts the input alone. Modes are left out too: U and A are never refused as busy (A is a steer).
+  So is the way out of a message refused on a retry: a stored intent that Pi refuses as busy (a
+  `reject` message), whose upload is gone, or whose conversation has no usable model is withdrawn or
+  refused, and the client sends it again as a new message. So is a restored backup, whose accepted
+  intent Pi may not hold: its retry hands the message over again, and Pi takes each operation once.
+  A notice write admitted behind a failed run would also place the waiting inputs, as an input does.
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-21, when the server left Cloudflare for one process over
-  SQLite. The Durable Object's gate is a lock per session (`admission` in controller.ts), held over the
-  same code, and a cancel still executes outside it. "The newest message" is a query instead of a saved
-  pointer, so a withdrawn message no longer needs the pointer moved back. With Pi 1.11 an input is
-  still queued, placed and settled the same way, and a failed run still keeps the inputs behind it.
-  Earlier (2026-12-15): a cancel names a run ID, and admitCancellation finds its target among the
-  pending inputs. A target Pi placed, or the earlier run, takes every pending input with it
-  (CancelAdmit); a waiting target is withdrawn alone (CancelQueued, cancellationScope); a run that
-  failed is no target, so its cancel is refused as run_not_active and the inputs behind it stay. A
-  refused message's images go back among the unsent uploads on any attempt, outside this model.
-  Earlier (2026-12-14): messageState reads Pi's run (LiveDoc.run) with its retry, and with nothing
-  placed reports a waiting input as running only while that run exists, else the run that ended
-  (ReadsRunning). RunFails models a failed run's queued inputs, which ended-run.test.ts replays.
-  Admission refuses an operation ID a cancel or rewind took before waking the sandbox, which is the
-  same refusal earlier.
+  Last confirmed against the code on 2026-12-22. The gate is `admission` in controller.ts, one lock per
+  session; a cancel executes outside it, and stops the open commands of the messages it froze.
 *)
 EXTENDS Naturals, FiniteSets
 
@@ -260,7 +241,7 @@ AdmitAccept(m) ==
   /\ UNCHANGED <<pi, seen, submits, busy, answered, delivered,
                  cancel, scope, restored, step, canceller, notice, editor, crashes, fails, failedRun>>
 
-\* follow-ups.ts send(): the record is marked once the message was admitted.
+\* follow-ups.ts deliver(): the record is marked once the message was admitted.
 MarkDelivered ==
   /\ admitted
   /\ delivered' = TRUE

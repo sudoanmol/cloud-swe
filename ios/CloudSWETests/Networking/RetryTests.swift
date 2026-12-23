@@ -18,7 +18,6 @@ struct RetryTests {
     ])
     func anUnknownOutcomeIsSentAgain(_ error: ServiceError) {
         #expect(error.isUnanswered)
-        #expect(OutboxRetryPolicy.classify(error) == .retry)
     }
 
     @Test(arguments: [
@@ -29,7 +28,6 @@ struct RetryTests {
     ])
     func aRealAnswerIsFinal(_ error: ServiceError) {
         #expect(!error.isUnanswered)
-        #expect(OutboxRetryPolicy.classify(error) == .final(error))
     }
 
     @Test func backsOffOneTwoFourEightThenEveryFifteenSeconds() {

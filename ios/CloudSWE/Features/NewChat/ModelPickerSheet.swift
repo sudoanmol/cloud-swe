@@ -18,18 +18,30 @@ struct ModelPickerSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DSSpacing.sectionGap) {
-                header
-                switch catalogue.answer {
+                DSSheetHeader(title: "Model", showsGrabber: false) {} trailing: {
+                    DSGlassCircleButton(icon: .checkmark, appearance: .muted) { dismiss() }
+                }
+                switch catalogue.answer.state {
                 case .loading:
                     ProgressView()
                         .tint(DSColor.accent)
                         .frame(maxWidth: .infinity, minHeight: DSSize.buttonLarge)
                         .accessibilityLabel("Loading models")
                 case .failed(let error):
-                    failed(error)
+                    VStack(alignment: .leading, spacing: DSSpacing.md) {
+                        DSBannerCard(title: error.sentence, style: .error(systemImage: "exclamationmark.triangle"))
+                        DSSecondaryButton(title: "Try again", style: .outlined) {
+                            Task { await catalogue.answer.refresh() }
+                        }
+                    }
                 case .loaded:
                     ForEach(catalogue.groups) { group(of: $0) }
-                    if let choice, !catalogue.efforts(for: choice).isEmpty { thinking(choice) }
+                    if let choice, !catalogue.efforts(for: choice).isEmpty {
+                        VStack(alignment: .leading, spacing: DSSpacing.sm) {
+                            DSSectionHeader("Thinking", alignment: .flush)
+                            efforts(choice)
+                        }
+                    }
                 }
             }
             .padding(.horizontal, DSSpacing.screenMargin)
@@ -41,25 +53,8 @@ struct ModelPickerSheet: View {
         .background(DSColor.background.ignoresSafeArea())
         .presentationDetents([.height(contentHeight)])
         .presentationDragIndicator(.visible)
-        .task { await catalogue.refresh() }
+        .task { await catalogue.answer.refresh() }
         .task { await keys.refresh() }
-    }
-
-    private var header: some View {
-        DSSheetHeader(title: "Model", showsGrabber: false) {
-            EmptyView()
-        } trailing: {
-            DSGlassCircleButton(.checkmark, appearance: .muted) { dismiss() }
-        }
-    }
-
-    private func failed(_ error: ServiceError) -> some View {
-        VStack(alignment: .leading, spacing: DSSpacing.md) {
-            DSBannerCard(error.settingsMessage, style: .error(systemImage: "exclamationmark.triangle"))
-            DSSecondaryButton("Try again", style: .outlined) {
-                Task { await catalogue.refresh() }
-            }
-        }
     }
 
     private func group(of group: ModelCatalogue.Group) -> some View {
@@ -93,13 +88,6 @@ struct ModelPickerSheet: View {
         }
     }
 
-    private func thinking(_ choice: ModelChoice) -> some View {
-        VStack(alignment: .leading, spacing: DSSpacing.sm) {
-            DSSectionHeader("Thinking", alignment: .flush)
-            efforts(choice)
-        }
-    }
-
     /// The system's segmented control; five segments can't hold their names at accessibility sizes, so rows do.
     @ViewBuilder private func efforts(_ current: ModelChoice) -> some View {
         let offered = catalogue.efforts(for: current)
@@ -127,20 +115,6 @@ struct ModelPickerSheet: View {
             .controlSize(.large)
             .frame(minHeight: DSSize.minTapTarget)
         }
-    }
-}
-
-/// The picker for the default model, which Settings and New chat both show.
-struct DefaultModelPickerSheet: View {
-    let catalogue: ModelCatalogue
-    let keys: ModelKeyStore
-
-    @DefaultModelChoice private var stored
-
-    var body: some View {
-        ModelPickerSheet(
-            choice: Binding { catalogue.offered(stored) } set: { if let choice = $0 { stored = choice } },
-            catalogue: catalogue, keys: keys)
     }
 }
 
