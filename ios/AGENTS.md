@@ -82,6 +82,7 @@ agent-device close                  # when you finish
 - An `.alert` on a `Menu`'s content never shows: attach it to the screen that hosts the menu.
 - A `.transition` inside a container that an `if` inserts never runs: keep the container and put the `if` around the view.
 - A tap on an answer's text never reaches a SwiftUI gesture, because UIKit's text view keeps it: add a recogniser to the scroll view, as `KeyboardDismissOnTap` does.
+- A text field disabled while it has the keyboard takes it back when it is enabled again, even in a sheet that is closing: call `UIApplication.dismissKeyboard()` before disabling it.
 - A large-title toolbar item moves with pull to refresh. One that must stay is `.topBarLeading` on an `.inline` bar.
 - Hiding the navigation bar loses both swipes back; `SwipeBack` brings them back.
 - `Tab(role: .search)` becomes the search field only with `.tabViewSearchActivation(.searchTabSelection)`, and `.searchable` goes inside that tab's stack.
