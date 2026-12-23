@@ -10,7 +10,7 @@ nonisolated extension SampleService {
             let session = Sample.session(
                 id: SessionID(Sample.uuid(900_000 + box.nextNumber())), title: nil,
                 model: Sample.model(request.model ?? .standard),
-                // The server answers once the sandbox runs; without `actLikeTheServer` it stays starting, for tests.
+                // The server makes the sandbox after it answers. With `actLikeTheServer` it is there at once.
                 workspace: box.pace == nil ? .starting : .running, environment: request.environment,
                 repos: request.repo.map { [Sample.repo(url: $0.url)] } ?? [], updatedAt: box.now)
             box.state.add(session)

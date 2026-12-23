@@ -31,6 +31,7 @@ struct StartingChatTests {
         #expect(starting.id == rig.created.first?.operationId)
         #expect(starting.text == draft)
         #expect(starting.folder == "cloud-swe")
+        #expect(starting.rows.last?.content == .status(.thinking))
         #expect(starting.session == nil)
         #expect(!starting.isAccepted)
 

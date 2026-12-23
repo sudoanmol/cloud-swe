@@ -32,7 +32,7 @@ struct TranscriptLayoutTests {
 
     @Test func aFileReadTwiceCountsOnce() {
         let reads = [tool("2", "read", ["path": .string("a.ts")]), tool("3", "read", ["path": .string("a.ts")])]
-        #expect(ToolGroupSummary.sentence(reads.compactMap(\.toolActivity).compactMap(ToolSummary.init)) == "Read 1 file")
+        #expect(ToolGroupSummary.sentence(reads.compactMap(\.toolActivity).compactMap { ToolSummary($0) }) == "Read 1 file")
     }
 
     @Test func wordsAnAnswerOrAnUnknownOutcomeEndAGroup() {
@@ -167,12 +167,12 @@ struct TranscriptLayoutTests {
         let opened = Sample.tool(
             arguments: ["command": .string("gh pr create --base main")],
             outcome: .succeeded(output: "Creating pull request\nhttps://github.com/sudoanmol/bubbles/pull/8\n"))
-        let summary = try #require(opened.toolActivity.flatMap(ToolSummary.init))
+        let summary = try #require(opened.toolActivity.flatMap { ToolSummary($0) })
         #expect(summary.verb == "Opened pull request" && summary.target == "#8" && !summary.isTargetCode)
         let ran = Sample.tool(
             arguments: ["command": .string("gh pr view 8")],
             outcome: .succeeded(output: "https://github.com/sudoanmol/bubbles/pull/8"))
-        #expect(ran.toolActivity.flatMap(ToolSummary.init)?.verb == "Ran")
+        #expect(ran.toolActivity.flatMap { ToolSummary($0) }?.verb == "Ran")
     }
 
     // MARK: Folds
@@ -337,14 +337,12 @@ struct TranscriptLayoutTests {
         #expect(rows.last == .reply("Added two tests in theme.test.ts. All 14 pass."))
     }
 
-    @Test func statusLineReflectsUncertainStartingCompactingAndRetryingStates() {
+    @Test func statusLineReflectsUncertainCompactingAndRetryingStates() {
         let uncertain = S.retrySession(
             run: .uncertain(.init(runId: "run-retry", operationId: "op-1", reason: "restarted")))
         let uncertainRows = rows(
             uncertain, S.retryEntries(last: .uncertain(.init(operationId: "op-2", reason: "restarted", output: nil))))
         #expect(uncertainRows.suffix(2) == [.uncertain(command: "pnpm --filter server test proxy"), .status(.checking)])
-
-        #expect(rows(S.retrySession(workspace: .starting), [Sample.user(id: "1", at: S.retryStart)]).last == .status(.starting))
 
         #expect(rows(S.retrySession(compaction: CompactionState()), S.retryEntries()).last == .status(.compacting))
 
@@ -364,6 +362,34 @@ struct TranscriptLayoutTests {
         #expect(rows.map { $0.id } == ["u-1", "fold-1", answer, "x-toolu_live"])
         let call = try #require(rows.last?.content.call)
         #expect(call.isLive && call.summary.activeText == "Running pnpm --filter server test proxy")
+    }
+
+    /// The header says that the sandbox is starting. The transcript says only what waits for it.
+    @Test func aCallSaysItWaitsWhileTheSandboxStarts() {
+        func words(_ tool: ToolActivity, workspace: Workspace.State = .starting) -> String? {
+            let rows = TranscriptLayout.rows(
+                entries: [Sample.user(id: "1", at: S.retryStart)], live: Sample.live(tools: [tool]),
+                session: S.retrySession(workspace: workspace))
+            return rows.last?.content.call?.summary.activeText
+        }
+        let command = Sample.toolActivity(outcome: .running(output: nil))
+        #expect(words(command) == "Waiting to run pnpm --filter server test proxy")
+        #expect(words(command, workspace: .running) == "Running pnpm --filter server test proxy")
+        // It has begun: a sandbox that slept in the middle of it is being woken.
+        #expect(words(Sample.toolActivity(outcome: .running(output: "1 of 14"))) == "Running pnpm --filter server test proxy")
+        // A web search runs without the sandbox.
+        let search = Sample.toolActivity(
+            "web_search", arguments: ["query": .string("git proxy")], outcome: .running(output: nil))
+        #expect(words(search) == "Searching the web for git proxy")
+    }
+
+    @Test func aStartingSandboxAddsNoLineToTheChat() {
+        let session = S.retrySession(workspace: .starting)
+        let message = [Sample.user(id: "1", at: S.retryStart)]
+        #expect(rows(session, message).last == .status(.thinking))
+        let answering = TranscriptLayout.rows(
+            entries: message, live: Sample.live("A mutex is a lock.", tools: []), session: session)
+        #expect(answering.last?.content == .reply("A mutex is a lock."))
     }
 
     @Test func showsTheLiveAnswerUnderASummaryMadeDuringTheRun() throws {

@@ -9,8 +9,8 @@ nonisolated struct ToolSummary: Hashable, Sendable {
     /// The SF Symbol.
     let icon: String
     let verb: String
-    /// The verb while the call runs: "Running" for "Ran", "Reading" for "Read".
-    let activeVerb: String
+    /// The verb until the call is done: "Running" for "Ran", or "Waiting to run" while the sandbox is starting.
+    private(set) var activeVerb: String
     /// The path, command, pattern, address or search query the call acted on.
     let target: String?
     /// The target is code (a path, command, pattern or address), drawn in the code font. A web search's query is
@@ -20,7 +20,8 @@ nonisolated struct ToolSummary: Hashable, Sendable {
     private(set) var removed: Int?
     private(set) var failed = false
 
-    init?(_ tool: ToolActivity) {
+    /// - Parameter sandboxIsStarting: a call that works in the sandbox can't have begun yet, so it says it waits.
+    init?(_ tool: ToolActivity, sandboxIsStarting: Bool = false) {
         let path = tool.argument("path")
         switch tool.name {
         case "todo", "ask_user_question":
@@ -68,6 +69,25 @@ nonisolated struct ToolSummary: Hashable, Sendable {
             self.init(.other, "wrench.and.screwdriver", "Used \(tool.name)", "Using \(tool.name)")
         }
         if case .failed = tool.outcome { failed = true }
+        if sandboxIsStarting, case .running(output: nil) = tool.outcome, let work = Self.sandboxWork(of: tool.name) {
+            activeVerb = "Waiting to \(work)"
+        }
+    }
+
+    /// What a tool does in the sandbox. Nil for one that runs without it, such as a web search.
+    private static func sandboxWork(of tool: String) -> String? {
+        switch tool {
+        case "bash": "run"
+        case "bash_background": "start"
+        case "read": "read"
+        case "edit": "edit"
+        case "write": "write"
+        case "grep": "search for"
+        case "find": "look for"
+        case "ls": "list"
+        case "git_clone": "use git_clone"
+        default: nil
+        }
     }
 
     private init(
