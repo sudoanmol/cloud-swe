@@ -51,9 +51,11 @@ async function replaceWorkspace(host: ToolHost, session: StoredSession) {
 
   if (typeof replaced === 'string') return replaced;
 
-  const repos = store
-    .repos()
-    .repos.map((repo) => `${repo.url} at ${repo.path}, session branches cloud-swe/*-${branchSuffix(session.id)}`);
+  const repos = store.repos().repos.map((repo) => {
+    const branches = repo.start?.branch ?? `cloud-swe/*-${branchSuffix(session.id)}`;
+
+    return `${repo.url} at ${repo.path}, session branches ${branches}`;
+  });
 
   const background = backgroundOfDeletedSandbox(store, session.workspace.id).map(
     (row) => `${row.command} (background command ${row.id})`,

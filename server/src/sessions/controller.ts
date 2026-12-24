@@ -22,7 +22,7 @@ import { openCommands } from '../commands/records.ts';
 import { answerSecretRequest, secretRequests } from '../environments/secret-requests.ts';
 import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
 import { startInitialClone } from '../git/clone.ts';
-import { type Packed, packBase } from '../git/handover.ts';
+import { type Base, packBase } from '../git/handover.ts';
 import { worthCompacting } from '../harness/context.ts';
 import type { FollowUpHost } from '../harness/follow-ups.ts';
 import { asRead, isPersons, PERSON, type Sender } from '../harness/said.ts';
@@ -221,7 +221,7 @@ export class SessionController {
   }
 
   /** What a subagent of this session starts from. */
-  packBase(signal: AbortSignal): Promise<Packed | undefined> {
+  packBase(signal: AbortSignal): Promise<Base | undefined> {
     return packBase(this.host, signal);
   }
 

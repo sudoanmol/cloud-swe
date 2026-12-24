@@ -17,7 +17,7 @@ const BOT_EMAIL = '332717987+cloud-swe[bot]@users.noreply.github.com';
 type CloneTarget = { url: string; path: string; branch?: string };
 
 /** Where a subagent's clone begins, and the file with what GitHub doesn't have of it. */
-type Start = NonNullable<StoredRepo['start']> & { bundle?: string };
+type Start = Pick<NonNullable<StoredRepo['start']>, 'branch' | 'commit'> & { bundle?: string };
 
 const onBranch = ({ branch, commit = 'HEAD', bundle }: Start) => [
   ...(bundle ? [`  git -C "$staging" fetch -q ${quote(bundle)} HEAD`] : []),

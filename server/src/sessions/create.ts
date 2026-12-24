@@ -5,7 +5,7 @@ import { type StateDb, sameRequest } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { hasEnvironment } from '../environments/environments.ts';
 import { initialRepos } from '../git/clone.ts';
-import { type Packed, saveBundle } from '../git/handover.ts';
+import { type Base, saveBundle } from '../git/handover.ts';
 import { subagentBranch } from '../git/repos.ts';
 import { Inputs } from '../harness/inputs.ts';
 import { fromAgent } from '../harness/said.ts';
@@ -111,13 +111,17 @@ export async function createSubagent(
   { db, env, workspaces, sessions }: Services,
   parent: string,
   { operationId, title, role, model, text, call }: NewTask,
-  packBase: () => Promise<Packed | undefined>,
+  packBase: () => Promise<Base | undefined>,
 ): Promise<Result<Delegated>> {
   const above = new SessionStore(db, parent);
   const made = readCreation(db, operationId);
 
   // The call runs again. What the subagent was made with may have changed since.
-  if (made) return made.deleted ? failure('session_not_found') : launch(sessions, made.creation, false);
+  if (made) return made.deleted ? failure('session_not_found') : launch(db, sessions, made.creation);
+
+  // Before the parent's sandbox is woken for it. The admission below looks again.
+  if (await workspaces.admit(() => atCapacity(db, env)))
+    return failure('sandbox_limit_reached', { limit: env.MAX_SANDBOXES });
   const packed = await packBase();
 
   const admitted = await workspaces.admit(() =>
@@ -145,7 +149,7 @@ export async function createSubagent(
       const id = creation.sessionId;
       setUpSession({ store: new SessionStore(db, id), transcript: new Transcript(db, id, () => []) }, creation, {
         title,
-        start: { branch: subagentBranch(title, id), commit: packed?.commit },
+        start: { branch: subagentBranch(title, id), commit: packed?.commit, isPartial: packed?.isPartial ?? false },
       });
 
       if (packed?.bundle) saveBundle(db, id, packed.bundle);
@@ -163,15 +167,17 @@ export async function createSubagent(
     }),
   );
 
-  return admitted.ok ? launch(sessions, admitted.value.creation, packed?.isPartial ?? false) : admitted;
+  return admitted.ok ? launch(db, sessions, admitted.value.creation) : admitted;
 }
 
 /** Sees to it that a subagent has its sandbox and its task. */
 async function launch(
+  db: StateDb,
   sessions: Services['sessions'],
   creation: SessionCreation,
-  isPartial: boolean,
 ): Promise<Result<Delegated>> {
+  const { repos } = new SessionStore(db, creation.sessionId).repos();
+  const isPartial = repos.some(({ start }) => start?.isPartial);
   const started = await sessions.initialize(creation);
   sessions.arrived(creation.sessionId);
 

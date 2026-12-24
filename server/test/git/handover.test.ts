@@ -12,10 +12,10 @@ import { sandboxFetch, sandboxFile, sandboxRun } from '../support/sandbox-reader
 const REPO = 'https://github.com/octo/hello';
 
 /** A chat on a repository, and a shell in it. */
-async function onRepository() {
+async function onRepository(settings?: Record<string, string>) {
   const github = await FakeGitHub.create();
   await github.repo('octo', 'hello');
-  const server = await gitServer(github);
+  const server = await gitServer(github, [], [], settings);
   const { id, workspace } = await createSession(server.api, REPO);
   await waitFor(() => sandboxFile(workspace.id, 'hello/README'));
 
@@ -74,7 +74,7 @@ test("a subagent starts from its parent's last commit, and its own commits come 
   assert.equal(await inChild('git rev-parse HEAD~1'), base);
 
   const none = await rig.pull(child);
-  assert.deepEqual([none?.isError, none?.output], [false, `Subagent ${child} has committed nothing.`]);
+  assert.deepEqual([none?.isError, none?.output], [false, `Subagent ${child} has committed nothing new in hello.`]);
 
   // It builds on what was pushed to GitHub meanwhile, which its parent has not seen.
   await github.advance('octo', 'hello', 'main', 'newer', 'newer\n');
@@ -94,6 +94,15 @@ test("a subagent starts from its parent's last commit, and its own commits come 
   assert.match((await rig.pull(child))?.output ?? '', /Fix it well/);
   assert.equal(await shell(`git rev-parse ${branch}`), amended);
 
+  // The subagent went back to the default branch, and its shell prints a greeting. Its branch still counts.
+  await inChild("git stash -q && git switch -q --detach origin/HEAD && echo 'echo welcome' >> ~/.bash_profile");
+  assert.match((await rig.pull(child))?.output ?? '', /Fix it well/);
+  // It started another history, which shares nothing with its parent's.
+  await inChild(`git switch -q --orphan fresh && ${commit('alone')}`);
+  const alone = await rig.pull(child);
+  assert.match(alone?.output ?? '', /commits on other branches that aren't in it: 2\.[^]* alone$/);
+  await inChild(`git switch -q ${branch}`);
+
   // Its parent has the branch checked out: the commits don't change under it.
   await shell(`git stash -qu && git switch -q ${branch}`);
   await inChild(commit('late'));
@@ -103,10 +112,13 @@ test("a subagent starts from its parent's last commit, and its own commits come 
   assert.equal(await shell('ls -A ../.cloud-swe | grep -c bundle || true'), '0');
 });
 
-test('a subagent that lost its sandbox clones the same commit again', async () => {
+test('a subagent that lost its sandbox clones the same commit again, also when GitHub lost its branch', async () => {
   await using rig = await onRepository();
-  const start = await rig.shell(commit('local'));
+  const start = await rig.shell(
+    `git switch -qc cloud-swe/open && ${commit('local')} && git push -q origin cloud-swe/open`,
+  );
   const { child, sandbox } = await rig.delegate('Look');
+  await rig.shell('git push -q https://github.com/octo/hello :cloud-swe/open');
 
   assert.equal((await sandboxFetch(sandbox, '', { method: 'DELETE' })).status, 200);
   const cloned = await rig.server.agent(child, 'git_clone', { url: REPO });
@@ -114,4 +126,33 @@ test('a subagent that lost its sandbox clones the same commit again', async () =
   const { workspace } = await getSession(rig.server.api, child);
   assert.notEqual(workspace.id, sandbox);
   assert.equal(await rig.shellIn(workspace.id)('git rev-parse HEAD'), start);
+});
+
+test('only the chat above a subagent gets its commits', async () => {
+  await using rig = await onRepository();
+  const { child } = await rig.delegate('Look');
+  const { id: other } = await createSession(rig.server.api, REPO);
+  const refused = await rig.server.agent(other, 'pull_subagent_commits', { session: child });
+  assert.equal(refused?.isError, true);
+  assert.match(refused.output, new RegExp(`You have no subagent ${child}`));
+  const own = await rig.server.agent(child, 'pull_subagent_commits', { session: child });
+  assert.equal(own?.isError, true);
+  assert.match(own.output, /no tool|unknown|not available/i);
+});
+
+test('what cannot be handed over says why', async () => {
+  await using rig = await onRepository({ MAX_SANDBOXES: '2' });
+  const delegate = (title: string) => rig.server.agent(rig.id, 'delegate_task', { title, task: 'Look', wait: true });
+  const large = await rig.shell(
+    `git rev-parse HEAD && head -c 68000000 /dev/urandom > large && git add large && git commit -qm large 2>/dev/null`,
+  );
+  const tooLarge = await delegate('Large');
+  assert.equal(tooLarge?.isError, true);
+  assert.match(tooLarge.output, /more than 64 MiB, too much to hand over/);
+
+  await rig.shell(`git reset -q --hard ${large}`);
+  await rig.delegate('Look');
+  const full = await delegate('One too many');
+  assert.equal(full?.isError, true);
+  assert.match(full.output, /2 /);
 });
