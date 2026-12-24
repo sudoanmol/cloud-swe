@@ -8,6 +8,8 @@
 //! - `.log`: all output, up to 100 MB.
 //! - `.cancel`: made by the server to stop the command. It is looked for only after the first report is saved, so a
 //!   server that has made it and sees no report knows that the command will never start.
+//!
+//! When memory ran out while the command ran, its output ends with a line that says so.
 
 use std::collections::HashMap;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -38,6 +40,11 @@ const OUTPUT_GRACE: Duration = Duration::from_secs(1);
 const REPORTED_BYTES: usize = 64_000;
 const LOG_BYTES: usize = 100_000_000;
 
+/// The count is the whole sandbox's, so nobody can say whose process it was. That one may only have been a child of the
+/// command, whose own exit code then says nothing of it.
+const OUT_OF_MEMORY: &str = "\n[The sandbox ran out of memory while this command ran, and the kernel killed a process: \
+    this command's or another one's. `free -m` and `ps aux --sort=-rss` show what uses the memory.]\n";
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Intent {
@@ -63,10 +70,14 @@ pub fn run(intent: &str) -> io::Result<()> {
     }
 
     let signals = catch_signals()?;
+    let kills = memory_kills();
 
     match spawn(&intent) {
         Ok(child) => {
             let (code, termination) = watch(child, &signals, intent.timeout_seconds, &mut report)?;
+            if memory_kills() > kills {
+                report.append(OUT_OF_MEMORY);
+            }
             // The report matters more than the log when both don't fit on the disk.
             report.save_exited(code, termination).or_else(|_| {
                 // An open file keeps its space after it is removed.
@@ -200,6 +211,19 @@ impl Report {
             .write_all(report.to_string().as_bytes())?;
         fs::rename(next, self.prefix.clone() + ".json")
     }
+}
+
+/// How many processes the kernel has killed for want of memory. None where it doesn't say.
+fn memory_kills() -> Option<u64> {
+    kills_in(&fs::read_to_string("/proc/vmstat").ok()?)
+}
+
+fn kills_in(vmstat: &str) -> Option<u64> {
+    vmstat
+        .lines()
+        .find_map(|line| line.strip_prefix("oom_kill "))?
+        .parse()
+        .ok()
 }
 
 fn spawn(intent: &Intent) -> io::Result<Child> {
@@ -401,7 +425,13 @@ fn signal_group(group: libc::pid_t, signal: libc::c_int) {
 
 #[cfg(test)]
 mod tests {
-    use super::whole_characters;
+    use super::{kills_in, whole_characters};
+
+    #[test]
+    fn the_count_of_kills_is_found_by_its_whole_name() {
+        assert_eq!(kills_in("pgfault 9\noom_kill 3\nzone_reclaim 0\n"), Some(3));
+        assert_eq!(kills_in("oom_kill_other 7\n"), None);
+    }
 
     #[test]
     fn only_a_character_cut_off_at_the_end_waits_for_more() {

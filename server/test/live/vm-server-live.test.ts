@@ -201,6 +201,15 @@ test(
   },
 );
 
+test('a command during which memory ran out says so', { skip: !live, timeout: 120_000 }, async () => {
+  await using it = await chat([], []);
+  const bash = async (command: string) => (await it.use('bash', { command })).output;
+  // The command itself ends well: only the kernel knows that its child was killed.
+  const eats = 'sudo systemd-run --quiet --wait -p MemoryMax=50M -p MemorySwapMax=0 tail /dev/zero; echo went on';
+  assert.match(await bash(eats), /went on\n[^]*ran out of memory/);
+  assert.doesNotMatch(await bash('echo fine'), /ran out of memory/);
+});
+
 test(
   'programs get a network secret, and no value is in the sandbox, before and after a sleep',
   { skip: !live, timeout: 300_000 },

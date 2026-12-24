@@ -46,7 +46,7 @@ A command can outlive the request, the server and a pause of its sandbox. These 
 
 1. The server saves the command's ID and intent, then sends it.
 2. In the sandbox, a small supervisor of its own (`cswe-exec supervise`, in `sandbox-host/guest`) claims that ID. A second delivery of the same ID finds the claim and does nothing.
-3. The supervisor writes a heartbeat every 200 ms, the output, and the exit. The server stays connected to a command it waits for, to read the end at once, and otherwise reads every half second. After any interruption it reads those by ID.
+3. The supervisor writes a heartbeat every 200 ms, the output, and the exit. The server stays connected to a command it waits for, to read the end at once, and otherwise reads every half second. After any interruption it reads those by ID. When the kernel killed something for want of memory meanwhile, the output ends with a line that says so.
 4. A command that stops reporting ends as `lost`. A cancel marker is written first, so it can't start late. What it already did may have happened, and the agent is told so.
 5. While the sandbox can't be read, the outcome is `uncertain`, and the chat takes no new work until it is known.
 
