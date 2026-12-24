@@ -139,6 +139,9 @@ test('a long answer comes as its start and end, and the rest can be read by its 
 
   const stored = () => rig.db.sql.query('SELECT id FROM mcp_answers').all().length;
   assert.equal(stored(), 1);
+  for (let more = 0; more < 20; more++) await rig.use('tracker', 'report');
+  assert.equal(stored(), 20);
+  assert.match(said(await read(0)), /no stored answer .* keeps the newest 20/);
   rig.db.sql.query('DELETE FROM sessions WHERE id = ?').run(rig.store.id);
   assert.equal(stored(), 0);
 });

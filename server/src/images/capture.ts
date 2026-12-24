@@ -6,6 +6,10 @@ import { attachmentOf, imageRef, type ToolResult } from '../harness/entries.ts';
 import { logFault } from '../lib/errors.ts';
 import type { Attachments } from './attachments.ts';
 
+// How many images one result may bring, and how much a chat keeps of them in all: they come from outside, without end.
+const RESULT_IMAGES = 20;
+const CHAT_BYTES = 500_000_000;
+
 type Block = ToolResult['content'][number];
 
 /**
@@ -25,9 +29,14 @@ async function kept(store: Attachments, image: Extract<Block, { type: 'image' }>
       text: `An image of type ${mimeType} was dropped: the model takes PNG, JPEG, GIF and WebP.`,
     };
 
+  const bytes = Buffer.from(data, 'base64');
+
+  if (store.bytes() + bytes.length > CHAT_BYTES)
+    return { type: 'text', text: 'An image was dropped: this chat holds as many as it can.' };
+
   // A failed store must not leave the image's base64 in the result, which the transcript then keeps.
   try {
-    const stored = await store.addToolImage({ mediaType: mediaType.data, bytes: Buffer.from(data, 'base64') });
+    const stored = await store.addToolImage({ mediaType: mediaType.data, bytes });
 
     return { type: 'image', data: imageRef(stored), mimeType: mediaType.data };
   } catch (error) {
@@ -40,9 +49,17 @@ async function kept(store: Attachments, image: Extract<Block, { type: 'image' }>
 /** A tool's result with each image stored as an attachment of its own, so no transcript holds one. */
 export const keepImages =
   (store: Attachments) =>
-  async (result: ToolResult): Promise<ToolResult> => ({
-    ...result,
-    content: await Promise.all(
-      result.content.map(async (block) => (block.type === 'image' ? kept(store, block) : block)),
-    ),
-  });
+  async (result: ToolResult): Promise<ToolResult> => {
+    const images = result.content.filter((block) => block.type === 'image');
+    const first = new Set<Block>(images.slice(0, RESULT_IMAGES));
+    const blocks = result.content.filter((block) => block.type !== 'image' || first.has(block));
+    const content = await Promise.all(
+      blocks.map(async (block) => (block.type === 'image' ? kept(store, block) : block)),
+    );
+    const dropped = images.length - first.size;
+
+    if (dropped > 0)
+      content.push({ type: 'text', text: `${dropped} more images were dropped: a result shows ${RESULT_IMAGES}.` });
+
+    return { ...result, content };
+  };

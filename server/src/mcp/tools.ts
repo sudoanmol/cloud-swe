@@ -26,6 +26,9 @@ const TAIL = { bytes: 4 * 1024, lines: 500 };
 /** What is kept of one answer at most, in characters: a server could fill the disk. */
 const LONGEST_ANSWER = 8_000_000;
 
+/** How many long answers a chat keeps, the newest. */
+const KEPT_ANSWERS = 20;
+
 /** The start of `rest` that fits, and how much of `rest` that uses up. */
 function start(rest: string, limits: typeof WHOLE) {
   const kept = keepLines(rest, 'head', limits);
@@ -46,13 +49,19 @@ function shown({ sql }: StateDb, sessionId: string, answer: string): string {
     .query('INSERT INTO mcp_answers (session_id, text) VALUES (?, ?)')
     .run(sessionId, whole);
 
+  sql
+    .query(
+      'DELETE FROM mcp_answers WHERE session_id = ? AND id NOT IN (SELECT id FROM mcp_answers WHERE session_id = ? ORDER BY id DESC LIMIT ?)',
+    )
+    .run(sessionId, sessionId, KEPT_ANSWERS);
+
   const head = start(whole, HEAD);
   const tail = keepLines(whole.slice(head.used), 'tail', TAIL).text;
   const left = whole.length - head.used - tail.length;
 
   return [
     head.text,
-    `[${left} of ${whole.length} characters left out here. Read them, for as long as this chat exists: ${readOn(Number(lastInsertRowid), head.used)}]`,
+    `[${left} of ${whole.length} characters left out here. Read them, until ${KEPT_ANSWERS} more long answers have come: ${readOn(Number(lastInsertRowid), head.used)}]`,
     tail,
   ].join('\n\n');
 }
@@ -63,7 +72,8 @@ function part({ sql }: StateDb, sessionId: string, { id, offset }: { id: number;
     .query<{ text: string }, [number, string]>('SELECT text FROM mcp_answers WHERE id = ? AND session_id = ?')
     .get(id, sessionId)?.text;
 
-  if (whole === undefined) return text(`This chat has no stored answer ${id}.`, true);
+  if (whole === undefined)
+    return text(`This chat has no stored answer ${id}. It keeps the newest ${KEPT_ANSWERS}.`, true);
   if (offset >= whole.length) return text(`That answer has ${whole.length} characters, so nothing is left to read.`);
 
   const { text: read, used } = start(whole.slice(offset), WHOLE);
