@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -60,6 +62,8 @@ func (s *server) port(w http.ResponseWriter, r *http.Request, id, to, path strin
 			p.Out.Host = host
 			// It holds this server's own token.
 			p.Out.Header.Del("Authorization")
+			// Who called, from tailscale serve.
+			maps.DeleteFunc(p.Out.Header, func(name string, _ []string) bool { return strings.HasPrefix(name, "Tailscale-") })
 		},
 		ModifyResponse: func(*http.Response) error {
 			// What follows may last for hours, and the sandbox may sleep meanwhile. That ends the connection.

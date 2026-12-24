@@ -18,12 +18,16 @@ fail() {
 . /etc/os-release
 [[ $ID$VERSION_ID == ubuntu24.04 && $(uname -m) == x86_64 ]] || fail 'This needs Ubuntu 24.04 on x86-64.'
 [[ -e /dev/kvm ]] || fail 'This needs /dev/kvm: turn on virtualization, or use a machine that has it.'
+if [[ -e /etc/cswe/host.env ]]; then . /etc/cswe/host.env; fi
+# shellcheck disable=SC2086
+"$release/bin/cswe-host" ${OPTIONS:-} -check-kernel || fail 'Get it with: apt-get update && apt-get full-upgrade && reboot'
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 # A new server installs its first updates for a while.
 wait_for_lock=(-o DPkg::Lock::Timeout=1800)
 apt-get "${wait_for_lock[@]}" update -qq
-apt-get "${wait_for_lock[@]}" install -y -qq cryptsetup curl debootstrap dnsmasq-base jq nftables openssl xfsprogs >/dev/null
+apt-get "${wait_for_lock[@]}" install -y -qq cryptsetup curl debootstrap dnsmasq-base jq nftables openssl systemd-container xfsprogs >/dev/null
+dpkg --compare-versions "$(dpkg-query -W -f '${Version}' dnsmasq-base)" ge 2.90-2ubuntu0.4 || fail 'This server gets an old dnsmasq. Point apt at another Ubuntu mirror.'
 # Its own rules would replace ours.
 systemctl disable --quiet --now nftables
 
@@ -95,18 +99,17 @@ if [[ -n $device && ! -e /dev/disk/by-label/$label ]]; then
   [[ -b $device ]] || fail "$device is not a disk."
   # Without -a, wipefs only lists what it finds.
   [[ -z $(wipefs "$device") && $(lsblk -nro NAME "$device" | wc -l) == 1 ]] || fail "$device isn't empty, so it stays as it is. If only an earlier try of this is on it, clear it with: wipefs --all $device"
-  # In memory, because it is needed twice.
-  key=$(mktemp -p /dev/shm)
-  trap 'rm -f "$key"' EXIT
-  cat >"$key"
-  [[ $(wc -c <"$key") -ge 32 ]] || fail 'The key for the disk is missing on standard input.'
-  cryptsetup luksFormat --batch-mode --type luks2 --key-file "$key" "$device"
-  cryptsetup open --type luks2 --key-file "$key" --allow-discards "$device" cswe
-  rm -f "$key"
+  key=$(cat)
+  [[ ${#key} -ge 32 ]] || fail 'The key for the disk is missing on standard input.'
+  # printf is part of the shell, so no other process sees the key.
+  printf %s "$key" | cryptsetup luksFormat --batch-mode --type luks2 --key-file - "$device"
+  printf %s "$key" | cryptsetup open --type luks2 --key-file - --allow-discards "$device" cswe
+  unset key
   mkfs.xfs -q -m reflink=1 /dev/mapper/cswe
   # Last, because it says that the disk is ready.
   cryptsetup config "$device" --label "$label"
-  mount -o noatime /dev/mapper/cswe "$data"
+  # As cswe-host does after a restart (host/data.go).
+  mount -o noatime,uquota /dev/mapper/cswe "$data"
   udevadm trigger --settle "$device"
 fi
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -28,6 +29,8 @@ type config struct {
 	cpus     int
 	// What a sandbox that starts is expected to use, in the first minutes at least.
 	countMB int64
+	// Whether sandboxes run on a kernel that isn't known to be safe (tests on GitHub's runners).
+	anyKernel bool
 }
 
 func main() {
@@ -40,8 +43,17 @@ func main() {
 	flag.Int64Var(&c.memoryMB, "memory-mb", 8192, "memory of a sandbox")
 	flag.IntVar(&c.cpus, "cpus", 4, "CPU threads of a sandbox")
 	flag.Int64Var(&c.countMB, "count-mb", 3072, "memory to count for a sandbox that starts")
+	flag.BoolVar(&c.anyKernel, "any-kernel", false, "run sandboxes on any kernel, for tests")
+	onlyCheck := flag.Bool("check-kernel", false, "only say whether sandboxes may run on this kernel")
 	flag.Parse()
 
+	if *onlyCheck {
+		if err := c.checkKernel(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(c, *listen, *tokenFile); err != nil {
 		slog.Error("stopped", "error", err)
 		os.Exit(1)

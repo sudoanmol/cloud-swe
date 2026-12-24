@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 const (
@@ -70,6 +73,9 @@ type box struct {
 	// What tend saw last, and when it may try again after a sleep that failed.
 	working       bool
 	noSleepBefore time.Time
+
+	// How many lines what runs in the sandbox may still cause in the log, which all of them share.
+	lines *rate.Limiter
 }
 
 func openHost(c config) (*host, error) {
@@ -92,6 +98,9 @@ func openHost(c config) (*host, error) {
 	}
 	saved, err := store.allRules()
 	if err != nil {
+		return nil, err
+	}
+	if err := c.limitDisk(); err != nil {
 		return nil, err
 	}
 	kernel, err := os.ReadFile("/proc/sys/kernel/osrelease")
@@ -127,6 +136,7 @@ func (h *host) startProxy() error {
 		authority: authority,
 		sandbox:   func(from netip.Addr) (string, error) { return h.store.atSlot(slotOf(from)) },
 		target:    originalTarget,
+		mayLog:    h.mayLog,
 		allowed:   public,
 	}
 	x.connect = x.dial
@@ -155,10 +165,13 @@ func (h *host) box(id string) *box {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.boxes[id] == nil {
-		h.boxes[id] = &box{changing: make(chan struct{}, 1), console: &console{sandbox: id}}
+		lines := rate.NewLimiter(1, 100)
+		h.boxes[id] = &box{changing: make(chan struct{}, 1), console: &console{sandbox: id, lines: lines}, lines: lines}
 	}
 	return h.boxes[id]
 }
+
+func (h *host) mayLog(id string) bool { return h.box(id).lines.Allow() }
 
 func (b *box) acquire(ctx context.Context) error {
 	select {
@@ -332,7 +345,7 @@ func (h *host) makeFiles(p place, from *source) error {
 			return err
 		}
 	}
-	return errors.Join(flush(p.disk()), flush(p.kernel()), flush(p.dir))
+	return errors.Join(p.flush(p.disk()), p.flush(p.kernel()), p.flush(p.dir))
 }
 
 // start continues the sandbox from the image its record says it uses, or else boots it from its disk. The caller holds
@@ -364,10 +377,14 @@ func (h *host) start(b *box, r record) error {
 			return err
 		}
 	}
-	if err := h.store.setBooted(r.id); err != nil {
+	vm, err := json.Marshal(h.config.vmConfig(p, r.id))
+	if err != nil {
 		return err
 	}
-	if err := h.boot(ctx, b, p, r); err != nil {
+	if err := h.store.setBooted(r.id, string(vm)); err != nil {
+		return err
+	}
+	if err := h.boot(ctx, b, p, r, vm); err != nil {
 		return err
 	}
 	slog.Info("booted", "sandbox", r.id, "ms", time.Since(began).Milliseconds())
@@ -389,11 +406,11 @@ func (h *host) started(p place, r record, keep ...int) error {
 	return err
 }
 
-func (h *host) boot(ctx context.Context, b *box, p place, r record) error {
+func (h *host) boot(ctx context.Context, b *box, p place, r record, vm json.RawMessage) error {
 	if err := h.launch(ctx, p); err != nil {
 		return err
 	}
-	if err := p.vmm(ctx, "vm.create", h.config.vmConfig(p, r.id)); err != nil {
+	if err := p.vmm(ctx, "vm.create", vm); err != nil {
 		return err
 	}
 	if err := p.vmm(ctx, "vm.boot", nil); err != nil {
@@ -409,7 +426,7 @@ func (h *host) boot(ctx context.Context, b *box, p place, r record) error {
 
 // launch starts an empty VM process on a place where none is left.
 func (h *host) launch(ctx context.Context, p place) error {
-	if err := checkFirewall(ctx); err != nil {
+	if err := errors.Join(h.config.checkKernel(), checkFirewall(ctx)); err != nil {
 		return err
 	}
 	if err := p.stopUnit(ctx); err != nil {

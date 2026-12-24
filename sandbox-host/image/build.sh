@@ -34,35 +34,23 @@ debootstrap --variant=minbase --components=main,universe \
   --include=systemd,systemd-sysv,udev,dbus,sudo,ca-certificates,curl,gnupg,iproute2,iputils-ping,kmod,locales,less,nano,procps,util-linux \
   noble "$root" "$mirror" >"$work/log"
 
-# Its own devices and read-only views of the kernel: what a package sets up in here must not change this server.
-mount -t tmpfs -o mode=755 tmpfs "$root/dev"
-for device in 'null 1 3' 'zero 1 5' 'full 1 7' 'random 1 8' 'urandom 1 9' 'tty 5 0'; do
-  read -r node major minor <<<"$device"
-  mknod -m 666 "$root/dev/$node" c "$major" "$minor"
-done
-mkdir "$root/dev/pts" "$root/dev/shm"
-mount -t devpts -o newinstance,ptmxmode=0666,mode=620,gid=5 devpts "$root/dev/pts"
-ln -s pts/ptmx "$root/dev/ptmx"
-ln -s /proc/self/fd "$root/dev/fd"
-for n in 0 1 2; do ln -s "/proc/self/fd/$n" "$root/dev/$(cut -d ' ' -f $((n + 1)) <<<'stdin stdout stderr')"; done
-mount -t proc proc "$root/proc"
-mount -o remount,bind,ro "$root/proc"
-mount --bind /sys "$root/sys"
-mount -o remount,bind,ro "$root/sys"
 mkdir "$root/setup"
 cp "$recipe"/files/* "$release"/bin/cswe-exec* "$recipe/setup.sh" "$data/ca/ca.crt" "$root/setup/"
-rm -f "$root/etc/resolv.conf"
-# The file in /etc names a server on this machine's loopback, which is as good in here.
-cp /etc/resolv.conf "$root/etc/resolv.conf"
 
-chroot "$root" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 MIRROR="$mirror" \
-  /bin/bash /setup/setup.sh >>"$work/log" 2>&1 || {
+# What setup.sh installs comes from many places and runs as root, so that is root of a container: it has users, processes
+# and devices of its own, and none of this server's. The files belong to the right users of the image all the same.
+inside() {
+  SYSTEMD_NSPAWN_TMPFS_TMP=0 systemd-nspawn --quiet --directory="$root" --private-users=pick --private-users-ownership=map \
+    --register=no --as-pid2 --console=pipe --timezone=off --link-journal=no --setenv=LANG=C.UTF-8 --setenv=MIRROR="$mirror" "$@" </dev/null
+}
+inside --resolv-conf=replace-host /bin/bash /setup/setup.sh >>"$work/log" 2>&1 || {
   tail -n 40 "$work/log" >&2
   exit 1
 }
+# Read from in there, because a link would lead out of here.
+inside --resolv-conf=off /bin/sh -c 'cat /boot/vmlinuz-*' >"$work/vmlinuz"
 rm -rf "$root/setup"
 
-cp "$root"/boot/vmlinuz-* "$work/vmlinuz"
 fstrim "$root"
 umount -R "$root"
 rm -rf "$root"

@@ -299,13 +299,27 @@ def checker():
 # ---- A little of everything
 
 
+def confined(box):
+    """What the VM's process could reach if somebody took it over, and the DNS server."""
+    process = Path(f"/sys/fs/cgroup/cswe.slice/cswe-vm@{box.uid}.service/cgroup.procs").read_text().split()[0]
+    for pid in [process, run("systemctl", "show", "--property=MainPID", "--value", "cswe-dns")]:
+        sockets = [str(file) for file in Path(f"/proc/{pid}/root/run").rglob("*") if file.is_socket()]
+        expect(not sockets, "it sees the sockets of other services:", sockets)
+    limits = run("xfs_quota", "-x", "-c", f"report -u -n -N -b -L {box.uid} -U {box.uid}", str(DATA)).split()
+    expect(len(limits) > 3 and int(limits[3]) > 0, "its share of the disk has no limit:", limits)
+
+
 def smoke():
     box = Sandbox()
+    confined(box)
     boot = box.boot_id()
     for n in range(2):
         began = time.time()
         box.pause()
-        slept, began = time.time() - began, time.time()
+        slept = time.time() - began
+        # The VM's process wrote this, so nothing may depend on it.
+        next(box.folder.glob("image-*/config.json")).write_text("{}")
+        began = time.time()
         box.work()
         say(f"sleep {slept:.1f}s, wake {time.time() - began:.1f}s")
         expect(box.boot_id() == boot, "it booted")

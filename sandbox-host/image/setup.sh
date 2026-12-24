@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs as root inside the new image (build.sh), beside files/ and the helper.
+# Runs as root in a container on the new image (build.sh), beside files/ and the helper.
 set -euxo pipefail
 PS4='+ $(date +%T) '
 cd /setup
@@ -29,21 +29,34 @@ echo 'user ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/user
 
 # From here on, what e2b-template.ts installs, in its order. Its comments say why.
 apt-get install -y -qq software-properties-common
-# By hand, because add-apt-repository once hung here for ten minutes.
-curl -fsSL 'https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0xF911AB184317630C59970973E363C90F8F1B6217' \
-  -o /usr/share/keyrings/git-core.asc
-grep '^fpr:*F911AB184317630C59970973E363C90F8F1B6217:' <(gpg --show-keys --with-colons /usr/share/keyrings/git-core.asc)
-echo 'deb [signed-by=/usr/share/keyrings/git-core.asc] https://ppa.launchpadcontent.net/git-core/ppa/ubuntu noble main' \
-  >/etc/apt/sources.list.d/git-core.list
-curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli-archive-keyring.gpg
-echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main' \
-  >/etc/apt/sources.list.d/github-cli.list
-curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
+# Adds an apt repository, whose packages must be signed with one of these keys. apt trusts every key in the file it is
+# given, so there may be no other in it.
+repository() {
+  local name=$1 keys=$2 allowed=$3 packages=$4 found key
+  GNUPGHOME=$(mktemp -d)
+  export GNUPGHOME
+  curl -fsSL "$keys" | gpg --batch --quiet --import
+  found=$(gpg --batch --list-keys --with-colons | awk -F: '$1 == "pub" { main = 1 } $1 == "fpr" && main { print $10; main = 0 }')
+  [[ -n $found ]]
+  for key in $found; do [[ " $allowed " == *" $key "* ]]; done
+  gpg --batch --export >"/usr/share/keyrings/$name.gpg"
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/$name.gpg] $packages" >"/etc/apt/sources.list.d/$name.list"
+}
+repository git-core \
+  'https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0xF911AB184317630C59970973E363C90F8F1B6217' \
+  F911AB184317630C59970973E363C90F8F1B6217 'https://ppa.launchpadcontent.net/git-core/ppa/ubuntu noble main'
+repository github-cli https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+  '2C6106201985B60E6C7AC87323F3D4EA75716059 7F38BBB59D064DBCB3D84D725612B36462313325' 'https://cli.github.com/packages stable main'
+repository nodesource https://deb.nodesource.com/gpgkey/nodesource.gpg.key \
+  6F71F525282841EEDAF851B42F59B5F99B1BE0B4 'https://deb.nodesource.com/node_24.x nodistro main'
+repository docker https://download.docker.com/linux/ubuntu/gpg \
+  9DC858229FC7DD38854AE2D88D81803C0EBFCD88 'https://download.docker.com/linux/ubuntu noble stable'
+# Without one of them, Ubuntu's older package would be installed instead.
+apt-get update -qq --error-on=any
 apt-get install -y -qq git curl ca-certificates build-essential python3 python3-pip unzip jq libnss3-tools ripgrep \
-  postgresql redis-server gh nodejs
+  postgresql redis-server gh nodejs docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 npm install --global --no-fund --no-audit pnpm@11.22.0 agent-browser@0.45.1
 
-curl -fsSL https://get.docker.com | sh
 usermod -aG docker user
 dpkg-divert --add --rename --divert /usr/bin/runc.real /usr/bin/runc
 install -m 755 runc /usr/bin/runc

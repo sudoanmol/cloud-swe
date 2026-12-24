@@ -2,18 +2,14 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 // specs/SandboxHost.tla is the model of this file. Read it before changing the order of anything here.
@@ -100,7 +96,7 @@ func (h *host) sleep(b *box, id string, because reason) error {
 		return err
 	}
 	at("sleep: numbered")
-	if err := p.save(ctx, number, r.usedImage == 0); err != nil {
+	if err := p.save(ctx, number); err != nil {
 		return errors.Join(err, h.thaw(p, r))
 	}
 
@@ -129,14 +125,12 @@ func (h *host) sleep(b *box, id string, because reason) error {
 		return err
 	}
 	at("sleep: ended")
-	prefetch(p.memory(number))
+	p.prefetch(number)
 	return p.tidy(number)
 }
 
-func (p place) memory(image int) string { return filepath.Join(p.image(image), "memory-ranges") }
-
 // save freezes the VM and writes its memory to disk.
-func (p place) save(ctx context.Context, number int, booted bool) error {
+func (p place) save(ctx context.Context, number int) error {
 	image := p.image(number)
 	if err := os.Mkdir(image, 0o700); err != nil {
 		return err
@@ -152,83 +146,7 @@ func (p place) save(ctx context.Context, number int, booted bool) error {
 		return err
 	}
 	at("sleep: written")
-	if booted {
-		if err := p.wakePrivate(number); err != nil {
-			return err
-		}
-	}
-	files, err := os.ReadDir(image)
-	if err != nil {
-		return err
-	}
-	for _, file := range files {
-		err = errors.Join(err, flush(filepath.Join(image, file.Name())))
-	}
-	return errors.Join(err, flush(image), flush(p.disk()), flush(p.dir))
-}
-
-// wakePrivate has a VM that booted with shared memory (vmConfig) continue with private memory. Only that can be read from
-// the image bit by bit, and be saved again by writing what changed. The VM's process still runs and could put links in its
-// folder, so the file is reached only from there.
-func (p place) wakePrivate(image int) error {
-	folder, err := os.OpenRoot(p.dir)
-	if err != nil {
-		return err
-	}
-	defer folder.Close()
-	path := filepath.Join(filepath.Base(p.image(image)), "config.json")
-	file, err := folder.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	var config map[string]json.RawMessage
-	var memory object
-	if err := json.NewDecoder(io.LimitReader(file, 1<<20)).Decode(&config); err != nil {
-		return err
-	}
-	if err := json.Unmarshal(config["memory"], &memory); err != nil {
-		return err
-	}
-	if memory == nil {
-		return errors.New("the image doesn't describe its memory")
-	}
-	memory["shared"] = false
-	if config["memory"], err = json.Marshal(memory); err != nil {
-		return err
-	}
-	changed, err := json.Marshal(config)
-	if err != nil {
-		return err
-	}
-	if err := folder.Remove(path); err != nil {
-		return err
-	}
-	next, err := folder.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = next.Write(changed)
-	return errors.Join(err, next.Chown(p.uid, p.uid), next.Close())
-}
-
-// flush puts a file or folder on the disk. The VM's process could have put a link in its folder, so none is followed.
-func flush(path string) error {
-	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-	if err != nil {
-		return err
-	}
-	return errors.Join(file.Sync(), file.Close())
-}
-
-// prefetch asks for a file to be read into memory that nobody else needs, so the next wake finds it there.
-func prefetch(path string) {
-	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-	if err != nil {
-		return
-	}
-	defer file.Close()
-	_ = unix.Fadvise(int(file.Fd()), 0, 0, unix.FADV_WILLNEED)
+	return errors.Join(p.flushImage(number), p.flush(p.disk()), p.flush(p.dir))
 }
 
 // thaw lets a VM go on that was to sleep. One that can't is ended: then its programs are gone and its files are not.
@@ -292,11 +210,22 @@ func (h *host) wake(ctx context.Context, p place, r record) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, startWithin/2)
 	defer cancel()
-	prefetch(p.memory(r.usedImage))
+	vm, err := h.store.vm(r.id)
+	if err != nil {
+		return err
+	}
+	described, err := toWake(vm)
+	if err != nil {
+		return err
+	}
+	p.prefetch(r.usedImage)
 	if err := h.launch(ctx, p); err != nil {
 		return err
 	}
 	at("wake: launched")
+	if err := p.describe(r.usedImage, described); err != nil {
+		return err
+	}
 	restore := object{"source_url": "file://" + p.image(r.usedImage), "memory_restore_mode": "CopyOnWrite", "resume": false}
 	if err := p.vmm(ctx, "vm.restore", restore); err != nil {
 		return err

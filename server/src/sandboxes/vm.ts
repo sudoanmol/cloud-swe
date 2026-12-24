@@ -1,12 +1,12 @@
 // The client of our own sandbox server (sandbox-host/), which runs each sandbox in a VM of its own.
 
 import { Buffer } from 'node:buffer';
-import { hkdfSync } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 
 import { WorkspaceId } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
+import { sandboxDiskKey } from '../db/vault.ts';
 import { logCallFailed } from '../lib/errors.ts';
 import { quote } from '../lib/text.ts';
 import { WorkspaceError } from './errors.ts';
@@ -29,10 +29,6 @@ const Refused = z.object({ error: z.string() });
 const Listed = z.array(z.strictObject({ sandboxId: WorkspaceId, installationId: z.string(), startedAt: z.number() }));
 // As large as the Docker double's, for the same callers.
 const ExecResult = z.strictObject({ exitCode: z.int(), stdout: z.string().max(4_194_304) });
-
-/** The key of the sandbox server's data disk. It is made for this use alone, so it says nothing about `MASTER_KEY`. */
-export const sandboxDiskKey = (masterKey: string) =>
-  Buffer.from(hkdfSync('sha256', Buffer.from(masterKey, 'hex'), '', 'cloud-swe sandbox disk', 32)).toString('hex');
 
 const query = (values: Record<string, string>) => new URLSearchParams(values).toString();
 

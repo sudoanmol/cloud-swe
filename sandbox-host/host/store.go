@@ -74,6 +74,8 @@ var migrations = []string{
 		started_at INTEGER NOT NULL,
 		held INTEGER NOT NULL DEFAULT 0,
 		copied INTEGER NOT NULL,
+		-- What its VM was started as when it last booted, which every image of it since continues.
+		vm TEXT NOT NULL DEFAULT '',
 		-- The headers to set, by host. Secret.
 		rules TEXT NOT NULL DEFAULT '{}'
 	) STRICT;
@@ -96,7 +98,7 @@ func openStore(path string) (*store, error) {
 	if err := errors.Join(file.Chmod(0o600), file.Close()); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)&_pragma=secure_delete(ON)")
 	if err != nil {
 		return nil, err
 	}
@@ -235,10 +237,15 @@ func (s *store) setStarting(id string, now time.Time) (record, error) {
 	return r, err
 }
 
-// setBooted records that the VM started from its disk, not from an image.
-func (s *store) setBooted(id string) error {
-	_, err := s.db.Exec("UPDATE sandboxes SET used_image = 0 WHERE id = ?", id)
+// setBooted records that the VM starts from its disk, not from an image, and as what.
+func (s *store) setBooted(id, vm string) error {
+	_, err := s.db.Exec("UPDATE sandboxes SET used_image = 0, vm = ? WHERE id = ?", vm, id)
 	return err
+}
+
+func (s *store) vm(id string) (vm string, err error) {
+	err = s.db.QueryRow("SELECT vm FROM sandboxes WHERE id = ?", id).Scan(&vm)
+	return vm, err
 }
 
 // dropImage makes the next start of a sleeping sandbox one from its disk.
@@ -252,8 +259,16 @@ func (s *store) setRules(id string, to rules) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec("UPDATE sandboxes SET rules = ? WHERE id = ?", string(content), id)
-	return err
+	if _, err = s.db.Exec("UPDATE sandboxes SET rules = ? WHERE id = ?", string(content), id); err != nil {
+		return err
+	}
+	return s.forget()
+}
+
+// forget removes what was overwritten or deleted from the log of changes too, where old rules would stay for long.
+func (s *store) forget() error {
+	var busy, log, moved int
+	return s.db.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &moved)
 }
 
 func (s *store) allRules() (map[string]rules, error) {
@@ -285,8 +300,10 @@ func (s *store) atSlot(slot int) (id string, err error) {
 
 // remove forgets a sandbox whose files are gone.
 func (s *store) remove(id string) error {
-	_, err := s.db.Exec("DELETE FROM sandboxes WHERE id = ?", id)
-	return err
+	if _, err := s.db.Exec("DELETE FROM sandboxes WHERE id = ?", id); err != nil {
+		return err
+	}
+	return s.forget()
 }
 
 // deleteUnused begins the delete of a sleeping sandbox that wasn't used since, and says whether it did.

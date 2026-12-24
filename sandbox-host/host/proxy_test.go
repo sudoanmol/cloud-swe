@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -19,7 +20,10 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -84,6 +88,7 @@ func newBench(t *testing.T, upstream http.Handler) *bench {
 		sandbox:   func(netip.Addr) (string, error) { return first, nil },
 		target:    func(*net.TCPConn) (netip.AddrPort, error) { return netip.MustParseAddrPort(far), nil },
 		allowed:   func(to netip.Addr) bool { return to == netip.MustParseAddr("127.0.0.1") },
+		mayLog:    (&host{boxes: map[string]*box{}}).mayLog,
 	}
 	b.proxy.connect = func(ctx context.Context, network, address string) (net.Conn, error) {
 		if address == "inside.test:443" {
@@ -177,26 +182,103 @@ func TestRefusedRequests(t *testing.T) {
 		}
 	}()
 	for _, test := range []struct {
-		url, host string
-		status    int
+		method, url, host string
+		status            int
 	}{
-		{"https://api.test/", "other.test", http.StatusMisdirectedRequest},
-		{"https://inside.test/", "", http.StatusBadGateway},
-		{"https://stranger.test/", "", http.StatusBadGateway},
+		{"GET", "https://api.test/", "other.test", http.StatusMisdirectedRequest},
+		{"GET", "https://inside.test/", "", http.StatusBadGateway},
+		{"GET", "https://stranger.test/", "", http.StatusBadGateway},
+		{"TRACE", "https://api.test/", "", http.StatusMisdirectedRequest},
+		{"TRACK", "https://api.test/", "", http.StatusMisdirectedRequest},
 	} {
-		request, _ := http.NewRequest("GET", test.url, nil)
+		request, _ := http.NewRequest(test.method, test.url, nil)
 		request.Host = test.host
 		response, err := b.client(b.ours, false).Do(request)
 		must(t, err)
 		response.Body.Close()
 		if response.StatusCode != test.status {
-			t.Errorf("%s: %d, not %d", test.url, response.StatusCode, test.status)
+			t.Errorf("%s %s: %d, not %d", test.method, test.url, response.StatusCode, test.status)
 		}
 	}
 	// An untouched connection may not go inside either.
 	b.proxy.target = func(*net.TCPConn) (netip.AddrPort, error) { return netip.MustParseAddrPort("127.0.0.2:443"), nil }
 	if response, err := b.client(b.real, false).Get("https://plain.test/"); err == nil {
 		t.Errorf("an inside address was reached: %d", response.StatusCode)
+	}
+}
+
+// All sandboxes share the proxy, so none may take much of it.
+func TestWhatOneSandboxCanTake(t *testing.T) {
+	b := newBench(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	slow, err := tls.Dial("tcp", b.address, &tls.Config{ServerName: "api.test", RootCAs: b.ours.pool()})
+	must(t, err)
+	defer slow.Close()
+	began := time.Now()
+	_, err = io.WriteString(slow, "GET / HTTP/1.1\r\nHost: api.test\r\n")
+	must(t, err)
+
+	request, _ := http.NewRequest("GET", "https://api.test/", nil)
+	request.Header.Set("X-Large", strings.Repeat("a", 100<<10))
+	response, err := b.client(b.ours, false).Do(request)
+	must(t, err)
+	response.Body.Close()
+	if response.StatusCode != http.StatusRequestHeaderFieldsTooLarge {
+		t.Errorf("headers of 100 KB: %d", response.StatusCode)
+	}
+
+	client := b.client(b.ours, false)
+	for range 300 {
+		response, err := client.Get("https://api.test/")
+		must(t, err)
+		response.Body.Close()
+	}
+	if lines := strings.Count(b.log.String(), "\n"); lines < 50 || lines > 150 {
+		t.Errorf("300 requests left %d lines in the log", lines)
+	}
+
+	var conns []net.Conn
+	defer func() {
+		for _, conn := range conns {
+			conn.Close()
+		}
+	}()
+	for range maxConns + 1 {
+		conn, err := net.Dial("tcp4", b.address)
+		must(t, err)
+		conns = append(conns, conn)
+	}
+	// One that is let in stays open for some seconds, as nothing is sent on it.
+	var refused atomic.Int64
+	var all sync.WaitGroup
+	for _, conn := range conns {
+		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+		all.Go(func() {
+			if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
+				refused.Add(1)
+			}
+		})
+	}
+	all.Wait()
+	if n := refused.Load(); n == 0 || n > 10 {
+		t.Errorf("%d of %d connections at once were refused", n, len(conns))
+	}
+	for _, conn := range conns {
+		conn.Close()
+	}
+	for {
+		if response, err := b.client(b.ours, false).Get("https://api.test/"); err == nil {
+			response.Body.Close()
+			break
+		}
+		if time.Since(began) > 9*time.Second {
+			t.Fatal("closed connections still count")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	_ = slow.SetReadDeadline(began.Add(15 * time.Second))
+	if _, err := io.Copy(io.Discard, slow); errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Error("a request may take for ever to begin")
 	}
 }
 

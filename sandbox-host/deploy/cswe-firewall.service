@@ -1,6 +1,7 @@
 [Unit]
 Description=Keeps sandboxes away from everything but the internet
-Before=cswe-dns.service cswe-host.service
+Before=network-pre.target cswe-dns.service cswe-host.service
+Wants=network-pre.target
 
 [Service]
 Type=oneshot

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+	"golang.org/x/time/rate"
 )
 
 // chats holds the chat each sandbox belongs to, so that every line about one names both. It is only for the log.
@@ -54,19 +55,22 @@ var killed = regexp.MustCompile(`Killed process \d+ \((.*)\) .*anon-rss:(\d+)kB`
 
 var unprintable = regexp.MustCompile(`[^\w.:/ -]`)
 
+// process is the name of a program in a VM as a line of the log may hold it: Linux allows 15 characters.
+func process(name string) string { return unprintable.ReplaceAllString(name[:min(len(name), 15)], "?") }
+
 // logKills reports the processes that died for want of memory inside the VM, from a line of its serial port.
-func logKills(id, line string) {
-	if found := killed.FindStringSubmatch(line); found != nil {
+func logKills(id, line string, lines *rate.Limiter) {
+	if found := killed.FindStringSubmatch(line); found != nil && lines.Allow() {
 		kb, _ := strconv.ParseInt(found[2], 10, 64)
-		slog.Warn("process killed for memory", "sandbox", id, "process", unprintable.ReplaceAllString(found[1], "?"), "mb", kb>>10)
+		slog.Warn("process killed for memory", "sandbox", id, "process", process(found[1]), "mb", kb>>10)
 	}
 }
 
 // biggest names the processes that hold most of the sandbox's memory, by name only.
 func (a guestAnswer) biggest() string {
-	names := make([]string, len(a.Largest))
-	for i, one := range a.Largest {
-		names[i] = fmt.Sprintf("%s %d MB", unprintable.ReplaceAllString(one.Name, "?"), one.Bytes>>20)
+	names := make([]string, min(len(a.Largest), 3))
+	for i, one := range a.Largest[:len(names)] {
+		names[i] = fmt.Sprintf("%s %d MB", process(one.Name), one.Bytes>>20)
 	}
 	return strings.Join(names, ", ")
 }
@@ -133,7 +137,7 @@ func (p place) cpuTime() int64 {
 
 func (p place) diskUsed() int64 {
 	var s unix.Stat_t
-	if unix.Stat(p.disk(), &s) != nil {
+	if unix.Lstat(p.disk(), &s) != nil {
 		return 0
 	}
 	return s.Blocks * 512
