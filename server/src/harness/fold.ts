@@ -133,6 +133,8 @@ type State = {
   /** The newest answer when results were last folded. */
   lastFold: number;
   now: number;
+  /** When the cache was last kept alive for a command (warming.ts), or 0. */
+  warmedAt: number;
   /** Whether the context will be written to the cache again in any case. */
   isCold: boolean;
   /** Whether a repeated result is shown as a pointer to the first, which must then stay. */
@@ -140,13 +142,13 @@ type State = {
 };
 
 /** Whether the provider still has the context in its cache, as far as one can tell. */
-function isCacheCold(entries: readonly Entry[], model: string, now: number): boolean {
+function isCacheCold(entries: readonly Entry[], model: string, now: number, warmedAt: number): boolean {
   const newest = entries.findLast(isAssistant);
   const summary = entries[0]?.kind === 'compaction' ? entries[0].id : 0;
 
-  return (
-    !newest || newest.id < summary || newest.message.model !== model || now - Date.parse(newest.createdAt) > CACHE_MS
-  );
+  if (!newest || newest.id < summary || newest.message.model !== model) return true;
+
+  return now - Math.max(Date.parse(newest.createdAt), warmedAt) > CACHE_MS;
 }
 
 /**
@@ -159,7 +161,10 @@ const mustStay = ({ call, result }: ResultEntry, newest: number | undefined) =>
   (result.instructions ?? []).some(({ text }) => text === undefined);
 
 /** The results worth folding now: none while what that saves is less than what it costs. */
-export function foldsDue(entries: readonly Entry[], { model, lastFold, now, isCold, hasPointers }: State): Fold[] {
+export function foldsDue(
+  entries: readonly Entry[],
+  { model, lastFold, now, warmedAt, isCold, hasPointers }: State,
+): Fold[] {
   const calls = callsOf(entries);
   const pointers = hasPointers ? repeats(entries) : new Map<number, number>();
   const pinned = new Set([...pointers.keys(), ...pointers.values()]);
@@ -182,7 +187,7 @@ export function foldsDue(entries: readonly Entry[], { model, lastFold, now, isCo
   const saved = folds.reduce((sum, fold) => sum + fold.saved, 0);
 
   if (!first || saved < MIN_SAVED_COLD) return [];
-  if (isCold || isCacheCold(entries, model.id, now)) return folds;
+  if (isCold || isCacheCold(entries, model.id, now, warmedAt)) return folds;
 
   const since = answers.filter(({ id }) => id > lastFold).length;
 

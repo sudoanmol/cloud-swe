@@ -5,6 +5,7 @@ import { isRetryableAssistantError, retryDelayMs } from '@earendil-works/pi-ai/u
 import { Cause, Clock, Effect, Fiber } from 'effect';
 
 import type { Env } from '../env.ts';
+import { settled } from '../lib/concurrency.ts';
 import { logFault } from '../lib/errors.ts';
 import type { SessionTrace } from '../telemetry.ts';
 import { notesOn } from './again.ts';
@@ -18,6 +19,7 @@ import type { Live } from './live.ts';
 import type { SessionStore } from './session-store.ts';
 import type { Conversation, Transcript } from './store.ts';
 import { abortedResult, cutOffResult, interruptedResult, runCall, type Tool, type ToolCallContext } from './tools.ts';
+import { keepWarm, type SentRequest } from './warming.ts';
 
 // A provider that is overloaded is asked again for about 26 minutes: after 2 seconds, then twice as long each time, up to
 // a minute. An answer starts the count again.
@@ -52,24 +54,6 @@ export type RunnerHost = {
 type OpenCall = { ref: CallRef; asked: ToolCall };
 
 /**
- * Runs `work` to its end. An interruption aborts its signal and then waits for it, so whatever stopped a run knows that
- * nothing of it is still going on.
- */
-const settled = <A>(work: (signal: AbortSignal) => Promise<A>): Effect.Effect<A> =>
-  Effect.suspend(() => {
-    const controller = new AbortController();
-    const done = work(controller.signal);
-
-    return Effect.promise(() => done).pipe(
-      Effect.onInterrupt(() => {
-        controller.abort();
-
-        return Effect.promise(() => done.catch(() => undefined));
-      }),
-    );
-  });
-
-/**
  * Carries a session's active conversation on until nothing is left to do. What to do next is read from the database at
  * every step and nothing is remembered in between, so a restart, a stop and a new message all go on the same way.
  */
@@ -80,6 +64,8 @@ export class Runner {
   #closed = false;
   // The answers this process received. A call of any other was cut off by a restart.
   readonly #received = new Set<number>();
+  // The request of the newest answer, for as long as its prompt cache can be kept.
+  #lastRequest: SentRequest | undefined;
 
   /** `fork` starts the loop, which a test does with a clock of its own. */
   constructor(host: RunnerHost, fork: (work: Effect.Effect<void>) => Fiber.Fiber<void> = Effect.runFork) {
@@ -251,8 +237,9 @@ export class Runner {
   }
 
   /** Runs the calls side by side. Each result is saved as soon as its call ends. */
-  #runCalls({ id }: Conversation, first: Input, calls: readonly OpenCall[]): Effect.Effect<void> {
+  #runCalls(conversation: Conversation, first: Input, calls: readonly OpenCall[]): Effect.Effect<void> {
     const { live, changed } = this.#host;
+    const { id } = conversation;
     const tools = this.#host.tools();
 
     const work = calls.map(({ ref, asked }) => {
@@ -265,7 +252,36 @@ export class Runner {
 
     changed();
 
-    return Effect.all(work, { concurrency: 'unbounded', discard: true });
+    // Whatever ends the calls ends the warming with them.
+    return Effect.raceFirst(
+      Effect.all(work, { concurrency: 'unbounded', discard: true }),
+      Effect.andThen(this.#keepWarm(conversation), Effect.never),
+    );
+  }
+
+  /** Keeps the conversation's prompt cache alive for the next request, which the calls hold up. */
+  #keepWarm({ id }: Conversation): Effect.Effect<void> {
+    const { models, transcript, ideas } = this.#host;
+    const request = this.#lastRequest;
+
+    if (!request || !ideas.includes('warm')) return Effect.void;
+
+    return keepWarm(request, {
+      send: async ({ model, context }, options) => {
+        const answer = await models.streamSimple(model, context, options).result();
+        // It is no part of the conversation, but it is paid for.
+        transcript.addUsage(answer.usage);
+
+        return answer;
+      },
+      isCurrent: () => {
+        const { provider, id: model, effort } = transcript.requireConversation(id).model;
+
+        return (
+          provider === request.model.provider && model === request.model.id && effort === request.options.reasoning
+        );
+      },
+    });
   }
 
   async #runCall(
@@ -361,6 +377,7 @@ export class Runner {
         model,
         lastFold: transcript.foldedAt(conversation),
         now,
+        warmedAt: this.#lastRequest?.usedAt ?? 0,
         // It would be summarized otherwise.
         isCold: isTooLong(entries),
         hasPointers: ideas.includes('dedupe'),
@@ -406,19 +423,16 @@ export class Runner {
 
     trace.beginRun(conversation.model, first.text);
 
-    const request = {
+    const context = {
       systemPrompt: this.#host.systemPrompt,
       messages: modelMessages(entries, ideas.includes('dedupe')),
       tools: this.#host.tools().map(({ name, description, parameters }) => ({ name, description, parameters })),
     };
 
+    const options = { sessionId: store.id, reasoning: conversation.model.effort, maxRetries: 0 };
+
     const answer = settled(async (signal) => {
-      const stream = models.streamSimple(model, request, {
-        signal,
-        sessionId: store.id,
-        reasoning: conversation.model.effort,
-        maxRetries: 0,
-      });
+      const stream = models.streamSimple(model, context, { ...options, signal });
 
       // What was written so far stays there when the request is stopped, for whoever stopped it.
       for await (const event of stream) if ('partial' in event && !signal.aborted) live.setMessage(event.partial);
@@ -430,9 +444,12 @@ export class Runner {
       return message;
     });
 
-    return Effect.zipWith(answer, Clock.currentTimeMillis, (message, answeredAt) =>
-      this.#keepAnswer(conversation, first, message, answeredAt),
-    );
+    return Effect.zipWith(answer, Clock.currentTimeMillis, (message, answeredAt) => {
+      const { input, cacheRead, cacheWrite } = message.usage;
+      const promptTokens = input + cacheRead + cacheWrite;
+      this.#lastRequest = { model, context, options, sentAt: now, usedAt: now, promptTokens };
+      this.#keepAnswer(conversation, first, message, answeredAt);
+    });
   }
 
   /** Saves an answer, and ends the run when it calls no tool. */

@@ -52,6 +52,7 @@
 
   Last confirmed against the code on 2026-12-24. The runner reads what to do from the database before
   each step, and ends a run whose cancellation is saved before anything else, also after a restart.
+  Asking for the last request again, to keep its prompt cache while a command runs, changes no input.
 *)
 EXTENDS Naturals, FiniteSets
 

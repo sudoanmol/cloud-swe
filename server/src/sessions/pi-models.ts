@@ -116,9 +116,12 @@ const TEXT_BYTES = 4 * 1024 * 1024;
 // For a model whose catalog entry names no request limit; the smallest any of the providers has.
 const REQUEST_BYTES = 20 * 1024 * 1024;
 
-/** What the options tell of a request: only a title has no session, and only a summary is never cached. */
+/** What the options tell of a request: only a title has no session, only a summary is never cached, and only warming the
+ * cache wants a single token. */
 function purposeOf(options: StreamOptions | undefined) {
   if (options?.sessionId === undefined) return 'title';
+
+  if (options.maxTokens === 1) return 'warming';
 
   return options.cacheRetention === 'none' ? 'compaction' : 'answer';
 }
