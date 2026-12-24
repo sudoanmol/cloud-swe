@@ -1,0 +1,747 @@
+#!/usr/bin/env python3
+"""Tries to lose work on a sandbox server: crashes, full memory, a full disk, and an hour of everything at random.
+
+Run it as root on a test server that holds nobody's sandboxes. Each sandbox runs checker.py, which notices when anything
+was lost, damaged or done twice. It deletes the sandboxes it made.
+
+    torture.py checker                  damage a sandbox on purpose, and see the checker notice
+    torture.py crashes                  kill cswe-host at each step (needs a build with the tag crashpoints)
+    torture.py memory [case ...]        the memory cases, by name: see the functions called case_...
+    torture.py random [minutes] [seed]  everything at once
+"""
+
+import json
+import os
+import random
+import socket
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import urllib.error
+import urllib.request
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+GB = 1 << 30
+DATA = Path("/srv/cswe")
+CRASH = Path("/run/cswe-crash")
+CHECKER = Path(__file__).with_name("checker.py").read_bytes()
+
+
+def say(*words):
+    print(time.strftime("%H:%M:%S"), *words, flush=True)
+
+
+class Refused(Exception):
+    def __init__(self, status, code):
+        super().__init__(f"{status} {code}")
+        self.status, self.code = status, code
+
+
+def api(method, path, body=None, timeout=300):
+    """One call. The service may be restarting, so a call that found nobody there is made again: it did nothing."""
+    data = body if isinstance(body, bytes) or body is None else json.dumps(body).encode()
+    until = time.time() + 60
+    while True:
+        request = urllib.request.Request(f"http://127.0.0.1:7070/v1{path}", data, method=method)
+        request.add_header("Authorization", "Bearer " + Path("/etc/cswe/token").read_text().strip())
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            raise Refused(error.code, json.loads(error.read())["error"]) from None
+        except urllib.error.URLError as error:
+            if not isinstance(error.reason, ConnectionRefusedError) or time.time() > until:
+                raise
+            time.sleep(0.2)
+
+
+def run(*command):
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def available():
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        if line.startswith("MemAvailable"):
+            return int(line.split()[1]) * 1024
+
+
+def journal(since):
+    return run("journalctl", "-u", "cswe-host", "-u", "cswe-vm@*", "--since", f"@{int(since)}", "--no-pager", "-o", "cat")
+
+
+def expect(true, *what):
+    if not true:
+        raise AssertionError(" ".join(map(str, what)))
+
+
+def wait_for(what, true, seconds=60):
+    until = time.time() + seconds
+    while not true():
+        expect(time.time() < until, "waited in vain:", what)
+        time.sleep(0.1)
+
+
+class Sandbox:
+    all = []
+
+    def __init__(self, checked=True):
+        self.id = str(uuid.uuid4())
+        Sandbox.all.append(self)
+        # Asked again like the app server does, while it starts or there is no room.
+        until = time.time() + 600
+        while True:
+            try:
+                if api("PUT", self.path, {"installationId": "torture"})["state"] == "running":
+                    break
+            except Refused as refused:
+                if refused.code != "no_memory" or time.time() > until:
+                    raise
+            time.sleep(1)
+        slots = run("python3", "-c", "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute("
+                    "'SELECT slot FROM sandboxes WHERE id = ?', (sys.argv[2],)).fetchone()[0])", str(DATA / "host.db"), self.id)
+        self.uid = 200_000 + int(slots)
+        self.folder = DATA / "sandboxes" / str(self.uid)
+        api("PUT", f"{self.path}/file?path=checker.py", CHECKER)
+        if checked:
+            self.sh("docker image inspect alpine:3.22 >/dev/null || docker pull -q alpine:3.22", 300)
+            self.sh("python3 checker.py start", 300)
+
+    @property
+    def path(self):
+        return f"/sandboxes/{self.id}"
+
+    def sh(self, command, timeout=60, code=0):
+        ran = api("POST", f"{self.path}/exec", {"command": f"( {command}\n) 2>&1", "timeoutMs": timeout * 1000}, timeout + 60)
+        expect(code is None or ran["exitCode"] == code, f"exit code {ran['exitCode']}:", command[:80], ran["stdout"][-500:])
+        return ran["stdout"].strip()
+
+    def begin(self, command):
+        """Starts a program that goes on by itself."""
+        self.sh(f"nohup sh -c '{command}' >/dev/null 2>&1 </dev/null &")
+
+    def state(self):
+        return api("GET", self.path)["state"]
+
+    def work(self, seconds=600):
+        """Marks it as working, and wakes it. Refused when there is no room."""
+        until = time.time() + 180
+        while api("POST", f"{self.path}/resume", {"workingSeconds": seconds})["state"] != "running":
+            expect(time.time() < until, "it doesn't start")
+            time.sleep(0.5)
+
+    def idle(self):
+        """Its work ends in a second. Its idle time is an hour, so only a want of memory puts it to sleep."""
+        api("POST", f"{self.path}/resume", {"workingSeconds": 1})
+        api("POST", f"{self.path}/renew", {"idleSeconds": 3600})
+
+    def pause(self):
+        """Asked again while a call is under way in it."""
+        until = time.time() + 180
+        while True:
+            try:
+                return api("POST", f"{self.path}/pause")
+            except Refused as refused:
+                if refused.code != "busy" or time.time() > until:
+                    raise
+                time.sleep(0.2)
+
+    def check(self, ended=False):
+        wrong = json.loads(self.sh(f"python3 checker.py check {'--ended' if ended else ''}", 240).splitlines()[-1])
+        expect(not wrong, self.id, wrong)
+
+    def gap(self):
+        return json.loads(self.sh("python3 checker.py gap"))
+
+    def boot_id(self):
+        return self.sh("cat /proc/sys/kernel/random/boot_id")
+
+    def clear(self, seconds=5):
+        """Clears its file cache the way cswe-host does, but now."""
+        with socket.socket(socket.AF_UNIX) as conn:
+            conn.settimeout(seconds)
+            conn.connect(str(self.folder / "vsock.sock"))
+            conn.sendall(b'CONNECT 1024\n{"op":"reclaim"}\n')
+            answer = conn.makefile().readlines()
+        expect(len(answer) == 2, "no answer to a clear")
+        freed = json.loads(answer[1])
+        expect(freed["ok"], freed)
+        return int(freed["before"]), int(freed["after"])
+
+    def clearing(self):
+        """Clears again and again until the returned function is called, whatever comes of each."""
+        over, count = threading.Event(), [0]
+
+        def loop():
+            while not over.wait(0.3):
+                try:
+                    self.clear()
+                    count[0] += 1
+                except (OSError, AssertionError):
+                    pass
+
+        thread = threading.Thread(target=loop)
+        thread.start()
+
+        def end():
+            over.set()
+            thread.join()
+            return count[0]
+
+        return end
+
+    def holds(self):
+        """The memory its VM has on this server, by kind."""
+        cgroup = Path(f"/sys/fs/cgroup/cswe.slice/cswe-vm@{self.uid}.service")
+        stat = dict(line.split() for line in (cgroup / "memory.stat").read_text().splitlines())
+        return {
+            "memory": int(stat["anon"]) + int(stat["shmem"]) + int(stat["file_mapped"]),
+            "swap": int((cgroup / "memory.swap.current").read_text()),
+            "zswap": int(stat.get("zswapped", 0)),
+        }
+
+    def grow(self, gigabytes, seconds=3600, step_mb=64):
+        """Takes memory that can't be compressed or read back from a disk."""
+        self.begin(f'exec python3 -c "import os,time; held=[os.urandom({step_mb} << 20) for _ in range({int(gigabytes * 1024 // step_mb)})]; '
+                   f'open(\\"grown\\",\\"w\\").close(); time.sleep({seconds})"')
+
+    def grown(self):
+        return self.sh("ls grown", code=None) == "grown"
+
+    def delete(self):
+        api("DELETE", self.path)
+        Sandbox.all.remove(self)
+        expect(not self.folder.exists(), "its files are still there")
+
+
+class Hog:
+    """Takes memory of the server itself, and is the last to be killed for it."""
+
+    def __init__(self, leave):
+        self.size = max(0, available() - leave)
+        code = ("import mmap,os,sys,time\nopen('/proc/self/oom_score_adj','w').write('-1000')\n"
+                "held=mmap.mmap(-1, int(sys.argv[1]))\nimport ctypes\n"
+                "ctypes.CDLL(None).mlockall(3)\nprint('ready', flush=True)\ntime.sleep(7200)")
+        self.process = subprocess.Popen([sys.executable, "-c", code, str(self.size)], stdout=subprocess.PIPE)
+        self.process.stdout.readline()
+
+    def end(self):
+        self.process.kill()
+        self.process.wait()
+
+
+class Filler:
+    """Takes space on the data disk."""
+
+    def __init__(self, leave):
+        stat = os.statvfs(DATA)
+        self.file = DATA / "filler"
+        run("fallocate", "-l", str(stat.f_bavail * stat.f_bsize - leave), str(self.file))
+
+    def end(self):
+        self.file.unlink()
+
+
+def together(tasks):
+    with ThreadPoolExecutor(len(tasks)) as pool:
+        for done in [pool.submit(task) for task in tasks]:
+            done.result()
+
+
+# ---- The checker itself
+
+
+def checker():
+    box = Sandbox()
+    box.check()
+    for what in ["file", "memory", "counter", "repeat"]:
+        box.sh(f"python3 checker.py damage {what}")
+        wrong = json.loads(box.sh("python3 checker.py check", 240))
+        expect(wrong, f"the checker missed the damage: {what}")
+        say(f"damage {what} noticed:", wrong[0][:100])
+        box.delete()
+        if what != "repeat":
+            box = Sandbox()
+
+
+# ---- Crashes
+
+SLEEP = ["numbered", "frozen", "written", "flushed", "recorded", "ended"]
+WAKE = ["recorded", "launched", "restored", "going on", "answered"]
+
+
+def crash_at(step, act):
+    since = time.time()
+    CRASH.write_text(step)
+    try:
+        act()
+    except (Refused, OSError, urllib.error.URLError):
+        pass
+    wait_for(f"a crash at {step}", lambda: not CRASH.exists())
+    wait_for("the service", lambda: api("GET", "/health")["status"] == "ready")
+    return since
+
+
+def crashes():
+    box = Sandbox()
+    boot = box.boot_id()
+    for first in [True, False]:
+        for step in SLEEP:
+            crash_at(f"sleep: {step}", box.pause)
+            box.work()
+            box.check()
+            expect(box.boot_id() == boot, f"it booted again after a crash at sleep: {step}")
+            say(f"crash at sleep: {step} ({'first' if first else 'later'} sleep): nothing lost")
+            if first:
+                # Only a VM that booted has a first sleep.
+                box.delete()
+                box = Sandbox()
+                boot = box.boot_id()
+    for step in WAKE:
+        box.pause()
+        crash_at(f"wake: {step}", box.work)
+        box.work()
+        # Until the VM ran, its image is used up, so it may boot from its disk. Its programs must never run twice.
+        again = box.boot_id() != boot
+        expect(not again or step in ("recorded", "launched", "restored"), f"it booted after a crash at wake: {step}")
+        box.check(ended=again)
+        say(f"crash at wake: {step}: {'booted from its disk' if again else 'went on'}, nothing twice")
+        if again:
+            box.sh("python3 checker.py start", 300)
+            boot = box.boot_id()
+    # A crash while a crash is being settled.
+    box.pause()
+    crash_at("wake: restored", box.work)
+    box.work()
+    box.check(ended=box.boot_id() != boot)
+    box.delete()
+
+
+# ---- Memory cases
+
+
+def case_work():
+    """1: clear caches in the middle of an install, a build, a commit, a database write, a browser, an unsynced write."""
+    box = Sandbox()
+    box.sh("git clone -q --depth 1 https://github.com/sqlite/sqlite ~/build", 300)
+    jobs = {
+        "install": "mkdir -p app && cd app && npm init -y >/dev/null && npm install --no-audit --no-fund typescript vite react react-dom express",
+        "types": "cd app && printf 'const n: number = 1; export default n' > a.ts && npx tsc --noEmit a.ts",
+        "build": "cd build && ./configure >/dev/null && make -j4 sqlite3 >/dev/null && echo 'select 1+1;' | ./sqlite3",
+        "browser": "agent-browser open https://example.com && agent-browser get title",
+    }
+    end = box.clearing()
+    try:
+        for name, job in jobs.items():
+            began = time.time()
+            say(name, "->", box.sh(job, 600).splitlines()[-1][:60], f"{time.time() - began:.0f}s")
+        for n in range(20):
+            box.sh(f"head -c 50M /dev/urandom > unsynced && sha256sum unsynced > sum-{n}")
+            box.clear()
+            box.sh(f"sha256sum --check sum-{n}")
+    finally:
+        count = end()
+    expect(count > 20, f"only {count} clears worked")
+    box.check()
+    say(f"{count} clears in the middle of work")
+    box.delete()
+
+
+def case_moments():
+    """2: clear while it starts, sleeps, wakes and is deleted; with the helper hung or dead; with cswe-host killed."""
+    box = Sandbox()
+    for _ in range(3):
+        end = box.clearing()
+        box.pause()
+        box.work()
+        end()
+        box.check()
+    end = box.clearing()
+    run("systemctl", "kill", "--signal=KILL", "cswe-host")
+    box.work()
+    end()
+    box.check()
+
+    # With a hung helper the service must stay quick for others, and this sandbox goes on after it.
+    other = Sandbox(checked=False)
+    helper = "$(systemctl show --property=MainPID --value cswe-exec)"
+    box.begin(f"sudo sh -c \"kill -STOP {helper}; sleep 12; kill -CONT {helper}\"")
+    time.sleep(1)
+    began = time.time()
+    try:
+        box.clear()
+        raise AssertionError("a hung helper answered")
+    except OSError:
+        expect(time.time() - began < 6, "a clear waited too long")
+    box.idle()
+    time.sleep(3)
+    began = time.time()
+    other.sh("true")
+    expect(time.time() - began < 1, "another sandbox had to wait")
+    time.sleep(12)
+    box.work()
+    box.check()
+    box.begin(f"sudo kill -9 {helper}")
+    wait_for("the helper to come back", lambda: works(box))
+    box.check()
+    end = box.clearing()
+    box.delete()
+    end()
+    other.delete()
+
+
+def works(box):
+    try:
+        return box.sh("echo ok", 5) == "ok"
+    except (Refused, AssertionError):
+        return False
+
+
+def case_rounds(rounds=20):
+    """3: clear, sleep, wake, clear, with part of the memory swapped out."""
+    since, box = time.time(), Sandbox()
+    boot, sleeps, wakes, swapped = box.boot_id(), [], [], []
+    cgroup = Path(f"/sys/fs/cgroup/cswe.slice/cswe-vm@{box.uid}.service")
+    for n in range(rounds):
+        box.clear()
+        if n % 2:
+            # Has the server swap out what the VM changed.
+            try:
+                (cgroup / "memory.reclaim").write_text(f"{300 << 20} swappiness=200")
+            except OSError:
+                try:
+                    (cgroup / "memory.reclaim").write_text(str(300 << 20))
+                except OSError:
+                    pass
+        swapped.append(box.holds()["swap"] >> 20)
+        began = time.time()
+        box.pause()
+        sleeps.append(time.time() - began)
+        began = time.time()
+        box.work()
+        wakes.append(time.time() - began)
+        box.clear()
+        expect(box.boot_id() == boot, "it booted")
+        box.check()
+    say(f"sleep first {sleeps[0]:.1f}s, then {min(sleeps[1:]):.1f}-{max(sleeps[1:]):.1f}s; "
+        f"wake {min(wakes):.2f}-{max(wakes):.2f}s; swapped {max(swapped)} MB at most")
+    slow = [line for line in journal(since).splitlines() if any(
+        bad in line for bad in ["falling back to copy", "snapshots will write all guest memory", "restore source not cloned"])]
+    expect(not slow, "sleeps write all memory:", slow[:2])
+    box.delete()
+
+
+def case_greedy():
+    """4: one uses all its memory, also while it writes much to its disk."""
+    box = Sandbox()
+    boot = box.boot_id()
+    for writes in [False, True]:
+        if writes:
+            box.begin("for i in 1 2 3; do head -c 4G /dev/zero > big; sync; done; rm big; touch written")
+        out = box.sh("python3 -c 'held=[]\nwhile True: held.append(bytearray(50<<20))'", 300, code=None)
+        say("the greedy program:", out[-80:] or "killed")
+        wait_for("a call", lambda: works(box))
+        if writes:
+            wait_for("the writes", lambda: box.sh("ls written", code=None) == "written", 300)
+        expect(box.boot_id() == boot, "the VM ended")
+        box.check()
+    say("the unit held at most", int(Path(
+        f"/sys/fs/cgroup/cswe.slice/cswe-vm@{box.uid}.service/memory.peak").read_text()) >> 20, "MB")
+    box.delete()
+
+
+def watch_memory(seconds, boxes):
+    lowest, until = available(), time.time() + seconds
+    while time.time() < until and not all(box.grown() for box in boxes):
+        lowest = min(lowest, available())
+        time.sleep(0.5)
+    return lowest
+
+
+def case_growing(count=5):
+    """5 and 7: several start right after each other and all grow at once, faster than an idle one falls asleep."""
+    idle = Sandbox()
+    idle.idle()
+    boxes = []
+
+    def one():
+        box = Sandbox()
+        boxes.append(box)
+        box.work(1800)
+
+    together([one] * count)
+    boots = [box.boot_id() for box in boxes]
+    total = available() + 10 * GB  # Into swap, but not to its end.
+    each = min(6.5, total / GB / count)
+    for box in boxes:
+        box.grow(each)
+    lowest = watch_memory(900, boxes)
+    say(f"{count} grew by {each:.1f} GB each; lowest free memory {lowest >> 20} MB; the idle one is {idle.state()}")
+    for box, boot in zip(boxes, boots):
+        expect(box.state() == "running" and box.boot_id() == boot, "a working sandbox slept or died")
+    gaps = [box.gap() for box in boxes]
+    say("the longest silence of a program:", max(gaps), "s")
+    expect(max(gaps) < 15, "so slow that the app calls a command lost")
+    for box in boxes:
+        box.check()
+    for box in boxes:
+        box.delete()
+    idle.work()
+    idle.check()
+    idle.delete()
+
+
+def case_out():
+    """6: all memory and swap used up, with an idle sandbox and then with none."""
+    for with_idle in [True, False]:
+        since = time.time()
+        boxes = [Sandbox() for _ in range(3)]
+        boots = [box.boot_id() for box in boxes]
+        for box in boxes:
+            box.work(1800)
+        if with_idle:
+            # It can't be put to sleep first: the disk has no room for its memory.
+            boxes[0].idle()
+            time.sleep(4)
+        disk = Filler(leave=22 * GB)
+        hog = Hog(leave=2 * GB)
+        swap = subprocess.Popen([sys.executable, "-c", "import os,time\nopen('/proc/self/oom_score_adj','w').write('-1000')\nheld=[]\n"
+                                 "while True:\n held.append(os.urandom(64<<20))\n time.sleep(0.05)\n"])
+        try:
+            wait_for("a VM to die", lambda: any(ended(box) for box in boxes), 600)
+        finally:
+            swap.kill()
+            swap.wait()
+            hog.end()
+            disk.end()
+        time.sleep(5)
+        died = [box for box in boxes if ended(box)]
+        expect(len(died) == 1, len(died), "died")
+        expect(not with_idle or died == [boxes[0]], "a working one died, and the idle one lives")
+        expect("Started cswe-host" not in journal(since), "the service ended")
+        died[0].work()
+        for box, boot in zip(boxes, boots):
+            expect((box.boot_id() == boot) == (box not in died), "the wrong one booted")
+            box.check(ended=box in died)
+        say(f"{'the idle' if with_idle else 'a working'} one died alone, and its files are whole")
+        for box in boxes:
+            box.delete()
+
+
+def ended(box):
+    return run("systemctl", "show", "--property=ActiveState", "--value", f"cswe-vm@{box.uid}") not in ("active", "activating")
+
+
+def case_short():
+    """8: sleep and wake while memory is short and the disk is nearly full. Also: a full disk leaves it usable."""
+    box = Sandbox()
+    boot = box.boot_id()
+    disk = Filler(leave=25 * GB)
+    try:
+        try:
+            box.pause()
+            raise AssertionError("it slept without room for its memory")
+        except Refused as refused:
+            expect(refused.code == "no_disk", refused)
+        expect(box.state() == "running", box.state())
+        box.check()
+    finally:
+        disk.end()
+
+    box.pause()
+    hog = Hog(leave=3 * GB)
+    try:
+        try:
+            api("POST", f"{box.path}/resume", {"workingSeconds": 60})
+            raise AssertionError("it woke without room")
+        except Refused as refused:
+            expect(refused.code == "no_memory", refused)
+        expect(box.state() == "stopped", box.state())
+    finally:
+        hog.end()
+    box.work()
+    expect(box.boot_id() == boot, "a refused wake used up its image")
+    hog = Hog(leave=2 * GB)
+    try:
+        box.pause()
+    finally:
+        hog.end()
+    box.work()
+    expect(box.boot_id() == boot, "it booted")
+    box.check()
+    box.delete()
+
+
+def case_order():
+    """Caches go before anything sleeps, working ones stay awake, idle ones sleep."""
+    idle, busy = [Sandbox() for _ in range(2)], Sandbox()
+    for box in [*idle, busy]:
+        # Files to cache.
+        box.sh("head -c 3G /dev/urandom > big && cat big > /dev/null", 120)
+    for box in idle:
+        box.idle()
+    busy.work(1800)
+    time.sleep(3)
+    since = time.time()
+    busy.grow(6)
+    hog = Hog(leave=5 * GB)
+    try:
+        wait_for("an idle one to sleep", lambda: "stopped" in [box.state() for box in idle], 300)
+        expect(busy.state() == "running", "the working one sleeps")
+        steps = [json_step(line) for line in journal(since).splitlines() if "memory is short" in line]
+        say("steps:", steps)
+        expect(not options_have("-clear-caches") or steps[0] == "clear", "nothing was cleared first")
+    finally:
+        hog.end()
+    busy.check()
+    for box in [*idle, busy]:
+        box.work()
+        box.check()
+        box.delete()
+
+
+def json_step(line):
+    return next(word.removeprefix("step=") for word in line.split() if word.startswith("step="))
+
+
+def options_have(name):
+    file = Path("/etc/cswe/host.env")
+    return file.exists() and name in file.read_text()
+
+
+CASES = {name.removeprefix("case_"): value for name, value in list(globals().items()) if name.startswith("case_")}
+
+
+# ---- An hour of everything
+
+
+def everything(minutes=60, seed=None):
+    seed = int(seed or time.time())
+    say("seed", seed)
+    before = (available(), os.statvfs(DATA).f_bavail)
+    until, lock, failures, done = time.time() + float(minutes) * 60, threading.Lock(), [], {}
+
+    def count(what):
+        with lock:
+            done[what] = done.get(what, 0) + 1
+
+    def live(number):
+        dice, box, boot = random.Random(seed * 100 + number), None, None
+        while time.time() < until and not failures:
+            if box is None:
+                box = Sandbox()
+                boot = box.boot_id()
+                box.work()
+                count("create")
+            what = dice.choices(["build", "sleep", "idle", "clear", "grow", "check", "delete"], [3, 4, 3, 4, 2, 4, 1])[0]
+            count(what)
+            if what == "build":
+                box.work()
+                box.sh("rm -rf app && mkdir app && cd app && npm init -y >/dev/null && npm install --no-audit --no-fund typescript vite", 600)
+            elif what == "sleep":
+                box.pause()
+                time.sleep(dice.uniform(0, 10))
+            elif what == "idle":
+                box.idle()
+                time.sleep(dice.uniform(0, 60))
+            elif what == "clear":
+                if box.state() == "running":
+                    try:
+                        box.clear()
+                    except (OSError, AssertionError):
+                        pass
+            elif what == "grow":
+                wake(box)
+                box.grow(dice.uniform(0.5, 3), seconds=dice.randint(5, 60))
+            elif what == "check":
+                wake(box)
+                expect(box.boot_id() == boot, box.id, "booted")
+                box.check()
+            elif what == "delete":
+                box.delete()
+                box = None
+        if box and not failures:
+            wake(box)
+            expect(box.boot_id() == boot, box.id, "booted")
+            box.check()
+            box.delete()
+
+    def wake(box):
+        while True:
+            try:
+                return box.work()
+            except Refused as refused:
+                if refused.code != "no_memory":
+                    raise
+                count("no room")
+                time.sleep(dice_wait)
+
+    dice_wait = 2
+
+    def guarded(number):
+        try:
+            live(number)
+        except Exception:
+            failures.append(traceback.format_exc())
+            say("FAILED", failures[-1])
+
+    lowest = [available()]
+
+    def watch():
+        while threads_alive():
+            lowest[0] = min(lowest[0], available())
+            time.sleep(1)
+
+    threads = [threading.Thread(target=guarded, args=(n,)) for n in range(9)]
+    threads_alive = lambda: any(thread.is_alive() for thread in threads)
+    for thread in threads:
+        thread.start()
+    watch()
+    say("did", done, "lowest free memory", lowest[0] >> 20, "MB")
+    expect(not failures, len(failures), "failed, seed", seed)
+    time.sleep(10)
+    after = (available(), os.statvfs(DATA).f_bavail)
+    block = os.statvfs(DATA).f_bsize
+    say(f"memory {(after[0] - before[0]) >> 20:+} MB, disk {(after[1] - before[1]) * block >> 20:+} MB against the start")
+    expect(before[0] - after[0] < GB and (before[1] - after[1]) * block < GB, "something was left behind")
+
+
+def clean():
+    for box in list(Sandbox.all):
+        try:
+            box.delete()
+        except Exception as error:
+            say("not deleted:", box.id, error)
+
+
+def main():
+    match sys.argv[1:]:
+        case ["checker"]:
+            todo = [("checker", checker)]
+        case ["crashes"]:
+            todo = [("crashes", crashes)]
+        case ["memory", *names]:
+            todo = [(name, CASES[name]) for name in names or CASES]
+        case ["random", *more]:
+            todo = [("random", lambda: everything(*more))]
+        case _:
+            sys.exit(__doc__)
+    failed = []
+    for name, case in todo:
+        say("---", name)
+        began = time.time()
+        try:
+            case()
+            say(f"ok: {name} in {time.time() - began:.0f}s")
+        except Exception:
+            failed.append(name)
+            say(f"FAILED: {name}\n{traceback.format_exc()}")
+        clean()
+    if failed:
+        sys.exit(f"failed: {failed}")
+
+
+main()

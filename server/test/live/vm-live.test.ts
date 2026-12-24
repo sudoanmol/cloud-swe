@@ -1,28 +1,31 @@
 import assert from 'node:assert/strict';
 import { lookup } from 'node:dns/promises';
 import test, { after, before } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
+import { supervisorCommand } from '../../src/commands/supervisor.ts';
 import {
   deleteWorkspace,
+  inspectWorkspace,
   openSandbox,
   provisionWorkspace,
+  renewWorkspace,
   resumeWorkspace,
   type Sandbox,
   waitForWorkspace,
 } from '../../src/sandboxes/index.ts';
 import { SessionCreation } from '../../src/sandboxes/store.ts';
-import { model } from '../support/rig.ts';
-import { checkDeleteGone, checkSandboxAdapter, checkSandboxListing, run } from '../support/sandbox-live.ts';
-
-// Runs only with WORKSPACE_BACKEND=vm (bun run test --vm), against a sandbox server that holds nobody's chats.
-const live = process.env.WORKSPACE_BACKEND === 'vm';
-
-const env = {
-  WORKSPACE_BACKEND: 'vm',
-  SANDBOX_HOST_URL: process.env.SANDBOX_HOST_URL,
-  SANDBOX_HOST_TOKEN: process.env.SANDBOX_HOST_TOKEN,
-  SANDBOX_HOST_DISK_KEY: process.env.SANDBOX_HOST_DISK_KEY,
-} as const;
+import { model, waitFor } from '../support/rig.ts';
+import {
+  checkDeleteGone,
+  checkDeletePaused,
+  checkSandboxAdapter,
+  checkSandboxListing,
+  commandExited,
+  newCommand,
+  run,
+} from '../support/sandbox-live.ts';
+import { env, host, live, pause, stateOf } from '../support/vm-live.ts';
 
 const signal = () => AbortSignal.timeout(20_000);
 
@@ -109,14 +112,55 @@ test('agent-browser keeps its page between commands', { skip: !live, timeout: 30
   await sh(sandbox, 'agent-browser close');
 });
 
-test('freed disk space goes back to the server', { skip: !live, timeout: 300_000 }, async () => {
-  const free = async () => {
-    const response = await fetch(new URL('/v1/health', env.SANDBOX_HOST_URL), {
-      headers: { Authorization: `Bearer ${env.SANDBOX_HOST_TOKEN}` },
-    });
+test('a command and a browser go on after a sleep', { skip: !live, timeout: 300_000 }, async () => {
+  const { sandboxId, sandbox: own } = await create();
+  await sh(own, `agent-browser open 'data:text/html,<title>Check</title><p id=p>before</p>'`, 120);
+  await sh(own, `agent-browser eval "document.getElementById('p').textContent = 'changed'"`);
+  const ticking = newCommand(own);
 
-    return ((await response.json()) as { diskFree: number }).diskFree / 1e6;
-  };
+  await own.dispatch(
+    supervisorCommand(ticking, {
+      command: 'for i in $(seq 20); do echo $i >> ticks; sleep 0.5; done; printf "$(id -un)"',
+      timeoutSeconds: 60,
+      cwd: '/home/user',
+    }),
+    signal(),
+  );
+
+  for (let round = 0; round < 2; round++) {
+    assert.equal((await pause(sandboxId)).state, 'stopped');
+    assert.equal(await run(inspectWorkspace(env, sandboxId)), 'stopped');
+    await assert.rejects(own.info('.', signal()), 'reading it neither works nor wakes it');
+    await assert.rejects(run(renewWorkspace(env, sandboxId, 300)));
+    assert.equal(await run(inspectWorkspace(env, sandboxId)), 'stopped', 'a failed renewal is not a deletion');
+    await run(resumeWorkspace(env, sandboxId, 300));
+    assert.equal(await run(inspectWorkspace(env, sandboxId)), 'running');
+  }
+
+  const done = await commandExited(own, ticking);
+  assert.equal(done.output, 'user');
+  assert.equal(await sh(own, 'cat ticks | tr "\\n" " "'), Array.from({ length: 20 }, (_, i) => i + 1).join(' '));
+  assert.equal(await sh(own, `agent-browser get text '#p'`), 'changed', 'the page is the one opened before the sleep');
+  assert.ok(Math.abs(Number(await sh(own, 'date +%s%3N')) - Date.now()) < 1000, 'the clock is right');
+});
+
+test('a sandbox sleeps when its work and its idle time are over', { skip: !live, timeout: 300_000 }, async () => {
+  const { sandboxId } = await create();
+  // The working mark outlives any idle time.
+  await run(resumeWorkspace(env, sandboxId, 12));
+  await run(renewWorkspace(env, sandboxId, 1));
+  await delay(8000);
+  assert.equal(await stateOf(sandboxId), 'running', 'a renewal never ends the working mark');
+  await waitFor(
+    () => stateOf(sandboxId),
+    (state) => state === 'stopped',
+    90_000,
+  );
+  await checkDeletePaused(env, sandboxId);
+});
+
+test('freed disk space goes back to the server', { skip: !live, timeout: 300_000 }, async () => {
+  const free = async () => (await host<{ diskFree: number }>('GET', '/health')).diskFree / 1e6;
 
   const start = await free();
   await sh(sandbox, 'head -c 2G /dev/urandom > big && sync', 120);
