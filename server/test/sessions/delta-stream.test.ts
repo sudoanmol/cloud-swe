@@ -46,7 +46,8 @@ test('a snapshot, deltas, resume by entry ID, and rewind follow rebuild the serv
   assert.equal(first.event.kind, 'snapshot');
   assert.notEqual(first.id, undefined, 'the snapshot sets an SSE id');
 
-  await rig.run(session.id, 'Run a command', rig.bash('printf delta-output'));
+  // Longer than the 100 ms in which changes share a frame, so the running call has one of its own.
+  await rig.run(session.id, 'Run a command', rig.bash('printf delta-output; sleep 0.5'));
   const expected = await stream.converge(() => rig.snapshot(session.id));
   await stream.close();
 
