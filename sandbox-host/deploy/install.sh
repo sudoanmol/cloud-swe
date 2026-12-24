@@ -23,7 +23,8 @@ export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 # A new server installs its first updates for a while.
 wait_for_lock=(-o DPkg::Lock::Timeout=1800)
 apt-get "${wait_for_lock[@]}" update -qq
-apt-get "${wait_for_lock[@]}" install -y -qq cryptsetup curl debootstrap dnsmasq-base jq nftables openssl xfsprogs >/dev/null
+apt-get "${wait_for_lock[@]}" install -y -qq cryptsetup curl debootstrap dnsmasq-base jq nftables openssl systemd-container xfsprogs >/dev/null
+dpkg --compare-versions "$(dpkg-query -W -f '${Version}' dnsmasq-base)" ge 2.90-2ubuntu0.4 || fail 'This server gets an old dnsmasq. Point apt at another Ubuntu mirror.'
 # Its own rules would replace ours.
 systemctl disable --quiet --now nftables
 
