@@ -427,7 +427,7 @@ export class Runner {
     const isCut = message.stopReason === 'length';
     const isLast = calls.length === 0 || !(isCut || message.stopReason === 'toolUse');
     const next = goOn(message, () => transcript.entries(conversation, { after: first.placedEntryId ?? 0 }));
-    const isFinal = isLast && (next === undefined || next === 'give up');
+    const isFinal = next === 'give up' || (isLast && next === undefined);
 
     store.transaction(() => {
       if (first.retry.count > 0) inputs.setRetry(owner, 0);
@@ -445,6 +445,8 @@ export class Runner {
               call: { entryId, callId: id },
               result: cutOffResult(name),
             });
+      } else {
+        transcript.addUsage(message.usage);
       }
 
       if (next === 'give up') return inputs.settle(inputs.running(conversation), 'failed', UNFINISHED);
