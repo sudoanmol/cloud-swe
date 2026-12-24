@@ -50,8 +50,12 @@ const Skill = z.object({ name: z.string(), description: z.string(), listed: z.bo
 
 export type Skill = z.infer<typeof Skill>;
 
-/** What a repository tells the agent: the `AGENTS.md` at its top, and its skills. */
-const RepoGuidance = z.object({ instructions: z.string().optional(), skills: z.array(Skill) });
+/** What a repository tells the agent: the `AGENTS.md` at its top, the deeper folders that have one, and its skills. */
+const RepoGuidance = z.object({
+  instructions: z.string().optional(),
+  folders: z.array(z.string()),
+  skills: z.array(Skill),
+});
 
 export type RepoGuidance = z.infer<typeof RepoGuidance>;
 

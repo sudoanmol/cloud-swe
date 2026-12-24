@@ -5,7 +5,7 @@ import { isPersons } from '../harness/said.ts';
 import type { Skill, StoredRepo } from '../harness/session-store.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import type { Tool } from '../harness/tools.ts';
-import { sandboxPath } from '../sandboxes/index.ts';
+import { type Sandbox, sandboxPath } from '../sandboxes/index.ts';
 import { OwnSkills } from './own-skills.ts';
 import { learnRepo, readInstructions, readRepoSkill, repoSkillFolder } from './repo-files.ts';
 
@@ -45,6 +45,20 @@ function skillLines(skills: readonly Skill[], room: number): string[] {
   while (length > 0 && sizeOf(cut(length)) > room) length -= 10;
 
   return [...cut(Math.max(0, length)), 'Some descriptions are cut short here.'];
+}
+
+const words = (text: string) => text.split(/[\s/'"`;&|()<>=:,]+/).filter((word) => word !== '');
+
+/**
+ * Whether a shell command names every folder on the way to `folder`, in order: `cat app/ios/x` does, and so does
+ * `cd app && cat ios/x`. A command that only happens to hold the words brings the folder's instructions early, no more.
+ */
+function names(command: string, folder: string): boolean {
+  const way = words(folder);
+  let at = 0;
+  for (const word of words(command)) if (word === way[at]) at++;
+
+  return at === way.length;
 }
 
 const instructionsIn = (entry: Entry): Instructions => {
@@ -245,16 +259,17 @@ export class Guidance {
   }
 
   /**
-   * `tool`, whose result also brings the `AGENTS.md` files that apply to the file it touches and are new to the agent. One
-   * that touches no file only has a repository looked at that nobody has looked at yet.
+   * `tool`, whose result also brings the `AGENTS.md` files that apply to the file it touches, or to the folders its shell
+   * command names, and are new to the agent. Any call also has a repository looked at that nobody has looked at yet.
    */
   guided(tool: Tool): Tool {
     return {
       ...tool,
       run: async (asked, call) => {
-        const { path, offset, limit } = asked.arguments;
+        const { path, command, offset, limit } = asked.arguments;
         const isWhole = tool.name === 'write' || (tool.name === 'read' && offset === undefined && limit === undefined);
-        const claim = this.#claim(typeof path === 'string' ? path : '', isWhole, call.conversationId, call.signal);
+        const files = typeof path === 'string' ? [path] : this.#instructionsNamed(command);
+        const claim = this.#claim(files, isWhole, call.conversationId, call.signal);
 
         try {
           const output = await tool.run(asked, call);
@@ -270,12 +285,26 @@ export class Guidance {
     };
   }
 
+  /** The deeper `AGENTS.md` files of the folders that a shell command names. */
+  #instructionsNamed(command: unknown): string[] {
+    if (typeof command !== 'string') return [];
+    const { store } = this.#host;
+    const guidance = store.guidance();
+
+    return store
+      .repos()
+      .repos.flatMap(({ path }) => (guidance[path]?.folders ?? []).map((folder) => posix.join(path, folder)))
+      .filter((folder) => names(command, folder))
+      .map((folder) => posix.join(folder, 'AGENTS.md'));
+  }
+
   /**
-   * Looks for the files that apply to `target` and the agent doesn't have. They are taken as known at once, so that two
+   * Looks for the files that apply to `targets` and the agent doesn't have. They are taken as known at once, so that two
    * calls side by side don't both bring them, until `release` says that the agent won't get them.
    */
-  #claim(target: string, isWhole: boolean, conversation: number, signal: AbortSignal) {
+  #claim(targets: readonly string[], isWhole: boolean, conversation: number, signal: AbortSignal) {
     const claimed: string[] = [];
+    let room = CALL_BYTES;
     const known = this.#filesKnown(conversation);
 
     const release = (paths: readonly string[] = claimed) => {
@@ -292,6 +321,13 @@ export class Guidance {
       // The server stopped before it could look at the first clone.
       for (const { path } of this.#unknownRepos()) void learnRepo(store, sandbox, path).catch(() => undefined);
       const root = await sandbox.root();
+      const found = await Promise.all(targets.map((target) => findFor(target, sandbox, root)));
+
+      return found.flat();
+    };
+
+    const findFor = async (target: string, sandbox: Sandbox, root: string): Promise<Instructions> => {
+      const { repos } = this.#host.store.repos();
       const file = posix.relative(root, sandboxPath(root, target));
 
       const repo = repos
@@ -328,7 +364,6 @@ export class Guidance {
       );
 
       // The nearest first, while they fit. The others come with a later call.
-      let room = CALL_BYTES;
       const fits = found.map(({ file: path, text }) => ({ path: posix.join(repo.path, path), text }));
       const taken = fits.filter(({ text }) => (room -= Buffer.byteLength(text)) >= 0);
       release(fits.filter((each) => !taken.includes(each)).map(({ path }) => path));
