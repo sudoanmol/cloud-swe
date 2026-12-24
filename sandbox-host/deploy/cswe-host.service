@@ -17,6 +17,8 @@ LimitNOFILE=1048576
 # The memory it may take for itself, so that a fault in it doesn't cost a sandbox. Not MemoryMax: that also counts the
 # memory images it reads in for the next wake.
 LimitDATA=4G
+# Near that it cleans up more often.
+Environment=GOMEMLIMIT=3500MiB
 # The disk's key is in its memory.
 LimitCORE=0
 

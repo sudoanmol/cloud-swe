@@ -227,6 +227,11 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 				http.Error(w, "misdirected request", http.StatusMisdirectedRequest)
 				return
 			}
+			if !x.book.ask(conn.id) {
+				http.Error(w, "The sandbox's proxy has too many requests of this sandbox open.", http.StatusServiceUnavailable)
+				return
+			}
+			defer x.book.answered(conn.id)
 			// An answer may begin while the request is still being sent. HTTP/2 always allows that.
 			_ = http.NewResponseController(w).EnableFullDuplex()
 			forward.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), headersKey{}, headers)))
@@ -234,7 +239,7 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 	}
 }
 
-// CONNECT asks for a tunnel. The answers to the others repeat the request, with the headers that were set.
+// Methods for tunnels and for tests of the way there, which no program in a sandbox needs.
 var unanswered = map[string]bool{http.MethodConnect: true, http.MethodTrace: true, "TRACK": true}
 
 type (

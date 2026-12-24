@@ -55,13 +55,18 @@ type ruleBook struct {
 	conns map[string]map[net.Conn]string
 	// The connections of each sandbox, with those whose host isn't known yet.
 	count map[string]int
+	// The requests of each sandbox that have no whole answer yet. One HTTP/2 connection carries many.
+	requests map[string]int
 }
 
-// A browser or a package manager opens far fewer. All sandboxes share the memory that connections take.
-const maxConns = 1000
+// A browser or a package manager opens far fewer. All sandboxes share the memory that these take.
+const (
+	maxConns    = 1000
+	maxRequests = 1000
+)
 
 func newRuleBook(saved map[string]rules) *ruleBook {
-	return &ruleBook{rules: saved, conns: map[string]map[net.Conn]string{}, count: map[string]int{}}
+	return &ruleBook{rules: saved, conns: map[string]map[net.Conn]string{}, count: map[string]int{}, requests: map[string]int{}}
 }
 
 func (b *ruleBook) find(sandbox, host string) map[string]string {
@@ -104,6 +109,25 @@ func (b *ruleBook) closed(sandbox string, conn net.Conn) {
 	delete(b.conns[sandbox], conn)
 	if len(b.conns[sandbox]) == 0 {
 		delete(b.conns, sandbox)
+	}
+}
+
+// ask counts a new request, and says false when the sandbox has too many. answered follows it.
+func (b *ruleBook) ask(sandbox string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.requests[sandbox] == maxRequests {
+		return false
+	}
+	b.requests[sandbox]++
+	return true
+}
+
+func (b *ruleBook) answered(sandbox string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.requests[sandbox]--; b.requests[sandbox] == 0 {
+		delete(b.requests, sandbox)
 	}
 }
 

@@ -1,7 +1,11 @@
 [Unit]
 Description=Keeps sandboxes away from everything but the internet
-Before=network-pre.target cswe-dns.service cswe-host.service
+# Without the usual dependencies, some of which wait for the network.
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target cswe-dns.service cswe-host.service shutdown.target
 Wants=network-pre.target
+Conflicts=shutdown.target
 
 [Service]
 Type=oneshot

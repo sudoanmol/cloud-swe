@@ -282,6 +282,44 @@ func TestWhatOneSandboxCanTake(t *testing.T) {
 	}
 }
 
+// One connection carries many requests, so these are counted too.
+func TestOpenRequestsHaveAnEnd(t *testing.T) {
+	arrived, end := make(chan struct{}, maxRequests+1), make(chan struct{})
+	b := newBench(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		arrived <- struct{}{}
+		<-end
+	}))
+	client := b.client(b.ours, true)
+	get := func() int {
+		response, err := client.Get("https://api.test/")
+		if err != nil {
+			t.Error(err)
+			return 0
+		}
+		response.Body.Close()
+		return response.StatusCode
+	}
+	var open sync.WaitGroup
+	for range maxRequests {
+		open.Go(func() {
+			if code := get(); code != http.StatusOK {
+				t.Errorf("one of the first %d requests: %d", maxRequests, code)
+			}
+		})
+	}
+	for range maxRequests {
+		<-arrived
+	}
+	if code := get(); code != http.StatusServiceUnavailable {
+		t.Errorf("one more request: %d", code)
+	}
+	close(end)
+	open.Wait()
+	if code := get(); code != http.StatusOK {
+		t.Errorf("a request after the others ended: %d", code)
+	}
+}
+
 func TestBodiesFlowBothWays(t *testing.T) {
 	size, next := int64(80<<20), make(chan struct{})
 	b := newBench(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

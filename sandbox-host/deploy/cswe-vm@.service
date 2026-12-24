@@ -27,6 +27,9 @@ OOMPolicy=kill
 OOMScoreAdjust=500
 LimitNOFILE=65536
 LimitCORE=0
+# The log is shared by all.
+LogRateLimitIntervalSec=60
+LogRateLimitBurst=200
 
 ProtectSystem=strict
 ReadWritePaths=/srv/cswe/sandboxes/%i
