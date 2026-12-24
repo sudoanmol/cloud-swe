@@ -4,6 +4,7 @@ import { secretRequests } from '../environments/secret-requests.ts';
 import { isResult } from '../harness/entries.ts';
 import { requestsWorking } from '../harness/follow-ups.ts';
 import { RewindOperation } from '../harness/session-store.ts';
+import { madeSince } from '../harness/threads.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
 import { questions } from '../tools/questions.ts';
 import { pendingMessages, runState } from './run-state.ts';
@@ -47,7 +48,9 @@ export function rewind(host: SessionHost, conversation: number, request: RewindR
     if (!isIdle(host, conversation)) return failure('session_not_idle');
     const cut = Number(before);
 
-    if (!Number.isSafeInteger(cut) || !transcript.entry(conversation, cut)) return failure('entry_not_found');
+    const first = Number.isSafeInteger(cut) ? transcript.entry(conversation, cut) : undefined;
+
+    if (!first) return failure('entry_not_found');
     const [above] = transcript.entries(conversation, { before: cut, limit: 1, newestFirst: true });
     const { model } = transcript.requireConversation(conversation);
     const next = transcript.createConversation(model, above && { conversation, upto: above.id });
@@ -77,6 +80,8 @@ export function rewind(host: SessionHost, conversation: number, request: RewindR
     questions.dropCut(store, cut);
     secretRequests.dropCut(store, cut);
     transcript.forget(cut);
+    // The agent no longer knows of the subagents it made there.
+    for (const id of madeSince(store.db, store.id, first.createdAt)) host.threads.stop(id);
 
     return success(RewindReceipt.parse(operation.receipt));
   });

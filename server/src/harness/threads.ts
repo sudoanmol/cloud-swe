@@ -1,0 +1,336 @@
+import { OperationId } from '@cloud-swe/protocol';
+import type { z } from 'zod';
+
+import type { StateDb } from '../db/state.ts';
+import type { Result } from '../lib/errors.ts';
+import { cutText } from '../lib/text.ts';
+import { type CallRef, messageText } from './entries.ts';
+import type { Input, Inputs } from './inputs.ts';
+import type { SessionStore } from './session-store.ts';
+import type { RunModel, Transcript } from './store.ts';
+
+// Chats that work together: an agent gives a task to a subagent, which is a chat of its own, and gets a report when it
+// is done; and chats send each other messages. All of it is rows in one database, so what is sent, what is owed and the
+// run it belongs to change in the same write. `specs/Delegation.tla` checks the rules here.
+
+/** How many steps from a person's message agents may still send on their own. After it a person has to write. */
+export const MAX_HOPS = 20;
+
+// How much of a subagent's last answer its report holds. `thread_read` has the rest.
+const REPORT_CHARS = 20_000;
+
+/** One chat among the others. */
+export type Thread = {
+  id: string;
+  parent: string | null;
+  role: string;
+  depth: number;
+  /** Set while a task of its parent's has no report yet. */
+  owesReport: boolean;
+};
+
+/** `task` and `message` are an agent's own words, and `report` is the server's word that a task has ended. */
+type Kind = 'task' | 'message' | 'report';
+
+export type Delivery = {
+  id: number;
+  operationId: z.infer<typeof OperationId>;
+  from: string;
+  kind: Kind;
+  mode: 'steer' | 'followUp';
+  hops: number;
+  text: string;
+  /** Set while a call of the chat still waits for it, which takes it instead. */
+  isAwaited: boolean;
+};
+
+/** What a subagent is made with. */
+export type NewTask = {
+  operationId: z.infer<typeof OperationId>;
+  title: string;
+  role: string;
+  text: string;
+  model: RunModel;
+  /** The call that waits for the report. Without one the report comes as a message. */
+  call: CallRef | null;
+};
+
+/** What the rest of the server does for chats that work together (sessions/registry.ts). */
+export type Threads = {
+  /** Makes a subagent of `parent` with its task, or finds the one the operation ID already made. */
+  delegate: (parent: string, task: NewTask) => Promise<Result<string>>;
+  /** Something is on its way to a chat. */
+  arrived: (id: string) => void;
+  /** Stops a chat's subagent, and its own. Part of the caller's write, but for the runs, which end a moment later. */
+  stop: (id: string) => void;
+  /** Every value that nothing read from a chat may show. */
+  secrets: (id: string) => string[];
+};
+
+type Host = { store: SessionStore; inputs: Inputs; transcript: Transcript };
+
+const COLUMNS = 'id, parent_session_id AS parent, role, depth, owes_report AS owes';
+
+type ThreadRow = Omit<Thread, 'owesReport'> & { owes: number };
+
+const threadOf = ({ owes, ...row }: ThreadRow): Thread => ({ ...row, owesReport: owes === 1 });
+
+export function thread(db: StateDb, id: string): Thread | undefined {
+  const row = db.sql.query<ThreadRow, [string]>(`SELECT ${COLUMNS} FROM sessions WHERE id = ?`).get(id);
+
+  return row ? threadOf(row) : undefined;
+}
+
+/** A chat's own subagents, oldest first. */
+export const subagents = (db: StateDb, id: string): Thread[] =>
+  db.sql
+    .query<ThreadRow, [string]>(
+      `SELECT ${COLUMNS} FROM sessions WHERE parent_session_id = ? ORDER BY record ->> 'createdAt', id`,
+    )
+    .all(id)
+    .map(threadOf);
+
+/** The subagents at work that an agent made since a time. */
+export const madeSince = (db: StateDb, id: string, time: string): string[] =>
+  db.sql
+    .query<{ id: string }, [string, string]>(
+      "SELECT id FROM sessions WHERE parent_session_id = ? AND owes_report = 1 AND record ->> 'createdAt' >= ?",
+    )
+    .all(id, time)
+    .map((made) => made.id);
+
+/**
+ * The chats an agent may see: its parent, its subagents and theirs, and every chat on the repository its person picked.
+ * This is the only place that decides it, for what it lists, reads and writes to. The repository is the one picked when
+ * the chat was made, because an agent can change every other one itself.
+ */
+const VISIBLE = `WITH RECURSIVE below (id) AS (
+    SELECT id FROM sessions WHERE parent_session_id = $me
+    UNION SELECT sessions.id FROM sessions JOIN below ON sessions.parent_session_id = below.id
+  ), me AS (SELECT parent_session_id, home_repo FROM sessions WHERE id = $me)
+  SELECT sessions.id FROM sessions, me
+  WHERE sessions.id <> $me AND (
+    sessions.id IN (SELECT id FROM below)
+    OR sessions.id = me.parent_session_id
+    OR sessions.home_repo = me.home_repo
+  )`;
+
+export const sees = (db: StateDb, me: string, id: string): boolean =>
+  db.sql.query<{ id: string }, Record<string, string>>(`${VISIBLE} AND sessions.id = $id`).get({ me, id }) !== null;
+
+/** The newest chats an agent may see that aren't archived. */
+export const visible = (db: StateDb, me: string, limit: number): string[] =>
+  db.sql
+    .query<{ id: string }, Record<string, string | number>>(
+      `${VISIBLE} AND sessions.archived_at IS NULL ORDER BY sessions.updated_at DESC, sessions.id LIMIT $limit`,
+    )
+    .all({ me, limit })
+    .map(({ id }) => id);
+
+/**
+ * How many steps a chat's agent is from the last message of a person: what the messages since then say, and the reports
+ * its calls waited for. It never goes down before the next one, or two agents could go on for ever.
+ */
+function hopsOf(db: StateDb, id: string): number {
+  const row = db.sql
+    .query<{ hops: number }, Record<string, string>>(
+      `WITH spoke (entry) AS (
+         SELECT coalesce(max(placed_entry_id), 0) FROM inputs WHERE session_id = $id AND hop_count = 0
+       )
+       SELECT max(
+         coalesce((SELECT max(hop_count) FROM inputs, spoke WHERE session_id = $id AND placed_entry_id > entry), 0),
+         coalesce((SELECT max(hop_count) FROM thread_deliveries, spoke
+                   WHERE to_session_id = $id AND call_entry_id > entry AND kind = 'report'), 0)
+       ) AS hops`,
+    )
+    .get({ id });
+
+  return row?.hops ?? 0;
+}
+
+type Outgoing = {
+  operationId: z.infer<typeof OperationId>;
+  from: string;
+  to: string;
+  kind: Kind;
+  mode: Delivery['mode'];
+  text: string;
+  call: CallRef | null;
+};
+
+function write(db: StateDb, { operationId, from, to, kind, mode, text, call }: Outgoing) {
+  db.sql
+    .query(
+      `INSERT INTO thread_deliveries
+         (operation_id, from_session_id, to_session_id, kind, mode, hop_count, text, call_entry_id, call_id, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+    )
+    .run(
+      operationId,
+      from,
+      to,
+      kind,
+      mode,
+      hopsOf(db, from) + 1,
+      text,
+      call?.entryId ?? null,
+      call?.callId ?? null,
+      new Date().toISOString(),
+    );
+}
+
+/** Why an agent may send nothing now, if it may not. */
+export function silenced({ store, inputs }: Pick<Host, 'store' | 'inputs'>): string | undefined {
+  const { conversationId } = store.requireSession();
+  const cancellation = store.currentCancellation(conversationId);
+  const covered = cancellation?.state === 'prepared' ? cancellation.messageOperationIds : [];
+
+  // Its call can still be going on for a moment, and what it sends would start again what the person stopped.
+  if (inputs.running(conversationId).some(({ operationId }) => covered.includes(operationId)))
+    return 'The user stopped this run';
+
+  if (hopsOf(store.db, store.id) >= MAX_HOPS)
+    return `Agents have gone on among themselves for ${MAX_HOPS} steps. Stop here and tell the user where things stand: once they write, you can go on.`;
+
+  return undefined;
+}
+
+/** Puts a task or a message on its way, once per operation ID. A subagent owes its parent a report for either. */
+export function send(db: StateDb, message: Outgoing & { kind: 'task' | 'message' }) {
+  db.transaction(() => {
+    const isSent = db.sql.query('SELECT 1 FROM thread_deliveries WHERE operation_id = ?').get(message.operationId);
+
+    if (isSent) return;
+    write(db, message);
+    db.sql
+      .query('UPDATE sessions SET owes_report = 1 WHERE id = ? AND parent_session_id = ?')
+      .run(message.to, message.from);
+  });
+}
+
+type DeliveryRow = Omit<Delivery, 'operationId' | 'isAwaited'> & { operation_id: string; awaited: number };
+
+// The result of the call that waited for a report.
+const RESULT = `SELECT 1 FROM entries WHERE entries.session_id = to_session_id AND entries.kind = 'tool_result'
+  AND entries.assistant_entry_id = call_entry_id AND entries.tool_call_id = call_id`;
+
+/** What is on its way to a chat, oldest first. What a call waited for and has in its result has arrived with that. */
+export function arriving(db: StateDb, to: string): Delivery[] {
+  return db.transaction(() => {
+    db.sql
+      .query(
+        `UPDATE thread_deliveries SET status = 'delivered' WHERE to_session_id = ? AND status = 'pending' AND kind = 'report'
+           AND EXISTS (${RESULT} AND NOT entries.content_json ->> 'isError')`,
+      )
+      .run(to);
+
+    return db.sql
+      .query<DeliveryRow, [string]>(
+        `SELECT id, operation_id, from_session_id AS "from", kind, mode, hop_count AS hops, text,
+           kind = 'report' AND call_id IS NOT NULL AND NOT EXISTS (${RESULT}) AS awaited
+         FROM thread_deliveries WHERE to_session_id = ? AND status = 'pending' ORDER BY id`,
+      )
+      .all(to)
+      .map(({ operation_id, awaited, ...row }) => ({
+        ...row,
+        operationId: OperationId.parse(operation_id),
+        isAwaited: awaited === 1,
+      }));
+  });
+}
+
+/** Marks a delivery as arrived, in the write that takes it in. False when it had, or when a stop took it back. */
+export const take = (db: StateDb, { id }: Delivery): boolean =>
+  db.sql.query("UPDATE thread_deliveries SET status = 'delivered' WHERE id = ? AND status = 'pending'").run(id)
+    .changes === 1;
+
+/** The first report of a subagent, which the call that made it may wait for. */
+export const firstReport = (db: StateDb, child: string): string | undefined =>
+  db.sql
+    .query<{ text: string }, [string]>(
+      "SELECT text FROM thread_deliveries WHERE from_session_id = ? AND kind = 'report' ORDER BY id LIMIT 1",
+    )
+    .get(child)?.text;
+
+/** The call that waits for a subagent's first report, until there is one. */
+function awaitingCall(db: StateDb, child: string): CallRef | null {
+  if (firstReport(db, child) !== undefined) return null;
+
+  return (
+    db.sql
+      .query<CallRef, [string]>(
+        `SELECT call_entry_id AS entryId, call_id AS callId FROM thread_deliveries
+         WHERE to_session_id = ? AND kind = 'task' AND call_id IS NOT NULL ORDER BY id LIMIT 1`,
+      )
+      .get(child) ?? null
+  );
+}
+
+/** How a run ended, in a report. */
+function ending(run: Input | undefined): string {
+  if (run?.status === 'failed') return `failed: ${run.error?.message ?? 'unknown reason'}`;
+
+  return run?.status === 'cancelled' ? 'stopped by the user' : 'done';
+}
+
+/** What `taskEnded` says of a run's end. */
+function outcome({ inputs, transcript }: Host, conversation: number): string {
+  const answer = transcript.newest(conversation, 'assistant');
+  const text = answer?.kind === 'assistant' ? messageText(answer.message.content).trim() : '';
+  const isLong = text.length > REPORT_CHARS;
+
+  const said = text
+    ? `Its last message:\n${cutText(text, REPORT_CHARS)}${isLong ? '\n[… cut: read the rest with thread_read]' : ''}`
+    : '';
+
+  return [`State: ${ending(inputs.lastPlaced(conversation))}`, said].filter(Boolean).join('\n\n');
+}
+
+/**
+ * Reports to the parent when a subagent's task has ended, and returns the parent then. Part of the write that ends a run.
+ * Not while another run is sure to come: for the next message, or because a subagent of its own still owes a report.
+ */
+export function taskEnded(host: Host): string | undefined {
+  const { store, inputs } = host;
+  const { db, id } = store;
+  const { conversationId } = store.requireSession();
+  const child = thread(db, id);
+
+  if (!child?.parent || !child.owesReport || inputs.running(conversationId).length > 0) return undefined;
+  if (arriving(db, id).length > 0 || subagents(db, id).some(({ owesReport }) => owesReport)) return undefined;
+
+  write(db, {
+    operationId: OperationId.parse(crypto.randomUUID()),
+    from: id,
+    to: child.parent,
+    kind: 'report',
+    mode: 'steer',
+    text: outcome(host, conversationId),
+    call: awaitingCall(db, id),
+  });
+  db.sql.query('UPDATE sessions SET owes_report = 0 WHERE id = ?').run(id);
+
+  return child.parent;
+}
+
+/** Puts a new chat under the one whose agent made it. It sees the chats its parent sees, and can't push. */
+export function adopt(db: StateDb, id: string, parent: string, role: string) {
+  db.sql
+    .query(
+      `UPDATE sessions SET parent_session_id = up.id, role = ?3, depth = up.depth + 1, push_allowed = 0,
+         home_repo = up.home_repo
+       FROM (SELECT id, depth, home_repo FROM sessions WHERE id = ?2) AS up WHERE sessions.id = ?1`,
+    )
+    .run(id, parent, role);
+}
+
+/** A subagent that is stopped with its parent, or by it, owes nothing, and nothing between the two arrives any more. */
+export function closeTask(db: StateDb, { id, parent }: Thread) {
+  db.sql.query('UPDATE sessions SET owes_report = 0 WHERE id = ?').run(id);
+  db.sql
+    .query(
+      `UPDATE thread_deliveries SET status = 'dropped' WHERE status = 'pending'
+         AND (to_session_id = ?1 OR (from_session_id = ?1 AND to_session_id = ?2))`,
+    )
+    .run(id, parent);
+}

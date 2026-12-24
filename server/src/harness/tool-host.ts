@@ -7,6 +7,7 @@ import { readWorkspace } from '../sandboxes/store.ts';
 import type { Services } from '../services.ts';
 import type { SessionStore } from './session-store.ts';
 import type { Transcript } from './store.ts';
+import type { Threads } from './threads.ts';
 
 export type ToolHost = {
   env: Env;
@@ -15,6 +16,7 @@ export type ToolHost = {
   workspaces: Workspaces;
   credentials: Credentials;
   mcp: Services['mcp'];
+  threads: Threads;
   // Stops commands no tool call owns any more (commands/interrupt.ts).
   reconciler: Job;
   /** Called once a tool has woken the sandbox, which has the keep-alive look after it at once. */

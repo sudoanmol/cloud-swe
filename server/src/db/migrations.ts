@@ -37,13 +37,14 @@ export const MIGRATIONS = [
   -- spent. guidance is what its repositories tell the agent. home_repo is the repository picked when the chat was made.
   -- awake is set while the harness may have work, so a restart goes on with it. pending_notice is server-written context
   -- the next message carries to the model. sandbox_sync is what was last applied to the chat's sandbox. The parent, role,
-  -- depth and push_allowed are for a chat another made.
+  -- depth and push_allowed are for a chat another made, and owes_report is set while its parent waits to hear from it.
   CREATE TABLE sessions (
     id TEXT PRIMARY KEY,
     parent_session_id TEXT REFERENCES sessions (id) ON DELETE SET NULL,
     role TEXT NOT NULL DEFAULT 'main',
     depth INTEGER NOT NULL DEFAULT 0,
     push_allowed INTEGER NOT NULL DEFAULT 1,
+    owes_report INTEGER NOT NULL DEFAULT 0,
     record TEXT NOT NULL,
     repos TEXT NOT NULL,
     guidance TEXT,
@@ -120,8 +121,9 @@ export const MIGRATIONS = [
   END;
 
   -- Every message to the model, from the user or the server (system), once per operation ID. The running ones are the
-  -- current run, and share its fate. notice is context placed just before the message. The retry columns, on a run's first
-  -- input, say how often its model request has failed and when it is tried again; error_json says why it did.
+  -- current run, and share its fate. notice is context placed just before the message. hop_count is 0 for a person's, and
+  -- for another chat's how many steps it is from one. The retry columns, on a run's first input, say how often its model
+  -- request has failed and when it is tried again; error_json says why it did.
   CREATE TABLE inputs (
     id INTEGER PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
@@ -131,7 +133,6 @@ export const MIGRATIONS = [
     mode TEXT NOT NULL CHECK (mode IN ('reject', 'steer', 'followUp')),
     status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'done', 'cancelled', 'failed')),
     system INTEGER NOT NULL DEFAULT 0,
-    from_session_id TEXT REFERENCES sessions (id) ON DELETE SET NULL,
     hop_count INTEGER NOT NULL DEFAULT 0,
     text TEXT NOT NULL,
     attachments_json TEXT NOT NULL DEFAULT '[]',
@@ -221,24 +222,25 @@ export const MIGRATIONS = [
     UNIQUE (session_id, id)
   ) STRICT;
 
-  -- Messages between chats, delivered at least once and admitted once by their operation ID.
+  -- What chats send each other, taken in once: a row is marked in the write that admits its message. The call is the
+  -- parent's that waits for a report. A stop drops what is still on its way.
   CREATE TABLE thread_deliveries (
     id INTEGER PRIMARY KEY,
     operation_id TEXT NOT NULL UNIQUE,
     from_session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
     to_session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK (kind IN ('delegate', 'message', 'report')),
+    kind TEXT NOT NULL CHECK (kind IN ('task', 'message', 'report')),
     mode TEXT NOT NULL CHECK (mode IN ('steer', 'followUp')),
-    hop_count INTEGER NOT NULL DEFAULT 0,
-    payload_json TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('pending', 'delivered', 'failed')),
-    attempts INTEGER NOT NULL DEFAULT 0,
-    last_error TEXT,
-    created_at TEXT NOT NULL,
-    delivered_at TEXT
+    hop_count INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    call_entry_id INTEGER,
+    call_id TEXT,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'delivered', 'dropped')),
+    created_at TEXT NOT NULL
   ) STRICT;
 
-  CREATE INDEX thread_deliveries_pending ON thread_deliveries (status, id) WHERE status = 'pending';
+  CREATE INDEX thread_deliveries_to ON thread_deliveries (to_session_id, status, id);
+  CREATE INDEX thread_deliveries_from ON thread_deliveries (from_session_id, kind, id);
 
   -- The account's MCP servers. sealed holds how to reach one and its OAuth grant: an address can hold a key too. id is
   -- new with each configuration, so what was still under way for an old one never lands in the new. tools is what the

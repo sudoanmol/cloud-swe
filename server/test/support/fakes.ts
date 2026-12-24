@@ -5,12 +5,21 @@ import type { z } from 'zod';
 import { StateDb } from '../../src/db/state.ts';
 import { SessionStore, StoredSession } from '../../src/harness/session-store.ts';
 import { Transcript } from '../../src/harness/store.ts';
+import type { Threads } from '../../src/harness/threads.ts';
 
 export const memoryDb = () => new StateDb(':memory:', randomBytes(32).toString('hex'));
 export const MODEL = { provider: 'anthropic', id: 'claude-sonnet-5-6', effort: 'medium' } as const;
 
 /** The session's transcript. `secrets` are the values the server knows that search must never show. */
 export const transcriptOf = ({ db, id }: SessionStore, secrets: string[] = []) => new Transcript(db, id, () => secrets);
+
+/** The server around one chat that works with no other. */
+export const noThreads: Threads = {
+  delegate: () => Promise.reject(new Error('No other chats')),
+  arrived: () => {},
+  stop: () => {},
+  secrets: () => [],
+};
 
 /** One registered repository, the base. */
 export const baseRepo = (url: string, path: string) => ({ baseUrl: url, repos: [{ url, path }] });

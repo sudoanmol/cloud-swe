@@ -45,6 +45,8 @@ export type RunnerHost = {
   trace: SessionTrace;
   /** The ideas being tried. */
   ideas: Env['HARNESS_TRY'];
+  /** Called in the write that ends a run. */
+  runEnded: () => void;
   /** The transcript, the run or its messages changed. */
   changed: () => void;
 };
@@ -202,6 +204,7 @@ export class Runner {
 
       if (compaction) inputs.endCompaction(compaction, 'cancelled');
       inputs.settle(running, 'cancelled');
+      this.#host.runEnded();
     });
 
     live.clear();
@@ -224,6 +227,7 @@ export class Runner {
       for (const { ref, asked } of first ? this.#openCalls(conversation, first) : [])
         transcript.append(conversation, { kind: 'tool_result', call: ref, result: interruptedResult(asked.name) });
       inputs.settle(running, 'failed', failure);
+      this.#host.runEnded();
     });
 
     live.clear();
@@ -476,6 +480,7 @@ export class Runner {
       if (!isFinal) return;
       inputs.settle(inputs.running(conversation), 'done');
       inputs.placeNext(conversation);
+      this.#host.runEnded();
     });
 
     if (isFinal) return this.#ended('answer');

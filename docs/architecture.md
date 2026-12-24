@@ -102,6 +102,19 @@ What the agent has already is read from the transcript, so after a summary or a 
 - Answers to the agent's questions and secret requests are saved first, then sent as a message. One that can't be sent is tried again every 15 seconds. If a cancel withdraws it, the agent reads it with the next message instead.
 - `specs/Inputs.tla` checks these steps.
 
+## Chats that work together
+
+An agent can give a task to a subagent, which is a chat like any other, with a transcript and a sandbox of its own (`harness/orchestrator.ts` has the tools, `harness/threads.ts` the rules).
+
+- **A task, a message and a report** are each a row in `thread_deliveries`. The chat it is for takes it in as a message, and marks the row in the same write, so a restart neither loses nor repeats one.
+- **A subagent owes a report** from when its parent sends it something until the run that settles it ends. The write that ends the run also inserts the report. It is put off while something is on its way to the subagent, or while a subagent of its own still owes one.
+- **The parent goes on meanwhile,** and the report starts a run of it. With `wait`, the call itself returns the first report, and it comes as a message only if that result was never saved.
+- **A stop covers the family:** in one write the parent's run is cancelled, its subagents' runs too, what they owe is written off, and what is still on its way between them is dropped. A rewind does the same to the subagents made in the part it cuts.
+- **What an agent may see:** its parent, its subagents and theirs, and every chat on the repository its person picked when making it. One function decides for listing, reading and sending, and any other chat is "not found". Reading wakes no sandbox, and another chat's tool results aren't shown.
+- **The end of it:** a subagent has no subagents, and once agents are 20 steps from a person's last message they may send nothing more until a person writes. Reports still arrive.
+- **After a summary** an agent can still look up its own chat's older messages with `thread_read`: by a text, then one in full by its number.
+- `specs/Delegation.tla` checks the order of these steps.
+
 ## GitHub
 
 - **Access:** the GitHub App makes one token per account it is installed on, for every repository picked there. E2B adds it to each request to `github.com` and `*.github.com` outside the sandbox, so `git`, `gh`, package managers and containers work with no setup. `GH_TOKEN` in the sandbox is a placeholder that makes `gh` count as signed in. A `GH_TOKEN` or `GITHUB_TOKEN` of the user's own wins for the API.

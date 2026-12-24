@@ -4,6 +4,8 @@ import { interruptCommands } from '../commands/interrupt.ts';
 import { sameRequest } from '../db/state.ts';
 import type { Input } from '../harness/inputs.ts';
 import { CancelOperation } from '../harness/session-store.ts';
+import { subagents } from '../harness/threads.ts';
+import type { ToolHost } from '../harness/tool-host.ts';
 import { failure, logFault, type Result, success } from '../lib/errors.ts';
 import { type RunHost, runState } from './run-state.ts';
 import type { SessionHost } from './session-host.ts';
@@ -25,11 +27,12 @@ export function cancellationScope(host: RunHost, conversation: number, runId: st
 }
 
 /**
- * Saves a cancellation, or finds the one the operation ID names, as one write. The messages waiting end with it. A new one
- * is for the session's active conversation; a repeat is the same only in the one it was first sent to.
+ * Saves a cancellation, or finds the one the operation ID names, as one write. The messages waiting end with it, and with
+ * a run its subagents, or their reports would start it again. A new one is for the session's active conversation; a repeat
+ * is the same only in the one it was first sent to.
  */
 export function admitCancellation(
-  host: RunHost,
+  host: RunHost & Pick<ToolHost, 'threads'>,
   conversation: number,
   request: CancelRunRequest,
 ): Result<CancelOperation> {
@@ -88,8 +91,15 @@ export function admitCancellation(
         if (kept !== null)
           transcript.append(conversation, { kind: 'notice', notice: { text: kept, source: 'withdrawn' } });
 
+    if (scope.length > queued.length) stopSubagents(host);
+
     return success(operation);
   });
+}
+
+/** Stops the subagents that are at work on a task of the session's. Called inside a transaction. */
+export function stopSubagents({ store, threads }: Pick<ToolHost, 'store' | 'threads'>) {
+  for (const { id, owesReport } of subagents(store.db, store.id)) if (owesReport) threads.stop(id);
 }
 
 /** Stops the run a saved cancellation covers, and the commands it started. It can take as long as a tool takes to stop. */

@@ -244,6 +244,9 @@ export function resultMessage(entry: Pick<ResultEntry, 'call' | 'result' | 'crea
 
 const SUMMARY_INTRO = 'The conversation history before this point was compacted into the following summary:';
 
+const SUMMARY_OUTRO =
+  'The messages it replaces are kept. When you need an exact detail from them, such as an error or a command, find it with `thread_read` and its `search`.';
+
 /** An entry as the model reads it, or undefined for an answer that was cut off. */
 export function modelMessage(entry: Entry): Message | undefined {
   switch (entry.kind) {
@@ -258,7 +261,10 @@ export function modelMessage(entry: Entry): Message | undefined {
     case 'tool_result':
       return resultMessage(entry);
     case 'compaction':
-      return userMessage(`${SUMMARY_INTRO}\n\n<summary>\n${entry.compaction.summary}\n</summary>`, entry.createdAt);
+      return userMessage(
+        `${SUMMARY_INTRO}\n\n<summary>\n${entry.compaction.summary}\n</summary>\n\n${SUMMARY_OUTRO}`,
+        entry.createdAt,
+      );
     case 'notice':
       return userMessage(
         [...(entry.notice.text ? [entry.notice.text] : []), ...instructionsText(entry.notice.instructions)].join(

@@ -76,6 +76,14 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 - **MCP servers are reached from the server, through two tools and a catalog** (2026-12-23). In the sandbox their keys would be the agent's to read, and a call would wake it. Every tool's schema in every request would cost tokens for tools that are rarely used, and break the model's cache whenever a server changes one. Rejected: calling again by itself after a failure, since a tool may have run; and starting servers that are programs (stdio), since anyone with an app token could then run anything on the server's machine.
 - **No scripts for now** (2026-12-23). They ran in the server's process, where a break-out would have reached the master key. A smaller version comes back with the tools it is for: MCP servers and subagents.
 
+## Subagents
+
+- **A subagent is a chat with its own sandbox, and only the one that made it pushes** ([ANM-7](https://linear.app/anmol-hurkat/issue/ANM-7), 2026-12-03). It is in the app like any other chat, so its work can be read and stopped. Worktrees in one sandbox were tried and dropped: every worker shared one machine.
+- **Agents may write to each other, within limits** (2026-12-23): only to chats they may see, and for 20 steps after a person's last message. Two agents that answer each other would otherwise go on until the money is gone. A report always arrives, or its parent would wait for ever.
+- **An agent sees its own family and the chats on its repository** (2026-12-23). The repository is the one the person picked. The base repository and the clones don't count, because an agent changes those itself and could let itself in anywhere. Known gap: a chat that also cloned a second repository can be read by chats on its first.
+- **Stopping a chat stops its subagents** (2026-12-24). Their reports would start again what the person has just stopped.
+- **An agent can look up what a summary left out** (2026-12-24): "yes this is really nice!". The server has every message anyway, and an exact error or command is what a summary loses first. It is part of `thread_read`, told in one sentence beside the summary, and meant for a detail. Loading the history again would undo the summary.
+
 ## The conversation
 
 - **Going back is a rewind, final for the app, and never touches files** (2026-11-17). The transcript only grows, so the server forks above the cut. The old part stays stored but no route lists it, because the owner won't undo a rewind.
@@ -104,4 +112,3 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 ## Decided, not built
 
 - **GitHub's webhook will be the only public address** ([ANM-11](https://linear.app/anmol-hurkat/issue/ANM-11), 2026-12-22): "yeah i want webhook", with "only the ones that desevre to be public are public". Funnel would expose one path to a listener that serves nothing else, and every message must carry GitHub's signature. A change to a pull request then wakes its chat.
-- **A subagent will be a chat with its own sandbox, and only the orchestrator pushes** ([ANM-7](https://linear.app/anmol-hurkat/issue/ANM-7), 2026-12-03). Worktrees in one sandbox were tried and dropped: every worker shared one machine.

@@ -1,15 +1,19 @@
-import { type CreateSessionRequest, DEFAULT_EFFORT, type Session } from '@cloud-swe/protocol';
+import { type CreateSessionRequest, DEFAULT_EFFORT, ModelChoice, type Session } from '@cloud-swe/protocol';
 
 import { configuredModel, fitsModel, nearestEffort } from '../account/models.ts';
 import { type StateDb, sameRequest } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { hasEnvironment } from '../environments/environments.ts';
 import { initialRepos } from '../git/clone.ts';
+import { Inputs } from '../harness/inputs.ts';
+import { SessionStore } from '../harness/session-store.ts';
+import { Transcript } from '../harness/store.ts';
+import { adopt, type NewTask, send, silenced } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
 import { providerConfigured } from '../sandboxes/index.ts';
 import { atCapacity, newCreation } from '../sandboxes/provision.ts';
-import { readCreation, SessionCreation, writeCreation } from '../sandboxes/store.ts';
+import { readCreation, SessionCreation, sessionCreation, writeCreation } from '../sandboxes/store.ts';
 import type { Services } from '../services.ts';
 
 type Admitted = { creation: SessionCreation; replay: boolean };
@@ -70,7 +74,11 @@ export async function createSession(
 }
 
 /** Writes a new session with its empty conversation and its repository, as one write. */
-export function setUpSession({ store, transcript }: ToolHost, creation: SessionCreation) {
+export function setUpSession(
+  { store, transcript }: Pick<ToolHost, 'store' | 'transcript'>,
+  creation: SessionCreation,
+  title: string | null = null,
+) {
   const { repo, environment } = creation.request;
 
   const session = {
@@ -79,7 +87,7 @@ export function setUpSession({ store, transcript }: ToolHost, creation: SessionC
     conversationId: 0,
     workspace: { id: creation.workspaceId },
     environment: environment ?? null,
-    title: null,
+    title,
     titleFrom: null,
     archivedAt: null,
     createdAt: creation.createdAt,
@@ -89,4 +97,51 @@ export function setUpSession({ store, transcript }: ToolHost, creation: SessionC
     store.createSession(session, initialRepos(repo));
     store.saveSession({ ...session, conversationId: transcript.createConversation(creation.model) });
   });
+}
+
+/**
+ * Makes a subagent of `parent` with its task, or finds the one its operation ID already made. It is a session like any
+ * other, admitted under the same cap: its row, its place under its parent and its task are one write.
+ */
+export async function createSubagent(
+  { db, env, workspaces, sessions }: Services,
+  parent: string,
+  { operationId, title, role, model, text, call }: NewTask,
+): Promise<Result<string>> {
+  const above = new SessionStore(db, parent);
+
+  const admitted = await workspaces.admit(() =>
+    db.transaction(() => {
+      const { environment } = above.requireSession();
+      const url = above.repos().baseUrl;
+
+      const created = admitCreation(db, env, {
+        operationId,
+        template: sessionCreation(db, parent)?.template,
+        ...(environment && { environment }),
+        ...(url && { repo: { url } }),
+        model: ModelChoice.parse(model),
+      });
+
+      if (!created.ok || created.value.replay) return created;
+      const why = silenced({ store: above, inputs: new Inputs(db, parent, new Transcript(db, parent, () => [])) });
+
+      // Undoes the creation too.
+      if (why) throw new Error(why);
+      const { creation } = created.value;
+      const id = creation.sessionId;
+      setUpSession({ store: new SessionStore(db, id), transcript: new Transcript(db, id, () => []) }, creation, title);
+      adopt(db, id, parent, role);
+      send(db, { operationId, from: parent, to: id, kind: 'task', mode: 'followUp', text, call });
+
+      return created;
+    }),
+  );
+
+  if (!admitted.ok) return admitted;
+  const { creation } = admitted.value;
+  const started = await sessions.initialize(creation);
+  sessions.arrived(creation.sessionId);
+
+  return started.ok ? success(creation.sessionId) : started;
 }

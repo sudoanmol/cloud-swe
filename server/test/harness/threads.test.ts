@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { OperationId, RunId } from '@cloud-swe/protocol';
+
+import { Inputs } from '../../src/harness/inputs.ts';
+import { threadTools } from '../../src/harness/orchestrator.ts';
+import { SessionStore } from '../../src/harness/session-store.ts';
+import { adopt, arriving, MAX_HOPS, sees, silenced } from '../../src/harness/threads.ts';
+import { runCall } from '../../src/harness/tools.ts';
+import { fakeSession, MODEL, memoryDb, noThreads, transcriptOf } from '../support/fakes.ts';
+
+/** Chats in one database, whose agents use their tools by hand. */
+function server() {
+  const db = memoryDb();
+
+  const chat = (title: string, repo: string | null = null, parent?: { id: string }) => {
+    const session = fakeSession({ title });
+    const store = new SessionStore(db, session.id);
+    store.createSession(session, { baseUrl: repo, repos: repo ? [{ url: repo, path: 'work' }] : [] });
+    const transcript = transcriptOf(store);
+    const conversation = transcript.createConversation(MODEL);
+    store.saveSession({ ...session, conversationId: conversation });
+
+    if (parent) adopt(db, store.id, parent.id, 'worker');
+    const inputs = new Inputs(db, store.id, transcript);
+    transcript.append(conversation, {
+      kind: 'user',
+      user: { text: `Words of ${title}`, attachments: [], steered: false },
+    });
+
+    return {
+      id: store.id,
+      store,
+      silenced: () => silenced({ store, inputs }),
+      /** A message arrives and starts a run, `hops` steps from a person's. */
+      hears: (hops: number) => {
+        const input = inputs.add(conversation, {
+          operationId: OperationId.parse(crypto.randomUUID()),
+          runId: RunId.parse(crypto.randomUUID()),
+          mode: 'followUp',
+          system: hops > 0,
+          text: 'Go',
+          attachments: [],
+          notice: null,
+          hops,
+        });
+
+        inputs.place(input, false);
+        inputs.settle([input], 'done');
+      },
+      use: async (name: string, args: Record<string, string>, callId: string = crypto.randomUUID()) => {
+        const tool = threadTools({ store, transcript, threads: noThreads }).find((one) => one.name === name);
+
+        const { content, isError, diagnostics } = await runCall(
+          tool,
+          { type: 'toolCall', id: callId, name, arguments: args },
+          {
+            ref: { entryId: 1, callId },
+            conversationId: conversation,
+            runId: 'run',
+            operationId: 'operation',
+            signal: new AbortController().signal,
+            progress: () => {},
+          },
+        );
+
+        const said = content.map((block) => (block.type === 'text' ? block.text : '')).join('');
+
+        return { isError, said: [said, ...diagnostics.map(({ message }) => message)].filter(Boolean).join('\n') };
+      },
+    };
+  };
+
+  return { db, chat };
+}
+
+const REPO = 'https://github.com/ada/engine.git';
+const OTHER = 'https://github.com/ada/loom.git';
+
+test("an agent sees its family and the chats on its person's repository, and nothing else exists for it", async () => {
+  const { db, chat } = server();
+  const me = chat('Mine', REPO);
+  const sibling = chat('Sibling', REPO);
+  const child = chat('Child', null, me);
+  const grandchild = chat('Grandchild', null, child);
+  const elsewhere = chat('Elsewhere', OTHER);
+  const alone = chat('Alone');
+  const alsoAlone = chat('Also alone');
+
+  // One that went to the repository by itself, and even made it its base, doesn't come in.
+  elsewhere.store.saveRepos({ baseUrl: REPO, repos: [{ url: REPO, path: 'engine' }] });
+
+  const seenBy = (one: { id: string }) =>
+    [me, sibling, child, grandchild, elsewhere, alone, alsoAlone].filter(({ id }) => sees(db, one.id, id));
+
+  assert.deepEqual(seenBy(me), [sibling, child, grandchild]);
+  assert.deepEqual(seenBy(grandchild), [me, sibling, child]);
+  assert.deepEqual(seenBy(elsewhere), []);
+  assert.deepEqual(seenBy(alone), [], 'two chats without a repository have none in common');
+
+  const { said: list } = await me.use('thread_list', {});
+  assert.match(list, /"Child".*your subagent/);
+  assert.match(list, /"Sibling"/);
+  assert.doesNotMatch(list, /lsewhere|lone/);
+
+  assert.match((await me.use('thread_read', { session: sibling.id })).said, /Words of Sibling/);
+
+  for (const [tool, more] of [
+    ['thread_read', {}],
+    ['thread_send', { message: 'Hello' }],
+  ] as const) {
+    const missing = crypto.randomUUID();
+    const hidden = await me.use(tool, { session: elsewhere.id, ...more });
+    const absent = await me.use(tool, { session: missing, ...more });
+    assert.ok(hidden.isError);
+    assert.equal(hidden.said.replace(elsewhere.id, ''), absent.said.replace(missing, ''));
+  }
+
+  assert.deepEqual(arriving(db, elsewhere.id), []);
+});
+
+test('a message goes out once per call, and says who sent it', async () => {
+  const { db, chat } = server();
+  const [from, to] = [chat('From', REPO), chat('To', REPO)];
+  const message = { session: to.id, message: 'The build is broken' };
+  await from.use('thread_send', message, 'same-call');
+  await from.use('thread_send', message, 'same-call');
+  const [sent, ...more] = arriving(db, to.id);
+  assert.deepEqual(more, []);
+  assert.deepEqual([sent?.from, sent?.text, sent?.mode, sent?.hops], [from.id, message.message, 'steer', 1]);
+
+  to.store.changeSession({ archived: true });
+  assert.match((await from.use('thread_send', message)).said, /archived/);
+});
+
+test('agents stop sending after a number of steps, until a person writes', async () => {
+  const { db, chat } = server();
+  const [one, two] = [chat('One', REPO), chat('Two', REPO)];
+  one.hears(MAX_HOPS - 1);
+  assert.equal(one.silenced(), undefined);
+  await one.use('thread_send', { session: two.id, message: 'Nearly there' });
+  assert.equal(arriving(db, two.id)[0]?.hops, MAX_HOPS);
+
+  two.hears(MAX_HOPS);
+  // An older message that is only read now doesn't start the count again.
+  two.hears(1);
+  const refused = await two.use('thread_send', { session: one.id, message: 'And back' });
+  assert.ok(refused.isError);
+  assert.match(refused.said, /tell the user/);
+  assert.deepEqual(arriving(db, one.id), []);
+
+  two.hears(0);
+  assert.equal((await two.use('thread_send', { session: one.id, message: 'And back' })).isError, false);
+});

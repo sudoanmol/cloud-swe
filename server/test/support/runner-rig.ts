@@ -18,7 +18,7 @@ import { Runner, type RunnerHost } from '../../src/harness/runner.ts';
 import type { Tool } from '../../src/harness/tools.ts';
 import { admitCancellation } from '../../src/sessions/cancellation.ts';
 import { SessionTrace } from '../../src/telemetry.ts';
-import { MODEL, storedSession, transcriptOf } from './fakes.ts';
+import { MODEL, noThreads, storedSession, transcriptOf } from './fakes.ts';
 import { type Call, waitFor } from './rig.ts';
 
 /** An answer of the model's, which ends the run unless it calls a tool. */
@@ -69,6 +69,7 @@ export async function runnerRig(
         keepImages: async (result) => result,
         trace: new SessionTrace(store.id, () => []),
         ideas,
+        runEnded: () => {},
         changed: () => {},
       },
       (work) => Effect.runFork(Effect.provideService(work, Clock.Clock, clock)),
@@ -117,7 +118,7 @@ export async function runnerRig(
       return Date.parse(at) - rig.now();
     },
     stop: async (runId: string) => {
-      const host = { store, transcript, inputs };
+      const host = { store, transcript, inputs, threads: noThreads };
       const operation = admitCancellation(host, conversationId, {
         operationId: OperationId.parse(crypto.randomUUID()),
         runId: RunId.parse(runId),

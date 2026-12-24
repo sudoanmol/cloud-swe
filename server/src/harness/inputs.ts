@@ -38,7 +38,10 @@ const Input = z.object({
 });
 
 export type Input = z.infer<typeof Input>;
-export type NewInput = Pick<Input, 'operationId' | 'runId' | 'mode' | 'system' | 'text' | 'attachments' | 'notice'>;
+export type NewInput = Pick<Input, 'operationId' | 'runId' | 'mode' | 'system' | 'text' | 'attachments' | 'notice'> & {
+  /** How many steps another chat's message is from a person's. */
+  hops?: number;
+};
 
 export type Compaction = {
   id: number;
@@ -146,8 +149,8 @@ export class Inputs {
     const { lastInsertRowid } = this.#db.sql
       .query(
         `INSERT INTO inputs (session_id, conversation_id, operation_id, run_id, mode, status, system, text,
-           attachments_json, notice, created_at)
-         VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
+           attachments_json, notice, hop_count, created_at)
+         VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         this.#session,
@@ -159,6 +162,7 @@ export class Inputs {
         input.text,
         JSON.stringify(Attachments.parse(input.attachments)),
         input.notice,
+        input.hops ?? 0,
         new Date().toISOString(),
       );
 

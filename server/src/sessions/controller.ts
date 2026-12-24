@@ -1,14 +1,15 @@
-import type {
-  CancelRunRequest,
-  CancelRunResponse,
-  CompactRequest,
-  OperationReceipt,
-  PageQuery,
-  RewindRequest,
-  Session,
-  Snapshot,
-  SubmitMessageRequest,
-  UpdateSessionRequest,
+import {
+  type CancelRunRequest,
+  type CancelRunResponse,
+  type CompactRequest,
+  OperationId,
+  type OperationReceipt,
+  type PageQuery,
+  type RewindRequest,
+  type Session,
+  type Snapshot,
+  type SubmitMessageRequest,
+  type UpdateSessionRequest,
 } from '@cloud-swe/protocol';
 import type { AnswerSecretRequest } from '@cloud-swe/protocol/environments';
 import type { AnswerQuestionRequest } from '@cloud-swe/protocol/interaction';
@@ -22,7 +23,9 @@ import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
 import { startInitialClone } from '../git/clone.ts';
 import { worthCompacting } from '../harness/context.ts';
 import type { FollowUpHost } from '../harness/follow-ups.ts';
+import { incoming } from '../harness/orchestrator.ts';
 import type { RunModel } from '../harness/store.ts';
+import { arriving, closeTask, thread } from '../harness/threads.ts';
 import { waitAtMost } from '../lib/concurrency.ts';
 import { failure, logFault, type Result, success } from '../lib/errors.ts';
 import { rowId } from '../lib/ids.ts';
@@ -31,11 +34,11 @@ import type { Sandbox } from '../sandboxes/index.ts';
 import type { WorkspaceState } from '../sandboxes/provider.ts';
 import { releaseSession, type SessionCreation, sessionCreation } from '../sandboxes/store.ts';
 import { answerQuestion, questions } from '../tools/questions.ts';
-import { admitCancellation, executeCancellation } from './cancellation.ts';
+import { admitCancellation, executeCancellation, stopSubagents } from './cancellation.ts';
 import { setUpSession } from './create.ts';
 import { events } from './events.ts';
 import { keepAlive } from './keep-alive.ts';
-import { admitMessage, messageReceipt, repeatedMessage } from './messages.ts';
+import { admitMessage, messageReceipt, repeatedMessage, type Sender } from './messages.ts';
 import { changeModel, readyProvider } from './pi-models.ts';
 import { saveActivity, sessionProjection } from './projection.ts';
 import { rewind } from './rewind.ts';
@@ -64,6 +67,7 @@ export class SessionController {
 
   private readonly keepAlive: Job;
   private readonly delivery: Job;
+  private readonly arrivals: Job;
 
   private readonly followUps: FollowUpHost;
 
@@ -99,21 +103,29 @@ export class SessionController {
       },
       everyMs: env.DELIVERY_INTERVAL_MS,
     });
+
+    this.arrivals = new Job({
+      name: 'thread-delivery',
+      step: () => this.takeArrivals(),
+      everyMs: env.DELIVERY_INTERVAL_MS,
+      firstAfterMs: 0,
+    });
   }
 
-  /** Goes on with the work a stopped server left: runs, open commands and undelivered follow-ups. */
+  /** Goes on with the work a stopped server left: runs, open commands and what is on its way to the session. */
   resume() {
     this.host.runner.wake();
     this.keepAlive.watch();
     this.host.reconciler.watch();
     this.delivery.watch();
+    this.arrivals.watch();
     this.publish();
   }
 
   /** Stops the session's work, which goes on after the next start. */
   async close(): Promise<void> {
     this.closing.abort();
-    const jobs = [this.host.reconciler, this.keepAlive, this.delivery];
+    const jobs = [this.host.reconciler, this.keepAlive, this.delivery, this.arrivals];
 
     await waitAtMost(CLOSE_WITHIN_MS, () => Promise.all([...jobs.map((job) => job.stop()), this.host.runner.close()]));
   }
@@ -210,16 +222,15 @@ export class SessionController {
 
   submitMessage(conversationId: string, request: SubmitMessageRequest): Promise<Result<OperationReceipt>> {
     return this.useConversation(conversationId, (conversation, model) =>
-      this.admit(conversation, model, request, false),
+      this.admit(conversation, model, request, 'person'),
     );
   }
 
-  /** `system` marks a message the server wrote rather than the user. */
   private async admit(
     conversation: number,
     model: RunModel,
     request: SubmitMessageRequest,
-    system: boolean,
+    sender: Sender,
   ): Promise<Result<OperationReceipt>> {
     const { host, store } = this;
     // A retry of an admitted message gets its receipt and never starts, pays for or replaces a sandbox; nor does a new
@@ -240,7 +251,7 @@ export class SessionController {
 
       if (refused) return refused;
       await waitAtMost(RECONCILE_BEFORE_ADMISSION_MS, () => reconcileCommands(host));
-      const result = admitMessage(host, conversation, request, system);
+      const result = admitMessage(host, conversation, request, sender);
 
       if (!result.ok) return result;
       const { receipt, replay } = result.value;
@@ -249,7 +260,7 @@ export class SessionController {
       admitted = true;
       host.runner.wake();
       // Each new user message tries once while the title is provisional, beside the run and never in its way.
-      if (!system) void writeTitle({ ...host, provider: provider.value, changed: () => this.publish() });
+      if (sender === 'person') void writeTitle({ ...host, provider: provider.value, changed: () => this.publish() });
 
       return success(receipt);
     } finally {
@@ -357,7 +368,58 @@ export class SessionController {
     const { store, inputs, transcript } = this.host;
     const conversation = inputs.find(request.operationId)?.conversationId ?? store.requireSession().conversationId;
 
-    return (await this.admit(conversation, transcript.requireConversation(conversation).model, request, true)).ok;
+    return (await this.admit(conversation, transcript.requireConversation(conversation).model, request, 'server')).ok;
+  }
+
+  /** Another chat sent the session something, or a subagent its report. */
+  arrived() {
+    this.arrivals.watch();
+  }
+
+  /** Takes in what other chats sent, in order. Returns whether something is left, such as a report a call waits for. */
+  private async takeArrivals(): Promise<boolean> {
+    const { store, transcript } = this.host;
+    let isLeft = false;
+
+    for (const delivery of arriving(store.db, store.id)) {
+      if (delivery.isAwaited) {
+        isLeft = true;
+        continue;
+      }
+
+      const { conversationId } = store.requireSession();
+      const { model } = transcript.requireConversation(conversationId);
+      const request = { operationId: delivery.operationId, mode: delivery.mode, text: incoming(this.host, delivery) };
+
+      if (!(await this.admit(conversationId, model, request, delivery)).ok) return true;
+    }
+
+    return isLeft;
+  }
+
+  /** Stops the session as a subagent, for its parent, which hears no more of the task. Called inside a transaction. */
+  stopTask() {
+    const { host } = this;
+    const { store, inputs } = host;
+    const task = thread(store.db, store.id);
+
+    if (!task) return;
+    closeTask(store.db, task);
+    const { conversationId } = store.requireSession();
+    const [first] = inputs.running(conversationId);
+
+    if (!first) return stopSubagents(host);
+
+    const admitted = admitCancellation(host, conversationId, {
+      operationId: OperationId.parse(crypto.randomUUID()),
+      runId: first.runId,
+    });
+
+    // Once the transaction is over. A restart in between ends the run as well: the cancellation is saved.
+    if (admitted.ok)
+      queueMicrotask(
+        () => void executeCancellation(host, conversationId, admitted.value).finally(() => this.publish()),
+      );
   }
 
   backgroundOutput(commandId: string, offset: number) {

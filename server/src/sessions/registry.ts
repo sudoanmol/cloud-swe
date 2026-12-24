@@ -3,18 +3,22 @@ import { join } from 'node:path';
 
 import type { Session } from '@cloud-swe/protocol';
 
+import { SessionStore } from '../harness/session-store.ts';
+import type { NewTask, Threads } from '../harness/threads.ts';
 import { attachmentsRoot } from '../images/attachments.ts';
 import { logFault, type Result } from '../lib/errors.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import type { SessionCreation } from '../sandboxes/store.ts';
+import type { Services } from '../services.ts';
 import { SessionController } from './controller.ts';
-import type { SessionDeps } from './session-host.ts';
+import { createSubagent } from './create.ts';
+import { knownSecrets } from './session-host.ts';
 
-export class Sessions {
-  private readonly deps: SessionDeps;
+export class Sessions implements Threads {
+  private readonly deps: Services;
   private readonly controllers = new Map<string, SessionController>();
 
-  constructor(deps: SessionDeps) {
+  constructor(deps: Services) {
     this.deps = deps;
   }
 
@@ -52,6 +56,22 @@ export class Sessions {
     this.controllers.get(sessionId)?.publish();
   }
 
+  delegate(parent: string, task: NewTask): Promise<Result<string>> {
+    return createSubagent(this.deps, parent, task);
+  }
+
+  arrived(id: string) {
+    this.get(id)?.arrived();
+  }
+
+  stop(id: string) {
+    this.get(id)?.stopTask();
+  }
+
+  secrets(id: string): string[] {
+    return knownSecrets(this.deps, new SessionStore(this.deps.db, id).session()?.environment);
+  }
+
   /** Called once, before the first request: clears what a stop cut short, and goes on with the work it left. */
   start() {
     this.removeLeftovers();
@@ -63,7 +83,8 @@ export class Sessions {
         `SELECT id FROM sessions WHERE awake
            OR EXISTS (SELECT 1 FROM compactions WHERE session_id = sessions.id AND status = 'running')
            OR EXISTS (SELECT 1 FROM commands WHERE session_id = sessions.id AND open)
-           OR EXISTS (SELECT 1 FROM follow_ups WHERE session_id = sessions.id AND owed)`,
+           OR EXISTS (SELECT 1 FROM follow_ups WHERE session_id = sessions.id AND owed)
+           OR EXISTS (SELECT 1 FROM thread_deliveries WHERE to_session_id = sessions.id AND status = 'pending')`,
       )
       .all();
 

@@ -9,6 +9,7 @@ import {
 
 import { sameRequest } from '../db/state.ts';
 import type { Input } from '../harness/inputs.ts';
+import { type Delivery, take } from '../harness/threads.ts';
 import { type ApiFailure, failure, type Result, success } from '../lib/errors.ts';
 import { redactSecrets } from '../lib/redact.ts';
 import { runState } from './run-state.ts';
@@ -65,17 +66,19 @@ function refusal(host: SessionHost, conversation: number, { mode }: SubmitMessag
 
 type Admitted = { receipt: OperationReceipt; replay: boolean };
 
-/**
- * Takes a message in, as one write: it is saved whole or refused, and from then on the runner sees to it. `system` marks
- * one the server wrote rather than the person.
- */
+/** Who a message is from: the person, the server on their behalf, such as an answer to a question, or another chat. */
+export type Sender = 'person' | 'server' | Delivery;
+
+/** Takes a message in, as one write: it is saved whole or refused, and from then on the runner sees to it. */
 export function admitMessage(
   host: SessionHost,
   conversation: number,
   request: SubmitMessageRequest,
-  system: boolean,
+  sender: Sender,
 ): Result<Admitted> {
   const { store, inputs, attachments } = host;
+  const system = sender !== 'person';
+  const delivery = typeof sender === 'object' ? sender : undefined;
 
   return store.transaction((): Result<Admitted> => {
     if (!store.session()) return failure('session_not_found');
@@ -89,6 +92,8 @@ export function admitMessage(
     const images = attachments.markSent(request.attachments ?? []);
 
     if (!images) return failure('attachment_not_found');
+    // A stop can have taken it back since it was looked up.
+    if (delivery && !take(store.db, delivery)) return failure('operation_not_found');
     const { operationId, mode, text } = request;
 
     const input = inputs.add(conversation, {
@@ -99,6 +104,7 @@ export function admitMessage(
       text,
       attachments: images,
       notice: store.takeNotice(),
+      hops: delivery?.hops,
     });
 
     if (inputs.running(conversation).length === 0) inputs.placeNext(conversation);
