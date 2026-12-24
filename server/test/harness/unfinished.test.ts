@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { fauxAssistantMessage, fauxThinking } from '@earendil-works/pi-ai/providers/faux';
+
+import { call } from '../support/rig.ts';
+import { runnerRig, says, saysCut } from '../support/runner-rig.ts';
+
+const EMPTY = fauxAssistantMessage([], { stopReason: 'stop' });
+const THOUGHT = fauxAssistantMessage([fauxThinking('What next?')], { stopReason: 'stop' });
+
+type Rig = Awaited<ReturnType<typeof runnerRig>>;
+
+const notices = ({ transcript, conversationId }: Rig) =>
+  transcript.entries(conversationId).flatMap((entry) => (entry.kind === 'notice' ? [entry.notice.text] : []));
+
+test('an answer that was cut off, is empty or only thinks does not end the run: the model is asked to go on', async () => {
+  for (const [unfinished, told] of [
+    [saysCut('First I will'), /cut off at the output limit/],
+    [EMPTY, /no text/],
+    [THOUGHT, /no text/],
+  ] as const) {
+    await using rig = await runnerRig();
+    let context = '';
+    rig.answer(unfinished, (asked) => {
+      context = JSON.stringify(asked.messages);
+
+      return says('Done');
+    });
+    const { operationId } = rig.send();
+    await rig.idle();
+
+    assert.deepEqual([rig.asked(), rig.input(operationId)?.status], [2, 'done']);
+    assert.match(context, told);
+    assert.equal(context.includes('First I will'), unfinished.stopReason === 'length');
+    // A provider refuses an answer that holds nothing but thoughts.
+    assert.doesNotMatch(context, /What next/);
+  }
+});
+
+test('after two such requests in a row the run fails, and says why', async () => {
+  await using rig = await runnerRig();
+  rig.answer(EMPTY, saysCut('I will'), THOUGHT, says('Never asked for'));
+  const { operationId } = rig.send();
+  await rig.idle();
+
+  assert.equal(rig.asked(), 3);
+  assert.equal(notices(rig).length, 2);
+  const ended = rig.input(operationId);
+  assert.deepEqual([ended?.status, ended?.error?.code], ['failed', 'unfinished']);
+
+  // The next message starts the count again.
+  rig.answer(EMPTY, EMPTY, says('Done'));
+  const next = rig.send();
+  await rig.idle();
+  assert.equal(rig.input(next.operationId)?.status, 'done');
+});
+
+test('a tool call starts the count again, and a restart does not', async () => {
+  await using rig = await runnerRig();
+  rig.answer(EMPTY, EMPTY, says('', call('none')), EMPTY, EMPTY, EMPTY, says('Never asked for'));
+  const { operationId } = rig.send();
+  await rig.idle();
+  assert.deepEqual([rig.asked(), rig.input(operationId)?.status], [6, 'failed']);
+
+  const restarted = Promise.withResolvers<void>();
+  const asked = Promise.withResolvers<void>();
+  rig.answer(
+    EMPTY,
+    EMPTY,
+    async () => {
+      asked.resolve();
+      await restarted.promise;
+
+      return EMPTY;
+    },
+    EMPTY,
+    says('Never asked for'),
+  );
+  const next = rig.send();
+  await asked.promise;
+  const restart = rig.restart();
+  restarted.resolve();
+  await restart;
+  await rig.idle();
+  assert.deepEqual([rig.asked(), rig.input(next.operationId)?.status], [10, 'failed']);
+});

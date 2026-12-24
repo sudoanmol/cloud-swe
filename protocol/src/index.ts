@@ -131,6 +131,8 @@ export const RunFailureCode = z.enum([
   'billing',
   // The provider's policy check blocked the request. The message stays in the conversation, so a retry may be blocked too.
   'refused',
+  // The model sent an empty answer or one that was cut off, also when it was asked to go on.
+  'unfinished',
   'internal',
   'unknown',
 ]);

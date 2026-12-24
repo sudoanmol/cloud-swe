@@ -122,6 +122,8 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
             case .billing:
                 self = .transient(message: "The model provider refused the key's billing. Check your account there.")
             case .contextOverflow: self = .transient(message: "This chat ran out of room for the model.")
+            case .unfinished:
+                self = .transient(message: "The model stopped before it was done. Its answers were empty or cut off.")
             case .internal, .unknown, nil:
                 self = .transient(message: "Something went wrong talking to the model.")
             }

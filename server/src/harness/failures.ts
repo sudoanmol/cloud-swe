@@ -9,6 +9,7 @@ const FAILURE_MESSAGES = {
   billing: 'Model provider billing or quota limit reached',
   refused:
     'The model provider declined this request under its usage policy. If later messages are declined too, start a new session.',
+  unfinished: 'The model stopped before it was done: its answers were empty or cut off',
   internal: 'Model provider internal error',
   unknown: 'Model request failed',
 } as const satisfies Record<RunFailureCode, string>;
