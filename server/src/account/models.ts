@@ -54,7 +54,10 @@ function signForeignCalls(payload: unknown) {
 const signing = <TApi extends Api>(provider: Provider<TApi>): Provider<TApi> => ({
   ...provider,
   streamSimple: (model, context, options) =>
-    provider.streamSimple(model, context, { ...options, onPayload: signForeignCalls }),
+    provider.streamSimple(model, context, {
+      ...options,
+      onPayload: async (payload, asked) => signForeignCalls((await options?.onPayload?.(payload, asked)) ?? payload),
+    }),
 });
 
 /**
