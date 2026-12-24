@@ -13,6 +13,7 @@
     "./background": "./src/background.ts",
     "./files": "./src/files.ts",
     "./changes": "./src/changes.ts",
+    "./mcp": "./src/mcp.ts",
     "./search": "./src/search.ts",
     "./account": "./src/account.ts"
   },

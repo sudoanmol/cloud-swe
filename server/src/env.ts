@@ -74,6 +74,9 @@ const Env = z.object({
   COMMAND_STOP_MS: positive(5_000),
   COMMAND_RECONCILE_MS: positive(5_000),
   COMMAND_CONFIRM_MS: positive(2_000),
+  // How long an MCP server may take to connect, or to list its tools, and how long one of its tools may run.
+  MCP_CONNECT_MS: positive(10_000),
+  MCP_CALL_MS: positive(120_000),
   BACKGROUND_START_WAIT_MS: positive(5_000),
   SIGN_IN_CODE_TTL_SECONDS: positive(60),
   DELIVERY_INTERVAL_MS: positive(15_000),

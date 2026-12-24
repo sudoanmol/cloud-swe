@@ -63,6 +63,15 @@ nonisolated struct ToolSummary: Hashable, Sendable {
             self.init(.script, "curlybraces", "Ran a script", "Running a script")
         case "skill":
             self.init(.other, "book", "Used the skill", "Loading the skill", tool.argument("name"))
+        case "mcp_search":
+            self.init(
+                .other, "powerplug", "Searched the MCP tools for", "Searching the MCP tools for",
+                tool.argument("query"), isTargetCode: false)
+        case "mcp_call":
+            let called = [tool.argument("server"), tool.argument("tool")].compactMap(\.self).joined(separator: " ")
+            self.init(
+                .other, "powerplug", "Used", "Using", called.isEmpty ? "an MCP tool" : called,
+                isTargetCode: !called.isEmpty)
         case "git":
             self.init(.other, "arrow.triangle.branch", "Used Git", "Using Git")
         case "environment", "set_environment_variable", "request_network_secret":

@@ -43,6 +43,7 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
   const { conversationId } = store.requireSession();
   // How often the sandbox was needed.
   let used = 0;
+  let catalog: string | undefined;
 
   const sandbox = {
     root: async () => root,
@@ -61,6 +62,7 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
 
   const host = {
     env: { DATA_DIR: data },
+    mcp: { catalog: () => catalog },
     store,
     transcript,
     workspaces: { binding: async () => sandbox },
@@ -117,6 +119,8 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
     says: (text: string): Entry =>
       transcript.append(conversationId, { kind: 'user', user: { text, attachments: [], steered: false } }),
     touch,
+    /** What the MCP servers offer from now on. */
+    serve: (text: string) => void (catalog = text),
     skill: async (name: string) => {
       const context = call();
       const asked = { type: 'toolCall' as const, id: context.ref.callId, name: 'skill', arguments: { name } };
@@ -156,6 +160,17 @@ test("a repository's AGENTS.md reaches the agent once, and again after a summary
   assert.deepEqual(rig.due(), []);
   rig.summarize(rig.says('Go on').id);
   assert.match(rig.due().join('\n'), /Use tabs/);
+});
+
+test('what the MCP servers offer is told once, and as it is now after a summary', async () => {
+  await using rig = await guidanceRig({});
+  assert.deepEqual(rig.due(), [], 'there is no server yet');
+  rig.serve('tracker: 2 tools');
+  assert.deepEqual(rig.due(), ['tracker: 2 tools']);
+  rig.serve('tracker: 3 tools');
+  assert.deepEqual(rig.due(), []);
+  rig.summarize(rig.says('Go on').id);
+  assert.deepEqual(rig.due(), ['tracker: 3 tools']);
 });
 
 test('a file tool brings the instructions of the folders it is in, each only once', async () => {

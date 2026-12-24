@@ -47,6 +47,8 @@ export const ApiErrorCode = z.enum([
   'network_secret_missing',
   'network_host_limit',
   'network_header_conflict',
+  'mcp_server_not_found',
+  'mcp_server_limit',
   // The agent's environment tool on a session created without an environment.
   'no_environment',
   'unknown_model',

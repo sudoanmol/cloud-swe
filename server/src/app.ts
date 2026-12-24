@@ -8,6 +8,7 @@ import { authRoutes, requireSignIn } from './account/sign-in.ts';
 import { environmentRoutes } from './environments/environments.ts';
 import { attachmentRoutes } from './images/upload-routes.ts';
 import { apiError, handleError } from './lib/errors.ts';
+import { mcpCallbackRoute, mcpRoutes } from './mcp/routes.ts';
 import type { Services } from './services.ts';
 import { sessionRoutes } from './sessions/routes.ts';
 
@@ -20,6 +21,7 @@ export function createApp(services: Services): Hono {
   app.notFound(() => apiError('not_found'));
   app.use('/v1/auth/*', jsonLimit);
   authRoutes(app, services);
+  mcpCallbackRoute(app, services);
   app.use('*', requireSignIn(services));
 
   // An image upload has its own body limit, larger than the global one, so it comes first.
@@ -29,6 +31,7 @@ export function createApp(services: Services): Hono {
   credentialRoutes(app, services.credentials);
   modelRoutes(app, services);
   environmentRoutes(app, services);
+  mcpRoutes(app, services);
   sessionRoutes(app, services);
 
   return app;

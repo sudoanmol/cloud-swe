@@ -7,6 +7,7 @@ import type { Env } from './env.ts';
 import { attachmentsRoot } from './images/attachments.ts';
 import { waitAtMost } from './lib/concurrency.ts';
 import { Job } from './lib/job.ts';
+import { Mcp } from './mcp/index.ts';
 import { Workspaces } from './sandboxes/lifecycle.ts';
 import { sweepSandboxes } from './sandboxes/sweep.ts';
 import { Sessions } from './sessions/registry.ts';
@@ -33,6 +34,7 @@ export class Services {
   readonly env: Env;
   readonly db: StateDb;
   readonly credentials: Credentials;
+  readonly mcp: Mcp;
   readonly workspaces: Workspaces;
   readonly sessions: Sessions;
   private readonly sweeper: Job;
@@ -42,6 +44,8 @@ export class Services {
     this.env = env;
     this.db = openState(env);
     this.credentials = new Credentials(this.db, env);
+
+    this.mcp = new Mcp(this.db, env);
 
     this.workspaces = new Workspaces(this.db, env, {
       prepare: (creation, sandbox) => this.sessions.prepareSandbox(creation, sandbox),
@@ -80,7 +84,7 @@ export class Services {
 
     // Together, so a wait on the sandboxes' provider can't use up the time the chats have to close. A sweep cut short is
     // finished by the next, and a sandbox still being made by the next start.
-    await Promise.all([this.sessions.close(), waitAtMost(10_000, provider)]);
+    await Promise.all([this.sessions.close(), this.mcp.close(), waitAtMost(10_000, provider)]);
     this.db.close();
   }
 }

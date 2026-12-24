@@ -11,6 +11,7 @@ Bun process on 127.0.0.1:8787, run by systemd
   one controller per chat                         sessions/controller.ts
     the harness: model loop and transcript        harness/  --> Anthropic, Google, OpenAI
     tools and commands                            tools/, commands/  --> E2B sandbox, one per chat
+    MCP servers                                   mcp/  --> each server's own address
   hourly sweep                                    services.ts
       |
       v
@@ -19,10 +20,10 @@ DATA_DIR: state.db, attachments/, skills/
 
 ## What is stored where
 
-| Path under `DATA_DIR`                           | Holds                                                                                                                                                    |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `state.db`                                      | Everything but images: chats, their transcripts and runs, and sealed keys, environments. The tables and what they are for: `server/src/db/migrations.ts` |
-| `attachments/<session>/<id>.model`, `.original` | Images                                                                                                                                                   |
+| Path under `DATA_DIR`                           | Holds                                                                                                                                                                    |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `state.db`                                      | Everything but images: chats, their transcripts and runs, and sealed keys, environments and MCP servers. The tables and what they are for: `server/src/db/migrations.ts` |
+| `attachments/<session>/<id>.model`, `.original` | Images                                                                                                                                                                   |
 
 The sandbox owns the files, processes and Docker data of its chat. Which sandbox a chat has, its state and the cap are in `state.db`.
 
@@ -106,13 +107,24 @@ What the agent has already is read from the transcript, so after a summary or a 
 - **Limits** are GitHub's: the App's permissions, the repositories picked, and branch rules. Put a ruleset on `main`, or an agent that was taken over can merge or force push.
 - **Commits** are by the app's bot. A `prepare-commit-msg` hook adds the owner as co-author. It is registered twice, in `.git/hooks` and in Git's config, because tools such as husky replace the hooks folder.
 
+## MCP servers
+
+The server is the client of every MCP server, with the official SDK, over HTTP (`server/src/mcp/`). [`deploy/README.md`](../deploy/README.md#mcp-servers) says how to add one.
+
+- **Two tools reach them all:** `mcp_search` finds tools and their arguments, and `mcp_call` runs one. A chat has them while there is a server. A call never wakes the sandbox.
+- **The catalog** (`Mcp.catalog`) is what a chat is told once, and again after a summary, in 4 KB: each server says as much as fits, from its number of tools to their whole schemas. It is made from the stored lists and waits for nothing.
+- **Connections** are made on first use and closed after 5 idle minutes. A server has 10 seconds to answer (`MCP_CONNECT_MS`), and one that failed isn't asked for its tools again for 30. A list of tools is stored, and asked for again in the background once it is 10 minutes old.
+- **A call is sent once.** It ends after 2 minutes (`MCP_CALL_MS`) or with the run. When a failure leaves open whether the tool ran, the agent is told so. After a restart it isn't run again.
+- **A long answer** (over 14 KB) is stored whole with the chat and goes with it. The agent gets its start and end, and reads on by its ID.
+- **Keys and sign-ins** are sealed with the whole configuration, since an address can hold a key too. A server's own values are taken out of everything it answers, so one that repeats its key shows the agent nothing. OAuth starts only from a client's test of the server, and its tokens are refreshed by themselves.
+
 ## Keys and secrets
 
-| Tier                 | Examples                     | Rule                                                  |
-| -------------------- | ---------------------------- | ----------------------------------------------------- |
-| Platform credentials | Model key, GitHub token      | Never enter a sandbox                                 |
-| Network secrets      | Any API key sent in a header | The sandbox holds a placeholder; E2B sets the header  |
-| Variables            | Database URL                 | Enter the sandbox; the agent can read and change them |
+| Tier                 | Examples                                     | Rule                                                  |
+| -------------------- | -------------------------------------------- | ----------------------------------------------------- |
+| Platform credentials | Model key, GitHub token, an MCP server's key | Never enter a sandbox                                 |
+| Network secrets      | Any API key sent in a header                 | The sandbox holds a placeholder; E2B sets the header  |
+| Variables            | Database URL                                 | Enter the sandbox; the agent can read and change them |
 
 [`network-secrets.md`](network-secrets.md) says how the second kind works and what it doesn't cover. An **environment** is a named set of the last two, chosen when a chat is created. It holds for later commands: a process that already runs keeps its old values.
 
@@ -126,7 +138,7 @@ With an OpenTelemetry address in its settings, the server sends a trace of every
 agent.run                 from the message to the end of the run
   sandbox.wake            creating or resuming the sandbox
   gen_ai.chat             one request to a model: tokens, cost, time to the first token
-  tool.<name>             one tool call
+  tool.<name>             one tool call; of an MCP server's tool, tool.mcp.<server>.<tool>
   agent.compaction        a summary, with its own gen_ai.chat
 ```
 

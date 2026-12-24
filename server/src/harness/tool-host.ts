@@ -3,6 +3,7 @@ import type { Env } from '../env.ts';
 import type { Job } from '../lib/job.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import type { Workspaces } from '../sandboxes/lifecycle.ts';
+import type { Services } from '../services.ts';
 import type { SessionStore } from './session-store.ts';
 import type { Transcript } from './store.ts';
 
@@ -12,6 +13,7 @@ export type ToolHost = {
   transcript: Transcript;
   workspaces: Workspaces;
   credentials: Credentials;
+  mcp: Services['mcp'];
   // Stops commands no tool call owns any more (commands/interrupt.ts).
   reconciler: Job;
 };

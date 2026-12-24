@@ -20,7 +20,7 @@ export const SKILL_BYTES = 64 * 1024;
 const LIST_INTRO =
   'Skills are instructions for a kind of task. When a task fits one, load it with the `skill` tool before you start.';
 
-type Host = Pick<ToolHost, 'env' | 'store' | 'transcript' | 'workspaces'>;
+type Host = Pick<ToolHost, 'env' | 'mcp' | 'store' | 'transcript' | 'workspaces'>;
 export type FoundSkill = { name: string } & ({ text: string } | { repo: string });
 
 const lineOf = ({ name, description }: Skill) => `- ${name}: ${description}`;
@@ -53,8 +53,8 @@ const instructionsIn = (entry: Entry): Instructions => {
 };
 
 /**
- * What a chat's agent is told beyond its system prompt: the `AGENTS.md` files of its repositories, and which skills
- * there are. It goes at the end of the transcript, never into the system prompt, so the model's cache holds. What the agent has
+ * What a chat's agent is told beyond its system prompt: the `AGENTS.md` files of its repositories, and which skills and MCP
+ * servers there are. It goes at the end of the transcript, never into the system prompt, so the model's cache holds. What the agent has
  * already is read from the transcript itself, so after a summary or a rewind it gets again what it lost.
  */
 export class Guidance {
@@ -92,7 +92,19 @@ export class Guidance {
 
   /** What the agent lacks before its next answer, given what it has. */
   due(conversation: number, context: readonly Entry[]): Notice[] {
-    return [...this.#instructionsDue(conversation, context), ...this.#skillsDue(conversation, context)];
+    return [
+      ...this.#instructionsDue(conversation, context),
+      ...this.#skillsDue(conversation, context),
+      ...this.#serversDue(context),
+    ];
+  }
+
+  /** The MCP servers there are. One added later is found by `mcp_search`, whose tool says so. */
+  #serversDue(context: readonly Entry[]): Notice[] {
+    if (context.some((entry) => entry.kind === 'notice' && entry.notice.source === 'mcp')) return [];
+    const text = this.#host.mcp.catalog();
+
+    return text === undefined ? [] : [{ source: 'mcp', text }];
   }
 
   #instructionsDue(conversation: number, context: readonly Entry[]): Notice[] {

@@ -12,6 +12,9 @@ import { Transcript } from '../harness/store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { Attachments } from '../images/attachments.ts';
 import { keepImages } from '../images/capture.ts';
+import type { Mcp } from '../mcp/index.ts';
+import { mcpSecrets } from '../mcp/servers.ts';
+import { mcpTools } from '../mcp/tools.ts';
 import { systemPrompt } from '../prompts/index.ts';
 import type { Workspaces } from '../sandboxes/lifecycle.ts';
 import { SessionTrace } from '../telemetry.ts';
@@ -19,7 +22,7 @@ import { toolsOf } from '../tools/registry.ts';
 import { sessionModels } from './pi-models.ts';
 
 /** What a session shares with the rest of the server. */
-export type SessionDeps = { env: Env; db: StateDb; credentials: Credentials; workspaces: Workspaces };
+export type SessionDeps = { env: Env; db: StateDb; credentials: Credentials; mcp: Mcp; workspaces: Workspaces };
 
 /** One session: what is stored of it, what is going on in it, and what runs it. */
 export type SessionHost = ToolHost & {
@@ -33,18 +36,19 @@ export type SessionHost = ToolHost & {
   secrets: () => string[];
 };
 
-/** What knows the account's secrets and the environments'. */
+/** What knows the account's secrets, the environments' and the MCP servers'. */
 export type SecretsHost = { db: StateDb; credentials: Pick<Credentials, 'secrets'> };
 
 /** Every value the server knows that belongs in no trace and no search result of a session in this environment. */
 export const knownSecrets = ({ db, credentials }: SecretsHost, environment?: string | null) => [
   ...credentials.secrets(),
+  ...mcpSecrets(db),
   ...(environment ? secretValues(db, environment) : []),
 ];
 
 /** `changed` runs whenever something a client sees may have changed. */
 export function sessionHost(deps: SessionDeps, id: string, changed: () => void): SessionHost {
-  const { env, db, credentials, workspaces } = deps;
+  const { env, db, credentials, mcp, workspaces } = deps;
   const store = new SessionStore(db, id);
   const secrets = () => knownSecrets(deps, store.session()?.environment);
   const transcript = new Transcript(db, id, secrets);
@@ -54,9 +58,10 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void):
   const trace = new SessionTrace(id, secrets);
   const models = sessionModels(credentials, (attachment) => attachments.modelImage(attachment), trace);
   const reconciler = commandReconciler(env, () => tools, changed);
-  const tools: ToolHost = { env, store, transcript, workspaces, credentials, reconciler };
+  const tools: ToolHost = { env, store, transcript, workspaces, credentials, mcp, reconciler };
   const guidance = new Guidance(tools);
   const own = toolsOf(tools, guidance);
+  const withMcp = [...own, ...mcpTools(tools)];
 
   const runner = new Runner({
     store,
@@ -64,7 +69,8 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void):
     inputs,
     live,
     models,
-    tools: () => own,
+    // Read for each request, so a chat that is open gets the tools with the first server that is added.
+    tools: () => (mcp.servers.isEmpty() ? own : withMcp),
     systemPrompt: () => systemPrompt(store),
     notices: (conversation, context) => guidance.due(conversation, context),
     keepImages: keepImages(attachments),

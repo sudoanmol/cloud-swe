@@ -20,6 +20,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 | `files/`        | The app's file and changes views                                             |
 | `images/`       | Uploads, tool images, what the model gets                                    |
 | `prompts/`      | Text the model reads                                                         |
+| `mcp/`          | MCP servers: connections, sign-in, their two tools, the catalog              |
 | `tools/`        | Files, `bash`, questions, todos, `web/`, and the list of all tools           |
 | `sessions/`     | The chat itself: messages, cancel, rewind, stream, list, search, title       |
 
@@ -113,6 +114,13 @@ Run the last after changing `prompts/environment.md` or the `request_network_sec
 - It has no `pkill`: match `/proc/*/cmdline`, as `server/test/commands/background.test.ts` does.
 - It reaches the internet only through its own proxy. The fake GitHub answers for `github.com`, but has no GraphQL, so `gh pr create` is proven only by `--github`.
 - `knip.json` must list a test file that only Compose or a script runs.
+
+**MCP SDK**
+
+- Its requests to an OAuth provider carry the transport's `requestInit` headers too, so a connection has a key or a sign-in, never both.
+- An SDK error's text can hold a server's answer: say what went wrong through `mcp/failures.ts`. Its own logs do too, so `Client` and the OAuth provider get an empty logger.
+- `callTool` without `toolDefinition` may list the tools and send the call a second time.
+- An MCP server in a test listens on `127.0.0.1`, which the replaced `fetch` lets through.
 
 **Bun**
 

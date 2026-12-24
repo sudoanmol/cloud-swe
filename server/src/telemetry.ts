@@ -275,7 +275,7 @@ export class SessionTrace {
 
     if (!run) return;
 
-    const span = startSpan(this.#id, `tool.${name}`, {
+    const span = startSpan(this.#id, `tool.${mcpToolName(name, input) ?? name}`, {
       'langfuse.observation.type': 'tool',
       'gen_ai.tool.name': name,
       ...this.#content('input', name === NEW_VARIABLE ? withoutValue(input) : input),
@@ -356,6 +356,15 @@ export class SessionTrace {
       });
     };
   }
+}
+
+const McpCall = z.object({ server: z.string().regex(/^[\w-]{1,64}$/), tool: z.string().regex(/^[\w./-]{1,128}$/) });
+
+/** `mcp.<server>.<tool>` for a call of an MCP server's tool, so that a trace tells them apart. */
+function mcpToolName(name: string, input: unknown): string | undefined {
+  const call = name === 'mcp_call' ? McpCall.safeParse(input) : undefined;
+
+  return call?.success ? `mcp.${call.data.server}.${call.data.tool}` : undefined;
 }
 
 /** What a request adds to the one before it. The rest is in the run's earlier spans, and would be sent with each. */

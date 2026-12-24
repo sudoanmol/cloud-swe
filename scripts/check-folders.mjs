@@ -17,6 +17,7 @@ const FOLDERS = [
   'files',
   'images',
   'prompts',
+  'mcp',
   'tools',
   'sessions',
 ];

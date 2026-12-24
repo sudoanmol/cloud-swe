@@ -37,6 +37,19 @@ Two files on the server, owned by root with mode 600. systemd reads them; the se
 
 Agents can read these files, so keep no secret in them.
 
+## MCP servers
+
+From a Mac on the tailnet:
+
+```sh
+deploy/mcp.sh https://<machine>.<tailnet>.ts.net:8787 add linear     # also test, remove
+deploy/mcp.sh https://<machine>.<tailnet>.ts.net:8787 list
+```
+
+`add` asks for the address and a key. Without a key, it opens the provider's sign-in page if the MCP server wants one. A provider that takes no new clients by itself needs a key. The first use opens the server's own sign-in, and its token stays in the Keychain.
+
+The address must be on the internet or on the machine itself: `cloud-swe.service` blocks private networks and the tailnet. A program that speaks MCP over its input and output needs a bridge to HTTP on the machine.
+
 ## Backups
 
 `cloud-swe-backup.timer` runs `backup.py` every hour. It copies the database while the server runs, and sends the copy and the images to an encrypted restic repository. It keeps 48 hourly, 30 daily and 12 weekly backups, so a deleted chat is gone from the last of them after 12 weeks.
@@ -63,7 +76,7 @@ systemctl start cloud-swe cloud-swe-backup.timer
 
 Your own skills aren't in the backup: run `deploy/skills.sh` again.
 
-With another `MASTER_KEY` than the one the backup was made under, the chats are all there, but every model key and environment has to be entered again.
+With another `MASTER_KEY` than the one the backup was made under, the chats are all there, but every model key, environment and MCP server has to be entered again.
 
 ## A lost phone
 

@@ -34,7 +34,7 @@ const spellings = (value: string) =>
   new Set([value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value.toWellFormed())]);
 
 /** `text` with `[redacted]` in place of the `known` values, however they are written. */
-function redactKnown(text: string, known: Iterable<string>): string {
+export function redactKnown(text: string, known: Iterable<string>): string {
   // Longest first, so a value that starts with another leaves no tail behind.
   const values = [...known]
     .map((value) => value.trim())

@@ -240,6 +240,26 @@ export const MIGRATIONS = [
 
   CREATE INDEX thread_deliveries_pending ON thread_deliveries (status, id) WHERE status = 'pending';
 
+  -- The account's MCP servers. sealed holds how to reach one and its OAuth grant: an address can hold a key too. id is
+  -- new with each configuration, so what was still under way for an old one never lands in the new. tools is what the
+  -- server offered when it was last asked, or NULL.
+  CREATE TABLE mcp_servers (
+    name TEXT PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    sealed BLOB NOT NULL,
+    tools TEXT,
+    updated_at TEXT NOT NULL
+  ) STRICT, WITHOUT ROWID;
+
+  -- The whole of an MCP tool's answer that was too long for the model, which reads on in it by its ID.
+  CREATE TABLE mcp_answers (
+    id INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    text TEXT NOT NULL
+  ) STRICT;
+
+  CREATE INDEX mcp_answers_session ON mcp_answers (session_id);
+
   -- The tables below outlive their session. A creation is kept so that a late retry of one whose session was deleted
   -- since (deleted_at) can't make it again.
   CREATE TABLE creations (
