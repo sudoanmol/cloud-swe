@@ -31,6 +31,7 @@ type config struct {
 }
 
 func main() {
+	slog.SetDefault(newLogger())
 	var c config
 	listen := flag.String("listen", "127.0.0.1:7070", "address of the API: loopback, with tailscale serve in front")
 	tokenFile := flag.String("token-file", "/etc/cswe/token", "file with the API's bearer token")

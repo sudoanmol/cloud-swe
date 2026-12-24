@@ -41,7 +41,7 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-24.
+  Last confirmed against the code on 2026-12-24. Its log, and the chat a sandbox is for, change no step.
 *)
 EXTENDS Naturals, FiniteSets
 

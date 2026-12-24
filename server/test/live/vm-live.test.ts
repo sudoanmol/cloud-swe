@@ -196,9 +196,9 @@ test('a copy has the files and nothing of what runs', { skip: !live, timeout: 30
     20_000,
   );
 
-  const to = newCreation().workspaceId;
+  const { workspaceId: to, sessionId: chat } = newCreation();
   made.push(to);
-  const request = { from, to, installationId: crypto.randomUUID(), repositories: ['/home/user/repo'] };
+  const request = { from, to, installationId: crypto.randomUUID(), chat, repositories: ['/home/user/repo'] };
   await copySandbox(env, request, AbortSignal.timeout(60_000));
   const child = openSandbox(env, { id: to, provider: 'vm', sandboxId: to });
 

@@ -14,7 +14,8 @@
 //! | --- | --- | --- |
 //! | `clock` | `ns` | Sets the wall clock |
 //! | `sync` | | Flushes every file system. Then the bytes of memory in `use` |
-//! | `reclaim` | | Gives up memory that holds files: the bytes in use `before` and `after` |
+//! | `usage` | | The bytes of memory in `use` |
+//! | `reclaim` | | Gives up memory that holds files: the bytes in use `before` and `after`, and the `largest` three processes, each with its `name` and `bytes` |
 //! | `freeze` | | Nothing writes to `/` from now on. The next byte, or the end of what is sent, ends that, and so do 5 seconds. A second line then says whether it `held` until the byte came |
 //! | `info` | `path` | `name`, `path`, `kind` (`file`, `directory`, `symlink`), `size`, `mtimeMs` |
 //! | `read` | `path`, `max` | `length`, then that many bytes. Fewer mean that reading failed halfway |
@@ -66,6 +67,7 @@ enum Request {
         ns: String,
     },
     Sync,
+    Usage,
     Reclaim,
     Freeze,
     Info {
@@ -256,8 +258,10 @@ fn handle(
             system::set_clock(&ns)?;
             send(stream, &ok);
         }
-        Request::Sync => {
-            system::sync();
+        call @ (Request::Sync | Request::Usage) => {
+            if matches!(call, Request::Sync) {
+                system::sync();
+            }
             let (used, _) = system::memory()?;
             send(stream, &json!({ "ok": true, "use": used.to_string() }));
         }

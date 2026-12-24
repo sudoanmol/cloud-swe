@@ -49,9 +49,14 @@ type guestAnswer struct {
 	Held bool `json:"held"`
 
 	// Memory in use, and before and after a reclaim, in bytes.
-	Use    int64  `json:"use,string"`
-	Before string `json:"before"`
-	After  string `json:"after"`
+	Use    int64 `json:"use,string"`
+	Before int64 `json:"before,string"`
+	After  int64 `json:"after,string"`
+	// The processes that hold most of it.
+	Largest []struct {
+		Name  string `json:"name"`
+		Bytes int64  `json:"bytes,string"`
+	} `json:"largest"`
 }
 
 // A guestConn is one call to the helper, whose first line has been answered.

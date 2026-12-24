@@ -82,19 +82,23 @@ type offer struct{ taken atomic.Bool }
 func (o *offer) take() bool { return o.taken.CompareAndSwap(false, true) }
 
 // admit makes room for one more sandbox and records its start, as one decision. It fails with errNoMemory.
-func (h *host) admit(o *offer, held int64, record func() error) error {
+func (h *host) admit(o *offer, id string, held int64, record func() error) error {
 	// Go serves the ones that wait here in turn.
 	h.deciding.Lock()
 	defer h.deciding.Unlock()
 	over := func() bool { return o.taken.Load() || h.closing.Load() }
-	ok, err := h.makeRoom(over, true, func() (int64, int64, error) {
-		need, err := h.needed(held)
+	var need int64
+	ok, err := h.makeRoom(over, true, func() (_, _ int64, err error) {
+		need, err = h.needed(held)
 		return need, need, err
 	})
 	if err != nil {
 		return err
 	}
-	if !ok || h.closing.Load() || !o.take() {
+	given := ok && !h.closing.Load() && o.take()
+	available, _ := availableMemory()
+	slog.Info("room asked for", "sandbox", id, "given", given, "neededMB", need>>20, "availableMB", available>>20)
+	if !given {
 		return errNoMemory
 	}
 	return record()
@@ -198,7 +202,7 @@ func (h *host) clearCache(r record) {
 		slog.Warn("caches not cleared", "sandbox", r.id, "error", err)
 		return
 	}
-	slog.Info("caches cleared", "sandbox", r.id, "before", freed.Before, "after", freed.After)
+	slog.Info("caches cleared", "sandbox", r.id, "beforeMB", freed.Before>>20, "afterMB", freed.After>>20, "biggest", freed.biggest())
 }
 
 func (p place) cgroup(file string) string {

@@ -477,7 +477,9 @@ fn a_bad_request_gets_an_answer_and_harms_nobody() {
     assert!(!answer.to_string().contains("secret"), "{answer}");
     assert_eq!(error_of(&send(&vec![b'x'; 3_000_000])), "too_large");
 
-    let synced = helper.call(json!({ "op": "sync" }));
-    let bytes = synced["use"].as_str().unwrap().parse::<u64>().unwrap();
-    assert!(bytes > 1_000_000, "{synced}");
+    for op in ["sync", "usage"] {
+        let answer = helper.call(json!({ "op": op }));
+        let bytes = answer["use"].as_str().unwrap().parse::<u64>().unwrap();
+        assert!(bytes > 1_000_000, "{answer}");
+    }
 }

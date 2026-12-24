@@ -36,7 +36,7 @@ const query = (values: Record<string, string>) => new URLSearchParams(values).to
 type Method = 'GET' | 'PUT' | 'POST' | 'DELETE';
 
 type Json =
-  | { installationId: string; id?: string }
+  | { installationId: string; chat: string; id?: string }
   | { workingSeconds: number }
   | { idleSeconds: number }
   | { path: string }
@@ -190,9 +190,9 @@ function open(env: ProviderKeys, sandboxId: string): SandboxApi {
 export const vm: Provider = {
   // The sandbox's ID is the workspace's own, so creating it again finds the one an earlier try made.
   recover: async () => null,
-  async create(env, { workspaceId }, installationId, signal) {
+  async create(env, { workspaceId, sessionId }, installationId, signal) {
     // An ID is never used twice: one whose sandbox was deleted meanwhile gets no other.
-    if ((await state(env, 'PUT', workspaceId, signal, '', { installationId })) === 'deleted')
+    if ((await state(env, 'PUT', workspaceId, signal, '', { installationId, chat: sessionId })) === 'deleted')
       throw new WorkspaceError('refused');
 
     return workspaceId;
@@ -246,12 +246,13 @@ export async function copySandbox(
     from,
     to,
     installationId,
+    chat,
     repositories,
-  }: { from: string; to: string; installationId: string; repositories: string[] },
+  }: { from: string; to: string; installationId: string; chat: string; repositories: string[] },
   signal: AbortSignal,
 ) {
   try {
-    let copied = await state(env, 'POST', from, signal, '/copies', { id: to, installationId });
+    let copied = await state(env, 'POST', from, signal, '/copies', { id: to, installationId, chat });
 
     if (copied === 'deleted') throw new WorkspaceError('expired');
 
