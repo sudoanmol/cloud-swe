@@ -16,6 +16,8 @@ A personal coding agent: a Bun server that runs one agent per chat, each in its 
 
 Open a folder's rules yourself: not every tool loads them for you.
 
+**Something went wrong in a chat?** Start with `deploy/logs.sh <app server> [<sandbox server>] <chat's ID>`: what happened to it, in order of time, from both servers. Without an ID it shows the last hour. [What each event means](docs/architecture.md#logs).
+
 ## Keeping the docs true
 
 - **State a fact once,** in the file that owns it, and link to it from elsewhere.

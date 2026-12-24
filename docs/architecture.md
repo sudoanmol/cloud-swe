@@ -162,6 +162,35 @@ What happens outside a run, such as a new chat's sandbox, is a trace of its own.
 
 Before anything is sent, `lib/redact.ts` takes out every value the server knows to be secret, keys of well-known formats and whatever follows a word like `password=`. An image is sent as its attachment ID, and long text is cut. Sending happens in the background: a service that is down loses traces, never a run.
 
+## Logs
+
+Each server writes one line of JSON per event to its own journal. `deploy/logs.sh` puts the two in order of time, with the chat's runs and commands from the database. What the model was asked and answered is in Langfuse, under the chat's ID.
+
+Every line has `time`, `level` and `event`, and the IDs that apply: `chat`, `run`, `command`, `sandbox`. A chat's sandbox is made with the chat's ID, so the sandbox server's lines have it too. `ms` is how long it took, `reason` why.
+
+| App server                                                                                               | When                                                                                                                     |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `Server started`, `Server stopping`, `Chat goes on after a restart`                                      | With the commit that runs                                                                                                |
+| `Run started`, `Run ended`, `A run failed`                                                               | With the outcome                                                                                                         |
+| `Command started`, `Command ended`                                                                       | With the exit code, or `lost` and why. Never its text                                                                    |
+| `Sandbox made`, `awake`, `not made`, `not woken`, `found asleep`, `found deleted`, `replaced`, `deleted` | With the sandbox provider                                                                                                |
+| `Waiting for room`, `Waited for room`                                                                    | The sandbox server had no memory for it                                                                                  |
+| `Call failed`                                                                                            | A service didn't do what was asked. `to` is the model provider, GitHub, Firecrawl, an MCP server or the sandbox provider |
+| `Request failed`, `Request slow`                                                                         | An answer of 400 or more, or one that took over a second. By the route's pattern, never the path                         |
+| Any other line at level `error`                                                                          | Something unexpected was thrown: `error` is its class                                                                    |
+
+| Sandbox server                                      | When                                                                                                                |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `Booted`, `Awake`, `Asleep`                         | `reason` is `idle`, `room` when it made some for another, or `asked`                                                |
+| `Room asked for`                                    | A sandbox is to start: what it needs, what is free, and whether it was `given`                                      |
+| `Memory is short`, `Caches cleared`                 | What is done about it, and the three biggest processes of each sandbox, by name                                     |
+| `Process killed for memory`, `A VM ended by itself` | Inside a sandbox by its kernel, or the whole sandbox, where `reason=oom-kill` is this server's memory running out   |
+| `Sandbox uses`, `Server uses`                       | Every minute: memory held here (`heldMB`) and used inside (`usedMB`), swap, disk, CPU, load, and how many are awake |
+| `Proxy`                                             | A request that got a secret header: the host and the status                                                         |
+| `… done`, `… failed`                                | What the server did by itself, such as `Cleaning: drop image`                                                       |
+
+A line never holds a secret, a header, a query, a body, a command, a file's name or content, a prompt, or text from outside. One exception: when a VM doesn't boot, the sandbox server logs the end of its console.
+
 ## Models
 
 Model calls run in the server. pi-ai gets a read-only view of the keys, which are opened for each request, so a new or deleted key counts from the next one. Without a key set by a client, the one in the server's settings is used; deleting a key turns that off too. A provider's error text is replaced before it can be stored.

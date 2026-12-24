@@ -16,7 +16,7 @@ It sends the commit to `/opt/cloud-swe/releases/<commit>`, installs the Bun vers
 The first run stops before starting anything, because the settings below don't exist yet. Create them, then deploy again.
 
 - **Address:** `https://<machine>.<tailnet>.ts.net:8787`, on the tailnet only. Funnel can't make this port public.
-- **Log:** `ssh my-server sudo journalctl -u cloud-swe -f`
+- **Log:** `deploy/logs.sh my-server` shows the last hour, and more with its options.
 - **Stop, start:** `ssh my-server sudo systemctl stop cloud-swe`, then `start`
 - **The app:** put the address in `ios/.server-url`, which Git ignores, and run `ios/scripts/install-on-phone.sh`.
 
