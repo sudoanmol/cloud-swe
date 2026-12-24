@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 
 import { deleteNetworkSecret, putEnvironment, setNetworkSecret } from '../../src/environments/environments.ts';
+import { background, commands, FAST_COMMANDS } from '../support/background-rig.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
 import { isSubagents, toolResults } from '../support/provider-request.ts';
@@ -180,6 +181,66 @@ test('stopping a chat ends the commands that its subagents run for it', async ()
   await rig.cancelled(await rig.cancel(id, runId));
   for (const chat of [id, child]) assert.equal((await rig.settled(chat)).run.kind, 'cancelled');
   assert.notEqual((await sandboxRun(workspace.id, `kill -0 ${pid}`)).code, 0);
+});
+
+test('a chat can read and stop what its subagent left running, and no other chat can', async () => {
+  await using rig = await lifecycleRig(FAST_COMMANDS);
+  const { id } = await rig.create();
+  const task = call('delegate_task', { title: 'Serve', task: 'Start the server', wait: true });
+
+  rig.setAnswer((body) => {
+    const isFirst = toolResults(body).length === 0;
+    const [first] = isSubagents(body) ? [background('echo up; exec sleep 60')] : [task];
+
+    return modelAnswer(model.id, isFirst && first ? [first] : []);
+  });
+  await rig.run(id, 'Have it served');
+  const command = /left these running in your sandbox[^]*\n([0-9a-f-]{36}): "echo up; exec sleep 60"/.exec(
+    rig.lastOutput(),
+  )?.[1];
+  assert.ok(command, rig.lastOutput());
+  rig.setAnswer(undefined);
+
+  const other = await rig.create();
+  const use = async (chat: string, name: string) => {
+    await rig.run(chat, 'Go', call(name, { id: command }));
+
+    return rig.lastOutput();
+  };
+
+  for (const name of ['bash_output', 'bash_stop']) assert.match(await use(other.id, name), /No background command/);
+  assert.match(await use(id, 'bash_output'), /: running\.[^]*\nup\n/);
+  assert.match(await use(id, 'bash_stop'), /stopped by the agent/);
+  const [left] = await commands(rig, await titled(rig, 'Serve'));
+  assert.equal(left?.state, 'exited');
+});
+
+test('a subagent whose command its parent stops is told of the end, and still reports', async () => {
+  await using rig = await lifecycleRig(FAST_COMMANDS);
+  const { id } = await rig.create();
+  const heard: string[] = [];
+  let next = [call('delegate_task', { title: 'Build', task: 'Build it' })];
+
+  rig.setAnswer((body) => {
+    if (!isSubagents(body)) return modelAnswer(model.id, next.splice(0));
+    heard.push(body);
+
+    return modelAnswer(model.id, heard.length === 1 ? [call('bash', { command: 'sleep 60', wait: 1 })] : []);
+  });
+  await rig.accepted(await rig.submit(id, { text: 'Have it built' }));
+  const child = await waitFor(async () => (await rig.list()).sessions.find(({ title }) => title === 'Build')?.id);
+  await waitFor(
+    () => rig.session(child),
+    ({ run }) => run.kind === 'waiting',
+  );
+  const [command] = await commands(rig, child);
+  assert.ok(command);
+
+  next = [call('bash_stop', { id: command.id })];
+  await rig.accepted(await rig.submit(id, { text: 'Stop that' }));
+  assert.match(await waitFor(() => heard[2]), /stopped by the agent/);
+  await waitFor(() => rig.bodies.find((body) => body.includes('Report of your subagent')));
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
 });
 
 test('when the sandbox is replaced, each chat that worked in it is told once', async () => {

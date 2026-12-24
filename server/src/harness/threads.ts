@@ -4,6 +4,7 @@ import type { z } from 'zod';
 
 import { decode, type StateDb } from '../db/state.ts';
 import type { Result } from '../lib/errors.ts';
+import { cutText } from '../lib/text.ts';
 import { answers, type CallRef, messageText } from './entries.ts';
 import type { Input, Inputs } from './inputs.ts';
 import { type Delivered, type Ending, reportOf, type Said, Sender } from './said.ts';
@@ -37,6 +38,9 @@ const MAIN = 'main';
  * for each, a guess at what a build or a test run needs.
  */
 const MOST_SUBAGENTS = 4;
+
+// How much of a command is shown where only its name matters.
+const COMMAND_CHARS = 200;
 
 export type Delivery = {
   id: number;
@@ -325,6 +329,28 @@ function awaitingCall(db: StateDb, child: string): CallRef | null {
   );
 }
 
+/**
+ * Names the commands a subagent leaves running in its parent's sandbox, for the parent, who can read and stop them.
+ * Empty when there are none.
+ */
+export function leftRunning(db: StateDb, { id, role }: Thread): string {
+  if (role !== SUBAGENT) return '';
+
+  const left = db.sql
+    .query<{ id: string; command: string }, [string]>(
+      `SELECT id, record ->> 'command' AS command FROM background_commands
+       WHERE session_id = ? AND record ->> '$.record.kind' NOT IN ('exited', 'lost')
+         AND record ->> '$.record.stoppedBy' IS NULL
+       ORDER BY record ->> 'startedAt'`,
+    )
+    .all(id)
+    .map((row) => `\n${row.id}: ${JSON.stringify(cutText(row.command, COMMAND_CHARS))}`);
+
+  return left.length > 0
+    ? `\n\nIt left these running in your sandbox. Read them with \`bash_output\`, and stop what nobody needs with \`bash_stop\`:${left.join('')}`
+    : '';
+}
+
 /** How a subagent's last run ended. */
 function endingOf(run: Input | undefined): Ending {
   if (run?.status === 'failed') return { state: 'failed', reason: run.error?.message ?? 'unknown reason' };
@@ -359,7 +385,7 @@ export function taskEnded(host: Host, ending?: Ending): string | undefined {
     from: id,
     to: child.parent,
     mode: 'steer',
-    said: reportOf(db, id, ending ?? endingOf(inputs.lastPlaced(conversationId)), answer),
+    said: reportOf(db, id, ending ?? endingOf(inputs.lastPlaced(conversationId)), answer, leftRunning(db, child)),
     call: awaitingCall(db, id),
   });
   db.sql.query('UPDATE sessions SET owes_report = 0 WHERE id = ?').run(id);

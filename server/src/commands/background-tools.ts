@@ -2,6 +2,8 @@ import { BACKGROUND_LIMITS, BackgroundCommandId } from '@cloud-swe/protocol/back
 import { z } from 'zod';
 
 import type { Diagnostic } from '../harness/entries.ts';
+import { SessionStore } from '../harness/session-store.ts';
+import { sharing } from '../harness/threads.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import { defineTool } from '../harness/tools.ts';
 import { text } from '../lib/tool-result.ts';
@@ -33,6 +35,20 @@ const line = (command: ReturnType<typeof backgroundCommandView>) =>
   `${command.id} — ${describe(command)} — started ${command.startedAt} — ${command.command}`;
 
 const idParameter = z.string().describe('The background command ID bash_background returned');
+
+/** The chat that a command belongs to, this one or a subagent that works in its sandbox, and its ID. */
+function ownerOf(host: ToolHost, asked: string) {
+  const id = BackgroundCommandId.safeParse(asked).data;
+
+  if (id === undefined) return undefined;
+  const { db } = host.store;
+  const chat = sharing(db, host.store.id).find((one) => readBackground(new SessionStore(db, one), id));
+
+  if (chat === undefined) return undefined;
+  const isOwn = chat === host.store.id;
+
+  return { id, isOwn, owner: isOwn ? host : { ...host, store: new SessionStore(db, chat) } };
+}
 
 export function backgroundTools(host: ToolHost) {
   const start = defineTool({
@@ -93,19 +109,18 @@ export function backgroundTools(host: ToolHost) {
         );
       }
 
-      const id = BackgroundCommandId.safeParse(args.id);
+      const found = ownerOf(host, args.id);
 
-      if (!id.success || !readBackground(host.store, id.data))
-        return text(`No background command has the ID ${args.id}.`, true);
-
-      readBy(host, id.data, ref);
+      if (!found) return text(`No background command has the ID ${args.id}.`, true);
+      const { id, isOwn, owner } = found;
+      if (isOwn) readBy(host, id, ref);
       const sandbox = await toolWorkspace(host, signal);
 
-      if (args.wait !== undefined) await awaitEnd(host, sandbox, id.data, args.wait * 1000, signal);
-      const read = await backgroundOutput(host, sandbox, id.data);
+      if (args.wait !== undefined) await awaitEnd({ asks: host, owner }, sandbox, id, args.wait * 1000, signal);
+      const read = await backgroundOutput(owner, sandbox, id);
 
       if (!read) return text(`No background command has the ID ${args.id}.`, true);
-      heard(host, read.row);
+      if (isOwn) heard(host, read.row);
       const slice = outputSlice(read.window, read.outputBytes, args.offset, READ);
       const command = backgroundCommandView(read.row);
 
@@ -126,14 +141,13 @@ export function backgroundTools(host: ToolHost) {
     parameters: z.object({ id: idParameter }),
     replay: 'safe',
     async execute(args, { signal }) {
-      const id = BackgroundCommandId.safeParse(args.id);
+      const found = ownerOf(host, args.id);
 
-      const row = id.success
-        ? await stopBackground(host, await toolWorkspace(host, signal), id.data, 'agent')
-        : undefined;
+      const row =
+        found && (await stopBackground(found.owner, await toolWorkspace(host, signal), found.id, 'agent', found.isOwn));
 
       if (!row) return text(`No background command has the ID ${args.id}.`, true);
-      heard(host, row);
+      if (found.isOwn) heard(host, row);
 
       return text(`${row.id}: ${describe(backgroundCommandView(row))}.`);
     },

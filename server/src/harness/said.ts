@@ -85,8 +85,14 @@ export type Ending = Pick<Extract<MessageFrom, { kind: 'report' }>, 'state' | 'r
 
 const ENDED = { completed: 'done', failed: 'failed', cancelled: 'stopped by the user' } as const;
 
-/** The report of a subagent whose last message was `answer`. */
-export function reportOf(db: StateDb, subagent: string, { state, reason }: Ending, answer: string): Delivered {
+/** The report of a subagent whose last message was `answer`. `left` says what it left behind. */
+export function reportOf(
+  db: StateDb,
+  subagent: string,
+  { state, reason }: Ending,
+  answer: string,
+  left: string,
+): Delivered {
   const { ref, name } = sessionOf(db, subagent);
   const why = reason === undefined ? ENDED[state] : `${ENDED[state]}: ${reason}`;
   const isLong = answer.length > REPORT_CHARS;
@@ -95,6 +101,6 @@ export function reportOf(db: StateDb, subagent: string, { state, reason }: Endin
     from: { kind: 'report', ...ref, state, ...(reason !== undefined && { reason }) },
     before: `[Report of your subagent ${name}]\n\nState: ${why}${answer ? '\n\nIts last message:\n' : ''}`,
     text: cutText(answer, REPORT_CHARS),
-    ...(isLong && { after: '\n[… cut: read the rest with thread_read]' }),
+    after: `${isLong ? '\n[… cut: read the rest with thread_read]' : ''}${left}`,
   };
 }

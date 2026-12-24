@@ -287,12 +287,21 @@ export async function refreshBackgrounds(
   return changed.includes(true);
 }
 
-/** Waits until a command ends, for so long at most, or until a message of the person's waits. Throws once aborted. */
-export const awaitEnd = (host: ToolHost, sandbox: Sandbox, id: string, ms: number, signal: AbortSignal) =>
+/**
+ * Waits until a command of `owner` ends, for so long at most, or until a message of the person's waits for the chat that
+ * asks. Throws once aborted.
+ */
+export const awaitEnd = (
+  { asks, owner }: { asks: ToolHost; owner: ToolHost },
+  sandbox: Sandbox,
+  id: string,
+  ms: number,
+  signal: AbortSignal,
+) =>
   Effect.runPromise(
     Effect.raceFirst(
-      settling(host, sandbox, id, { limits: watchingLimits(host.env), ms, every: '500 millis' }),
-      awaitSteer(host),
+      settling(owner, sandbox, id, { limits: watchingLimits(owner.env), ms, every: '500 millis' }),
+      awaitSteer(asks),
     ),
     { signal },
   );
@@ -343,10 +352,10 @@ export function handOver(
  * Marks a stop without touching the sandbox. Every later refresh sends the cancel marker until the command ends, so a
  * stop asked for while the sandbox sleeps happens at the first look after it wakes.
  */
-export const requestStop = (host: ToolHost, id: string, by: 'agent' | 'user') =>
+export const requestStop = (host: ToolHost, id: string, by: 'agent' | 'user', isOwn = by === 'agent') =>
   host.store.transaction(() => {
-    // The agent that stops a command knows of its end, whenever that comes.
-    if (by === 'agent') forget(host, id);
+    // The agent that stops its own command knows of the end, whenever that comes.
+    if (isOwn) forget(host, id);
 
     return move(host, id, { kind: 'stop_asked', by });
   });
@@ -357,15 +366,16 @@ export const stopWaitMs = (env: ToolHost['env']) => stoppingLimits(env).frozenMs
 /**
  * Stops a command now: marks the stop, writes its cancel marker, and waits `stopWaitMs` for the supervisor to
  * confirm. The supervisor signals the whole process group. An unconfirmed stop stays `running`, and a later refresh
- * finishes it.
+ * finishes it. `isOwn` is false when another chat's agent stops it: the one that waits for it is told of the end.
  */
 export async function stopBackground(
   host: ToolHost,
   sandbox: Sandbox,
   id: string,
   by: 'agent' | 'user',
+  isOwn?: boolean,
 ): Promise<Row | undefined> {
-  const marked = requestStop(host, id, by);
+  const marked = requestStop(host, id, by, isOwn);
 
   if (!marked || !isOpenRow(marked)) return marked;
 
