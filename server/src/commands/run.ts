@@ -8,7 +8,15 @@ import type { ToolCallContext } from '../harness/tools.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import { handOver } from './background.ts';
 import { hasUnresolvedCommands } from './interrupt.ts';
-import { CommandOperation, lastReport, moveCommand, pollCommand, readCommand, saveCommand } from './records.ts';
+import {
+  CommandOperation,
+  lastReport,
+  logCommand,
+  moveCommand,
+  pollCommand,
+  readCommand,
+  saveCommand,
+} from './records.ts';
 import { lostReason, prepared, UNRESOLVED } from './state.ts';
 import { ShellInput, type ShellProgress, supervisorCommand } from './supervisor.ts';
 import { awaitSteer } from './wakes.ts';
@@ -42,12 +50,13 @@ async function prepare(
     call: call.ref,
     messageOperationId: call.operationId,
     runId: call.runId,
-    intent,
     startedAt: new Date().toISOString(),
+    intent,
     handedOver: null,
   });
 
   saveCommand(host.store, operation);
+  logCommand({ ...operation, chat: host.store.id, run: call.runId, kind: 'call' });
   host.reconciler.watch();
 
   return { operation, envPath };
@@ -82,17 +91,24 @@ export async function runCommand(
 
   if (operation && operation.intent !== intent) throw new Error('Command intent changed');
 
+  const connection = new AbortController();
+  let ended: Promise<void> | undefined;
+
   if (!operation) {
     const saved = await prepare(host, sandbox, call, intent, warn);
 
     if (!saved) return { progress: undefined, failure: UNRESOLVED };
     operation = saved.operation;
+    const heard = Promise.withResolvers<void>();
+    ended = heard.promise;
 
     try {
       const command = supervisorCommand(operation.record.identity, input, saved.envPath);
-      await sandbox.dispatch(command, AbortSignal.timeout(5000));
+      const listener = { ended: heard.resolve, signal: connection.signal };
+      await sandbox.dispatch(command, AbortSignal.timeout(5000), listener);
     } catch {
       // A failed receipt does not mean dispatch failed. Inspect this UUID; never resend the shell command.
+      heard.resolve();
     }
   }
 
@@ -100,8 +116,9 @@ export async function runCommand(
   const limitMs = input.timeoutSeconds === undefined ? Infinity : input.timeoutSeconds * 1000 + 15_000;
   let last: ShellProgress | undefined;
 
-  const ended = pollCommand(host, sandbox, operation, {
+  const settling = pollCommand(host, sandbox, operation, {
     every: '500 millis',
+    ended,
     deadline: Number.isFinite(limitMs) ? limitMs : undefined,
     onProgress(seen) {
       last = seen;
@@ -111,11 +128,11 @@ export async function runCommand(
 
   const waited =
     waitMs === undefined
-      ? ended
+      ? settling
       : awaitSteer(host).pipe(
           Effect.timeoutOption(waitMs),
           Effect.map(() => handOver(host, call, last)),
-          (over) => Effect.raceFirst(ended, over),
+          (over) => Effect.raceFirst(settling, over),
         );
 
   try {
@@ -128,5 +145,7 @@ export async function runCommand(
     if (call.signal.aborted) throw error;
 
     return endOf(host, moveCommand(host, call.ref, { kind: 'unresolved' }), last);
+  } finally {
+    connection.abort();
   }
 }

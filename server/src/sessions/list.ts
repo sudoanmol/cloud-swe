@@ -63,7 +63,7 @@ function summary(db: StateDb, id: string): SessionSummary[] {
   try {
     return [summaryView(store.requireSession(), store.repos(), store.activity())];
   } catch (error) {
-    logFault('Session list row unreadable', error, id);
+    logFault('Session list row unreadable', error, { chat: id });
 
     return [];
   }

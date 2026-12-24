@@ -329,4 +329,12 @@ export const MIGRATIONS = [
     PRIMARY KEY (session_id, id)
   ) STRICT, WITHOUT ROWID;
   `,
+  `
+  -- Where a sandbox that may exist without a row in workspaces was asked for.
+  ALTER TABLE provisioning ADD COLUMN provider TEXT NOT NULL DEFAULT 'e2b';
+
+  -- A sandbox that is on its way out has a state of its own.
+  UPDATE workspaces SET record = json_remove(json_set(record, '$.state', 'deleting'), '$.deletePending')
+  WHERE record ->> '$.deletePending';
+  `,
 ];

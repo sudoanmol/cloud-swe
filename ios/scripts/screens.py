@@ -29,6 +29,7 @@ SHEETS = {
     "chat-running": ["starting-chat/default", "chat/running", "chat/steer-waiting", "composer/queued"],
     "chat-done": ["chat/done", "chat/question-answered", "chat/subagents", "chat/compacted", "chat/todos"],
     "chat-failed": ["chat/failed-overloaded", "chat/failed-key", "chat/refused", "chat/outcome-unknown"],
+    "no-room": ["chat/waiting-for-room", "files/no-room"],
     "chat-edit": ["chat/edit", "chat/edit-confirm", "composer/taken-back", "requests/question"],
     "tools": ["command-output/default", "command-output/failed", "session-panel/default", "background-commands/default"],
     "code": ["changes/default", "compare/default", "files/default", "file-view/line-range"],

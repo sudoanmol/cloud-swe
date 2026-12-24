@@ -11,7 +11,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 | `lib/`          | Small helpers with no feature of their own: errors, IDs, locks, timers, text |
 | `db/`           | `state.db`: tables, access, sealing                                          |
 | `account/`      | Sign-in, model keys, models, GitHub's App and account                        |
-| `sandboxes/`    | Creating, waking, pausing and deleting sandboxes; the E2B and Docker clients |
+| `sandboxes/`    | Creating, waking, pausing and deleting sandboxes; one client per provider    |
 | `harness/`      | The agent's loop, its transcript and queue, subagents, and tools in general  |
 | `environments/` | Variables, network secrets, and putting both into a sandbox                  |
 | `commands/`     | Running a command, reading it, stopping it, background commands              |
@@ -27,7 +27,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 ## Working rules
 
 - **The product's agent uses `gh` for everything on GitHub, and nothing it does there needs approval.** Don't bring back pull request tools, approvals or a push policy without the owner's direction.
-- **E2B is the provider; Docker is a test double.** Say when something was only checked in Docker.
+- **E2B and our own sandbox server (`vm`) are the sandbox providers; Docker is a test double.** Go by the row's own `provider`, never by `WORKSPACE_BACKEND`, which only says where new sandboxes go. Say when something was only checked in Docker.
 - **A tool** is made with `defineTool` (`harness/tools.ts`). Set `replay: 'safe'` only if running a call twice does no more than running it once. The harness imports no tool, model or image code: it is given them.
 - **API errors** are added only to `API_ERRORS` in `server/src/lib/errors.ts`, in plain words, with no internals or upstream text.
 - **Storage:** never `await` inside `db.transaction`, and never write a value read before an `await`. A `record` column goes through its schema on every read and write. A deployed migration is never edited: add one at the end.
@@ -81,7 +81,7 @@ Run the last after changing `prompts/environment.md` or the `request_network_sec
 
 ## Models
 
-`specs/` holds five TLA+ models, where the wrong order of steps does real harm: `SandboxCap` (the cap), `Commands` (a command runs at most once), `Inputs` (no message or answer is lost), `Delegation` (what chats send each other arrives once) and `Wakes` (a command that goes on after its call wakes the agent once). `bun run verify` tries every order. The `formal-verification` skill teaches how to read and write one.
+`specs/` holds six TLA+ models, where the wrong order of steps does real harm: `SandboxCap` (the cap), `Commands` (a command runs at most once), `Inputs` (no message or answer is lost), `Delegation` (what chats send each other arrives once), `Wakes` (a command that goes on after its call wakes the agent once) and `SandboxHost` (our own sandbox server loses no work and starts nothing twice). `bun run verify` tries every order. The `formal-verification` skill teaches how to read and write one.
 
 - **Changed a file a model lists?** Re-read the model. If a step, its order or a guard changed, change the model too. If not, update its "Last confirmed" line and say why. `bun scripts/verify-drift.mjs main` reminds you; it can't tell whether you did the reading.
 - **`Model.cfg` must pass.** Each `Model.Switch.cfg` brings back one bug or assumption and must fail, which shows the check works. A new fix gets its own, and a test that replays the steps against the real code.

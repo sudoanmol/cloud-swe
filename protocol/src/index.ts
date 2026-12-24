@@ -100,6 +100,8 @@ export const ApiErrorCode = z.enum([
   'input_queue_full',
   // MAX_SANDBOXES sandboxes are already running; a new session or a resume has to wait.
   'sandbox_limit_reached',
+  // Our own sandbox server had no memory for the sandbox, for as long as the server waits. Nothing was started.
+  'sandbox_no_room',
   'sandbox_not_ready',
   // A files or changes read of a sandbox deleted after a long sleep. A read never replaces it; a message does.
   'sandbox_deleted',
@@ -122,8 +124,9 @@ export const ApiError = z.strictObject({
 
 export const Workspace = z.strictObject({
   id: WorkspaceId,
-  // `deleted`: the sandbox is gone and can never run again.
-  state: z.enum(['starting', 'running', 'stopped', 'unreachable', 'deleted']),
+  // `waiting`: the sandbox server has no memory for it yet, and a run waits in line. `deleted`: the sandbox is gone and
+  // can never run again.
+  state: z.enum(['starting', 'waiting', 'running', 'stopped', 'unreachable', 'deleted']),
 });
 
 export const RunFailureCode = z.enum([

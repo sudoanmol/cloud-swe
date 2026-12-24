@@ -56,7 +56,8 @@ function reported(exporter: SpanExporter): SpanExporter {
       exporter.export(spans, (result) => {
         // `code` is 0 for success. The error's text may hold the answer of the service, so it isn't logged.
         const failed = result.code !== 0;
-        if (failed !== failing) logEvent(failed ? 'Traces are not being sent' : 'Traces are being sent again', {});
+        if (failed !== failing)
+          logEvent(failed ? 'Traces are not being sent' : 'Traces are being sent again', {}, failed ? 'warn' : 'info');
         failing = failed;
         done(result);
       });
@@ -200,10 +201,10 @@ function finishRun(sessionId: string, outcome: string) {
   endSpan(run.span, outcome === 'answer' ? undefined : outcome);
 }
 
-/** Traces a sandbox being created or woken. `work` answers with why it failed, or undefined. */
+/** Traces a sandbox being created, woken or waited for. `work` answers with why it failed, or undefined. */
 export async function tracedWake<T>(
   sessionId: string,
-  how: 'create' | 'resume',
+  how: 'create' | 'resume' | 'wait',
   work: () => Promise<T>,
   refusalOf: (result: T) => string | undefined,
 ): Promise<T> {

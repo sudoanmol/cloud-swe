@@ -13,13 +13,13 @@ import {
 } from 'e2b';
 
 import { inspectWorkspace, listSandboxes, openSandbox, provisionWorkspace } from '../../src/sandboxes/index.ts';
-import { FileError, MAX_TRANSFER_BYTES, type ProviderEnv } from '../../src/sandboxes/provider.ts';
+import { FileError, MAX_TRANSFER_BYTES, type ProviderKeys } from '../../src/sandboxes/provider.ts';
 import { SessionCreation } from '../../src/sandboxes/store.ts';
 import { waitFor } from '../support/rig.ts';
 import { run } from '../support/sandbox-live.ts';
 
 const id = 'fa879d6e-bd71-48df-a621-f070c8df45da';
-const e2bEnv = { E2B_API_KEY: 'e2b_test_transport_only', WORKSPACE_BACKEND: 'e2b' } as const;
+const e2bEnv = { E2B_API_KEY: 'e2b_test_transport_only' };
 const sandbox = openSandbox(e2bEnv, { id: WorkspaceId.parse(id), provider: 'e2b', sandboxId: 'sandbox-1' });
 
 const creation = SessionCreation.parse({
@@ -32,9 +32,9 @@ const creation = SessionCreation.parse({
 });
 
 const installation = '0b6f2a8e-3c1d-4e5f-9a7b-8c6d5e4f3a2b';
-const provision = (env: ProviderEnv = e2bEnv) => run(provisionWorkspace(env, creation, installation));
-const inspect = () => run(inspectWorkspace(e2bEnv, 'sandbox-1'));
-const list = () => run(listSandboxes(e2bEnv, installation));
+const provision = (env: ProviderKeys = e2bEnv) => run(provisionWorkspace(env, 'e2b', creation, installation));
+const inspect = () => run(inspectWorkspace(e2bEnv, { provider: 'e2b', sandboxId: 'sandbox-1' }));
+const list = () => run(listSandboxes(e2bEnv, 'e2b', installation));
 
 // The SDK keeps the fetch it loaded with, so these replace its entry points. E2B's real statuses are in e2b-live.test.ts.
 type Calls = Record<string, (...args: never[]) => Promise<object | void>>;
@@ -214,7 +214,7 @@ test('an E2B create is refused only when E2B said so, because anything else may 
   failure = new Error('connection dropped');
   await assert.rejects(provision(), { reason: 'unavailable' });
 
-  await assert.rejects(provision({ WORKSPACE_BACKEND: 'e2b' }), {
+  await assert.rejects(provision({}), {
     reason: 'configuration',
   });
 });

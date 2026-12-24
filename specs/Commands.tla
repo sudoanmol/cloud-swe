@@ -50,6 +50,7 @@
   reconciler share one read, of the open records and then of their calls' results. A script's command counts as its
   script's: that call's result ends both (answers in harness/entries.ts), and after a restart the script isn't run
   again, which is a call that ends without having read its command.
+  Hearing that a command ended only brings the next ToolRead forward: the progress file still says how it ended.
 *)
 EXTENDS Naturals
 

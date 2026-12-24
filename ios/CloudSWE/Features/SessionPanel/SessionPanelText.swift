@@ -34,6 +34,7 @@ nonisolated enum SessionPanelText {
     static func sandboxRowValue(_ state: Open<Workspace.State>) -> String {
         switch state.known {
         case .starting: "Sandbox starting"
+        case .waiting: "Waiting for room"
         case .deleted: "Sandbox deleted"
         case .unreachable: "Sandbox unreachable"
         case .running, .stopped, nil: "Sandbox asleep"

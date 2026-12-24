@@ -194,7 +194,7 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 			case r.Context().Err() != nil:
 				reason = "cut off"
 			}
-			slog.Warn("proxy", "sandbox", connOf(r).id, "host", connOf(r).host, "failed", reason)
+			slog.Warn("proxy", "sandbox", connOf(r).id, "host", connOf(r).host, "reason", reason)
 			http.Error(w, "The sandbox's proxy couldn't reach this host: "+reason+".", http.StatusBadGateway)
 		},
 	}

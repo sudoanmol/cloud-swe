@@ -2,6 +2,7 @@ import { type CompactionReason, MessageMode, OperationId, RunFailureCode, RunId,
 import { z } from 'zod';
 
 import { decode, type StateDb } from '../db/state.ts';
+import { logEvent } from '../lib/errors.ts';
 import { StoredAttachment } from './entries.ts';
 import { isFromPerson, type Said, Sender } from './said.ts';
 import type { Transcript } from './store.ts';
@@ -205,7 +206,9 @@ export class Inputs {
     const queued = this.queued(conversation);
     const first = queued.find(({ mode }) => mode !== 'steer');
 
-    for (const input of queued) if (input.mode === 'steer' || input === first) this.place(input, false);
+    const next = queued.filter((input) => input.mode === 'steer' || input === first);
+    for (const input of next) this.place(input, false);
+    if (next[0]) logEvent('Run started', { chat: this.#session, run: next[0].runId });
   }
 
   /** Ends some messages, the run's or waiting ones. */

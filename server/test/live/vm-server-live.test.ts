@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { OperationReceipt, Session, Snapshot } from '@cloud-swe/protocol';
 import { BackgroundCommand, BackgroundOutput } from '@cloud-swe/protocol/background';
@@ -8,7 +9,7 @@ import { Changes, GitRefs } from '@cloud-swe/protocol/changes';
 import { DirectoryListing, FileContent, FileSearchResult } from '@cloud-swe/protocol/files';
 
 import { registerRepo } from '../../src/git/repos.ts';
-import { deleteWorkspace, openSandbox } from '../../src/sandboxes/index.ts';
+import { deleteWorkspace, openSandbox, renewWorkspace } from '../../src/sandboxes/index.ts';
 import { allowSecret, createSession, getSession, gitServer, settled } from '../support/git-env.ts';
 import { toolResults } from '../support/provider-request.ts';
 import { type Call, call, runEnded, waitFor } from '../support/rig.ts';
@@ -67,17 +68,26 @@ async function chat(calls: Call[][], bodies: string[], settings: Record<string, 
     },
     result: (callId: string) => bodies.flatMap((body) => toolResults(body)).find((tool) => tool.callId === callId),
     async [Symbol.asyncDispose]() {
-      await run(deleteWorkspace(env, sandboxId));
+      await run(deleteWorkspace(env, { provider: 'vm', sandboxId }));
       await server[Symbol.asyncDispose]();
     },
   };
 }
 
 const tool = (id: string, name: string, args: Call['arguments']): Call => ({ ...call(name, args), id });
+
+/** Cuts its idle hour short, and waits until it falls asleep by itself. The end of a run sets the hour, so it asks again. */
 const asleep = (sandboxId: string) =>
   waitFor(
-    () => stateOf(sandboxId),
-    (state) => state === 'stopped',
+    async () => {
+      if ((await stateOf(sandboxId)) === 'stopped') return true;
+      // Refused when it has just fallen asleep.
+      await run(renewWorkspace(env, { provider: 'vm', sandboxId }, 1)).catch(() => undefined);
+      await delay(4000);
+
+      return false;
+    },
+    Boolean,
     90_000,
   );
 
@@ -102,7 +112,7 @@ test(
       ],
     ];
 
-    // Three intervals are the deadline of an active run, and of an idle sandbox here.
+    // Three intervals are the deadline of an active run.
     await using it = await chat(calls, [], { KEEPALIVE_INTERVAL_SECONDS: '2' });
     const { api } = it.server;
     registerRepo(it.server.store(it.session.id), 'https://github.com/octo/live', 'repo', '0');
@@ -141,7 +151,7 @@ test(
     assert.ok(long && !long.isError, long?.output);
     assert.match(long.output, /finished/);
 
-    // Idle, it falls asleep by itself. A read wakes it, starts no run, and it falls asleep again.
+    // A read wakes it, starts no run, and it falls asleep again.
     await asleep(it.sandboxId);
     assert.deepEqual(FileContent.parse(await it.read('files/content?path=repo/note.txt')), note);
     assert.equal(await stateOf(it.sandboxId), 'running');

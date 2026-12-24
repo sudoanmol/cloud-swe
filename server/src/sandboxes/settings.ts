@@ -1,11 +1,28 @@
 import type { Env } from '../env.ts';
+import type { WorkspaceProvider } from './store.ts';
 
-/** After a run ends, the provider stops the sandbox this long later, so a finished session frees its slot quickly. */
-export const IDLE_TTL_SECONDS = 600;
+/**
+ * After a run ends, the sandbox stops this long later. At E2B that is soon, so that a finished session frees its slot. Our
+ * own server puts a sandbox to sleep sooner when it needs the memory, so until then it may as well be awake.
+ */
+export const IDLE_TTL_SECONDS = { docker: 600, e2b: 600, vm: 3600 };
 
-export function sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS }: Pick<Env, 'KEEPALIVE_INTERVAL_SECONDS'>) {
+/** How long our own server keeps a sandbox nobody uses. It deletes them itself too (`sandbox-host/host/clean.go`). */
+const KEEP_DAYS = 30;
+
+export function sandboxTtls(
+  { KEEPALIVE_INTERVAL_SECONDS }: Pick<Env, 'KEEPALIVE_INTERVAL_SECONDS'>,
+  provider: WorkspaceProvider,
+) {
   // Three missed renewals before the provider stops a sandbox whose run is still going.
   const active = Math.ceil(KEEPALIVE_INTERVAL_SECONDS * 3);
+  const idle = IDLE_TTL_SECONDS[provider];
 
-  return { active, idle: Math.min(IDLE_TTL_SECONDS, active) };
+  // At our own server the two are apart: being idle never ends the time a run asked for.
+  return { active, idle: provider === 'vm' ? idle : Math.min(idle, active) };
 }
+
+export const deleteAfterMs = (
+  { SANDBOX_DELETE_AFTER_DAYS }: Pick<Env, 'SANDBOX_DELETE_AFTER_DAYS'>,
+  provider: WorkspaceProvider,
+) => (provider === 'vm' ? KEEP_DAYS : SANDBOX_DELETE_AFTER_DAYS) * 86_400_000;

@@ -64,12 +64,12 @@ func TestAnEarlierCallThatWaitsForRoom(t *testing.T) {
 	ended, end := context.WithCancel(context.Background())
 	end()
 	must(t, h.box(first).acquire(context.Background()))
-	if now, err := h.create(ended, first, "installation"); !errors.Is(err, errNoMemory) {
+	if now, err := h.create(ended, first, owner{"installation", "chat"}); !errors.Is(err, errNoMemory) {
 		t.Errorf("a second create answers %q, %v", now, err)
 	}
-	_, err := h.store.insert(first, "installation", false, time.Now(), time.Minute, time.Hour)
+	_, err := h.store.insert(first, owner{"installation", "chat"}, false, time.Now(), time.Minute, time.Hour)
 	must(t, err)
-	if now, err := h.create(ended, first, "installation"); now != starting || err != nil {
+	if now, err := h.create(ended, first, owner{"installation", "chat"}); now != starting || err != nil {
 		t.Errorf("while it is made, a second create answers %q, %v", now, err)
 	}
 	must(t, h.store.setState(first, stopped))
@@ -88,9 +88,9 @@ func TestOnlyASandboxHasASlot(t *testing.T) {
 
 func TestStoreKeepsIDsAndSlotsApart(t *testing.T) {
 	s, now := testStore(t), time.Now()
-	one, err := s.insert(first, "installation", false, now, time.Minute, time.Hour)
+	one, err := s.insert(first, owner{"installation", "chat"}, false, now, time.Minute, time.Hour)
 	must(t, err)
-	two, err := s.insert(second, "installation", false, now, time.Minute, time.Hour)
+	two, err := s.insert(second, owner{"installation", "chat"}, false, now, time.Minute, time.Hour)
 	must(t, err)
 	if one.slot == two.slot {
 		t.Fatal("two sandboxes share a slot")
@@ -126,7 +126,7 @@ func TestSleepIsRecordedOnlyWhileItsReasonHolds(t *testing.T) {
 		{"being deleted", -time.Minute, 0, asked, true, false},
 	} {
 		s := testStore(t)
-		_, err := s.insert(first, "installation", false, now, test.work, test.idle)
+		_, err := s.insert(first, owner{"installation", "chat"}, false, now, test.work, test.idle)
 		must(t, err)
 		must(t, s.setState(first, running))
 		if test.deleted {
@@ -144,7 +144,7 @@ func TestSleepIsRecordedOnlyWhileItsReasonHolds(t *testing.T) {
 
 func TestAnImageIsUsedOnce(t *testing.T) {
 	s, now := testStore(t), time.Now()
-	_, err := s.insert(first, "installation", false, now, 0, 0)
+	_, err := s.insert(first, owner{"installation", "chat"}, false, now, 0, 0)
 	must(t, err)
 	must(t, s.setState(first, running))
 	image, err := s.newImage(first)
@@ -221,7 +221,7 @@ func TestStepsWhenMemoryIsShort(t *testing.T) {
 func TestCallsAndSleepExcludeEachOther(t *testing.T) {
 	c := config{data: t.TempDir()}
 	h := &host{config: c, store: testStore(t), book: newRuleBook(nil), boxes: map[string]*box{}}
-	_, err := h.store.insert(first, "installation", false, time.Now(), 0, 0)
+	_, err := h.store.insert(first, owner{"installation", "chat"}, false, time.Now(), 0, 0)
 	must(t, err)
 	must(t, h.store.setState(first, running))
 
@@ -293,7 +293,7 @@ func testServer(t *testing.T) (*server, place) {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	c := config{data: dir}
 	h := &host{config: c, store: testStore(t), book: newRuleBook(map[string]rules{}), boxes: map[string]*box{}}
-	r, err := h.store.insert(first, "installation", false, time.Now(), time.Minute, time.Hour)
+	r, err := h.store.insert(first, owner{"installation", "chat"}, false, time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	must(t, h.store.setState(first, running))
 	s := newServer(c, testToken)
@@ -312,7 +312,7 @@ func call(s *server, method, path string, body io.Reader) *httptest.ResponseReco
 func TestRefusals(t *testing.T) {
 	s, _ := testServer(t)
 	h := s.host.Load()
-	_, err := h.store.insert(second, "installation", false, time.Now(), time.Minute, time.Hour)
+	_, err := h.store.insert(second, owner{"installation", "chat"}, false, time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	must(t, h.store.setState(second, stopped))
 	unknown := "00000000-0000-4000-8000-000000000009"
@@ -329,14 +329,14 @@ func TestRefusals(t *testing.T) {
 		{"POST", "/v1/sandboxes/" + second + "/renew", `{"idleSeconds":60}`, 409},
 		{"POST", "/v1/sandboxes/" + first + "/renew", `{"idleSeconds":0}`, 400},
 		// The source of a copy must be awake, and another sandbox.
-		{"POST", "/v1/sandboxes/" + second + "/copies", `{"id":"` + unknown + `","installationId":"installation"}`, 409},
-		{"POST", "/v1/sandboxes/" + first + "/copies", `{"id":"` + first + `","installationId":"installation"}`, 400},
+		{"POST", "/v1/sandboxes/" + second + "/copies", `{"id":"` + unknown + `","installationId":"installation","chat":"` + first + `"}`, 409},
+		{"POST", "/v1/sandboxes/" + first + "/copies", `{"id":"` + first + `","installationId":"installation","chat":"` + first + `"}`, 400},
 		{"GET", "/v1/sandboxes/" + second + "/ports/3000/", "", 409},
 		{"GET", "/v1/sandboxes/" + first + "/ports/70000/", "", 400},
 		{"PUT", "/v1/sandboxes/" + first + "/file?path=a&maxBytes=2", "abc", 413},
 		// Deleting what never existed succeeds, and a create that arrives after it makes nothing.
 		{"DELETE", "/v1/sandboxes/" + unknown, "", 200},
-		{"PUT", "/v1/sandboxes/" + unknown, `{"installationId":"installation"}`, 410},
+		{"PUT", "/v1/sandboxes/" + unknown, `{"installationId":"installation","chat":"` + first + `"}`, 410},
 	} {
 		if got := call(s, test.method, test.path, strings.NewReader(test.body)); got.Code != test.status {
 			t.Errorf("%s %s: %d %s, not %d", test.method, test.path, got.Code, got.Body, test.status)
@@ -451,7 +451,7 @@ func TestCleaning(t *testing.T) {
 	}
 
 	s := testStore(t)
-	r, err := s.insert(first, "installation", false, now, 0, 0)
+	r, err := s.insert(first, owner{"installation", "chat"}, false, now, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

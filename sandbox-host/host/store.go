@@ -24,9 +24,12 @@ const (
 	deleting state = "deleting"
 )
 
+// An owner is whose sandbox it is: the app server's installation, and the chat there.
+type owner struct{ installation, chat string }
+
 type record struct {
-	id           string
-	installation string
+	id string
+	owner
 	// Gives the sandbox its address, network device, user and folder, for as long as it exists.
 	slot         int
 	state        state
@@ -54,6 +57,8 @@ var migrations = []string{
 	`CREATE TABLE sandboxes (
 		id TEXT PRIMARY KEY,
 		installation TEXT NOT NULL,
+		-- For the log only.
+		chat TEXT NOT NULL,
 		slot INTEGER NOT NULL UNIQUE,
 		state TEXT NOT NULL CHECK (state IN ('creating', 'starting', 'running', 'stopped', 'deleting')),
 		created_at INTEGER NOT NULL,
@@ -109,13 +114,13 @@ func openStore(path string) (*store, error) {
 	return &store{db}, nil
 }
 
-const columns = `id, installation, slot, state, created_at, active_at, working_until, awake_until, idle_ms, next_image,
+const columns = `id, installation, chat, slot, state, created_at, active_at, working_until, awake_until, idle_ms, next_image,
 	used_image, image_kernel, started_at, held, copied`
 
 func scan(row interface{ Scan(...any) error }) (record, error) {
 	var r record
 	var created, active, working, awake, idle, started int64
-	err := row.Scan(&r.id, &r.installation, &r.slot, &r.state, &created, &active, &working, &awake, &idle, &r.nextImage,
+	err := row.Scan(&r.id, &r.installation, &r.chat, &r.slot, &r.state, &created, &active, &working, &awake, &idle, &r.nextImage,
 		&r.usedImage, &r.imageKernel, &started, &r.held, &r.copied)
 	r.createdAt, r.activeAt, r.startedAt = time.UnixMilli(created), time.UnixMilli(active), time.UnixMilli(started)
 	r.workingUntil, r.awakeUntil = time.UnixMilli(working), time.UnixMilli(awake)
@@ -157,7 +162,7 @@ func (s *store) all() ([]record, error) {
 }
 
 // insert records a new sandbox in the lowest free slot. Creates call it one at a time.
-func (s *store) insert(id, installation string, copied bool, now time.Time, working, idle time.Duration) (record, error) {
+func (s *store) insert(id string, of owner, copied bool, now time.Time, working, idle time.Duration) (record, error) {
 	records, err := s.all()
 	if err != nil {
 		return record{}, err
@@ -171,9 +176,9 @@ func (s *store) insert(id, installation string, copied bool, now time.Time, work
 	}
 	at, until := now.UnixMilli(), now.Add(working)
 	return scan(s.db.QueryRow(`INSERT INTO sandboxes
-		(id, installation, slot, state, created_at, active_at, started_at, working_until, awake_until, idle_ms, copied)
-		VALUES (?, ?, ?, 'creating', ?, ?, ?, ?, ?, ?, ?) RETURNING `+columns,
-		id, installation, slot, at, at, at, until.UnixMilli(), until.Add(idle).UnixMilli(), idle.Milliseconds(), copied))
+		(id, installation, chat, slot, state, created_at, active_at, started_at, working_until, awake_until, idle_ms, copied)
+		VALUES (?, ?, ?, ?, 'creating', ?, ?, ?, ?, ?, ?, ?) RETURNING `+columns,
+		id, of.installation, of.chat, slot, at, at, at, until.UnixMilli(), until.Add(idle).UnixMilli(), idle.Milliseconds(), copied))
 }
 
 // setState fails with errDeleted once a delete has begun: nothing undoes one.

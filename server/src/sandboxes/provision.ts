@@ -7,10 +7,11 @@ import { failure, logEvent, logFault, type Result, success } from '../lib/errors
 import { tracedWake } from '../telemetry.ts';
 import { WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
 import { openSandbox, provisionWorkspace, type Sandbox, waitForWorkspace } from './index.ts';
+import type { RoomLine } from './room.ts';
 import {
   adoptWorkspace,
   holdProvisioning,
-  holdsProvisioning,
+  heldProvisioning,
   installationId,
   readReplacement,
   readWorkspace,
@@ -19,12 +20,22 @@ import {
   sessionCreation,
   SessionCreation,
   WorkspaceEntry,
+  type WorkspaceProvider,
   writeReplacement,
 } from './store.ts';
 
-/** Whether MAX_SANDBOXES already run, by stored state only, so it costs no provider call. */
-export const atCapacity = (db: StateDb, env: Pick<Env, 'MAX_SANDBOXES'>, except?: string): boolean =>
-  runningCount(db, except) >= env.MAX_SANDBOXES;
+const idsOf = ({ sessionId, workspaceId }: SessionCreation) => ({ chat: sessionId, sandbox: workspaceId });
+
+/**
+ * Whether one more sandbox at `provider` would be over MAX_SANDBOXES, by stored state only, so it costs no provider call.
+ * Our own server decides by its memory, when it is asked.
+ */
+export const atCapacity = (
+  db: StateDb,
+  env: Pick<Env, 'MAX_SANDBOXES'>,
+  provider: WorkspaceProvider,
+  except?: string,
+): boolean => provider !== 'vm' && runningCount(db, except) >= env.MAX_SANDBOXES;
 
 export const newCreation = (
   intent: Pick<z.input<typeof SessionCreation>, 'request' | 'template' | 'model'>,
@@ -43,7 +54,7 @@ export const newCreation = (
  */
 export function admitReplacement(
   db: StateDb,
-  env: Pick<Env, 'MAX_SANDBOXES'>,
+  env: Pick<Env, 'MAX_SANDBOXES' | 'WORKSPACE_BACKEND'>,
   sessionId: string,
   oldWorkspaceId: string,
 ): SessionCreation | 'limit' | 'unavailable' {
@@ -52,12 +63,12 @@ export function admitReplacement(
 
     if (stored) return stored;
 
-    if (atCapacity(db, env)) return 'limit';
+    if (atCapacity(db, env, env.WORKSPACE_BACKEND)) return 'limit';
     const original = sessionCreation(db, sessionId);
 
     if (!original) return 'unavailable';
     const creation = newCreation(original, sessionId);
-    writeReplacement(db, oldWorkspaceId, creation);
+    writeReplacement(db, oldWorkspaceId, creation, env.WORKSPACE_BACKEND);
 
     return creation;
   });
@@ -67,8 +78,8 @@ export function admitReplacement(
 export type FirstSandbox = {
   /** Sets the new sandbox up, before anything else gets to use it. Called once for each. */
   prepare: (creation: SessionCreation, sandbox: Sandbox) => Promise<void>;
-  /** The sandbox is ready, or could not be made. */
-  settled: (sessionId: string) => void;
+  /** What the chat's clients see of its sandbox changed. */
+  changed: (sessionId: string) => void;
 };
 
 type Provisioned = Result<{ workspace: WorkspaceEntry; existed: boolean }>;
@@ -78,16 +89,18 @@ export class Provisioner {
   private readonly db: StateDb;
   private readonly env: Env;
   private readonly first: FirstSandbox;
+  private readonly room: RoomLine;
   // E2B has no idempotency key on create, and its list takes up to about half a second to show a new sandbox (measured).
   // So everyone who needs a chat's first sandbox shares one lookup and create, kept until the sandbox is set up.
   private readonly making = singleFlight<Result<WorkspaceEntry>>();
   // By workspace ID, until when a create that got no clear answer may still turn up at the provider.
   private readonly landing = new Map<string, number>();
 
-  constructor(db: StateDb, env: Env, first: FirstSandbox) {
+  constructor(db: StateDb, env: Env, first: FirstSandbox, room: RoomLine) {
     this.db = db;
     this.env = env;
     this.first = first;
+    this.room = room;
   }
 
   /** Whether a chat's first sandbox is being made or set up now. */
@@ -109,7 +122,7 @@ export class Provisioner {
     const joined = this.isMaking(workspaceId);
     const made = this.making.run(workspaceId, () => this.makeFirst(creation));
 
-    if (!joined) void made.then(() => this.first.settled(sessionId));
+    if (!joined) void made.then(() => this.first.changed(sessionId));
 
     return made;
   }
@@ -127,19 +140,25 @@ export class Provisioner {
       const provisioned = await this.provision(creation);
 
       if (!provisioned.ok) {
-        // The chat shows it only once something needs the sandbox.
-        logEvent('Sandbox not made', { sessionId: creation.sessionId, reason: provisioned.code });
+        // The chat shows it only once something needs the sandbox. The line for room logs its own waits.
+        if (provisioned.code !== 'sandbox_no_room')
+          logEvent('Sandbox not made', { ...idsOf(creation), reason: provisioned.code }, 'warn');
 
         return provisioned;
       }
 
       const { workspace, existed } = provisioned.value;
 
-      if (!existed) await this.first.prepare(creation, openSandbox(this.env, workspace));
+      if (existed) return success(workspace);
+
+      // One at E2B runs once it is made. Our own server may answer while the VM still starts.
+      if (workspace.provider === 'vm' && (await waitForWorkspace(this.env, workspace)) !== 'running')
+        return failure('sandbox_not_ready');
+      await this.first.prepare(creation, openSandbox(this.env, workspace));
 
       return success(workspace);
     } catch (error) {
-      logFault('Sandbox creation failed', error, creation.sessionId);
+      logFault('Sandbox creation failed', error, idsOf(creation));
 
       return failure('internal_error');
     }
@@ -151,7 +170,7 @@ export class Provisioner {
 
     if (!provisioned.ok) return provisioned;
     const { workspace, existed } = provisioned.value;
-    const state = await waitForWorkspace(this.env, workspace.sandboxId);
+    const state = await waitForWorkspace(this.env, workspace);
 
     if (state instanceof WorkspaceError) return failure(WORKSPACE_API_ERROR[state.reason]);
 
@@ -162,17 +181,21 @@ export class Provisioner {
   }
 
   /**
-   * Whether the sandbox has a slot, taking one if it can. A retry after a definite refusal holds none, and one a day
-   * later has a hold that no longer counts. Either way it must win a slot again, like a new creation.
+   * The provider where the sandbox has a slot, taking one if it can. A retry after a definite refusal holds none, and one
+   * a day later has a hold that no longer counts. Either way it must win a slot again, like a new creation, and then it is
+   * made where new ones are.
    */
-  holdSlot(workspaceId: string): boolean {
+  holdSlot(workspaceId: string): WorkspaceProvider | undefined {
     return this.db.transaction(() => {
-      if (holdsProvisioning(this.db, workspaceId)) return true;
+      const held = heldProvisioning(this.db, workspaceId);
 
-      if (atCapacity(this.db, this.env)) return false;
-      holdProvisioning(this.db, workspaceId);
+      if (held) return held;
+      const provider = this.env.WORKSPACE_BACKEND;
 
-      return true;
+      if (atCapacity(this.db, this.env, provider)) return undefined;
+      holdProvisioning(this.db, workspaceId, provider);
+
+      return provider;
     });
   }
 
@@ -193,34 +216,51 @@ export class Provisioner {
   private async create(creation: SessionCreation): Promise<Provisioned> {
     const { workspaceId, sessionId } = creation;
 
-    if (!this.holdSlot(workspaceId)) return failure('sandbox_limit_reached', { limit: this.env.MAX_SANDBOXES });
+    const provider = this.holdSlot(workspaceId);
+
+    if (!provider) return failure('sandbox_limit_reached', { limit: this.env.MAX_SANDBOXES });
+
+    // An earlier create may still have made it, and then it keeps its hold.
+    if (provider === 'vm' && !this.room.mayAsk(workspaceId))
+      return this.landing.has(workspaceId) ? failure('sandbox_no_room') : this.noneMade(workspaceId, 'no_room');
     const wait = (this.landing.get(workspaceId) ?? 0) - Date.now();
 
     if (wait > 0) await Bun.sleep(wait);
     this.landing.delete(workspaceId);
-    const sandboxId = await provisionWorkspace(this.env, creation, installationId(this.db));
+    const since = Date.now();
+    const sandboxId = await provisionWorkspace(this.env, provider, creation, installationId(this.db));
 
     if (sandboxId instanceof WorkspaceError) {
+      const { reason } = sandboxId;
+
       // Only a definite refusal proves nothing was created. Any other failure may have made a sandbox, so it keeps
       // holding a slot until the retry window closes.
-      if (sandboxId.reason === 'refused' || sandboxId.reason === 'configuration')
-        releaseProvisioning(this.db, workspaceId);
-      else this.mayLand(workspaceId);
+      if (reason === 'refused' || reason === 'configuration' || reason === 'no_room')
+        return this.noneMade(workspaceId, reason);
+      this.mayLand(workspaceId);
 
-      return failure(WORKSPACE_API_ERROR[sandboxId.reason]);
+      return failure(WORKSPACE_API_ERROR[reason]);
     }
 
     const workspace = WorkspaceEntry.parse({
       id: workspaceId,
       sessionId,
-      provider: this.env.WORKSPACE_BACKEND,
+      provider,
       sandboxId,
       state: 'running',
       lastActiveAt: new Date().toISOString(),
     });
 
     adoptWorkspace(this.db, workspace);
+    logEvent('Sandbox made', { ...idsOf(creation), provider, ms: Date.now() - since });
 
     return success({ workspace, existed: false });
+  }
+
+  /** Gives back the slot of a sandbox that was certainly not made. */
+  private noneMade(workspaceId: string, reason: 'refused' | 'configuration' | 'no_room') {
+    releaseProvisioning(this.db, workspaceId);
+
+    return failure(WORKSPACE_API_ERROR[reason]);
   }
 }

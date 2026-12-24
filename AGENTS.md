@@ -1,6 +1,6 @@
 # AGENTS.md
 
-A personal coding agent: a Bun server that runs one agent per chat, each in its own E2B sandbox, and a native iPhone app.
+A personal coding agent: a Bun server that runs one agent per chat, each in its own sandbox, and a native iPhone app.
 
 ## Where things are
 
@@ -15,6 +15,8 @@ A personal coding agent: a Bun server that runs one agent per chat, each in its 
 | [`docs/decisions.md`](docs/decisions.md)       | What was decided, why, and the owner's words                       | Before you propose or change a design              |
 
 Open a folder's rules yourself: not every tool loads them for you.
+
+**Something went wrong in a chat?** Start with `deploy/logs.sh <app server> [<sandbox server>] <chat's ID>`: what happened to it, in order of time, from both servers. Without an ID it shows the last hour. [What each event means](docs/architecture.md#logs).
 
 ## Keeping the docs true
 
@@ -43,12 +45,12 @@ Open a folder's rules yourself: not every tool loads them for you.
 Never cross these.
 
 - **No platform credentials in a sandbox:** no Git or model credential enters its files, env vars, commands or template. Normal secrets from the session's chosen environment may. Sessions run on API keys, so no Claude credential enters a sandbox.
-- **Network-secret values never enter a sandbox:** the sandbox holds only placeholders, and E2B sets the real header outside it, from rules the server sends. A value never goes into a command, a file or a log.
+- **Network-secret values never enter a sandbox:** the sandbox holds only placeholders, and E2B or our own sandbox server sets the real header outside it, from rules the server sends. A value never goes into a command, a file or a log.
 - **No blind re-execution:** an unknown command outcome is not success. A replayed shell tool may reattach to its saved job by ID, which is why the `bash` wrapper is `replay: 'safe'`; it must never run the command again. Never rerun a command because a request failed.
 - **One authority per engine session:** never let two runtimes drive the same conversation. Two servers must never share a data folder, so never point a local one at the data of one that is deployed.
 - **Keys stay put:** no API returns a stored key, keys are encrypted in the database, and no platform credential or network secret reaches a log, a result or a transcript. Normal secrets are visible to the agent, so they may.
 - **The server has no public address** (21 Dec, the owner chose "Leave it out"): it listens on loopback, and only `tailscale serve` puts it on the tailnet. Never add a Funnel, a tunnel or a listener on another interface.
-- **Real sandboxes cost money:** `bun run test --e2b` is billed, at cents a run. Docker is enough for most changes. Run live tests only when the user asks, and list what's left afterwards. Suggest one when a change could pass in Docker and still break on a cloud sandbox: GitHub access, header rules, the template, the model path, other network hops or provider behavior. Never create snapshots automatically.
+- **Real sandboxes cost money:** `bun run test --e2b` is billed, at cents a run. Docker is enough for most changes. Run live tests only when the user asks, and list what's left afterwards. Suggest one when a change could pass in Docker and still break on a cloud sandbox: GitHub access, header rules, the template, the model path, other network hops or provider behavior. Never create E2B snapshots automatically.
 - **Real test chats run on Sonnet** (now 5.6; 12 Dec: "Use sonnet from now on for your testing", "Dont switch models mid chat btw"): pick Sonnet 5.6 in New chat, and never change the model inside a chat that has started. Archive each test chat afterwards and say which.
 - **Never run `docker compose` directly for tests:** it reads the root `.env`, whose real keys send tests to a billed account. Use `bun run test`, with file names after it to run only those. If tests reached E2B, list the account's sandboxes and report what's left.
 

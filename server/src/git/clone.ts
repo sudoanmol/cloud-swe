@@ -2,7 +2,6 @@ import { defaultRepoPath, type InitialRepo } from '@cloud-swe/protocol/git';
 import type { z } from 'zod';
 
 import type { GitIdentity } from '../account/github.ts';
-import { syncSandbox } from '../environments/sync.ts';
 import { learnFirstRepo } from '../guidance/repo-files.ts';
 import type { StoredRepo, StoredRepos } from '../harness/session-store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
@@ -104,7 +103,8 @@ export const initialRepos = (repo: Repo | undefined, start?: StoredRepo['start']
   repo ? { baseUrl: repo.url, repos: [{ url: repo.url, path: directory(repo), start }] } : { baseUrl: null, repos: [] };
 
 /**
- * The clone in a chat's new sandbox, started before any tool gets that sandbox. It is a detached, unreconciled command,
+ * The clone in a chat's new sandbox, started before any tool gets that sandbox, and once it has the GitHub App's token,
+ * which a private repository needs. It is a detached, unreconciled command,
  * because no tool call waits for it: if it does not finish, the agent's git_clone is idempotent and completes it. What the
  * repository tells the agent is read once it is there, until `closing` aborts.
  */
@@ -116,9 +116,6 @@ export async function startInitialClone(
 ): Promise<void> {
   try {
     const clone = await prepareClone(host, sandbox, { url: repo.url, path: directory(repo), branch: repo.branch });
-    // A private repository needs the GitHub App's token in place first.
-    await syncSandbox(host, sandbox);
-
     await sandbox.dispatch(`cd ${quote(clone.root)}\n${clone.script}`, AbortSignal.timeout(10_000));
     void learnFirstRepo(host.store, sandbox, directory(repo), closing);
   } catch {

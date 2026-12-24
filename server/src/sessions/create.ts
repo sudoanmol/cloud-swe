@@ -14,7 +14,7 @@ import { Transcript } from '../harness/store.ts';
 import { adopt, type Delegated, type NewTask, send, silenced } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
-import { providerConfigured } from '../sandboxes/index.ts';
+import { configuredProviders } from '../sandboxes/index.ts';
 import { atCapacity, newCreation } from '../sandboxes/provision.ts';
 import { readCreation, SessionCreation, sessionCreation, writeCreation } from '../sandboxes/store.ts';
 import type { Services } from '../services.ts';
@@ -50,13 +50,15 @@ function admitCreation(db: StateDb, env: Env, request: CreateSessionRequest): Re
     const effort = model.effort ?? nearestEffort(model, DEFAULT_EFFORT);
 
     // The only product limit. Workspaces.admit corrected the stored count against the provider first if it looked full.
-    if (atCapacity(db, env)) return failure('sandbox_limit_reached', { limit: env.MAX_SANDBOXES });
+    if (atCapacity(db, env, env.WORKSPACE_BACKEND))
+      return failure('sandbox_limit_reached', { limit: env.MAX_SANDBOXES });
 
-    if (!providerConfigured(env)) return failure('sandbox_not_configured');
+    // One that could never have a sandbox is refused.
+    if (!configuredProviders(env).includes(env.WORKSPACE_BACKEND)) return failure('sandbox_not_configured');
 
     const creation = newCreation({ request, template, model: { ...model, effort } }, crypto.randomUUID());
 
-    writeCreation(db, creation);
+    writeCreation(db, creation, env.WORKSPACE_BACKEND);
 
     return success({ creation, replay: false });
   });
@@ -120,7 +122,7 @@ export async function createSubagent(
   if (made) return made.deleted ? failure('session_not_found') : launch(db, sessions, made.creation);
 
   // Before the parent's sandbox is woken for it. The admission below looks again.
-  if (await workspaces.admit(() => atCapacity(db, env)))
+  if (await workspaces.admit(() => atCapacity(db, env, env.WORKSPACE_BACKEND)))
     return failure('sandbox_limit_reached', { limit: env.MAX_SANDBOXES });
   const packed = await packBase();
 

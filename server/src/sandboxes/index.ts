@@ -2,76 +2,96 @@ import { posix } from 'node:path';
 
 import { type Duration, Effect } from 'effect';
 
+import { logCallFailed } from '../lib/errors.ts';
 import { docker } from './docker.ts';
 import { e2b } from './e2b.ts';
 import { WorkspaceError } from './errors.ts';
-import type { ListedSandbox, Provider, ProviderEnv, ProviderKeys, SandboxApi, WorkspaceState } from './provider.ts';
-import type { SessionCreation, WorkspaceEntry } from './store.ts';
+import type { ListedSandbox, Provider, ProviderKeys, SandboxApi, WorkspaceState } from './provider.ts';
+import type { SessionCreation, WorkspaceEntry, WorkspaceProvider } from './store.ts';
 import { vm } from './vm.ts';
 
-const PROVIDERS = { docker, e2b, vm } satisfies Record<ProviderEnv['WORKSPACE_BACKEND'], Provider>;
+const PROVIDERS = { docker, e2b, vm } satisfies Record<WorkspaceProvider, Provider>;
 
-/** Whether the server has what it needs to ask its provider for a sandbox, so a chat that could never have one is refused. */
-export const providerConfigured = (env: ProviderEnv): boolean =>
-  ({
-    docker: Boolean(env.DOCKER_SANDBOX_URL && env.DOCKER_SANDBOX_TOKEN),
-    e2b: Boolean(env.E2B_API_KEY),
-    vm: Boolean(env.SANDBOX_HOST_URL && env.SANDBOX_HOST_TOKEN),
-  })[env.WORKSPACE_BACKEND];
+/** The providers the server has what it needs to ask for a sandbox. New ones are made at `WORKSPACE_BACKEND`. */
+export const configuredProviders = (env: ProviderKeys): WorkspaceProvider[] => [
+  ...(env.DOCKER_SANDBOX_URL && env.DOCKER_SANDBOX_TOKEN ? (['docker'] as const) : []),
+  ...(env.E2B_API_KEY ? (['e2b'] as const) : []),
+  ...(env.SANDBOX_HOST_URL && env.SANDBOX_HOST_TOKEN ? (['vm'] as const) : []),
+];
 
-/** One call to the configured provider: its answer, or why there is none within `timeout`. */
+/** A sandbox where it was made, which need not be where new ones are. The rest is for the log. */
+type Made = Pick<WorkspaceEntry, 'provider' | 'sandboxId'> & Partial<Pick<WorkspaceEntry, 'id' | 'sessionId'>>;
+
+/** One call to a provider: its answer, or why there is none within `timeout`. */
 const call = <A>(
-  env: ProviderEnv,
+  { provider, id, sessionId }: Omit<Made, 'sandboxId'>,
   timeout: Duration.Input,
   run: (provider: Provider, signal: AbortSignal) => Promise<A>,
 ): Promise<A | WorkspaceError> =>
-  Effect.tryPromise({ try: (signal) => run(PROVIDERS[env.WORKSPACE_BACKEND], signal), catch: (error) => error }).pipe(
+  Effect.tryPromise({ try: (signal) => run(PROVIDERS[provider], signal), catch: (error) => error }).pipe(
     Effect.timeout(timeout),
-    Effect.catch((error) =>
-      Effect.succeed(error instanceof WorkspaceError ? error : new WorkspaceError('unavailable')),
-    ),
+    Effect.catch((error) => {
+      const failed = error instanceof WorkspaceError ? error : new WorkspaceError('unavailable');
+      // A lack of room is an answer, which whoever waits for it logs.
+      if (failed.reason !== 'no_room')
+        logCallFailed(provider, { chat: sessionId, sandbox: id, reason: failed.reason, status: failed.status });
+
+      return Effect.succeed(failed);
+    }),
     Effect.runPromise,
   );
 
 /**
- * Creates the creation's sandbox, unless an earlier try made it and only its answer was lost: E2B has no idempotency
- * key. The sandbox is stamped with `installationId`, this installation's own ID, which is all the orphan sweep ever
+ * Creates the creation's sandbox at `at`, unless an earlier try made it and only its answer was lost: E2B has no
+ * idempotency key. The sandbox is stamped with `installationId`, this installation's own ID, which is all the orphan sweep ever
  * lists by.
  */
-export async function provisionWorkspace(env: ProviderEnv, creation: SessionCreation, installationId: string) {
-  const known = await call(env, '5 seconds', (provider, signal) => provider.recover(env, creation, signal));
+export async function provisionWorkspace(
+  env: ProviderKeys,
+  at: WorkspaceProvider,
+  creation: SessionCreation,
+  installationId: string,
+) {
+  const made = { provider: at, id: creation.workspaceId, sessionId: creation.sessionId };
+  const known = await call(made, '5 seconds', (provider, signal) => provider.recover(env, creation, signal));
 
-  return known ?? call(env, '30 seconds', (provider, signal) => provider.create(env, creation, installationId, signal));
+  return (
+    known ?? call(made, '30 seconds', (provider, signal) => provider.create(env, creation, installationId, signal))
+  );
 }
 
 /**
- * Every sandbox stamped with this installation's ID, across all pages, or a failure: never part of the list. The stamp is
+ * Every sandbox at a provider stamped with this installation's ID, across all pages, or a failure: never part of the list. The stamp is
  * checked here as well, so a provider that ignored the filter can't hand the sweep another installation's sandboxes.
  */
-export const listSandboxes = (env: ProviderEnv, installationId: string): Promise<ListedSandbox[] | WorkspaceError> =>
-  call(env, '30 seconds', async (provider, signal) =>
+export const listSandboxes = (
+  env: ProviderKeys,
+  at: WorkspaceProvider,
+  installationId: string,
+): Promise<ListedSandbox[] | WorkspaceError> =>
+  call({ provider: at }, '30 seconds', async (provider, signal) =>
     // A start time that doesn't parse can't be shown old enough, so that sandbox is left alone.
     (await provider.list(env, installationId, signal)).filter(
       (sandbox) => sandbox.installationId === installationId && Number.isFinite(sandbox.startedAt),
     ),
   );
 
-export const inspectWorkspace = (env: ProviderEnv, sandboxId: string): Promise<WorkspaceState | WorkspaceError> =>
-  call(env, '5 seconds', (provider, signal) => provider.inspect(env, sandboxId, signal));
+export const inspectWorkspace = (env: ProviderKeys, made: Made): Promise<WorkspaceState | WorkspaceError> =>
+  call(made, '5 seconds', (provider, signal) => provider.inspect(env, made.sandboxId, signal));
 
-export const renewWorkspace = (env: ProviderEnv, sandboxId: string, ttlSeconds: number) =>
-  call(env, '10 seconds', (provider, signal) => provider.renew(env, sandboxId, ttlSeconds, signal));
+export const renewWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number) =>
+  call(made, '10 seconds', (provider, signal) => provider.renew(env, made.sandboxId, ttlSeconds, signal));
 
-export const resumeWorkspace = (env: ProviderEnv, sandboxId: string, ttlSeconds: number) =>
-  call(env, '30 seconds', (provider, signal) => provider.resume(env, sandboxId, ttlSeconds, signal));
+export const resumeWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number) =>
+  call(made, '30 seconds', (provider, signal) => provider.resume(env, made.sandboxId, ttlSeconds, signal));
 
-export const deleteWorkspace = (env: ProviderEnv, sandboxId: string) =>
-  call(env, '30 seconds', (provider, signal) => provider.delete(env, sandboxId, signal));
+export const deleteWorkspace = (env: ProviderKeys, made: Made) =>
+  call(made, '30 seconds', (provider, signal) => provider.delete(env, made.sandboxId, signal));
 
 /** Inspects until the state leaves `starting`; after 30 inspections it gives up and reports the last state it saw. */
-export async function waitForWorkspace(env: ProviderEnv, sandboxId: string): Promise<WorkspaceState | WorkspaceError> {
+export async function waitForWorkspace(env: ProviderKeys, made: Made): Promise<WorkspaceState | WorkspaceError> {
   for (let looks = 1; ; looks++) {
-    const state = await inspectWorkspace(env, sandboxId);
+    const state = await inspectWorkspace(env, made);
 
     if (state !== 'starting' || looks === 30) return state;
     await Bun.sleep(2_000);
@@ -96,7 +116,7 @@ async function findRoot(api: SandboxApi): Promise<string> {
   return path.replace(/(.)\/$/, '$1');
 }
 
-/** Reaches the sandbox a stored entry names, whose provider may not be the one configured now. */
+/** Reaches the sandbox a stored entry names, at the provider it was made at. */
 export function openSandbox(
   env: ProviderKeys,
   { id, provider, sandboxId }: Pick<WorkspaceEntry, 'id' | 'provider' | 'sandboxId'>,

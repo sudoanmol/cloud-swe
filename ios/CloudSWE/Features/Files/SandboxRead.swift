@@ -57,7 +57,7 @@ nonisolated enum SandboxReadState: Equatable {
 nonisolated enum SandboxFailure {
     /// A read never brings the sandbox back, a message does, so there is nothing to try again.
     case deleted
-    /// Too many sandboxes are running to wake this one.
+    /// Too many sandboxes are running to wake this one, or they need all the memory.
     case limit
     case unreachable
     /// What was asked for isn't there, so trying again changes nothing.
@@ -68,7 +68,7 @@ nonisolated enum SandboxFailure {
     init(_ error: ServiceError) {
         switch error.code {
         case .sandboxDeleted: self = .deleted
-        case .sandboxLimitReached: self = .limit
+        case .sandboxLimitReached, .sandboxNoRoom: self = .limit
         case .sandboxUnreachable: self = .unreachable
         case .pathNotFound, .repoNotFound, .refNotFound: self = .notFound
         default: self = .other

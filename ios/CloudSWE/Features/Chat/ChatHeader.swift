@@ -13,19 +13,19 @@ nonisolated struct ChatHeaderStatus: Hashable, Sendable {
         self.init(
             title: session.title, repository: (session.repos.first(where: \.base) ?? session.repos.first)?.path,
             run: session.run, needsYou: !session.pendingRequests.isEmpty, holdsUncertainTool: holdsUncertainTool,
-            isStarting: session.workspace.state.known == .starting, isArchived: session.archivedAt != nil)
+            sandbox: session.workspace.state.known, isArchived: session.archivedAt != nil)
     }
 
     /// The chat as its row in the list last said, for the header while the chat itself is on its way.
     init(listed: SessionSummary) {
         self.init(
             title: listed.title, repository: listed.baseRepo?.name, run: listed.run, needsYou: listed.needsYou,
-            holdsUncertainTool: false, isStarting: false, isArchived: listed.archivedAt != nil)
+            holdsUncertainTool: false, sandbox: nil, isArchived: listed.archivedAt != nil)
     }
 
     private init(
-        title: String?, repository: String?, run: RunState, needsYou: Bool, holdsUncertainTool: Bool, isStarting: Bool,
-        isArchived: Bool
+        title: String?, repository: String?, run: RunState, needsYou: Bool, holdsUncertainTool: Bool,
+        sandbox: Workspace.State?, isArchived: Bool
     ) {
         self.title = title ?? "New chat"
         switch run {
@@ -39,8 +39,10 @@ nonisolated struct ChatHeaderStatus: Hashable, Sendable {
             (word, tone) = ("Checking", .needsYou)
         case .retrying:
             (word, tone) = ("Retrying", .needsYou)
-        case .running where isStarting:
+        case .running where sandbox == .starting:
             (word, tone) = ("Starting", .running)
+        case .running where sandbox == .waiting:
+            (word, tone) = ("Waiting for room", .running)
         case .running:
             (word, tone) = ("Running", .running)
         case .cancelling:

@@ -48,8 +48,8 @@ const made: string[] = [];
 async function create(installationId: string = crypto.randomUUID()) {
   const creation = newCreation();
   made.push(creation.workspaceId);
-  const sandboxId = await run(provisionWorkspace(env, creation, installationId));
-  assert.equal(await run(waitForWorkspace(env, sandboxId)), 'running');
+  const sandboxId = await run(provisionWorkspace(env, 'vm', creation, installationId));
+  assert.equal(await run(waitForWorkspace(env, { provider: 'vm', sandboxId })), 'running');
 
   return { creation, sandboxId, sandbox: openSandbox(env, { id: creation.workspaceId, provider: 'vm', sandboxId }) };
 }
@@ -70,7 +70,7 @@ before(async () => {
 
 /** Deletes all but the first few. */
 async function deleteMade(keep: number) {
-  for (const id of made.splice(keep)) await run(deleteWorkspace(env, id));
+  for (const id of made.splice(keep)) await run(deleteWorkspace(env, { provider: 'vm', sandboxId: id }));
 }
 
 afterEach(() => deleteMade(1));
@@ -80,17 +80,21 @@ test('the VM adapter passes the shared checks', { skip: !live, timeout: 300_000 
   const installationId = crypto.randomUUID();
   const { creation, sandboxId, sandbox: own } = await create(installationId);
 
-  assert.equal(await run(provisionWorkspace(env, creation, installationId)), sandboxId, 'a lost create is recovered');
-  await checkSandboxListing(env, installationId, sandboxId);
+  assert.equal(
+    await run(provisionWorkspace(env, 'vm', creation, installationId)),
+    sandboxId,
+    'a lost create is recovered',
+  );
+  await checkSandboxListing(env, 'vm', installationId, sandboxId);
   await checkSandboxAdapter(own);
   assert.equal((await own.info('.', signal())).path, '/home/user', 'commands and files run as the unprivileged user');
 
-  await run(deleteWorkspace(env, sandboxId));
-  await checkDeleteGone(env, sandboxId);
-  await assert.rejects(run(resumeWorkspace(env, sandboxId, 300)), { reason: 'expired' });
+  await run(deleteWorkspace(env, { provider: 'vm', sandboxId }));
+  await checkDeleteGone(env, { provider: 'vm', sandboxId });
+  await assert.rejects(run(resumeWorkspace(env, { provider: 'vm', sandboxId }, 300)), { reason: 'expired' });
   await assert.rejects(own.readText('/tmp/anything', signal()), { code: 'not_found' });
   // A create that arrives after its delete, as a late one can, makes nothing.
-  await assert.rejects(run(provisionWorkspace(env, creation, installationId)), { reason: 'refused' });
+  await assert.rejects(run(provisionWorkspace(env, 'vm', creation, installationId)), { reason: 'refused' });
 });
 
 test('the image has the tools and the kernel sessions need', { skip: !live, timeout: 300_000 }, async () => {
@@ -136,12 +140,16 @@ test('a command and a browser go on after a sleep', { skip: !live, timeout: 300_
 
   for (let round = 0; round < 2; round++) {
     assert.equal((await pause(sandboxId)).state, 'stopped');
-    assert.equal(await run(inspectWorkspace(env, sandboxId)), 'stopped');
+    assert.equal(await run(inspectWorkspace(env, { provider: 'vm', sandboxId })), 'stopped');
     await assert.rejects(own.info('.', signal()), 'reading it neither works nor wakes it');
-    await assert.rejects(run(renewWorkspace(env, sandboxId, 300)));
-    assert.equal(await run(inspectWorkspace(env, sandboxId)), 'stopped', 'a failed renewal is not a deletion');
-    await run(resumeWorkspace(env, sandboxId, 300));
-    assert.equal(await run(inspectWorkspace(env, sandboxId)), 'running');
+    await assert.rejects(run(renewWorkspace(env, { provider: 'vm', sandboxId }, 300)));
+    assert.equal(
+      await run(inspectWorkspace(env, { provider: 'vm', sandboxId })),
+      'stopped',
+      'a failed renewal is not a deletion',
+    );
+    await run(resumeWorkspace(env, { provider: 'vm', sandboxId }, 300));
+    assert.equal(await run(inspectWorkspace(env, { provider: 'vm', sandboxId })), 'running');
   }
 
   const done = await commandExited(own, ticking);
@@ -154,8 +162,8 @@ test('a command and a browser go on after a sleep', { skip: !live, timeout: 300_
 test('a sandbox sleeps when its work and its idle time are over', { skip: !live, timeout: 300_000 }, async () => {
   const { sandboxId } = await create();
   // The working mark outlives any idle time.
-  await run(resumeWorkspace(env, sandboxId, 12));
-  await run(renewWorkspace(env, sandboxId, 1));
+  await run(resumeWorkspace(env, { provider: 'vm', sandboxId }, 12));
+  await run(renewWorkspace(env, { provider: 'vm', sandboxId }, 1));
   await delay(8000);
   assert.equal(await stateOf(sandboxId), 'running', 'a renewal never ends the working mark');
   await waitFor(
@@ -163,7 +171,7 @@ test('a sandbox sleeps when its work and its idle time are over', { skip: !live,
     (state) => state === 'stopped',
     90_000,
   );
-  await checkDeletePaused(env, sandboxId);
+  await checkDeletePaused(env, { provider: 'vm', sandboxId });
 });
 
 test('a copy has the files and nothing of what runs', { skip: !live, timeout: 300_000 }, async () => {
@@ -196,9 +204,9 @@ test('a copy has the files and nothing of what runs', { skip: !live, timeout: 30
     20_000,
   );
 
-  const to = newCreation().workspaceId;
+  const { workspaceId: to, sessionId: chat } = newCreation();
   made.push(to);
-  const request = { from, to, installationId: crypto.randomUUID(), repositories: ['/home/user/repo'] };
+  const request = { from, to, installationId: crypto.randomUUID(), chat, repositories: ['/home/user/repo'] };
   await copySandbox(env, request, AbortSignal.timeout(60_000));
   const child = openSandbox(env, { id: to, provider: 'vm', sandboxId: to });
 
@@ -234,7 +242,7 @@ test('a copy has the files and nothing of what runs', { skip: !live, timeout: 30
   await assert.rejects(copySandbox(env, { ...request, from: to, to: crypto.randomUUID() }, signal()), {
     reason: 'refused',
   });
-  await run(resumeWorkspace(env, to, 300));
+  await run(resumeWorkspace(env, { provider: 'vm', sandboxId: to }, 300));
   assert.equal(await sh(child, 'cat only-here'), 'child');
 });
 

@@ -49,7 +49,7 @@ export class Services {
 
     this.workspaces = new Workspaces(this.db, env, {
       prepare: (creation, sandbox) => this.sessions.prepareSandbox(creation, sandbox),
-      settled: (sessionId) => this.sessions.sandboxSettled(sessionId),
+      changed: (sessionId) => this.sessions.sandboxChanged(sessionId),
     });
 
     this.sessions = new Sessions(this);

@@ -1,6 +1,6 @@
 # cloud-swe
 
-A personal coding agent you can run from anywhere. Each chat is an agent on a small server of your own, with an E2B sandbox to itself, and you follow and steer it from a native iPhone app.
+A personal coding agent you can run from anywhere. Each chat is an agent on a small server of your own, with a sandbox to itself, and you follow and steer it from a native iPhone app.
 
 ```mermaid
 flowchart TD
@@ -8,14 +8,14 @@ flowchart TD
     Server["Your server, one Bun process<br/>sign-in, API, one agent loop per chat"]
     Disk["SQLite and image files<br/>chats, history, encrypted keys"]
     Models["Anthropic, Google or OpenAI"]
-    Sandbox["E2B sandbox, one per chat"]
+    Sandbox["A sandbox per chat<br/>at E2B or on a server of your own"]
     GitHub["GitHub"]
 
     Client -- "HTTPS and live stream, over Tailscale only" --> Server
     Server --> Disk
     Server -- "model calls" --> Models
     Server -- "files and commands" --> Sandbox
-    Sandbox -- "Git and gh; E2B adds the token on the way out" --> GitHub
+    Sandbox -- "Git and gh; the token is added on the way out" --> GitHub
 ```
 
 It is one person's server: one GitHub account can sign in, and every device signed in sees the same chats.
@@ -26,7 +26,9 @@ It is one person's server: one GitHub account can sign in, and every device sign
    - Callback URL: `<APP_URL>/v1/auth/callback/github`. Leave "Request user authorization during installation" off, and the webhook off.
    - Repository permissions: Contents and Pull requests read and write. Add what else agents should reach with `gh`, such as Issues or Actions.
    - Nothing an agent does on GitHub asks you first. These permissions, the repositories you pick and your branch rules are the only limits, so put a ruleset on `main`.
-2. **An E2B account.** Build the sandbox template once: `bun run --cwd server e2b:template`.
+2. **Somewhere to run sandboxes,** one of:
+   - An E2B account. Build the sandbox template once: `bun run --cwd server e2b:template`.
+   - A physical Linux machine of your own: [`sandbox-host/deploy/README.md`](sandbox-host/deploy/README.md).
 3. **The settings,** described in [`.env.example`](.env.example). Copy it to `.env` for a local server (`bun install`, then `bun run dev`), or follow [`deploy/README.md`](deploy/README.md) for a real one.
 4. **The app:** [`ios/AGENTS.md`](ios/AGENTS.md) says how to build it and put it on a phone.
 

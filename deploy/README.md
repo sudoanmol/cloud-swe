@@ -16,7 +16,7 @@ It sends the commit to `/opt/cloud-swe/releases/<commit>`, installs the Bun vers
 The first run stops before starting anything, because the settings below don't exist yet. Create them, then deploy again.
 
 - **Address:** `https://<machine>.<tailnet>.ts.net:8787`, on the tailnet only. Funnel can't make this port public.
-- **Log:** `ssh my-server sudo journalctl -u cloud-swe -f`
+- **Log:** `deploy/logs.sh my-server` shows the last hour, and more with its options.
 - **Stop, start:** `ssh my-server sudo systemctl stop cloud-swe`, then `start`
 - **The app:** put the address in `ios/.server-url`, which Git ignores, and run `ios/scripts/install-on-phone.sh`.
 
@@ -30,6 +30,18 @@ Two files on the server, owned by root with mode 600. systemd reads them; the se
 | `/etc/cloud-swe-backup.env` | `RESTIC_REPOSITORY` (for Cloudflare R2, `s3:https://<account ID>.r2.cloudflarestorage.com/<private bucket>`), `RESTIC_PASSWORD`, and the `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` of a token for that bucket alone. Without this file nothing is backed up |
 
 `MASTER_KEY` and `RESTIC_PASSWORD` are in no backup, so keep a copy of both in a password manager. After a change, restart: `ssh my-server sudo systemctl restart cloud-swe`. The GitHub App needs `<APP_URL>/v1/auth/callback/github` on its list of callback URLs.
+
+## Sandboxes on a server of your own
+
+[`sandbox-host/deploy/README.md`](../sandbox-host/deploy/README.md) sets one up. This server may not reach the tailnet, so allow that one address, as root, and restart:
+
+```sh
+mkdir -p /etc/systemd/system/cloud-swe.service.d
+printf '[Service]\nIPAddressAllow=%s\n' <its Tailscale IP> >/etc/systemd/system/cloud-swe.service.d/sandboxes.conf
+systemctl daemon-reload && systemctl restart cloud-swe
+```
+
+`WORKSPACE_BACKEND` in the settings says where new sandboxes go. Chats keep the sandbox they have, so it can be changed back and forth.
 
 ## Your own skills
 

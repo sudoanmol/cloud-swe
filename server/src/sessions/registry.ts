@@ -6,7 +6,8 @@ import type { Session } from '@cloud-swe/protocol';
 import { SessionStore } from '../harness/session-store.ts';
 import type { Delegated, NewTask, Threads } from '../harness/threads.ts';
 import { attachmentsRoot } from '../images/attachments.ts';
-import { logFault, type Result } from '../lib/errors.ts';
+import { logEvent, logFault, type Result } from '../lib/errors.ts';
+import { Job } from '../lib/job.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import type { SessionCreation } from '../sandboxes/store.ts';
 import type { Services } from '../services.ts';
@@ -14,12 +15,22 @@ import { SessionController } from './controller.ts';
 import { createSubagent } from './create.ts';
 import { knownSecrets } from './session-host.ts';
 
+const KEY_PUSH_RETRY_MS = 30_000;
+
 export class Sessions implements Threads {
   private readonly deps: Services;
   private readonly controllers = new Map<string, SessionController>();
+  private readonly keyPush: Job;
 
   constructor(deps: Services) {
     this.deps = deps;
+    this.keyPush = new Job({
+      name: 'key-push',
+      step: () => this.pushKeys(),
+      everyMs: KEY_PUSH_RETRY_MS,
+      firstAfterMs: 0,
+    });
+    deps.db.environmentChanged = () => this.keyPush.watch();
   }
 
   private exists(id: string): boolean {
@@ -51,8 +62,8 @@ export class Sessions implements Threads {
     await this.get(creation.sessionId)?.prepareSandbox(creation, sandbox);
   }
 
-  /** The session's first sandbox is ready, or could not be made: its clients see which. */
-  sandboxSettled(sessionId: string) {
+  /** What the session's clients see of its sandbox changed: it was made, could not be, or waits for room. */
+  sandboxChanged(sessionId: string) {
     this.controllers.get(sessionId)?.publish();
   }
 
@@ -70,6 +81,20 @@ export class Sessions implements Threads {
 
   secrets(id: string): string[] {
     return knownSecrets(this.deps, new SessionStore(this.deps.db, id).session()?.environment);
+  }
+
+  /** Gives every sandbox on our own server the keys that changed. Returns whether one couldn't be reached. */
+  private async pushKeys(): Promise<boolean> {
+    const chats = this.deps.db.sql
+      .query<{ id: string }, []>(
+        `SELECT DISTINCT session_id AS id FROM workspaces WHERE record ->> 'provider' = 'vm'
+           AND session_id IN (SELECT id FROM sessions)`,
+      )
+      .all();
+
+    const again = await Promise.all(chats.map(({ id }) => this.controller(id).pushKeys()));
+
+    return again.some(Boolean);
   }
 
   /** Called once, before the first request: clears what a stop cut short, and goes on with the work it left. */
@@ -91,7 +116,13 @@ export class Sessions implements Threads {
       )
       .all();
 
-    for (const { id } of unfinished) this.controller(id).resume();
+    for (const { id } of unfinished) {
+      logEvent('Chat goes on after a restart', { chat: id });
+      this.controller(id).resume();
+    }
+
+    // A stop may have come between a change and its push.
+    this.keyPush.watch();
   }
 
   /** Deletes the files of sessions that have no row: ones cut off while being created or deleted. */
@@ -114,13 +145,13 @@ export class Sessions implements Threads {
       try {
         if (await this.controller(id).remove(cutoff)) this.controllers.delete(id);
       } catch (error) {
-        logFault('Session deletion failed', error, id);
+        logFault('Session deletion failed', error, { chat: id });
       }
     }
   }
 
   /** Stops every session's work, which goes on after the next start. */
   async close(): Promise<void> {
-    await Promise.all([...this.controllers.values()].map((controller) => controller.close()));
+    await Promise.all([this.keyPush.stop(), ...[...this.controllers.values()].map((controller) => controller.close())]);
   }
 }

@@ -21,9 +21,12 @@ import { DockerTtl } from '../support/sandbox-tools.ts';
 const KEEPALIVE = { ...FAST_COMMANDS, KEEPALIVE_INTERVAL_SECONDS: '1' };
 
 // The deadline a run's final tick sets: never longer than a running sandbox's, so 3 s with this interval.
-const FINAL_TTL_SECONDS = sandboxTtls({
-  KEEPALIVE_INTERVAL_SECONDS: Number(KEEPALIVE.KEEPALIVE_INTERVAL_SECONDS),
-}).idle;
+const FINAL_TTL_SECONDS = sandboxTtls(
+  {
+    KEEPALIVE_INTERVAL_SECONDS: Number(KEEPALIVE.KEEPALIVE_INTERVAL_SECONDS),
+  },
+  'docker',
+).idle;
 
 /** Reads of a command's progress file in the sandbox, which only a refresh makes. */
 const progressReads = (rig: Rig, commandId: string) =>

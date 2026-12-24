@@ -41,7 +41,35 @@ pub fn reclaim() -> io::Result<Value> {
     }
     let (after, _) = memory()?;
 
-    Ok(json!({ "ok": true, "before": before.to_string(), "after": after.to_string() }))
+    Ok(json!({
+        "ok": true, "before": before.to_string(), "after": after.to_string(), "largest": largest(),
+    }))
+}
+
+/// The three processes that hold the most memory of their own, by name.
+fn largest() -> Vec<Value> {
+    let mut found: Vec<(u64, String)> = fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            // A process that has ended meanwhile, or one of the kernel's, has no such line.
+            let status = fs::read_to_string(entry.ok()?.path().join("status")).ok()?;
+            let field = |name| status.lines().find_map(|line| line.strip_prefix(name));
+            let kb = field("RssAnon:")?.trim().strip_suffix(" kB")?;
+
+            Some((
+                kb.parse::<u64>().ok()? * 1024,
+                field("Name:")?.trim().to_owned(),
+            ))
+        })
+        .collect();
+    found.sort_unstable_by(|a, b| b.cmp(a));
+    found.truncate(3);
+
+    found
+        .into_iter()
+        .map(|(bytes, name)| json!({ "name": name, "bytes": bytes.to_string() }))
+        .collect()
 }
 
 /// The bytes of memory in use, and how many of them hold files.

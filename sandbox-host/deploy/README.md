@@ -54,7 +54,8 @@ It refuses a disk that holds anything. The disk is encrypted, and its key is now
 ## Day to day
 
 - **Update:** `sandbox-host/deploy/deploy.sh my-sandboxes`. It installs the checkout. Running sandboxes go on. A new image is for new sandboxes only. If the new version doesn't start, check out the commit before it and deploy that.
-- **Log:** `ssh my-sandboxes sudo journalctl -u cswe-host -f`
+- **Log:** `deploy/logs.sh my-server my-sandboxes` shows the last hour of both servers, and more with its options. It is kept until it takes 500 MB.
+- **Before you delete the server,** save its log, which goes with it: `deploy/logs.sh --save <folder> my-server my-sandboxes`
 - **Memory, disk and sandboxes:** `GET /v1/health` with the token.
 - **A reboot** puts every sandbox to sleep first. After it the disk is locked until the app server's next call brings the key, so nobody has to do anything.
 - **Security updates** install themselves at 09:30 UTC. One that needs a reboot gets it between 10:00 and 13:00 UTC, as soon as nothing works. The disk's free space is erased on Mondays at 09:00 UTC. To change the hours, edit `cswe-reboot.timer` and the two timers in `install.sh`.

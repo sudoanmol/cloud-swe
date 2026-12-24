@@ -84,6 +84,7 @@ struct ChatHeaderStatusTests {
         #expect(word(.running("run-1"), tool: true) == "Checking")
         #expect(word(retrying) == "Retrying")
         #expect(word(.running("run-1"), workspace: .starting) == "Starting")
+        #expect(word(.running("run-1"), workspace: .waiting) == "Waiting for room")
         #expect(word(.running("run-1")) == "Running")
         #expect(word(.cancelling("run-1")) == "Stopping")
         #expect(word(.waiting(.init(runId: "run-1", for: Open(.subagents)))) == "Waiting")

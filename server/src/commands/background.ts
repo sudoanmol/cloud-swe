@@ -23,6 +23,7 @@ import { hasUnresolvedCommands } from './interrupt.ts';
 import {
   type CommandOperation,
   isOpen,
+  logCommand,
   look,
   moveCommand,
   openCommands,
@@ -98,7 +99,11 @@ function move(
     });
 
     saveBackground(store, next);
-    if (hasEnded) prune(store);
+
+    if (hasEnded) {
+      logCommand({ ...next, chat: store.id, kind: 'background' });
+      prune(store);
+    }
 
     return next;
   });
@@ -160,6 +165,7 @@ export async function startBackground(
   });
 
   if (!saved) return 'limit';
+  logCommand({ ...row, chat: store.id, run: call.runId, kind: 'background' });
   if (wakes) host.reconciler.watch();
 
   try {

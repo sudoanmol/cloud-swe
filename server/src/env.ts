@@ -79,6 +79,9 @@ const Env = z.object({
   SANDBOX_STATE_CACHE_MS: positive(15_000),
   // How long a sandbox may take to turn up at the provider when its create got no clear answer (sandboxes/provision.ts).
   SANDBOX_LANDING_MS: positive(5_000),
+  // How often the first chat in line asks our sandbox server for room again, and how long any waits (sandboxes/room.ts).
+  ROOM_RETRY_MS: positive(3_000),
+  ROOM_WAIT_MS: positive(600_000),
   COMMAND_SILENCE_MS: positive(15_000),
   COMMAND_STOP_MS: positive(5_000),
   COMMAND_RECONCILE_MS: positive(5_000),

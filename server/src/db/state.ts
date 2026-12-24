@@ -8,6 +8,8 @@ import { Vault } from './vault.ts';
 export class StateDb {
   readonly sql: Database;
   readonly vault: Vault;
+  /** Called after an environment was written or deleted, whoever did it. The server that runs sets it. */
+  environmentChanged: () => void = () => undefined;
 
   /** Opens the database at `path`, making it and applying the changes it lacks. */
   constructor(path: string, masterKey: string) {

@@ -223,14 +223,15 @@ func answerState(w http.ResponseWriter, to state, err error) error {
 func (s *server) create(h *host, w http.ResponseWriter, r *http.Request) error {
 	request, err := body[struct {
 		InstallationID string `json:"installationId"`
+		Chat           string `json:"chat"`
 	}](w, r)
 	if err != nil {
 		return err
 	}
-	if request.InstallationID == "" {
+	if request.InstallationID == "" || !sandboxID.MatchString(request.Chat) {
 		return errInvalid
 	}
-	to, err := h.create(r.Context(), r.PathValue("id"), request.InstallationID)
+	to, err := h.create(r.Context(), r.PathValue("id"), owner{request.InstallationID, request.Chat})
 	return answerState(w, to, err)
 }
 
@@ -238,14 +239,15 @@ func (s *server) copy(h *host, w http.ResponseWriter, r *http.Request) error {
 	request, err := body[struct {
 		ID             string `json:"id"`
 		InstallationID string `json:"installationId"`
+		Chat           string `json:"chat"`
 	}](w, r)
 	if err != nil {
 		return err
 	}
-	if request.InstallationID == "" || !sandboxID.MatchString(request.ID) || request.ID == r.PathValue("id") {
+	if request.InstallationID == "" || !sandboxID.MatchString(request.Chat) || !sandboxID.MatchString(request.ID) || request.ID == r.PathValue("id") {
 		return errInvalid
 	}
-	to, err := h.copy(r.Context(), r.PathValue("id"), request.ID, request.InstallationID)
+	to, err := h.copy(r.Context(), r.PathValue("id"), request.ID, owner{request.InstallationID, request.Chat})
 	return answerState(w, to, err)
 }
 

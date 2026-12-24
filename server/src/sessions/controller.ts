@@ -20,6 +20,7 @@ import { dueCommands } from '../commands/background-store.ts';
 import { reconcileCommands } from '../commands/interrupt.ts';
 import { openCommands } from '../commands/records.ts';
 import { answerSecretRequest, secretRequests } from '../environments/secret-requests.ts';
+import { pushKeys, syncSandbox } from '../environments/sync.ts';
 import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
 import { startInitialClone } from '../git/clone.ts';
 import { type Base, packBase } from '../git/handover.ts';
@@ -126,6 +127,11 @@ export class SessionController {
     this.publish();
   }
 
+  /** Gives the session's sandbox the keys that changed. Returns whether to try again. */
+  pushKeys(): Promise<boolean> {
+    return pushKeys(this.host);
+  }
+
   /** Stops the session's work, which goes on after the next start. */
   async close(): Promise<void> {
     this.closing.abort();
@@ -187,7 +193,7 @@ export class SessionController {
     try {
       if (this.store.session()) saveActivity(this.host);
     } catch (error) {
-      logFault('Session list row not saved', error, this.store.id);
+      logFault('Session list row not saved', error, { chat: this.store.id });
     }
 
     this.host.live.changed();
@@ -215,8 +221,13 @@ export class SessionController {
     return this.session();
   }
 
-  /** Sets up the session's new sandbox before anything else uses it: the clone of its repository is under way. */
+  /**
+   * Sets up the session's new sandbox before anything else uses it: it has its environment, and the clone of its
+   * repository is under way.
+   */
   async prepareSandbox({ request: { repo } }: SessionCreation, sandbox: Sandbox): Promise<void> {
+    await syncSandbox(this.host, sandbox);
+
     if (repo) await startInitialClone(this.host, sandbox, repo, this.closing.signal);
   }
 
@@ -321,6 +332,7 @@ export class SessionController {
       const source = {
         read: this.reader(conversation),
         workspace: () => this.workspaceState(),
+        waitsForRoom: () => this.host.workspaces.waitsForRoom(this.store.requireSession().workspace.id),
         subscribe: (listener: () => void) => this.host.live.subscribe(listener),
         closed: this.closing.signal,
       };

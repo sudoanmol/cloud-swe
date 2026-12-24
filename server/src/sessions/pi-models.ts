@@ -23,7 +23,7 @@ import { noUsage, type RunModel } from '../harness/store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import type { ModelImage } from '../images/attachments.ts';
 import { withImages } from '../images/image-refs.ts';
-import { failure, type Result, success } from '../lib/errors.ts';
+import { failure, logCallFailed, type Result, success } from '../lib/errors.ts';
 import type { SessionTrace } from '../telemetry.ts';
 
 // How each provider says it declined a request, as pi-ai words it: Anthropic, then Google, then OpenAI.
@@ -59,6 +59,7 @@ function sanitizedStream(
   model: Model<Api>,
   open: () => Promise<AssistantMessageEventStream>,
   traced: ((event: AssistantMessageEvent) => void) | undefined,
+  chat: string | undefined,
 ): AssistantMessageEventStream {
   const output = createAssistantMessageEventStream();
 
@@ -79,10 +80,15 @@ function sanitizedStream(
     usage,
   });
 
-  const failed = (aborted: boolean, raw: string, usage?: Usage) =>
-    aborted
-      ? message(true, 'Model request cancelled', usage)
-      : message(false, failureMessage(classifyProviderError(message(false, raw))), usage);
+  const failed = (aborted: boolean, raw: string, usage?: Usage) => {
+    if (aborted) return message(true, 'Model request cancelled', usage);
+    const reason = classifyProviderError(message(false, raw));
+    // An SDK's error begins with the status, if there was one.
+    const status = /^\D{0,20}\b([45]\d\d)\b/.exec(raw)?.[1];
+    logCallFailed(model.provider, { chat, model: model.id, reason, status: status ? Number(status) : undefined });
+
+    return message(false, failureMessage(reason), usage);
+  };
 
   void (async () => {
     try {
@@ -150,12 +156,14 @@ export function sessionProvider<TApi extends Api>(
         model,
         async () => provider.stream(model, await filled(model, context), options),
         traced(model, context, options),
+        options?.sessionId,
       ),
     streamSimple: (model, context, options) =>
       sanitizedStream(
         model,
         async () => provider.streamSimple(model, await filled(model, context), options),
         traced(model, context, options),
+        options?.sessionId,
       ),
   };
 }
