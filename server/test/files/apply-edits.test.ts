@@ -64,3 +64,25 @@ test('an edit with no one place, or that changes nothing, says what to do', () =
 
   assert.throws(() => edited('}\n}\n}\n', ['}\n}', 'x']), /more than once/, 'also where the two places overlap');
 });
+
+test('text whose indentation alone is wrong is found, and the new text is moved with it', () => {
+  const file = 'class A:\n    def run(self):\n        return 1\n';
+  const edit: [string, string] = ['def run(self):\n    return 1', 'def run(self):\n    x = 2\n\n    return x'];
+  assert.equal(edited(file, edit), 'class A:\n    def run(self):\n        x = 2\n\n        return x\n');
+  // Too deep, and with a line end.
+  assert.equal(edited('a\n  b\n  c\n', ['    b\n    c\n', '    d\n']), 'a\n  d\n');
+  // Tabs for spaces, which only works when every line is off by the same.
+  assert.equal(edited('\tb\n', ['  b', '  c']), '\tc\n');
+  assert.throws(() => edited('  b\n      c\n', ['b\n  c', 'd']), /Could not find/);
+  assert.throws(() => edited(' b\n  b\n', ['   b', '   c']), /Could not find/, 'there twice');
+  assert.throws(() => edited('  b\n', ['    b', ' c']), /Could not find/, 'the new text can not be moved');
+});
+
+test('a text that is not there comes back with what the file has in its place', () => {
+  const file = ['one', 'two', 'const total = sum(items, tax);', 'return total;', 'five', 'six', 'seven'].join('\n');
+  assert.throws(
+    () => edited(file, ['const total = sum(items);\nreturn total;', 'x']),
+    /closest place in the file:\n1: one\n2: two\n3: const total = sum\(items, tax\);\n4: return total;\n5: five\n6: six$/,
+  );
+  assert.throws(() => edited(file, ['nothing like it anywhere', 'x']), /whitespace and newlines\.$/);
+});
