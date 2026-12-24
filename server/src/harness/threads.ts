@@ -288,6 +288,15 @@ export function arriving(db: StateDb, to: string): Delivery[] {
   });
 }
 
+/** Drops what agents have on its way to a chat that is being archived. Returns whether there was something. */
+export const dropMessages = (db: StateDb, id: string): boolean =>
+  db.sql
+    .query(
+      `UPDATE thread_deliveries SET status = 'dropped'
+       WHERE to_session_id = ? AND status = 'pending' AND kind IN ('task', 'message')`,
+    )
+    .run(id).changes > 0;
+
 /** Marks a delivery as arrived, in the write that takes it in. False when it had, or when a stop took it back. */
 export const take = (db: StateDb, { id }: Delivery): boolean =>
   db.sql.query("UPDATE thread_deliveries SET status = 'delivered' WHERE id = ? AND status = 'pending'").run(id)

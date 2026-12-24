@@ -207,6 +207,42 @@ test('archiving a chat stops its subagents, and it stays archived', async () => 
   assert.deepEqual([rig.asked.parent.length, rig.owes()], [2, false]);
 });
 
+test('archiving a chat drops what agents have on its way to it, and a parent hears that nothing comes', async () => {
+  await using rig = await delegating();
+  const { id, child } = rig;
+  rig.letGo();
+  await waitFor(rig.reports, (count) => count === 1);
+  await rig.settled(id);
+  const { db, sessions } = rig.services();
+
+  // On its way, and not looked at yet.
+  const write = (from: string, to: string) =>
+    send(db, {
+      operationId: OperationId.parse(crypto.randomUUID()),
+      from,
+      to,
+      mode: 'followUp',
+      said: fromAgent(db, from, 'One more thing'),
+      call: null,
+    });
+
+  write(id, child);
+  await rig.archive(child);
+  sessions.arrived(child);
+  await waitFor(rig.reports, (count) => count === 2);
+  await rig.settled(id);
+
+  write(child, id);
+  await rig.archive(id);
+  sessions.arrived(id);
+  assert.notEqual((await quiet(rig, id)).archivedAt, null);
+  assert.notEqual((await rig.session(child)).archivedAt, null);
+  assert.deepEqual(
+    rig.deliveries().filter((one) => one.startsWith('message')),
+    ['message dropped', 'message dropped'],
+  );
+});
+
 test('a call that runs again finds its subagent, also when the model of its chat has changed', async () => {
   await using rig = await delegating({ wait: true });
   const { id, asked } = rig;

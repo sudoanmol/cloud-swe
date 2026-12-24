@@ -119,9 +119,10 @@ export function stopSubagents({ store, threads }: Pick<ToolHost, 'store' | 'thre
 /**
  * Ends what would start the session again after a stop: its subagents, and the commands it is to be woken for. Those a
  * call handed over are to stop, which `carryOutStops` does. The agent is told, or it would wait for them. So is
- * the parent of a subagent that only waited: no end of a run reports that. Called inside a transaction.
+ * the parent of a subagent that only waited: no end of a run reports that. `isAsked` says that something the session was
+ * asked to do was dropped before it arrived. Called inside a transaction.
  */
-export function dismissWork(host: Dismissing) {
+export function dismissWork(host: Dismissing, isAsked = false) {
   const { store, threads, transcript } = host;
   const stopped = stopSubagents(host);
   const commands = dismissCommands(host, { stops: true });
@@ -141,7 +142,7 @@ export function dismissWork(host: Dismissing) {
       notice: { text: `The user stopped your work. ${lost.join(' ')}`, source: 'withdrawn' },
     });
 
-  const parent = taskEnded(host, lost.length > 0 ? { state: 'cancelled' } : undefined);
+  const parent = taskEnded(host, isAsked || lost.length > 0 ? { state: 'cancelled' } : undefined);
   if (parent) threads.arrived(parent);
 }
 

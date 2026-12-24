@@ -28,7 +28,7 @@ import { worthCompacting } from '../harness/context.ts';
 import type { FollowUpHost } from '../harness/follow-ups.ts';
 import { asRead, isPersons, PERSON, type Sender } from '../harness/said.ts';
 import type { RunModel } from '../harness/store.ts';
-import { arriving, closeTask, type Delivery, isScout, sandboxOf, thread } from '../harness/threads.ts';
+import { arriving, closeTask, type Delivery, dropMessages, isScout, sandboxOf, thread } from '../harness/threads.ts';
 import { waitAtMost } from '../lib/concurrency.ts';
 import { failure, logFault, type Result, success } from '../lib/errors.ts';
 import { rowId } from '../lib/ids.ts';
@@ -479,8 +479,9 @@ export class SessionController {
 
       this.store.transaction(() => {
         this.store.changeSession({ title, archived });
-        // What it waits for would start it again. A run goes on, and ends what it still starts itself (session-host.ts).
-        if (archived) dismissWork(this.host);
+        // What it waits for would start it again, and a message take it out of the archive. A run goes on, and ends what it
+        // still starts itself (session-host.ts).
+        if (archived) dismissWork(this.host, dropMessages(this.store.db, this.store.id));
         if (model) changeModel(this.host, model);
       });
 
