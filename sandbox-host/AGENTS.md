@@ -17,10 +17,10 @@ The app server's client is `server/src/sandboxes/vm.ts`. [`specs/SandboxHost.tla
 - **A memory image continues once.** Its use is recorded before the VM starts. Continuing it again would do the agent's work twice, on a disk that has moved on.
 - **One VM per disk.** Prove that the old process is gone before every start.
 - **Only a sandbox that isn't working sleeps to make room,** and nobody waits for a sandbox while holding `deciding`.
-- **Nothing a VM says is trusted.** Its process runs as a user of its own. What it left in its folder may be a link: open it with `O_NOFOLLOW`.
+- **Nothing a VM says is trusted.** Its process runs as a user of its own. What it left in its folder may be a link: open it with `O_NOFOLLOW`. While it runs it can also swap a whole folder for a link: change what is inside an image only through `os.OpenRoot`.
 - **A secret value never reaches a log, an error or a VM.** An error may name a sandbox, a host and a status, nothing more.
 - **Every path to a VM's start has a way out:** the error, the delete, the crash (`recover.go`) and the shutdown.
-- **Set none of shared memory, huge pages, KSM or resizable memory** for a VM. With any of them every sleep writes all of its memory.
+- **Set none of huge pages, KSM or resizable memory** for a VM, and shared memory only until its first sleep (`wakePrivate`). Otherwise every sleep writes all of its memory.
 - **Not on somebody's sandboxes:** `torture.py` and `bun run test --vm` belong on a test server.
 
 ## Checks
@@ -36,8 +36,10 @@ After a change to sleep, wake or memory, run the crashes and the memory cases, n
 
 ## Lessons
 
-- Never mount the data with `discard`. A SATA SSD erased about 100 small pieces a second, and deleting one memory image that shares data with another left tens of thousands: every write waited for 10 to 67 seconds. The installer has the disk erased once a week instead.
-- A sandbox's first sleep writes all 8 GB and takes about half a minute. The ones after it write what changed, in about a second.
+- Never mount the data with `discard`. A SATA SSD erased about 100 small pieces a second, and deleting one memory image that shares data with another left tens of thousands: every write waited for 10 to 67 seconds. The installer has the disk erased once a week instead, which stops writes for 4 seconds. In parts it is worse: Linux 6.8 erases a free stretch in full for each part that touches it.
+- A VM boots with shared memory and wakes with private memory (`wakePrivate`). Booted with private memory, its first sleep wrote all 8 GB, unused pages too: 35 seconds, or 100 for three at once. Now it writes what is used, in 3 and 6 seconds.
+- Keep `vm.dirty_bytes` small. With Linux's default, sandboxes that went to sleep kept another one's `fsync` waiting for 42 seconds, and a killed VM took over 30 to end.
+- On a SATA SSD, a sandbox that holds 5 GB takes 24 seconds to go to sleep. Meanwhile 99% of the `fsync`s in another one took under 0.5 seconds, against 17 ms without it. So idle ones go to sleep one after the other. A limit of 150 MB/s on the VM's unit (`IOWriteBandwidthMax`) brought that to 0.07 seconds, and the sleep to 39. An NVMe disk was never tested.
 - Set the VM's clock again when the call was slow: it waits in line while the VM thaws, and brings an old time.
 - After a VM is ended, the end of a file that was never flushed may be blank, as after a power cut.
 - `memory.stat` of a VM that woke doesn't count the pages it hasn't changed: they belong to whoever read the image. Ask the VM what it holds.

@@ -42,8 +42,11 @@ func (p place) unitEnded(ctx context.Context) (bool, error) {
 	return state == "inactive" || state == "failed", err
 }
 
-// stopUnit ends the VM's process at once, and returns only when it is proven gone: its disk may then be used again.
+// stopUnit ends the VM's process at once, and returns only when it is proven gone: its disk may then be used again. A
+// killed process goes only when the disk has taken what it was writing, and a busy disk can need most of a minute.
 func (p place) stopUnit(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
 	if _, err := command(ctx, "systemctl", "stop", p.unit()); err != nil {
 		return err
 	}
@@ -106,13 +109,23 @@ func clone(from, to string, uid int) error {
 }
 
 // remove deletes a file or folder that no VM uses. The disk frees a deleted file later, so the files are emptied first:
-// whoever then asks how much is free hears the truth, and doesn't delete more.
+// whoever then asks how much is free hears the truth, and doesn't delete more. A VM's process may swap what is in its folder
+// for links meanwhile, so nothing here is reached by a path that could lead out of the folder.
 func remove(path string) error {
-	err := filepath.WalkDir(path, func(path string, entry fs.DirEntry, err error) error {
+	folder, err := os.OpenRoot(filepath.Dir(path))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer folder.Close()
+	name := filepath.Base(path)
+	err = fs.WalkDir(folder.FS(), name, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || !entry.Type().IsRegular() {
 			return err
 		}
-		file, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+		file, err := folder.OpenFile(path, os.O_WRONLY|os.O_TRUNC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 		if err != nil {
 			return err
 		}
@@ -121,7 +134,7 @@ func remove(path string) error {
 	if errors.Is(err, fs.ErrNotExist) {
 		err = nil
 	}
-	return errors.Join(err, os.RemoveAll(path))
+	return errors.Join(err, folder.RemoveAll(name))
 }
 
 type space struct{ free, total int64 }

@@ -17,7 +17,8 @@ UMask=0077
 Restart=no
 # Nothing is saved by an orderly end: what must last is on the disk already.
 KillSignal=SIGKILL
-TimeoutStopSec=30
+# After this systemd says that it has ended, though a process may still wait for the disk.
+TimeoutStopSec=15min
 
 # The VM's 8 GB and the process around it.
 MemoryMax=9G

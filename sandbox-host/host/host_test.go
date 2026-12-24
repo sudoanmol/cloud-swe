@@ -502,3 +502,41 @@ func TestPorts(t *testing.T) {
 		t.Errorf("a port nobody listens on answers %d", got.Code)
 	}
 }
+
+func TestWakePrivateChangesOnlyTheMemory(t *testing.T) {
+	p := place{uid: os.Getuid(), dir: t.TempDir()}
+	config := filepath.Join(p.image(1), "config.json")
+	must(t, os.Mkdir(p.image(1), 0o700))
+	must(t, os.WriteFile(config, []byte(`{"cpus":{"boot_vcpus":4},"memory":{"size":8589934592,"shared":true,"thp":true}}`), 0o600))
+	must(t, p.wakePrivate(1))
+	got, err := os.ReadFile(config)
+	must(t, err)
+	if want := `{"cpus":{"boot_vcpus":4},"memory":{"shared":false,"size":8589934592,"thp":true}}`; string(got) != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+	must(t, os.WriteFile(config, []byte(`{"memory":null}`), 0o600))
+	if p.wakePrivate(1) == nil {
+		t.Fatal("took an image that doesn't describe its memory")
+	}
+}
+
+// A VM's process owns its folder, and could swap an image for a link while root works on it.
+func TestAnImageThatIsALinkLeadsNowhere(t *testing.T) {
+	p, outside := place{uid: os.Getuid(), dir: t.TempDir()}, t.TempDir()
+	config := filepath.Join(outside, "config.json")
+	content := []byte(`{"memory":{"shared":true}}`)
+	must(t, os.WriteFile(config, content, 0o600))
+	must(t, os.Symlink(outside, p.image(1)))
+	if p.wakePrivate(1) == nil {
+		t.Fatal("changed a file outside the folder")
+	}
+	_ = remove(p.image(1))
+	if _, err := os.Lstat(p.image(1)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the link is still there")
+	}
+	got, err := os.ReadFile(config)
+	must(t, err)
+	if !bytes.Equal(got, content) {
+		t.Fatalf("the file outside holds %q", got)
+	}
+}

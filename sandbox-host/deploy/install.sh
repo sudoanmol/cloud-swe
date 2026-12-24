@@ -43,8 +43,16 @@ install -d -m 700 /etc/cswe /etc/cswe/firewall.d
 cat >/etc/sysctl.d/60-cswe.conf <<'CONF'
 net.ipv4.ip_forward = 1
 vm.swappiness = 10
+# A sandbox can write 8 GB as it goes to sleep. Left to pile up in memory, that kept the others' small writes waiting for
+# 40 seconds.
+vm.dirty_background_bytes = 67108864
+vm.dirty_bytes = 268435456
 CONF
 sysctl --quiet --load /etc/sysctl.d/60-cswe.conf
+
+# Large pages for the memory of a VM that booted, which is shared. Private memory gets them without this.
+echo 'w /sys/kernel/mm/transparent_hugepage/shmem_enabled - - - - advise' >/etc/tmpfiles.d/cswe.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/cswe.conf
 
 install -D -m 644 /dev/stdin /etc/systemd/journald.conf.d/cswe.conf <<'CONF'
 [Journal]
@@ -65,10 +73,20 @@ RandomizedDelaySec=0
 Persistent=false
 CONF
 
-# Once a week the disk is told which space is free. Ubuntu's own service passes over a disk that isn't in /etc/fstab.
+# Once a week the disk is told which space is free, at night, because all writes wait for some seconds meanwhile. Ubuntu's
+# own service passes over a disk that isn't in /etc/fstab. Not of the small pieces that memory images leave: there are so
+# many that it would go on for hours.
 install -D -m 644 /dev/stdin /etc/systemd/system/fstrim.service.d/cswe.conf <<CONF
 [Service]
-ExecStartPost=-/opt/cswe/current/deploy/trim.sh $data
+ExecStartPost=-/sbin/fstrim --verbose --quiet-unsupported --minimum 1M $data
+CONF
+install -D -m 644 /dev/stdin /etc/systemd/system/fstrim.timer.d/cswe.conf <<'CONF'
+[Timer]
+OnCalendar=
+OnCalendar=Mon 09:00 UTC
+AccuracySec=1min
+RandomizedDelaySec=0
+Persistent=false
 CONF
 
 mkdir -p "$data"
@@ -119,7 +137,7 @@ install -m 644 "$release"/deploy/cswe-{firewall,dns,host,vm@,reboot}.service "$r
 systemctl daemon-reload
 systemctl enable --quiet cswe-firewall cswe-dns cswe-host
 systemctl enable --quiet --now cswe-reboot.timer
-systemctl restart apt-daily-upgrade.timer
+systemctl restart apt-daily-upgrade.timer fstrim.timer
 systemctl restart cswe-firewall cswe-dns cswe-host
 
 if command -v tailscale >/dev/null && tailscale status >/dev/null 2>&1; then

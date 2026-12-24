@@ -751,10 +751,13 @@ def case_order():
     for box in [*idle, busy]:
         # Files to cache.
         box.sh("head -c 3G /dev/urandom > big && cat big > /dev/null", 120)
+    busy.work(1800)
+    rested = time.time()
     for box in idle:
         box.idle()
-    busy.work(1800)
-    time.sleep(3)
+    # Theirs are cleared as soon as they rest. That memory must be back before the rest of it is taken.
+    wait_for("the idle ones' caches to be cleared", lambda: journal(rested).count("caches cleared") >= len(idle), 60)
+    time.sleep(5)
     since = time.time()
     busy.grow(6)
     hogs = [Hog(leave=5 * GB)]
@@ -904,6 +907,9 @@ def end(how):
     kernel = os.uname().release
     LEFT.write_text(json.dumps({"how": how, "kernel": kernel, "boxes": [
         {"id": box.id, "uid": box.uid, "boot": box.boot_id(), "flushed": box.note()} for box in (idle, busy)]}))
+    # Only this file, not what the sandboxes wrote: a power cut loses what isn't on the disk yet.
+    with LEFT.open() as file:
+        os.fsync(file.fileno())
     # A call that is under way when it ends.
     threading.Thread(target=lambda: busy.sh("sleep 600", 600), daemon=True).start()
     time.sleep(2)
