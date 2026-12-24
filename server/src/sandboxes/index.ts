@@ -7,12 +7,17 @@ import { e2b } from './e2b.ts';
 import { WorkspaceError } from './errors.ts';
 import type { ListedSandbox, Provider, ProviderEnv, ProviderKeys, SandboxApi, WorkspaceState } from './provider.ts';
 import type { SessionCreation, WorkspaceEntry } from './store.ts';
+import { vm } from './vm.ts';
 
-const PROVIDERS = { docker, e2b } satisfies Record<ProviderEnv['WORKSPACE_BACKEND'], Provider>;
+const PROVIDERS = { docker, e2b, vm } satisfies Record<ProviderEnv['WORKSPACE_BACKEND'], Provider>;
 
 /** Whether the server has what it needs to ask its provider for a sandbox, so a chat that could never have one is refused. */
 export const providerConfigured = (env: ProviderEnv): boolean =>
-  Boolean(env.WORKSPACE_BACKEND === 'e2b' ? env.E2B_API_KEY : env.DOCKER_SANDBOX_URL && env.DOCKER_SANDBOX_TOKEN);
+  ({
+    docker: Boolean(env.DOCKER_SANDBOX_URL && env.DOCKER_SANDBOX_TOKEN),
+    e2b: Boolean(env.E2B_API_KEY),
+    vm: Boolean(env.SANDBOX_HOST_URL && env.SANDBOX_HOST_TOKEN),
+  })[env.WORKSPACE_BACKEND];
 
 /** One call to the configured provider: its answer, or why there is none within `timeout`. */
 const call = <A>(

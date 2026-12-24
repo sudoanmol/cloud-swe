@@ -1,0 +1,202 @@
+import assert from 'node:assert/strict';
+import { lookup } from 'node:dns/promises';
+import test, { after, before } from 'node:test';
+
+import {
+  deleteWorkspace,
+  openSandbox,
+  provisionWorkspace,
+  resumeWorkspace,
+  type Sandbox,
+  waitForWorkspace,
+} from '../../src/sandboxes/index.ts';
+import { SessionCreation } from '../../src/sandboxes/store.ts';
+import { model } from '../support/rig.ts';
+import { checkDeleteGone, checkSandboxAdapter, checkSandboxListing, run } from '../support/sandbox-live.ts';
+
+// Runs only with WORKSPACE_BACKEND=vm (bun run test --vm), against a sandbox server that holds nobody's chats.
+const live = process.env.WORKSPACE_BACKEND === 'vm';
+
+const env = {
+  WORKSPACE_BACKEND: 'vm',
+  SANDBOX_HOST_URL: process.env.SANDBOX_HOST_URL,
+  SANDBOX_HOST_TOKEN: process.env.SANDBOX_HOST_TOKEN,
+  SANDBOX_HOST_DISK_KEY: process.env.SANDBOX_HOST_DISK_KEY,
+} as const;
+
+const signal = () => AbortSignal.timeout(20_000);
+
+const newCreation = () =>
+  SessionCreation.parse({
+    request: { operationId: crypto.randomUUID() },
+    template: 'cloud-swe',
+    model: { ...model, effort: 'high' },
+    sessionId: crypto.randomUUID(),
+    workspaceId: crypto.randomUUID(),
+    createdAt: new Date().toISOString(),
+  });
+
+const made: string[] = [];
+
+/** A running sandbox, deleted when the tests end. */
+async function create(installationId: string = crypto.randomUUID()) {
+  const creation = newCreation();
+  made.push(creation.workspaceId);
+  const sandboxId = await run(provisionWorkspace(env, creation, installationId));
+  assert.equal(await run(waitForWorkspace(env, sandboxId)), 'running');
+
+  return { creation, sandboxId, sandbox: openSandbox(env, { id: creation.workspaceId, provider: 'vm', sandboxId }) };
+}
+
+/** What a short command prints. Fails when the command does. */
+async function sh(sandbox: Sandbox, command: string, seconds = 60) {
+  const { exitCode, stdout } = await sandbox.exec(`exec 2>&1; set -e\n${command}`, seconds * 1000);
+  assert.equal(exitCode, 0, `${command}\n${stdout}`);
+
+  return stdout.trim();
+}
+
+let sandbox: Sandbox;
+
+before(async () => {
+  if (live) ({ sandbox } = await create());
+});
+
+after(async () => {
+  for (const id of made) await run(deleteWorkspace(env, id));
+});
+
+test('the VM adapter passes the shared checks', { skip: !live, timeout: 300_000 }, async () => {
+  const installationId = crypto.randomUUID();
+  const { creation, sandboxId, sandbox: own } = await create(installationId);
+
+  assert.equal(await run(provisionWorkspace(env, creation, installationId)), sandboxId, 'a lost create is recovered');
+  await checkSandboxListing(env, installationId, sandboxId);
+  await checkSandboxAdapter(own);
+  assert.equal((await own.info('.', signal())).path, '/home/user', 'commands and files run as the unprivileged user');
+
+  await run(deleteWorkspace(env, sandboxId));
+  await checkDeleteGone(env, sandboxId);
+  await assert.rejects(run(resumeWorkspace(env, sandboxId, 300)), { reason: 'expired' });
+  await assert.rejects(own.readText('/tmp/anything', signal()), { code: 'not_found' });
+  // A create that arrives after its delete, as a late one can, makes nothing.
+  await assert.rejects(run(provisionWorkspace(env, creation, installationId)), { reason: 'refused' });
+});
+
+test('the image has the tools and the kernel sessions need', { skip: !live, timeout: 300_000 }, async () => {
+  const versions = await sh(
+    sandbox,
+    'node --version; pnpm --version; python3 --version; git --version; gh --version | head -1; rg --version | head -1; jq --version; sudo -n id -un',
+  );
+
+  assert.match(versions, /^v24\.[^]*\nroot$/);
+  assert.equal(await sh(sandbox, 'lsmod | grep -c -E "^(vmgenid|vmw_vsock_virtio_transport) "'), '2');
+
+  const container = `
+    cd "$(mktemp -d)"
+    printf 'FROM busybox\\nRUN echo built > /made\\nCMD cat /made\\n' > Dockerfile
+    docker build -q -t made . > /dev/null
+    docker run --rm made`;
+
+  assert.equal(await sh(sandbox, container, 240), 'built');
+});
+
+test('agent-browser keeps its page between commands', { skip: !live, timeout: 300_000 }, async () => {
+  await sh(sandbox, `agent-browser open 'data:text/html,<title>Check</title><p id=p>read the page</p>'`, 120);
+  assert.equal(await sh(sandbox, `agent-browser get text '#p'`), 'read the page');
+  await sh(sandbox, 'agent-browser screenshot /tmp/shot.png');
+  assert.equal(Buffer.from(await sandbox.readBytes('/tmp/shot.png', signal())).toString('latin1', 1, 4), 'PNG');
+  await sh(sandbox, 'agent-browser close');
+});
+
+test('freed disk space goes back to the server', { skip: !live, timeout: 300_000 }, async () => {
+  const free = async () => {
+    const response = await fetch(new URL('/v1/health', env.SANDBOX_HOST_URL), {
+      headers: { Authorization: `Bearer ${env.SANDBOX_HOST_TOKEN}` },
+    });
+
+    return ((await response.json()) as { diskFree: number }).diskFree / 1e6;
+  };
+
+  const start = await free();
+  await sh(sandbox, 'head -c 2G /dev/urandom > big && sync', 120);
+  const full = await free();
+  assert.ok(start - full > 1900, `2 GB took ${start - full} MB`);
+  await sh(sandbox, 'rm big && sync && sleep 5 && sudo fstrim /');
+  const freed = (await free()) - full;
+  assert.ok(freed > 1900, `deleting 2 GB gave back ${freed} MB`);
+});
+
+test('a sandbox reaches the public internet and nothing else', { skip: !live, timeout: 300_000 }, async () => {
+  const { sandbox: other } = await create();
+  const address = `ip -4 -o addr show eth0 | awk '{ split($4, a, "/"); print a[1] }'`;
+  const [mine, theirs] = [await sh(sandbox, address), await sh(other, address)];
+  const gateway = await sh(sandbox, `ip route | awk '/default/ { print $3 }'`);
+  const { address: tailnet } = await lookup(new URL(env.SANDBOX_HOST_URL ?? '').hostname, 4);
+
+  assert.equal(await sh(sandbox, `curl -sS -m 10 -o /dev/null -w '%{http_code}' https://example.com`), '200');
+  const outside = await sh(sandbox, 'curl -sS -m 10 https://api.ipify.org');
+
+  const listener = `
+    import socket, sys, threading
+    def serve(kind):
+        s = socket.socket(socket.AF_INET, kind); s.bind(("0.0.0.0", 9000))
+        if kind == socket.SOCK_STREAM: s.listen()
+        while True:
+            open("/tmp/heard", "a").write((str(s.accept()[1]) if kind == socket.SOCK_STREAM else str(s.recvfrom(99))) + "\\n")
+    threading.Thread(target=serve, args=(socket.SOCK_STREAM,)).start()
+    serve(socket.SOCK_DGRAM)`.replaceAll('\n    ', '\n');
+
+  await other.write('/tmp/listen.py', listener, signal());
+  await sh(
+    other,
+    'nohup python3 /tmp/listen.py > /dev/null & sleep 1; echo > /dev/tcp/127.0.0.1/9000; echo > /dev/udp/127.0.0.1/9000; sleep 1',
+  );
+  assert.equal(await sh(other, 'grep -c 127.0.0.1 /tmp/heard'), '2', 'the listener hears both kinds from its own VM');
+
+  const reach = (host: string, port: number) =>
+    sandbox.exec(`timeout 3 bash -c 'echo > /dev/tcp/${host}/${port}'; echo $?`, 10_000);
+
+  const targets: [string, number][] = [
+    [theirs, 9000],
+    [gateway, 22],
+    [gateway, 7070],
+    [outside, 22],
+    [outside, 7070],
+    [tailnet, 22],
+    [tailnet, 7070],
+    ['100.100.100.100', 80],
+    ['169.254.169.254', 80],
+    ['169.254.42.42', 80],
+    ['192.168.1.1', 80],
+    ['172.17.0.2', 80],
+  ];
+
+  for (const [host, port] of targets)
+    assert.notEqual((await reach(host, port)).stdout.trim(), '0', `${host}:${port} can be reached`);
+
+  await sh(sandbox, `echo > /dev/udp/${theirs}/9000`);
+  // With the other's address as its own, and answers to it would go to the other.
+  await sh(sandbox, `sudo ip addr add ${theirs}/32 dev eth0`);
+  const spoofed = await sandbox.exec(`curl -s -m 5 --interface ${theirs} https://example.com`, 10_000);
+  await sh(sandbox, `sudo ip addr del ${theirs}/32 dev eth0`);
+  assert.notEqual(spoofed.exitCode, 0, 'a packet with another address goes out');
+  assert.equal(await sh(other, `grep -c ${mine.replaceAll('.', '\\.')} /tmp/heard || true`), '0');
+
+  // UDP goes nowhere, so browsers use HTTPS: a public time server doesn't answer.
+  const time = await sandbox.exec(
+    `python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3); s.sendto(b"\\x1b" + 47 * b"\\0", ("time.cloudflare.com", 123)); s.recvfrom(99)'`,
+    10_000,
+  );
+
+  assert.notEqual(time.exitCode, 0, 'UDP gets out');
+
+  // A name that points inside gets no answer, and a browser gets none of the records that hide a host's name.
+  await sh(sandbox, 'sudo apt-get update -qq && sudo apt-get install -y -qq bind9-dnsutils > /dev/null', 120);
+  assert.equal(await sh(sandbox, 'dig +short localtest.me A @1.1.1.1'), '');
+  assert.equal(
+    await sh(sandbox, 'dig +short cloudflare.com HTTPS @8.8.8.8; dig +tcp +short cloudflare.com TYPE65 @8.8.8.8'),
+    '',
+  );
+  assert.notEqual(await sh(sandbox, 'dig +short cloudflare.com A @8.8.8.8'), '');
+});
