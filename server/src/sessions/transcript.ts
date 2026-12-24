@@ -140,7 +140,7 @@ function projectEntry(entry: StoredEntry, answerOf: (ref: CallRef) => StoredEntr
     case 'compaction':
       return Entry.parse({ ...fields, kind: 'compaction' });
     case 'user': {
-      const { text, attachments, operationId, steered } = entry.user;
+      const { from, text, attachments, operationId, steered } = entry.user;
 
       return Entry.parse({
         ...fields,
@@ -151,7 +151,8 @@ function projectEntry(entry: StoredEntry, answerOf: (ref: CallRef) => StoredEntr
           ...attachments.map(({ id, mediaType }) => ({ kind: 'image', attachmentId: id, mediaType })),
         ],
         status: 'committed',
-        ...(operationId !== undefined && { sent: { operationId, steered } }),
+        from,
+        sent: { operationId, steered },
       });
     }
     case 'assistant':

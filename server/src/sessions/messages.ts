@@ -9,6 +9,7 @@ import {
 
 import { sameRequest } from '../db/state.ts';
 import type { Input } from '../harness/inputs.ts';
+import { isPersons, type Sender } from '../harness/said.ts';
 import { type Delivery, take } from '../harness/threads.ts';
 import { type ApiFailure, failure, type Result, success } from '../lib/errors.ts';
 import { redactSecrets } from '../lib/redact.ts';
@@ -66,19 +67,15 @@ function refusal(host: SessionHost, conversation: number, { mode }: SubmitMessag
 
 type Admitted = { receipt: OperationReceipt; replay: boolean };
 
-/** Who a message is from: the person, the server on their behalf, such as an answer to a question, or another chat. */
-export type Sender = 'person' | 'server' | Delivery;
-
 /** Takes a message in, as one write: it is saved whole or refused, and from then on the runner sees to it. */
 export function admitMessage(
   host: SessionHost,
   conversation: number,
   request: SubmitMessageRequest,
   sender: Sender,
+  delivery?: Delivery,
 ): Result<Admitted> {
   const { store, inputs, attachments } = host;
-  const system = sender !== 'person';
-  const delivery = typeof sender === 'object' ? sender : undefined;
 
   return store.transaction((): Result<Admitted> => {
     if (!store.session()) return failure('session_not_found');
@@ -100,7 +97,7 @@ export function admitMessage(
       operationId,
       runId: RunId.parse(crypto.randomUUID()),
       mode,
-      system,
+      ...sender,
       text,
       attachments: images,
       notice: store.takeNotice(),
@@ -108,7 +105,10 @@ export function admitMessage(
     });
 
     if (inputs.running(conversation).length === 0) inputs.placeNext(conversation);
-    store.messageAdmitted({ operationId, title: sessionTitle(redactSecrets(text, host.secrets())), system });
+    store.messageAdmitted(
+      operationId,
+      isPersons(sender) ? sessionTitle(redactSecrets(text, host.secrets())) : undefined,
+    );
 
     return success({ receipt: receiptOf(host, input), replay: false });
   });

@@ -1,6 +1,9 @@
+import type { MessageFrom } from '@cloud-swe/protocol';
+
 import { redactSecrets } from '../lib/redact.ts';
 import { cutText } from '../lib/text.ts';
 import { type Entry, messageText, resultMessage, toolCalls } from './entries.ts';
+import { asRead } from './said.ts';
 import type { Transcript } from './store.ts';
 
 // What an agent reads of a chat's history with `thread_read`: messages by a search, one of them in full, or the newest.
@@ -13,6 +16,17 @@ const SNIPPET_CHARS = 240;
 const NEWEST = 20;
 const NEWEST_CHARS = 1000;
 
+// Who an agent is told wrote a message. The text says more about those that aren't the user's.
+const SENT = {
+  person: 'user',
+  question: 'user',
+  secret_request: 'user',
+  task: 'other session',
+  message: 'other session',
+  report: 'subagent',
+  command: 'server',
+} as const satisfies Record<MessageFrom['kind'], string>;
+
 type Source = { transcript: Transcript; conversation: number; isOwn: boolean; secrets: string[] };
 
 const textOf = (content: { type: string; text?: string }[]) =>
@@ -22,7 +36,7 @@ const textOf = (content: { type: string; text?: string }[]) =>
 function written(entry: Entry, isOwn: boolean): { by: string; text: string } | undefined {
   switch (entry.kind) {
     case 'user':
-      return { by: 'user', text: entry.user.text };
+      return { by: SENT[entry.user.from.kind], text: asRead(entry.user) };
     case 'assistant': {
       const calls = toolCalls(entry.message).map(({ name, arguments: args }) => `${name}(${JSON.stringify(args)})`);
 

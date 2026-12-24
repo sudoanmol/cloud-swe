@@ -18,11 +18,14 @@ import {
   Timestamp,
   WorkspaceId,
 } from './primitives.ts';
+import { MessageFrom } from './senders.ts';
 import { CompactionReason, Entry, HISTORY_PAGE_LIMIT, HistoryResponse, LiveState } from './transcript.ts';
 
 export * from './models.ts';
 
 export * from './primitives.ts';
+
+export * from './senders.ts';
 
 export * from './transcript.ts';
 
@@ -244,8 +247,10 @@ export const Session = z.strictObject({
         runId: RunId,
         mode: MessageMode,
         status: z.enum(['queued', 'running']),
-        // What was sent, so every client can show a message before it enters the transcript.
-        text: MessageText,
+        from: MessageFrom,
+        // What was said, so every client can show a message before it enters the transcript. Only the server's own can be
+        // empty: see `MessageFrom`.
+        text: z.string().max(64_000),
         attachments: MessageAttachments,
       }),
     )

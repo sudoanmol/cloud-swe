@@ -3,12 +3,13 @@ import test from 'node:test';
 
 import { type CreateSessionRequest, OperationId } from '@cloud-swe/protocol';
 
+import { fromAgent } from '../../src/harness/said.ts';
 import { closeTask, send, thread } from '../../src/harness/threads.ts';
 import { sessionCreation } from '../../src/sandboxes/store.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { modelAnswer, providerError } from '../support/model-answer.ts';
 import { toolResults } from '../support/provider-request.ts';
-import { call, model, runEnded, userMessage, waitFor } from '../support/rig.ts';
+import { call, model, messageFrom, runEnded, userMessage, waitFor } from '../support/rig.ts';
 import type { Settings } from '../support/server.ts';
 
 const REPORT = 'Report of your subagent';
@@ -74,7 +75,8 @@ async function delegating({
         .all()
         .map(({ kind, status }) => `${kind} ${status}`),
     reports: async () =>
-      (await rig.history(id)).entries.filter((entry) => JSON.stringify(entry).includes(REPORT)).length,
+      (await rig.history(id)).entries.filter((entry) => entry.kind === 'message' && entry.from?.kind === 'report')
+        .length,
   };
 }
 
@@ -109,7 +111,16 @@ test("a subagent works beside its parent, and its report starts the parent's nex
   const made = await rig.session(child);
   assert.equal(made.title, 'Find the answer');
   assert.notEqual(made.workspace.id, (await rig.session(id)).workspace.id);
-  userMessage((await rig.history(child)).entries, `[Task from session ${id}`);
+  // Each message says who it is from as data, and its text has only their words.
+  const { title } = await rig.session(id);
+  assert.deepEqual(messageFrom(await rig.history(child), 'task'), {
+    from: { kind: 'task', sessionId: id, title },
+    text: 'What is the answer?',
+  });
+  assert.deepEqual(messageFrom(await rig.history(id), 'report'), {
+    from: { kind: 'report', sessionId: child, title: made.title, state: 'completed' },
+    text: 'The answer is 42',
+  });
   assert.doesNotMatch(asked.child[0] ?? '', /"name":"(ask_user_question|request_network_secret)"/);
   assert.match(asked.child[0] ?? '', /"name":"thread_send"/);
 
@@ -128,7 +139,7 @@ test('a call that waits returns the report, which then comes to the parent only 
   rig.letGo();
 
   const [result] = toolResults(await waitFor(() => asked.parent[1]));
-  assert.match(result?.output ?? '', new RegExp(`Report of subagent ${child}[^]*State: done[^]*The answer is 42`));
+  assert.match(result?.output ?? '', new RegExp(`${REPORT} ${child}[^]*State: done[^]*The answer is 42`));
   assert.equal((await rig.settled(id)).run.kind, 'completed');
   await rig.restart();
   await quiet(rig, id);
@@ -220,10 +231,19 @@ test("stopping a subagent takes back only what is between it and its parent, and
   const { id, child, asked } = rig;
   const { db } = rig.services();
   const other = await rig.create();
-  const message = { to: child, mode: 'followUp', text: 'Hello', call: null } as const;
+
+  const sends = (from: string, kind: 'task' | 'message') =>
+    send(db, {
+      operationId: OperationId.parse(crypto.randomUUID()),
+      from,
+      to: child,
+      mode: 'followUp',
+      said: fromAgent(db, from, kind, 'Hello'),
+      call: null,
+    });
+
   // Written past the server, so that nothing takes them in yet.
-  for (const from of [other.id, id])
-    send(db, { ...message, kind: 'message', from, operationId: OperationId.parse(crypto.randomUUID()) });
+  for (const from of [other.id, id]) sends(from, 'message');
 
   const task = thread(db, child);
   assert.ok(task);
@@ -233,7 +253,7 @@ test("stopping a subagent takes back only what is between it and its parent, and
   assert.match(result?.output ?? '', /stopped before it reported/);
 
   // A later task's report is a message: the call is over.
-  send(db, { ...message, kind: 'task', from: id, operationId: OperationId.parse(crypto.randomUUID()) });
+  sends(id, 'task');
   rig.services().sessions.arrived(child);
   rig.letGo();
   await waitFor(() => rig.deliveries().at(-1) === 'report delivered', Boolean);
@@ -260,7 +280,7 @@ test('a parent hears of a subagent that the person stopped, and of one that fail
   await rig.accepted(await rig.submit(id, { text: 'Have it try again' }));
   await waitFor(() => asked.parent.find((body) => body.includes('State: failed')));
   assert.equal((await rig.settled(id)).run.kind, 'completed');
-  userMessage((await rig.history(child)).entries, `[From session ${id}`);
+  assert.equal(messageFrom(await rig.history(child), 'message').from.sessionId, id);
 });
 
 test('a rewind stops the subagents made in the part it cuts', async () => {

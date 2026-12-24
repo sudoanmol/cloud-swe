@@ -12,7 +12,7 @@ import { MAX_HOPS } from '../../src/harness/threads.ts';
 import { background, commands, FAST_COMMANDS, script } from '../support/background-rig.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
-import { type Call, call, model, waitFor } from '../support/rig.ts';
+import { type Call, call, messageFrom, model, waitFor } from '../support/rig.ts';
 import { sandboxRun } from '../support/sandbox-reader.ts';
 
 const SETTINGS = { ...FAST_COMMANDS, COMMAND_RECONCILE_MS: '300', DELIVERY_INTERVAL_MS: '300' };
@@ -67,6 +67,9 @@ test('a command that takes long goes on after its call, keeps the sandbox awake,
   await waitFor(() => rig.bodies[2]);
   assert.equal(told(rig, ENDED), 1);
   assert.match(rig.bodies[2] ?? '', /exited[^\]]*after \d+ s\][^]*begun go[^]*ended go/);
+  const { from, text } = messageFrom(await rig.history(session.id), 'command');
+  assert.deepEqual([from.command.id, from.command.state], [command.id, 'exited']);
+  assert.match(text ?? '', /^begun go\s+ended go\s*$/);
   assert.equal((await rig.settled(session.id)).run.kind, 'completed');
   assert.equal((await quiet(rig, session.id)).run.kind, 'completed');
   assert.equal(rig.dispatches().length, 1);

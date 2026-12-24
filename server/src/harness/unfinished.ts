@@ -25,6 +25,13 @@ function gap(message: AssistantMessage): string | undefined {
   return isSilent(message) ? SILENT : undefined;
 }
 
+/** Whether the run has nothing to answer but news, and the model has done nothing about it yet. */
+function isNews(entries: readonly Entry[]): boolean {
+  const said = entries.flatMap((entry) => (entry.kind === 'user' ? [entry.user.from.kind] : []));
+
+  return said.every((kind) => kind === 'report' || kind === 'command') && !entries.some(isAssistant);
+}
+
 /** How often in a row the model was asked to go on, and sent nothing better since. */
 function asked(entries: readonly Entry[]): number {
   const whole = entries.findLastIndex(
@@ -36,12 +43,16 @@ function asked(entries: readonly Entry[]): number {
 
 /**
  * How the run goes on after an answer: with a notice that asks the model for more, or not at all, because it was asked
- * often enough. Undefined for an answer that is whole. `entries` are the run's until then.
+ * often enough. Undefined for an answer that is whole, and for a silent one to news that asks for none: a subagent's
+ * report or a command's end. `entries` are the run's until then.
  */
 export function goOn(message: AssistantMessage, entries: () => readonly Entry[]): Notice | 'give up' | undefined {
   const text = gap(message);
 
   if (text === undefined) return undefined;
+  const run = entries();
 
-  return asked(entries()) < MOST ? { text, source: SOURCE } : 'give up';
+  if (text === SILENT && isNews(run)) return undefined;
+
+  return asked(run) < MOST ? { text, source: SOURCE } : 'give up';
 }

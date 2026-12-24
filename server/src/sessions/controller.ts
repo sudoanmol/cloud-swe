@@ -24,9 +24,9 @@ import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
 import { startInitialClone } from '../git/clone.ts';
 import { worthCompacting } from '../harness/context.ts';
 import type { FollowUpHost } from '../harness/follow-ups.ts';
-import { incoming } from '../harness/orchestrator.ts';
+import { asRead, isPersons, PERSON, type Sender } from '../harness/said.ts';
 import type { RunModel } from '../harness/store.ts';
-import { arriving, closeTask, thread } from '../harness/threads.ts';
+import { arriving, closeTask, type Delivery, thread } from '../harness/threads.ts';
 import { waitAtMost } from '../lib/concurrency.ts';
 import { failure, logFault, type Result, success } from '../lib/errors.ts';
 import { rowId } from '../lib/ids.ts';
@@ -39,7 +39,7 @@ import { admitCancellation, dismissWork, executeCancellation } from './cancellat
 import { setUpSession } from './create.ts';
 import { events } from './events.ts';
 import { keepAlive } from './keep-alive.ts';
-import { admitMessage, messageReceipt, repeatedMessage, type Sender } from './messages.ts';
+import { admitMessage, messageReceipt, repeatedMessage } from './messages.ts';
 import { changeModel, readyProvider } from './pi-models.ts';
 import { saveActivity, sessionProjection } from './projection.ts';
 import { rewind } from './rewind.ts';
@@ -81,7 +81,7 @@ export class SessionController {
 
     this.followUps = {
       store,
-      deliver: (request) => this.deliverFollowUp(request),
+      deliver: (request, sender) => this.deliverFollowUp(request, sender),
       armDelivery: () => this.delivery.watch(),
       changed,
     };
@@ -224,7 +224,7 @@ export class SessionController {
 
   submitMessage(conversationId: string, request: SubmitMessageRequest): Promise<Result<OperationReceipt>> {
     return this.useConversation(conversationId, (conversation, model) =>
-      this.admit(conversation, model, request, 'person'),
+      this.admit(conversation, model, request, PERSON),
     );
   }
 
@@ -233,6 +233,7 @@ export class SessionController {
     model: RunModel,
     request: SubmitMessageRequest,
     sender: Sender,
+    delivery?: Delivery,
   ): Promise<Result<OperationReceipt>> {
     const { host, store } = this;
     // A retry of an admitted message gets its receipt and never starts, pays for or replaces a sandbox; nor does a new
@@ -245,7 +246,7 @@ export class SessionController {
 
     if (!provider.ok) return provider;
     // From here, so the trace of a run has the wait for its sandbox in it. One already going on keeps its own.
-    const traced = host.trace.beginRun(model, request.text);
+    const traced = host.trace.beginRun(model, asRead({ ...sender, text: request.text }));
     let admitted = false;
 
     try {
@@ -253,7 +254,7 @@ export class SessionController {
 
       if (refused) return refused;
       await waitAtMost(RECONCILE_BEFORE_ADMISSION_MS, () => reconcileCommands(host));
-      const result = admitMessage(host, conversation, request, sender);
+      const result = admitMessage(host, conversation, request, sender, delivery);
 
       if (!result.ok) return result;
       const { receipt, replay } = result.value;
@@ -262,7 +263,7 @@ export class SessionController {
       admitted = true;
       host.runner.wake();
       // Each new user message tries once while the title is provisional, beside the run and never in its way.
-      if (sender === 'person') void writeTitle({ ...host, provider: provider.value, changed: () => this.publish() });
+      if (isPersons(sender)) void writeTitle({ ...host, provider: provider.value, changed: () => this.publish() });
 
       return success(receipt);
     } finally {
@@ -366,11 +367,11 @@ export class SessionController {
    * It goes to the active conversation, the only one that runs; a retry goes where it was admitted, so it is never lost
    * to a conflict or delivered twice.
    */
-  private async deliverFollowUp(request: SubmitMessageRequest): Promise<boolean> {
+  private async deliverFollowUp(request: SubmitMessageRequest, sender: Sender): Promise<boolean> {
     const { store, inputs, transcript } = this.host;
     const conversation = inputs.find(request.operationId)?.conversationId ?? store.requireSession().conversationId;
 
-    return (await this.admit(conversation, transcript.requireConversation(conversation).model, request, 'server')).ok;
+    return (await this.admit(conversation, transcript.requireConversation(conversation).model, request, sender)).ok;
   }
 
   /** Another chat sent the session something, or a subagent its report. */
@@ -391,9 +392,10 @@ export class SessionController {
 
       const { conversationId } = store.requireSession();
       const { model } = transcript.requireConversation(conversationId);
-      const request = { operationId: delivery.operationId, mode: delivery.mode, text: incoming(this.host, delivery) };
+      const { operationId, mode, said } = delivery;
+      const request = { operationId, mode, text: said.text };
 
-      if (!(await this.admit(conversationId, model, request, delivery)).ok) return true;
+      if (!(await this.admit(conversationId, model, request, said, delivery)).ok) return true;
     }
 
     return isLeft;

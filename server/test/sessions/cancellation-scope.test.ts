@@ -20,7 +20,7 @@ function conversation() {
       operationId: OperationId.parse(crypto.randomUUID()),
       runId: RunId.parse(crypto.randomUUID()),
       mode: 'followUp',
-      system: false,
+      from: { kind: 'person' },
       text: 'Go',
       attachments: [],
       notice: null,

@@ -1,11 +1,12 @@
 import { OperationId } from '@cloud-swe/protocol';
+import type { BackgroundCommand } from '@cloud-swe/protocol/background';
 import type { z } from 'zod';
 
-import type { StateDb } from '../db/state.ts';
+import { decode, type StateDb } from '../db/state.ts';
 import type { Result } from '../lib/errors.ts';
-import { cutText } from '../lib/text.ts';
 import { answers, type CallRef, messageText } from './entries.ts';
 import type { Input, Inputs } from './inputs.ts';
+import { type Delivered, type Ending, reportOf, type Said, Sender } from './said.ts';
 import type { SessionStore } from './session-store.ts';
 import type { RunModel, Transcript } from './store.ts';
 
@@ -15,9 +16,6 @@ import type { RunModel, Transcript } from './store.ts';
 
 /** How many steps from a person's message agents may still send on their own. After it a person has to write. */
 export const MAX_HOPS = 20;
-
-// How much of a subagent's last answer its report holds. `thread_read` has the rest.
-const REPORT_CHARS = 20_000;
 
 /** One chat among the others. */
 export type Thread = {
@@ -29,20 +27,12 @@ export type Thread = {
   owesReport: boolean;
 };
 
-/**
- * `task` and `message` are an agent's own words, and `report` is the server's word that a task has ended. `command` is
- * its word on a command that a chat waits for, which comes from the chat itself.
- */
-type Kind = 'task' | 'message' | 'report' | 'command';
-
 export type Delivery = {
   id: number;
   operationId: z.infer<typeof OperationId>;
-  from: string;
-  kind: Kind;
   mode: 'steer' | 'followUp';
   hops: number;
-  text: string;
+  said: Said;
   /** Set while a call of the chat still waits for it, which takes it instead. */
   isAwaited: boolean;
 };
@@ -148,32 +138,33 @@ type Outgoing = {
   operationId: z.infer<typeof OperationId>;
   from: string;
   to: string;
-  kind: Kind;
   mode: Delivery['mode'];
-  text: string;
+  said: Delivered;
   call: CallRef | null;
-  command?: string;
 };
 
-function write(db: StateDb, { operationId, from, to, kind, mode, text, call, command }: Outgoing) {
+function write(db: StateDb, { operationId, from, to, mode, said, call }: Outgoing) {
+  const sender = Sender.parse(said);
+
   db.sql
     .query(
       `INSERT INTO thread_deliveries
-         (operation_id, from_session_id, to_session_id, kind, mode, hop_count, text, call_entry_id, call_id,
+         (operation_id, from_session_id, to_session_id, kind, mode, hop_count, sender_json, text, call_entry_id, call_id,
           command_id, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
     )
     .run(
       operationId,
       from,
       to,
-      kind,
+      sender.from.kind,
       mode,
       hopsOf(db, from) + 1,
-      text,
+      JSON.stringify(sender),
+      said.text,
       call?.entryId ?? null,
       call?.callId ?? null,
-      command ?? null,
+      sender.from.kind === 'command' ? sender.from.command.id : null,
       new Date().toISOString(),
     );
 }
@@ -195,7 +186,7 @@ export function silenced({ store, inputs }: Pick<Host, 'store' | 'inputs'>): str
 }
 
 /** Puts a task or a message on its way, once per operation ID. A subagent owes its parent a report for either. */
-export function send(db: StateDb, message: Outgoing & { kind: 'task' | 'message' }) {
+export function send(db: StateDb, message: Outgoing) {
   db.transaction(() => {
     const isSent = db.sql.query('SELECT 1 FROM thread_deliveries WHERE operation_id = ?').get(message.operationId);
 
@@ -207,7 +198,11 @@ export function send(db: StateDb, message: Outgoing & { kind: 'task' | 'message'
   });
 }
 
-type DeliveryRow = Omit<Delivery, 'operationId' | 'isAwaited'> & { operation_id: string; awaited: number };
+type SaidRow = { sender_json: string; text: string };
+
+type DeliveryRow = Pick<Delivery, 'id' | 'mode' | 'hops'> & SaidRow & { operation_id: string; awaited: number };
+
+const saidOf = ({ sender_json, text }: SaidRow): Said => ({ ...decode(Sender, sender_json), text });
 
 // The result of the call that waited for a report, or that reads a command's output.
 const RESULT = `SELECT 1 FROM entries WHERE entries.session_id = to_session_id AND entries.kind = 'tool_result'
@@ -225,15 +220,18 @@ export function arriving(db: StateDb, to: string): Delivery[] {
 
     return db.sql
       .query<DeliveryRow, [string]>(
-        `SELECT id, operation_id, from_session_id AS "from", kind, mode, hop_count AS hops, text,
+        `SELECT id, operation_id, mode, hop_count AS hops, sender_json, text,
            kind IN ('report', 'command') AND call_id IS NOT NULL AND NOT EXISTS (${RESULT}) AS awaited
          FROM thread_deliveries WHERE to_session_id = ? AND status = 'pending' ORDER BY id`,
       )
       .all(to)
-      .map(({ operation_id, awaited, ...row }) => ({
-        ...row,
-        operationId: OperationId.parse(operation_id),
-        isAwaited: awaited === 1,
+      .map((row) => ({
+        id: row.id,
+        operationId: OperationId.parse(row.operation_id),
+        mode: row.mode,
+        hops: row.hops,
+        said: saidOf(row),
+        isAwaited: row.awaited === 1,
       }));
   });
 }
@@ -244,12 +242,15 @@ export const take = (db: StateDb, { id }: Delivery): boolean =>
     .changes === 1;
 
 /** The first report of a subagent, which the call that made it may wait for. */
-export const firstReport = (db: StateDb, child: string): string | undefined =>
-  db.sql
-    .query<{ text: string }, [string]>(
-      "SELECT text FROM thread_deliveries WHERE from_session_id = ? AND kind = 'report' ORDER BY id LIMIT 1",
+export function firstReport(db: StateDb, child: string): Said | undefined {
+  const row = db.sql
+    .query<SaidRow, [string]>(
+      "SELECT sender_json, text FROM thread_deliveries WHERE from_session_id = ? AND kind = 'report' ORDER BY id LIMIT 1",
     )
-    .get(child)?.text;
+    .get(child);
+
+  return row ? saidOf(row) : undefined;
+}
 
 /** The call that waits for a subagent's first report, until there is one. */
 function awaitingCall(db: StateDb, child: string): CallRef | null {
@@ -265,11 +266,11 @@ function awaitingCall(db: StateDb, child: string): CallRef | null {
   );
 }
 
-/** How a run ended, in a report. */
-function endingOf(run: Input | undefined): string {
-  if (run?.status === 'failed') return `failed: ${run.error?.message ?? 'unknown reason'}`;
+/** How a subagent's last run ended. */
+function endingOf(run: Input | undefined): Ending {
+  if (run?.status === 'failed') return { state: 'failed', reason: run.error?.message ?? 'unknown reason' };
 
-  return run?.status === 'cancelled' ? 'stopped by the user' : 'done';
+  return { state: run?.status === 'cancelled' ? 'cancelled' : 'completed' };
 }
 
 /** A call that waited for a report ended without it, so the report comes as a message. */
@@ -278,30 +279,13 @@ export const disown = (db: StateDb, { entryId, callId }: CallRef) =>
     .query('UPDATE thread_deliveries SET call_entry_id = NULL, call_id = NULL WHERE call_entry_id = ? AND call_id = ?')
     .run(entryId, callId);
 
-/** What `taskEnded` says of a run's end. */
-function outcome(
-  { inputs, transcript }: Host,
-  conversation: number,
-  ending = endingOf(inputs.lastPlaced(conversation)),
-): string {
-  const answer = transcript.newest(conversation, 'assistant');
-  const text = answer?.kind === 'assistant' ? messageText(answer.message.content).trim() : '';
-  const isLong = text.length > REPORT_CHARS;
-
-  const said = text
-    ? `Its last message:\n${cutText(text, REPORT_CHARS)}${isLong ? '\n[… cut: read the rest with thread_read]' : ''}`
-    : '';
-
-  return [`State: ${ending}`, said].filter(Boolean).join('\n\n');
-}
-
 /**
  * Reports to the parent when a subagent's task has ended, and returns the parent then. Part of the write that ends a run.
  * Not while another run is sure to come: for the next message, for a command that is to wake it, or because a subagent
  * of its own still owes a report. `ending` says how it ended when that is not how its last run did.
  */
-export function taskEnded(host: Host, ending?: string): string | undefined {
-  const { store, inputs } = host;
+export function taskEnded(host: Host, ending?: Ending): string | undefined {
+  const { store, inputs, transcript } = host;
   const { db, id } = store;
   const { conversationId } = store.requireSession();
   const child = thread(db, id);
@@ -309,13 +293,15 @@ export function taskEnded(host: Host, ending?: string): string | undefined {
   if (!child?.parent || !child.owesReport || inputs.running(conversationId).length > 0) return undefined;
   if (arriving(db, id).length > 0 || waitsFor(db, id)) return undefined;
 
+  const last = transcript.newest(conversationId, 'assistant');
+  const answer = last?.kind === 'assistant' ? messageText(last.message.content).trim() : '';
+
   write(db, {
     operationId: OperationId.parse(crypto.randomUUID()),
     from: id,
     to: child.parent,
-    kind: 'report',
     mode: 'steer',
-    text: outcome(host, conversationId, ending),
+    said: reportOf(db, id, ending ?? endingOf(inputs.lastPlaced(conversationId)), answer),
     call: awaitingCall(db, id),
   });
   db.sql.query('UPDATE sessions SET owes_report = 0 WHERE id = ?').run(id);
@@ -335,7 +321,7 @@ export function waitsFor(db: StateDb, id: string): 'subagents' | 'command' | und
 
   // The moment between the end of either and the run it starts.
   const row = db.sql
-    .query<{ kind: Kind }, [string]>(
+    .query<{ kind: 'report' | 'command' }, [string]>(
       `SELECT kind FROM thread_deliveries
        WHERE to_session_id = ? AND status = 'pending' AND kind IN ('report', 'command') LIMIT 1`,
     )
@@ -350,11 +336,24 @@ export function waitsFor(db: StateDb, id: string): 'subagents' | 'command' | und
 export const mayWake = (db: StateDb, id: string, stepsBefore = 0): boolean => hopsOf(db, id) + stepsBefore < MAX_HOPS;
 
 /** Has a chat told of a command, in place of what is on its way about it. A call that reads the command comes first. */
-export function wake(db: StateDb, id: string, command: string, text: string, reader: CallRef | null) {
+export function wake(
+  db: StateDb,
+  id: string,
+  command: BackgroundCommand,
+  words: Omit<Said, 'from'>,
+  call: CallRef | null,
+) {
   db.transaction(() => {
-    unwake(db, id, command);
+    unwake(db, id, command.id);
     const operationId = OperationId.parse(crypto.randomUUID());
-    write(db, { operationId, from: id, to: id, kind: 'command', mode: 'steer', text, call: reader, command });
+    write(db, {
+      operationId,
+      from: id,
+      to: id,
+      mode: 'steer',
+      said: { from: { kind: 'command', command }, ...words },
+      call,
+    });
   });
 }
 

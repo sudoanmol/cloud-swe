@@ -13,7 +13,7 @@ import { type Entry, modelMessage } from '../../src/harness/entries.ts';
 import { defineTool, runCall, type ToolCallContext } from '../../src/harness/tools.ts';
 import type { Sandbox } from '../../src/sandboxes/index.ts';
 import { skillTool } from '../../src/tools/skill.ts';
-import { baseRepo, storedSession, transcriptOf } from '../support/fakes.ts';
+import { baseRepo, storedSession, transcriptOf, userSaid } from '../support/fakes.ts';
 import { waitFor } from '../support/rig.ts';
 
 const REPO = 'https://github.com/octo/app';
@@ -120,8 +120,7 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
     due: () => add().flatMap(({ source, text }) => (source === 'repository' ? [] : [text])),
     /** The same, and gives the repository's. */
     repository: () => add().flatMap(({ source, text }) => (source === 'repository' ? [text] : [])),
-    says: (text: string): Entry =>
-      transcript.append(conversationId, { kind: 'user', user: { text, attachments: [], steered: false } }),
+    says: (text: string): Entry => transcript.append(conversationId, { kind: 'user', user: userSaid(text) }),
     touch,
     /** What the MCP servers offer from now on. */
     serve: (text: string) => void (catalog = text),

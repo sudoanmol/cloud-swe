@@ -54,16 +54,11 @@ struct TodoProgressTests {
 }
 
 struct QuestionAnswersTests {
-    @Test func readsBackTheMessageTheServerWritesAndDeclinesAsEmptyPairs() throws {
-        let text = TranscriptSamples.answerText
-        #expect(Sample.pendingInput(text).isServerWritten)
-        let pairs = try #require(QuestionAnswers.pairs(for: text, in: [TranscriptSamples.answeredQuestion]))
-        #expect(pairs.map(\.answer) == ["node:test mock timers", "No, replace it"])
-        #expect(QuestionAnswers.pairs(for: QuestionAnswers.declinedText, in: []) == [])
-    }
-
-    @Test func leavesOrdinaryMessagesAlone() {
-        #expect(!Sample.pendingInput("Add a test for the manual override.").isServerWritten)
+    @Test func pairsEachQuestionWithItsAnswerAndDeclinesAsEmptyPairs() {
+        let pairs = QuestionAnswers.pairs(of: .question(TranscriptSamples.answeredQuestion))
+        #expect(pairs?.map(\.answer) == ["node:test mock timers", "No, replace it"])
+        #expect(QuestionAnswers.pairs(of: .question(Sample.question(state: .declined))) == [])
+        #expect(QuestionAnswers.pairs(of: .person) == nil)
     }
 }
 

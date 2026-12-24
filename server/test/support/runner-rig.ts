@@ -15,6 +15,7 @@ import { failureMessage } from '../../src/harness/failures.ts';
 import { Inputs } from '../../src/harness/inputs.ts';
 import { Live } from '../../src/harness/live.ts';
 import { Runner, type RunnerHost } from '../../src/harness/runner.ts';
+import { PERSON, type Sender } from '../../src/harness/said.ts';
 import type { Tool } from '../../src/harness/tools.ts';
 import { admitCancellation } from '../../src/sessions/cancellation.ts';
 import { SessionTrace } from '../../src/telemetry.ts';
@@ -89,12 +90,12 @@ export async function runnerRig(
     /** Moves the clock, which ends the waits that are over by then. */
     pass: (ms: number) => Effect.runPromise(clock.adjust(ms)),
     wake: () => runner.wake(),
-    send: (text = 'Go', notice: string | null = null) => {
+    send: (text = 'Go', notice: string | null = null, sender: Sender = PERSON) => {
       const input = inputs.add(conversationId, {
         operationId: OperationId.parse(crypto.randomUUID()),
         runId: RunId.parse(crypto.randomUUID()),
         mode: 'followUp',
-        system: false,
+        ...sender,
         text,
         attachments: [],
         notice,

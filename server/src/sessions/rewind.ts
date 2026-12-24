@@ -85,7 +85,7 @@ export function rewind(host: SessionHost, conversation: number, request: RewindR
     // The agent no longer knows of the subagents it made there, nor of the commands it was to be woken for.
     stopSubagents(host, first.createdAt);
     dismissCommands(host, { since: first.createdAt, stops: false });
-    const parent = taskEnded(host, 'stopped by the user');
+    const parent = taskEnded(host, { state: 'cancelled' });
     if (parent) host.threads.arrived(parent);
 
     return success(RewindReceipt.parse(operation.receipt));

@@ -1,8 +1,10 @@
 import { randomBytes } from 'node:crypto';
 
+import { OperationId } from '@cloud-swe/protocol';
 import type { z } from 'zod';
 
 import { StateDb } from '../../src/db/state.ts';
+import { PERSON } from '../../src/harness/said.ts';
 import { SessionStore, StoredSession } from '../../src/harness/session-store.ts';
 import { Transcript } from '../../src/harness/store.ts';
 import type { Threads } from '../../src/harness/threads.ts';
@@ -12,6 +14,15 @@ export const MODEL = { provider: 'anthropic', id: 'claude-sonnet-5-6', effort: '
 
 /** The session's transcript. `secrets` are the values the server knows that search must never show. */
 export const transcriptOf = ({ db, id }: SessionStore, secrets: string[] = []) => new Transcript(db, id, () => secrets);
+
+/** What the transcript holds of a message of the person's. */
+export const userSaid = (text: string) => ({
+  ...PERSON,
+  text,
+  attachments: [],
+  operationId: OperationId.parse(crypto.randomUUID()),
+  steered: false,
+});
 
 /** The server around one chat that works with no other. */
 export const noThreads: Threads = {

@@ -6,6 +6,7 @@ import type { Env } from '../env.ts';
 import { hasEnvironment } from '../environments/environments.ts';
 import { initialRepos } from '../git/clone.ts';
 import { Inputs } from '../harness/inputs.ts';
+import { fromAgent } from '../harness/said.ts';
 import { SessionStore } from '../harness/session-store.ts';
 import { Transcript } from '../harness/store.ts';
 import { adopt, type NewTask, send, silenced } from '../harness/threads.ts';
@@ -139,7 +140,14 @@ export async function createSubagent(
       const id = creation.sessionId;
       setUpSession({ store: new SessionStore(db, id), transcript: new Transcript(db, id, () => []) }, creation, title);
       adopt(db, id, parent, role);
-      send(db, { operationId, from: parent, to: id, kind: 'task', mode: 'followUp', text, call });
+      send(db, {
+        operationId,
+        from: parent,
+        to: id,
+        mode: 'followUp',
+        said: fromAgent(db, parent, 'task', text),
+        call,
+      });
 
       return created;
     }),

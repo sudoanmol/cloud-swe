@@ -1,6 +1,7 @@
 import { posix } from 'node:path';
 
 import { type Entry, type Instructions, isAssistant, isResult, type Notice, toolCalls } from '../harness/entries.ts';
+import { isPersons } from '../harness/said.ts';
 import type { Skill, StoredRepo } from '../harness/session-store.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import type { Tool } from '../harness/tools.ts';
@@ -198,7 +199,12 @@ export class Guidance {
     const isAsked = () =>
       transcript
         .entries(conversation)
-        .some((entry) => entry.kind === 'user' && entry.user.text.trimStart().split(/\s/, 1)[0] === `/${name}`);
+        .some(
+          (entry) =>
+            entry.kind === 'user' &&
+            isPersons(entry.user) &&
+            entry.user.text.trimStart().split(/\s/, 1)[0] === `/${name}`,
+        );
 
     if (!known || !(known.listed || isAsked())) return undefined;
     if (text !== undefined) return { name, text };

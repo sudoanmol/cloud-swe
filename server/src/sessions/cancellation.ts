@@ -5,6 +5,7 @@ import { interruptCommands } from '../commands/interrupt.ts';
 import { dismissCommands } from '../commands/wakes.ts';
 import { sameRequest } from '../db/state.ts';
 import type { Input } from '../harness/inputs.ts';
+import { asRead, isPersons } from '../harness/said.ts';
 import { CancelOperation } from '../harness/session-store.ts';
 import { closeTask, subagents, taskEnded } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
@@ -72,14 +73,12 @@ export function admitCancellation(
         conversationId: String(conversation),
         runId,
         // Only what the person typed goes back to the editor; an answer or a request's outcome is not theirs to resend.
-        restoredMessages: queued
-          .filter(({ system }) => !system)
-          .map(({ operationId, mode, text, attachments }) => ({
-            operationId,
-            mode,
-            text,
-            ...(attachments.length > 0 && { attachments: attachments.map(({ id }) => id) }),
-          })),
+        restoredMessages: queued.filter(isPersons).map(({ operationId, mode, text, attachments }) => ({
+          operationId,
+          mode,
+          text,
+          ...(attachments.length > 0 && { attachments: attachments.map(({ id }) => id) }),
+        })),
         action: 'cancel_run',
         status: 'accepted',
         acceptedAt: new Date().toISOString(),
@@ -92,8 +91,8 @@ export function admitCancellation(
 
     // The agent still needs a withdrawn answer or outcome, and what the server had to tell it, but must not start again
     // for them.
-    for (const { system, text, notice } of queued)
-      for (const kept of [notice, system ? text : null])
+    for (const input of queued)
+      for (const kept of [input.notice, isPersons(input) ? null : asRead(input)])
         if (kept !== null)
           transcript.append(conversation, { kind: 'notice', notice: { text: kept, source: 'withdrawn' } });
 
@@ -141,7 +140,7 @@ export function dismissWork(host: Dismissing) {
       notice: { text: `The user stopped your work. ${lost.join(' ')}`, source: 'withdrawn' },
     });
 
-  const parent = taskEnded(host, 'stopped by the user');
+  const parent = taskEnded(host, { state: 'cancelled' });
   if (parent) threads.arrived(parent);
 }
 

@@ -48,6 +48,7 @@ nonisolated struct PendingInput: Hashable, Sendable, Decodable, Identifiable {
     let runId: RunID
     let mode: Open<MessageMode>
     let status: Open<Status>
+    var from: MessageFrom = .person
     let text: String
     let attachments: [AttachmentID]
 

@@ -20,6 +20,7 @@ import {
   HistoryResponse,
   ListModelsResponse,
   ListSessionsResponse,
+  MessageFrom,
   OperationReceipt,
   RewindReceipt,
   RunState,
@@ -91,6 +92,7 @@ const entries = {
     role: 'user',
     content: [text, image],
     status: 'committed',
+    from: { kind: 'person' },
     sent: { operationId: '6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d', steered: true },
   },
   tool: { id: '5', createdAt: later, kind: 'tool', ...tool },
@@ -170,6 +172,18 @@ const backgroundCommands = {
   },
 };
 
+const other = { sessionId: '3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e', title: 'Find the slow query' };
+
+const senders = {
+  person: { kind: 'person' },
+  question: { kind: 'question', question: questions.answered },
+  secret_request: { kind: 'secret_request', request: { ...secretRequest, state: 'provided', decidedAt: later } },
+  task: { kind: 'task', ...other },
+  message: { kind: 'message', ...other },
+  report: { kind: 'report', ...other, state: 'failed', reason: 'The model is rate limited.' },
+  command: { kind: 'command', command: backgroundCommands.exited },
+};
+
 const session = Session.parse({
   id: sessionId,
   title: 'Fix the login bug',
@@ -181,7 +195,15 @@ const session = Session.parse({
   compaction: null,
   compactionFailure: null,
   pending: [
-    { operationId, runId, mode: 'followUp', status: 'queued', text: 'Then run lint', attachments: [attachmentId] },
+    {
+      operationId,
+      runId,
+      mode: 'followUp',
+      status: 'queued',
+      from: { kind: 'person' },
+      text: 'Then run lint',
+      attachments: [attachmentId],
+    },
   ],
   repos: [{ url: 'https://github.com/octo/hello', path: 'hello', base: true }],
   questions: [questions.pending],
@@ -521,6 +543,7 @@ const FIXTURES = new Map<string, Sample>([
   ],
   ...variants('FileContent', FileContent, fileContents),
   ...variants('RunState', RunState, runStates),
+  ...variants('MessageFrom', MessageFrom, senders),
   ...variants('ContentBlock', ContentBlock, {
     text,
     reasoning: { kind: 'reasoning', text: 'Check the expiry.' },

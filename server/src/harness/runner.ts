@@ -16,6 +16,7 @@ import { failureFromDetail } from './failures.ts';
 import { foldsDue } from './fold.ts';
 import type { Compaction, Failure, Input, Inputs, RetryOwner } from './inputs.ts';
 import type { Live } from './live.ts';
+import { asRead } from './said.ts';
 import type { SessionStore } from './session-store.ts';
 import type { Conversation, Transcript } from './store.ts';
 import { abortedResult, cutOffResult, interruptedResult, runCall, type Tool, type ToolCallContext } from './tools.ts';
@@ -424,7 +425,7 @@ export class Runner {
       return Effect.void;
     }
 
-    trace.beginRun(conversation.model, first.text);
+    trace.beginRun(conversation.model, asRead(first));
 
     const context = {
       systemPrompt: this.#host.systemPrompt,
@@ -474,7 +475,7 @@ export class Runner {
     const calls = toolCalls(message);
     const isCut = message.stopReason === 'length';
     const isLast = calls.length === 0 || !(isCut || message.stopReason === 'toolUse');
-    const next = goOn(message, () => transcript.entries(conversation, { after: first.placedEntryId ?? 0 }));
+    const next = goOn(message, () => transcript.entries(conversation, { after: (first.placedEntryId ?? 1) - 1 }));
     const isFinal = isLast && (next === undefined || next === 'give up');
 
     store.transaction(() => {

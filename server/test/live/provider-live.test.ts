@@ -98,7 +98,7 @@ for (const { provider, id, setting, host } of PROVIDERS) {
       operationId: OperationId.parse(operationId),
       runId: RunId.parse(crypto.randomUUID()),
       mode: 'reject',
-      system: false,
+      from: { kind: 'person' },
       text: REQUEST,
       attachments: [],
       notice: null,

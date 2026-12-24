@@ -8,7 +8,7 @@ import { threadTools } from '../../src/harness/orchestrator.ts';
 import { SessionStore } from '../../src/harness/session-store.ts';
 import { adopt, arriving, MAX_HOPS, sees, silenced } from '../../src/harness/threads.ts';
 import { runCall } from '../../src/harness/tools.ts';
-import { fakeSession, MODEL, memoryDb, noThreads, transcriptOf } from '../support/fakes.ts';
+import { fakeSession, MODEL, memoryDb, noThreads, transcriptOf, userSaid } from '../support/fakes.ts';
 
 /** Chats in one database, whose agents use their tools by hand. */
 function server() {
@@ -26,7 +26,7 @@ function server() {
     const inputs = new Inputs(db, store.id, transcript);
     transcript.append(conversation, {
       kind: 'user',
-      user: { text: `Words of ${title}`, attachments: [], steered: false },
+      user: userSaid(`Words of ${title}`),
     });
 
     return {
@@ -39,7 +39,7 @@ function server() {
           operationId: OperationId.parse(crypto.randomUUID()),
           runId: RunId.parse(crypto.randomUUID()),
           mode: 'followUp',
-          system: hops > 0,
+          from: { kind: 'person' },
           text: 'Go',
           attachments: [],
           notice: null,
@@ -128,7 +128,12 @@ test('a message goes out once per call, and says who sent it', async () => {
   await from.use('thread_send', message, 'same-call');
   const [sent, ...more] = arriving(db, to.id);
   assert.deepEqual(more, []);
-  assert.deepEqual([sent?.from, sent?.text, sent?.mode, sent?.hops], [from.id, message.message, 'steer', 1]);
+  assert.deepEqual([sent?.mode, sent?.hops], ['steer', 1]);
+  assert.deepEqual(sent?.said, {
+    from: { kind: 'message', sessionId: from.id, title: 'From' },
+    before: `[From session ${from.id} ("From")]: `,
+    text: message.message,
+  });
 
   to.store.changeSession({ archived: true });
   assert.match((await from.use('thread_send', message)).said, /archived/);

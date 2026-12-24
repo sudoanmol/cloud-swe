@@ -120,8 +120,8 @@ export const MIGRATIONS = [
       SELECT new.id, new.search_text WHERE new.search_text IS NOT NULL;
   END;
 
-  -- Every message to the model, from the user or the server (system), once per operation ID. The running ones are the
-  -- current run, and share its fate. notice is context placed just before the message. hop_count is 0 for a person's, and
+  -- Every message to the model, once per operation ID. sender_json says who it is from, and holds what only the agent
+  -- reads around its text. The running ones are the current run, and share its fate. notice is context placed just before the message. hop_count is 0 for a person's, and
   -- for another chat's how many steps it is from one. The retry columns, on a run's first input, say how often its model
   -- request has failed and when it is tried again; error_json says why it did.
   CREATE TABLE inputs (
@@ -132,7 +132,7 @@ export const MIGRATIONS = [
     run_id TEXT NOT NULL,
     mode TEXT NOT NULL CHECK (mode IN ('reject', 'steer', 'followUp')),
     status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'done', 'cancelled', 'failed')),
-    system INTEGER NOT NULL DEFAULT 0,
+    sender_json TEXT NOT NULL,
     hop_count INTEGER NOT NULL DEFAULT 0,
     text TEXT NOT NULL,
     attachments_json TEXT NOT NULL DEFAULT '[]',
@@ -252,6 +252,7 @@ export const MIGRATIONS = [
     kind TEXT NOT NULL CHECK (kind IN ('task', 'message', 'report', 'command')),
     mode TEXT NOT NULL CHECK (mode IN ('steer', 'followUp')),
     hop_count INTEGER NOT NULL,
+    sender_json TEXT NOT NULL,
     text TEXT NOT NULL,
     call_entry_id INTEGER,
     call_id TEXT,

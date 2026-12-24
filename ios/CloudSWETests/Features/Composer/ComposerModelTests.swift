@@ -1030,7 +1030,8 @@ struct ComposerSteerTests {
     @Test func steersTheSessionListsShowWithoutThisPhoneSendingThem() {
         // Another device's steer, or one sent before a relaunch; never a follow-up or a message the server wrote.
         let other = Sample.pendingInput("Cap it at three.", run: "run-other")
-        let answer = Sample.pendingInput(QuestionAnswers.declinedText, run: "run-answer")
+        let answer = Sample.pendingInput(
+            "Declined.", from: .question(Sample.question(state: .declined)), run: "run-answer")
         let context = ComposerContext(
             session: SampleState.retryChat.changing { $0.pending = [other, queuedMessage, answer] })
         let rig = ComposerRig()

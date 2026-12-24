@@ -16,10 +16,9 @@ struct TranscriptLayoutTests {
     }
 
     /// What the server writes when the person saves a key, or declines to.
-    private let storedSecret = "The user stored the network secret STRIPE_KEY for api.stripe.com, files.stripe.com. "
-        + "Commands you start from now on have STRIPE_KEY set to a placeholder; use it exactly like the real key."
-    private let declinedSecret = "The user declined to provide the network secret STRIPE_KEY. Don't ask for it again "
-        + "unless they bring it up."
+    private let storedSecret = MessageFrom.secretRequest(
+        Sample.secretRequest(name: "STRIPE_KEY", hosts: ["api.stripe.com", "files.stripe.com"], state: .provided))
+    private let declinedSecret = MessageFrom.secretRequest(Sample.secretRequest(name: "STRIPE_KEY", state: .declined))
 
     private func worked(_ seconds: Int) -> TranscriptRow.Content { .fold(.init(kind: .worked(seconds: seconds))) }
 
@@ -36,7 +35,7 @@ struct TranscriptLayoutTests {
     }
 
     @Test func wordsAnAnswerOrAnUnknownOutcomeEndAGroup() {
-        let answer = Sample.user(S.answerText, id: "5", sent: nil)
+        let answer = Sample.user(S.answerText, id: "5", from: .question(S.answeredQuestion))
         let entries = [
             Sample.user(id: "1", at: S.retryStart),
             tool("2", "read"), tool("3", "bash"),
@@ -233,40 +232,38 @@ struct TranscriptLayoutTests {
     }
 
     @Test func anotherAgentsMessageIsAQuietRowThatOpens() {
-        let note = { (message: String) in AgentNote(message: message).map { [$0.title, $0.text] } }
-        let sender = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
-        #expect(note("[Report of your subagent \(sender) (\"Fix (it) \"now\"\")]\n\nState: done\n\nIts last message:\nFixed.")
-            == ["Report from Fix (it) \"now\"", "Fixed."])
-        #expect(note("[Report of your subagent \(sender)]\n\nState: failed: No key") == ["Report from a subagent", "State: failed: No key"])
-        #expect(note("[Report of your subagent \(sender)]\n\nState: done") == ["Report from a subagent", ""])
-        #expect(note("[Task from session \(sender) (\"Ship it\")]\n\nRun the tests.\n\nYou are a subagent: you work for the agent.")
-            == ["Task from Ship it", "Run the tests."])
-        #expect(note("[From session \(sender) (\"Ship it\")]: Which branch?") == ["Message from Ship it", "Which branch?"])
-        #expect(note("[Report of your subagent is missing]") == nil)
+        let note = { (sender: MessageFrom, text: String) in
+            AgentNote(from: sender, text: text, date: Sample.now).map { [$0.title, $0.text] }
+        }
+        let chat = MessageFrom.Chat(sessionId: "1b9d6bcd", title: "Ship it")
+        #expect(note(S.report(from: "Fix it"), "Fixed.") == ["Report from Fix it", "Fixed."])
+        #expect(note(S.report(from: "Fix it", .failed, reason: "No key"), "Half.") == ["Report from Fix it", "Failed: No key\n\nHalf."])
+        #expect(note(S.report(from: "Fix it", .cancelled), "") == ["Report from Fix it", "Stopped by you"])
+        #expect(note(.task(chat), "Run the tests.") == ["Task from Ship it", "Run the tests."])
+        #expect(note(.message(.init(sessionId: "1", title: nil)), "Which?") == ["Message from another chat", "Which?"])
+        #expect(note(.person, "Report from Fix it") == nil)
 
         let rows = TranscriptLayout.rows(
             entries: S.subagentEntries, live: .idle, session: S.subagentSession, expanded: ["u-6"])
         let notes = rows.compactMap { row in if case .note(let note) = row.content { note } else { nil } }
         #expect(notes.map(\.title) == ["Report from Time the server tests", "Report from Time the app tests"])
         #expect(notes.map(\.isExpanded) == [true, false])
-
-        // The person can write the same words themselves, and then it is their message.
-        let typed = Sample.user(S.report(from: "x", "State: done"), id: "1", at: S.suiteStart)
-        #expect(TranscriptLayout.rows(entries: [typed]).allSatisfy { if case .note = $0.content { false } else { true } })
     }
 
     @Test func aCommandThatWakesTheAgentIsAQuietRowThatOpens() {
-        let note = { (message: String) in AgentNote(message: message).map { [$0.title, $0.text] } }
-        let text = "~~~~\nuv run train.py --epochs 12\n\nepoch 7/12  loss 0.4127\nepoch 8/12  loss 0.3981\n~~~~"
-        #expect(note(S.commandNote("exited with code 0", "41 min")) == ["Command finished after 41 min", text])
-        #expect(note(S.commandNote("exited with code 2", "90 s")) == ["Command exited with code 2 after 90 s", text])
-        #expect(
-            note(S.commandNote("running", "30 min", advice: S.commandAdvice)) == ["Command still running after 30 min", text])
-        let id = "5e0f2c1a-7d3b-4a86-9c55-0b1d2e3f4a5b"
-        #expect(
-            note("[Your background command \(id): exited with code 0 after 3 min]\n\nCommand: sleep 180\n\nIt has written nothing.")
-                == ["Command finished after 3 min", "~~~~\nsleep 180\n\nIt has written nothing.\n~~~~"])
-        #expect(AgentNote(message: S.commandNote("exited with code 0", "41 min"))?.source == .command)
+        let exited = { (code: Int, seconds: Double) in
+            BackgroundCommand.State.exited(
+                .init(
+                    exitCode: code, termination: Open(.exit), stoppedBy: nil,
+                    endedAt: S.commandStart.addingTimeInterval(seconds)))
+        }
+        let note = { (sender: MessageFrom) in AgentNote(from: sender, text: S.commandOutput, date: Sample.now) }
+        #expect(note(S.command(exited(0, 41 * 60), after: 0))?.title == "Command finished after 41 min")
+        #expect(note(S.command(exited(2, 90), after: 0))?.title == "Command exited with code 2 after 90 s")
+        let running = note(S.command(after: 30))
+        #expect(running?.title == "Command still running after 30 min")
+        #expect(running?.text == "~~~~\nuv run train.py --epochs 12\n\n\(S.commandOutput)\n~~~~")
+        #expect(running?.source == .command)
     }
 
     @Test func showsAnAnswerAsQuestionAndAnswerPairs() {
@@ -310,7 +307,7 @@ struct TranscriptLayoutTests {
             Sample.tool("request_network_secret", arguments: [:], outcome: .succeeded(output: nil), id: "2",
                 at: Sample.ago(minutes: 2.9)),
             Sample.assistant("I've asked you for STRIPE_KEY.", id: "3", at: Sample.ago(minutes: 2.8)),
-            Sample.user(storedSecret, id: "4", at: Sample.ago(minutes: 1), sent: nil),
+            Sample.user("Stored.", id: "4", at: Sample.ago(minutes: 1), from: storedSecret),
             Sample.assistant("Charged the test card.", id: "5", at: Sample.now),
         ]
         let rows = rows(session, entries)
@@ -326,7 +323,7 @@ struct TranscriptLayoutTests {
     }
 
     @Test func theRunningClockSkipsTheWaitForAnAnswer() {
-        let answer = Sample.user(declinedSecret, id: "4", at: Sample.ago(minutes: 1), sent: nil)
+        let answer = Sample.user("Declined.", id: "4", at: Sample.ago(minutes: 1), from: declinedSecret)
         let turn = [
             Sample.user("Charge the test card.", id: "1", at: Sample.ago(minutes: 3)),
             Sample.assistant("I've asked you for STRIPE_KEY.", id: "3", at: Sample.ago(minutes: 2.8)),
@@ -335,21 +332,11 @@ struct TranscriptLayoutTests {
         #expect(TranscriptTiming.clockStart(of: turn) == answer.createdAt.addingTimeInterval(-12))
     }
 
-    @Test func secretOutcomesMatchAndParseOnlyServerText() {
-        let stored = "The user stored the network secret A for x.com. Commands you start from now on have A set to a "
-            + "placeholder; use it exactly like the real key."
-        #expect(SecretRequestOutcomes.pair(for: stored) == .init(question: "A", answer: "Saved for x.com"))
-        #expect(SecretRequestOutcomes.pair(for: declinedSecret) == .init(question: "STRIPE_KEY", answer: "Declined"))
-        let allowed = "The user allowed the network secret STRIPE_KEY for x.com, y.com. Commands you start from now on can "
-            + "use it there; use it exactly like the real key."
-        #expect(
-            SecretRequestOutcomes.pair(for: allowed) == .init(question: "STRIPE_KEY", answer: "Allowed for x.com, y.com"))
-        let refused = "The user declined to allow the network secret STRIPE_KEY for x.com. Don't ask for it again unless "
-            + "they bring it up."
-        #expect(SecretRequestOutcomes.pair(for: refused) == .init(question: "STRIPE_KEY", answer: "Declined"))
-        #expect(SecretRequestOutcomes.pair(for: "The user stored the network secret STRIPE_KEY for me.") == nil)
-        #expect(SecretRequestOutcomes.pair(for: "The user stored the network secret in the wrong place, fix it.") == nil)
-        #expect(SecretRequestOutcomes.pair(for: "Add a retry.") == nil)
+    @Test func aSecretsOutcomeSaysWhatWasDecided() {
+        let answer = { (request: SecretRequest) in QuestionAnswers.pairs(of: .secretRequest(request))?.first?.answer }
+        #expect(answer(Sample.secretRequest(hosts: ["x.com", "y.com"], state: .provided)) == "Saved for x.com, y.com")
+        #expect(answer(Sample.secretRequest(hosts: ["x.com"], saved: true, state: .provided)) == "Allowed for x.com")
+        #expect(answer(Sample.secretRequest(state: .declined)) == "Declined")
     }
 
     @Test func endsAFailedRunWithItsFailure() {
@@ -505,7 +492,7 @@ struct TranscriptLayoutTests {
             let entries = [
                 Sample.user("Charge the test card.", id: "1"),
                 Sample.assistant("I need a Stripe key.", id: "2"),
-                Sample.user(outcome, id: "3", sent: nil),
+                Sample.user("Decided.", id: "3", from: outcome),
                 Sample.assistant("Working on it.", id: "4"),
             ]
             #expect(TranscriptLayout.retryMessage(in: entries) == nil)

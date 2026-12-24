@@ -55,11 +55,12 @@ export const runState = (host: RunHost, conversation: number): Session['run'] =>
 export const pendingMessages = ({ inputs }: Pick<RunHost, 'inputs'>, conversation: number): Session['pending'] =>
   [...inputs.running(conversation), ...inputs.queued(conversation)]
     .toSorted((a, b) => a.id - b.id)
-    .map(({ operationId, runId, mode, status, text, attachments }) => ({
+    .map(({ operationId, runId, mode, status, from, text, attachments }) => ({
       operationId,
       runId,
       mode,
       status: status === 'queued' ? 'queued' : 'running',
+      from,
       text,
       attachments: attachments.map(({ id }) => id),
     }));

@@ -11,6 +11,8 @@ import type {
 } from '@earendil-works/pi-ai';
 import { z } from 'zod';
 
+import { asRead, Sender } from './said.ts';
+
 // Stands in for an image's bytes in the transcript, in front of its attachment's ID. Base64 has no colon.
 const PREFIX = 'attachment:';
 
@@ -39,12 +41,11 @@ export const StoredAttachment = z.object({ id: AttachmentId, mediaType: ImageMed
 
 export type StoredAttachment = z.infer<typeof StoredAttachment>;
 
-// `operationId` names the person's request that sent it; a message the server wrote has none. `steered` is set when it
-// joined a run that was going on.
-const UserContent = z.object({
+// `operationId` is the one it was admitted with. `steered` is set when it joined a run that was going on.
+const UserContent = Sender.extend({
   text: z.string(),
   attachments: z.array(StoredAttachment),
-  operationId: OperationId.optional(),
+  operationId: OperationId,
   steered: z.boolean(),
 });
 
@@ -266,7 +267,8 @@ const SUMMARY_OUTRO =
 export function modelMessage(entry: Entry): Message | undefined {
   switch (entry.kind) {
     case 'user': {
-      const { text, attachments } = entry.user;
+      const { attachments } = entry.user;
+      const text = asRead(entry.user);
       const content = [{ type: 'text' as const, text }, ...attachments.map(imageContent)];
 
       return userMessage(attachments.length > 0 ? content : text, entry.createdAt);

@@ -88,7 +88,7 @@ created -> running <-> paused -> deleted
 - **The transcript only grows.** An entry is a message, an answer, a tool's result, a summary or a notice. A rewind starts a new conversation that shares the entries above the cut.
 - **A tool's result names its call** by the answer's entry and the call's ID, because a call ID alone can come again.
 - **The calls of one answer run side by side,** and each result is saved as its call ends. After a restart, a call that is safe to repeat runs again; for any other the model is told that it was cut off. `bash` is safe because it finds its command by ID.
-- **An answer that is empty, only thinks or was cut at the output limit** never ends a run as done. A notice asks the model to go on, twice in a row at most, and then the run fails (`harness/unfinished.ts`).
+- **An answer that is empty, only thinks or was cut at the output limit** never ends a run as done. A notice asks the model to go on, twice in a row at most, and then the run fails (`harness/unfinished.ts`). Only a report or a command's end that starts a run may be met with silence.
 - **An overloaded model** is asked again up to 30 times over about 26 minutes. The count and the next try are saved, so a restart goes on with them. Any answer sets the count back. A billing error fails at once.
 - **A long conversation** is summarized before the request that would not fit, or after the provider refuses one as too long. The newest 20,000 tokens or so stay as they are. The chat's present model writes the summary, and when the chat is too long even for that, the longest parts are shortened first.
 - **The model can change at any time,** also during a run: the next request uses the new one. pi-ai rewrites the history for it at each request, so nothing is handed over. Messages, calls, results, images and summaries stay; the earlier model's thinking is left out, because no other model can use it.
@@ -118,6 +118,7 @@ What the agent has already is read from the transcript, so after a summary or a 
 
 An agent can give a task to a subagent, which is a chat like any other, with a transcript and a sandbox of its own (`harness/orchestrator.ts` has the tools, `harness/threads.ts` the rules).
 
+- **Every message has its sender** (`harness/said.ts`): who it is from goes to clients as data (`MessageFrom` in the protocol), and what the agent reads around the words, such as whose report it is, is kept beside them and goes to no client.
 - **A task, a message and a report** are each a row in `thread_deliveries`. The chat it is for takes it in as a message, and marks the row in the same write, so a restart neither loses nor repeats one.
 - **A subagent owes a report** from when its parent sends it something until the run that settles it ends. The write that ends the run also inserts the report. It is put off while something is on its way to the subagent, or while a subagent of its own still owes one.
 - **The parent goes on meanwhile,** and the report starts a run of it. With `wait`, the call itself returns the first report, and it comes as a message only if that result was never saved.

@@ -265,11 +265,11 @@ export class SessionStore {
 
   /**
    * What a new message does to the session: it wakes it and takes it out of the archive. The person's first one also gives
-   * it `title` for now, and is the one a model titles.
+   * it `title` for now, and is the one a model titles. Only a message of the person's comes with a title.
    */
-  messageAdmitted({ operationId, title, system }: { operationId: string; title: string; system: boolean }) {
+  messageAdmitted(operationId: string, title?: string) {
     const session = withArchive(this.requireSession(), false);
-    const isFirst = !system && session.title === null;
+    const isFirst = title !== undefined && session.title === null;
     const titled = { title: title || null, titleFrom: OperationId.parse(operationId) };
     this.saveSession(isFirst ? { ...session, ...titled } : session);
     this.setAwake(true);

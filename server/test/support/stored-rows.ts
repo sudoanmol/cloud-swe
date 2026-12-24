@@ -1,5 +1,5 @@
 import type { StateDb } from '../../src/db/state.ts';
-import { baseRepo, fakeSession, storedSession, transcriptOf } from './fakes.ts';
+import { baseRepo, fakeSession, storedSession, transcriptOf, userSaid } from './fakes.ts';
 
 type Row = {
   title?: string;
@@ -26,8 +26,7 @@ export function writeRow(db: StateDb, n: number, { title, repo, messages = [], u
 
   const { conversationId } = store.requireSession();
 
-  for (const text of messages)
-    transcriptOf(store).append(conversationId, { kind: 'user', user: { text, attachments: [], steered: false } });
+  for (const text of messages) transcriptOf(store).append(conversationId, { kind: 'user', user: userSaid(text) });
 
   return store;
 }

@@ -10,19 +10,10 @@ import { text } from '../lib/tool-result.ts';
 import type { CallRef } from './entries.ts';
 import { findInHistory, newestHistory, readEntry } from './history.ts';
 import { Inputs } from './inputs.ts';
+import { asRead, fromAgent, named } from './said.ts';
 import { SessionStore } from './session-store.ts';
 import { type RunModel, Transcript } from './store.ts';
-import {
-  type Delivery,
-  firstReport,
-  sees,
-  send,
-  silenced,
-  subagents,
-  type Thread,
-  thread,
-  visible,
-} from './threads.ts';
+import { firstReport, sees, send, silenced, subagents, type Thread, thread, visible } from './threads.ts';
 import type { ToolHost } from './tool-host.ts';
 import { defineTool, type Tool } from './tools.ts';
 
@@ -36,31 +27,8 @@ const REPORT_POLL_MS = 500;
 const operationOf = (kind: string, { entryId, callId }: CallRef) =>
   OperationId.parse(deterministicUuid(`${kind}:${entryId}:${callId}`));
 
-const titled = (host: Pick<ToolHost, 'store'>, id: string) => {
-  const title = new SessionStore(host.store.db, id).session()?.title;
-
-  return title ? `${id} ("${title}")` : id;
-};
-
-const SUBAGENT = `You are a subagent: you work for the agent that made you, not for the user, who can read along but isn't waiting for you. When you end your turn, your last message goes to that agent as your report, and it sees nothing else of your work: say what you did, what you found and what is left. If you can't go on without an answer, ask it with \`thread_send\`.
-
-You have a sandbox of your own. Commit what the other agent should get, in small commits: it takes your commits from here. You can't push.`;
-
-/** What is on its way to a chat, as its agent reads it: who sent it, then the words. */
-export function incoming(host: Pick<ToolHost, 'store'>, { from, kind, text: said }: Delivery): string {
-  const sender = titled(host, from);
-
-  switch (kind) {
-    case 'task':
-      return `[Task from session ${sender}]\n\n${said}\n\n${SUBAGENT}`;
-    case 'message':
-      return `[From session ${sender}]: ${said}`;
-    case 'report':
-      return `[Report of your subagent ${sender}]\n\n${said}`;
-    case 'command':
-      return said;
-  }
-}
+const titled = (host: Pick<ToolHost, 'store'>, id: string) =>
+  named(id, new SessionStore(host.store.db, id).session()?.title);
 
 /** Throws when the agent may send nothing now. The caller sends in the same step, so nothing comes in between. */
 function allowSending(host: Pick<ToolHost, 'store' | 'transcript'>) {
@@ -97,8 +65,8 @@ async function awaitReport(host: ToolHost, child: string, signal: AbortSignal): 
   for (;;) {
     const report = firstReport(db, child);
 
-    if (report !== undefined) return report;
-    if (!thread(db, child)?.owesReport) return 'State: stopped before it reported';
+    if (report) return asRead(report);
+    if (!thread(db, child)?.owesReport) return `Subagent ${child} was stopped before it reported.`;
     await sleep(REPORT_POLL_MS, undefined, { signal });
   }
 }
@@ -134,7 +102,7 @@ It works beside you and its report comes to you as a message, also after you end
 
       if (!wait) return text(`Subagent ${child} ("${title}") is working on it. Its report will come to you.`);
 
-      return text(`Report of subagent ${child} ("${title}")\n\n${await awaitReport(host, child, signal)}`);
+      return text(await awaitReport(host, child, signal));
     },
   });
 
@@ -269,7 +237,7 @@ export const threadTools = (host: Pick<ToolHost, 'store' | 'transcript' | 'threa
       if (new SessionStore(db, session).session()?.archivedAt) throw new Error('The user has archived that session');
       allowSending(host);
       const operationId = operationOf('message', ref);
-      send(db, { operationId, from: id, to: session, kind: 'message', mode, text: message, call: null });
+      send(db, { operationId, from: id, to: session, mode, said: fromAgent(db, id, 'message', message), call: null });
       host.threads.arrived(session);
 
       return text(`Sent to ${titled(host, session)}.`);

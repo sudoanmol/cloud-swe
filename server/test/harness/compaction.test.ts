@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { worthCompacting } from '../../src/harness/context.ts';
+import { userSaid } from '../support/fakes.ts';
 import { waitFor } from '../support/rig.ts';
 import { refuses, runnerRig, says, saysCut } from '../support/runner-rig.ts';
 
@@ -12,7 +13,7 @@ async function longChat() {
   for (const text of ['old', 'new'])
     rig.transcript.append(rig.conversationId, {
       kind: 'user',
-      user: { text: `${text} ${'words '.repeat(15_000)}`, attachments: [], steered: false },
+      user: userSaid(`${text} ${'words '.repeat(15_000)}`),
     });
 
   const compact = () => {
@@ -51,7 +52,7 @@ test('a summary asked for by hand gives up after three more tries', async () => 
 });
 
 test('a chat that is one long message has nothing to summarize', () => {
-  const user = { text: 'words '.repeat(60_000), attachments: [], steered: false };
+  const user = userSaid('words '.repeat(60_000));
   assert.equal(worthCompacting([{ id: 1, createdAt: '', kind: 'user', user }]), false);
 });
 

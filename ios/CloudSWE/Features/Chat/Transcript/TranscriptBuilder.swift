@@ -6,7 +6,6 @@ import Foundation
 /// calls or more with no words between them are one line, "Read 3 files and ran 2 commands", that opens in place to its
 /// thoughts and calls. A finished turn folds its work into "Worked for 2m 14s", which opens in place too.
 nonisolated struct TranscriptBuilder {
-    let questions: [Question]
     /// The rows the person opened in place.
     let expanded: Set<String>
     /// The agent's messages the app watched stream (`ConversationState.streamed`).
@@ -183,12 +182,14 @@ nonisolated struct TranscriptBuilder {
     private func row(of message: Entry.Message, in entry: Entry) -> TranscriptRow {
         let text = message.content.text ?? ""
         let content = TranscriptRow.Content.user(text: text, images: message.content.images)
-        guard let sent = message.sent else {
-            if let note = AgentNote(message: text) {
+        guard let sent = entry.sent else {
+            let sender = message.from ?? .person
+            if let note = AgentNote(from: sender, text: text, date: entry.createdAt) {
                 return TranscriptRow(id: "u-\(entry.id)", content: .note(note), entry: entry.id)
             }
-            let pairs = SecretRequestOutcomes.pair(for: text).map { [$0] } ?? QuestionAnswers.pairs(for: text, in: questions)
-            return TranscriptRow(id: "u-\(entry.id)", content: pairs.map { .answers($0) } ?? content, entry: entry.id)
+            return TranscriptRow(
+                id: "u-\(entry.id)", content: QuestionAnswers.pairs(of: sender).map { .answers($0) } ?? content,
+                entry: entry.id)
         }
         return TranscriptRow(
             id: sent.steered ? TranscriptSteer.rowID(of: sent.operationId) : "u-\(entry.id)", content: content,
@@ -216,8 +217,8 @@ nonisolated extension Entry {
         if case .message(let message) = body { message } else { nil }
     }
 
-    /// How a message the person sent reached the agent, as the server marked it.
-    var sent: Message.Sent? { message?.sent }
+    /// How a message the person sent reached the agent. Nil for any other.
+    var sent: Message.Sent? { message?.from == .person ? message?.sent : nil }
 
     var isFromUser: Bool { message?.role.known == .user }
 

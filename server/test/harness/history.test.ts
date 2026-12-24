@@ -5,7 +5,7 @@ import type { AssistantMessage } from '@earendil-works/pi-ai';
 
 import { modelMessages } from '../../src/harness/context.ts';
 import { findInHistory, newestHistory, readEntry } from '../../src/harness/history.ts';
-import { MODEL, storedSession, transcriptOf } from '../support/fakes.ts';
+import { MODEL, storedSession, transcriptOf, userSaid } from '../support/fakes.ts';
 import { says } from '../support/runner-rig.ts';
 
 const GEMINI = { provider: 'google', id: 'gemini-4-neon', effort: 'high' } as const;
@@ -21,8 +21,7 @@ function written() {
     own: () => source(true),
     others: () => source(false),
     transcript,
-    user: (text: string) =>
-      transcript.append(conversation, { kind: 'user', user: { text, attachments: [], steered: false } }).id,
+    user: (text: string) => transcript.append(conversation, { kind: 'user', user: userSaid(text) }).id,
     /** A call of `bash` and its result, which is what is returned. */
     ran: (command: string, output: string, message: Partial<AssistantMessage> = {}) => {
       const asked = says('Running it', { id: 'call-1', name: 'bash', arguments: { command } });

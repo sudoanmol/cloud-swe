@@ -10,11 +10,12 @@ import { z } from 'zod';
 import { readEnv } from '../../src/env.ts';
 import type { ToolResult } from '../../src/harness/entries.ts';
 import { threadTools } from '../../src/harness/orchestrator.ts';
+import { fromAgent } from '../../src/harness/said.ts';
 import { send } from '../../src/harness/threads.ts';
 import { defineTool, runCall, type Tool } from '../../src/harness/tools.ts';
 import { scriptTool } from '../../src/tools/codemode.ts';
 import { MAX_SCRIPTS, ScriptSandbox } from '../../src/tools/script-sandbox.ts';
-import { fakeSession, MODEL, noThreads, storedSession, transcriptOf } from '../support/fakes.ts';
+import { fakeSession, MODEL, noThreads, storedSession, transcriptOf, userSaid } from '../support/fakes.ts';
 import { mcpRig, said } from '../support/mcp-rig.ts';
 import { mcpServer } from '../support/mcp-server.ts';
 import { report } from '../support/mcp-tools.ts';
@@ -89,8 +90,7 @@ function scripting(...tools: Tool[]) {
     rewind: (before: number) => {
       conversationId = transcript.createConversation(MODEL, { conversation: conversationId, upto: before - 1 });
     },
-    spoke: (text: string) =>
-      transcript.append(conversationId, { kind: 'user', user: { text, attachments: [], steered: false } }).id,
+    spoke: (text: string) => transcript.append(conversationId, { kind: 'user', user: userSaid(text) }).id,
   };
 }
 
@@ -230,7 +230,8 @@ test('a report a script asked for and did not wait for comes as a message instea
     async execute({ title, task, wait }, { ref, signal }) {
       if (task !== 'Never ends') return { output: `Report of ${title}: ${wait}` };
       const { store } = chat;
-      send(store.db, { operationId, from: store.id, to: child.id, kind: 'task', mode: 'steer', text: task, call: ref });
+      const said = fromAgent(store.db, store.id, 'task', task);
+      send(store.db, { operationId, from: store.id, to: child.id, mode: 'steer', said, call: ref });
 
       return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));
     },

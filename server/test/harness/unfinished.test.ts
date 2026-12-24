@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { SessionId } from '@cloud-swe/protocol';
 import { fauxAssistantMessage, fauxThinking } from '@earendil-works/pi-ai/providers/faux';
 
+import type { Sender } from '../../src/harness/said.ts';
 import { call } from '../support/rig.ts';
 import { runnerRig, says, saysCut } from '../support/runner-rig.ts';
 
 const EMPTY = fauxAssistantMessage([], { stopReason: 'stop' });
 const THOUGHT = fauxAssistantMessage([fauxThinking('What next?')], { stopReason: 'stop' });
+
+const SESSION = SessionId.parse(crypto.randomUUID());
 
 type Rig = Awaited<ReturnType<typeof runnerRig>>;
 
@@ -35,6 +39,24 @@ test('an answer that was cut off, is empty or only thinks does not end the run: 
     assert.equal(context.includes('First I will'), unfinished.stopReason === 'length');
     // A provider refuses an answer that holds nothing but thoughts.
     assert.doesNotMatch(context, /What next/);
+  }
+});
+
+test('news that asks for no answer may get none, but only at once and without a message of the person', async () => {
+  const report: Sender = { from: { kind: 'report', sessionId: SESSION, title: 'Look', state: 'completed' } };
+  const message: Sender = { from: { kind: 'message', sessionId: SESSION, title: 'Look' } };
+
+  for (const [sender, first, asked] of [
+    [report, EMPTY, 1],
+    [report, saysCut('It says'), 2],
+    [report, says('', call('none')), 3],
+    [message, EMPTY, 2],
+  ] as const) {
+    await using rig = await runnerRig();
+    rig.answer(first, ...(asked === 3 ? [EMPTY] : []), says('Done'));
+    const { operationId } = rig.send('Found it', null, sender);
+    await rig.idle();
+    assert.deepEqual([rig.asked(), rig.input(operationId)?.status], [asked, 'done']);
   }
 });
 

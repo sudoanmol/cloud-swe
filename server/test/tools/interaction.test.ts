@@ -102,14 +102,16 @@ test('a question survives a restart and a stopped sandbox, and its first answer 
   );
   assert.equal(await rig.boxState(session.workspace.id), 'stopped', 'an answer needs no sandbox');
 
-  // The person's message carries its mark; the answer, which the server writes, carries none.
+  // Each message says who it is from, and the answer comes with its question.
   const { entries } = await rig.history(session.id);
 
-  assert.deepEqual(userMessage(entries, 'Add caching').sent, {
-    operationId: asked.receipt.operationId,
-    steered: false,
-  });
-  assert.equal(userMessage(entries, 'User has answered your questions').sent, undefined);
+  const [first, sent] = [userMessage(entries, 'Add caching'), userMessage(entries, 'User has answered')];
+  assert.deepEqual(
+    [first.from, first.sent],
+    [{ kind: 'person' }, { operationId: asked.receipt.operationId, steered: false }],
+  );
+  assert.ok(sent.from?.kind === 'question' && sent.from.question.state === 'answered');
+  assert.equal(sent.from.question.answers[0]?.text, 'Memcached');
 
   const shown = (await rig.session(session.id)).questions[0];
   assert.equal(shown?.questions[0]?.options[0]?.preview, undefined, 'an answered question drops its previews');

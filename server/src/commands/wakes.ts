@@ -1,8 +1,10 @@
+import type { BackgroundCommand } from '@cloud-swe/protocol/background';
 import { Effect, Schedule } from 'effect';
 
 import type { CallRef } from '../harness/entries.ts';
 import { Inputs } from '../harness/inputs.ts';
 import { keepLines } from '../harness/output.ts';
+import type { Said } from '../harness/said.ts';
 import { awaitWake, mayWake, unwake, wake } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { cutText } from '../lib/text.ts';
@@ -43,8 +45,8 @@ export const awaitSteer = ({ store, transcript }: Pick<ToolHost, 'store' | 'tran
 export const nextWake = ({ env, store }: Pick<ToolHost, 'env' | 'store'>, stepsBefore = 0): string | null =>
   mayWake(store.db, store.id, stepsBefore) ? new Date(Date.now() + env.COMMAND_REMIND_MS).toISOString() : null;
 
-/** The message that wakes the agent. The app knows it by its first line (AgentNotes.swift). */
-function wakeText({ env }: Host, row: Row): string {
+/** The words that wake the agent for a command: the end of its output, with what the agent has to know around it. */
+function wakeWords({ env }: Host, row: Row, view: BackgroundCommand): Omit<Said, 'from'> {
   const ran = Math.max(0, Date.now() - Date.parse(row.startedAt));
   const after = ran < 120_000 ? `${Math.round(ran / 1000)} s` : `${minutes(ran)} min`;
   const { text } = keepLines(row.record.output, 'tail', TAIL);
@@ -53,12 +55,15 @@ function wakeText({ env }: Host, row: Row): string {
       ? 'You are not woken for it again'
       : `You are woken when it ends, or in ${minutes(env.COMMAND_REMIND_MS)} minutes`;
 
-  return [
-    `[Your background command ${row.id}: ${describe(backgroundCommandView(row))} after ${after}]`,
-    `Command: ${cutText(row.command, COMMAND_CHARS)}`,
-    text ? `The end of its output:\n${text}` : 'It has written nothing.',
-    ...(isOpenRow(row) ? [`${again}. If it looks stuck, find out why, or stop it with bash_stop.`] : []),
-  ].join('\n\n');
+  const start = `[Your background command ${row.id}: ${describe(view)} after ${after}]\n\nCommand: ${cutText(row.command, COMMAND_CHARS)}`;
+
+  return {
+    before: `${start}\n\n${text ? 'The end of its output:\n' : 'It has written nothing.'}`,
+    text,
+    ...(isOpenRow(row) && {
+      after: `\n\n${again}. If it looks stuck, find out why, or stop it with bash_stop.`,
+    }),
+  };
 }
 
 /** Tells the agent of a command's end, or that it still runs after a while. Part of the write that saves `row`. */
@@ -68,7 +73,8 @@ export function withWake(host: Host, row: Row): Row {
 
   if (row.wakeAt === null || (isOpen && Date.now() < Date.parse(row.wakeAt))) return row;
   const next = { ...row, wakeAt: isOpen ? nextWake(host, 1) : null };
-  wake(store.db, store.id, row.id, wakeText(host, next), row.reader);
+  const view = backgroundCommandView(next);
+  wake(store.db, store.id, view, wakeWords(host, next, view), row.reader);
   threads.arrived(store.id);
 
   return next;

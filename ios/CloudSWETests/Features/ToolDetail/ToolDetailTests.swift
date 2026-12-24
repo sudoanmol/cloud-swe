@@ -290,7 +290,7 @@ struct ToolDetailTests {
         func sections(_ output: String) throws -> [ToolDetail.Section] {
             try single("delegate_task", arguments, outcome: .succeeded(output: output)).sections
         }
-        let head = "Report of subagent 0505440c-3aed-411b-b0eb-3843d01708f9 (\"Count\")\n\n"
+        let head = "[Report of your subagent 0505440c-3aed-411b-b0eb-3843d01708f9 (\"Count\")]\n\n"
         let done = try sections(head + "State: done\n\nIts last message:\nThere are **12**.")
         #expect(done.map(\.body) == [.markdown("Count the **files**."), .markdown("There are **12**.")])
         #expect(try sections(head + "State: failed: No key").last?.body == .markdown("State: failed: No key"))
