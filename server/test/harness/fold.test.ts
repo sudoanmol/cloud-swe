@@ -164,6 +164,8 @@ test('a fold keeps what the agent cannot get again, and says where the rest is',
         { toolName: 'mcp_call', content: [{ type: 'text', text: answer }] },
         { toolName: 'bash', details: { log: '/tmp/some.log' } },
         { toolName: 'mcp_call', content: [{ type: 'text', text: `Made ticket 12\n${LONG}` }] },
+        { toolName: 'delegate_task' },
+        { toolName: 'thread_read' },
         ...Array(6).fill({}),
       ],
       [{}],
@@ -173,7 +175,7 @@ test('a fold keeps what the agent cannot get again, and says where the rest is',
 
   assert.deepEqual(
     folds.slice(0, 3).map(({ id }) => id),
-    [4, 5, 7],
+    [4, 5, 8],
   );
   assert.match(folds[0]?.text ?? '', /mcp_call with read: \{"id": 7, "offset": 5\}/);
   assert.match(folds[1]?.text ?? '', /^\[Old bash output, folded\. All of it: \/tmp\/some\.log\]/);

@@ -36,6 +36,9 @@ const ASKED_AGAIN = new Set([
   'mcp_search',
   'bash_background',
   'bash_output',
+  'task_status',
+  'thread_list',
+  'thread_read',
 ]);
 
 // Where all of a command's output is (tools/bash.ts).
