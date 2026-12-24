@@ -20,3 +20,6 @@ ios/screens/
 
 # Xcode per-user state
 xcuserdata/
+
+# What scripts/eval.ts downloads and records
+.eval/

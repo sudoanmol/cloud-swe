@@ -97,6 +97,9 @@ const Env = z.object({
 
 export type Env = z.output<typeof Env>;
 
+/** Every name the server reads. */
+export const SETTINGS = Object.keys(Env.shape);
+
 /** Reads the settings; a blank one counts as unset. Throws with the names of the bad ones, never their values. */
 export function readEnv(source: Readonly<Record<string, string | undefined>>): Env {
   const parsed = Env.safeParse(Object.fromEntries(Object.entries(source).filter(([, value]) => value?.trim())));

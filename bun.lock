@@ -5,11 +5,13 @@
     "": {
       "name": "cloud-swe",
       "devDependencies": {
+        "@cloud-swe/protocol": "workspace:*",
         "@types/bun": "1.4.5",
         "everystate": "0.4.12",
         "husky": "9.1.7",
         "knip": "6.56.0",
         "typescript": "7.0.2",
+        "zod": "4.6.7",
       },
     },
     "ios/web": {
