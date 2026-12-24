@@ -10,6 +10,7 @@ import { DirectoryListing, FileContent, FileSearchResult } from '@cloud-swe/prot
 
 import { registerRepo } from '../../src/git/repos.ts';
 import { deleteWorkspace, openSandbox, renewWorkspace } from '../../src/sandboxes/index.ts';
+import { installationId } from '../../src/sandboxes/store.ts';
 import { allowSecret, createSession, getSession, gitServer, settled } from '../support/git-env.ts';
 import type { Answer } from '../support/lifecycle-rig.ts';
 import { toolResults } from '../support/provider-request.ts';
@@ -84,6 +85,13 @@ async function chat(
     calls,
     sandbox: openSandbox(env, { id: sandboxId, provider: 'vm', sandboxId }),
     say,
+    /** The IDs of every sandbox this server has. */
+    sandboxes: async () => {
+      const mine = installationId(server.store(session.id).db);
+      const listed = await host<{ sandboxId: string }[]>('GET', `/sandboxes?installationId=${mine}`);
+
+      return listed.map((one) => one.sandboxId).sort();
+    },
     read: async (route: string) => {
       const response = await api(`${path}/${route}`);
       assert.equal(response.status, 200, await response.clone().text());
@@ -319,7 +327,8 @@ test(
       [tool('look', 'bash', { command: 'cat count' })],
     ];
 
-    await using it = await chat(calls, []);
+    // Each renewal looks at the sandbox, and wakes one that died.
+    await using it = await chat(calls, [], { KEEPALIVE_INTERVAL_SECONDS: '3' });
     await (
       await it.say('Turn it off')
     )();
@@ -365,9 +374,6 @@ async function withRepo() {
   return { ...it, sh, delegate, [Symbol.asyncDispose]: () => it[Symbol.asyncDispose]() };
 }
 
-const sandboxes = async () =>
-  (await host<{ sandboxId: string }[]>('GET', '/sandboxes')).map(({ sandboxId }) => sandboxId).sort();
-
 test(
   "a subagent works in a copy of its parent's sandbox, and its commits come back",
   { skip: !live, timeout: 300_000 },
@@ -390,10 +396,10 @@ test(
     assert.equal(await it.sh(`git log -1 --format=%s ${branch}`), 'fixed');
 
     // A file where Git wants to put the copied branches: this one can't be set up, and gives way to a new sandbox.
-    const before = await sandboxes();
+    const before = await it.sandboxes();
     await it.sh('mkdir -p .git/refs/cloud-swe && touch .git/refs/cloud-swe/copied');
     const other = await it.delegate('Another');
-    assert.deepEqual(await sandboxes(), [...before, other.workspace.id].sort());
+    assert.deepEqual(await it.sandboxes(), [...before, other.workspace.id].sort());
     const looked = await it.use('bash', { command: 'ls hello/node_modules' }, other.id);
     assert.equal(looked.isError, true, 'it is no copy');
   },
@@ -402,10 +408,10 @@ test(
 test('a chat stopped while a copy is made for it leaves no sandbox', { skip: !live, timeout: 300_000 }, async () => {
   await using it = await withRepo();
   const { api } = it.server;
-  const before = await sandboxes();
+  const before = await it.sandboxes();
   it.calls.push([tool('make', 'delegate_task', { title: 'Stopped', task: 'Work', wait: true })]);
   await it.say('Go');
-  await waitFor(async () => (await sandboxes()).length > before.length, Boolean, 60_000);
+  await waitFor(async () => (await it.sandboxes()).length > before.length, Boolean, 60_000);
 
   const { run: current } = await getSession(api, it.session.id);
   assert.ok('runId' in current);
@@ -415,8 +421,8 @@ test('a chat stopped while a copy is made for it leaves no sandbox', { skip: !li
   });
   assert.equal(stopped.status, 202, await stopped.clone().text());
   assert.equal((await settled(api, it.session.id)).run.kind, 'cancelled');
-  await waitFor(async () => (await sandboxes()).length === before.length, Boolean, 60_000);
-  assert.deepEqual(await sandboxes(), before);
+  await waitFor(async () => (await it.sandboxes()).length === before.length, Boolean, 60_000);
+  assert.deepEqual(await it.sandboxes(), before);
 });
 
 test(
@@ -424,13 +430,13 @@ test(
   { skip: !live, timeout: 300_000 },
   async () => {
     await using it = await withRepo();
-    const before = await sandboxes();
+    const before = await it.sandboxes();
     const scout = await it.delegate('Look around', 'shared_readonly');
     assert.equal(scout.workspace.id, it.sandboxId);
     await pause(it.sandboxId);
     assert.equal((await it.use('read', { path: 'hello/untracked' }, scout.id)).output.trim(), 'draft');
     assert.equal(await stateOf(it.sandboxId), 'running');
-    assert.deepEqual(await sandboxes(), before);
+    assert.deepEqual(await it.sandboxes(), before);
   },
 );
 

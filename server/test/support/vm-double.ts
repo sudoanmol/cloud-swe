@@ -93,10 +93,17 @@ export function vmDouble() {
       const { method, path, body } = request;
       const [, , , id = '', route = ''] = path.split('/');
 
-      if (!id)
+      if (!id) {
+        const wanted = new URLSearchParams(request.search).get('installationId');
+
+        if (!wanted) return refuse(400, 'invalid');
+
         return Response.json(
-          [...boxes].map(([sandboxId, { installationId }]) => ({ sandboxId, installationId, startedAt: 0 })),
+          [...boxes].flatMap(([sandboxId, { installationId }]) =>
+            installationId === wanted ? [{ sandboxId, installationId, startedAt: 0 }] : [],
+          ),
         );
+      }
 
       const box = boxes.get(id);
       const state = () => Response.json({ state: boxes.get(id)?.state });
