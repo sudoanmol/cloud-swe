@@ -482,8 +482,9 @@ def case_moments():
     time.sleep(12)
     box.work()
     box.check()
-    box.begin(f"sudo kill -9 {helper}")
-    wait_for("the helper to come back", lambda: works(box))
+    old = box.sh(f"echo {helper}")
+    box.begin(f"sudo kill -9 {old}")
+    wait_for("a new helper", lambda: answer(box, f"echo {helper}") not in (None, "0", old))
     box.check()
     end = box.clearing()
     box.delete()
@@ -491,11 +492,12 @@ def case_moments():
     other.delete()
 
 
-def works(box):
+def answer(box, command):
+    """What the command wrote, or None when the sandbox didn't answer."""
     try:
-        return box.sh("echo ok", 5) == "ok"
+        return box.sh(command, 5)
     except (Refused, AssertionError):
-        return False
+        return None
 
 
 def case_rounds(rounds=20):
@@ -541,7 +543,7 @@ def case_greedy():
             box.begin("for i in 1 2 3; do head -c 4G /dev/zero > big; sync; done; rm big; touch written")
         out = box.sh("python3 -c 'held=[]\nwhile True: held.append(bytearray(50<<20))'", 300, code=None)
         say("the greedy program:", out[-80:] or "killed")
-        wait_for("a call", lambda: works(box))
+        wait_for("a call", lambda: answer(box, "echo ok") == "ok")
         if writes:
             wait_for("the writes", lambda: box.sh("ls written", code=None) == "written", 300)
         expect(box.boot_id() == boot, "the VM ended")
