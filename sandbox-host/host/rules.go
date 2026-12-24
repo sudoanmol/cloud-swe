@@ -4,16 +4,15 @@ import (
 	"net"
 	"net/http"
 	"regexp"
-	"strings"
 	"sync"
 
 	"golang.org/x/net/http/httpguts"
 )
 
-// Rules are the headers to set by host, exact or `*.` and a domain. The values are secrets: they are never logged.
+// Rules are the headers to set, by exact host. The values are secrets: they are never logged.
 type rules map[string]map[string]string
 
-var hostPattern = regexp.MustCompile(`^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+var hostPattern = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 
 // These say how a request travels or where to, which the proxy decides itself.
 var reserved = map[string]bool{
@@ -33,23 +32,6 @@ func (r rules) valid() bool {
 		}
 	}
 	return true
-}
-
-// find returns the headers for a host. An exact rule beats `*.`, and a nearer `*.` beats a farther one.
-func (r rules) find(host string) map[string]string {
-	if headers := r[host]; headers != nil {
-		return headers
-	}
-	for {
-		_, rest, inside := strings.Cut(host, ".")
-		if !inside {
-			return nil
-		}
-		if headers := r["*."+rest]; headers != nil {
-			return headers
-		}
-		host = rest
-	}
 }
 
 // loses is whether a header that was set in one version isn't in the next.
@@ -85,7 +67,7 @@ func newRuleBook(saved map[string]rules) *ruleBook {
 func (b *ruleBook) find(sandbox, host string) map[string]string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.rules[sandbox].find(host)
+	return b.rules[sandbox][host]
 }
 
 // arrive counts a new connection, and says false when the sandbox has too many. open and closed follow it.
@@ -107,7 +89,7 @@ func (b *ruleBook) open(sandbox, host string, conn net.Conn) (ruled bool) {
 		b.conns[sandbox] = map[net.Conn]string{}
 	}
 	b.conns[sandbox][conn] = host
-	return b.rules[sandbox].find(host) != nil
+	return b.rules[sandbox][host] != nil
 }
 
 func (b *ruleBook) closed(sandbox string, conn net.Conn) {
@@ -134,7 +116,7 @@ func (b *ruleBook) replace(sandbox string, next rules) {
 	old := b.rules[sandbox]
 	b.rules[sandbox] = next
 	for conn, host := range b.conns[sandbox] {
-		before, after := old.find(host), next.find(host)
+		before, after := old[host], next[host]
 		if loses(before, after) || (before == nil && after != nil) {
 			conn.Close()
 		}
