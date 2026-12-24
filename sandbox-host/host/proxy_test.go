@@ -284,14 +284,17 @@ func TestWhatOneSandboxCanTake(t *testing.T) {
 
 // One connection carries many requests, so these are counted too.
 func TestOpenRequestsHaveAnEnd(t *testing.T) {
-	arrived, end := make(chan struct{}, maxRequests+1), make(chan struct{})
-	b := newBench(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		arrived <- struct{}{}
-		<-end
+	arrived, end := make(chan struct{}, maxRequests), make(chan struct{})
+	b := newBench(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/held" {
+			arrived <- struct{}{}
+			<-end
+		}
 	}))
-	client := b.client(b.ours, true)
-	get := func() int {
-		response, err := client.Get("https://api.test/")
+	release := sync.OnceFunc(func() { close(end) })
+	t.Cleanup(release)
+	get := func(client *http.Client, path string) int {
+		response, err := client.Get("https://api.test" + path)
 		if err != nil {
 			t.Error(err)
 			return 0
@@ -299,23 +302,36 @@ func TestOpenRequestsHaveAnEnd(t *testing.T) {
 		response.Body.Close()
 		return response.StatusCode
 	}
+	var clients []*http.Client
+	for range 5 {
+		client := b.client(b.ours, true)
+		client.Timeout = time.Minute
+		// It has a connection now. Without one, each of many requests at once would open its own.
+		get(client, "/")
+		clients = append(clients, client)
+	}
 	var open sync.WaitGroup
-	for range maxRequests {
+	for n := range maxRequests {
 		open.Go(func() {
-			if code := get(); code != http.StatusOK {
+			if code := get(clients[n%len(clients)], "/held"); code != http.StatusOK {
 				t.Errorf("one of the first %d requests: %d", maxRequests, code)
 			}
 		})
 	}
-	for range maxRequests {
-		<-arrived
+	late := time.After(time.Minute)
+	for n := range maxRequests {
+		select {
+		case <-arrived:
+		case <-late:
+			t.Fatalf("%d of %d requests arrived", n, maxRequests)
+		}
 	}
-	if code := get(); code != http.StatusServiceUnavailable {
+	if code := get(clients[0], "/"); code != http.StatusServiceUnavailable {
 		t.Errorf("one more request: %d", code)
 	}
-	close(end)
+	release()
 	open.Wait()
-	if code := get(); code != http.StatusOK {
+	if code := get(clients[0], "/"); code != http.StatusOK {
 		t.Errorf("a request after the others ended: %d", code)
 	}
 }
