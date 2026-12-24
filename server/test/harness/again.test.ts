@@ -23,7 +23,7 @@ async function lastOf(idea: 'delta' | 'nudge', runs: { command: string; output: 
     },
   };
 
-  await using rig = await runnerRig([bash], [idea]);
+  await using rig = await runnerRig([bash], { ideas: [idea] });
   let last: ToolResultMessage | undefined;
 
   rig.answer(

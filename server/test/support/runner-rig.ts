@@ -14,7 +14,7 @@ import type { Env } from '../../src/env.ts';
 import { failureMessage } from '../../src/harness/failures.ts';
 import { Inputs } from '../../src/harness/inputs.ts';
 import { Live } from '../../src/harness/live.ts';
-import { Runner } from '../../src/harness/runner.ts';
+import { Runner, type RunnerHost } from '../../src/harness/runner.ts';
 import type { Tool } from '../../src/harness/tools.ts';
 import { admitCancellation } from '../../src/sessions/cancellation.ts';
 import { SessionTrace } from '../../src/telemetry.ts';
@@ -37,8 +37,14 @@ export const saysCut = (text: string, ...calls: Call[]) => ({ ...says(text, ...c
 export const refuses = (code: Parameters<typeof failureMessage>[0]) =>
   fauxAssistantMessage([], { stopReason: 'error', errorMessage: failureMessage(code) });
 
-/** A runner over a database in memory, with a scripted model and a clock that only the test moves. */
-export async function runnerRig(tools: Tool[] = [], ideas: Env['HARNESS_TRY'] = []) {
+/**
+ * A runner over a database in memory, with a clock that only the test moves. Its model is a scripted one, unless `models`
+ * has others. `ideas` are those of `HARNESS_TRY` it tries.
+ */
+export async function runnerRig(
+  tools: Tool[] = [],
+  { ideas = [], models }: { ideas?: Env['HARNESS_TRY']; models?: RunnerHost['models'] } = {},
+) {
   const scope = Effect.runSync(Scope.make());
   const clock = await Effect.runPromise(TestClock.make().pipe(Scope.provide(scope)));
   const store = storedSession();
@@ -46,8 +52,8 @@ export async function runnerRig(tools: Tool[] = [], ideas: Env['HARNESS_TRY'] = 
   const inputs = new Inputs(store.db, store.id, transcript);
   const { conversationId } = store.requireSession();
   const faux = fauxProvider({ provider: MODEL.provider, models: [{ id: MODEL.id, contextWindow: 200_000 }] });
-  const models = createModels();
-  models.setProvider(faux.provider);
+  const scripted = createModels();
+  scripted.setProvider(faux.provider);
 
   const start = () =>
     new Runner(
@@ -56,7 +62,7 @@ export async function runnerRig(tools: Tool[] = [], ideas: Env['HARNESS_TRY'] = 
         transcript,
         inputs,
         live: new Live(),
-        models,
+        models: models ?? scripted,
         tools: () => tools,
         systemPrompt: 'Be brief.',
         notices: () => [],

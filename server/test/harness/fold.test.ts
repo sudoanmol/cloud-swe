@@ -29,7 +29,7 @@ const resultsIn = ({ messages }: Context) =>
 
 /** A chat whose calls have run, and what the model is shown with the next message after a wait. */
 async function shownAfter(ideas: ('fold' | 'dedupe')[], wait: number, calls: Call['arguments'][]) {
-  const rig = await runnerRig([echo], ideas);
+  const rig = await runnerRig([echo], { ideas });
   let shown: string[] = [];
 
   rig.answer(

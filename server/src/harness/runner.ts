@@ -9,7 +9,7 @@ import { logFault } from '../lib/errors.ts';
 import type { SessionTrace } from '../telemetry.ts';
 import { notesOn } from './again.ts';
 import { summaryOf, summaryRequest } from './compactor.ts';
-import { contextTokens, modelMessages, RESERVE_TOKENS, selectCut } from './context.ts';
+import { contextTokens, density, modelMessages, RESERVE_TOKENS, selectCut } from './context.ts';
 import { type CallRef, type Entry, isAssistant, isResult, type Notice, toolCalls, type ToolResult } from './entries.ts';
 import { failureFromDetail } from './failures.ts';
 import { foldsDue } from './fold.ts';
@@ -517,9 +517,11 @@ export class Runner {
       return this.#next();
     }
 
+    const room = (model.contextWindow - RESERVE_TOKENS) / density(entries);
+
     const answer = settled(async (signal) => {
       const message = await models
-        .streamSimple(model, summaryRequest(entries.slice(0, cut), compaction.instructions), {
+        .streamSimple(model, summaryRequest(entries.slice(0, cut), compaction.instructions, room), {
           signal,
           sessionId: store.id,
           // Thinking counts towards the output limit, and a summary needs little of it.

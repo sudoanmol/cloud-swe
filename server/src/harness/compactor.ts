@@ -1,4 +1,5 @@
 import type { AssistantMessage, Context, Message, ToolCall } from '@earendil-works/pi-ai';
+import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate';
 
 import { modelMessages } from './context.ts';
 import { type Entry, isRepeatable, toolCalls } from './entries.ts';
@@ -48,10 +49,8 @@ const textOf = (content: Message['content']) =>
     ? content
     : content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n');
 
-const cut = (text: string) =>
-  text.length <= RESULT_CHARS
-    ? text
-    : `${text.slice(0, RESULT_CHARS)}\n\n[... ${text.length - RESULT_CHARS} more characters truncated]`;
+const cut = (text: string, most: number) =>
+  text.length <= most ? text : `${text.slice(0, most)}\n\n[... ${text.length - most} more characters truncated]`;
 
 const callText = ({ name, arguments: args }: ToolCall) =>
   `${name}(${Object.entries(args)
@@ -65,7 +64,7 @@ function spoken(message: Message): string[] {
     case 'user':
       return text ? [`[User]: ${text}`] : [];
     case 'toolResult':
-      return text ? [`[Tool result]: ${cut(text)}`] : [];
+      return text ? [`[Tool result]: ${cut(text, RESULT_CHARS)}`] : [];
     case 'assistant': {
       const calls = toolCalls(message).map(callText).join('; ');
 
@@ -76,13 +75,27 @@ function spoken(message: Message): string[] {
   }
 }
 
+/** What was said as one text of at most about `most` tokens. The longest parts are cut first, and the short ones stay. */
+function fitted(parts: readonly string[], most: number): string {
+  let longest = parts.reduce((length, part) => Math.max(length, part.length), 0);
+  let text = parts.join('\n\n');
+
+  while (estimateTextTokens(text) > most && longest > 1) {
+    longest = Math.floor(longest / 2);
+    text = parts.map((part) => cut(part, longest)).join('\n\n');
+  }
+
+  return text;
+}
+
 /**
- * The request that summarizes entries. They go in as plain text, so the model reads the conversation instead of going on
- * with it. Thinking is left out: what was said and done tells the story. So are the notices the model gets again.
+ * The request that summarizes entries, in at most about `most` tokens: the chat may come from a model that takes more.
+ * They go in as plain text, so the model reads the conversation instead of going on with it. Thinking is left out: what
+ * was said and done tells the story. So are the notices the model gets again.
  */
-export function summaryRequest(entries: readonly Entry[], instructions: string | null): Context {
+export function summaryRequest(entries: readonly Entry[], instructions: string | null, most: number): Context {
   const told = entries.filter((entry) => !isRepeatable(entry));
-  const conversation = modelMessages(told).flatMap(spoken).join('\n\n');
+  const conversation = fitted(modelMessages(told).flatMap(spoken), most);
   const focus = instructions === null ? '' : `\n\nAdditional focus: ${instructions}`;
 
   return {

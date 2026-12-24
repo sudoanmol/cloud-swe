@@ -1,0 +1,347 @@
+import type { ModelProvider } from '@cloud-swe/protocol';
+import { z } from 'zod';
+
+import type { Call } from './rig.ts';
+
+/** What a scripted model answers, whichever provider it is of. */
+export type Said = { thinking?: string; text?: string; calls?: Call[] };
+
+/** One request as a provider got it: the results it holds, in order, and how large it is. */
+type Asked = {
+  provider: ModelProvider;
+  model: string;
+  body: string;
+  results: string[];
+  images: number;
+  tokens: number;
+};
+
+// Fewer than an estimate expects, as in a chat full of code.
+const CHARS_PER_TOKEN = 2.5;
+
+// The most a request may hold, as each provider documents it for the models a session offers.
+const WINDOW: Record<ModelProvider, number> = { anthropic: 1_000_000, google: 1_048_576, openai: 272_000 };
+
+const TOO_LONG: Record<ModelProvider, string> = {
+  anthropic: 'prompt is too long',
+  google: 'The input token count exceeds the maximum number of tokens allowed',
+  openai: 'Your input exceeds the context window of this model',
+};
+
+// What Google documents for a call that none of its models made.
+const NOT_SIGNED = 'skip_thought_signature_validator';
+const CALL_ID = /^[a-zA-Z0-9_-]{1,64}$/;
+
+/** What a model signs its thinking with. No other one accepts it. */
+const signature = (model: string) => Buffer.from(`signed by ${model}`.padEnd(33)).toString('base64');
+
+function need(isTrue: boolean, problem: string): asserts isTrue {
+  if (!isTrue) throw new Error(problem);
+}
+
+/** Every call is answered right after the message that made it, once, and in the same order. */
+function needResults(calls: readonly string[], results: readonly string[]) {
+  need(calls.join() === results.join(), `calls ${calls.join()} have the results ${results.join()}`);
+}
+
+type Checked = Pick<Asked, 'results' | 'images'>;
+
+const AnthropicBlock = z.discriminatedUnion('type', [
+  z.looseObject({ type: z.literal('text'), text: z.string().min(1) }),
+  z.looseObject({ type: z.literal('image') }),
+  z.looseObject({ type: z.literal('thinking'), signature: z.string() }),
+  z.looseObject({ type: z.literal('tool_use'), id: z.string().regex(CALL_ID) }),
+  z.looseObject({
+    type: z.literal('tool_result'),
+    tool_use_id: z.string(),
+    content: z.union([z.string(), z.array(z.looseObject({ type: z.string(), text: z.string().optional() }))]),
+  }),
+]);
+
+const AnthropicRequest = z.looseObject({
+  model: z.string(),
+  messages: z.array(z.looseObject({ role: z.string(), content: z.union([z.string(), z.array(AnthropicBlock)]) })),
+});
+
+function checkAnthropic(body: unknown, model: string): Checked {
+  const { messages } = AnthropicRequest.parse(body);
+  const checked: Checked = { results: [], images: 0 };
+  let open: string[] = [];
+
+  // Its system messages in the conversation only set the effort here.
+  for (const { role, content } of messages.filter((message) => message.role !== 'system')) {
+    const blocks = typeof content === 'string' ? [] : content;
+    const results = blocks.filter((block) => block.type === 'tool_result');
+    needResults(
+      open,
+      results.map((block) => block.tool_use_id),
+    );
+    open = blocks.flatMap((block) => (block.type === 'tool_use' ? [block.id] : []));
+    need(open.length === 0 || role === 'assistant', 'only the assistant calls tools');
+
+    for (const block of blocks)
+      if (block.type === 'thinking')
+        need(block.signature === signature(model), 'Invalid `signature` in `thinking` block');
+
+    for (const { content: result } of results) {
+      const parts = typeof result === 'string' ? [{ type: 'text', text: result }] : result;
+      checked.results.push(parts.map(({ text = '' }) => text).join(''));
+      checked.images += parts.filter(({ type }) => type === 'image').length;
+    }
+  }
+
+  needResults(open, []);
+
+  return checked;
+}
+
+const GooglePart = z.looseObject({
+  text: z.string().optional(),
+  thoughtSignature: z.string().optional(),
+  functionCall: z.looseObject({ id: z.string().regex(CALL_ID) }).optional(),
+  functionResponse: z
+    .looseObject({
+      id: z.string(),
+      response: z.looseObject({ output: z.string().optional(), error: z.string().optional() }),
+      parts: z.array(z.unknown()).optional(),
+    })
+    .optional(),
+});
+
+const GoogleRequest = z.looseObject({
+  contents: z.array(z.looseObject({ role: z.enum(['user', 'model']), parts: z.array(GooglePart).min(1) })),
+});
+
+function checkGoogle(body: unknown, model: string): Checked {
+  const { contents } = GoogleRequest.parse(body);
+  const checked: Checked = { results: [], images: 0 };
+  let open: string[] = [];
+  // The current turn is what follows the newest thing the user said.
+  const turn = contents.findLastIndex(
+    ({ role, parts }) => role === 'user' && !parts.some((part) => part.functionResponse),
+  );
+
+  for (const [at, { parts }] of contents.entries()) {
+    const responses = parts.flatMap(({ functionResponse }) => (functionResponse ? [functionResponse] : []));
+    needResults(
+      open,
+      responses.map(({ id }) => id),
+    );
+    const calls = parts.filter((part) => part.functionCall);
+    open = calls.flatMap(({ functionCall }) => (functionCall ? [functionCall.id] : []));
+
+    for (const { thoughtSignature: signed } of parts)
+      need(signed === undefined || signed === signature(model) || signed === NOT_SIGNED, 'Corrupted thought signature');
+
+    need(
+      at < turn || calls.length === 0 || calls[0]?.thoughtSignature !== undefined,
+      `Function call in the ${at}. content block is missing a thought_signature`,
+    );
+
+    for (const { response, parts: images = [] } of responses) {
+      checked.results.push(response.output ?? response.error ?? '');
+      checked.images += images.length;
+    }
+  }
+
+  needResults(open, []);
+
+  return checked;
+}
+
+const OpenAiItem = z.looseObject({
+  type: z.string().optional(),
+  id: z.string().optional(),
+  call_id: z.string().regex(CALL_ID).optional(),
+  encrypted_content: z.string().optional(),
+  output: z.union([z.string(), z.array(z.looseObject({ type: z.string(), text: z.string().optional() }))]).optional(),
+});
+
+const OpenAiRequest = z.looseObject({ input: z.array(OpenAiItem) });
+
+function checkOpenAi(body: unknown, model: string): Checked {
+  const { input } = OpenAiRequest.parse(body);
+  const checked: Checked = { results: [], images: 0 };
+  const callIds = (type: string) => input.flatMap((item) => (item.type === type ? [item.call_id ?? ''] : []));
+  needResults(callIds('function_call'), callIds('function_call_output'));
+
+  for (const [at, { type, id, encrypted_content: signed, output = '' }] of input.entries()) {
+    if (type === 'function_call')
+      need(id === undefined || id.startsWith('fc_'), `Expected an ID that begins with 'fc'`);
+
+    if (type === 'reasoning') {
+      need(signed === signature(model), 'The encrypted content could not be verified');
+      need(input[at + 1]?.type !== undefined, 'reasoning was provided without its required following item');
+    }
+
+    if (type !== 'function_call_output') continue;
+    const parts = typeof output === 'string' ? [{ type: 'input_text', text: output }] : output;
+    checked.results.push(parts.map(({ text = '' }) => text).join(''));
+    checked.images += parts.filter((part) => part.type === 'input_image').length;
+  }
+
+  return checked;
+}
+
+const CHECKS = { anthropic: checkAnthropic, google: checkGoogle, openai: checkOpenAi };
+
+const stream = (
+  events: readonly ({ type: string; [key: string]: unknown } | { candidates: object[]; usageMetadata: object })[],
+) =>
+  new Response(
+    events
+      .map((event) => `${'type' in event ? `event: ${event.type}\n` : ''}data: ${JSON.stringify(event)}\n\n`)
+      .join(''),
+    {
+      headers: { 'Content-Type': 'text/event-stream' },
+    },
+  );
+
+type Answer = (said: Said, model: string, tokens: number) => Response;
+
+const anthropicAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens) => {
+  const blocks = [
+    ...(thinking === undefined ? [] : [{ type: 'thinking', thinking, signature: signature(model) }]),
+    ...(text === undefined ? [] : [{ type: 'text', text }]),
+    ...calls.map(({ id, name, arguments: input }) => ({ type: 'tool_use', id, name, input })),
+  ];
+
+  const deltas = [
+    ...(thinking === undefined ? [] : [{ type: 'thinking_delta', thinking }]),
+    ...(text === undefined ? [] : [{ type: 'text_delta', text }]),
+    ...calls.map(({ arguments: input }) => ({ type: 'input_json_delta', partial_json: JSON.stringify(input) })),
+  ];
+
+  const empty = { text: '', thinking: '', input: {} };
+  const usage = { input_tokens: tokens, output_tokens: 5 };
+
+  return stream([
+    { type: 'message_start', message: { id: 'msg', type: 'message', role: 'assistant', model, content: [], usage } },
+    ...blocks.flatMap((block, index) => [
+      {
+        type: 'content_block_start',
+        index,
+        content_block: Object.fromEntries(
+          Object.entries(block).map(([key, value]) => [
+            key,
+            Object.entries(empty).find(([name]) => name === key)?.[1] ?? value,
+          ]),
+        ),
+      },
+      { type: 'content_block_delta', index, delta: deltas[index] },
+      { type: 'content_block_stop', index },
+    ]),
+    { type: 'message_delta', delta: { stop_reason: calls.length > 0 ? 'tool_use' : 'end_turn' }, usage },
+    { type: 'message_stop' },
+  ]);
+};
+
+const googleAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens) =>
+  stream([
+    {
+      candidates: [
+        {
+          content: {
+            role: 'model',
+            parts: [
+              ...(thinking === undefined ? [] : [{ text: thinking, thought: true }]),
+              ...(text === undefined ? [] : [{ text }]),
+              // Only the first of the calls made together is signed.
+              ...calls.map(({ id, name, arguments: args }, at) => ({
+                functionCall: { id, name, args },
+                ...(at === 0 && { thoughtSignature: signature(model) }),
+              })),
+            ],
+          },
+          finishReason: 'STOP',
+        },
+      ],
+      usageMetadata: { promptTokenCount: tokens, candidatesTokenCount: 5, totalTokenCount: tokens + 5 },
+    },
+  ]);
+
+const openAiAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens) => {
+  const id = crypto.randomUUID();
+
+  const items = [
+    ...(thinking === undefined
+      ? []
+      : [
+          {
+            type: 'reasoning',
+            id: `rs_${id}`,
+            summary: [{ type: 'summary_text', text: thinking }],
+            encrypted_content: signature(model),
+          },
+        ]),
+    ...(text === undefined
+      ? []
+      : [{ type: 'message', id: `msg_${id}`, role: 'assistant', content: [{ type: 'output_text', text }] }]),
+    // Its item IDs are far longer than another provider takes.
+    ...calls.map(({ id: callId, name, arguments: args }) => ({
+      type: 'function_call',
+      id: `fc_${callId.repeat(12)}`,
+      call_id: `call_${callId}`,
+      name,
+      arguments: JSON.stringify(args),
+    })),
+  ];
+
+  const usage = { input_tokens: tokens, output_tokens: 5, total_tokens: tokens + 5 };
+
+  return stream([
+    { type: 'response.created', response: { id: 'resp' } },
+    ...items.flatMap((item, at) => [
+      { type: 'response.output_item.added', output_index: at, item },
+      { type: 'response.output_item.done', output_index: at, item },
+    ]),
+    { type: 'response.completed', response: { id: 'resp', status: 'completed', output: items, usage } },
+  ]);
+};
+
+const ANSWERS = { anthropic: anthropicAnswer, google: googleAnswer, openai: openAiAnswer };
+
+const HOSTS: Readonly<Record<string, ModelProvider>> = {
+  'api.anthropic.com': 'anthropic',
+  'generativelanguage.googleapis.com': 'google',
+  'api.openai.com': 'openai',
+};
+
+/**
+ * The three providers, answering a script in its order. Each checks a request as the real one does and refuses it with
+ * status 400. `asked` holds the requests they took, `refused` why they took none.
+ */
+export function providers(...script: Said[]) {
+  const asked: Asked[] = [];
+  const refused: string[] = [];
+
+  const outbound = async (request: Request) => {
+    const { hostname, pathname } = new URL(request.url);
+    const provider = HOSTS[hostname];
+
+    if (!provider) return undefined;
+    const body = await request.text();
+    const parsed: unknown = JSON.parse(body);
+    const model = /\/models\/([^:]+):/.exec(pathname)?.[1] ?? z.looseObject({ model: z.string() }).parse(parsed).model;
+    const tokens = Math.ceil(body.length / CHARS_PER_TOKEN);
+
+    try {
+      const checked = CHECKS[provider](parsed, model);
+      need(tokens <= WINDOW[provider], TOO_LONG[provider]);
+      asked.push({ provider, model, body, tokens, ...checked });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      refused.push(`${provider}: ${message}`);
+
+      return Response.json({ error: { type: 'invalid_request_error', message } }, { status: 400 });
+    }
+
+    const said = script.shift();
+
+    if (!said) throw new Error('The script has no answer left');
+
+    return ANSWERS[provider](said, model, tokens);
+  };
+
+  return { asked, refused, outbound };
+}

@@ -89,6 +89,18 @@ test('requests the server can not serve are refused with a status and a code tha
     await rig.run(session.id, 'Hello');
   });
 
+  await t.test(
+    'a model of a provider without a key is 503 and names it, and the chat goes on with the old one',
+    async () => {
+      await rig.update(session.id, { model: { provider: 'openai', id: 'gpt-6.2-sol', effort: 'high' } });
+      const refused = await rig.send(session.id, 'Hello');
+      assert.match(await refused.clone().text(), /OpenAI/);
+      assert.deepEqual(await refusal(refused), { status: 503, code: 'model_unavailable' });
+      await rig.update(session.id, { model: session.model });
+      await rig.run(session.id, 'Hello');
+    },
+  );
+
   await t.test('a chat whose model has left the catalog is 400 unknown_model', async () => {
     rig
       .services()

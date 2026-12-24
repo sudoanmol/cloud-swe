@@ -5,6 +5,7 @@ import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic';
 import { googleProvider } from '@earendil-works/pi-ai/providers/google';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import type { Hono } from 'hono';
+import { z } from 'zod';
 
 import type { Env } from '../env.ts';
 import type { Services } from '../services.ts';
@@ -28,6 +29,34 @@ const capped = <TApi extends Api>(model: Model<TApi>): Model<TApi> => ({
   contextWindow: Math.min(model.contextWindow, USABLE_CONTEXT_TOKENS),
 });
 
+// What Google's documentation says to send for a call that none of its own models made.
+const FOREIGN_CALL = 'skip_thought_signature_validator';
+
+const Part = z.looseObject({ functionCall: z.unknown().optional(), thoughtSignature: z.string().optional() });
+const Content = z.looseObject({ parts: z.array(Part).optional() });
+const GoogleRequest = z.looseObject({ contents: z.array(Content) });
+
+/**
+ * Google refuses a request when an answer of the current turn begins its calls with one that has no signature. After a
+ * change of model in the middle of a run the calls are another model's, and pi-ai sends those without.
+ */
+function signForeignCalls(payload: unknown) {
+  const request = GoogleRequest.parse(payload);
+
+  for (const { parts = [] } of request.contents) {
+    const first = parts.find((part) => part.functionCall !== undefined);
+    if (first) first.thoughtSignature ??= FOREIGN_CALL;
+  }
+
+  return request;
+}
+
+const signing = <TApi extends Api>(provider: Provider<TApi>): Provider<TApi> => ({
+  ...provider,
+  streamSimple: (model, context, options) =>
+    provider.streamSimple(model, context, { ...options, onPayload: signForeignCalls }),
+});
+
 /**
  * The providers as sessions run them: the context capped, and Anthropic's message threads off. A thread keeps the
  * conversation at Anthropic so the next request can send only what is new. Tokens and price stay the same, so every
@@ -38,7 +67,7 @@ export const PROVIDERS = {
     ...capped(model),
     compat: { ...model.compat, supportsMessageThreads: false },
   })),
-  google: withModels(googleProvider(), capped),
+  google: signing(withModels(googleProvider(), capped)),
   openai: withModels(openaiProvider(), capped),
 } satisfies Record<ModelProvider, Provider>;
 

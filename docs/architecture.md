@@ -78,7 +78,8 @@ created -> running <-> paused -> deleted
 - **A tool's result names its call** by the answer's entry and the call's ID, because a call ID alone can come again.
 - **The calls of one answer run side by side,** and each result is saved as its call ends. After a restart, a call that is safe to repeat runs again; for any other the model is told that it was cut off. `bash` is safe because it finds its command by ID.
 - **An overloaded model** is asked again up to 30 times over about 26 minutes. The count and the next try are saved, so a restart goes on with them. Any answer sets the count back. A billing error fails at once.
-- **A long conversation** is summarized before the request that would not fit, or after the provider refuses one as too long. The newest 20,000 tokens or so stay as they are.
+- **A long conversation** is summarized before the request that would not fit, or after the provider refuses one as too long. The newest 20,000 tokens or so stay as they are. The chat's present model writes the summary, and when the chat is too long even for that, the longest parts are shortened first.
+- **The model can change at any time,** also during a run: the next request uses the new one. pi-ai rewrites the history for it at each request, so nothing is handed over. Messages, calls, results, images and summaries stay; the earlier model's thinking is left out, because no other model can use it.
 - **What is still being written or run** is only in memory (`live.ts`). The app sees it beside the transcript.
 
 ## What the agent is told
