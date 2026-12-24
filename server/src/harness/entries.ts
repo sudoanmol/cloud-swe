@@ -93,6 +93,17 @@ const StoredUsage = z.custom<Usage>((usage) => z.looseObject({ input: z.number()
 /** The tool call a result answers. A call ID alone can come again in a later message. */
 export type CallRef = { entryId: number; callId: string };
 
+/** The call a script's `n`th call is made as. It belongs to the script's own, whose result stands for both. */
+export const nestedCall = ({ entryId, callId }: CallRef, n: number): CallRef => ({ entryId, callId: `${callId}/${n}` });
+
+/** Whether a call is one that the script `script` made. */
+export const isNested = ({ entryId, callId }: CallRef, script: CallRef) =>
+  entryId === script.entryId && callId.startsWith(`${script.callId}/`);
+
+/** An SQL condition: whether the result in the row answers a call, or the script that made it. */
+export const answers = (callId: string) =>
+  `(tool_call_id = ${callId} OR substr(${callId}, 1, length(tool_call_id) + 1) = tool_call_id || '/')`;
+
 /** One name for a call, unique in the server. */
 export const callKey = ({ entryId, callId }: CallRef) => `${entryId}:${callId}`;
 

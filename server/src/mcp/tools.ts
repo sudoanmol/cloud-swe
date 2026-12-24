@@ -1,4 +1,4 @@
-import type { ImageContent } from '@earendil-works/pi-ai';
+import type { ImageContent, JsonObject } from '@earendil-works/pi-ai';
 import { validateToolArguments } from '@earendil-works/pi-ai/utils/validation';
 import type { CallToolResult } from '@modelcontextprotocol/client';
 import { z } from 'zod';
@@ -6,12 +6,12 @@ import { z } from 'zod';
 import type { StateDb } from '../db/state.ts';
 import { keepLines } from '../harness/output.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
-import { defineTool, type Tool } from '../harness/tools.ts';
+import { defineTool, type Tool, type ToolCallContext } from '../harness/tools.ts';
 import { redactKnown } from '../lib/redact.ts';
 import { cutText } from '../lib/text.ts';
 import { text } from '../lib/tool-result.ts';
 import { McpFailure } from './failures.ts';
-import { ranked, searchText } from './listing.ts';
+import { matching, searchText } from './listing.ts';
 import { type McpServer, secretsOf } from './servers.ts';
 
 /** What the tools need of a chat. No sandbox: a call never wakes one. */
@@ -85,39 +85,105 @@ function blockText(block: Exclude<Block, { type: 'image' }>): string {
   return 'text' in resource ? `${resource.uri}\n${resource.text}` : `[${resource.uri}, which is no text]`;
 }
 
-/** What the model gets of a tool's answer, without anything the server was given to sign in. */
-function outputOf(host: McpHost, server: McpServer, { content, structuredContent, isError }: CallToolResult) {
-  const images = content.filter((block) => block.type === 'image');
+/** A tool's whole answer, without anything the server was given to sign in. */
+export type McpAnswer = {
+  text: string;
+  images: ImageContent[];
+  /** The answer as data, from a server that gives that too. */
+  structured: z.core.util.JSONType | undefined;
+  isError: boolean;
+};
+
+function answerOf(
+  host: McpHost,
+  server: McpServer,
+  { content, structuredContent, isError }: CallToolResult,
+): McpAnswer {
   const texts = content.flatMap((block) => (block.type === 'image' ? [] : [blockText(block)]));
   // A server that answers with both says the same in both.
   if (content.length === 0 && structuredContent !== undefined) texts.push(JSON.stringify(structuredContent, null, 2));
   // Read again: a refresh during the call brings new tokens.
   const now = host.mcp.servers.configured(server.id) ?? server;
-  const clean = redactKnown(texts.join('\n\n'), [...secretsOf(server), ...secretsOf(now)]);
+  const clean = (text: string) => redactKnown(text, [...secretsOf(server), ...secretsOf(now)]);
 
   return {
-    output: [
-      { type: 'text' as const, text: shown(host.store.db, host.store.id, clean) || '(no text)' },
-      ...images.map(({ data, mimeType }): ImageContent => ({ type: 'image', data, mimeType })),
-    ],
+    text: clean(texts.join('\n\n')),
+    images: content.flatMap((block) =>
+      block.type === 'image' ? [{ type: 'image' as const, data: block.data, mimeType: block.mimeType }] : [],
+    ),
+    structured:
+      structuredContent === undefined
+        ? undefined
+        : z.json().parse(JSON.parse(clean(JSON.stringify(structuredContent)))),
     isError: isError ?? false,
   };
 }
 
 const list = (names: readonly string[]) => names.join(', ') || 'none';
 
+function serverNamed({ mcp }: McpHost, name: string): McpServer {
+  const servers = mcp.servers.all();
+  const server = servers.find((one) => one.name === name);
+
+  if (!server) throw new Error(`No MCP server is called ${name}. There are: ${list(servers.map((one) => one.name))}`);
+
+  return server;
+}
+
+/** What the servers offer, asked side by side, so a slow one holds up no other. `notes` says which didn't answer. */
+export async function offersOf({ mcp }: McpHost, servers: readonly McpServer[], signal: AbortSignal) {
+  const asked = await Promise.all(
+    servers.map(async (one) => {
+      try {
+        return { offers: (await mcp.tools(one, signal)).map((tool) => ({ server: one.name, tool })), notes: [] };
+      } catch (error) {
+        if (!(error instanceof McpFailure)) throw error;
+
+        return { offers: [], notes: [`${one.name}: its tools can't be listed. ${error.message}`] };
+      }
+    }),
+  );
+
+  return { offers: asked.flatMap((one) => one.offers), notes: asked.flatMap((one) => one.notes) };
+}
+
+/** Runs a server's tool. Throws what the model should know when there is no answer. */
+export async function callMcp(
+  host: McpHost,
+  { server: name, tool: toolName, arguments: args }: { server: string; tool: string; arguments: JsonObject },
+  { ref, signal }: Pick<ToolCallContext, 'ref' | 'signal'>,
+): Promise<McpAnswer> {
+  const { mcp } = host;
+  const server = serverNamed(host, name);
+
+  try {
+    const tool = await mcp.tool(server, toolName, signal);
+
+    if (!tool) throw new Error(`${name} has no tool called ${toolName}. Search for its tools first.`);
+
+    // Repairs what nearly fits, as for the agent's own tools, and throws what is wrong with the rest.
+    const checked: unknown = validateToolArguments(
+      { name: toolName, description: tool.description, parameters: tool.inputSchema },
+      { type: 'toolCall', id: ref.callId, name: toolName, arguments: args },
+    );
+
+    const checkedArgs = z.record(z.string(), z.json()).parse(checked);
+
+    return answerOf(host, server, await mcp.call(server.id, tool, checkedArgs, signal));
+  } catch (error) {
+    if (!(error instanceof McpFailure)) throw error;
+
+    const after = error.mayHaveRun
+      ? 'The tool may have run all the same. Check what it did before you call it again.'
+      : 'The tool was not run.';
+
+    throw new Error(`${name}: ${error.message} ${after}`, { cause: error });
+  }
+}
+
 /** The two tools that reach every tool of every MCP server, so that none of those takes room in each request. */
 export function mcpTools(host: McpHost): Tool[] {
   const { mcp, store } = host;
-
-  const named = (name: string): McpServer => {
-    const servers = mcp.servers.all();
-    const server = servers.find((one) => one.name === name);
-
-    if (!server) throw new Error(`No MCP server is called ${name}. There are: ${list(servers.map((one) => one.name))}`);
-
-    return server;
-  };
 
   const search = defineTool({
     name: 'mcp_search',
@@ -129,24 +195,9 @@ export function mcpTools(host: McpHost): Tool[] {
     }),
     replay: 'safe',
     async execute({ query, server }, { signal }) {
-      const servers = server === undefined ? mcp.servers.all() : [named(server)];
-
-      // Side by side, so a server that is slow to answer holds up no other.
-      const asked = await Promise.all(
-        servers.map(async (one) => {
-          try {
-            return { offers: (await mcp.tools(one, signal)).map((tool) => ({ server: one.name, tool })), notes: [] };
-          } catch (error) {
-            if (!(error instanceof McpFailure)) throw error;
-
-            return { offers: [], notes: [`${one.name}: its tools can't be listed. ${error.message}`] };
-          }
-        }),
-      );
-
-      const offers = asked.flatMap((one) => one.offers);
-      const notes = asked.flatMap((one) => one.notes);
-      const found = ranked(query, offers);
+      const servers = server === undefined ? mcp.servers.all() : [serverNamed(host, server)];
+      const { offers, notes } = await offersOf(host, servers, signal);
+      const found = matching(query, offers);
 
       if (found.length > 0) return text(searchText(found, notes));
 
@@ -168,33 +219,14 @@ export function mcpTools(host: McpHost): Tool[] {
         .optional()
         .describe('Read on in an earlier long answer instead. Nothing is run then.'),
     }),
-    async execute({ server: name, tool: toolName, arguments: args = {}, read }, { ref, signal }) {
+    async execute({ server, tool, arguments: args = {}, read }, call) {
       if (read) return part(store.db, store.id, read);
-      const server = named(name);
+      const { text: whole, images, isError } = await callMcp(host, { server, tool, arguments: args }, call);
 
-      try {
-        const tool = await mcp.tool(server, toolName, signal);
-
-        if (!tool) return text(`${name} has no tool called ${toolName}. Find its tools with mcp_search.`, true);
-
-        // Repairs what nearly fits, as for the agent's own tools, and throws what is wrong with the rest.
-        const checked: unknown = validateToolArguments(
-          { name: toolName, description: tool.description, parameters: tool.inputSchema },
-          { type: 'toolCall', id: ref.callId, name: toolName, arguments: args },
-        );
-
-        const checkedArgs = z.record(z.string(), z.json()).parse(checked);
-
-        return outputOf(host, server, await mcp.call(server.id, tool, checkedArgs, signal));
-      } catch (error) {
-        if (!(error instanceof McpFailure)) throw error;
-
-        const after = error.mayHaveRun
-          ? 'The tool may have run all the same. Check what it did before you call it again.'
-          : 'The tool was not run.';
-
-        return text(`${name}: ${error.message} ${after}`, true);
-      }
+      return {
+        output: [{ type: 'text', text: shown(store.db, store.id, whole) || '(no text)' }, ...images],
+        isError,
+      };
     },
   });
 

@@ -47,7 +47,9 @@
   is confirmed by watching for one more heartbeat: that is one more ToolRead before ToolSilent, and
   time is left out, so it has no step of its own. A call aborted after its record is saved leaves the
   record as it is, so stopping the server is the same step as a crash. A cancel's check and the
-  reconciler share one read, of the open records and then of their calls' results.
+  reconciler share one read, of the open records and then of their calls' results. A script's command counts as its
+  script's: that call's result ends both (answers in harness/entries.ts), and after a restart the script isn't run
+  again, which is a call that ends without having read its command.
 *)
 EXTENDS Naturals
 

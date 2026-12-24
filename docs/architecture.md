@@ -115,6 +115,16 @@ An agent can give a task to a subagent, which is a chat like any other, with a t
 - **After a summary** an agent can still look up its own chat's older messages with `thread_read`: by a text, then one in full by its number.
 - `specs/Delegation.tla` checks the order of these steps.
 
+## Scripts
+
+With `HARNESS_TRY=scripts` the agent has one more tool, `execute`, which runs JavaScript that calls the others (`tools/codemode.ts`). Only what the script returns or prints reaches the model.
+
+- **A script runs in QuickJS,** in a thread and a heap of its own (`tools/script-sandbox.ts`, on `@earendil-works/pi-codemode`). It has no network, files, timers or settings, only the calls the server answers: the chat's tools, the MCP servers' (`tools.<server>.<tool>`), `api` to look them up, `agent` for a subagent's report and `llm` for one answer of a model.
+- **Its calls are the chat's own:** the same checks, limits and traces, and the same rule for which chats it sees. Each is named after the script's call, `<call>/<number>`, and the script's result answers for all of them. So a command it leaves open belongs to nobody once it ends, and is stopped.
+- **Limits:** 30 seconds of computing in all (`SCRIPT_COMPUTE_MS`), not counting what it waits for, 32 MB of memory, 500 calls, and 8 scripts at once in the whole server.
+- **`store` and `load`** keep up to 1 MB for later scripts, in `script_state`. A rewind past the last write empties it.
+- **After a restart** a script isn't run again. The calls it had made are in `script_calls`, so its result says which ended, and its open command is stopped.
+
 ## GitHub
 
 - **Access:** the GitHub App makes one token per account it is installed on, for every repository picked there. E2B adds it to each request to `github.com` and `*.github.com` outside the sandbox, so `git`, `gh`, package managers and containers work with no setup. `GH_TOKEN` in the sandbox is a placeholder that makes `gh` count as signed in. A `GH_TOKEN` or `GITHUB_TOKEN` of the user's own wins for the API.

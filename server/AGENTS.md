@@ -21,7 +21,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 | `images/`       | Uploads, tool images, what the model gets                                    |
 | `prompts/`      | Text the model reads                                                         |
 | `mcp/`          | MCP servers: connections, sign-in, their two tools, the catalog              |
-| `tools/`        | Files, `bash`, questions, todos, `web/`, and the list of all tools           |
+| `tools/`        | Files, `bash`, questions, todos, scripts, `web/`, and the list of all tools  |
 | `sessions/`     | The chat itself: messages, cancel, rewind, stream, list, search, title       |
 
 ## Working rules

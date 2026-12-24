@@ -26,7 +26,18 @@ function isPrivateKey(pem: string): boolean {
 
 // Ideas for fewer turns and tokens, each tried on its own with the benchmark (scripts/eval.ts). One that helps becomes the
 // default and leaves this list; one that doesn't is deleted.
-const Idea = z.enum(['checks', 'dedupe', 'delta', 'fold', 'head-tail', 'nudge', 'numbers', 'parallel', 'search']);
+const Idea = z.enum([
+  'checks',
+  'dedupe',
+  'delta',
+  'fold',
+  'head-tail',
+  'nudge',
+  'numbers',
+  'parallel',
+  'scripts',
+  'search',
+]);
 
 const Env = z.object({
   // Where state.db, the image attachments and the owner's skills are kept.
@@ -87,6 +98,8 @@ const Env = z.object({
   SSE_HEARTBEAT_MS: positive(15_000),
   // How long a session waits for a model's title before it keeps the provisional one.
   TITLE_TIMEOUT_MS: positive(30_000),
+  // How long a script of the agent's may compute in all (tools/script-sandbox.ts); waiting on its tools doesn't count.
+  SCRIPT_COMPUTE_MS: positive(30_000),
   // Where traces go (telemetry.ts); none are made without it. OpenTelemetry reads it from the environment itself, as it
   // does OTEL_EXPORTER_OTLP_HEADERS, which holds the service's key.
   OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),

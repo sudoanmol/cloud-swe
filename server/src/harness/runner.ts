@@ -261,10 +261,10 @@ export class Runner {
 
     const work = calls.map(({ ref, asked }) => {
       const tool = tools.find(({ name }) => name === asked.name);
-      const cutOff = !this.#received.has(ref.entryId) && tool?.replay !== 'safe';
+      const isCutOff = !this.#received.has(ref.entryId) && tool?.replay !== 'safe';
       live.setCall({ ref, name: asked.name, arguments: asked.arguments });
 
-      return settled((signal) => this.#runCall(id, first, { ref, asked }, cutOff ? 'cut off' : tool, signal));
+      return settled((signal) => this.#runCall(id, first, { ref, asked, tool, isCutOff }, signal));
     });
 
     changed();
@@ -275,8 +275,7 @@ export class Runner {
   async #runCall(
     conversationId: number,
     { operationId, runId }: Input,
-    { ref, asked }: OpenCall,
-    tool: Tool | 'cut off' | undefined,
+    { ref, asked, tool, isCutOff }: OpenCall & { tool: Tool | undefined; isCutOff: boolean },
     signal: AbortSignal,
   ) {
     const { transcript, live, trace, keepImages, changed, store, ideas } = this.#host;
@@ -288,10 +287,9 @@ export class Runner {
 
     trace.toolStarted(ref, asked.name, asked.arguments);
 
-    const answered =
-      tool === 'cut off'
-        ? interruptedResult(asked.name)
-        : await keepImages(await runCall(tool, asked, { ref, conversationId, runId, operationId, signal, progress }));
+    const answered = isCutOff
+      ? interruptedResult(asked.name, await tool?.cutOff?.(ref))
+      : await keepImages(await runCall(tool, asked, { ref, conversationId, runId, operationId, signal, progress }));
 
     const notes = ideas.length > 0 ? notesOn(ideas, transcript.context(conversationId), asked, answered) : [];
     const result = { ...answered, diagnostics: [...answered.diagnostics, ...notes] };

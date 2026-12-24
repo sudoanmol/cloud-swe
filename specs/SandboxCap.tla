@@ -47,7 +47,7 @@
   run's final keep-alive tick, which can still find the box paused since it looked.
   Provisioning is Provisioner.provision(): the intent and its marker are written in the admission's
   transaction, then come holdSlot(), the provider's create and adoptWorkspace(). A session's first sandbox
-  is made in the background. A message, a tool call, an app read, a repeated creation or the server's next
+  is made in the background, and a subagent's is admitted the same way. A message, a tool call, an app read, a repeated creation or the server's next
   start tries again, which is Admit after a refusal and RetryLost after a lost answer, both through
   holdSlot(). While the row is absent a message takes no other slot and a keep-alive tick does nothing.
 *)

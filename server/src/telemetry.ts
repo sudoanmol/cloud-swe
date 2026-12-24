@@ -222,8 +222,8 @@ export async function tracedWake<T>(
   }
 }
 
-/** What a request to the model is for: the agent's next step, a summary of the chat, or the chat's title. */
-type ChatPurpose = 'answer' | 'compaction' | 'title';
+/** What a request to the model is for: the agent's next step, a summary, the chat's title, or a script's question. */
+type ChatPurpose = 'answer' | 'compaction' | 'title' | 'script';
 
 /** Traces one chat. Every part of a run is a child of its `agent.run`. */
 export class SessionTrace {

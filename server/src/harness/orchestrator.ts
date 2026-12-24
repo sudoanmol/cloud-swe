@@ -67,8 +67,11 @@ function allowSending(host: Pick<ToolHost, 'store' | 'transcript'>) {
   if (why) throw new Error(why);
 }
 
-/** The model a subagent runs at: its parent's, unless the call names another. */
-function modelFor(host: ToolHost, asked: { model?: string; effort?: ThinkingEffort }): RunModel {
+/** The model a subagent or a script's question runs at: the agent's own, unless the call names another. */
+export function modelFor(
+  host: Pick<ToolHost, 'store' | 'transcript' | 'credentials'>,
+  asked: { model?: string; effort?: ThinkingEffort },
+): RunModel {
   const own = host.transcript.requireConversation(host.store.requireSession().conversationId).model;
   const choice = ModelProvider.options
     .map((provider) => ModelChoice.safeParse({ provider, id: asked.model ?? own.id }).data)

@@ -46,7 +46,8 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-24.
+  Last confirmed against the code on 2026-12-24. A script can stop waiting for a report before it ends (disown in
+  threads.ts). The report then comes as a message, as it does when a crash ends the call that waits.
 *)
 EXTENDS Naturals, Sequences, FiniteSets
 

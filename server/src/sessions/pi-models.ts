@@ -116,11 +116,11 @@ const TEXT_BYTES = 4 * 1024 * 1024;
 // For a model whose catalog entry names no request limit; the smallest any of the providers has.
 const REQUEST_BYTES = 20 * 1024 * 1024;
 
-/** What the options tell of a request: only a title has no session, and only a summary is never cached. */
-function purposeOf(options: StreamOptions | undefined) {
-  if (options?.sessionId === undefined) return 'title';
+/** What the options tell of a request: a title and a script's have no session, and a summary and a script's no cache. */
+function purposeOf({ sessionId, cacheRetention }: StreamOptions = {}) {
+  if (sessionId === undefined) return cacheRetention === 'none' ? 'script' : 'title';
 
-  return options.cacheRetention === 'none' ? 'compaction' : 'answer';
+  return cacheRetention === 'none' ? 'compaction' : 'answer';
 }
 
 /** A provider as a session uses it: each request carries the bytes of its images, and no error of its own gets out. */

@@ -19,6 +19,7 @@ import { mcpTools } from '../mcp/tools.ts';
 import { environmentDue, systemPrompt } from '../prompts/index.ts';
 import type { Workspaces } from '../sandboxes/lifecycle.ts';
 import { SessionTrace } from '../telemetry.ts';
+import { scriptTool } from '../tools/codemode.ts';
 import { toolsOf } from '../tools/registry.ts';
 import { besideFirecrawl } from '../tools/web/web-tools.ts';
 import { sessionModels } from './pi-models.ts';
@@ -73,18 +74,22 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
   const withMcp = [...own, ...mcpTools(tools)];
   const withFirecrawl = besideFirecrawl(withMcp);
 
+  // Read for each request, so a chat that is open gets the tools with the first server that is added.
+  const offered = () => {
+    if (mcp.servers.isEmpty()) return own;
+
+    return mcp.servers.offers('firecrawl_search') ? withFirecrawl : withMcp;
+  };
+
+  const scripts = env.HARNESS_TRY.includes('scripts') ? [scriptTool({ ...tools, tools: offered, models, trace })] : [];
+
   const runner = new Runner({
     store,
     transcript,
     inputs,
     live,
     models,
-    // Read for each request, so a chat that is open gets the tools with the first server that is added.
-    tools: () => {
-      if (mcp.servers.isEmpty()) return own;
-
-      return mcp.servers.offers('firecrawl_search') ? withFirecrawl : withMcp;
-    },
+    tools: () => [...offered(), ...scripts],
     systemPrompt: systemPrompt(id, env.HARNESS_TRY),
     notices: (conversation, context) => [...environmentDue(store, context), ...guidance.due(conversation, context)],
     keepImages: keepImages(attachments),

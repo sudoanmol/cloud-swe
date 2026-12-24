@@ -175,6 +175,26 @@ export const MIGRATIONS = [
     PRIMARY KEY (session_id, conversation_id, after_entry)
   ) STRICT, WITHOUT ROWID;
 
+  -- What the agent's scripts keep for later ones, as of an entry: a rewind past that entry empties it.
+  CREATE TABLE script_state (
+    session_id TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
+    conversation_id INTEGER NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+    after_entry INTEGER NOT NULL,
+    record TEXT NOT NULL
+  ) STRICT, WITHOUT ROWID;
+
+  -- The calls a script has made while it runs, so that one a restart cut off can say how far it came. outcome is NULL
+  -- until a call has ended.
+  CREATE TABLE script_calls (
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    assistant_entry_id INTEGER NOT NULL,
+    tool_call_id TEXT NOT NULL,
+    n INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    outcome TEXT CHECK (outcome IN ('ok', 'failed')),
+    PRIMARY KEY (session_id, assistant_entry_id, tool_call_id, n)
+  ) STRICT, WITHOUT ROWID;
+
   -- What a client asked of a session besides a message, each once. The highest seq of a kind in a conversation is its
   -- current one. An operation ID is new in both this table and inputs.
   CREATE TABLE operations (

@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import type { StateDb } from '../db/state.ts';
 import type { Result } from '../lib/errors.ts';
 import { cutText } from '../lib/text.ts';
-import { type CallRef, messageText } from './entries.ts';
+import { answers, type CallRef, messageText } from './entries.ts';
 import type { Input, Inputs } from './inputs.ts';
 import type { SessionStore } from './session-store.ts';
 import type { RunModel, Transcript } from './store.ts';
@@ -212,7 +212,7 @@ type DeliveryRow = Omit<Delivery, 'operationId' | 'isAwaited'> & { operation_id:
 
 // The result of the call that waited for a report.
 const RESULT = `SELECT 1 FROM entries WHERE entries.session_id = to_session_id AND entries.kind = 'tool_result'
-  AND entries.assistant_entry_id = call_entry_id AND entries.tool_call_id = call_id`;
+  AND entries.assistant_entry_id = call_entry_id AND ${answers('call_id')}`;
 
 /** What is on its way to a chat, oldest first. What a call waited for and has in its result has arrived with that. */
 export function arriving(db: StateDb, to: string): Delivery[] {
@@ -272,6 +272,12 @@ function ending(run: Input | undefined): string {
 
   return run?.status === 'cancelled' ? 'stopped by the user' : 'done';
 }
+
+/** A call that waited for a report ended without it, so the report comes as a message. */
+export const disown = (db: StateDb, { entryId, callId }: CallRef) =>
+  db.sql
+    .query('UPDATE thread_deliveries SET call_entry_id = NULL, call_id = NULL WHERE call_entry_id = ? AND call_id = ?')
+    .run(entryId, callId);
 
 /** What `taskEnded` says of a run's end. */
 function outcome({ inputs, transcript }: Host, conversation: number): string {
