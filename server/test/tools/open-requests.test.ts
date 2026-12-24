@@ -59,22 +59,22 @@ test('an answer on its way to the agent holds back a rewind, and one never deliv
   const [question] = (await rig.session(id)).questions;
   const [first] = (await rig.history(id)).entries;
   assert.ok(question && first);
-  await rig.sandbox(workspace.id, '/stop', '{}');
+  await rig.sandbox(workspace.id, '', undefined, 'DELETE');
 
-  // The answer has to wake the sandbox first, which waits here and then fails.
-  const waking = Promise.withResolvers<void>();
+  // The answer has to replace the deleted sandbox first, which waits here and then fails.
+  const replacing = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
 
-  rig.setIntercept(async ({ path }) => {
-    if (!path.endsWith('/resume')) return undefined;
-    waking.resolve();
+  rig.setIntercept(async ({ method }) => {
+    if (method !== 'PUT') return undefined;
+    replacing.resolve();
     await release.promise;
 
-    return new Response('no', { status: 503 });
+    return new Response('no', { status: 400 });
   });
 
   const answering = rig.api(`/v1/sessions/${id}/questions/${question.id}`, { decline: true });
-  await waking.promise;
+  await replacing.promise;
   const refused = await rig.rewindResponse(id, first.id);
   assert.deepEqual(await refusal(refused), { status: 409, code: 'session_not_idle' });
   release.resolve();

@@ -193,7 +193,7 @@ test('cancelling a run leaves its commands running; a stop by the route or bash_
   );
   assert.equal(await rig.boxState(id), 'stopped');
 
-  await run(rig, session);
+  await run(rig, session, [rig.bash('true')]);
 
   const ended = await waitFor(
     () => output(rig, session, asleep.id),

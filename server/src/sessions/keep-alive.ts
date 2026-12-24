@@ -1,21 +1,27 @@
 import { endCommandsOfDeletedSandbox, refreshOpenBackground } from '../commands/background.ts';
+import { openCommands } from '../commands/records.ts';
 import { resyncSandbox } from '../environments/sync.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 
 /**
  * One keep-alive step; returns whether to run again.
  *
- * A sandbox pauses at its deadline whatever it is doing, so an active run resumes it and pushes the deadline out. Once
- * the run ends, one final renewal shortens it to a few minutes so the sandbox pauses soon and frees its slot. A failed
- * final renewal is retried by the same job; the existing deadline is the fallback. `changed` tells the session's
+ * A sandbox pauses at its deadline whatever it is doing, so an active run pushes the deadline out, and resumes a sandbox
+ * that paused under a command. With no command open it sleeps on, and the next tool that needs it wakes it. Once the run
+ * ends, one final renewal shortens the deadline to a few minutes, so the sandbox pauses soon and frees its slot. A
+ * failed final renewal is retried by the same job; the existing deadline is the fallback. `changed` tells the session's
  * streams and list row about a command the step ended or refreshed.
  */
 export async function keepAlive(host: ToolHost, active: boolean, changed: () => void): Promise<boolean> {
   const session = host.store.requireSession();
-  const state = await host.workspaces.keepAlive(session.id, session.workspace.id, active ? 'active' : 'finished');
+  const { id } = session.workspace;
 
-  // Only a finished run reads `stopped` here, since an active one resumes the sandbox; either way nothing is left to
-  // keep alive. A deleted sandbox took any command with it.
+  if (active && openCommands(host.store).length === 0 && (await host.workspaces.state(session.id, id)) === 'stopped')
+    return true;
+
+  const state = await host.workspaces.keepAlive(session.id, id, active ? 'active' : 'finished');
+
+  // `stopped` or `deleted`: nothing is left to keep alive. A deleted sandbox took any command with it.
   if (state === 'deleted' && endCommandsOfDeletedSandbox(host)) changed();
   // Its first sandbox is still being made, or could not be: a run going on may need it kept alive later.
   if (state === 'starting') return active;

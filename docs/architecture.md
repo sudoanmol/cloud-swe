@@ -58,14 +58,14 @@ A job looks every 5 seconds while a command nobody waits for is open. `specs/Com
 
 ```text
 created -> running <-> paused -> deleted
-                deadline   message   7 days without activity
+                deadline   tool call   7 days without activity
 ```
 
 - **A new chat** is answered with `workspace.state` `starting`, as soon as the cap has a slot for its sandbox. The sandbox is made in the background and the clone of the base repository starts first in it. Meanwhile the chat takes messages and asks the model. Only a tool call or something the app reads from the sandbox waits, all on the same attempt (`Provisioner` in `sandboxes/provision.ts`), and stopping the run ends a tool's wait.
 - **One that can't be made** fails the tool that waited, with the reason for the agent, and the chat reads `unreachable`. The next message, tool call or app read tries again. After a clear refusal it needs a new slot. A clone that fails, or that a crash cut off, is left to the agent's `git_clone`.
 - **Creation:** E2B has no idempotency key, so each sandbox is labelled with the chat's workspace ID. Before creating one whose ID was never recorded, the server lists by that label. One match is used; more than one, or an incomplete list, stops with an error instead of making another. E2B's list shows a new sandbox up to half a second late, so after a create without a clear answer the next attempt first waits 5 seconds (`SANDBOX_LANDING_MS`).
-- **Running:** a sandbox pauses at its deadline and keeps its files and processes. While a run is active, a tick every 2 minutes pushes the deadline out and also resumes one that E2B paused at its plan's 1-hour limit. After the run it has about 6 minutes left.
-- **Paused:** a message, a tool call, or opening files or changes wakes it. A background command's output or stop does not.
+- **Running:** a sandbox pauses at its deadline and keeps its files and processes. While a run is active, a tick every 2 minutes pushes the deadline out and also resumes one that E2B paused under a command at its plan's 1-hour limit. After the run it has about 6 minutes left.
+- **Paused:** a tool that needs the sandbox, or opening files or changes, wakes it. A message alone doesn't, so a question, an MCP call or a to-do list costs no sandbox time and works while the cap is full. Nor does a background command's output or stop in the app.
 - **Deleted:** the sweep deletes one after 7 days without activity. The next message gets a new, empty one, and the model is told once which repositories and commands went with the old.
 - **The cap:** `MAX_SANDBOXES` running at once. A slot is taken in the same transaction as the check. When the cap looks full, the stored states are first corrected against E2B. `specs/SandboxCap.tla` checks this. Known limit: E2B resumes a paused sandbox on any file or command call, so one that pauses just before such a call can pass the cap by one.
 - **Orphans:** each installation stamps its sandboxes with an ID of its own, and the sweep deletes only those, when no row points to them.

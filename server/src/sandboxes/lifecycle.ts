@@ -279,8 +279,9 @@ export class Workspaces {
 
     if (entry.state === 'deleted') throw new Error(RESUME_REFUSED.expired);
 
-    if (entry.state === 'stopped') {
-      const refused = await this.resumeEntry(entry);
+    // One another call is waking already reads `running`, and isn't usable yet.
+    if (entry.state === 'stopped' || this.waking.has(entry.id)) {
+      const refused = await untilAborted(this.resumeEntry(entry), signal);
 
       if (refused) throw new Error(RESUME_REFUSED[refused]);
     }
@@ -325,16 +326,20 @@ export class Workspaces {
   }
 
   /**
-   * Starts the session's sandbox if it is stopped, or says why it can't run. Concurrent callers share one resume. A first
-   * sandbox that is still being made isn't waited for: a message needs only its slot, and whatever needs the sandbox
-   * waits by itself.
+   * Whether a message can be taken: undefined, or why not. Looks at the sandbox and counts as activity, so the sweep
+   * leaves it, but wakes nothing: a stopped sandbox sleeps on until a tool needs it (`binding`). A first sandbox needs
+   * only its slot here, and whatever needs the sandbox waits by itself.
    */
-  async resume(sessionId: string, workspaceId: string): Promise<Refusal | undefined> {
+  async ready(sessionId: string, workspaceId: string): Promise<Refusal | undefined> {
     const { creation, entry } = this.owned(sessionId, workspaceId);
 
-    if (entry && !this.provisioner.isMaking(workspaceId)) return this.resumeEntry(entry);
+    if (!entry || this.provisioner.isMaking(workspaceId)) return (await this.start(creation)) ? undefined : 'limit';
 
-    return (await this.start(creation)) ? undefined : 'limit';
+    if (entry.state !== 'deleted') await this.inspect(entry);
+    changeWorkspace(this.db, entry.id, (now) => ({ ...now, lastActiveAt: new Date().toISOString() }));
+
+    // Read again: the sweep may have claimed it meanwhile, and then its sandbox is being deleted.
+    return readWorkspace(this.db, entry.id)?.state === 'deleted' ? 'expired' : undefined;
   }
 
   private resumeEntry(entry: WorkspaceEntry): Promise<Refusal | undefined> {

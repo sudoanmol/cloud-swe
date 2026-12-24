@@ -50,7 +50,7 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-23. The runner reads what to do from the database before
+  Last confirmed against the code on 2026-12-24. The runner reads what to do from the database before
   each step, and ends a run whose cancellation is saved before anything else, also after a restart.
 *)
 EXTENDS Naturals, FiniteSets

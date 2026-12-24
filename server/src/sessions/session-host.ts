@@ -46,8 +46,8 @@ export const knownSecrets = ({ db, credentials }: SecretsHost, environment?: str
   ...(environment ? secretValues(db, environment) : []),
 ];
 
-/** `changed` runs whenever something a client sees may have changed. */
-export function sessionHost(deps: SessionDeps, id: string, changed: () => void): SessionHost {
+/** `changed` runs whenever something a client sees may have changed, `woken` once a tool has woken the sandbox. */
+export function sessionHost(deps: SessionDeps, id: string, changed: () => void, woken: () => void): SessionHost {
   const { env, db, credentials, mcp, workspaces } = deps;
   const store = new SessionStore(db, id);
   const secrets = () => knownSecrets(deps, store.session()?.environment);
@@ -58,7 +58,7 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void):
   const trace = new SessionTrace(id, secrets);
   const models = sessionModels(credentials, (attachment) => attachments.modelImage(attachment), trace);
   const reconciler = commandReconciler(env, () => tools, changed);
-  const tools: ToolHost = { env, store, transcript, workspaces, credentials, mcp, reconciler };
+  const tools: ToolHost = { env, store, transcript, workspaces, credentials, mcp, reconciler, woken };
   const guidance = new Guidance(tools);
   const own = toolsOf(tools, guidance);
   const withMcp = [...own, ...mcpTools(tools)];

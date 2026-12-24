@@ -8,6 +8,8 @@ import { commandStarted, hold, lifecycleRig, type SandboxRequest } from '../supp
 import { refusal, waitFor } from '../support/rig.ts';
 
 const LIMIT_REACHED = { status: 409, code: 'sandbox_limit_reached' };
+/** What the agent reads when a tool can't wake the sandbox because the cap is full. */
+const LIMIT_TOLD = /the sandbox limit is reached/;
 
 test('MAX_SANDBOXES counts running sandboxes only; creation fails fast and a resume waits for a slot', async () => {
   await using rig = await lifecycleRig({ MAX_SANDBOXES: '2' });
@@ -42,13 +44,14 @@ test('MAX_SANDBOXES counts running sandboxes only; creation fails fast and a res
   await rig.create();
   assert.equal(rig.creates().length, 3);
 
-  const blocked = await rig.send(first.id, 'wake up');
-  assert.deepEqual(await refusal(blocked), LIMIT_REACHED);
+  await rig.run(first.id, 'wake up', rig.bash('true'));
+  assert.equal(rig.lastResult()?.isError, true);
+  assert.match(rig.lastOutput(), LIMIT_TOLD);
   assert.equal(rig.requests('POST', /\/resume$/).length, 0, 'no resume was attempted');
   assert.equal((await rig.session(first.id)).workspace.state, 'stopped');
 
   await rig.sandbox(second.workspace.id, '/stop', '{}');
-  await rig.accepted(await rig.send(first.id, 'wake up'));
+  await rig.run(first.id, 'wake up', rig.bash('true'));
   const resumes = rig.requests('POST', /\/resume$/);
   assert.ok(resumes.length >= 1, 'the stopped sandbox was resumed');
   assert.ok(
@@ -100,7 +103,7 @@ test('a sandbox being resumed keeps its slot while it is still starting, and end
       : undefined;
   });
 
-  const resuming = rig.send(a.id, 'wake up');
+  await rig.accepted(await rig.send(a.id, 'wake up', undefined, rig.bash('true')));
   await waitFor(
     async () => rig.requests('POST', /\/resume$/).length,
     (count) => count >= 1,
@@ -110,7 +113,7 @@ test('a sandbox being resumed keeps its slot while it is still starting, and end
   assert.deepEqual(await refusal(during), LIMIT_REACHED, 'the resuming sandbox still counts');
 
   holdResume = false;
-  await rig.accepted(await resuming);
+  await rig.settled(a.id);
   assert.equal((await rig.session(a.id)).workspace.state, 'running');
   const after = await rig.createResponse();
   assert.equal(after.status, 409, 'and it is stored as running once the resume is done');
@@ -166,7 +169,8 @@ test('a resume whose answer is lost keeps counting its sandbox toward the cap', 
     return new Response('connection lost after the resume', { status: 503 });
   });
 
-  assert.notEqual((await rig.send(first.id, 'wake up')).status, 202);
+  await rig.run(first.id, 'wake up', rig.bash('true'));
+  assert.equal(rig.lastResult()?.isError, true);
   assert.ok(lost);
   await waitFor(
     () => rig.boxState(first.workspace.id),
@@ -295,8 +299,8 @@ test('a slow inspect never frees the slot of a sandbox resumed since', async () 
   const second = rig.createResponse();
   await inspect.held();
 
-  // Meanwhile a message resumes the sandbox.
-  await rig.accepted(await rig.send(first.id, 'wake up'));
+  // Meanwhile a tool resumes the sandbox.
+  await rig.run(first.id, 'wake up', rig.bash('true'));
   assert.equal(await rig.boxState(id), 'running');
 
   inspect.release();
@@ -305,7 +309,7 @@ test('a slow inspect never frees the slot of a sandbox resumed since', async () 
   assert.equal(rig.creates().length, 1, 'no second sandbox was made');
 });
 
-test('a resume that read `running` just before the sandbox stopped and lost its slot is refused', async () => {
+test('a message that read `running` just before the sandbox stopped and lost its slot resumes nothing past the cap', async () => {
   await using rig = await lifecycleRig({ MAX_SANDBOXES: '1' });
 
   const first = await rig.create();
@@ -313,10 +317,10 @@ test('a resume that read `running` just before the sandbox stopped and lost its 
   // A restarted server has no cached state, so the state read below goes to the provider.
   await rig.restart();
 
-  // A message's resume inspects the sandbox and reads `running`, but the answer is slow.
+  // A message looks at the sandbox and reads `running`, but the answer is slow.
   const inspect = hold('answer', inspectOf(id));
   rig.setIntercept(inspect.intercept);
-  const waking = rig.send(first.id, 'wake up');
+  const sending = rig.send(first.id, 'wake up', undefined, rig.bash('true'));
   await inspect.held();
 
   // Meanwhile the sandbox stops, a state read sees it, and a creation takes the freed slot.
@@ -325,13 +329,14 @@ test('a resume that read `running` just before the sandbox stopped and lost its 
   const second = await rig.create();
 
   inspect.release();
-  const refused = await waking;
-  assert.deepEqual(await refusal(refused), LIMIT_REACHED);
+  await rig.accepted(await sending);
+  await rig.settled(first.id);
+  assert.match(rig.lastOutput(), LIMIT_TOLD);
   assert.equal(await rig.boxState(id), 'stopped', 'nothing resumed it past the cap');
   assert.equal(await rig.boxState(second.workspace.id), 'running');
 });
 
-test('a resume the delete sweep overtakes never resumes the claimed sandbox', async () => {
+test('a message the delete sweep overtakes never resumes the claimed sandbox', async () => {
   // The production delete limit: the sweep comes only when the test makes the sandbox idle past it.
   await using rig = await lifecycleRig();
 
@@ -339,7 +344,7 @@ test('a resume the delete sweep overtakes never resumes the claimed sandbox', as
   const id = first.workspace.id;
   await rig.sandbox(id, '/stop', '{}');
 
-  // A message's resume reads `stopped`, slowly. The sweep claims the sandbox meanwhile, and its delete is slow too.
+  // A message looks at the sandbox and reads `stopped`, slowly. The sweep claims the sandbox meanwhile, and its delete is slow too.
   const inspect = hold('answer', inspectOf(id));
   const deletion = hold('request', ({ method, path }) => method === 'DELETE' && path === `/workspaces/${id}`);
   rig.setIntercept(

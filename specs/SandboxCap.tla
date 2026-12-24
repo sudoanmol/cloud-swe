@@ -40,7 +40,9 @@
   SandboxCap.cfg takes about half a minute with two boxes (12 million states). Three boxes with
   Max = 2 take far longer; run them by hand.
 
-  Last confirmed against the code on 2026-12-23. ResumeApply checks the cap for a resume that read the
+  Last confirmed against the code on 2026-12-24. A message only looks at its sandbox (InspectRead); the
+  first tool that needs it is what resumes it. A keep-alive tick of a run resumes a box stored stopped only
+  while a command is open, which is fewer steps than here. ResumeApply checks the cap for a resume that read the
   box stopped only when its entry is stored stopped, as takeSlot() does. RenewSend also covers a
   run's final keep-alive tick, which renews an entry stored stopped.
   Provisioning is Provisioner.provision(): the intent and its marker are written in the admission's
