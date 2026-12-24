@@ -220,13 +220,16 @@ const saidOf = ({ sender_json, text }: SaidRow): Said => ({ ...decode(Sender, se
 const RESULT = `SELECT 1 FROM entries WHERE entries.session_id = to_session_id AND entries.kind = 'tool_result'
   AND entries.assistant_entry_id = call_entry_id AND ${answers('call_id')}`;
 
+// A report that the call which waited for it gave to the agent.
+const HANDED_OVER = `kind = 'report' AND EXISTS (${RESULT} AND NOT entries.content_json ->> 'isError')`;
+
 /** What is on its way to a chat, oldest first. What a call waited for and has in its result has arrived with that. */
 export function arriving(db: StateDb, to: string): Delivery[] {
   return db.transaction(() => {
     db.sql
       .query(
-        `UPDATE thread_deliveries SET status = 'delivered' WHERE to_session_id = ? AND status = 'pending' AND kind = 'report'
-           AND EXISTS (${RESULT} AND NOT entries.content_json ->> 'isError')`,
+        `UPDATE thread_deliveries SET status = 'delivered'
+         WHERE to_session_id = ? AND status = 'pending' AND ${HANDED_OVER}`,
       )
       .run(to);
 
@@ -335,7 +338,8 @@ export function waitsFor(db: StateDb, id: string): 'subagents' | 'command' | und
   const row = db.sql
     .query<{ kind: 'report' | 'command' }, [string]>(
       `SELECT kind FROM thread_deliveries
-       WHERE to_session_id = ? AND status = 'pending' AND kind IN ('report', 'command') LIMIT 1`,
+       WHERE to_session_id = ? AND status = 'pending' AND kind IN ('report', 'command') AND NOT (${HANDED_OVER})
+       LIMIT 1`,
     )
     .get(id);
 

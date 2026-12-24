@@ -140,7 +140,8 @@ test('a call that waits returns the report, which then comes to the parent only 
 
   const [result] = toolResults(await waitFor(() => asked.parent[1]));
   assert.match(result?.output ?? '', new RegExp(`${REPORT} ${child}[^]*State: done[^]*The answer is 42`));
-  assert.equal((await rig.settled(id)).run.kind, 'completed');
+  // It waits for nothing any more, and doesn't look as if it did until the next look for messages.
+  assert.equal((await waitFor(() => rig.session(id), runEnded, 5000)).run.kind, 'completed');
   await rig.restart();
   await quiet(rig, id);
   assert.deepEqual([asked.parent.length, await rig.reports(), (await rig.list()).sessions.length], [2, 0, 2]);
