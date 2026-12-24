@@ -9,6 +9,8 @@ nonisolated enum RunFailureCode: String, Hashable, Sendable, Codable {
     case billing
     /// The provider's policy check blocked the request; a retry may be blocked too.
     case refused
+    /// The model kept sending empty answers, or ones that were cut off.
+    case unfinished
     case `internal`
     case unknown
 }

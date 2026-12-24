@@ -19,6 +19,7 @@ import type { Live } from './live.ts';
 import type { SessionStore } from './session-store.ts';
 import type { Conversation, Transcript } from './store.ts';
 import { abortedResult, cutOffResult, interruptedResult, runCall, type Tool, type ToolCallContext } from './tools.ts';
+import { goOn, UNFINISHED } from './unfinished.ts';
 import { keepWarm, type SentRequest } from './warming.ts';
 
 // A provider that is overloaded is asked again for about 26 minutes: after 2 seconds, then twice as long each time, up to
@@ -454,7 +455,7 @@ export class Runner {
     });
   }
 
-  /** Saves an answer, and ends the run when it calls no tool. */
+  /** Saves an answer, and ends the run when it calls no tool, unless the model has to be asked to go on. */
   #keepAnswer({ id: conversation }: Conversation, first: Input, message: AssistantMessage, now: number) {
     const { store, inputs, transcript, live, changed } = this.#host;
     const owner = { table: 'inputs', id: first.id } as const;
@@ -472,7 +473,9 @@ export class Runner {
 
     const calls = toolCalls(message);
     const isCut = message.stopReason === 'length';
-    const isFinal = calls.length === 0 || !(isCut || message.stopReason === 'toolUse');
+    const isLast = calls.length === 0 || !(isCut || message.stopReason === 'toolUse');
+    const next = goOn(message, () => transcript.entries(conversation, { after: first.placedEntryId ?? 0 }));
+    const isFinal = isLast && (next === undefined || next === 'give up');
 
     store.transaction(() => {
       if (first.retry.count > 0) inputs.setRetry(owner, 0);
@@ -492,13 +495,15 @@ export class Runner {
             });
       }
 
+      if (next === 'give up') return inputs.settle(inputs.running(conversation), 'failed', UNFINISHED);
+      if (next) return void transcript.append(conversation, { kind: 'notice', notice: next });
       if (!isFinal) return;
       inputs.settle(inputs.running(conversation), 'done');
       inputs.placeNext(conversation);
       this.#host.runEnded();
     });
 
-    if (isFinal) return this.#ended('answer');
+    if (isFinal) return this.#ended(next === 'give up' ? 'model_error' : 'answer');
 
     return changed();
   }
