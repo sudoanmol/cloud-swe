@@ -1,0 +1,377 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+const planted = "planted-secret"
+
+func newAuthority(t *testing.T) *authority {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	must(t, err)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	must(t, err)
+	certificate, err := x509.ParseCertificate(der)
+	must(t, err)
+	return &authority{certificate: certificate, key: key, leaves: map[string]*tls.Certificate{}}
+}
+
+func (a *authority) pool() *x509.CertPool {
+	pool := x509.NewCertPool()
+	pool.AddCert(a.certificate)
+	return pool
+}
+
+// A bench is the proxy between a client that trusts only its authority, and an upstream with another one.
+type bench struct {
+	proxy      *proxy
+	address    string
+	ours, real *authority
+	log        *bytes.Buffer
+}
+
+func newBench(t *testing.T, upstream http.Handler) *bench {
+	b := &bench{ours: newAuthority(t), real: newAuthority(t), log: &bytes.Buffer{}}
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(b.log, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	server := httptest.NewUnstartedServer(upstream)
+	server.EnableHTTP2 = true
+	server.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, 0)
+	stranger := newAuthority(t)
+	server.TLS = &tls.Config{GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		if h.ServerName == "stranger.test" {
+			return stranger.leaf(h.ServerName) // Nobody trusts it.
+		}
+		return b.real.leaf(h.ServerName)
+	}}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	far := server.Listener.Addr().String()
+
+	b.proxy = &proxy{
+		book: newRuleBook(map[string]rules{first: {
+			"api.test":      {"Authorization": "Bearer " + planted},
+			"stranger.test": {"Authorization": "Bearer " + planted},
+			"inside.test":   {"Authorization": "Bearer " + planted},
+		}}),
+		authority: b.ours,
+		sandbox:   func(netip.Addr) (string, error) { return first, nil },
+		target:    func(*net.TCPConn) (netip.AddrPort, error) { return netip.MustParseAddrPort(far), nil },
+		allowed:   func(to netip.Addr) bool { return to == netip.MustParseAddr("127.0.0.1") },
+	}
+	b.proxy.connect = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address == "inside.test:443" {
+			address = "127.0.0.2:443"
+		} else if strings.HasSuffix(address, ".test:443") {
+			address = far
+		}
+		return b.proxy.dial(ctx, network, address)
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	must(t, err)
+	t.Cleanup(func() { listener.Close() })
+	b.address = listener.Addr().String()
+	trusted := b.real.pool()
+	go func() { _ = b.proxy.serve(listener, trusted) }()
+	return b
+}
+
+// client is a program in the sandbox: every connection it makes ends up at the proxy.
+func (b *bench) client(trusts *authority, http2 bool) *http.Client {
+	transport := &http.Transport{
+		TLSClientConfig:   &tls.Config{RootCAs: trusts.pool()},
+		ForceAttemptHTTP2: http2,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, "tcp4", b.address)
+		},
+	}
+	return &http.Client{Transport: transport, Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+func TestRuledHostGetsItsHeaderAndNothingElseChanges(t *testing.T) {
+	type seen struct {
+		header      http.Header
+		query, host string
+		proto, path string
+	}
+	got := make(chan seen, 1)
+	b := newBench(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- seen{r.Header, r.URL.RawQuery, r.Host, r.Proto, r.URL.EscapedPath()}
+		http.Redirect(w, r, "https://elsewhere.test/", http.StatusFound)
+	}))
+	for _, http2 := range []bool{false, true} {
+		request, _ := http.NewRequest("GET", "https://api.test/a%2Fb?x=1;y=%zz", nil)
+		request.Header.Set("Authorization", "Bearer placeholder")
+		request.Header.Set("X-Forwarded-For", "1.2.3.4")
+		response, err := b.client(b.ours, http2).Do(request)
+		must(t, err)
+		response.Body.Close()
+		s := <-got
+		if s.header.Get("Authorization") != "Bearer "+planted || len(s.header["Authorization"]) != 1 {
+			t.Errorf("header: %v", s.header["Authorization"])
+		}
+		if s.query != "x=1;y=%zz" || s.path != "/a%2Fb" || s.host != "api.test" || s.header.Get("X-Forwarded-For") != "1.2.3.4" {
+			t.Errorf("changed on the way: %+v", s)
+		}
+		if response.StatusCode != http.StatusFound {
+			t.Errorf("the redirect was followed: %d", response.StatusCode)
+		}
+		if (response.ProtoMajor == 2) != http2 || s.proto != "HTTP/2.0" {
+			t.Errorf("protocols: %s to the proxy, %s from it", response.Proto, s.proto)
+		}
+	}
+	if log := b.log.String(); strings.Contains(log, planted) || strings.Contains(log, "zz") || !strings.Contains(log, "api.test") {
+		t.Errorf("log: %s", log)
+	}
+}
+
+func TestHostWithoutARuleIsUntouched(t *testing.T) {
+	b := newBench(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, r.Header.Get("Authorization")) }))
+	request, _ := http.NewRequest("GET", "https://plain.test/", nil)
+	request.Header.Set("Authorization", "own")
+	// It trusts only the real server's authority, so this works only when nobody answers in between.
+	response, err := b.client(b.real, true).Do(request)
+	must(t, err)
+	defer response.Body.Close()
+	if body, _ := io.ReadAll(response.Body); string(body) != "own" {
+		t.Errorf("got %q", body)
+	}
+}
+
+func TestRefusedRequests(t *testing.T) {
+	b := newBench(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("a refused request got through") }))
+	// Something must listen there, or nobody would notice that the address wasn't refused.
+	inside, err := net.Listen("tcp4", "127.0.0.2:443")
+	must(t, err)
+	defer inside.Close()
+	go func() {
+		if conn, err := inside.Accept(); err == nil {
+			t.Error("an inside address was reached")
+			conn.Close()
+		}
+	}()
+	for _, test := range []struct {
+		url, host string
+		status    int
+	}{
+		{"https://api.test/", "other.test", http.StatusMisdirectedRequest},
+		{"https://inside.test/", "", http.StatusBadGateway},
+		{"https://stranger.test/", "", http.StatusBadGateway},
+	} {
+		request, _ := http.NewRequest("GET", test.url, nil)
+		request.Host = test.host
+		response, err := b.client(b.ours, false).Do(request)
+		must(t, err)
+		response.Body.Close()
+		if response.StatusCode != test.status {
+			t.Errorf("%s: %d, not %d", test.url, response.StatusCode, test.status)
+		}
+	}
+	// An untouched connection may not go inside either.
+	b.proxy.target = func(*net.TCPConn) (netip.AddrPort, error) { return netip.MustParseAddrPort("127.0.0.2:443"), nil }
+	if response, err := b.client(b.real, false).Get("https://plain.test/"); err == nil {
+		t.Errorf("an inside address was reached: %d", response.StatusCode)
+	}
+}
+
+func TestBodiesFlowBothWays(t *testing.T) {
+	size, next := int64(80<<20), make(chan struct{})
+	b := newBench(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/upload" {
+			sum := sha256.New()
+			n, _ := io.Copy(sum, r.Body)
+			fmt.Fprintf(w, "%d %x", n, sum.Sum(nil))
+			return
+		}
+		_, _ = io.WriteString(w, "one\n")
+		_ = http.NewResponseController(w).Flush()
+		<-next
+		_, _ = io.WriteString(w, "two\n")
+	}))
+	for _, http2 := range []bool{false, true} {
+		sum := sha256.New()
+		body := io.TeeReader(io.LimitReader(rand.Reader, size), sum)
+		response, err := b.client(b.ours, http2).Post("https://api.test/upload", "", body)
+		must(t, err)
+		got, _ := io.ReadAll(response.Body)
+		if want := fmt.Sprintf("%d %x", size, sum.Sum(nil)); string(got) != want {
+			t.Errorf("upload: %s, not %s", got, want)
+		}
+
+		response, err = b.client(b.ours, http2).Get("https://api.test/stream")
+		must(t, err)
+		lines := bufio.NewReader(response.Body)
+		if line, _ := lines.ReadString('\n'); line != "one\n" {
+			t.Errorf("stream: %q", line)
+		}
+		next <- struct{}{}
+		if line, _ := lines.ReadString('\n'); line != "two\n" {
+			t.Errorf("stream: %q", line)
+		}
+	}
+}
+
+func TestWebSocket(t *testing.T) {
+	b := newBench(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+planted || r.Header.Get("Upgrade") != "websocket" {
+			t.Errorf("upgrade: %v", r.Header)
+		}
+		conn, buffer, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+		_, _ = io.Copy(conn, buffer)
+	}))
+	conn, err := tls.Dial("tcp4", b.address, &tls.Config{RootCAs: b.ours.pool(), ServerName: "api.test"})
+	must(t, err)
+	defer conn.Close()
+	_, err = io.WriteString(conn, "GET / HTTP/1.1\r\nHost: api.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+	must(t, err)
+	reader := bufio.NewReader(conn)
+	response, err := http.ReadResponse(reader, nil)
+	must(t, err)
+	if response.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("status %d", response.StatusCode)
+	}
+	_, _ = io.WriteString(conn, "ping\n")
+	if line, _ := reader.ReadString('\n'); line != "ping\n" {
+		t.Errorf("echo: %q", line)
+	}
+
+	b.proxy.book.replace(first, rules{})
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := reader.ReadByte(); err == nil || strings.Contains(err.Error(), "timeout") {
+		t.Errorf("a socket opened with a key outlived it: %v", err)
+	}
+}
+
+func TestRuleChangesReachOpenConnections(t *testing.T) {
+	began, next := make(chan string), make(chan struct{})
+	b := newBench(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = http.NewResponseController(w).Flush()
+		began <- r.Header.Get("Authorization")
+		<-next
+		_, _ = io.WriteString(w, "end")
+	}))
+	// begin starts a request and returns what its answer ends with, once the upstream goes on.
+	begin := func(client *http.Client, host string) (key string, end chan string) {
+		end = make(chan string, 1)
+		go func() {
+			response, err := client.Get((&url.URL{Scheme: "https", Host: host}).String())
+			if err != nil {
+				end <- "cut"
+				return
+			}
+			body, err := io.ReadAll(response.Body)
+			if err != nil {
+				end <- "cut"
+				return
+			}
+			end <- string(body)
+		}()
+		return <-began, end
+	}
+	expect := func(what string, end chan string, want string) {
+		t.Helper()
+		select {
+		case got := <-end:
+			if got != want {
+				t.Errorf("%s: %q, not %q", what, got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: nothing happened", what)
+		}
+	}
+
+	client := b.client(b.ours, true)
+	key, end := begin(client, "api.test")
+	b.proxy.book.replace(first, rules{"api.test": {"authorization": "second"}})
+	next <- struct{}{}
+	expect("a new value", end, "end")
+	if key != "Bearer "+planted {
+		t.Errorf("first key: %q", key)
+	}
+
+	// The same connection, so the value is read for every request.
+	if key, end = begin(client, "api.test"); key != "second" {
+		t.Errorf("second key: %q", key)
+	}
+	_, untouched := begin(b.client(b.real, true), "plain.test")
+	b.proxy.book.replace(first, rules{"plain.test": {"X-Key": "third"}})
+	expect("a removed rule", end, "cut")
+	expect("a first rule", untouched, "cut")
+	close(next)
+}
+
+func TestFindRules(t *testing.T) {
+	r := rules{"*.b.test": {"A": "far"}, "*.a.b.test": {"A": "near"}, "x.a.b.test": {"A": "exact"}}
+	for host, want := range map[string]string{
+		"x.a.b.test": "exact", "y.a.b.test": "near", "z.y.a.b.test": "near", "c.b.test": "far", "b.test": "", "xb.test": "", "": "",
+	} {
+		if got := r.find(host)["A"]; got != want {
+			t.Errorf("%q: %q, not %q", host, got, want)
+		}
+	}
+	for _, bad := range []rules{
+		{"api.test": {"A": "x\r\nB: y"}}, {"api.test": {"a b": "x"}}, {"api.test": {"host": "x"}}, {"api.test:443": {"A": "x"}},
+		{"*": {"A": "x"}}, {"API.test": {"A": "x"}}, {"api.test": {}},
+	} {
+		if bad.valid() {
+			t.Errorf("accepted: %v", bad)
+		}
+	}
+}
+
+func TestOnlyPublicAddresses(t *testing.T) {
+	for address, want := range map[string]bool{
+		"1.1.1.1": true, "10.200.0.2": false, "100.100.100.100": false, "169.254.169.254": false, "127.0.0.1": false, "255.255.255.255": false,
+		"0.0.0.0": false, "192.168.1.1": false, "172.31.0.1": false, "239.1.1.1": false, "::1": false, "2606:4700::1111": false,
+	} {
+		if public(netip.MustParseAddr(address)) != want {
+			t.Errorf("%s: public is %v", address, !want)
+		}
+	}
+}
+
+func TestCertificatesHaveAnEnd(t *testing.T) {
+	a := newAuthority(t)
+	for n := range maxLeaves + 10 {
+		_, err := a.leaf(fmt.Sprintf("%d.api.test", n))
+		must(t, err)
+	}
+	if len(a.leaves) > maxLeaves {
+		t.Errorf("%d are kept", len(a.leaves))
+	}
+	if _, err := a.leaf(strings.Repeat("a", maxHost+1)); err == nil {
+		t.Error("an endless name got one")
+	}
+}

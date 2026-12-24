@@ -77,5 +77,6 @@ func (h *host) ended(b *box, r record) error {
 	if ended, err := h.config.place(r.slot).unitEnded(context.Background()); err != nil || !ended {
 		return err
 	}
+	h.book.drop(r.id, false)
 	return h.store.setState(r.id, stopped)
 }

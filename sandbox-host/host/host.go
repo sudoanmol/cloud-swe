@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sync"
@@ -24,6 +26,7 @@ const (
 type host struct {
 	config config
 	store  *store
+	book   *ruleBook
 
 	mu    sync.Mutex
 	boxes map[string]*box
@@ -34,6 +37,9 @@ type host struct {
 type box struct {
 	// Holds a token while a call changes the sandbox, so those run one at a time.
 	changing chan struct{}
+
+	// Held while the rules change, so the last ones sent are the last in the book too.
+	rules sync.Mutex
 
 	mu sync.Mutex
 	// Ends the start that is under way, for a delete that shouldn't wait for it.
@@ -54,8 +60,36 @@ func openHost(c config) (*host, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &host{config: c, store: store, boxes: map[string]*box{}}
+	saved, err := store.allRules()
+	if err != nil {
+		return nil, err
+	}
+	h := &host{config: c, store: store, book: newRuleBook(saved), boxes: map[string]*box{}}
+	if err := h.startProxy(); err != nil {
+		return nil, err
+	}
 	return h, h.recover()
+}
+
+func (h *host) startProxy() error {
+	authority, err := loadAuthority(filepath.Join(h.config.data, "ca"))
+	if err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp4", fmt.Sprintf(":%d", proxyPort))
+	if err != nil {
+		return err
+	}
+	x := &proxy{
+		book:      h.book,
+		authority: authority,
+		sandbox:   func(from netip.Addr) (string, error) { return h.store.atSlot(slotOf(from)) },
+		target:    originalTarget,
+		allowed:   public,
+	}
+	x.connect = x.dial
+	go func() { h.logged("proxy", "", x.serve(listener, nil)) }()
+	return nil
 }
 
 // recover settles what a restart of the service or the server interrupted.
@@ -394,10 +428,26 @@ func (h *host) finishDelete(b *box, r record) error {
 	if now, err := h.store.get(r.id); err != nil || now.state != deleting {
 		return nil
 	}
+	h.book.drop(r.id, true)
 	if err := h.discard(h.config.place(r.slot)); err != nil {
 		return err
 	}
 	return h.store.remove(r.id)
+}
+
+// setRules makes these the sandbox's rules, awake or not. They are on disk before they count.
+func (h *host) setRules(id string, next rules) error {
+	b := h.box(id)
+	b.rules.Lock()
+	defer b.rules.Unlock()
+	if _, err := h.visible(id); err != nil {
+		return err
+	}
+	if err := h.store.setRules(id, next); err != nil {
+		return err
+	}
+	h.book.replace(id, next)
+	return nil
 }
 
 // awake is the place of a sandbox that takes calls now.

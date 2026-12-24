@@ -35,6 +35,12 @@ func (c config) place(slot int) place {
 	}
 }
 
+// slotOf is the slot whose VM has the address.
+func slotOf(addr netip.Addr) int {
+	b := addr.As4()
+	return (int(b[2])<<8 | int(b[3])) / 4
+}
+
 func (p place) disk() string   { return filepath.Join(p.dir, "disk.ext4") }
 func (p place) kernel() string { return filepath.Join(p.dir, "vmlinuz") }
 func (p place) api() string    { return filepath.Join(p.dir, "api.sock") }

@@ -114,7 +114,7 @@ func testServer(t *testing.T) (*server, place) {
 	must(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	c := config{data: dir}
-	h := &host{config: c, store: testStore(t), boxes: map[string]*box{}}
+	h := &host{config: c, store: testStore(t), book: newRuleBook(map[string]rules{}), boxes: map[string]*box{}}
 	r, err := h.store.insert(first, "installation", time.Now(), time.Minute)
 	must(t, err)
 	must(t, h.store.setState(first, running))

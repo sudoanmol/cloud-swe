@@ -44,6 +44,7 @@ func newServer(c config, token string) *server {
 	s.opened("DELETE /v1/sandboxes/{id}", s.delete)
 	s.opened("POST /v1/sandboxes/{id}/resume", s.resume)
 	s.opened("POST /v1/sandboxes/{id}/renew", s.renew)
+	s.opened("PUT /v1/sandboxes/{id}/headers", s.setHeaders)
 
 	s.opened("GET /v1/sandboxes/{id}/file", s.readFile)
 	s.opened("PUT /v1/sandboxes/{id}/file", s.writeFile)
@@ -272,6 +273,23 @@ func (s *server) renew(h *host, w http.ResponseWriter, r *http.Request) error {
 	}
 	to, err := h.renew(r.PathValue("id"), idle)
 	return answerState(w, to, err)
+}
+
+func (s *server) setHeaders(h *host, w http.ResponseWriter, r *http.Request) error {
+	request, err := body[struct {
+		Headers rules `json:"headers"`
+	}](w, r)
+	if err != nil {
+		return err
+	}
+	if !request.Headers.valid() {
+		return errInvalid
+	}
+	if err := h.setRules(r.PathValue("id"), request.Headers); err != nil {
+		return err
+	}
+	answer(w, http.StatusOK, object{})
+	return nil
 }
 
 // filePath reads which file a call is about, and how large it may be.

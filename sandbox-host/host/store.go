@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -44,7 +45,9 @@ var migrations = []string{
 		created_at INTEGER NOT NULL,
 		active_at INTEGER NOT NULL,
 		working_until INTEGER NOT NULL,
-		awake_until INTEGER NOT NULL
+		awake_until INTEGER NOT NULL,
+		-- The headers to set, by host. Secret.
+		rules TEXT NOT NULL DEFAULT '{}'
 	) STRICT;
 	-- An ID is never used again, so a create that arrives after its delete makes nothing.
 	CREATE TABLE deleted (id TEXT PRIMARY KEY, deleted_at INTEGER NOT NULL) STRICT;`,
@@ -159,6 +162,42 @@ func (s *store) setWorking(id string, now, until time.Time) error {
 func (s *store) setAwake(id string, now, until time.Time) error {
 	_, err := s.db.Exec("UPDATE sandboxes SET active_at = ?, awake_until = ? WHERE id = ?", now.UnixMilli(), until.UnixMilli(), id)
 	return err
+}
+
+func (s *store) setRules(id string, to rules) error {
+	content, err := json.Marshal(to)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec("UPDATE sandboxes SET rules = ? WHERE id = ?", string(content), id)
+	return err
+}
+
+func (s *store) allRules() (map[string]rules, error) {
+	rows, err := s.db.Query("SELECT id, rules FROM sandboxes")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	all := map[string]rules{}
+	for rows.Next() {
+		var id, content string
+		var one rules
+		if err := rows.Scan(&id, &content); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(content), &one); err != nil {
+			return nil, errors.New("a sandbox's rules can't be read")
+		}
+		all[id] = one
+	}
+	return all, rows.Err()
+}
+
+// atSlot returns the ID of the sandbox in a slot.
+func (s *store) atSlot(slot int) (id string, err error) {
+	err = s.db.QueryRow("SELECT id FROM sandboxes WHERE slot = ? AND state != 'deleting'", slot).Scan(&id)
+	return id, err
 }
 
 // remove forgets a sandbox whose files are gone.
