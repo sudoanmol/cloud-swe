@@ -10,7 +10,7 @@ import { CreateSessionResponse, Session } from '@cloud-swe/protocol';
 
 import { StateDb } from '../src/db/state.ts';
 import { answerTitle, modelAnswer } from './support/model-answer.ts';
-import { type Call, callApi, headers, model, runEnded, waitFor } from './support/rig.ts';
+import { type Call, callApi, headers, model, runEnded, sandboxSettled, waitFor } from './support/rig.ts';
 import { sandboxFetch, sandboxLedger } from './support/sandbox-reader.ts';
 import { DOCKER, realFetch, type Settings, settings, signIn } from './support/server.ts';
 
@@ -125,11 +125,13 @@ async function processRig() {
     entries: (id: string) =>
       db?.sql.query<{ count: number }, [string]>('SELECT count(*) AS count FROM entries WHERE session_id = ?').get(id)
         ?.count,
+    /** A new chat whose sandbox is ready. */
     async create() {
       const response = await api('/v1/sessions', 'POST', { operationId: crypto.randomUUID(), template: 'base', model });
       assert.equal(response.status, 201, await response.clone().text());
+      const { id } = CreateSessionResponse.parse(await response.json()).session;
 
-      return CreateSessionResponse.parse(await response.json()).session;
+      return waitFor(() => session(id), sandboxSettled);
     },
     /** Sends a message and returns the model request it leads to, still unanswered. */
     async send(id: string) {
