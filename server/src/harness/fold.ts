@@ -12,7 +12,7 @@ const KEEP_NEWEST = 4;
 const MIN_BYTES = 1000;
 
 // The provider forgets a prompt after this long, and then all of it is written again anyway.
-const CACHE_MS = 5 * 60_000;
+export const CACHE_MS = 5 * 60_000;
 const MIN_SAVED = 2500;
 
 const HEAD_LINES = 2;

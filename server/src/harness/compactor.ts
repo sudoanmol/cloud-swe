@@ -1,11 +1,16 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import type { AssistantMessage, Context, Message, ToolCall } from '@earendil-works/pi-ai';
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate';
 
 import { modelMessages } from './context.ts';
 import { type Entry, isRepeatable, toolCalls } from './entries.ts';
 
-// How much of a tool's result the summarizer reads.
-const RESULT_CHARS = 2000;
+// How much of a tool's result, and of each argument of its call, the summarizer reads as text.
+const PART_CHARS = 2000;
+
+/** The most a summary may take when it is asked for over the chat itself. Nothing else is asked for with this limit. */
+export const SUMMARY_TOKENS = 10_000;
 
 const SYSTEM_PROMPT = `You are a context summarization assistant. Your task is to read a conversation between a user and an AI assistant, then produce a structured summary following the exact format specified.
 
@@ -44,6 +49,13 @@ Use this EXACT format:
 
 Keep each section concise. Preserve exact file paths, function names, and error messages.`;
 
+// The agent is in the middle of its work here, with its tools at hand.
+const OVER_CHAT =
+  'Stop here for now: the conversation above is about to be replaced by a summary of it. Do NOT go on with the work, do NOT answer anything in it and do NOT call a tool. ONLY output the structured summary.';
+
+const asked = (before: string, instructions: string | null) =>
+  `${before}\n\n${PROMPT}${instructions === null ? '' : `\n\nAdditional focus: ${instructions}`}`;
+
 const textOf = (content: Message['content']) =>
   typeof content === 'string'
     ? content
@@ -54,7 +66,7 @@ const cut = (text: string, most: number) =>
 
 const callText = ({ name, arguments: args }: ToolCall) =>
   `${name}(${Object.entries(args)
-    .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
+    .map(([key, value]) => `${key}=${cut(JSON.stringify(value), PART_CHARS)}`)
     .join(', ')})`;
 
 function spoken(message: Message): string[] {
@@ -64,7 +76,7 @@ function spoken(message: Message): string[] {
     case 'user':
       return text ? [`[User]: ${text}`] : [];
     case 'toolResult':
-      return text ? [`[Tool result]: ${cut(text, RESULT_CHARS)}`] : [];
+      return text ? [`[Tool result]: ${cut(text, PART_CHARS)}`] : [];
     case 'assistant': {
       const calls = toolCalls(message).map(callText).join('; ');
 
@@ -96,18 +108,33 @@ function fitted(parts: readonly string[], most: number): string {
 export function summaryRequest(entries: readonly Entry[], instructions: string | null, most: number): Context {
   const told = entries.filter((entry) => !isRepeatable(entry));
   const conversation = fitted(modelMessages(told).flatMap(spoken), most);
-  const focus = instructions === null ? '' : `\n\nAdditional focus: ${instructions}`;
 
   return {
     systemPrompt: SYSTEM_PROMPT,
     messages: [
       {
         role: 'user',
-        content: `<conversation>\n${conversation}\n</conversation>\n\n${PROMPT}${focus}`,
+        content: asked(`<conversation>\n${conversation}\n</conversation>`, instructions),
         timestamp: Date.now(),
       },
     ],
   };
+}
+
+/**
+ * The same asked over the chat itself, as `sent` last had it: the provider reads that from its cache, for a tenth of the
+ * price or less. Undefined when the chat no longer begins that way.
+ */
+export function cachedSummaryRequest(
+  sent: Context,
+  entries: readonly Entry[],
+  instructions: string | null,
+): Context | undefined {
+  const messages = modelMessages(entries);
+
+  if (!isDeepStrictEqual(messages.slice(0, sent.messages.length), sent.messages)) return undefined;
+
+  return { ...sent, messages: [...messages, { role: 'user', content: asked(OVER_CHAT, instructions), timestamp: 0 }] };
 }
 
 /** The summary in an answer, or undefined when there is none. One that reached the output limit is still worth having. */

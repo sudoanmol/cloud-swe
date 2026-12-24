@@ -34,7 +34,7 @@ test(
     let respond: (kind: Kind, body: string) => Response | Promise<Response> = normal;
 
     rig.setAnswer((body) => {
-      const kind = body.includes('context summarization assistant') ? 'summary' : 'turn';
+      const kind = body.includes('structured context checkpoint summary') ? 'summary' : 'turn';
 
       if (kind === 'summary') summaries++;
       else turns.push(body);
@@ -276,7 +276,7 @@ test('one manual summary runs at a time, and one cut off by a restart goes on wi
   let summaries = 0;
 
   rig.setAnswer((body) => {
-    if (!body.includes('context summarization assistant')) return modelAnswer(model.id);
+    if (!body.includes('structured context checkpoint summary')) return modelAnswer(model.id);
     summaries++;
 
     return summaries === 1 ? held.promise : modelAnswer(model.id, [], { text: SUMMARY });

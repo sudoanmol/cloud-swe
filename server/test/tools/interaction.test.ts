@@ -340,7 +340,7 @@ test('todos reach clients live and survive a restart and compaction', async () =
 
   assert.equal(compacted.session.compactionFailure, null);
   assert.ok(
-    rig.bodies.some((body) => body.includes('context summarization assistant')),
+    rig.bodies.some((body) => body.includes('structured context checkpoint summary')),
     'a summary request reached the model',
   );
   assert.deepEqual(compacted.session.todos, expected);
