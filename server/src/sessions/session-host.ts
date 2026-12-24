@@ -15,7 +15,7 @@ import { keepImages } from '../images/capture.ts';
 import type { Mcp } from '../mcp/index.ts';
 import { mcpSecrets } from '../mcp/servers.ts';
 import { mcpTools } from '../mcp/tools.ts';
-import { systemPrompt } from '../prompts/index.ts';
+import { environmentDue, systemPrompt } from '../prompts/index.ts';
 import type { Workspaces } from '../sandboxes/lifecycle.ts';
 import { SessionTrace } from '../telemetry.ts';
 import { toolsOf } from '../tools/registry.ts';
@@ -71,8 +71,8 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void):
     models,
     // Read for each request, so a chat that is open gets the tools with the first server that is added.
     tools: () => (mcp.servers.isEmpty() ? own : withMcp),
-    systemPrompt: () => systemPrompt(store),
-    notices: (conversation, context) => guidance.due(conversation, context),
+    systemPrompt: systemPrompt(id),
+    notices: (conversation, context) => [...environmentDue(store, context), ...guidance.due(conversation, context)],
     keepImages: keepImages(attachments),
     trace,
     changed,

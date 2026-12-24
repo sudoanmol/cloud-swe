@@ -57,7 +57,7 @@ export async function runnerRig(tools: Tool[] = []) {
         live: new Live(),
         models,
         tools: () => tools,
-        systemPrompt: () => 'Be brief.',
+        systemPrompt: 'Be brief.',
         notices: () => [],
         keepImages: async (result) => result,
         trace: new SessionTrace(store.id, () => []),

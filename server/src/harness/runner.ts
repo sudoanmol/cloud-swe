@@ -34,7 +34,7 @@ export type RunnerHost = {
   live: Live;
   models: Pick<Models, 'getModel' | 'streamSimple'>;
   tools: () => readonly Tool[];
-  systemPrompt: () => string;
+  systemPrompt: string;
   /** What the model should know before its next answer and isn't told yet, given what it has. */
   notices: (conversation: number, context: readonly Entry[]) => Notice[];
   /** Moves the images in a result out of it, leaving a reference to each. */
@@ -378,7 +378,7 @@ export class Runner {
     trace.beginRun(conversation.model, first.text);
 
     const request = {
-      systemPrompt: this.#host.systemPrompt(),
+      systemPrompt: this.#host.systemPrompt,
       messages: modelMessages(entries),
       tools: this.#host.tools().map(({ name, description, parameters }) => ({ name, description, parameters })),
     };
