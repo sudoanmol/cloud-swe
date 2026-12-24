@@ -50,6 +50,7 @@
   is made in the background, and a subagent's is admitted the same way. A message, a tool call, an app read, a repeated creation or the server's next
   start tries again, which is Admit after a refusal and RetryLost after a lost answer, both through
   holdSlot(). While the row is absent a message takes no other slot and a keep-alive tick does nothing.
+  Which provider a row names changes no step.
 *)
 EXTENDS Naturals, FiniteSets
 

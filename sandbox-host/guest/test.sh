@@ -1,0 +1,18 @@
+#!/bin/sh
+# Checks the format, lints and runs the tests, in a Linux container. The two volumes keep downloads and builds.
+# The tests change owners and read other programs' state, so they need root and an account called `user`.
+set -eu
+cd "$(dirname "$0")"
+
+docker run --rm --init \
+  --volume "$PWD:/src:ro" --workdir /src \
+  --volume cswe-exec-toolchain:/usr/local \
+  --volume cswe-exec-target:/target --env CARGO_TARGET_DIR=/target \
+  --tmpfs /small:size=64k,mode=777 \
+  rust:1.100.1-slim@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e sh -euc '
+    useradd --create-home --shell /bin/bash user
+    groupadd --users user extra
+    cargo fmt --check
+    cargo clippy --locked --all-targets -- -D warnings
+    cargo test --locked
+  '

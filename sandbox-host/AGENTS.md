@@ -1,0 +1,44 @@
+# Sandbox server rules
+
+For `sandbox-host/`: a server of our own that runs each sandbox in a VM. The root [`AGENTS.md`](../AGENTS.md) applies too. Setting one up and looking after it: [`deploy/README.md`](deploy/README.md).
+
+| Path      | Holds                                                                                                                                 |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `host/`   | `cswe-host`, in Go: the API, the database, sleep and wake, memory, the proxy that adds secret headers                                 |
+| `guest/`  | `cswe-exec`, in Rust: the program inside each VM that runs commands and moves files. Its protocol is at the top of `src/serve/mod.rs` |
+| `image/`  | What is installed in a sandbox, and the kernel                                                                                        |
+| `deploy/` | The installer, the systemd units, the firewall                                                                                        |
+| `test/`   | `torture.py`, which tries to lose work on a test server, and `checker.py`, which notices                                              |
+
+The app server's client is `server/src/sandboxes/vm.ts`. [`specs/SandboxHost.tla`](../specs/SandboxHost.tla) models `host.go`, `sleep.go`, `wake`, `recover.go`, `room.go` and `store.go`.
+
+## Rules
+
+- **A memory image continues once.** Its use is recorded before the VM starts. Continuing it again would do the agent's work twice, on a disk that has moved on.
+- **One VM per disk.** Prove that the old process is gone before every start.
+- **Only a sandbox that isn't working sleeps to make room,** and nobody waits for a sandbox while holding `deciding`.
+- **Nothing a VM says is trusted.** Its process runs as a user of its own. What it left in its folder may be a link: open it with `O_NOFOLLOW`.
+- **A secret value never reaches a log, an error or a VM.** An error may name a sandbox, a host and a status, nothing more.
+- **Every path to a VM's start has a way out:** the error, the delete, the crash (`recover.go`) and the shutdown.
+- **Set none of shared memory, huge pages, KSM or resizable memory** for a VM. With any of them every sleep writes all of its memory.
+- **Not on somebody's sandboxes:** `torture.py` and `bun run test --vm` belong on a test server.
+
+## Checks
+
+| Command                                                   | Does                                                                                                                                               |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sandbox-host/host/test.sh`, `sandbox-host/guest/test.sh` | The unit tests, in containers                                                                                                                      |
+| `bun run verify`                                          | The model, with the others                                                                                                                         |
+| `bun run test --vm [file]`                                | The app server's side against a test server: `server/test/live/vm-*.test.ts`. Without a file also everything else, and `torture.py quick` over SSH |
+| `sudo python3 torture.py <what>`, on a test server        | Crashes at every step, memory and disk used up, an hour of everything. The crashes need a deploy with `GOFLAGS=-tags=crashpoints`                  |
+
+After a change to sleep, wake or memory, run the crashes and the memory cases, not only the unit tests.
+
+## Lessons
+
+- Never mount the data with `discard`. A SATA SSD erased about 100 small pieces a second, and deleting one memory image that shares data with another left tens of thousands: every write waited for 10 to 67 seconds. The installer has the disk erased once a week instead.
+- A sandbox's first sleep writes all 8 GB and takes about half a minute. The ones after it write what changed, in about a second.
+- Set the VM's clock again when the call was slow: it waits in line while the VM thaws, and brings an old time.
+- After a VM is ended, the end of a file that was never flushed may be blank, as after a power cut.
+- `memory.stat` of a VM that woke doesn't count the pages it hasn't changed: they belong to whoever read the image. Ask the VM what it holds.
+- The network restarts for a moment when Ubuntu updates it, and Tailscale then closes its connections.

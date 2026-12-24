@@ -1,6 +1,7 @@
 // Runs the test suite in Docker Compose; each flag swaps one double for the real service (--e2b: billed E2B sandboxes,
-// --github: real GitHub on the scratch repository, --anthropic, --google, --openai: that provider's billed real
-// models), and flags compose. Given test files, runs only those. Refuses to start while another checkout's run is up.
+// --vm: sandboxes on a server of our own (sandbox-host/), --github: real GitHub on the scratch repository, --anthropic,
+// --google, --openai: that provider's billed real models), and flags compose. Given test files, runs only those.
+// Refuses to start while another checkout's run is up.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -9,6 +10,10 @@ import { createHash } from 'node:crypto';
 // provider's live tests run whenever its key does.
 const FLAGS = {
   '--e2b': { needs: ['E2B_API_KEY'], sets: { WORKSPACE_BACKEND: 'e2b' } },
+  '--vm': {
+    needs: ['SANDBOX_HOST_URL', 'SANDBOX_HOST_TOKEN', 'SANDBOX_HOST_DISK_KEY'],
+    sets: { WORKSPACE_BACKEND: 'vm' },
+  },
   '--github': { needs: ['GITHUB_APP_CLIENT_ID', 'GITHUB_APP_PRIVATE_KEY'], sets: { GITHUB_BACKEND: 'github' } },
   '--anthropic': { needs: ['ANTHROPIC_API_KEY'] },
   '--google': { needs: ['GEMINI_API_KEY'] },
@@ -21,7 +26,7 @@ const flags = new Set(args.filter((arg) => !files.includes(arg)));
 
 if ([...flags].some((flag) => !Object.hasOwn(FLAGS, flag))) {
   throw new Error(
-    'Usage: bun run test [--e2b] [--github] [--anthropic] [--google] [--openai] [server/test/<folder>/<name>.test.ts …]',
+    'Usage: bun run test [--e2b] [--vm] [--github] [--anthropic] [--google] [--openai] [server/test/<folder>/<name>.test.ts …]',
   );
 }
 
@@ -57,6 +62,27 @@ const others = new Set(
 if (others.size > 0)
   throw new Error(`Another checkout is running bun run test (${[...others].join(', ')}); wait for it to finish.`);
 
+/** Uses up the sandbox server's memory while sandboxes work, which only a program on the server itself can. */
+function torture() {
+  const host = process.env.SANDBOX_HOST_SSH;
+
+  if (!host) {
+    console.warn('Not run: the memory cases, which need SANDBOX_HOST_SSH, the name ssh knows the sandbox server by.');
+
+    return 0;
+  }
+
+  const files = spawnSync('tar', ['-cf', '-', '-C', 'sandbox-host/test', 'checker.py', 'torture.py']);
+  const there = 'cd "$(mktemp -d)" && tar -xf - && python3 -u torture.py quick; ended=$?; rm -r "$PWD"; exit $ended';
+
+  return (
+    spawnSync('ssh', [host, `sudo bash -c '${there}'`], {
+      input: files.stdout,
+      stdio: ['pipe', 'inherit', 'inherit'],
+    }).status ?? 1
+  );
+}
+
 try {
   // Built first, by name: the other services run this image, and Compose would try to pull it before building it.
   const built = spawnSync('docker', [...compose, 'build', 'sandbox'], { stdio: 'inherit', env });
@@ -75,6 +101,8 @@ try {
 
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
+
+  if (process.exitCode === 0 && flags.has('--vm') && files.length === 0) process.exitCode = torture();
 
   // Every test shares the sandbox container, so one that died explains a run of `sandbox_unreachable` failures.
   if (process.exitCode !== 0) {

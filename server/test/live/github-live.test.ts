@@ -14,6 +14,7 @@ import type { Answer } from '../support/lifecycle-rig.ts';
 import { toolResults } from '../support/provider-request.ts';
 import { type Call, runEnded, storedText, waitFor } from '../support/rig.ts';
 import { realFetch } from '../support/server.ts';
+import { host, live as vm, env as vmEnv } from '../support/vm-live.ts';
 
 // Public, owned by the project's owner and set aside for this; the App is installed with contents and pull requests write.
 const OWNER = 'sudoanmol';
@@ -110,9 +111,10 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
   let suffix: string | undefined;
 
   try {
-    const settings: Record<string, string> = cloud
-      ? { WORKSPACE_BACKEND: 'e2b', WORKSPACE_TEMPLATES: template, E2B_API_KEY: e2bKey ?? '' }
-      : {};
+    const settings: Record<string, string> = {
+      ...(cloud && { WORKSPACE_BACKEND: 'e2b', WORKSPACE_TEMPLATES: template, E2B_API_KEY: e2bKey ?? '' }),
+      ...(vm && vmEnv),
+    };
 
     server = await gitServer({ appSettings: app, handle: realFetch }, calls, bodies, settings);
     const { api } = server;
@@ -174,8 +176,9 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
       assert.deepEqual(commit.committer, bot);
       assert.equal(author?.login, 'cloud-swe[bot]', 'GitHub links the commit to the bot account');
 
-      // The Docker double mounts the workspace noexec, so Git skips the hook there; E2B runs it.
-      if (cloud) assert.match(commit.message, /\n\nCo-authored-by: Octo Cat <42\+octo@users\.noreply\.github\.com>$/);
+      // The Docker double mounts the workspace noexec, so Git skips the hook there; a real sandbox runs it.
+      if (cloud || vm)
+        assert.match(commit.message, /\n\nCo-authored-by: Octo Cat <42\+octo@users\.noreply\.github\.com>$/);
     });
 
     await t.test(
@@ -223,7 +226,7 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
     await server?.[Symbol.asyncDispose]();
 
     if (cloud && workspace) await killSandboxes(workspace);
-
+    if (vm && workspace) await host('DELETE', `/sandboxes/${workspace}`);
     if (suffix) await cleanUp(token, suffix);
   }
 

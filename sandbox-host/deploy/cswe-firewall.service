@@ -1,0 +1,11 @@
+[Unit]
+Description=Keeps sandboxes away from everything but the internet
+Before=cswe-dns.service cswe-host.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /opt/cswe/current/deploy/firewall.nft
+
+[Install]
+WantedBy=multi-user.target
