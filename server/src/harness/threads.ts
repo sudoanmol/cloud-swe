@@ -73,6 +73,8 @@ export type Threads = {
   arrived: (id: string) => void;
   /** Stops a chat's subagent, and its own. Part of the caller's write, but for the runs, which end a moment later. */
   stop: (id: string) => void;
+  /** Gives a chat's sandbox the keys that are due, if it is awake. */
+  resync: (id: string) => Promise<void>;
   /** Every value that nothing read from a chat may show. */
   secrets: (id: string) => string[];
 };

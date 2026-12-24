@@ -20,7 +20,7 @@ import { dueCommands } from '../commands/background-store.ts';
 import { reconcileCommands } from '../commands/interrupt.ts';
 import { openCommands } from '../commands/records.ts';
 import { answerSecretRequest, secretRequests } from '../environments/secret-requests.ts';
-import { pushKeys, syncSandbox } from '../environments/sync.ts';
+import { pushKeys, resyncSandbox, syncSandbox } from '../environments/sync.ts';
 import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
 import { startInitialClone } from '../git/clone.ts';
 import { type Base, packBase } from '../git/handover.ts';
@@ -130,6 +130,11 @@ export class SessionController {
   /** Gives the session's sandbox the keys that changed. Returns whether to try again. */
   pushKeys(): Promise<boolean> {
     return pushKeys(this.host);
+  }
+
+  /** Gives the session's sandbox the keys that are due, for a subagent that reads in it. */
+  resync(): Promise<void> {
+    return resyncSandbox(this.host);
   }
 
   /** Stops the session's work, which goes on after the next start. */

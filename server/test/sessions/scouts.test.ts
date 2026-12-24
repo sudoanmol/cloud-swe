@@ -2,9 +2,11 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { z } from 'zod';
 
+import { deleteNetworkSecret, putEnvironment, setNetworkSecret } from '../../src/environments/environments.ts';
 import { hold, lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
 import { isSubagents, toolResults } from '../support/provider-request.ts';
@@ -121,6 +123,34 @@ test("a scout at work keeps its parent's sandbox awake", async () => {
   const renewals = () => rig.requests('POST', new RegExp(`${rig.workspace.id}/(ttl|resume)$`)).length;
   const seen = renewals();
   await waitFor(() => renewals() > seen + 2, Boolean);
+  gate.resolve();
+  await rig.settled(rig.child);
+});
+
+test("a scout at work brings the keys of its parent's sandbox up to date", async () => {
+  await using rig = await withScout({ KEEPALIVE_INTERVAL_SECONDS: '1' });
+  const { db } = rig.services();
+  const secret = { hosts: ['api.example.test'], header: 'Authorization', format: 'Bearer {key}' };
+  putEnvironment(db, 'dev');
+  setNetworkSecret(db, 'dev', 'KEY', { value: 'real', ...secret });
+  const store = rig.store(rig.id);
+  store.saveSession({ ...store.requireSession(), environment: 'dev' });
+  await rig.parent('true');
+  const sent = () => rig.requests('POST', new RegExp(`${rig.workspace.id}/headers$`)).map(({ body }) => body);
+  assert.match(sent().at(-1) ?? '', /api\.example\.test/);
+
+  // Its parent's last keep-alive step, a second after its run, would bring them itself.
+  await delay(2500);
+  const gate = Promise.withResolvers<void>();
+
+  rig.setAnswer(async () => {
+    await gate.promise;
+
+    return modelAnswer(model.id);
+  });
+  await rig.accepted(await rig.submit(rig.child, { text: 'Look on' }));
+  deleteNetworkSecret(db, 'dev', 'KEY');
+  await waitFor(() => !sent().at(-1)?.includes('api.example.test'), Boolean);
   gate.resolve();
   await rig.settled(rig.child);
 });

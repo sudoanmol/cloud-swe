@@ -80,6 +80,10 @@ export class Sessions implements Threads {
     this.get(id)?.stopTask();
   }
 
+  async resync(id: string) {
+    await this.get(id)?.resync();
+  }
+
   secrets(id: string): string[] {
     return knownSecrets(this.deps, new SessionStore(this.deps.db, id).session()?.environment);
   }

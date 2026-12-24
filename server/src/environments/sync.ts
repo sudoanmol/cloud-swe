@@ -4,6 +4,7 @@ import { GITHUB_TOKEN_MARGIN_MS } from '../account/github.ts';
 import { encode } from '../db/state.ts';
 import type { Diagnostic } from '../harness/entries.ts';
 import type { SessionStore } from '../harness/session-store.ts';
+import { sandboxOf } from '../harness/threads.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import { oneAtATime } from '../lib/concurrency.ts';
 import { logFault } from '../lib/errors.ts';
@@ -216,9 +217,13 @@ export const syncSandbox = (host: ToolHost, sandbox: Sandbox, warn?: Warn) =>
  * From each keep-alive tick and after a client read wakes the sandbox: syncs a sandbox that was synced before, with no
  * command starting. A long-running command, or a process that was paused past the GitHub token's hour, then keeps a live
  * token, and a network secret the user deleted or replaced stops being sent. A failure is retried next time, and every
- * fresh command syncs first anyway.
+ * fresh command syncs first anyway. A sandbox has the keys of the chat it was made for, so for a subagent that only reads
+ * its parent does this.
  */
 export async function resyncSandbox(host: ToolHost): Promise<void> {
+  const place = sandboxOf(host.store);
+
+  if (place && place.sessionId !== host.store.id) return host.threads.resync(place.sessionId);
   const applied = readSync(host.store);
   const { workspace } = host.store.requireSession();
 
