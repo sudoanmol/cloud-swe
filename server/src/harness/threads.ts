@@ -14,7 +14,10 @@ import type { RunModel, Transcript } from './store.ts';
 // is done; and chats send each other messages. All of it is rows in one database, so what is sent, what is owed and the
 // run it belongs to change in the same write. `specs/Delegation.tla` checks the rules here.
 
-/** How many steps from a person's message agents may still send on their own. After it a person has to write. */
+/**
+ * How many steps from a person's message agents may still send on their own. After it a person has to write. What a
+ * chat is told of its own command is no step, however often it comes, but a reminder that one still runs is.
+ */
 export const MAX_HOPS = 20;
 
 /** One chat among the others. */
@@ -115,13 +118,15 @@ export const visible = (db: StateDb, me: string, limit: number): string[] =>
 
 /**
  * How many steps a chat's agent is from the last message of a person: what the messages since then say, and the reports
- * its calls waited for. It never goes down before the next one, or two agents could go on for ever.
+ * its calls waited for. It never goes down before the next one, or two agents could go on for ever. What the server
+ * tells of a command is never a new beginning.
  */
 function hopsOf(db: StateDb, id: string): number {
   const row = db.sql
     .query<{ hops: number }, Record<string, string>>(
       `WITH spoke (entry) AS (
          SELECT coalesce(max(placed_entry_id), 0) FROM inputs WHERE session_id = $id AND hop_count = 0
+           AND sender_json ->> '$.from.kind' <> 'command'
        )
        SELECT max(
          coalesce((SELECT max(hop_count) FROM inputs, spoke WHERE session_id = $id AND placed_entry_id > entry), 0),
@@ -141,9 +146,11 @@ type Outgoing = {
   mode: Delivery['mode'];
   said: Delivered;
   call: CallRef | null;
+  /** How far it is from a person's message, when that is not a step more than its sender. */
+  hops?: number;
 };
 
-function write(db: StateDb, { operationId, from, to, mode, said, call }: Outgoing) {
+function write(db: StateDb, { operationId, from, to, mode, said, call, hops = hopsOf(db, from) + 1 }: Outgoing) {
   const sender = Sender.parse(said);
 
   db.sql
@@ -159,7 +166,7 @@ function write(db: StateDb, { operationId, from, to, mode, said, call }: Outgoin
       to,
       sender.from.kind,
       mode,
-      hopsOf(db, from) + 1,
+      hops,
       JSON.stringify(sender),
       said.text,
       call?.entryId ?? null,
@@ -332,16 +339,31 @@ export function waitsFor(db: StateDb, id: string): 'subagents' | 'command' | und
   return row.kind === 'report' ? 'subagents' : 'command';
 }
 
-/** Whether a chat may still be woken after so many more steps. Each counts as one without a person. */
-export const mayWake = (db: StateDb, id: string, stepsBefore = 0): boolean => hopsOf(db, id) + stepsBefore < MAX_HOPS;
+/**
+ * How far from a person's message a chat is told of a command: as far as the chat itself, or a step further for a
+ * reminder. One that couldn't be delivered yet counts as well, or a chat without a model would be reminded for ever.
+ */
+export function wakeHops(db: StateDb, id: string, command?: string): number {
+  const hops = hopsOf(db, id);
+
+  if (command === undefined) return hops;
+
+  const undelivered = db.sql
+    .query<{ hops: number }, [string, string]>(
+      `SELECT hop_count AS hops FROM thread_deliveries
+       WHERE to_session_id = ? AND command_id = ? AND status = 'pending'`,
+    )
+    .get(id, command);
+
+  return Math.max(hops, undelivered?.hops ?? 0) + 1;
+}
 
 /** Has a chat told of a command, in place of what is on its way about it. A call that reads the command comes first. */
 export function wake(
   db: StateDb,
   id: string,
   command: BackgroundCommand,
-  words: Omit<Said, 'from'>,
-  call: CallRef | null,
+  { words, hops, call }: { words: Omit<Said, 'from'>; hops: number; call: CallRef | null },
 ) {
   db.transaction(() => {
     unwake(db, id, command.id);
@@ -353,18 +375,30 @@ export function wake(
       mode: 'steer',
       said: { from: { kind: 'command', command }, ...words },
       call,
+      hops,
     });
   });
 }
 
-/** Takes back what is on its way to a chat about a command. Returns whether there was something. */
+/** Takes back what a chat has not read yet about a command: on its way, or waiting in its queue. Returns whether there was something. */
 export const unwake = (db: StateDb, id: string, command: string): boolean =>
-  db.sql
-    .query(
-      `UPDATE thread_deliveries SET status = 'dropped'
-       WHERE to_session_id = ? AND command_id = ? AND status = 'pending'`,
-    )
-    .run(id, command).changes > 0;
+  db.transaction(() => {
+    const dropped = db.sql
+      .query(
+        `UPDATE thread_deliveries SET status = 'dropped'
+         WHERE to_session_id = ? AND command_id = ? AND status = 'pending'`,
+      )
+      .run(id, command);
+
+    const withdrawn = db.sql
+      .query(
+        `UPDATE inputs SET status = 'cancelled'
+         WHERE session_id = ? AND status = 'queued' AND sender_json ->> '$.from.command.id' = ?`,
+      )
+      .run(id, command);
+
+    return dropped.changes + withdrawn.changes > 0;
+  });
 
 /** A call reads the command, and tells the agent of its end itself: what is on its way waits for the call's result. */
 export const awaitWake = (db: StateDb, id: string, command: string, { entryId, callId }: CallRef) =>

@@ -5,7 +5,7 @@ import type { CallRef } from '../harness/entries.ts';
 import { Inputs } from '../harness/inputs.ts';
 import { keepLines } from '../harness/output.ts';
 import type { Said } from '../harness/said.ts';
-import { awaitWake, mayWake, unwake, wake } from '../harness/threads.ts';
+import { awaitWake, MAX_HOPS, unwake, wake, wakeHops } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { cutText } from '../lib/text.ts';
 import {
@@ -24,7 +24,8 @@ import { transition } from './state.ts';
 // message from another chat (harness/threads.ts), so it joins the run that is going on or starts one, and holds back a
 // subagent's report. `specs/Wakes.tla` checks the order of the steps.
 
-type Host = Pick<ToolHost, 'env' | 'store' | 'threads'>;
+type Clock = { env: Pick<ToolHost['env'], 'COMMAND_REMIND_MS'>; store: ToolHost['store'] };
+type Host = Clock & Pick<ToolHost, 'threads'>;
 
 // How much of a command and of its output a message about it shows. `bash_output` has the rest.
 const COMMAND_CHARS = 300;
@@ -34,7 +35,7 @@ const TAIL = { lines: 60, bytes: 4096 };
 const STEER_GRACE = '3 seconds';
 const minutes = (ms: number) => Math.round(ms / 60_000);
 
-/** Ends when a message of the person's waits to be read, and the call that waits for a command has to return for it. */
+/** Ends when something the person sent waits to be read, and the call that waits for a command has to return for it. */
 export const awaitSteer = ({ store, transcript }: Pick<ToolHost, 'store' | 'transcript'>) =>
   Effect.sync(() => new Inputs(store.db, store.id, transcript).hasSteer(store.requireSession().conversationId)).pipe(
     Effect.repeat({ until: Boolean, schedule: Schedule.spaced('500 millis') }),
@@ -42,8 +43,8 @@ export const awaitSteer = ({ store, transcript }: Pick<ToolHost, 'store' | 'tran
   );
 
 /** When the agent is next told that a command still runs. Null when agents have gone on for too long without a person. */
-export const nextWake = ({ env, store }: Pick<ToolHost, 'env' | 'store'>, stepsBefore = 0): string | null =>
-  mayWake(store.db, store.id, stepsBefore) ? new Date(Date.now() + env.COMMAND_REMIND_MS).toISOString() : null;
+export const nextWake = ({ env, store }: Clock, hops = wakeHops(store.db, store.id)): string | null =>
+  hops < MAX_HOPS ? new Date(Date.now() + env.COMMAND_REMIND_MS).toISOString() : null;
 
 /** The words that wake the agent for a command: the end of its output, with what the agent has to know around it. */
 function wakeWords({ env }: Host, row: Row, view: BackgroundCommand): Omit<Said, 'from'> {
@@ -72,9 +73,10 @@ export function withWake(host: Host, row: Row): Row {
   const isOpen = isOpenRow(row);
 
   if (row.wakeAt === null || (isOpen && Date.now() < Date.parse(row.wakeAt))) return row;
-  const next = { ...row, wakeAt: isOpen ? nextWake(host, 1) : null };
+  const hops = wakeHops(store.db, store.id, isOpen ? row.id : undefined);
+  const next = { ...row, wakeAt: isOpen ? nextWake(host, hops) : null };
   const view = backgroundCommandView(next);
-  wake(store.db, store.id, view, wakeWords(host, next, view), row.reader);
+  wake(store.db, store.id, view, { words: wakeWords(host, next, view), hops, call: row.reader });
   threads.arrived(store.id);
 
   return next;
@@ -101,7 +103,7 @@ export function readBy({ store }: Pick<ToolHost, 'store'>, id: string, reader: C
 }
 
 /** A call's answer shows how a command stands, so no message has to say the same. */
-export function heard(host: Pick<ToolHost, 'env' | 'store'>, shown: Row) {
+export function heard(host: Clock, shown: Row) {
   const { store } = host;
 
   store.transaction(() => {
@@ -110,7 +112,8 @@ export function heard(host: Pick<ToolHost, 'env' | 'store'>, shown: Row) {
     // It has ended since: the message on its way says something new.
     if (isOpenRow(shown) && !(row && isOpenRow(row))) return;
     unwake(store.db, store.id, shown.id);
-    if (row && row.wakeAt !== null) saveBackground(store, { ...row, wakeAt: nextWake(host) });
+    // What it was promised holds, also at the last step.
+    if (row && row.wakeAt !== null) saveBackground(store, { ...row, wakeAt: nextWake(host) ?? row.wakeAt });
   });
 }
 

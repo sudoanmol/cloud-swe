@@ -142,6 +142,9 @@ export const RunFailureCode = z.enum([
 
 export type RunFailureCode = z.infer<typeof RunFailureCode>;
 
+// What starts a chat's next run by itself.
+const WaitsFor = z.enum(['subagents', 'command']);
+
 export const RunState = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('idle') }),
   z.strictObject({ kind: z.literal('running'), runId: RunId }),
@@ -150,7 +153,7 @@ export const RunState = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('cancelled'), runId: RunId }),
   // The last run has ended, and another starts by itself when what it left behind is done. The chat takes a message
   // meanwhile, and cancelling this run stops what it waits for.
-  z.strictObject({ kind: z.literal('waiting'), runId: RunId, for: z.enum(['subagents', 'command']) }),
+  z.strictObject({ kind: z.literal('waiting'), runId: RunId, for: WaitsFor }),
   // Waiting out a transient provider failure; the next attempt starts by itself.
   z.strictObject({
     kind: z.literal('retrying'),
@@ -159,7 +162,14 @@ export const RunState = z.discriminatedUnion('kind', [
     message: z.string().min(1),
     nextAttemptAt: Timestamp,
   }),
-  z.strictObject({ kind: z.literal('failed'), runId: RunId, code: RunFailureCode, message: z.string().min(1) }),
+  // With `for`, what the run left behind starts another one, as when the chat is `waiting`: cancelling this run stops it.
+  z.strictObject({
+    kind: z.literal('failed'),
+    runId: RunId,
+    code: RunFailureCode,
+    message: z.string().min(1),
+    for: WaitsFor.optional(),
+  }),
   z.strictObject({
     kind: z.literal('uncertain'),
     runId: RunId,

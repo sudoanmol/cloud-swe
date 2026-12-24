@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { Guidance } from '../../src/guidance/guidance.ts';
 import { learnRepo } from '../../src/guidance/repo-files.ts';
 import { type Entry, modelMessage } from '../../src/harness/entries.ts';
+import { PERSON, type Sender } from '../../src/harness/said.ts';
 import { defineTool, runCall, type ToolCallContext } from '../../src/harness/tools.ts';
 import type { Sandbox } from '../../src/sandboxes/index.ts';
 import { skillTool } from '../../src/tools/skill.ts';
@@ -132,7 +133,8 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
     due: () => add().flatMap(({ source, text }) => (source === 'repository' ? [] : [text])),
     /** The same, and gives the repository's. */
     repository: () => add().flatMap(({ source, text }) => (source === 'repository' ? [text] : [])),
-    says: (text: string): Entry => transcript.append(conversationId, { kind: 'user', user: userSaid(text) }),
+    says: (text: string, sender: Sender = PERSON): Entry =>
+      transcript.append(conversationId, { kind: 'user', user: { ...userSaid(text), ...sender } }),
     touch,
     runs: (command: string) => touch(undefined, { tool: 'bash', command }),
     /** What the MCP servers offer from now on. */
@@ -348,6 +350,8 @@ test('an unlisted skill is loaded only when the person asks for it, and no name 
   assert.equal((await rig.skill('..')).isError, true);
   assert.equal((await rig.skill('hidden/../hidden')).isError, true);
   rig.says('Use hidden or /hidden');
+  assert.equal((await rig.skill('hidden')).isError, true);
+  rig.says('/hidden the thing', { from: { kind: 'message', sessionId: rig.store.requireSession().id, title: null } });
   assert.equal((await rig.skill('hidden')).isError, true);
   rig.says('/hidden the thing');
   assert.match((await rig.skill('hidden')).text, /How to hidden/);

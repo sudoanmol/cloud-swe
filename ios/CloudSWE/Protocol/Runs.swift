@@ -54,6 +54,8 @@ nonisolated enum RunState: Hashable, Sendable, Codable {
         let runId: RunID
         let code: Open<RunFailureCode>
         let message: String
+        /// What the run left behind that starts another one, until the run is cancelled.
+        var `for`: Open<WaitReason>?
     }
 
     struct Uncertain: Hashable, Sendable, Codable {

@@ -157,7 +157,7 @@ test('a rejected question files nothing, and an answer joins work still running'
   assert.match(rejected?.output ?? '', /Option label is reserved \(Other, Type something\., Next\)/);
   assert.deepEqual((await rig.session(session.id)).questions, []);
 
-  let round = [ask(), rig.bash('sleep 3; printf finished')];
+  let round = [ask(), rig.bash('sleep 2; printf finished')];
 
   rig.setAnswer(() => {
     const answer = modelAnswer(model.id, round);

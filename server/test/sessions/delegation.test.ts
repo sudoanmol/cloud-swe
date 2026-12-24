@@ -281,6 +281,20 @@ test('a parent hears of a subagent that the person stopped, and of one that fail
   await waitFor(() => asked.parent.find((body) => body.includes('State: failed')));
   assert.equal((await rig.settled(id)).run.kind, 'completed');
   assert.equal(messageFrom(await rig.history(child), 'message').from.sessionId, id);
+
+  // One whose model never answers with anything.
+  calls.push(call('thread_send', { session: child, message: 'And again' }));
+  rig.setAnswer((body) => {
+    if (isSubagents(body)) return modelAnswer(model.id, [], { text: '' });
+    asked.parent.push(body);
+
+    return modelAnswer(model.id, calls.splice(0));
+  });
+  const { length } = asked.parent;
+  await rig.accepted(await rig.submit(id, { text: 'Once more' }));
+  const isTold = (body: string) => body.split('State: failed').length === 3;
+  await waitFor(() => asked.parent.slice(length).find(isTold));
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
 });
 
 test('a rewind stops the subagents made in the part it cuts', async () => {

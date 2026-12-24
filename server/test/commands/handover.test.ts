@@ -11,8 +11,8 @@ import type { Session } from '@cloud-swe/protocol';
 import { MAX_HOPS } from '../../src/harness/threads.ts';
 import { background, commands, FAST_COMMANDS, script } from '../support/background-rig.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
-import { modelAnswer } from '../support/model-answer.ts';
-import { type Call, call, messageFrom, model, waitFor } from '../support/rig.ts';
+import { modelAnswer, providerError } from '../support/model-answer.ts';
+import { askQuestion, type Call, call, messageFrom, model, waitFor } from '../support/rig.ts';
 import { sandboxRun } from '../support/sandbox-reader.ts';
 
 const SETTINGS = { ...FAST_COMMANDS, COMMAND_RECONCILE_MS: '300', DELIVERY_INTERVAL_MS: '300' };
@@ -286,6 +286,92 @@ test('a chat is told that its sandbox was deleted with the command it waited for
   assert.equal((await commands(rig, session.id))[0]?.state, 'lost');
 });
 
+test('a job that only a background command asked for looks at it, and wakes the agent', async () => {
+  await using rig = await lifecycleRig(SETTINGS);
+  const session = await rig.create();
+  await handOver(rig, session, [call('bash_background', { command: until('go'), wake: true })]);
+  await letEnd(session, 'go');
+  await waitFor(() => told(rig, ENDED) === 1, Boolean);
+  assert.equal((await rig.settled(session.id)).run.kind, 'completed');
+});
+
+test('an answer to a question ends a wait, as a message does', async () => {
+  await using rig = await lifecycleRig(SETTINGS);
+  const session = await rig.create();
+  script(rig, [askQuestion()], [slow('go', 600)]);
+  await rig.accepted(await rig.send(session.id, 'go'));
+  await waitFor(() => rig.dispatches()[0]);
+  const [question] = (await rig.session(session.id)).questions;
+  const answered = await rig.api(`/v1/sessions/${session.id}/questions/${question?.id ?? ''}`, {
+    answers: [{ questionIndex: 0, optionIndexes: [0] }],
+  });
+  assert.equal(answered.status, 200, await answered.clone().text());
+  assert.match(await waitFor(() => rig.bodies[2]), /still running[^]*Redis/);
+});
+
+test('a chat whose run failed can be stopped while it still waits for a command', async () => {
+  await using rig = await lifecycleRig(SETTINGS);
+  const session = await rig.create();
+  const { id } = session;
+  rig.setAnswer(() =>
+    rig.bodies.length === 1 ? modelAnswer(model.id, [slow('go')]) : providerError(400, 'invalid_request_error', 'No'),
+  );
+  await rig.accepted(await rig.send(id, 'go'));
+  const { run } = await rig.settled(id);
+  assert.ok(run.kind === 'failed');
+  assert.equal(run.for, 'command');
+
+  await rig.cancelled(await rig.cancel(id, run.runId));
+  await waitFor(
+    () => commands(rig, id),
+    ([command]) => command?.state === 'exited',
+  );
+  const { run: stopped } = await quiet(rig, id);
+  assert.deepEqual([stopped.kind, stopped.kind === 'failed' && stopped.for], ['failed', undefined]);
+  // Nothing is left to stop.
+  assert.equal((await rig.cancel(id, run.runId)).status, 409);
+});
+
+test('a stop that a restart cut off is carried out after it', async () => {
+  await using rig = await lifecycleRig(SETTINGS);
+  const session = await rig.create();
+  const { id } = await handOver(rig, session, [slow('go')]);
+  await rig.restart(async () => {
+    using db = new Database(join(rig.dataDir, 'state.db'));
+    // What the write of the stop leaves.
+    const { changes } = db
+      .query(
+        `UPDATE background_commands SET record = json_set(record, '$.wakeAt', NULL, '$.record.stoppedBy', 'user')
+         WHERE session_id = ?`,
+      )
+      .run(id);
+    assert.equal(changes, 1);
+  });
+  await waitFor(
+    () => commands(rig, id),
+    ([command]) => command?.state === 'exited',
+  );
+});
+
+test('a subagent that the person stops while it only waits for a command reports to its parent', async () => {
+  await using rig = await lifecycleRig(SETTINGS);
+  const { id } = await rig.create();
+  const isSubagents = (body: string) => !body.includes('"name":"delegate_task"');
+  const isFirst = (body: string) => !body.includes('"tool_result"');
+  const task = () => call('delegate_task', { title: 'Build it', task: 'Run the build' });
+
+  rig.setAnswer((body) => modelAnswer(model.id, isFirst(body) ? [isSubagents(body) ? slow('go') : task()] : []));
+  await rig.accepted(await rig.send(id, 'go'));
+
+  const child = await waitFor(async () =>
+    (await rig.list()).sessions.find((one) => one.id !== id && one.run.kind === 'waiting'),
+  );
+  assert.ok(child.run.kind === 'waiting');
+  await rig.cancelled(await rig.cancel(child.id, child.run.runId));
+  await waitFor(() => rig.bodies.find((body) => /Report of your subagent[^]*stopped by the user/.test(body)));
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
+});
+
 test("a subagent's report waits for the command it is to be woken for", async () => {
   await using rig = await lifecycleRig(SETTINGS);
   const { id } = await rig.create();
@@ -345,4 +431,27 @@ test('a chat that is archived is not woken, and its command stops', async () => 
   assert.notEqual((await rig.session(session.id)).run.kind, 'waiting');
   await letEnd(session, 'go').catch(() => undefined);
   assert.notEqual((await quiet(rig, session.id)).archivedAt, null);
+});
+
+test('a chat that is archived while it works ends its run, and stays archived with what that left behind', async () => {
+  await using rig = await lifecycleRig(SETTINGS);
+  const session = await rig.create();
+  const { id } = session;
+  script(rig, [slow('go', 3)], [slow('news')], [slow('last', 3)]);
+  await rig.accepted(await rig.send(id, 'go'));
+  await waitFor(() => rig.dispatches()[0]);
+  await rig.archive(id);
+
+  // News that joins the run is no reason to take it out of the archive.
+  await waitFor(() => rig.dispatches()[2]);
+  await letEnd(session, 'go');
+  await waitFor(() => told(rig, ENDED) === 1, Boolean);
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
+
+  await waitFor(
+    () => commands(rig, id),
+    (all) => all.length === 3 && all.every(({ state }) => state === 'exited'),
+  );
+  assert.notEqual((await quiet(rig, id)).archivedAt, null);
+  assert.equal((await rig.run(id, 'Hello again')).archivedAt, null);
 });

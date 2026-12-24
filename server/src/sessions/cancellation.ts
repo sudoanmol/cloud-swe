@@ -1,6 +1,6 @@
 import { type CancelRunRequest, CancelRunResponse } from '@cloud-swe/protocol';
 
-import { stopHandedOver } from '../commands/background-requests.ts';
+import { carryOutStops } from '../commands/background-requests.ts';
 import { interruptCommands } from '../commands/interrupt.ts';
 import { dismissCommands } from '../commands/wakes.ts';
 import { sameRequest } from '../db/state.ts';
@@ -24,11 +24,12 @@ export function cancellationScope(host: RunHost, conversation: number, runId: st
 
   if (waiting) return [waiting];
   if (running.some((input) => input.runId === runId)) return [...running, ...queued];
-  // The run has ended, but a command of it may still be going on, or what the chat waits for.
+  // The run has ended, but a command of it may still be going on, or what the chat waits for, also after it failed.
   const run = runState(host, conversation);
   let ended: Input | undefined;
   if (run.kind === 'uncertain' && run.runId === runId) ended = inputs.find(run.operationId);
-  if (run.kind === 'waiting' && run.runId === runId) ended = inputs.lastPlaced(conversation);
+  const isWaiting = run.kind === 'waiting' || (run.kind === 'failed' && run.for);
+  if (isWaiting && run.runId === runId) ended = inputs.lastPlaced(conversation);
 
   return ended && [ended, ...running, ...queued];
 }
@@ -117,7 +118,7 @@ export function stopSubagents({ store, threads }: Pick<ToolHost, 'store' | 'thre
 
 /**
  * Ends what would start the session again after a stop: its subagents, and the commands it is to be woken for. Those a
- * call handed over are to stop, which `stopHandedOver` carries out. The agent is told, or it would wait for them. So is
+ * call handed over are to stop, which `carryOutStops` does. The agent is told, or it would wait for them. So is
  * the parent of a subagent that only waited: no end of a run reports that. Called inside a transaction.
  */
 export function dismissWork(host: Dismissing) {
@@ -140,7 +141,7 @@ export function dismissWork(host: Dismissing) {
       notice: { text: `The user stopped your work. ${lost.join(' ')}`, source: 'withdrawn' },
     });
 
-  const parent = taskEnded(host, { state: 'cancelled' });
+  const parent = taskEnded(host, lost.length > 0 ? { state: 'cancelled' } : undefined);
   if (parent) threads.arrived(parent);
 }
 
@@ -155,11 +156,14 @@ export async function executeCancellation(
 
   try {
     if (inputs.running(conversation).some(({ operationId }) => covers(operationId))) await runner.cancel();
-    const ended = await interruptCommands(host, 'user', ({ messageOperationId }) => covers(messageOperationId));
+
+    // Side by side, so that one that is stuck holds up no other. The caller publishes what became of them.
+    const [ended] = await Promise.all([
+      interruptCommands(host, 'user', ({ messageOperationId }) => covers(messageOperationId)),
+      carryOutStops(host, () => {}),
+    ]);
 
     if (!ended) return failure('cancel_unconfirmed');
-    // The caller publishes what became of them.
-    await stopHandedOver(host, () => {});
   } catch (error) {
     logFault('Cancellation failed', error);
 

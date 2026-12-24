@@ -19,6 +19,7 @@ import type { Live } from './live.ts';
 import { asRead } from './said.ts';
 import type { SessionStore } from './session-store.ts';
 import type { Conversation, Transcript } from './store.ts';
+import { thread } from './threads.ts';
 import { abortedResult, cutOffResult, interruptedResult, runCall, type Tool, type ToolCallContext } from './tools.ts';
 import { goOn, UNFINISHED } from './unfinished.ts';
 import { keepWarm, type SentRequest } from './warming.ts';
@@ -475,8 +476,11 @@ export class Runner {
     const calls = toolCalls(message);
     const isCut = message.stopReason === 'length';
     const isLast = calls.length === 0 || !(isCut || message.stopReason === 'toolUse');
-    const next = goOn(message, () => transcript.entries(conversation, { after: (first.placedEntryId ?? 1) - 1 }));
-    const isFinal = isLast && (next === undefined || next === 'give up');
+    const next = goOn(message, {
+      run: () => transcript.entries(conversation, { after: (first.placedEntryId ?? 1) - 1 }),
+      owesReport: thread(store.db, store.id)?.owesReport ?? false,
+    });
+    const isFinal = next === 'give up' || (isLast && next === undefined);
 
     store.transaction(() => {
       if (first.retry.count > 0) inputs.setRetry(owner, 0);
@@ -496,11 +500,15 @@ export class Runner {
             });
       }
 
-      if (next === 'give up') return inputs.settle(inputs.running(conversation), 'failed', UNFINISHED);
-      if (next) return void transcript.append(conversation, { kind: 'notice', notice: next });
+      if (next && next !== 'give up') transcript.append(conversation, { kind: 'notice', notice: next });
       if (!isFinal) return;
-      inputs.settle(inputs.running(conversation), 'done');
-      inputs.placeNext(conversation);
+
+      if (next === 'give up') inputs.settle(inputs.running(conversation), 'failed', UNFINISHED);
+      else {
+        inputs.settle(inputs.running(conversation), 'done');
+        inputs.placeNext(conversation);
+      }
+
       this.#host.runEnded();
     });
 

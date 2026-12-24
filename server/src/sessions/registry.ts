@@ -84,7 +84,8 @@ export class Sessions implements Threads {
            OR EXISTS (SELECT 1 FROM compactions WHERE session_id = sessions.id AND status = 'running')
            OR EXISTS (SELECT 1 FROM commands WHERE session_id = sessions.id AND open)
            OR EXISTS (SELECT 1 FROM background_commands
-                      WHERE session_id = sessions.id AND record ->> 'wakeAt' IS NOT NULL)
+                      WHERE session_id = sessions.id AND (record ->> 'wakeAt' IS NOT NULL
+                        OR (record ->> 'endedAt' IS NULL AND record ->> '$.record.stoppedBy' IS NOT NULL)))
            OR EXISTS (SELECT 1 FROM follow_ups WHERE session_id = sessions.id AND owed)
            OR EXISTS (SELECT 1 FROM thread_deliveries WHERE to_session_id = sessions.id AND status = 'pending')`,
       )

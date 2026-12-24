@@ -57,13 +57,18 @@ export const backgroundOfDeletedSandbox = (store: SessionStore, workspaceId: str
 export const backgroundProjection = (store: SessionStore): BackgroundCommand[] =>
   listBackground(store).map(backgroundCommandView);
 
-/** Keeps the newest ended commands, so the list `Session` carries stays bounded. */
+/** Keeps the newest ended commands, so the list `Session` carries stays bounded, and those the agent is still to be told of. */
 function prune(store: SessionStore) {
   const ended = listBackground(store).filter((row) => !isOpenRow(row));
   const byEnd = ended.toSorted((a, b) => (b.endedAt ?? '').localeCompare(a.endedAt ?? '') || b.id.localeCompare(a.id));
 
   for (const { id } of byEnd.slice(BACKGROUND_LIMITS.ended))
-    store.db.sql.query('DELETE FROM background_commands WHERE session_id = ? AND id = ?').run(store.id, id);
+    store.db.sql
+      .query(
+        `DELETE FROM background_commands WHERE session_id = ?1 AND id = ?2
+           AND NOT EXISTS (SELECT 1 FROM thread_deliveries WHERE to_session_id = ?1 AND command_id = ?2 AND status = 'pending')`,
+      )
+      .run(store.id, id);
 }
 
 /**

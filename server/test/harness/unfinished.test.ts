@@ -60,6 +60,31 @@ test('news that asks for no answer may get none, but only at once and without a 
   }
 });
 
+test('a chat that owes a report may not be silent about news: its last answer is the report', async () => {
+  await using rig = await runnerRig();
+  rig.store.db.sql.query('UPDATE sessions SET owes_report = 1 WHERE id = ?').run(rig.store.id);
+  rig.answer(EMPTY, says('It is built'));
+  const { operationId } = rig.send('Found it', null, {
+    from: { kind: 'report', sessionId: SESSION, title: 'Look', state: 'completed' },
+  });
+  await rig.idle();
+  assert.deepEqual([rig.asked(), rig.input(operationId)?.status], [2, 'done']);
+});
+
+test('calls that are cut off again and again end the run as well', async () => {
+  await using rig = await runnerRig();
+  const cut = () => saysCut('Writing it', call('write', { path: 'long.txt' }));
+  rig.answer(cut(), EMPTY, cut(), says('Never asked for'));
+  const { operationId } = rig.send();
+  await rig.idle();
+  assert.deepEqual([rig.asked(), rig.input(operationId)?.error?.code], [3, 'unfinished']);
+
+  rig.answer(cut(), cut(), says('Done'));
+  const next = rig.send();
+  await rig.idle();
+  assert.equal(rig.input(next.operationId)?.status, 'done');
+});
+
 test('after two such requests in a row the run fails, and says why', async () => {
   await using rig = await runnerRig();
   rig.answer(EMPTY, saysCut('I will'), THOUGHT, says('Never asked for'));

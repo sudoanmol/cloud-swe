@@ -214,9 +214,10 @@ export const messageText = (content: AssistantMessage['content']): string =>
 export const isSilent = ({ content }: Pick<AssistantMessage, 'content'>): boolean =>
   content.every((block) => block.type === 'thinking' || (block.type === 'text' && block.text.trim() === ''));
 
-/** What a reader finds an entry by: the words of the person and the agent, on one line. */
+/** What a reader finds an entry by: the words of the person and the agents, on one line. A command's output is not. */
 export function spokenText(body: EntryBody): string | undefined {
   if (body.kind !== 'user' && body.kind !== 'assistant') return undefined;
+  if (body.kind === 'user' && body.user.from.kind === 'command') return undefined;
   const text = body.kind === 'user' ? body.user.text : messageText(body.message.content);
 
   return text.replace(/\s+/g, ' ').trim() || undefined;

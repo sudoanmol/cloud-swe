@@ -25,6 +25,11 @@ export type Delivered = Said & { from: { kind: 'task' | 'message' | 'report' | '
 /** The sender of what the person writes. */
 export const PERSON: Sender = { from: { kind: 'person' } };
 export const isPersons = ({ from }: Sender): boolean => from.kind === 'person';
+/** Whether the person is behind it: a message of theirs, or what they answered or entered where the agent asked. */
+export const isFromPerson = (sender: Sender): boolean =>
+  isPersons(sender) || sender.from.kind === 'question' || sender.from.kind === 'secret_request';
+/** Whether it is the server's word on what the chat itself started: a subagent's report, or a command's end. */
+export const isNews = ({ from }: Sender): boolean => from.kind === 'report' || from.kind === 'command';
 /** A message as the agent reads it. */
 export const asRead = ({ before = '', text, after = '' }: Said): string => `${before}${text}${after}`;
 

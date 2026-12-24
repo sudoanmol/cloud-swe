@@ -35,8 +35,13 @@ const textOf = (content: { type: string; text?: string }[]) =>
 /** Who wrote an entry and what, or undefined for one that this reader is not shown. */
 function written(entry: Entry, isOwn: boolean): { by: string; text: string } | undefined {
   switch (entry.kind) {
-    case 'user':
-      return { by: SENT[entry.user.from.kind], text: asRead(entry.user) };
+    case 'user': {
+      const { from } = entry.user;
+      const text = asRead(entry.user);
+
+      // What a command wrote is as much its own chat's as a tool's result.
+      return { by: SENT[from.kind], text: from.kind === 'command' && !isOwn ? (text.split('\n', 1)[0] ?? '') : text };
+    }
     case 'assistant': {
       const calls = toolCalls(entry.message).map(({ name, arguments: args }) => `${name}(${JSON.stringify(args)})`);
 

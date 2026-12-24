@@ -58,7 +58,7 @@ const runStates = {
   cancelled: { kind: 'cancelled', runId },
   waiting: { kind: 'waiting', runId, for: 'subagents' },
   retrying: { kind: 'retrying', runId, code: 'overloaded', message: 'The model is overloaded.', nextAttemptAt: later },
-  failed: { kind: 'failed', runId, code: 'rate_limited', message: 'The model is rate limited.' },
+  failed: { kind: 'failed', runId, code: 'rate_limited', message: 'The model is rate limited.', for: 'command' },
   uncertain: { kind: 'uncertain', runId, operationId, reason: 'The sandbox stopped answering.' },
 };
 

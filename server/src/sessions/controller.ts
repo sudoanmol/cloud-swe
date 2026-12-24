@@ -15,7 +15,7 @@ import type { AnswerSecretRequest } from '@cloud-swe/protocol/environments';
 import type { AnswerQuestionRequest } from '@cloud-swe/protocol/interaction';
 
 import { fitsModel } from '../account/models.ts';
-import { commandOutput, stopCommand, stopHandedOver } from '../commands/background-requests.ts';
+import { carryOutStops, commandOutput, stopCommand } from '../commands/background-requests.ts';
 import { dueCommands } from '../commands/background-store.ts';
 import { reconcileCommands } from '../commands/interrupt.ts';
 import { openCommands } from '../commands/records.ts';
@@ -121,6 +121,7 @@ export class SessionController {
     this.host.reconciler.watch();
     this.delivery.watch();
     this.arrivals.watch();
+    void this.carryOutStops();
     this.publish();
   }
 
@@ -414,7 +415,7 @@ export class SessionController {
 
     if (!first) {
       dismissWork(host);
-      queueMicrotask(() => void this.stopHandedOver());
+      queueMicrotask(() => void this.carryOutStops());
 
       return;
     }
@@ -431,8 +432,8 @@ export class SessionController {
       );
   }
 
-  private stopHandedOver() {
-    return stopHandedOver(this.host, () => this.publish());
+  private carryOutStops() {
+    return carryOutStops(this.host, () => this.publish());
   }
 
   backgroundOutput(commandId: string, offset: number) {
@@ -458,12 +459,12 @@ export class SessionController {
 
       this.store.transaction(() => {
         this.store.changeSession({ title, archived });
-        // What it waits for would take it out of the archive.
+        // What it waits for would start it again. A run goes on, and ends what it still starts itself (session-host.ts).
         if (archived) dismissWork(this.host);
         if (model) changeModel(this.host, model);
       });
 
-      if (archived) void this.stopHandedOver();
+      if (archived) void this.carryOutStops();
 
       this.publish();
 

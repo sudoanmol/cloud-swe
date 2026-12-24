@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { decode, type StateDb } from '../db/state.ts';
 import { StoredAttachment } from './entries.ts';
-import { isPersons, type Said, Sender } from './said.ts';
+import { isFromPerson, type Said, Sender } from './said.ts';
 import type { Transcript } from './store.ts';
 
 const Attachments = z.array(StoredAttachment);
@@ -137,9 +137,9 @@ export class Inputs {
     return this.#select("conversation_id = ? AND status = 'queued' ORDER BY id", conversation);
   }
 
-  /** Whether a message of the person's waits to join the run. */
+  /** Whether something the person sent waits to join the run. */
   hasSteer(conversation: number): boolean {
-    return this.queued(conversation).some((input) => input.mode === 'steer' && isPersons(input));
+    return this.queued(conversation).some((input) => input.mode === 'steer' && isFromPerson(input));
   }
 
   /** The message placed last, which belongs to the newest run. Messages are not always placed in the order sent. */

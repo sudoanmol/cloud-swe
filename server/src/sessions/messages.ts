@@ -9,7 +9,7 @@ import {
 
 import { sameRequest } from '../db/state.ts';
 import type { Input } from '../harness/inputs.ts';
-import { isPersons, type Sender } from '../harness/said.ts';
+import { isNews, isPersons, type Sender } from '../harness/said.ts';
 import { type Delivery, take } from '../harness/threads.ts';
 import { type ApiFailure, failure, type Result, success } from '../lib/errors.ts';
 import { redactSecrets } from '../lib/redact.ts';
@@ -105,10 +105,10 @@ export function admitMessage(
     });
 
     if (inputs.running(conversation).length === 0) inputs.placeNext(conversation);
-    store.messageAdmitted(
-      operationId,
-      isPersons(sender) ? sessionTitle(redactSecrets(text, host.secrets())) : undefined,
-    );
+    store.messageAdmitted(operationId, {
+      ...(isPersons(sender) && { title: sessionTitle(redactSecrets(text, host.secrets())) }),
+      isNews: isNews(sender),
+    });
 
     return success({ receipt: receiptOf(host, input), replay: false });
   });

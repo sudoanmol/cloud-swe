@@ -80,11 +80,11 @@ export async function stopCommand(
 }
 
 /**
- * Carries out the stops that ended a run or its wait asked for. One that can't be is sent again at the next look, as any
- * stop is.
+ * Carries out the stops that are asked for: by the end of a run or of its wait, or before a restart. One that can't be is
+ * sent again at the next look, as any stop is.
  */
-export async function stopHandedOver(host: ToolHost, changed: () => void): Promise<void> {
-  const asked = listOpenBackground(host.store).filter(({ handedOver, record }) => handedOver && record.stoppedBy);
+export async function carryOutStops(host: ToolHost, changed: () => void): Promise<void> {
+  const asked = listOpenBackground(host.store).filter(({ record }) => record.stoppedBy);
 
   for (const { reason } of (await Promise.allSettled(asked.map(({ id }) => stopCommand(host, id, changed)))).filter(
     (stopped) => stopped.status === 'rejected',

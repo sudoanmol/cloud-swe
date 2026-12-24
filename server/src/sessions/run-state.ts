@@ -34,15 +34,14 @@ function modelRun(host: RunHost, conversation: number): Session['run'] {
   if (!last) return { kind: 'idle' };
   const { runId, status, error } = last;
 
+  if (status === 'cancelled') return { kind: 'cancelled', runId };
+  const reason = waitsFor(host.store.db, host.store.id);
+
   if (status === 'failed') {
     if (!error) throw new Error('A failed run has no reason');
 
-    return { kind: 'failed', runId, ...error };
+    return { kind: 'failed', runId, ...error, ...(reason && { for: reason }) };
   }
-
-  if (status === 'cancelled') return { kind: 'cancelled', runId };
-
-  const reason = waitsFor(host.store.db, host.store.id);
 
   return reason ? { kind: 'waiting', runId, for: reason } : { kind: 'completed', runId };
 }

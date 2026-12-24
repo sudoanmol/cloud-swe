@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { BackgroundCommand } from '@cloud-swe/protocol/background';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 
 import { modelMessages } from '../../src/harness/context.ts';
 import { findInHistory, newestHistory, readEntry } from '../../src/harness/history.ts';
+import { searchSessions } from '../../src/sessions/search.ts';
 import { MODEL, storedSession, transcriptOf, userSaid } from '../support/fakes.ts';
 import { says } from '../support/runner-rig.ts';
 
+// Nothing here knows a secret of the account's.
+const credentials = { secrets: () => [] };
 const GEMINI = { provider: 'google', id: 'gemini-4-neon', effort: 'high' } as const;
 
 /** A chat whose entries are written by hand, and what its own agent and another's read of it. */
@@ -21,7 +25,28 @@ function written() {
     own: () => source(true),
     others: () => source(false),
     transcript,
+    /** What the search of the person's finds. */
+    found: (words: string) => searchSessions({ db: store.db, credentials }, words, undefined, 10).results,
     user: (text: string) => transcript.append(conversation, { kind: 'user', user: userSaid(text) }).id,
+    /** The end of a background command, as the agent is told of it. */
+    ended: (output: string) => {
+      const command = BackgroundCommand.parse({
+        id: crypto.randomUUID(),
+        command: 'make',
+        cwd: '/',
+        conversationId: String(conversation),
+        startedAt: new Date().toISOString(),
+        checkedAt: null,
+        state: 'running',
+        stopping: false,
+      });
+      const before = '[Your background command: exited]\n\nThe end of its output:\n';
+
+      return transcript.append(conversation, {
+        kind: 'user',
+        user: { ...userSaid(output), from: { kind: 'command', command }, before },
+      }).id;
+    },
     /** A call of `bash` and its result, which is what is returned. */
     ran: (command: string, output: string, message: Partial<AssistantMessage> = {}) => {
       const asked = says('Running it', { id: 'call-1', name: 'bash', arguments: { command } });
@@ -124,6 +149,15 @@ test("another chat's agent reads what was said and called, and no results", () =
   assert.match(newestHistory(chat.others(), undefined), /Running it[^]*make frob/);
   assert.match(findInHistory(chat.others(), 'E1234'), /^Nothing/);
   assert.equal(readEntry(chat.others(), id, 0), undefined);
+
+  // Nor what a command wrote that ended later.
+  const ended = chat.ended('E5678');
+  assert.match(readEntry(chat.own(), ended, 0) ?? '', /E5678$/);
+  assert.match(readEntry(chat.others(), ended, 0) ?? '', /server:\n\[Your background command: exited\]$/);
+  assert.match(findInHistory(chat.others(), 'E5678'), /^Nothing/);
+  assert.equal(chat.transcript.entry(chat.own().conversation, ended)?.kind, 'user');
+  assert.deepEqual(chat.found('E5678'), []);
+  assert.equal(chat.found('Running it').length, 1);
 });
 
 test('the newest messages come oldest first, and lead further back', () => {

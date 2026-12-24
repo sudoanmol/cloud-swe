@@ -39,7 +39,7 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 - **Opening files or changes wakes a sleeping sandbox** (2026-12-03), under the cap, for a few minutes. Clients must not poll these reads.
 - **Changes are compared by Git scopes only** (2026-12-02): branch, uncommitted, or one commit. A per-turn scope would need a snapshot of every working tree at every turn.
 - **Decided, not built: one preview address per repository and port, the same for every chat** (2026-10-31), so an OAuth provider needs it once; E2B's own address differs per sandbox. A small Cloudflare Worker on the owner's domain picks the chat by a signed cookie, which is also the access check, strips it, and adds E2B's token. Rejected: numbered addresses, which need registering one by one, and a provider's shared domain. Settle first that no login of the owner's relies on cookies for the whole domain, because previews run the agent's code.
-- **Three TLA+ models cover the places where the order of steps is the risk** (2026-11-29). One is written only where a missed ordering does real harm.
+- **Five TLA+ models cover the places where the order of steps is the risk** (2026-11-29). One is written only where a missed ordering does real harm.
 
 ## GitHub
 
@@ -82,7 +82,7 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 ## Subagents
 
 - **A subagent is a chat with its own sandbox, and only the one that made it pushes** ([ANM-7](https://linear.app/anmol-hurkat/issue/ANM-7), 2026-12-03). It is in the app like any other chat, so its work can be read and stopped. The server sees to it with a token that only reads, not with an instruction. Worktrees in one sandbox were tried and dropped: every worker shared one machine.
-- **Agents may write to each other, within limits** (2026-12-23): only to chats they may see, and for 20 steps after a person's last message. Two agents that answer each other would otherwise go on until the money is gone. A report always arrives, or its parent would wait for ever.
+- **Agents may write to each other, within limits** (2026-12-23): only to chats they may see, and for 20 steps after a person's last message. Two agents that answer each other would otherwise go on until the money is gone. The end of a command that a chat started itself is no step, however many come: the agent is at work for the person, and a chat has no cap. A reminder that a command still runs is one. A report always arrives, or its parent would wait for ever.
 - **An agent sees its own family and the chats on its repository** (2026-12-23). The repository is the one the person picked. The base repository and the clones don't count, because an agent changes those itself and could let itself in anywhere. Known gap: a chat that also cloned a second repository can be read by chats on its first.
 - **Stopping or archiving a chat stops its subagents, also while it only waits for them** (2026-12-24). Their reports would start again what the person has just stopped. A subagent that has reported and that the person talks to directly goes on.
 - **An agent can look up what a summary left out** (2026-12-24): "yes this is really nice!". The server has every message anyway, and an exact error or command is what a summary loses first. It is part of `thread_read`, told in one sentence beside the summary, and meant for a detail. Loading the history again would undo the summary.
