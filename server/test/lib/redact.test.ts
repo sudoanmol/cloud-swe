@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { Credentials } from '../../src/account/credentials.ts';
 import { redactSecrets } from '../../src/lib/redact.ts';
+import { memoryDb } from '../support/fakes.ts';
 
 // Made here, so no key in this file looks real to a secret scanner.
 const letters = (length: number) => 'aB3'.repeat(length).slice(0, length);
@@ -20,6 +22,27 @@ test('a value the server knows is taken out however it is written', () => {
   // One value that starts with another leaves no tail.
   assert.equal(redactSecrets('longvalue-and-more', ['longvalue', 'longvalue-and-more']), '[redacted]');
   assert.equal(redactSecrets('port 8080 is true', ['true', '8080', '']), 'port 8080 is true');
+});
+
+test("the trace service's key is taken out, whole or alone", () => {
+  const [bearer, other] = ['plain-words-as-a-key', 'x/y+z=-of-another'];
+  const headers = `Authorization=Bearer%20${bearer},x-team = ${encodeURIComponent(other)} ,x-version=4`;
+
+  const known = new Credentials(memoryDb(), {
+    GITHUB_APP_CLIENT_ID: '',
+    GITHUB_APP_CLIENT_SECRET: '',
+    GITHUB_APP_PRIVATE_KEY: '',
+    MASTER_KEY: 'ab'.repeat(32),
+    OTEL_EXPORTER_OTLP_HEADERS: headers,
+  }).secrets();
+
+  for (const written of [headers, `it is ${bearer}`, `it is ${other}`]) {
+    const clean = redactSecrets(written, known);
+    assert.ok(clean.includes('[redacted]'), clean);
+    assert.doesNotMatch(clean, /plain-words|of-another/);
+  }
+
+  assert.equal(redactSecrets('version 4', known), 'version 4');
 });
 
 test('keys of known formats are taken out, whoever they belong to', () => {
