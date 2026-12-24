@@ -15,7 +15,8 @@ import type { AnswerSecretRequest } from '@cloud-swe/protocol/environments';
 import type { AnswerQuestionRequest } from '@cloud-swe/protocol/interaction';
 
 import { fitsModel } from '../account/models.ts';
-import { commandOutput, stopCommand } from '../commands/background-requests.ts';
+import { commandOutput, stopCommand, stopHandedOver } from '../commands/background-requests.ts';
+import { dueCommands } from '../commands/background-store.ts';
 import { reconcileCommands } from '../commands/interrupt.ts';
 import { openCommands } from '../commands/records.ts';
 import { answerSecretRequest, secretRequests } from '../environments/secret-requests.ts';
@@ -34,7 +35,7 @@ import type { Sandbox } from '../sandboxes/index.ts';
 import type { WorkspaceState } from '../sandboxes/provider.ts';
 import { releaseSession, type SessionCreation, sessionCreation } from '../sandboxes/store.ts';
 import { answerQuestion, questions } from '../tools/questions.ts';
-import { admitCancellation, dismissSubagents, executeCancellation } from './cancellation.ts';
+import { admitCancellation, dismissWork, executeCancellation } from './cancellation.ts';
 import { setUpSession } from './create.ts';
 import { events } from './events.ts';
 import { keepAlive } from './keep-alive.ts';
@@ -87,7 +88,8 @@ export class SessionController {
 
     this.keepAlive = new Job({
       name: 'keep-alive',
-      step: () => keepAlive(host, host.runner.active || openCommands(store).length > 0, changed),
+      step: () =>
+        keepAlive(host, host.runner.active || openCommands(store).length > 0 || dueCommands(store).length > 0, changed),
       everyMs: env.KEEPALIVE_INTERVAL_SECONDS * 1000,
       firstAfterMs: 0,
     });
@@ -408,7 +410,12 @@ export class SessionController {
     const { conversationId } = store.requireSession();
     const [first] = inputs.running(conversationId);
 
-    if (!first) return dismissSubagents(host);
+    if (!first) {
+      dismissWork(host);
+      queueMicrotask(() => void this.stopHandedOver());
+
+      return;
+    }
 
     const admitted = admitCancellation(host, conversationId, {
       operationId: OperationId.parse(crypto.randomUUID()),
@@ -420,6 +427,10 @@ export class SessionController {
       queueMicrotask(
         () => void executeCancellation(host, conversationId, admitted.value).finally(() => this.publish()),
       );
+  }
+
+  private stopHandedOver() {
+    return stopHandedOver(this.host, () => this.publish());
   }
 
   backgroundOutput(commandId: string, offset: number) {
@@ -445,10 +456,12 @@ export class SessionController {
 
       this.store.transaction(() => {
         this.store.changeSession({ title, archived });
-        // Their reports would take it out of the archive.
-        if (archived) dismissSubagents(this.host);
+        // What it waits for would take it out of the archive.
+        if (archived) dismissWork(this.host);
         if (model) changeModel(this.host, model);
       });
+
+      if (archived) void this.stopHandedOver();
 
       this.publish();
 

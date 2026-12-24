@@ -3,7 +3,7 @@
 import { z } from 'zod';
 
 import { MessageAttachments } from './attachments.ts';
-import { BACKGROUND_LIMITS, BackgroundCommand } from './background.ts';
+import { BackgroundCommand } from './background.ts';
 import { EnvironmentName, SecretRequest } from './environments.ts';
 import { InitialRepo, Repo } from './git.ts';
 import { Question, Todo, TODO_LIMITS } from './interaction.ts';
@@ -145,7 +145,7 @@ export const RunState = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('cancelled'), runId: RunId }),
   // The last run has ended, and another starts by itself when what it left behind is done. The chat takes a message
   // meanwhile, and cancelling this run stops what it waits for.
-  z.strictObject({ kind: z.literal('waiting'), runId: RunId, for: z.enum(['subagents']) }),
+  z.strictObject({ kind: z.literal('waiting'), runId: RunId, for: z.enum(['subagents', 'command']) }),
   // Waiting out a transient provider failure; the next attempt starts by itself.
   z.strictObject({
     kind: z.literal('retrying'),
@@ -256,8 +256,9 @@ export const Session = z.strictObject({
   secretRequests: z.array(SecretRequest).max(FOLLOW_UP_LIMIT),
   // The agent's task list, as of the conversation's current point.
   todos: z.array(Todo).max(TODO_LIMITS.tasks),
-  // The agent's running background commands plus the most recent ended ones, newest first.
-  backgroundCommands: z.array(BackgroundCommand).max(BACKGROUND_LIMITS.running + BACKGROUND_LIMITS.ended),
+  // The agent's running background commands plus the most recent ended ones, newest first. A command that a tool call
+  // handed over counts towards no limit.
+  backgroundCommands: z.array(BackgroundCommand),
   usage: SessionUsage,
   // Set while the session is archived: it leaves the main list, and is deleted for good ARCHIVE_RETENTION_DAYS later.
   // Sending it a message unarchives it.

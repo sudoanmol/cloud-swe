@@ -1,15 +1,9 @@
 import { type BackgroundCommand, BackgroundOutput } from '@cloud-swe/protocol/background';
 
 import type { ToolHost } from '../harness/tool-host.ts';
-import { failure, type Result, success } from '../lib/errors.ts';
-import {
-  backgroundCommandView,
-  backgroundOutput,
-  endCommandsOfDeletedSandbox,
-  readBackground,
-  requestStop,
-  stopBackground,
-} from './background.ts';
+import { failure, logFault, type Result, success } from '../lib/errors.ts';
+import { backgroundCommandView, listOpenBackground, readBackground } from './background-store.ts';
+import { backgroundOutput, endCommandsOfDeletedSandbox, requestStop, stopBackground } from './background.ts';
 import { outputSlice } from './output-slice.ts';
 
 // The app's background command requests. `changed` tells streams and the list row about a state one moved.
@@ -83,4 +77,17 @@ export async function stopCommand(
   changed();
 
   return success(backgroundCommandView(stopped ?? row));
+}
+
+/**
+ * Carries out the stops that ended a run or its wait asked for. One that can't be is sent again at the next look, as any
+ * stop is.
+ */
+export async function stopHandedOver(host: ToolHost, changed: () => void): Promise<void> {
+  const asked = listOpenBackground(host.store).filter(({ handedOver, record }) => handedOver && record.stoppedBy);
+
+  for (const { reason } of (await Promise.allSettled(asked.map(({ id }) => stopCommand(host, id, changed)))).filter(
+    (stopped) => stopped.status === 'rejected',
+  ))
+    logFault('A command was not stopped', reason);
 }

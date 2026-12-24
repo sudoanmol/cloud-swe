@@ -122,21 +122,28 @@ struct ThoughtRow: View {
     }
 }
 
-/// What another agent sent: a quiet row that says from whom, opening in place to the text.
+/// What another agent sent or how a command stands: a quiet row that says so, opening in place to the text.
 struct NoteRow: View {
     let note: AgentNote
     let toggle: () -> Void
 
+    private var icon: String {
+        switch note.source {
+        case .agent: "person.2"
+        case .command: "terminal"
+        }
+    }
+
     var body: some View {
         if note.text.isEmpty {
-            WorkLine(icon: "person.2", text: note.title)
+            WorkLine(icon: icon, text: note.title)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
         } else {
             VStack(alignment: .leading, spacing: DSSpacing.sm) {
                 DisclosureButton(isExpanded: note.isExpanded, hint: "the text", toggle: toggle) {
                     HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
-                        WorkLine(icon: "person.2", text: note.title)
+                        WorkLine(icon: icon, text: note.title)
                         DisclosureChevron(isExpanded: note.isExpanded)
                     }
                 }

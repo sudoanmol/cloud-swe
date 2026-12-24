@@ -82,7 +82,7 @@ Run the last after changing `prompts/environment.md` or the `request_network_sec
 
 ## Models
 
-`specs/` holds four TLA+ models, where the wrong order of steps does real harm: `SandboxCap` (the cap), `Commands` (a command runs at most once), `Inputs` (no message or answer is lost) and `Delegation` (what chats send each other arrives once). `bun run verify` tries every order. The `formal-verification` skill teaches how to read and write one.
+`specs/` holds five TLA+ models, where the wrong order of steps does real harm: `SandboxCap` (the cap), `Commands` (a command runs at most once), `Inputs` (no message or answer is lost), `Delegation` (what chats send each other arrives once) and `Wakes` (a command that goes on after its call wakes the agent once). `bun run verify` tries every order. The `formal-verification` skill teaches how to read and write one.
 
 - **Changed a file a model lists?** Re-read the model. If a step, its order or a guard changed, change the model too. If not, update its "Last confirmed" line and say why. `bun scripts/verify-drift.mjs main` reminds you; it can't tell whether you did the reading.
 - **`Model.cfg` must pass.** Each `Model.Switch.cfg` brings back one bug or assumption and must fail, which shows the check works. A new fix gets its own, and a test that replays the steps against the real code.

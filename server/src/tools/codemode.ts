@@ -300,7 +300,13 @@ async function run(host: ScriptHost, code: string, call: ToolCallContext): Promi
     trace.toolStarted(nested, name, args);
 
     const asked = { type: 'toolCall' as const, id: nested.callId, name, arguments: args };
-    const result = await runCall(tool, asked, { ...call, ref: nested, signal, progress: () => {} });
+    const result = await runCall(tool, asked, {
+      ...call,
+      ref: nested,
+      inScript: true,
+      signal,
+      progress: () => {},
+    });
 
     trace.toolEnded(nested, result);
     // One that was stopped didn't fail: it may have done part of its work.

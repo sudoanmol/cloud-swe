@@ -2,7 +2,7 @@ import type { Session } from '@cloud-swe/protocol';
 
 import { type CommandsHost, commandRunState } from '../commands/interrupt.ts';
 import type { Inputs } from '../harness/inputs.ts';
-import { subagents } from '../harness/threads.ts';
+import { waitsFor } from '../harness/threads.ts';
 
 export type RunHost = CommandsHost & { inputs: Inputs };
 
@@ -42,9 +42,9 @@ function modelRun(host: RunHost, conversation: number): Session['run'] {
 
   if (status === 'cancelled') return { kind: 'cancelled', runId };
 
-  return subagents(host.store.db, host.store.id).some(({ owesReport }) => owesReport)
-    ? { kind: 'waiting', runId, for: 'subagents' }
-    : { kind: 'completed', runId };
+  const reason = waitsFor(host.store.db, host.store.id);
+
+  return reason ? { kind: 'waiting', runId, for: reason } : { kind: 'completed', runId };
 }
 
 /** The conversation's run. A command that the sandbox can't account for comes first: every conversation shares it. */

@@ -18,9 +18,11 @@ Every route except sign-in needs `Authorization: Bearer <token>`. JSON bodies ar
 ## What a value means
 
 - **`title`** is the first message's first line until a model writes a better one, a few seconds later. A rename always wins.
+- **`run.kind` `waiting`** means that the run ended and the next starts by itself. `for` says after what: `subagents` that owe a report, or a `command` that wakes the agent when it ends, and every 30 minutes until then. The chat takes messages like an idle one.
+- **A user message without `sent`** is an answer to a question or a secret request, or was written by the server or another agent. The first line of those says which: `[Your background command <id>: <state> after <time>]`, `[Report of your subagent <session> ("<title>")]`, `[Task from session <session> ("<title>")]` or `[From session <session> ("<title>")]: `.
 - **`updatedAt`** is the time of the newest message, or of the last rewind.
 - **`workspace.state`** comes from the provider and can be 15 seconds old. `unreachable` doesn't mean stopped.
-- **`backgroundCommands[].checkedAt`** says when the server last looked. After a run nothing looks, so one can read `running` with an old time. Reading its output looks, and keeps a running sandbox awake. A stop for a sleeping sandbox answers `running` with `stopping: true` and happens when it wakes.
+- **`backgroundCommands[].checkedAt`** says when the server last looked. After a run nothing looks, unless the chat is `waiting` for a `command`, so one can read `running` with an old time. Reading its output looks, and keeps a running sandbox awake. A stop for a sleeping sandbox answers `running` with `stopping: true` and happens when it wakes.
 - **Files and changes** wake a sleeping sandbox and keep it awake for some minutes after each read. Read when the person opens or refreshes a view, never on a timer. No run starts. When `truncated`, the totals count only what was read, and a null patch means left out, not empty.
 - **A network secret's value** never comes back, nor its placeholder. Environment changes don't come over the stream: read `GET /v1/environments` again.
 - **An MCP server** is replaced whole by a `PUT`, key and sign-in included. Its key, path and arguments never come back. `POST /v1/mcp/servers/:name/test` connects to it, and may take 20 seconds. The answer `sign_in` holds a page to open in a browser, good for 10 minutes; test again afterwards.

@@ -29,8 +29,11 @@ export type Thread = {
   owesReport: boolean;
 };
 
-/** `task` and `message` are an agent's own words, and `report` is the server's word that a task has ended. */
-type Kind = 'task' | 'message' | 'report';
+/**
+ * `task` and `message` are an agent's own words, and `report` is the server's word that a task has ended. `command` is
+ * its word on a command that a chat waits for, which comes from the chat itself.
+ */
+type Kind = 'task' | 'message' | 'report' | 'command';
 
 export type Delivery = {
   id: number;
@@ -149,14 +152,16 @@ type Outgoing = {
   mode: Delivery['mode'];
   text: string;
   call: CallRef | null;
+  command?: string;
 };
 
-function write(db: StateDb, { operationId, from, to, kind, mode, text, call }: Outgoing) {
+function write(db: StateDb, { operationId, from, to, kind, mode, text, call, command }: Outgoing) {
   db.sql
     .query(
       `INSERT INTO thread_deliveries
-         (operation_id, from_session_id, to_session_id, kind, mode, hop_count, text, call_entry_id, call_id, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+         (operation_id, from_session_id, to_session_id, kind, mode, hop_count, text, call_entry_id, call_id,
+          command_id, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
     )
     .run(
       operationId,
@@ -168,6 +173,7 @@ function write(db: StateDb, { operationId, from, to, kind, mode, text, call }: O
       text,
       call?.entryId ?? null,
       call?.callId ?? null,
+      command ?? null,
       new Date().toISOString(),
     );
 }
@@ -203,7 +209,7 @@ export function send(db: StateDb, message: Outgoing & { kind: 'task' | 'message'
 
 type DeliveryRow = Omit<Delivery, 'operationId' | 'isAwaited'> & { operation_id: string; awaited: number };
 
-// The result of the call that waited for a report.
+// The result of the call that waited for a report, or that reads a command's output.
 const RESULT = `SELECT 1 FROM entries WHERE entries.session_id = to_session_id AND entries.kind = 'tool_result'
   AND entries.assistant_entry_id = call_entry_id AND ${answers('call_id')}`;
 
@@ -220,7 +226,7 @@ export function arriving(db: StateDb, to: string): Delivery[] {
     return db.sql
       .query<DeliveryRow, [string]>(
         `SELECT id, operation_id, from_session_id AS "from", kind, mode, hop_count AS hops, text,
-           kind = 'report' AND call_id IS NOT NULL AND NOT EXISTS (${RESULT}) AS awaited
+           kind IN ('report', 'command') AND call_id IS NOT NULL AND NOT EXISTS (${RESULT}) AS awaited
          FROM thread_deliveries WHERE to_session_id = ? AND status = 'pending' ORDER BY id`,
       )
       .all(to)
@@ -260,7 +266,7 @@ function awaitingCall(db: StateDb, child: string): CallRef | null {
 }
 
 /** How a run ended, in a report. */
-function ending(run: Input | undefined): string {
+function endingOf(run: Input | undefined): string {
   if (run?.status === 'failed') return `failed: ${run.error?.message ?? 'unknown reason'}`;
 
   return run?.status === 'cancelled' ? 'stopped by the user' : 'done';
@@ -273,7 +279,11 @@ export const disown = (db: StateDb, { entryId, callId }: CallRef) =>
     .run(entryId, callId);
 
 /** What `taskEnded` says of a run's end. */
-function outcome({ inputs, transcript }: Host, conversation: number): string {
+function outcome(
+  { inputs, transcript }: Host,
+  conversation: number,
+  ending = endingOf(inputs.lastPlaced(conversation)),
+): string {
   const answer = transcript.newest(conversation, 'assistant');
   const text = answer?.kind === 'assistant' ? messageText(answer.message.content).trim() : '';
   const isLong = text.length > REPORT_CHARS;
@@ -282,21 +292,22 @@ function outcome({ inputs, transcript }: Host, conversation: number): string {
     ? `Its last message:\n${cutText(text, REPORT_CHARS)}${isLong ? '\n[… cut: read the rest with thread_read]' : ''}`
     : '';
 
-  return [`State: ${ending(inputs.lastPlaced(conversation))}`, said].filter(Boolean).join('\n\n');
+  return [`State: ${ending}`, said].filter(Boolean).join('\n\n');
 }
 
 /**
  * Reports to the parent when a subagent's task has ended, and returns the parent then. Part of the write that ends a run.
- * Not while another run is sure to come: for the next message, or because a subagent of its own still owes a report.
+ * Not while another run is sure to come: for the next message, for a command that is to wake it, or because a subagent
+ * of its own still owes a report. `ending` says how it ended when that is not how its last run did.
  */
-export function taskEnded(host: Host): string | undefined {
+export function taskEnded(host: Host, ending?: string): string | undefined {
   const { store, inputs } = host;
   const { db, id } = store;
   const { conversationId } = store.requireSession();
   const child = thread(db, id);
 
   if (!child?.parent || !child.owesReport || inputs.running(conversationId).length > 0) return undefined;
-  if (arriving(db, id).length > 0 || subagents(db, id).some(({ owesReport }) => owesReport)) return undefined;
+  if (arriving(db, id).length > 0 || waitsFor(db, id)) return undefined;
 
   write(db, {
     operationId: OperationId.parse(crypto.randomUUID()),
@@ -304,13 +315,66 @@ export function taskEnded(host: Host): string | undefined {
     to: child.parent,
     kind: 'report',
     mode: 'steer',
-    text: outcome(host, conversationId),
+    text: outcome(host, conversationId, ending),
     call: awaitingCall(db, id),
   });
   db.sql.query('UPDATE sessions SET owes_report = 0 WHERE id = ?').run(id);
 
   return child.parent;
 }
+
+/** What starts a chat's next run by itself: a subagent's report, or a command that is to wake it. */
+export function waitsFor(db: StateDb, id: string): 'subagents' | 'command' | undefined {
+  if (subagents(db, id).some(({ owesReport }) => owesReport)) return 'subagents';
+
+  const isOwed = db.sql
+    .query("SELECT 1 FROM background_commands WHERE session_id = ? AND record ->> 'wakeAt' IS NOT NULL")
+    .get(id);
+
+  if (isOwed) return 'command';
+
+  // The moment between the end of either and the run it starts.
+  const row = db.sql
+    .query<{ kind: Kind }, [string]>(
+      `SELECT kind FROM thread_deliveries
+       WHERE to_session_id = ? AND status = 'pending' AND kind IN ('report', 'command') LIMIT 1`,
+    )
+    .get(id);
+
+  if (!row) return undefined;
+
+  return row.kind === 'report' ? 'subagents' : 'command';
+}
+
+/** Whether a chat may still be woken after so many more steps. Each counts as one without a person. */
+export const mayWake = (db: StateDb, id: string, stepsBefore = 0): boolean => hopsOf(db, id) + stepsBefore < MAX_HOPS;
+
+/** Has a chat told of a command, in place of what is on its way about it. A call that reads the command comes first. */
+export function wake(db: StateDb, id: string, command: string, text: string, reader: CallRef | null) {
+  db.transaction(() => {
+    unwake(db, id, command);
+    const operationId = OperationId.parse(crypto.randomUUID());
+    write(db, { operationId, from: id, to: id, kind: 'command', mode: 'steer', text, call: reader, command });
+  });
+}
+
+/** Takes back what is on its way to a chat about a command. Returns whether there was something. */
+export const unwake = (db: StateDb, id: string, command: string): boolean =>
+  db.sql
+    .query(
+      `UPDATE thread_deliveries SET status = 'dropped'
+       WHERE to_session_id = ? AND command_id = ? AND status = 'pending'`,
+    )
+    .run(id, command).changes > 0;
+
+/** A call reads the command, and tells the agent of its end itself: what is on its way waits for the call's result. */
+export const awaitWake = (db: StateDb, id: string, command: string, { entryId, callId }: CallRef) =>
+  db.sql
+    .query(
+      `UPDATE thread_deliveries SET call_entry_id = ?, call_id = ?
+       WHERE to_session_id = ? AND command_id = ? AND status = 'pending'`,
+    )
+    .run(entryId, callId, id, command);
 
 /** Puts a new chat under the one whose agent made it. It sees the chats its parent sees, and can't push. */
 export function adopt(db: StateDb, id: string, parent: string, role: string) {

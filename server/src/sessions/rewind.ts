@@ -1,9 +1,11 @@
 import { RewindReceipt, type RewindRequest, type Session } from '@cloud-swe/protocol';
 
+import { dismissCommands } from '../commands/wakes.ts';
 import { secretRequests } from '../environments/secret-requests.ts';
 import { isResult } from '../harness/entries.ts';
 import { requestsWorking } from '../harness/follow-ups.ts';
 import { RewindOperation } from '../harness/session-store.ts';
+import { taskEnded } from '../harness/threads.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
 import { questions } from '../tools/questions.ts';
 import { stopSubagents } from './cancellation.ts';
@@ -80,8 +82,11 @@ export function rewind(host: SessionHost, conversation: number, request: RewindR
     questions.dropCut(store, cut);
     secretRequests.dropCut(store, cut);
     transcript.forget(cut);
-    // The agent no longer knows of the subagents it made there.
+    // The agent no longer knows of the subagents it made there, nor of the commands it was to be woken for.
     stopSubagents(host, first.createdAt);
+    dismissCommands(host, { since: first.createdAt, stops: false });
+    const parent = taskEnded(host, 'stopped by the user');
+    if (parent) host.threads.arrived(parent);
 
     return success(RewindReceipt.parse(operation.receipt));
   });

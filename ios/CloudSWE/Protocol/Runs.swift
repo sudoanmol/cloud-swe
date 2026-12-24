@@ -16,6 +16,8 @@ nonisolated enum RunFailureCode: String, Hashable, Sendable, Codable {
 /// What a chat waits for after its run has ended.
 nonisolated enum WaitReason: String, Hashable, Sendable, Codable {
     case subagents
+    /// A command that went on in the background.
+    case command
 }
 
 /// The active conversation's run: the oldest running input, or the last admitted input's outcome when none is pending.

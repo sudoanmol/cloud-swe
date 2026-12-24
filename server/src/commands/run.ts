@@ -6,15 +6,19 @@ import type { Diagnostic } from '../harness/entries.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import type { ToolCallContext } from '../harness/tools.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
+import { handOver } from './background.ts';
 import { hasUnresolvedCommands } from './interrupt.ts';
-import { CommandOperation, moveCommand, pollCommand, readCommand, saveCommand } from './records.ts';
+import { CommandOperation, lastReport, moveCommand, pollCommand, readCommand, saveCommand } from './records.ts';
 import { lostReason, prepared, UNRESOLVED } from './state.ts';
 import { ShellInput, type ShellProgress, supervisorCommand } from './supervisor.ts';
+import { awaitSteer } from './wakes.ts';
 
 /** How a command ended: what its supervisor last reported, or why nobody knows. `progress` is the last report seen. */
 export type CommandEnd =
-  | { progress: Extract<ShellProgress, { kind: 'exited' }>; failure?: undefined }
-  | { progress: ShellProgress | undefined; failure: string };
+  /** It takes long, and goes on as the background command `id`. */
+  | { progress: ShellProgress | undefined; handedOver: { id: string; wakes: boolean }; failure?: undefined }
+  | { progress: Extract<ShellProgress, { kind: 'exited' }>; handedOver?: undefined; failure?: undefined }
+  | { progress: ShellProgress | undefined; handedOver?: undefined; failure: string };
 
 type Watch = { warn: (diagnostic: Diagnostic) => void; onProgress: (progress: ShellProgress) => void };
 
@@ -39,6 +43,8 @@ async function prepare(
     messageOperationId: call.operationId,
     runId: call.runId,
     intent,
+    startedAt: new Date().toISOString(),
+    handedOver: null,
   });
 
   saveCommand(host.store, operation);
@@ -47,16 +53,28 @@ async function prepare(
   return { operation, envPath };
 }
 
+/** What a command that is no longer waited for says to its call. `last` is what was last seen of it. */
+function endOf(host: ToolHost, operation: CommandOperation, last?: ShellProgress): CommandEnd {
+  const { record, handedOver } = operation;
+  const report = lastReport(host, operation);
+
+  if (handedOver) return { progress: report, handedOver: { ...handedOver, id: record.identity.operationId } };
+  if (report?.kind === 'exited') return { progress: report };
+
+  return { progress: last, failure: record.kind === 'lost' ? lostReason(record) : UNRESOLVED };
+}
+
 /**
- * Runs a tool call's command to its end. The call that comes again after a restart finds the job it started and waits
- * for that: the command itself is never sent twice. Throws only when the call is aborted.
+ * Runs a tool call's command to its end. With `waitMs` it goes on in the background after that time, or once a message
+ * of the person's waits for the call to return. The call that comes again after a restart finds the job it started and waits for that: the command itself is never sent twice. Throws only
+ * when the call is aborted.
  */
 export async function runCommand(
   host: ToolHost,
   sandbox: Sandbox,
   input: ShellInput,
   call: ToolCallContext,
-  { warn, onProgress }: Watch,
+  { waitMs, warn, onProgress }: Watch & { waitMs?: number },
 ): Promise<CommandEnd> {
   // Read back from a saved command, the input has its keys in the schema's order.
   const intent = encode(ShellInput, input);
@@ -78,31 +96,37 @@ export async function runCommand(
     }
   }
 
+  // A command without a timeout runs until it exits or its heartbeat stops.
+  const limitMs = input.timeoutSeconds === undefined ? Infinity : input.timeoutSeconds * 1000 + 15_000;
   let last: ShellProgress | undefined;
 
+  const ended = pollCommand(host, sandbox, operation, {
+    every: '500 millis',
+    deadline: Number.isFinite(limitMs) ? limitMs : undefined,
+    onProgress(seen) {
+      last = seen;
+      onProgress(seen);
+    },
+  }).pipe(Effect.map((result) => result.operation));
+
+  const waited =
+    waitMs === undefined
+      ? ended
+      : awaitSteer(host).pipe(
+          Effect.timeoutOption(waitMs),
+          Effect.map(() => handOver(host, call, last)),
+          (over) => Effect.raceFirst(ended, over),
+        );
+
   try {
-    const { operation: settled, progress } = await Effect.runPromise(
-      pollCommand(host, sandbox, operation, {
-        every: '500 millis',
-        // A command without a timeout runs until it exits or its heartbeat stops.
-        deadline: input.timeoutSeconds === undefined ? undefined : input.timeoutSeconds * 1000 + 15_000,
-        onProgress(seen) {
-          last = seen;
-          onProgress(seen);
-        },
-      }),
-      { signal: call.signal },
-    );
+    const settled = await Effect.runPromise(waited, { signal: call.signal });
 
-    if (progress?.kind === 'exited') return { progress };
-
-    return { progress: last, failure: settled.record.kind === 'lost' ? lostReason(settled.record) : UNRESOLVED };
+    return endOf(host, settled, last);
   } catch (error) {
     // Aborted, the command is still known: a cancel marks the record itself (interrupt.ts), and after a stop of the
     // server the call that runs again finds the job.
     if (call.signal.aborted) throw error;
-    moveCommand(host, call.ref, { kind: 'unresolved' });
 
-    return { progress: last, failure: UNRESOLVED };
+    return endOf(host, moveCommand(host, call.ref, { kind: 'unresolved' }), last);
   }
 }

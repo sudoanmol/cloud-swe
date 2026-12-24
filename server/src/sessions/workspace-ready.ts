@@ -60,8 +60,8 @@ async function replaceWorkspace(host: ToolHost, session: StoredSession) {
   );
 
   store.rebindWorkspace(replaced.id, sandboxReplacedNotice(repos, background));
-  // The new sandbox has none of the old one's processes, background commands included.
-  endCommandsOfDeletedSandbox(host);
+  // The new sandbox has none of the old one's processes, background commands included. The notice says so.
+  endCommandsOfDeletedSandbox(host, true);
 
   return undefined;
 }

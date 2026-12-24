@@ -255,6 +255,20 @@ struct TranscriptLayoutTests {
         #expect(TranscriptLayout.rows(entries: [typed]).allSatisfy { if case .note = $0.content { false } else { true } })
     }
 
+    @Test func aCommandThatWakesTheAgentIsAQuietRowThatOpens() {
+        let note = { (message: String) in AgentNote(message: message).map { [$0.title, $0.text] } }
+        let text = "~~~~\nuv run train.py --epochs 12\n\nepoch 7/12  loss 0.4127\nepoch 8/12  loss 0.3981\n~~~~"
+        #expect(note(S.commandNote("exited with code 0", "41 min")) == ["Command finished after 41 min", text])
+        #expect(note(S.commandNote("exited with code 2", "90 s")) == ["Command exited with code 2 after 90 s", text])
+        #expect(
+            note(S.commandNote("running", "30 min", advice: S.commandAdvice)) == ["Command still running after 30 min", text])
+        let id = "5e0f2c1a-7d3b-4a86-9c55-0b1d2e3f4a5b"
+        #expect(
+            note("[Your background command \(id): exited with code 0 after 3 min]\n\nCommand: sleep 180\n\nIt has written nothing.")
+                == ["Command finished after 3 min", "~~~~\nsleep 180\n\nIt has written nothing.\n~~~~"])
+        #expect(AgentNote(message: S.commandNote("exited with code 0", "41 min"))?.source == .command)
+    }
+
     @Test func showsAnAnswerAsQuestionAndAnswerPairs() {
         let answers = rows(S.flakySession, S.flakyEntries).compactMap { row -> [QuestionAnswers.Pair]? in
             if case .answers(let pairs) = row { pairs } else { nil }

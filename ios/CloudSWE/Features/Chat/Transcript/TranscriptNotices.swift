@@ -14,7 +14,11 @@ struct StatusLineView: View {
         case .checking:
             live("Checking the sandbox…")
         case .waiting(let reason):
-            live(reason.known == .subagents ? "Waiting for its subagents" : "Waiting")
+            switch reason.known {
+            case .subagents: live("Waiting for its subagents")
+            case .command: live("Waiting for a command")
+            case nil: live("Waiting")
+            }
         case .compacting:
             live("Summarising earlier messages to make room")
         case .retrying(let code, let at):

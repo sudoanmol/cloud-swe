@@ -1,5 +1,5 @@
 import type { Credentials } from '../account/credentials.ts';
-import { commandReconciler } from '../commands/interrupt.ts';
+import { commandReconciler } from '../commands/reconciler.ts';
 import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { secretValues } from '../environments/environments.ts';

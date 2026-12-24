@@ -249,12 +249,13 @@ export const MIGRATIONS = [
     operation_id TEXT NOT NULL UNIQUE,
     from_session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
     to_session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK (kind IN ('task', 'message', 'report')),
+    kind TEXT NOT NULL CHECK (kind IN ('task', 'message', 'report', 'command')),
     mode TEXT NOT NULL CHECK (mode IN ('steer', 'followUp')),
     hop_count INTEGER NOT NULL,
     text TEXT NOT NULL,
     call_entry_id INTEGER,
     call_id TEXT,
+    command_id TEXT,
     status TEXT NOT NULL CHECK (status IN ('pending', 'delivered', 'dropped')),
     created_at TEXT NOT NULL
   ) STRICT;

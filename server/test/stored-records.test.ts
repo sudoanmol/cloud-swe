@@ -65,6 +65,8 @@ test('remote progress and persisted intent retain identity, bounded output and c
       messageOperationId: identity.operationId,
       runId: identity.workspaceId,
       intent: '{"command":"pwd"}',
+      startedAt: new Date(0).toISOString(),
+      handedOver: null,
     }).success,
   );
 });

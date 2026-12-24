@@ -94,6 +94,8 @@ const Env = z.object({
   MCP_CONNECT_MS: positive(10_000),
   MCP_CALL_MS: positive(120_000),
   BACKGROUND_START_WAIT_MS: positive(5_000),
+  // How often an agent is told that a command it waits for still runs.
+  COMMAND_REMIND_MS: positive(1_800_000),
   SIGN_IN_CODE_TTL_SECONDS: positive(60),
   DELIVERY_INTERVAL_MS: positive(15_000),
   SSE_HEARTBEAT_MS: positive(15_000),

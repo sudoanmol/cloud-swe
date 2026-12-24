@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ConversationId, SessionId, Timestamp } from './primitives.ts';
 
 export const BACKGROUND_LIMITS = {
-  // Running at once in one session; another start is refused.
+  // Running at once in one session; another start is refused. A command that goes on after its call is always taken.
   running: 8,
   // Ended commands a session keeps; the oldest goes when another ends.
   ended: 20,
@@ -27,9 +27,10 @@ const common = {
 };
 
 /**
- * A command the agent started with `bash_background`. The server learns of a change only when something reads the
- * sandbox: the agent's tools, an output read or a stop, or a keep-alive tick during a run. A sleeping sandbox freezes
- * its commands, so one stays `running` while the sandbox is `stopped`.
+ * A command that runs without a tool call: the agent started it with `bash_background`, or its `bash` call returned
+ * before it ended. The server looks every few seconds at one the agent is to be woken for. Of another it learns only
+ * when something reads the sandbox: the agent's tools, an output read or a stop, or a keep-alive tick during a run. A
+ * sleeping sandbox freezes its commands, so one stays `running` while the sandbox is `stopped`.
  */
 export const BackgroundCommand = z.discriminatedUnion('state', [
   // Saved, and not yet seen running in the sandbox.

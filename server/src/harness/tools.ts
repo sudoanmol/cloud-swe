@@ -27,6 +27,8 @@ export type ToolCallContext = {
   /** The run the call belongs to, and its first message. */
   runId: string;
   operationId: string;
+  /** Whether a script makes the call. What it starts ends with the script. */
+  inScript?: boolean;
   /** Aborted when the run is stopped, or the server. */
   signal: AbortSignal;
   /** Shows what the call has done so far. */

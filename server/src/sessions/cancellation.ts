@@ -1,14 +1,18 @@
 import { type CancelRunRequest, CancelRunResponse } from '@cloud-swe/protocol';
 
+import { stopHandedOver } from '../commands/background-requests.ts';
 import { interruptCommands } from '../commands/interrupt.ts';
+import { dismissCommands } from '../commands/wakes.ts';
 import { sameRequest } from '../db/state.ts';
 import type { Input } from '../harness/inputs.ts';
 import { CancelOperation } from '../harness/session-store.ts';
-import { closeTask, subagents } from '../harness/threads.ts';
+import { closeTask, subagents, taskEnded } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { failure, logFault, type Result, success } from '../lib/errors.ts';
 import { type RunHost, runState } from './run-state.ts';
 import type { SessionHost } from './session-host.ts';
+
+type Dismissing = RunHost & Pick<ToolHost, 'threads' | 'transcript'>;
 
 /** The messages a cancellation of the run `runId` ends: a waiting one alone, or the run with everything behind it. */
 export function cancellationScope(host: RunHost, conversation: number, runId: string): Input[] | undefined {
@@ -19,7 +23,7 @@ export function cancellationScope(host: RunHost, conversation: number, runId: st
 
   if (waiting) return [waiting];
   if (running.some((input) => input.runId === runId)) return [...running, ...queued];
-  // The run has ended, but a command of it may still be going on, or its subagents.
+  // The run has ended, but a command of it may still be going on, or what the chat waits for.
   const run = runState(host, conversation);
   let ended: Input | undefined;
   if (run.kind === 'uncertain' && run.runId === runId) ended = inputs.find(run.operationId);
@@ -30,11 +34,11 @@ export function cancellationScope(host: RunHost, conversation: number, runId: st
 
 /**
  * Saves a cancellation, or finds the one the operation ID names, as one write. The messages waiting end with it, and with
- * a run its subagents, or their reports would start it again. A new one is for the session's active conversation; a repeat
+ * a run its subagents and the commands it is to be woken for, or they would start it again. A new one is for the session's active conversation; a repeat
  * is the same only in the one it was first sent to.
  */
 export function admitCancellation(
-  host: RunHost & Pick<ToolHost, 'threads' | 'transcript'>,
+  host: Dismissing,
   conversation: number,
   request: CancelRunRequest,
 ): Result<CancelOperation> {
@@ -93,7 +97,7 @@ export function admitCancellation(
         if (kept !== null)
           transcript.append(conversation, { kind: 'notice', notice: { text: kept, source: 'withdrawn' } });
 
-    if (scope.length > queued.length) dismissSubagents(host);
+    if (scope.length > queued.length) dismissWork(host);
 
     return success(operation);
   });
@@ -112,16 +116,33 @@ export function stopSubagents({ store, threads }: Pick<ToolHost, 'store' | 'thre
   });
 }
 
-/** Stops the session's subagents with it, and tells its agent, which would wait for them. */
-export function dismissSubagents(host: Pick<ToolHost, 'store' | 'threads' | 'transcript'>) {
+/**
+ * Ends what would start the session again after a stop: its subagents, and the commands it is to be woken for. Those a
+ * call handed over are to stop, which `stopHandedOver` carries out. The agent is told, or it would wait for them. So is
+ * the parent of a subagent that only waited: no end of a run reports that. Called inside a transaction.
+ */
+export function dismissWork(host: Dismissing) {
+  const { store, threads, transcript } = host;
   const stopped = stopSubagents(host);
+  const commands = dismissCommands(host, { stops: true });
 
-  if (stopped.length === 0) return;
-  const text = `The user stopped your work, and with it your subagents. No report comes from ${stopped.join(', ')}: \`thread_read\` shows how far they got.`;
-  host.transcript.append(host.store.requireSession().conversationId, {
-    kind: 'notice',
-    notice: { text, source: 'withdrawn' },
-  });
+  const lost = [
+    ...(stopped.length > 0
+      ? [`No report comes from the subagents ${stopped.join(', ')}: \`thread_read\` shows how far they got.`]
+      : []),
+    ...(commands.length > 0
+      ? [`You are not woken for the background commands ${commands.join(', ')}: \`bash_output\` shows how they stand.`]
+      : []),
+  ];
+
+  if (lost.length > 0)
+    transcript.append(store.requireSession().conversationId, {
+      kind: 'notice',
+      notice: { text: `The user stopped your work. ${lost.join(' ')}`, source: 'withdrawn' },
+    });
+
+  const parent = taskEnded(host, 'stopped by the user');
+  if (parent) threads.arrived(parent);
 }
 
 /** Stops the run a saved cancellation covers, and the commands it started. It can take as long as a tool takes to stop. */
@@ -138,6 +159,8 @@ export async function executeCancellation(
     const ended = await interruptCommands(host, 'user', ({ messageOperationId }) => covers(messageOperationId));
 
     if (!ended) return failure('cancel_unconfirmed');
+    // The caller publishes what became of them.
+    await stopHandedOver(host, () => {});
   } catch (error) {
     logFault('Cancellation failed', error);
 

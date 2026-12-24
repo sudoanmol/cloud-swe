@@ -1,4 +1,4 @@
-import { OperationId, RunId, ToolCallId } from '@cloud-swe/protocol';
+import { OperationId, RunId, Timestamp, ToolCallId } from '@cloud-swe/protocol';
 import { type Duration, Effect, Schedule } from 'effect';
 import { z } from 'zod';
 
@@ -28,6 +28,9 @@ export const CommandOperation = z.strictObject({
   messageOperationId: OperationId,
   runId: RunId,
   intent: z.string().max(100_000),
+  startedAt: Timestamp,
+  /** Set once it goes on as a background command. `wakes`: the agent was told that it is woken when it ends. */
+  handedOver: z.strictObject({ wakes: z.boolean() }).nullable(),
 });
 
 export type CommandOperation = z.infer<typeof CommandOperation>;
@@ -38,7 +41,7 @@ export type OpenCommandOperation = CommandOperation & { record: OpenRecord };
 const READ_BACKOFF = Schedule.min([Schedule.exponential('200 millis'), Schedule.spaced('5 seconds')]);
 
 export function isOpen(operation: CommandOperation): operation is OpenCommandOperation {
-  return isOpenRecord(operation.record);
+  return operation.handedOver === null && isOpenRecord(operation.record);
 }
 
 const CALL = 'session_id = ? AND assistant_entry_id = ? AND tool_call_id = ?';
@@ -48,7 +51,7 @@ export function readCommand(store: SessionStore, { entryId, callId }: CallRef): 
   return store.db.record(CommandOperation, `SELECT record FROM commands WHERE ${CALL}`, store.id, entryId, callId);
 }
 
-/** `ended` is the supervisor's last report of a command that exited. */
+/** `ended` is the supervisor's last report of a command that exited or was handed over. */
 export function saveCommand(store: SessionStore, operation: CommandOperation, ended?: ShellProgress) {
   store.db.sql
     .query(
@@ -88,6 +91,7 @@ export function moveCommand(
     const current = readCommand(store, call);
 
     if (!current) throw new Error('Missing command');
+    if (!isOpen(current)) return current;
     const record = transition(current.record, event);
 
     if (record === current.record) return current;
@@ -98,15 +102,13 @@ export function moveCommand(
   });
 }
 
-/** The supervisor's last report, kept whole when the command ended, so a call run again answers what the first run did. */
-function completedProgress({ store }: ToolHost, operation: CommandOperation): ShellProgress {
+/** The supervisor's last report, kept whole when the call had its answer, so one run again answers what the first did. */
+export function lastReport({ store }: Pick<ToolHost, 'store'>, { call }: CommandOperation): ShellProgress | undefined {
   const row = store.db.sql
     .query<{ ended: string | null }, [string, number, string]>(`SELECT ended FROM commands WHERE ${CALL}`)
-    .get(store.id, operation.call.entryId, operation.call.callId);
+    .get(store.id, call.entryId, call.callId);
 
-  if (!row?.ended) throw new Error('Command is not terminal');
-
-  return decode(ShellProgress, row.ended);
+  return row?.ended ? decode(ShellProgress, row.ended) : undefined;
 }
 
 export async function writeCancelMarker(sandbox: Sandbox, identity: CommandRecord['identity']) {
@@ -216,9 +218,7 @@ async function reconcileCommand(
   limits: ProgressLimits,
   reachedAt: number,
 ): Promise<{ operation: CommandOperation; progress: ShellProgress | null }> {
-  if (operation.record.kind === 'exited') return { operation, progress: completedProgress(host, operation) };
-
-  if (!isOpen(operation)) return { operation, progress: null };
+  if (!isOpen(operation)) return { operation, progress: lastReport(host, operation) ?? null };
   const prove = operation.record.stoppedBy ? 'never' : 'silence';
   const seen = await look(host, sandbox, operation.record, limits, { reachedAt, prove });
 

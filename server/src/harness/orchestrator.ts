@@ -57,6 +57,8 @@ export function incoming(host: Pick<ToolHost, 'store'>, { from, kind, text: said
       return `[From session ${sender}]: ${said}`;
     case 'report':
       return `[Report of your subagent ${sender}]\n\n${said}`;
+    case 'command':
+      return said;
   }
 }
 

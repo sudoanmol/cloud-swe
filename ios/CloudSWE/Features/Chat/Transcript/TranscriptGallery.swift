@@ -71,6 +71,11 @@ extension GalleryCatalog {
                 GalleryChat(
                     S.darkSession(run: .waiting(.init(runId: "run-dark", for: Open(.subagents)))), S.darkEntries())
             },
+            GalleryEntry("chat", state: "waiting-command") {
+                GalleryChat(
+                    S.commandSession(run: .waiting(.init(runId: "run-train", for: Open(.command)))), S.commandEntries,
+                    expanded: ["u-4"])
+            },
             GalleryEntry("chat", state: "compacting") {
                 GalleryChat(S.retrySession(compaction: CompactionState()), S.retryEntries())
             },

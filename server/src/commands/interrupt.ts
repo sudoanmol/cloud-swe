@@ -2,7 +2,6 @@ import type { Session } from '@cloud-swe/protocol';
 import { Effect } from 'effect';
 
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
-import { Job } from '../lib/job.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import {
   type CommandOperation,
@@ -89,23 +88,3 @@ export function commandRunState(host: CommandsHost): Session['run'] | undefined 
     }
   );
 }
-
-/**
- * Stops the commands no tool call waits for, so no read route has to. It keeps checking while a command is open: one
- * that is waited for stays open. Nothing else tells of a command it closes, so `changed` does.
- */
-export const commandReconciler = (env: ToolHost['env'], host: () => ToolHost, changed: () => void) =>
-  new Job({
-    name: 'command-reconciler',
-    async step() {
-      const { store } = host();
-      const before = openCommands(store).length;
-      await reconcileCommands(host());
-      const open = openCommands(store).length;
-
-      if (open !== before) changed();
-
-      return open > 0;
-    },
-    everyMs: env.COMMAND_RECONCILE_MS,
-  });

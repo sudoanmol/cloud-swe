@@ -167,6 +167,8 @@ test('a finished command replayed after a restart answers with the report it end
     messageOperationId: crypto.randomUUID(),
     runId: crypto.randomUUID(),
     intent: '{}',
+    startedAt: new Date(0).toISOString(),
+    handedOver: null,
   });
 
   // SAFETY: the poll uses only the env and store members above.

@@ -52,7 +52,18 @@ A command can outlive the request, the server and a pause of its sandbox. These 
 
 A job looks every 5 seconds while a command nobody waits for is open. `specs/Commands.tla` checks the order of these steps.
 
-**Background commands** use the same supervisor but nothing polls them: the agent's tools, the app's output view and each keep-alive tick refresh them.
+**Background commands** use the same supervisor but nothing polls them, unless the agent is to be woken for one: the agent's tools, the app's output view and each keep-alive tick refresh them.
+
+**A command that takes long** never holds up a chat, and no time limit of the server's ends one (`commands/wakes.ts`):
+
+- **The call hands it over.** After 2 minutes, or as many as the agent asked for with `wait` (10 at most), `bash` returns the output so far, and the command becomes a background command: the same process, supervisor and ID, moved in one write. A call that runs again finds that, and gives the same answer. The limit on background commands refuses new ones, never this. A script's `bash` waits for the end, because what a script leaves running is stopped with it.
+- **The agent is woken** when the command has ended or is lost, and every 30 minutes while it runs (`COMMAND_REMIND_MS`), so that a stuck one is noticed. For `bash_background` it asks for that with `wake`: a dev server never ends. The message is a row in `thread_deliveries`, written with the command's end, so it joins the run going on or starts one, and it holds back a subagent's report. Each counts as a step without a person.
+- **The end is told once.** What the agent has read with `bash_output`, or stopped with `bash_stop`, sends no message.
+- **While a wake is owed** the sandbox is kept awake as during a run, the job above looks at the command, and the chat reads `waiting`.
+- **A message sent into the run ends a wait** of `bash` or `bash_output` after 3 seconds, so the agent reads it at once and the command goes on. A queued message doesn't.
+- **The person's stop** stops what a call handed over, also while the chat only waits, and takes every wake back. A command from `bash_background` goes on. Archiving does the same, and a rewind takes back the wakes of the part it cuts.
+
+`specs/Wakes.tla` checks the order of these steps.
 
 ## Sandboxes
 
@@ -109,7 +120,7 @@ An agent can give a task to a subagent, which is a chat like any other, with a t
 - **A task, a message and a report** are each a row in `thread_deliveries`. The chat it is for takes it in as a message, and marks the row in the same write, so a restart neither loses nor repeats one.
 - **A subagent owes a report** from when its parent sends it something until the run that settles it ends. The write that ends the run also inserts the report. It is put off while something is on its way to the subagent, or while a subagent of its own still owes one.
 - **The parent goes on meanwhile,** and the report starts a run of it. With `wait`, the call itself returns the first report, and it comes as a message only if that result was never saved.
-- **A chat whose run has ended while a subagent is at work reads `waiting`.** It takes messages like an idle one, and can be stopped.
+- **A chat whose run has ended while a subagent is at work, or a command it is to be woken for, reads `waiting`.** It takes messages like an idle one, and can be stopped.
 - **A stop covers the family:** in one write the parent's run is cancelled, its subagents' runs too, what they owe is written off, and what is still on its way between a subagent and its parent is dropped, a finished report included. The agent reads with the next message whose reports won't come. Archiving a chat does the same, or a report would bring it back. A rewind does it to the subagents made in the part it cuts.
 - **What an agent may see:** its parent, its subagents and theirs, and every chat on the repository its person picked when making it. One function decides for listing, reading and sending, and any other chat is "not found". Reading wakes no sandbox, and another chat's tool results aren't shown.
 - **The end of it:** a subagent has no subagents, and once agents are 20 steps from a person's last message they may send nothing more until a person writes. Reports still arrive.

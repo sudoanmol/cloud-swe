@@ -241,6 +241,44 @@ nonisolated enum TranscriptSamples {
         ]
     }
 
+    // MARK: Train the ranking model
+
+    static let commandStart = Sample.ago(minutes: 34)
+
+    static func commandSession(run: RunState) -> Session {
+        Sample.session(
+            id: "train-ranking", title: "Train the ranking model", run: run, repos: [retryRepo], updatedAt: Sample.now)
+    }
+
+    /// What the server tells the agent of a command that went on in the background.
+    static func commandNote(_ state: String, _ after: String, advice: String = "") -> String {
+        """
+        [Your background command 5e0f2c1a-7d3b-4a86-9c55-0b1d2e3f4a5b: \(state) after \(after)]
+
+        Command: uv run train.py --epochs 12
+
+        The end of its output:
+        epoch 7/12  loss 0.4127
+        epoch 8/12  loss 0.3981\(advice)
+        """
+    }
+
+    static let commandAdvice =
+        "\n\nYou are woken when it ends, or in 30 minutes. If it looks stuck, find out why, or stop it with bash_stop."
+
+    static var commandEntries: [Entry] {
+        let at = { (seconds: Double) in commandStart.addingTimeInterval(seconds) }
+        return [
+            Sample.user("Train the ranking model on the new data and tell me how it does.", id: "1", at: commandStart),
+            Sample.tool(
+                "bash", arguments: ["command": .string("uv run train.py --epochs 12")],
+                outcome: .succeeded(output: "epoch 1/12  loss 0.8113"), id: "2", at: at(130)),
+            Sample.assistant("Training runs now, about 4 minutes an epoch. I'll go on when it's done.", id: "3", at: at(134)),
+            Sample.user(commandNote("running", "30 min", advice: commandAdvice), id: "4", at: at(1802), sent: nil),
+            Sample.assistant("Epoch 8 of 12, and the loss still goes down.", id: "5", at: at(1808)),
+        ]
+    }
+
     // MARK: Helpers
 
     static func snapshot(_ session: Session, _ entries: [Entry], live: LiveState = .idle) -> Snapshot {

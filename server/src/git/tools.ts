@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { readCommand } from '../commands/records.ts';
 import { runCommand } from '../commands/run.ts';
-import { ShellInput } from '../commands/supervisor.ts';
+import { ShellInput, type ShellProgress } from '../commands/supervisor.ts';
 import { decode } from '../db/state.ts';
 import { otherAccountNote } from '../environments/sync.ts';
 import { learnRepo } from '../guidance/repo-files.ts';
@@ -37,6 +37,9 @@ function cloneTarget(args: z.output<typeof cloneSchema>): { url: string; branch?
 
   return { url: url.data, branch: branch.data, path: path.data };
 }
+
+const hasSucceeded = (progress: ShellProgress | undefined) =>
+  progress?.kind === 'exited' && progress.termination === 'exit' && progress.exitCode === 0;
 
 export function repoTools(host: ToolHost): Tool[] {
   const clone = defineTool({
@@ -92,7 +95,7 @@ export function repoTools(host: ToolHost): Tool[] {
       });
 
       const output = show(progress?.output ?? '');
-      const isCloned = failure === undefined && progress.termination === 'exit' && progress.exitCode === 0;
+      const isCloned = hasSucceeded(progress);
       // An unresolved outcome may still be a clone that finishes, so only a definite failure takes back the registration
       // this call made. A call refused before it saved a command, as when another command is unresolved, ran nothing.
       const failed = !isCloned && (failure === undefined || !readCommand(host.store, call.ref));

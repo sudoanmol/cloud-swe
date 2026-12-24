@@ -136,6 +136,11 @@ export class Inputs {
     return this.#select("conversation_id = ? AND status = 'queued' ORDER BY id", conversation);
   }
 
+  /** Whether a message of the person's waits to join the run. */
+  hasSteer(conversation: number): boolean {
+    return this.queued(conversation).some(({ mode, system }) => mode === 'steer' && !system);
+  }
+
   /** The message placed last, which belongs to the newest run. Messages are not always placed in the order sent. */
   lastPlaced(conversation: number): Input | undefined {
     return this.#select(
