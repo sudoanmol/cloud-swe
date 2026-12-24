@@ -37,6 +37,9 @@ export type OpenCommandOperation = CommandOperation & { record: OpenRecord };
 // Provider outages are retried until the caller's deadline; they never prove a command is gone.
 const READ_BACKOFF = Schedule.min([Schedule.exponential('200 millis'), Schedule.spaced('5 seconds')]);
 
+/** Most commands end within half a second, so the first looks are close together and then up to `every` apart. */
+const looks = (every: Duration.Input) => Schedule.min([Schedule.exponential('50 millis', 1.5), Schedule.spaced(every)]);
+
 export function isOpen(operation: CommandOperation): operation is OpenCommandOperation {
   return isOpenRecord(operation.record);
 }
@@ -242,6 +245,7 @@ export function pollCommand(
   sandbox: Sandbox,
   initial: CommandOperation,
   options: {
+    /** The longest wait between two looks. */
     every: Duration.Input;
     deadline?: Duration.Input;
     limits?: ProgressLimits;
@@ -270,7 +274,7 @@ export function pollCommand(
     return result;
   }).pipe(
     Effect.retry({ schedule: READ_BACKOFF }),
-    Effect.repeat({ schedule: Schedule.spaced(options.every), while: (result) => isOpen(result.operation) }),
+    Effect.repeat({ schedule: looks(options.every), while: (result) => isOpen(result.operation) }),
   );
 
   return options.deadline === undefined ? poll : poll.pipe(Effect.timeout(options.deadline));
