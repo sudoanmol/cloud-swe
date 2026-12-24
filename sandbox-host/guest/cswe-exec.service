@@ -1,0 +1,23 @@
+[Unit]
+Description=Files and commands of this sandbox, for its host
+# Without the default dependencies it doesn't wait for the rest of the boot. It needs only its files, and an orderly end.
+DefaultDependencies=no
+After=local-fs.target
+Conflicts=shutdown.target
+Before=shutdown.target
+# Never give up: without the helper the sandbox can't be reached.
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/local/bin/cswe-exec serve
+Restart=always
+RestartSec=100ms
+# Commands are children of the helper. They outlive its restart, and one that uses up the memory dies alone.
+KillMode=process
+OOMPolicy=continue
+OOMScoreAdjust=-1000
+LimitNOFILE=1048576
+TasksMax=infinity
+
+[Install]
+WantedBy=multi-user.target
