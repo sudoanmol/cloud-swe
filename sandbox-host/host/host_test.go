@@ -242,10 +242,16 @@ func TestCallsAndSleepExcludeEachOther(t *testing.T) {
 	if _, _, err := h.use(first); !errors.Is(err, errPaused) {
 		t.Errorf("a call began during a sleep: %v", err)
 	}
+	if to, err := h.inspect(first); to != stopped || err != nil {
+		t.Errorf("a sandbox that falls asleep, and refuses calls, is %s: %v", to, err)
+	}
 	waiting, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 	// The sleeper holds the sandbox. A resume that can't wait any longer must not say that it runs.
 	must(t, b.acquire(context.Background()))
+	if to, err := h.create(waiting, first, "installation"); to != stopped || err != nil {
+		t.Errorf("made again while it falls asleep, it is %s: %v", to, err)
+	}
 	if to, err := h.resume(waiting, first, time.Minute); to != starting || err != nil {
 		t.Errorf("a frozen sandbox is %s: %v", to, err)
 	}

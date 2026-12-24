@@ -182,15 +182,19 @@ func (h *host) visible(id string) (record, error) {
 	return r, nil
 }
 
-// inspect is the state for callers. One that works and is frozen goes on in a moment: its sleep gives up.
+// inspect is the state for callers. A sandbox that falls asleep takes no calls, so it is stopped already, and the resume
+// that a caller answers with ends the sleep. One that works is starting: its sleep gives up by itself in a moment.
 func (h *host) inspect(id string) (state, error) {
 	b := h.box(id)
 	b.mu.Lock()
 	settling := b.settled != nil
 	b.mu.Unlock()
 	r, err := h.visible(id)
-	if settling && r.state == running && r.working(time.Now()) {
-		return starting, err
+	if settling && r.state == running {
+		if r.working(time.Now()) {
+			return starting, err
+		}
+		return stopped, err
 	}
 	return r.state, err
 }
@@ -198,11 +202,14 @@ func (h *host) inspect(id string) (state, error) {
 // taken is the answer to a call that could not begin its start, because an earlier one still has the box. When that one
 // waits for room, there is no more for this one.
 func (h *host) taken(id string) (state, error) {
-	now, err := h.inspect(id)
-	if errors.Is(err, errGone) || err == nil && now == stopped {
+	r, err := h.visible(id)
+	if errors.Is(err, errGone) || err == nil && r.state == stopped {
 		return "", errNoMemory
 	}
-	return now, err
+	if err != nil {
+		return "", err
+	}
+	return h.inspect(id)
 }
 
 // create makes the sandbox, or finds the one an earlier call with this ID made. It answers when the sandbox is ready,
