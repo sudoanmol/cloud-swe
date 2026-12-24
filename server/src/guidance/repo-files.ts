@@ -16,6 +16,9 @@ const SKILLS = '.agents/skills';
 // Of one repository: with this many, the names alone still fit the list.
 const MOST_SKILLS = 100;
 
+// The deeper folders with an `AGENTS.md` that are looked for in a command.
+const MOST_FOLDERS = 200;
+
 // A clone gets this many times 50 seconds: one command must not stay open for long.
 const CLONE_LOOKS = 12;
 
@@ -85,17 +88,33 @@ export async function readRepoSkill(sandbox: Sandbox, repo: string, name: string
   return (await readFiles(sandbox, repo, [{ pattern: quote(file), bytes }])).get(file);
 }
 
-/** Saves what a new checkout tells the agent: the `AGENTS.md` at its top, and which skills it has. */
+/** The folders below a repository's top that have an `AGENTS.md`, by their path in it. */
+async function foldersWithInstructions(sandbox: Sandbox, repo: string): Promise<string[]> {
+  const folder = quote(posix.join(await sandbox.root(), repo));
+  const { stdout } = await sandbox.exec(`git -C ${folder} ls-files -z -- ':(glob)*/**/AGENTS.md'`, 5_000);
+
+  return stdout
+    .split('\0')
+    .filter((file) => file !== '')
+    .slice(0, MOST_FOLDERS)
+    .map((file) => posix.dirname(file));
+}
+
+/** Saves what a new checkout tells the agent: its `AGENTS.md` files, and which skills it has. */
 export async function learnRepo(store: SessionStore, sandbox: Sandbox, repo: string): Promise<RepoGuidance> {
-  const files = await readFiles(sandbox, repo, [
-    { pattern: 'AGENTS.md', bytes: INSTRUCTIONS_BYTES },
-    { pattern: `${SKILLS}/*/SKILL.md`, bytes: SKILL_HEAD_BYTES, most: MOST_SKILLS },
+  const [files, folders] = await Promise.all([
+    readFiles(sandbox, repo, [
+      { pattern: 'AGENTS.md', bytes: INSTRUCTIONS_BYTES },
+      { pattern: `${SKILLS}/*/SKILL.md`, bytes: SKILL_HEAD_BYTES, most: MOST_SKILLS },
+    ]),
+    foldersWithInstructions(sandbox, repo),
   ]);
 
   const instructions = files.get('AGENTS.md')?.trim() ? files.get('AGENTS.md') : undefined;
 
   const guidance: RepoGuidance = {
     ...(instructions !== undefined && { instructions: cutTo(instructions, INSTRUCTIONS_BYTES) }),
+    folders,
     skills: files
       .entries()
       .map(([file, text]) => [posix.basename(posix.dirname(file)), text] as const)
