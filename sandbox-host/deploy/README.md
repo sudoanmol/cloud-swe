@@ -57,7 +57,7 @@ It refuses a disk that holds anything. The disk is encrypted, and its key is now
 - **Log:** `ssh my-sandboxes sudo journalctl -u cswe-host -f`
 - **Memory, disk and sandboxes:** `GET /v1/health` with the token.
 - **A reboot** puts every sandbox to sleep first. After it the disk is locked until the app server's next call brings the key, so nobody has to do anything.
-- **Security updates** install themselves at 09:30 UTC. One that needs a reboot gets it between 10:00 and 13:00 UTC, as soon as nothing works. To change the hours, edit `cswe-reboot.timer` and the timer in `install.sh`.
+- **Security updates** install themselves at 09:30 UTC. One that needs a reboot gets it between 10:00 and 13:00 UTC, as soon as nothing works. The disk's free space is erased on Mondays at 09:00 UTC. To change the hours, edit `cswe-reboot.timer` and the two timers in `install.sh`.
 - **Sandboxes are in no backup.** What isn't pushed is gone when the disk is.
 
 ### Settings

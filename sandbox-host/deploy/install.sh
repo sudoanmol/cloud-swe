@@ -78,6 +78,13 @@ install -D -m 644 /dev/stdin /etc/systemd/system/fstrim.service.d/cswe.conf <<CO
 [Service]
 ExecStartPost=-/opt/cswe/current/deploy/trim.sh $data
 CONF
+install -D -m 644 /dev/stdin /etc/systemd/system/fstrim.timer.d/cswe.conf <<'CONF'
+[Timer]
+OnCalendar=
+OnCalendar=Mon 09:00 UTC
+RandomizedDelaySec=0
+Persistent=false
+CONF
 
 mkdir -p "$data"
 
@@ -127,7 +134,7 @@ install -m 644 "$release"/deploy/cswe-{firewall,dns,host,vm@,reboot}.service "$r
 systemctl daemon-reload
 systemctl enable --quiet cswe-firewall cswe-dns cswe-host
 systemctl enable --quiet --now cswe-reboot.timer
-systemctl restart apt-daily-upgrade.timer
+systemctl restart apt-daily-upgrade.timer fstrim.timer
 systemctl restart cswe-firewall cswe-dns cswe-host
 
 if command -v tailscale >/dev/null && tailscale status >/dev/null 2>&1; then
