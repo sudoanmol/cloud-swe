@@ -304,6 +304,13 @@ def smoke():
         say(f"sleep {slept:.1f}s, wake {time.time() - began:.1f}s")
         expect(box.boot_id() == boot, "it booted")
         box.check()
+    box.sh("sudo mount -t tmpfs -o size=64k,mode=777 none /mnt")
+    try:
+        api("PUT", f"{box.path}/file?path=/mnt/large", b"x" * 100_000)
+        expect(False, "a file larger than the disk was written")
+    except Refused as refused:
+        expect(refused.code == "no_space", refused)
+    box.sh("sudo umount /mnt")
     box.note()
     child = box.copy()
     child.check(ended=True)

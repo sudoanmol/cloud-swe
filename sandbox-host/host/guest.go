@@ -164,6 +164,8 @@ func guestError(answer guestAnswer) error {
 		return errInvalid
 	case "too_large":
 		return errTooLarge
+	case "no_space":
+		return errNoSpace
 	}
 	// Not its message: a program in the VM can say anything, and this is logged.
 	return errFailed

@@ -12,6 +12,7 @@ import { WorkspaceError } from './errors.ts';
 import {
   checkFileSize,
   FileContent,
+  FileError,
   fileLimit,
   type HostHeaders,
   type Provider,
@@ -136,8 +137,8 @@ function open(env: ProviderKeys, sandboxId: string): SandboxApi {
     const response = await call(env, method, `/sandboxes/${sandboxId}${route}`, signal, body);
 
     if (isGone(response)) throw statusError(404);
-    // Too large is as invalid as any other file that can't be handled.
-    if (!response.ok) throw statusError(response.status === 413 ? 400 : response.status);
+    if (response.status === 413) throw new FileError('invalid', 'It is too large');
+    if (!response.ok) throw statusError(response.status);
 
     return response;
   }
