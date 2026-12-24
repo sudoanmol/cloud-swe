@@ -26,18 +26,7 @@ function isPrivateKey(pem: string): boolean {
 
 // Ideas for fewer turns and tokens, each tried on its own with the benchmark (scripts/eval.ts). One that helps becomes the
 // default and leaves this list; one that doesn't is deleted.
-const Idea = z.enum([
-  'checks',
-  'dedupe',
-  'delta',
-  'fold',
-  'head-tail',
-  'nudge',
-  'numbers',
-  'parallel',
-  'search',
-  'warm',
-]);
+const Idea = z.enum(['fold', 'warm']);
 
 const Env = z.object({
   // Where state.db, the image attachments and the owner's skills are kept.

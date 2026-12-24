@@ -155,4 +155,4 @@ Before anything is sent, `lib/redact.ts` takes out every value the server knows 
 
 Model calls run in the server. pi-ai gets a read-only view of the keys, which are opened for each request, so a new or deleted key counts from the next one. Without a key set by a client, the one in the server's settings is used; deleting a key turns that off too. A provider's error text is replaced before it can be stored.
 
-The prompts are in `server/src/prompts/`. A tool's description is next to the tool, except those of the file, search and shell tools in `prompts/tools/`.
+The prompts are in `server/src/prompts/`. A tool's description is next to the tool, except those of the four file and shell tools in `prompts/tools/`.

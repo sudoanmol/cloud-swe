@@ -77,7 +77,7 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
 
       return mcp.servers.offers('firecrawl_search') ? withFirecrawl : withMcp;
     },
-    systemPrompt: systemPrompt(id, env.HARNESS_TRY),
+    systemPrompt: systemPrompt(id),
     notices: (conversation, context) => [...environmentDue(store, context), ...guidance.due(conversation, context)],
     keepImages: keepImages(attachments),
     trace,
