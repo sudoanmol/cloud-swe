@@ -6,7 +6,7 @@ import { logCallFailed } from '../lib/errors.ts';
 import { docker } from './docker.ts';
 import { e2b } from './e2b.ts';
 import { WorkspaceError } from './errors.ts';
-import type { ListedSandbox, Provider, ProviderKeys, SandboxApi, WorkspaceState } from './provider.ts';
+import type { CopyRequest, ListedSandbox, Provider, ProviderKeys, SandboxApi, WorkspaceState } from './provider.ts';
 import type { SessionCreation, WorkspaceEntry, WorkspaceProvider } from './store.ts';
 import { vm } from './vm.ts';
 
@@ -75,6 +75,22 @@ export const listSandboxes = (
       (sandbox) => sandbox.installationId === installationId && Number.isFinite(sandbox.startedAt),
     ),
   );
+
+/** Whether a sandbox at this provider can be made from another one's files. */
+export const canCopy = (provider: WorkspaceProvider) => PROVIDERS[provider].copy !== undefined;
+
+/** Copies a sandbox, which must be awake, at the provider it was made at. */
+export const copyWorkspace = (
+  env: ProviderKeys,
+  from: Made,
+  request: Omit<CopyRequest, 'from'>,
+  stopped: AbortSignal,
+) =>
+  call({ provider: from.provider, id: request.to, sessionId: request.chat }, '2 minutes', (provider, signal) => {
+    if (!provider.copy) throw new WorkspaceError('refused');
+
+    return provider.copy(env, { ...request, from: from.sandboxId }, AbortSignal.any([signal, stopped]));
+  });
 
 export const inspectWorkspace = (env: ProviderKeys, made: Made): Promise<WorkspaceState | WorkspaceError> =>
   call(made, '5 seconds', (provider, signal) => provider.inspect(env, made.sandboxId, signal));

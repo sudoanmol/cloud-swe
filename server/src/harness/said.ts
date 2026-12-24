@@ -36,9 +36,10 @@ export const asRead = ({ before = '', text, after = '' }: Said): string => `${be
 // How much of a subagent's last answer its report holds. `thread_read` has the rest.
 const REPORT_CHARS = 20_000;
 
-const SUBAGENT = `You are a subagent: you work for the agent that made you, not for the user, who can read along but isn't waiting for you. When you end your turn, your last message goes to that agent as your report, and it sees nothing else of your work: say what you did, what you found and what is left. If you can't go on without an answer, ask it with \`thread_send\`.
-
-You have a sandbox of your own. The base repository is in it on a branch of your own, at the other agent's last commit. Commit what the other agent should get, in small commits: it takes your commits from here. You can't push.`;
+// What a subagent is told of its place, after its task.
+const SUBAGENT = `You are a subagent: you work for the agent that made you, not for the user, who can read along but isn't waiting for you. When you end your turn, your last message goes to that agent as your report, and it sees nothing else of your work: say what you did, what you found and what is left. If you can't go on without an answer, ask it with \`thread_send\`.`;
+const WORKER = `You have a sandbox of your own. The base repository is in it on a branch of your own, at the other agent's last commit. Commit what the other agent should get, in small commits: it takes your commits from here. You can't push.`;
+const SCOUT = `You have no sandbox of your own. You read in that of the other agent, which may be changing its files while you look. You can change nothing there and run nothing: search with \`grep\` and \`glob\`, and open files with \`read\`.`;
 
 /** The session a message comes from, as data and as the agent reads it. */
 function sessionOf(db: StateDb, id: string) {
@@ -53,13 +54,23 @@ function sessionOf(db: StateDb, id: string) {
 /** A session as an agent reads of it. */
 export const named = (id: string, title: string | null | undefined) => (title ? `${id} ("${title}")` : id);
 
-/** An agent's own words to that of another session: a subagent's task, or a message. */
-export function fromAgent(db: StateDb, sender: string, kind: 'task' | 'message', text: string): Delivered {
+/** An agent's own words to that of another session. */
+export function fromAgent(db: StateDb, sender: string, text: string): Delivered {
   const { ref, name } = sessionOf(db, sender);
 
-  return kind === 'task'
-    ? { from: { kind, ...ref }, before: `[Task from session ${name}]\n\n`, text, after: `\n\n${SUBAGENT}` }
-    : { from: { kind, ...ref }, before: `[From session ${name}]: `, text };
+  return { from: { kind: 'message', ...ref }, before: `[From session ${name}]: `, text };
+}
+
+/** What a subagent is to do, in the words of the agent that makes it. */
+export function taskFrom(
+  db: StateDb,
+  sender: string,
+  { text, isScout }: { text: string; isScout: boolean },
+): Delivered {
+  const { ref, name } = sessionOf(db, sender);
+  const after = `\n\n${SUBAGENT}\n\n${isScout ? SCOUT : WORKER}`;
+
+  return { from: { kind: 'task', ...ref }, before: `[Task from session ${name}]\n\n`, text, after };
 }
 
 /** How a subagent's task ended. */

@@ -28,6 +28,8 @@ export type SandboxRequest = {
   path: string;
   search: string;
   body: string;
+  /** The body when it isn't text, such as a file's. */
+  bytes: Uint8Array<ArrayBuffer>;
   host: string;
   authorization: string | null;
 };
@@ -80,13 +82,15 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     const url = new URL(request.url);
 
     if (url.hostname === 'api.anthropic.com') return answerModel(request);
-    const body = request.method === 'GET' ? '' : await request.text();
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    const body = new TextDecoder().decode(bytes);
 
     const entry = {
       method: request.method,
       path: url.pathname,
       search: url.search,
       body,
+      bytes,
       host: url.hostname,
       authorization: request.headers.get('authorization'),
     };
@@ -98,7 +102,7 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
       realFetch(request.url, {
         method: request.method,
         headers: request.headers,
-        body: body || undefined,
+        body: body ? bytes : undefined,
         signal: request.signal,
       });
 

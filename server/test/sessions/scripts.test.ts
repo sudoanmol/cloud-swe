@@ -5,6 +5,7 @@ import test from 'node:test';
 
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
+import { isSubagents } from '../support/provider-request.ts';
 import { call, model, waitFor } from '../support/rig.ts';
 import { commandIdentity, commandProgress } from '../support/sandbox-reader.ts';
 
@@ -102,8 +103,7 @@ return reports.map((report) => /Part (one|two) is fine/.exec(report)?.[1]);`;
 
   rig.setAnswer((body) => {
     const part = /Look at part (one|two)/.exec(body)?.[1];
-    if (part && !body.includes('"name":"delegate_task"'))
-      return modelAnswer(model.id, [], { text: `Part ${part} is fine` });
+    if (part && isSubagents(body)) return modelAnswer(model.id, [], { text: `Part ${part} is fine` });
     asked.push(body);
 
     return modelAnswer(model.id, asked.length === 1 ? [script(code)] : []);

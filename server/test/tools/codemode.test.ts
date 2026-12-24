@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { readEnv } from '../../src/env.ts';
 import type { ToolResult } from '../../src/harness/entries.ts';
 import { threadTools } from '../../src/harness/orchestrator.ts';
-import { fromAgent } from '../../src/harness/said.ts';
+import { taskFrom } from '../../src/harness/said.ts';
 import { send } from '../../src/harness/threads.ts';
 import { defineTool, runCall, type Tool } from '../../src/harness/tools.ts';
 import { scriptTool } from '../../src/tools/codemode.ts';
@@ -230,7 +230,7 @@ test('a report a script asked for and did not wait for comes as a message instea
     async execute({ title, task, wait }, { ref, signal }) {
       if (task !== 'Never ends') return { output: `Report of ${title}: ${wait}` };
       const { store } = chat;
-      const said = fromAgent(store.db, store.id, 'task', task);
+      const said = taskFrom(store.db, store.id, { text: task, isScout: false });
       send(store.db, { operationId, from: store.id, to: child.id, mode: 'steer', said, call: ref });
 
       return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));

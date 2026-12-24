@@ -129,7 +129,12 @@ What the agent has already is read from the transcript, so after a summary or a 
 
 ## Chats that work together
 
-An agent can give a task to a subagent, which is a chat like any other, with a transcript and a sandbox of its own (`harness/orchestrator.ts` has the tools, `harness/threads.ts` the rules).
+An agent can give a task to a subagent, which is a chat like any other, with a transcript of its own (`harness/orchestrator.ts` has the tools, `harness/threads.ts` the rules). There are two kinds, by the `isolation` its parent picks:
+
+| `isolation`                                   | Its sandbox                                | What it can do                             |
+| --------------------------------------------- | ------------------------------------------ | ------------------------------------------ |
+| `sandbox`                                     | Its own, at its parent's last commit       | Everything but push to GitHub              |
+| `shared_readonly`, called a scout in the code | None: it reads its parent's as that is now | `read`, `grep`, `glob`, the web and skills |
 
 - **Every message has its sender** (`harness/said.ts`): who it is from goes to clients as data (`MessageFrom` in the protocol), and what the agent reads around the words, such as whose report it is, is kept beside them and goes to no client.
 - **A task, a message and a report** are each a row in `thread_deliveries`. The chat it is for takes it in as a message, and marks the row in the same write, so a restart neither loses nor repeats one.
@@ -139,7 +144,9 @@ An agent can give a task to a subagent, which is a chat like any other, with a t
 - **A stop covers the family:** in one write the parent's run is cancelled, its subagents' runs too, what they owe is written off, and what is still on its way between a subagent and its parent is dropped, a finished report included. The agent reads with the next message whose reports won't come. Archiving a chat does the same, but its run goes on, and what that run still starts ends with it. A report or a command's end never takes a chat out of the archive. A rewind does it to the subagents made in the part it cuts.
 - **What an agent may see:** its parent, its subagents and theirs, and every chat on the repository its person picked when making it. One function decides for listing, reading and sending, and any other chat is "not found". Reading wakes no sandbox, and another chat's tool results aren't shown, nor what its commands wrote.
 - **Commits go between the two sandboxes as a Git bundle,** a file with what GitHub's default branch doesn't have of them (`git/handover.ts`). Another branch there doesn't count, because it may be deleted before the bundle is used. A subagent's clone begins at its parent's last commit in the base repository, on a branch `subagent/<title>-<id>`. The bundle for it is kept in `handed_over`, because a sandbox that replaces the first needs it too. `pull_subagent_commits` wakes the subagent's sandbox, packs what is checked out there, or its own branch when that has nothing new, and loads it into the parent's clone as the same branch, which it moves but never merges. Neither side gets what isn't committed, and both are told so. A bundle holds 64 MB at most.
-- **The end of it:** a subagent has no subagents, and once agents are 20 steps from a person's last message they may send nothing more until a person writes. Reports still arrive.
+- **A sandbox of its own is a copy where the provider can make one,** which our own server can and E2B can't (`Workspaces.copy`). It has everything of its parent's but uncommitted work and what runs there, so installed packages come along. The copy is made before the chat's row, under IDs that follow from the call, so a call that runs again after a crash finds the same one. When it can't be made there is no chat, and the agent is told. It never waits for room: its parent holds some, and several that wait for each other would get none. Elsewhere the subagent gets a new sandbox and a clone.
+- **A scout's sandbox is its parent's** wherever the server looks for one (`sandboxOf`): its tools, the app's files, the state a client sees and the keep-alive. It never makes or replaces one, and it is told when that of its parent is gone. Nothing it has can change a file, so MCP servers and scripts are left out. A chat has 8 at work at most.
+- **The end of it:** a subagent can make only scouts and a scout nobody, and once agents are 20 steps from a person's last message they may send nothing more until a person writes. Reports still arrive.
 - **After a summary** an agent can still look up its own chat's older messages with `thread_read`: by a text, then one in full by its number.
 - `specs/Delegation.tla` checks the order of these steps.
 
@@ -213,7 +220,7 @@ Every line has `time`, `level` and `event`, and the IDs that apply: `chat`, `run
 | `Server started`, `Server stopping`, `Chat goes on after a restart`                                      | With the commit that runs                                                                                                |
 | `Run started`, `Run ended`, `A run failed`                                                               | With the outcome                                                                                                         |
 | `Command started`, `Command ended`                                                                       | With the exit code, or `lost` and why. Never its text                                                                    |
-| `Sandbox made`, `awake`, `not made`, `not woken`, `found asleep`, `found deleted`, `replaced`, `deleted` | With the sandbox provider                                                                                                |
+| `Sandbox made`, `awake`, `not made`, `not woken`, `found asleep`, `found deleted`, `replaced`, `deleted` | With the sandbox provider, and `copyOf` for a copy                                                                       |
 | `Waiting for room`, `Waited for room`                                                                    | The sandbox server had no memory for it                                                                                  |
 | `Call failed`                                                                                            | A service didn't do what was asked. `to` is the model provider, GitHub, Firecrawl, an MCP server or the sandbox provider |
 | `Request failed`, `Request slow`                                                                         | An answer of 400 or more, or one that took over a second. By the route's pattern, never the path                         |

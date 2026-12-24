@@ -40,11 +40,12 @@ export const atCapacity = (
 export const newCreation = (
   intent: Pick<z.input<typeof SessionCreation>, 'request' | 'template' | 'model'>,
   sessionId: string,
+  workspaceId: string = crypto.randomUUID(),
 ) =>
   SessionCreation.parse({
     ...intent,
     sessionId,
-    workspaceId: crypto.randomUUID(),
+    workspaceId,
     createdAt: new Date().toISOString(),
   });
 

@@ -10,7 +10,7 @@ import { Live } from '../harness/live.ts';
 import { Runner } from '../harness/runner.ts';
 import { SessionStore } from '../harness/session-store.ts';
 import { Transcript } from '../harness/store.ts';
-import { taskEnded, type Threads } from '../harness/threads.ts';
+import { isScout, taskEnded, type Threads } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { Attachments } from '../images/attachments.ts';
 import { keepImages } from '../images/capture.ts';
@@ -78,12 +78,14 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
 
   // Read for each request, so a chat that is open gets the tools with the first server that is added.
   const offered = () => {
-    if (mcp.servers.isEmpty()) return own;
+    if (mcp.servers.isEmpty() || isScout(store)) return own;
 
     return mcp.servers.offers('firecrawl_search') ? withFirecrawl : withMcp;
   };
 
-  const scripts = env.HARNESS_TRY.includes('scripts') ? [scriptTool({ ...tools, tools: offered, models, trace })] : [];
+  // A script can call every MCP server, which a scout can't.
+  const hasScripts = env.HARNESS_TRY.includes('scripts') && !isScout(store);
+  const scripts = hasScripts ? [scriptTool({ ...tools, tools: offered, models, trace })] : [];
 
   const runner = new Runner({
     store,

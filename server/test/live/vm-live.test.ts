@@ -239,7 +239,7 @@ test('a copy has the files and nothing of what runs', { skip: !live, timeout: 30
 
   // It stays what it is after a sleep, and a sleeping one can't be copied.
   await pause(to);
-  await assert.rejects(copySandbox(env, { ...request, from: to, to: crypto.randomUUID() }, signal()), {
+  await assert.rejects(copySandbox(env, { ...request, from: to, to: newCreation().workspaceId }, signal()), {
     reason: 'refused',
   });
   await run(resumeWorkspace(env, { provider: 'vm', sandboxId: to }, 300));

@@ -30,6 +30,12 @@ export type Thread = {
   owesReport: boolean;
 };
 
+/**
+ * The role of a subagent that has no sandbox of its own: it only reads, in its parent's. Its tools can change nothing
+ * there (tools/registry.ts).
+ */
+export const SCOUT = 'scout';
+
 export type Delivery = {
   id: number;
   operationId: z.infer<typeof OperationId>;
@@ -44,7 +50,8 @@ export type Delivery = {
 export type NewTask = {
   operationId: z.infer<typeof OperationId>;
   title: string;
-  role: string;
+  /** Whether it only reads, in its parent's sandbox. */
+  isScout: boolean;
   text: string;
   /** Asked only for a new one. Throws when the call may not have it. */
   model: () => RunModel;
@@ -82,6 +89,18 @@ export function thread(db: StateDb, id: string): Thread | undefined {
 
   return row ? threadOf(row) : undefined;
 }
+
+export const isScout = ({ db, id }: SessionStore): boolean => thread(db, id)?.role === SCOUT;
+
+/** The sandbox a chat works in, which is its parent's for a scout. Undefined for one whose parent is gone. */
+export const sandboxOf = ({ db, id }: SessionStore): { sessionId: string; workspaceId: string } | undefined =>
+  db.sql
+    .query<{ sessionId: string; workspaceId: string }, [string, string]>(
+      `SELECT its.id AS sessionId, its.record ->> '$.workspace.id' AS workspaceId FROM sessions
+       JOIN sessions AS its ON its.id = iif(sessions.role = ?, sessions.parent_session_id, sessions.id)
+       WHERE sessions.id = ?`,
+    )
+    .get(SCOUT, id) ?? undefined;
 
 /** A chat's own subagents, or those it made since a time, oldest first. */
 export const subagents = (db: StateDb, id: string, since = ''): Thread[] =>

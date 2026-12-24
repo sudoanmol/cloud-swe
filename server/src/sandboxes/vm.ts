@@ -14,6 +14,7 @@ import {
   checkFileSize,
   FileContent,
   fileLimit,
+  type CopyRequest,
   type HostHeaders,
   type Provider,
   type ProviderKeys,
@@ -235,6 +236,7 @@ export const vm: Provider = {
     if (!response.ok && !isGone(response)) throw await refusal(response);
   },
   open,
+  copy: copySandbox,
 };
 
 /**
@@ -242,6 +244,8 @@ export const vm: Provider = {
  * packages are what makes a copy worth having.
  */
 const resetRepository = [
+  // The agent may have deleted it.
+  '[ -d "$repository" ] || exit 0',
   'cd -- "$repository" && git_dir=$(git rev-parse --absolute-git-dir) || exit 1',
   // In a linked worktree the branches are in the folder of the main one.
   'find "$git_dir" "$(git rev-parse --path-format=absolute --git-common-dir)" -name "*.lock" -type f -delete',
@@ -252,19 +256,9 @@ const resetRepository = [
   'git reset -q --hard && git clean -fdq',
 ].join('\n');
 
-/**
- * Makes a sandbox with the files of another one, which must be awake, and with nothing of what runs there. Uncommitted
- * work in the repositories, given by path, stays behind. One that can't be made whole is deleted.
- */
 export async function copySandbox(
   env: ProviderKeys,
-  {
-    from,
-    to,
-    installationId,
-    chat,
-    repositories,
-  }: { from: string; to: string; installationId: string; chat: string; repositories: string[] },
+  { from, to, installationId, chat, repositories }: CopyRequest,
   signal: AbortSignal,
 ) {
   try {

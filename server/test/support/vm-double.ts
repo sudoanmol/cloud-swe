@@ -3,7 +3,7 @@ import { Buffer } from 'node:buffer';
 import { z } from 'zod';
 
 import type { Intercept, SandboxRequest } from './lifecycle-rig.ts';
-import { sandboxFetch } from './sandbox-reader.ts';
+import { sandboxFetch, sandboxRun } from './sandbox-reader.ts';
 
 const URL_OF_IT = 'https://sandbox-server.test:7070';
 
@@ -25,7 +25,7 @@ function startedThen(ended: Response): Response {
 }
 
 /** A call inside a sandbox, done by the Docker double's workspace of the same ID. */
-async function inside(id: string, route: string, { method, search, body }: SandboxRequest): Promise<Response> {
+async function inside(id: string, route: string, { method, search, body, bytes }: SandboxRequest): Promise<Response> {
   const query = new URLSearchParams(search);
   const post = (to: string, value: object) =>
     sandboxFetch(id, to, { method: 'POST', body: JSON.stringify(value) }).then(async (response) =>
@@ -43,7 +43,7 @@ async function inside(id: string, route: string, { method, search, body }: Sandb
       });
     }
     case 'PUT file':
-      return post('/file', { path: query.get('path'), content: Buffer.from(body).toString('base64'), base64: true });
+      return post('/file', { path: query.get('path'), content: Buffer.from(bytes).toString('base64'), base64: true });
     case 'POST directory':
       return post('/directory', JSON.parse(body));
     case 'POST commands':
@@ -144,6 +144,19 @@ export function vmDouble() {
       if (!route || route === 'resume') return state();
 
       if (box.state !== 'running') return refuse(409, 'not_running');
+
+      if (route === 'copies') {
+        const copy = Json.parse(JSON.parse(body));
+        const to = String(copy.id);
+        double.asked.push(to);
+
+        if (awake() >= double.room) return refuse(503, 'no_memory');
+        await sandboxFetch(to, '', { method: 'PUT', body: '{}' });
+        boxes.set(to, { state: 'running', installationId: String(copy.installationId), headers: '' });
+        const { code, output } = await sandboxRun(to, `cp -a ../${id}/. .`);
+
+        return code === 0 ? Response.json({ state: 'running' }) : refuse(500, output);
+      }
 
       return route === 'renew' ? state() : inside(id, route, request);
     }) satisfies Intercept,

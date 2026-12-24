@@ -4,8 +4,8 @@ import test from 'node:test';
 import { setNetworkSecret } from '../../src/environments/environments.ts';
 import { readWorkspace } from '../../src/sandboxes/store.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
-import { refusal, runEnded, waitFor } from '../support/rig.ts';
-import { sandboxFile } from '../support/sandbox-reader.ts';
+import { call, refusal, runEnded, waitFor } from '../support/rig.ts';
+import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
 import { vmDouble } from '../support/vm-double.ts';
 
 const FAST = { ROOM_RETRY_MS: '50', SANDBOX_STATE_CACHE_MS: '50' };
@@ -252,4 +252,108 @@ test('a sandbox that still starts when its create is answered is waited for', as
   vm.boot();
   assert.equal((await rig.settled(id)).run.kind, 'completed');
   assert.equal(await sandboxFile(workspace.id, 'made'), 'ready\n');
+});
+
+const HELLO = 'https://github.com/octo/hello';
+const delegate = (title: string) => call('delegate_task', { title, task: 'Work', wait: true });
+
+/** A chat with a clone it has worked in: a commit, a branch, a package that Git ignores, and changes in no commit. */
+async function working(rig: Rig) {
+  const { id, workspace } = await rig.create();
+  const shell = async (sandbox: string, script: string) => {
+    const { code, output } = await sandboxRun(sandbox, `cd hello && ${script}`);
+    assert.equal(code, 0, output);
+
+    return output.trim();
+  };
+
+  await rig.run(
+    id,
+    'Set it up',
+    rig.bash(`git init -q -b main hello && cd hello && git config user.name A && git config user.email a@example.test
+      echo node_modules > .gitignore && git add . && git commit -qm first && git switch -qc feat/other
+      git commit -q --allow-empty -m elsewhere && git switch -q main
+      mkdir node_modules && echo installed > node_modules/package && echo draft >> .gitignore && echo new > untracked`),
+  );
+  rig.store(id).saveRepos({ baseUrl: HELLO, repos: [{ url: HELLO, path: 'hello' }] });
+
+  return { id, sandbox: workspace.id, shell };
+}
+
+test("a subagent on our own server gets a copy of its parent's sandbox, at the last commit", async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id, sandbox, shell } = await working(rig);
+  await rig.run(id, 'Go', delegate('Fix it'));
+  assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
+  assert.match(rig.lastOutput(), /didn't get your uncommitted changes/);
+
+  const child = (await rig.list()).sessions.find(({ title }) => title === 'Fix it');
+  assert.ok(child);
+  const copy = (await rig.session(child.id)).workspace;
+  assert.deepEqual([...vm.boxes.keys()].sort(), [sandbox, copy.id].sort());
+  assert.equal(copy.state, 'running');
+  const branch = await shell(copy.id, 'git branch --show-current');
+  assert.match(branch, /^subagent\/fix-it-/);
+  assert.equal(
+    await shell(copy.id, 'cat node_modules/package .gitignore; ls'),
+    'installed\nnode_modules\nnode_modules',
+  );
+  assert.equal(await shell(copy.id, 'git rev-parse HEAD'), await shell(sandbox, 'git rev-parse main'));
+  // The parent's own work is as it was.
+  assert.equal(await shell(sandbox, 'cat .gitignore untracked'), 'node_modules\ndraft\nnew');
+
+  // Its commits come back, and the branch that came with the copy isn't taken for its work.
+  await rig.run(child.id, 'Go', rig.bash('cd hello && git commit -q --allow-empty -m fixed'));
+  await rig.run(id, 'Go', call('pull_subagent_commits', { session: child.id }));
+  assert.match(rig.lastOutput(), / fixed$/m);
+  assert.doesNotMatch(rig.lastOutput(), /other branches/);
+  assert.equal(await shell(sandbox, `git log -1 --format=%s ${branch}`), 'fixed');
+});
+
+test('a copy that has no room or cannot be set up leaves no chat and no sandbox', async () => {
+  await using server = await ownServer({ ROOM_WAIT_MS: '60000' });
+  const { rig, vm } = server;
+  const { id, shell, sandbox } = await working(rig);
+  vm.room = 1;
+  await rig.run(id, 'Go', delegate('No room'));
+  assert.equal(rig.lastResult()?.isError, true);
+  assert.match(rig.lastOutput(), /memory/);
+
+  vm.room = Infinity;
+  // A file where Git wants to put the copied branches.
+  await shell(sandbox, 'mkdir -p .git/refs/cloud-swe && touch .git/refs/cloud-swe/copied');
+  await rig.run(id, 'Go', delegate('Broken'));
+  assert.equal(rig.lastResult()?.isError, true);
+  assert.deepEqual([...vm.boxes.keys()], [sandbox]);
+  assert.equal((await rig.list()).sessions.length, 1);
+});
+
+test('stopping a chat while a sandbox is copied for it leaves no chat and no sandbox', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id, sandbox } = await working(rig);
+  const [made, heard] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+
+  // The copy is there, and the server hasn't heard of it.
+  rig.setIntercept(async (request) => {
+    const answer = await vm.intercept(request);
+
+    if (request.path.endsWith('/copies')) {
+      made.resolve();
+      await heard.promise;
+    }
+
+    return answer;
+  });
+
+  const { runId } = await rig.accepted(await rig.send(id, 'Go', undefined, delegate('Stopped')));
+  await made.promise;
+  assert.equal(vm.boxes.size, 2);
+  await rig.cancelled(await rig.cancel(id, runId));
+  heard.resolve();
+  assert.equal((await rig.settled(id)).run.kind, 'cancelled');
+  await waitFor(() => vm.boxes.size === 1, Boolean);
+  assert.deepEqual([...vm.boxes.keys()], [sandbox]);
+  assert.equal((await rig.list()).sessions.length, 1);
 });

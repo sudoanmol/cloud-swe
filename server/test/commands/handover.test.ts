@@ -12,6 +12,7 @@ import { MAX_HOPS } from '../../src/harness/threads.ts';
 import { background, commands, FAST_COMMANDS, script } from '../support/background-rig.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { modelAnswer, providerError } from '../support/model-answer.ts';
+import { isSubagents } from '../support/provider-request.ts';
 import { askQuestion, type Call, call, messageFrom, model, waitFor } from '../support/rig.ts';
 import { sandboxRun } from '../support/sandbox-reader.ts';
 
@@ -356,7 +357,6 @@ test('a stop that a restart cut off is carried out after it', async () => {
 test('a subagent that the person stops while it only waits for a command reports to its parent', async () => {
   await using rig = await lifecycleRig(SETTINGS);
   const { id } = await rig.create();
-  const isSubagents = (body: string) => !body.includes('"name":"delegate_task"');
   const isFirst = (body: string) => !body.includes('"tool_result"');
   const task = () => call('delegate_task', { title: 'Build it', task: 'Run the build' });
 
@@ -375,7 +375,6 @@ test('a subagent that the person stops while it only waits for a command reports
 test("a subagent's report waits for the command it is to be woken for", async () => {
   await using rig = await lifecycleRig(SETTINGS);
   const { id } = await rig.create();
-  const isSubagents = (body: string) => !body.includes('"name":"delegate_task"');
   const asked = (who: 'parent' | 'child') => rig.bodies.filter((body) => isSubagents(body) === (who === 'child'));
 
   rig.setAnswer((body) => {

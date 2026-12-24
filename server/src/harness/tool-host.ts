@@ -7,7 +7,7 @@ import { readWorkspace } from '../sandboxes/store.ts';
 import type { Services } from '../services.ts';
 import type { SessionStore } from './session-store.ts';
 import type { Transcript } from './store.ts';
-import type { Threads } from './threads.ts';
+import { sandboxOf, type Threads } from './threads.ts';
 
 export type ToolHost = {
   env: Env;
@@ -24,16 +24,19 @@ export type ToolHost = {
 };
 
 /**
- * The session's sandbox, waited for while it is being made, and resumed if it was stopped. Throws the reason when it
+ * The sandbox the session works in, waited for while it is being made, and resumed if it was stopped. Throws the reason when it
  * can't run. A tool passes its abort signal, so a stopped run doesn't wait.
  */
 export async function toolWorkspace(
   { store, workspaces, woken }: Pick<ToolHost, 'store' | 'workspaces' | 'woken'>,
   signal?: AbortSignal,
 ): Promise<Sandbox> {
-  const { id } = store.requireSession().workspace;
-  const slept = readWorkspace(store.db, id)?.state === 'stopped';
-  const sandbox = await workspaces.binding(store.id, id, signal);
+  const place = sandboxOf(store);
+
+  if (!place) throw new Error('The session whose sandbox this one reads was deleted');
+  const { sessionId, workspaceId } = place;
+  const slept = readWorkspace(store.db, workspaceId)?.state === 'stopped';
+  const sandbox = await workspaces.binding(sessionId, workspaceId, signal);
   if (slept) woken();
 
   return sandbox;

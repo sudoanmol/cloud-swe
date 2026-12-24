@@ -2,6 +2,7 @@ import { dueCommands } from '../commands/background-store.ts';
 import { endCommandsOfDeletedSandbox, refreshBackgrounds } from '../commands/background.ts';
 import { openCommands } from '../commands/records.ts';
 import { resyncSandbox } from '../environments/sync.ts';
+import { sandboxOf } from '../harness/threads.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 
 /**
@@ -14,16 +15,18 @@ import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
  * tells the session's streams and list row about a command the step ended or refreshed.
  */
 export async function keepAlive(host: ToolHost, active: boolean, changed: () => void): Promise<boolean> {
-  const session = host.store.requireSession();
-  const { id } = session.workspace;
+  const place = sandboxOf(host.store);
+
+  if (!place) return false;
+  const { sessionId, workspaceId } = place;
 
   if (openCommands(host.store).length === 0 && dueCommands(host.store).length === 0) {
-    const state = await host.workspaces.state(session.id, id);
+    const state = await host.workspaces.state(sessionId, workspaceId);
 
     if (state === 'stopped' || state === 'waiting') return active;
   }
 
-  const state = await host.workspaces.keepAlive(session.id, id, active ? 'active' : 'finished');
+  const state = await host.workspaces.keepAlive(sessionId, workspaceId, active ? 'active' : 'finished');
 
   // `stopped` or `deleted`: nothing is left to keep alive. A deleted sandbox took any command with it.
   if (state === 'deleted' && endCommandsOfDeletedSandbox(host)) changed();

@@ -6,7 +6,7 @@ import { createSession, getSession, gitServer, send, settled } from '../support/
 import { FakeGitHub } from '../support/github-fake.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
-import { toolResults } from '../support/provider-request.ts';
+import { isSubagents, toolResults } from '../support/provider-request.ts';
 import { type Call, call, model, storedText, waitFor } from '../support/rig.ts';
 import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
 import { DockerCommand } from '../support/sandbox-tools.ts';
@@ -169,7 +169,7 @@ test("a subagent reads what its parent does on GitHub, but can't push, not even 
   ].join('; ');
 
   const answer = (body: string) => {
-    if (body.includes('"name":"delegate_task"')) {
+    if (!isSubagents(body)) {
       const task = call('delegate_task', { title: 'Try it', task: 'Push something', wait: true });
 
       return modelAnswer(model.id, asked.parent++ === 0 ? [task] : []);

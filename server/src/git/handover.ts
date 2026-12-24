@@ -22,6 +22,9 @@ import { MAX_TRANSFER_BYTES } from '../sandboxes/provider.ts';
 const PACK_MS = 60_000;
 const LISTED_COMMITS = 20;
 
+// Where a copy of a sandbox keeps the branches it came with, so that they don't count as the subagent's work.
+const COPIED = 'refs/cloud-swe/copied';
+
 /** The newest work in a clone, and what GitHub's default branch doesn't have of it. */
 type Packed = {
   commit: string;
@@ -71,7 +74,7 @@ async function pack(
     `  mkdir -p ${quote(posix.dirname(file))} && git bundle create -q ${quote(file)} "$ref" --not "$@" || exit 1`,
     `  [ "$(stat -c %s ${quote(file)})" -le ${MAX_TRANSFER_BYTES} ] || { rm ${quote(file)}; echo ${quote(TOO_LARGE)}; exit 0; }`,
     'fi',
-    'elsewhere=$(git rev-list --count --branches --not "$commit" "$@") || exit 1',
+    `elsewhere=$(git rev-list --count --branches --not "$commit" "$@" --glob=${quote(COPIED)}) || exit 1`,
     'echo "$commit $ref $count $elsewhere $(git status --porcelain | wc -l)"',
   ];
 
@@ -101,8 +104,8 @@ async function pack(
   }
 }
 
-/** What a subagent begins with, and whether its parent has changes that aren't in it. */
-export type Base = Pick<Packed, 'commit' | 'bundle' | 'isPartial'>;
+/** What a subagent begins with: a commit of the clone at `path`, and whether its parent has changes that aren't in it. */
+export type Base = Pick<Packed, 'commit' | 'bundle' | 'isPartial'> & { path: string };
 
 /** What a subagent of this chat starts from: the last commit in its base repository. Undefined without a clone of it. */
 export async function packBase(host: ToolHost, signal: AbortSignal): Promise<Base | undefined> {
@@ -113,7 +116,22 @@ export async function packBase(host: ToolHost, signal: AbortSignal): Promise<Bas
   const sandbox = await toolWorkspace(host, signal);
   await syncSandbox(host, sandbox);
 
-  return pack(sandbox, { path: base.path, signal });
+  const packed = await pack(sandbox, { path: base.path, signal });
+
+  return packed && { ...packed, path: base.path };
+}
+
+/** Puts the clone in a copy of its parent's sandbox on the subagent's own branch, at the commit it starts from. */
+export async function startInCopy(sandbox: Sandbox, { path, commit }: Base, branch: string) {
+  const script = [
+    `cd -- ${quote(posix.join(await sandbox.root(), path))} || exit 1`,
+    `git fetch -q . ${quote(`+refs/heads/*:${COPIED}/*`)} || exit 1`,
+    `git checkout -q --no-track -B ${quote(branch)} ${quote(commit)}`,
+  ];
+
+  const { exitCode } = await sandbox.exec(script.join('\n'), PACK_MS);
+
+  if (exitCode !== 0) throw new Error(`The copy of ${path} could not be put on the branch ${branch}`);
 }
 
 /** Keeps the commits a subagent starts from for as long as it lives: a sandbox that replaces its first needs them too. */

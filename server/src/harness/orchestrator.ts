@@ -13,7 +13,7 @@ import { Inputs } from './inputs.ts';
 import { asRead, fromAgent, named } from './said.ts';
 import { SessionStore } from './session-store.ts';
 import { type RunModel, Transcript } from './store.ts';
-import { firstReport, sees, send, silenced, subagents, type Thread, thread, visible } from './threads.ts';
+import { firstReport, isScout, sees, send, silenced, subagents, type Thread, thread, visible } from './threads.ts';
 import type { ToolHost } from './tool-host.ts';
 import { defineTool, type Tool } from './tools.ts';
 
@@ -71,27 +71,33 @@ async function awaitReport(host: ToolHost, child: string, signal: AbortSignal): 
   }
 }
 
-const delegateTool = (host: ToolHost) =>
+const SCOUTS = `With \`isolation\` \`shared_readonly\` it starts at once and looks at your sandbox as it is, uncommitted changes included, but only with \`read\`, \`grep\`, \`glob\` and the web: it changes nothing and runs nothing. Use that to find something out, or for a review, for which you first write the diff to a file.`;
+const WORKERS = `With \`sandbox\` it can work as you do, in a sandbox of its own that starts from your last commit in your base repository. It gets nothing you haven't committed, so commit first what it needs, and take its commits with \`pull_subagent_commits\`.`;
+
+const delegateTool = (host: ToolHost, scoutsOnly: boolean) =>
   defineTool({
     name: 'delegate_task',
-    description: `Give a task to a subagent: an agent like you, in a session and a sandbox of its own, that starts from your last commit in your base repository. It gets nothing you haven't committed, so commit first what it needs. Use one for a piece of work that stands on its own and takes many steps, or for several at once. Do small things yourself: a subagent costs a whole conversation, and knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report.
+    description: `Give a task to a subagent: an agent like you, in a session of its own. ${scoutsOnly ? SCOUTS : `${WORKERS} ${SCOUTS}`} Use one for a piece of work that stands on its own and takes many steps, or for several at once. Do small things yourself: a subagent costs a whole conversation, and knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report.
 
-It works beside you and its report comes to you as a message, also after you ended your turn, so don't wait or ask for it. With \`wait\` this call returns the report instead. Read its state with \`task_status\`, and take its commits with \`pull_subagent_commits\`.`,
+It works beside you and its report comes to you as a message, also after you ended your turn, so don't wait or ask for it. With \`wait\` this call returns the report instead. Read its state with \`task_status\`.`,
     parameters: z.object({
       title: SessionTitle.describe('A few words that name the task'),
       task: z.string().trim().min(1).max(50_000),
+      isolation: scoutsOnly
+        ? z.literal('shared_readonly').default('shared_readonly')
+        : z.enum(['sandbox', 'shared_readonly']).default('sandbox'),
       wait: z.boolean().default(false).describe('Return only when it is done, with its report'),
       model: z.string().optional().describe('Model ID, when the user asked for another than yours'),
       effort: ThinkingEffort.optional(),
     }),
     replay: 'safe',
-    async execute({ title, task, wait, ...asked }, { ref, signal }) {
+    async execute({ title, task, isolation, wait, ...asked }, { ref, signal }) {
       const operationId = operationOf('task', ref);
       const call = wait ? ref : null;
       const made = await host.threads.delegate(host.store.id, {
         operationId,
         title,
-        role: 'worker',
+        isScout: isolation === 'shared_readonly',
         text: task,
         model: () => modelFor(host, asked),
         call,
@@ -239,7 +245,7 @@ export const threadTools = (host: Pick<ToolHost, 'store' | 'transcript' | 'threa
       if (new SessionStore(db, session).session()?.archivedAt) throw new Error('The user has archived that session');
       allowSending(host);
       const operationId = operationOf('message', ref);
-      send(db, { operationId, from: id, to: session, mode, said: fromAgent(db, id, 'message', message), call: null });
+      send(db, { operationId, from: id, to: session, mode, said: fromAgent(db, id, message), call: null });
       host.threads.arrived(session);
 
       return text(`Sent to ${titled(host, session)}.`);
@@ -250,8 +256,8 @@ export const threadTools = (host: Pick<ToolHost, 'store' | 'transcript' | 'threa
 /** Whether the chat was made by another. One that is only being made is a person's: a subagent's row comes first. */
 export const isSubagent = ({ store }: Pick<ToolHost, 'store'>) => (thread(store.db, store.id)?.depth ?? 0) > 0;
 
-/** What the agent of a chat gets to work with others. A subagent's has no subagents of its own. */
+/** What the agent of a chat gets to work with others. A subagent's own subagents are scouts, and a scout has none. */
 export const orchestrationTools = (host: ToolHost): Tool[] => [
-  ...(isSubagent(host) ? [] : [delegateTool(host), ...taskTools(host)]),
+  ...(isScout(host.store) ? [] : [delegateTool(host, isSubagent(host)), ...taskTools(host)]),
   ...threadTools(host),
 ];

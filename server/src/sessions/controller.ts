@@ -28,7 +28,7 @@ import { worthCompacting } from '../harness/context.ts';
 import type { FollowUpHost } from '../harness/follow-ups.ts';
 import { asRead, isPersons, PERSON, type Sender } from '../harness/said.ts';
 import type { RunModel } from '../harness/store.ts';
-import { arriving, closeTask, type Delivery, thread } from '../harness/threads.ts';
+import { arriving, closeTask, type Delivery, isScout, sandboxOf, thread } from '../harness/threads.ts';
 import { waitAtMost } from '../lib/concurrency.ts';
 import { failure, logFault, type Result, success } from '../lib/errors.ts';
 import { rowId } from '../lib/ids.ts';
@@ -201,9 +201,11 @@ export class SessionController {
 
   /** The one part of the public session that may ask the sandbox's provider. */
   private async workspaceState(): Promise<WorkspaceState> {
-    const { id, workspace } = this.store.requireSession();
+    const place = sandboxOf(this.store);
 
-    return this.host.workspaces.state(id, workspace.id).catch((): WorkspaceState => 'unreachable');
+    if (!place) return 'deleted';
+
+    return this.host.workspaces.state(place.sessionId, place.workspaceId).catch((): WorkspaceState => 'unreachable');
   }
 
   private async view(): Promise<Session> {
@@ -216,7 +218,7 @@ export class SessionController {
 
     if (!this.store.session()) setUpSession(this.host, creation);
     // In the background: the chat starts without its sandbox, and only what needs it waits.
-    await this.host.workspaces.start(creation);
+    if (!isScout(this.store)) await this.host.workspaces.start(creation);
 
     return this.session();
   }
@@ -332,7 +334,7 @@ export class SessionController {
       const source = {
         read: this.reader(conversation),
         workspace: () => this.workspaceState(),
-        waitsForRoom: () => this.host.workspaces.waitsForRoom(this.store.requireSession().workspace.id),
+        waitsForRoom: () => this.host.workspaces.waitsForRoom(sandboxOf(this.store)?.workspaceId ?? ''),
         subscribe: (listener: () => void) => this.host.live.subscribe(listener),
         closed: this.closing.signal,
       };

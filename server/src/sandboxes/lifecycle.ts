@@ -7,6 +7,9 @@ import { logEvent, renderMessage, type Result, success } from '../lib/errors.ts'
 import { tracedWake } from '../telemetry.ts';
 import { WorkspaceError } from './errors.ts';
 import {
+  canCopy,
+  copyWorkspace,
+  deleteWorkspace,
   inspectWorkspace,
   openSandbox,
   renewWorkspace,
@@ -21,6 +24,7 @@ import { sandboxTtls } from './settings.ts';
 import {
   changeWorkspace,
   heldProvisioning,
+  installationId,
   isGone,
   listWorkspaces,
   readWorkspace,
@@ -32,6 +36,8 @@ import {
   type WorkspaceProvider,
   writeWorkspace,
 } from './store.ts';
+
+type Place = { sessionId: string; workspaceId: string };
 
 /** Why a sandbox can't run: the cap or our own server is full, it is gone for good, or the provider didn't answer. */
 export type Refusal = 'limit' | 'no_room' | 'expired' | 'unavailable';
@@ -495,6 +501,81 @@ export class Workspaces {
 
       return made.ok ? made.value : refusalOf(made.code);
     });
+  }
+
+  /** Where a sandbox made from this one's files would be. Undefined when none can be. */
+  copiesAt(workspaceId: string): WorkspaceProvider | undefined {
+    const entry = readWorkspace(this.db, workspaceId);
+
+    return entry && canCopy(entry.provider) ? entry.provider : undefined;
+  }
+
+  /**
+   * Makes a sandbox for a new chat from another chat's, which must be awake, with the repositories at their last commit.
+   * `prepare` sets it up before it counts as made. It doesn't wait for room: the chat that asks holds some itself, and
+   * several that wait for each other would never get any. The caller writes the row, or gives it back with `discard`.
+   */
+  async copy(
+    from: Place,
+    { sessionId, workspaceId }: Pick<SessionCreation, 'sessionId' | 'workspaceId'>,
+    {
+      repositories,
+      prepare,
+      signal,
+    }: { repositories: string[]; prepare: (sandbox: Sandbox) => Promise<void>; signal: AbortSignal },
+  ): Promise<WorkspaceEntry | Refusal> {
+    const { entry } = this.owned(from.sessionId, from.workspaceId);
+
+    if (!entry || isGone(entry)) return 'expired';
+    if (!this.room.mayAsk(workspaceId)) return 'no_room';
+    const { provider } = entry;
+    const request = {
+      to: workspaceId,
+      chat: sessionId,
+      installationId: installationId(this.db),
+      repositories,
+    };
+    const since = Date.now();
+
+    const failed = await tracedWake(
+      from.sessionId,
+      'copy',
+      () => copyWorkspace(this.env, entry, request, signal),
+      (error) => error?.reason,
+    );
+
+    if (failed) return failed.reason === 'no_room' ? 'no_room' : 'unavailable';
+
+    const copy: WorkspaceEntry = {
+      id: workspaceId,
+      sessionId,
+      provider,
+      sandboxId: workspaceId,
+      state: 'running',
+      lastActiveAt: new Date().toISOString(),
+    };
+
+    try {
+      await prepare(openSandbox(this.env, copy));
+    } catch (error) {
+      await this.discard(copy);
+      throw error;
+    }
+
+    logEvent('Sandbox made', {
+      chat: sessionId,
+      sandbox: workspaceId,
+      provider,
+      copyOf: entry.id,
+      ms: Date.now() - since,
+    });
+
+    return copy;
+  }
+
+  /** Deletes a copy that got no row. The sweep deletes one this can't reach. */
+  async discard(copy: WorkspaceEntry): Promise<void> {
+    await deleteWorkspace(this.env, copy);
   }
 
   /**

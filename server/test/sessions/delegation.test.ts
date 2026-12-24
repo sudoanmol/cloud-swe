@@ -3,17 +3,16 @@ import test from 'node:test';
 
 import { type CreateSessionRequest, OperationId } from '@cloud-swe/protocol';
 
-import { fromAgent } from '../../src/harness/said.ts';
+import { fromAgent, taskFrom } from '../../src/harness/said.ts';
 import { closeTask, send, thread } from '../../src/harness/threads.ts';
 import { sessionCreation } from '../../src/sandboxes/store.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { modelAnswer, providerError } from '../support/model-answer.ts';
-import { toolResults } from '../support/provider-request.ts';
+import { isSubagents, toolResults } from '../support/provider-request.ts';
 import { call, model, messageFrom, runEnded, userMessage, waitFor } from '../support/rig.ts';
 import type { Settings } from '../support/server.ts';
 
 const REPORT = 'Report of your subagent';
-const isSubagents = (body: string) => !body.includes('"name":"delegate_task"');
 
 /**
  * A chat whose agent gives a task to a subagent when it is told to, and answers with a count of what it was asked. The
@@ -239,7 +238,7 @@ test("stopping a subagent takes back only what is between it and its parent, and
       from,
       to: child,
       mode: 'followUp',
-      said: fromAgent(db, from, kind, 'Hello'),
+      said: kind === 'task' ? taskFrom(db, from, { text: 'Hello', isScout: false }) : fromAgent(db, from, 'Hello'),
       call: null,
     });
 

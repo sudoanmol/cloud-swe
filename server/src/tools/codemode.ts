@@ -73,7 +73,7 @@ const DESCRIPTION = `Run JavaScript that calls your tools. Use it when a step ta
 - \`tools.<name>(args)\`: your own tools, with the arguments they always take. \`bash\` gives \`{ output, exitCode }\`, also when the command fails, and \`read\` the text of the file. Others give an object or the text you would read. A call that fails throws.
 - \`tools.<server>.<tool>(args)\`: a tool of an MCP server. It gives data if the server sends any, or else text.
 - \`api(...names)\`: how to call these: a server by its name, a tool by its name, or \`{ query }\` to search all of them.
-- \`agent(task, { title, model, effort })\`: gives a task to a subagent, as \`delegate_task\` does, and returns its report.
+- \`agent(task, { title, isolation, model, effort })\`: gives a task to a subagent, as \`delegate_task\` does, and returns its report.
 - \`llm(prompt, { system, model, effort })\`: one answer of a model that has no tools and sees only the prompt.
 - \`store(key, value)\` and \`load(key)\`: JSON values your later scripts in this conversation find again, 1 MB in all.
 - \`text(value)\`, \`image(block)\`, \`exit()\`.
