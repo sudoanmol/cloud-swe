@@ -80,8 +80,9 @@ func (p place) waitForVMM(ctx context.Context) error {
 
 type object = map[string]any
 
-// vmConfig describes the VM. It sets none of shared memory, huge pages, KSM or resizable memory: each would make every
-// sleep write all of the memory.
+// vmConfig describes a VM that boots. Its memory is shared because only then does its first sleep skip the pages it never
+// used: without that it writes all 8 GB. From its first wake on the memory is private (wakePrivate). Never add huge pages,
+// KSM or resizable memory: each would make every sleep write everything.
 func (c config) vmConfig(p place, id string) object {
 	return object{
 		"payload": object{
@@ -91,7 +92,7 @@ func (c config) vmConfig(p place, id string) object {
 				" cswe.ip=%s/30 cswe.gw=%s cswe.id=%s", p.addr, p.host, id),
 		},
 		"cpus":    object{"boot_vcpus": c.cpus, "max_vcpus": c.cpus},
-		"memory":  object{"size": c.memoryMB << 20},
+		"memory":  object{"size": c.memoryMB << 20, "shared": true},
 		"disks":   []object{{"path": p.disk(), "image_type": "Raw"}},
 		"net":     []object{{"tap": p.tap, "mac": p.mac}},
 		"vsock":   object{"cid": 3, "socket": p.vsock()},

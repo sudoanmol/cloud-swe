@@ -502,3 +502,14 @@ func TestPorts(t *testing.T) {
 		t.Errorf("a port nobody listens on answers %d", got.Code)
 	}
 }
+
+func TestWakePrivateChangesOnlyTheMemory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	must(t, os.WriteFile(path, []byte(`{"cpus":{"boot_vcpus":4},"memory":{"size":8589934592,"shared":true,"thp":true}}`), 0o600))
+	must(t, wakePrivate(path, os.Getuid()))
+	got, err := os.ReadFile(path)
+	must(t, err)
+	if want := `{"cpus":{"boot_vcpus":4},"memory":{"shared":false,"size":8589934592,"thp":true}}`; string(got) != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}

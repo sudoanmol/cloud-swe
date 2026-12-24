@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -31,10 +33,8 @@ const (
 const (
 	// An image can be as large as the memory. This much disk stays free beside it.
 	diskReserve = 20 << 30
-	// The first image of a VM that booted takes half a minute, because all of the memory is written.
+	// An image can be 8 GB, and others may be writing to the same disk.
 	saveWithin = 3 * time.Minute
-	// Idle sandboxes that go to sleep at the same time. More would only wait for the same disk.
-	idleSleeps = 2
 )
 
 func (r record) maySleep(because reason, now time.Time) bool {
@@ -136,7 +136,7 @@ func (h *host) sleep(b *box, id string, because reason) error {
 func (p place) memory(image int) string { return filepath.Join(p.image(image), "memory-ranges") }
 
 // save freezes the VM and writes its memory to disk.
-func (p place) save(ctx context.Context, number int, whole bool) error {
+func (p place) save(ctx context.Context, number int, booted bool) error {
 	image := p.image(number)
 	if err := os.Mkdir(image, 0o700); err != nil {
 		return err
@@ -152,9 +152,8 @@ func (p place) save(ctx context.Context, number int, whole bool) error {
 		return err
 	}
 	at("sleep: written")
-	if whole {
-		// A VM that booted writes all of its memory, empty pages too.
-		if _, err := command(ctx, "fallocate", "--dig-holes", p.memory(number)); err != nil {
+	if booted {
+		if err := wakePrivate(filepath.Join(image, "config.json"), p.uid); err != nil {
 			return err
 		}
 	}
@@ -166,6 +165,41 @@ func (p place) save(ctx context.Context, number int, whole bool) error {
 		err = errors.Join(err, flush(filepath.Join(image, file.Name())))
 	}
 	return errors.Join(err, flush(image), flush(p.disk()), flush(p.dir))
+}
+
+// wakePrivate has a VM that booted with shared memory (vmConfig) continue with private memory. Only that can be read from
+// the image bit by bit, and be saved again by writing what changed.
+func wakePrivate(path string, uid int) error {
+	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	var config map[string]json.RawMessage
+	var memory object
+	if err := json.NewDecoder(io.LimitReader(file, 1<<20)).Decode(&config); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(config["memory"], &memory); err != nil {
+		return err
+	}
+	memory["shared"] = false
+	if config["memory"], err = json.Marshal(memory); err != nil {
+		return err
+	}
+	changed, err := json.Marshal(config)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	next, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = next.Write(changed)
+	return errors.Join(err, next.Chown(uid, uid), next.Close())
 }
 
 // flush puts a file or folder on the disk. The VM's process could have put a link in its folder, so none is followed.

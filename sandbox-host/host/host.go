@@ -46,7 +46,7 @@ type host struct {
 	closing atomic.Bool
 	// The images being written now.
 	saving atomic.Int64
-	// Holds a token for each idle sandbox that is falling asleep.
+	// Holds a token while an idle sandbox is falling asleep. The next one waits, because a sleep keeps the disk busy.
 	idling chan struct{}
 }
 
@@ -93,7 +93,7 @@ func openHost(c config) (*host, error) {
 	}
 	h := &host{
 		config: c, store: store, book: newRuleBook(saved), boxes: map[string]*box{}, kernel: strings.TrimSpace(string(kernel)),
-		idling: make(chan struct{}, idleSleeps),
+		idling: make(chan struct{}, 1),
 	}
 	if err := h.startProxy(); err != nil {
 		return nil, err
