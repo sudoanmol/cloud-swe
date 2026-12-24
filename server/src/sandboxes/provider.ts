@@ -44,7 +44,7 @@ export type HostHeaders = Record<string, Record<string, string>>;
 /** Why a sandbox's file could not be read or written. */
 export class FileError extends Error {
   override readonly name = 'FileError';
-  readonly code: 'not_found' | 'invalid' | 'unknown';
+  readonly code: 'not_found' | 'invalid' | 'no_space' | 'unknown';
 
   constructor(code: FileError['code'], message: string) {
     super(message);
@@ -128,9 +128,11 @@ export async function startHeard<Started>(
   }
 }
 
-// Upstream bodies are never surfaced: only the status decides the code.
+// Upstream bodies are never surfaced: only the status decides the code, and what the model is told.
 export function statusError(status: number) {
-  if (status === 404) return new FileError('not_found', 'Sandbox request failed');
+  if (status === 404) return new FileError('not_found', 'Nothing is there');
+  if (status === 400) return new FileError('invalid', 'It is a folder, or cannot be used as a file');
+  if (status === 507) return new FileError('no_space', "The sandbox's disk is full");
 
-  return new FileError(status === 400 ? 'invalid' : 'unknown', 'Sandbox request failed');
+  return new FileError('unknown', 'The sandbox gave no reason, so look at the path with bash');
 }

@@ -1,5 +1,5 @@
 import { type Sandbox, sandboxPath } from '../../sandboxes/index.ts';
-import { FileError } from '../../sandboxes/provider.ts';
+import { FileError, statusError } from '../../sandboxes/provider.ts';
 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
@@ -52,7 +52,7 @@ export async function findFile(sandbox: Sandbox, given: string, signal: AbortSig
 
 /** Why a file operation failed, as the model is told: never what the provider answered. */
 export function reasonOf(error: unknown, path: string): string {
-  if (!(error instanceof FileError)) return 'Sandbox file operation failed';
+  const failure = error instanceof FileError ? error : statusError(500);
 
-  return error.code === 'not_found' ? `File not found: ${path}` : error.message;
+  return failure.code === 'not_found' ? `File not found: ${path}` : `Could not use ${path}. ${failure.message}.`;
 }

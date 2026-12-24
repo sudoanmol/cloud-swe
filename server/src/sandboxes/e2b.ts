@@ -5,6 +5,7 @@ import {
   CommandExitError,
   FileType,
   InvalidArgumentError,
+  NotEnoughSpaceError,
   NotFoundError,
   Sandbox,
   SandboxError,
@@ -139,6 +140,7 @@ function open(env: ProviderKeys, sandboxId: string): SandboxApi {
       if (error instanceof FileError) throw error;
 
       if (error instanceof NotFoundError) throw statusError(404);
+      if (error instanceof NotEnoughSpaceError) throw statusError(507);
       throw statusError(error instanceof InvalidArgumentError ? 400 : 500);
     }
   }
