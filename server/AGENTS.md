@@ -73,11 +73,10 @@ Run the last after changing `prompts/environment.md` or the `request_network_sec
 
 1. `isolation <host:port …>` once after each boot, with every address a task must not reach: the live server, SSH, another machine on the tailnet. `run` checks them again each time and refuses without it.
 2. `oracle <task …>` before paying: each task's own solution must score 1.
-3. `ANTHROPIC_API_KEY=… bun scripts/eval.ts run chosen --max-cost-usd <dollars> --repeat 3 --variant <name>`. `chosen` is the list in `scripts/eval/tasks.ts`. Add `--server-env HARNESS_TRY=<idea,…>` for the ideas under test (the list and its rules are in `server/src/env.ts`), and `OTEL_*` in the environment to trace. The budget is checked before each task, so the last one can pass it.
+3. `ANTHROPIC_API_KEY=… bun scripts/eval.ts run chosen --max-cost-usd <dollars> --repeat 3 --variant <name>`. `chosen` is the list in `scripts/eval/tasks.ts`. Add `--server-env NAME=VALUE` for the setting under test, and `OTEL_*` in the environment to trace. The budget is checked before each task, so the last one can pass it.
 4. `report <results.jsonl …>` with the files of both variants. The score is the cost per solved task; the share solved must not drop.
 5. `clean` after a run that was killed.
 
-- **The task's folder has two names in there.** The double's file calls refuse any path outside its own folder, so a volume shows the task's folder in both places, and the message tells the model.
 - **Never score on a Mac:** no firewall rule reaches Docker's virtual machine there, so `run` needs `--local-unprotected`.
 
 ## Models

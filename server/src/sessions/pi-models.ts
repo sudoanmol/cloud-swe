@@ -17,6 +17,7 @@ import { isRetryableAssistantError } from '@earendil-works/pi-ai/utils/retry';
 
 import type { Credentials } from '../account/credentials.ts';
 import { nearestEffort, PROVIDERS } from '../account/models.ts';
+import { SUMMARY_TOKENS } from '../harness/compactor.ts';
 import { failureMessage } from '../harness/failures.ts';
 import { noUsage, type RunModel } from '../harness/store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
@@ -116,14 +117,14 @@ const TEXT_BYTES = 4 * 1024 * 1024;
 // For a model whose catalog entry names no request limit; the smallest any of the providers has.
 const REQUEST_BYTES = 20 * 1024 * 1024;
 
-/** What the options tell of a request: only a title has no session, only a summary is never cached, and only warming the
- * cache wants a single token. */
+/** What the options tell of a request: only a title has no session, only a summary is never cached or has its limit, and
+ * only warming the cache wants a single token. */
 function purposeOf(options: StreamOptions | undefined) {
   if (options?.sessionId === undefined) return 'title';
 
   if (options.maxTokens === 1) return 'warming';
 
-  return options.cacheRetention === 'none' ? 'compaction' : 'answer';
+  return options.cacheRetention === 'none' || options.maxTokens === SUMMARY_TOKENS ? 'compaction' : 'answer';
 }
 
 /** A provider as a session uses it: each request carries the bytes of its images, and no error of its own gets out. */

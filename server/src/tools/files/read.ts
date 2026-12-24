@@ -10,7 +10,6 @@ import { toolDescriptions } from '../../prompts/index.ts';
 import { MAX_FILE_BYTES } from '../../sandboxes/provider.ts';
 import { brief, findFile, reasonOf } from './paths.ts';
 
-const NUMBERED = 'Each line comes with its number and a tab before it, which are not part of the file.';
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 
 /** The image type a file's first bytes say it has, whatever its name. */
@@ -47,9 +46,7 @@ function readImage(path: string, type: string, bytes: Buffer): ToolOutput {
   };
 }
 
-type Range = { offset?: number; limit?: number };
-
-function readText(path: string, bytes: Buffer, { offset, limit }: Range, isNumbered: boolean): ToolOutput {
+function readText(path: string, bytes: Buffer, { offset, limit }: { offset?: number; limit?: number }): ToolOutput {
   if (bytes.includes(0)) throw new Error(`${path} is not a text file. Look at it with bash.`);
   const lines = new TextDecoder().decode(bytes).split('\n');
   // The newline at a file's end starts no line.
@@ -59,21 +56,7 @@ function readText(path: string, bytes: Buffer, { offset, limit }: Range, isNumbe
   if (start > count) throw new Error(`Offset ${offset} is beyond end of file (${count} lines total)`);
   const end = Math.min(count, limit === undefined ? count : start - 1 + limit);
   const kept = keepLines(lines.slice(start - 1, end === count ? undefined : end).join('\n'), 'head');
-
-  const numbered = () =>
-    kept.text
-      .replace(/\n$/, '')
-      .split('\n')
-      .map((line, index) => `${start + index}\t${line}`)
-      .join('\n');
-
-  const answer = (diagnostics: Diagnostic[]) => ({
-    output: isNumbered ? numbered() : kept.text,
-    structuredOutput: kept.text,
-    diagnostics,
-    // The numbers come on top of the limit.
-    isWhole: isNumbered,
-  });
+  const answer = (diagnostics: Diagnostic[]) => ({ output: kept.text, structuredOutput: kept.text, diagnostics });
 
   if (kept.limit && kept.lines === 0) {
     const [size, shown] = [Buffer.byteLength(lines[start - 1] ?? ''), Buffer.byteLength(kept.text)];
@@ -97,12 +80,10 @@ function readText(path: string, bytes: Buffer, { offset, limit }: Range, isNumbe
   ]);
 }
 
-export const readTool = (host: ToolHost) => {
-  const isNumbered = host.env.HARNESS_TRY.includes('numbers');
-
-  return defineTool({
+export const readTool = (host: ToolHost) =>
+  defineTool({
     name: 'read',
-    description: isNumbered ? `${toolDescriptions.read} ${NUMBERED}` : toolDescriptions.read,
+    description: toolDescriptions.read,
     parameters: z.object({
       path: z.string().describe('Path to the file to read (relative or absolute)'),
       offset: z.int().min(0).optional().describe('Line number to start reading from (1-indexed)'),
@@ -129,7 +110,6 @@ export const readTool = (host: ToolHost) => {
 
       const type = imageType(bytes);
 
-      return type ? readImage(path, type, bytes) : readText(path, bytes, range, isNumbered);
+      return type ? readImage(path, type, bytes) : readText(path, bytes, range);
     },
   });
-};

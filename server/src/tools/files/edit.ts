@@ -4,10 +4,9 @@ import { z } from 'zod';
 import { type ToolHost, toolWorkspace } from '../../harness/tool-host.ts';
 import { defineTool } from '../../harness/tools.ts';
 import { toolDescriptions } from '../../prompts/index.ts';
-import { FileError, MAX_FILE_BYTES } from '../../sandboxes/provider.ts';
+import { MAX_FILE_BYTES } from '../../sandboxes/provider.ts';
 import { applyEdits } from './apply-edits.ts';
-import { brief, findFile } from './paths.ts';
-import { syntaxNotes } from './syntax.ts';
+import { brief, findFile, reasonOf } from './paths.ts';
 import { assertCommandsResolved, type FileTurns } from './write.ts';
 
 const Edit = z.object({
@@ -67,8 +66,7 @@ export const editTool = (host: ToolHost, turns: FileTurns) =>
       const sandbox = await toolWorkspace(host, signal);
 
       const refused = (path: string) => (error: unknown) => {
-        const code = error instanceof FileError ? error.code : 'unknown';
-        throw new Error(`Could not edit file: ${path}. Error code: ${code}.`, { cause: error });
+        throw new Error(reasonOf(error, path), { cause: error });
       };
 
       const { path, absolute, info } = await findFile(sandbox, given, signal).catch(refused(given));
@@ -95,9 +93,6 @@ export const editTool = (host: ToolHost, turns: FileTurns) =>
           output: `Successfully replaced ${edits.length} block(s) in ${path}.`,
           // Lines cut from the end change none that is left.
           details: { patch, firstChangedLine: firstChangedLine || after.split('\n').length },
-          diagnostics: host.env.HARNESS_TRY.includes('checks')
-            ? await syntaxNotes(sandbox, absolute, after, before)
-            : [],
         };
       });
     },
