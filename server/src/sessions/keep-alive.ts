@@ -17,7 +17,7 @@ export async function keepAlive(host: ToolHost, active: boolean, changed: () => 
   const place = host.store.place();
 
   if (!place) {
-    if (endCommandsOfDeletedSandbox(host)) changed();
+    if (endCommandsOfDeletedSandbox(host, undefined)) changed();
 
     return false;
   }
@@ -33,7 +33,7 @@ export async function keepAlive(host: ToolHost, active: boolean, changed: () => 
   const state = await host.workspaces.keepAlive(sessionId, workspaceId, active ? 'active' : 'finished');
 
   // `stopped` or `deleted`: nothing is left to keep alive. A deleted sandbox took any command with it.
-  if (state === 'deleted' && endCommandsOfDeletedSandbox(host)) changed();
+  if (state === 'deleted' && endCommandsOfDeletedSandbox(host, workspaceId)) changed();
   // Its first sandbox is still being made, or could not be: a run going on may need it kept alive later.
   if (state === 'starting') return active;
   if (state !== 'running') return false;

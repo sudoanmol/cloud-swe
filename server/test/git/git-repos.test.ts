@@ -48,6 +48,13 @@ test('a failed clone takes back only the registration its own call made, also wh
   settleRepo(store, url, '3', true);
   settleRepo(store, url, '3', false);
   assert.deepEqual(store.repos(), baseRepo(url, 'one'), 'a finished clone stays');
+
+  const other = 'https://github.com/octo/two';
+  registerRepo(store, other, 'two', '4');
+  registerRepo(store, other, 'two', '5');
+  settleRepo(store, other, '5', true);
+  settleRepo(store, other, '4', false);
+  assert.deepEqual(urls(), [url, other], 'also when another call finished it first');
 });
 
 test('when the base repository fails to clone, the next one becomes the base', () => {

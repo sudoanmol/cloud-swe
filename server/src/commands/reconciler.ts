@@ -14,9 +14,11 @@ async function lookAtDue(host: ToolHost): Promise<boolean> {
   try {
     return await refreshBackgrounds(host, await toolWorkspace(host), due);
   } catch (error) {
+    const place = host.store.place();
+
     if ((await sandboxState(host)) !== 'deleted') throw error;
 
-    return endCommandsOfDeletedSandbox(host);
+    return endCommandsOfDeletedSandbox(host, place?.workspaceId);
   }
 }
 

@@ -13,7 +13,7 @@ Every route except sign-in needs `Authorization: Bearer <token>`. JSON bodies ar
 - **`sent` on a user's message** has the operation ID it was admitted with, the same as in `Session.pending`, so match a waiting bubble by ID, never by text. `steered` is true only when the run that was going read it after a tool call.
 - **A cancel names one message.** One that waits is withdrawn alone. One that runs takes the waiting ones with it. Their texts come back in `restoredMessages`, for the composer. `cancelling` is not `cancelled` yet. A `waiting` run has ended and can still be cancelled, which stops what the chat waits for.
 - **Rewind** removes an entry and everything after it, on an idle chat only (409 `session_not_idle`). The chat goes on in a new conversation, `activeConversationId`; the old one can be read but takes nothing. Editing a message is a rewind before it, then a message. Files are never put back.
-- **Archiving** needs a chat that doesn't work (409 `session_not_idle`): cancel the run first, also one that is `waiting` or that failed with a `for`. So a client offers it only when `run` is none of these: `running`, `retrying`, `cancelling`, `waiting`, `failed` with a `for`.
+- **Archiving** needs a chat that doesn't work (409 `session_not_idle`): cancel the run first, also one that is `waiting` or that failed with a `for`. So a client offers it only when `run` is none of these: `running`, `retrying`, `cancelling`, `waiting`, `failed` with a `for`, and `pending` is empty. Messages behind a failed run are cancelled one by one.
 - **An answer to a question or a secret request counts once.** The first wins and a repeat returns it. The server delivers it by itself, also after a restart.
 
 ## What a value means

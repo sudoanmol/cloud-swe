@@ -15,7 +15,7 @@ async function running(host: ToolHost, changed: () => void) {
     ? await host.workspaces.running(place.sessionId, place.workspaceId)
     : { state: 'deleted' as const, sandbox: undefined };
 
-  if (found.state === 'deleted' && endCommandsOfDeletedSandbox(host)) changed();
+  if (found.state === 'deleted' && endCommandsOfDeletedSandbox(host, place?.workspaceId)) changed();
 
   return found;
 }

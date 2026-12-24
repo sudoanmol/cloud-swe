@@ -58,7 +58,8 @@ export function cloneScript({ start, ...input }: CloneTarget & { identity?: GitI
     `  trap 'rm -rf "$staging"' EXIT`,
     `  GIT_TERMINAL_PROMPT=0 git clone${branch ? ' --branch ' + quote(branch) : ''} -- ${quote(input.url)} "$staging"`,
     ...(start ? onBranch(start) : []),
-    `  [ -d ${path}/.git ] || mv -T "$staging" ${path}`,
+    // Another chat in the sandbox may have cloned it meanwhile.
+    `  [ -d ${path}/.git ] || mv -T "$staging" ${path} || [ -d ${path}/.git ]`,
     'fi',
     `git -C ${path} config user.name ${quote(BOT_NAME)}`,
     `git -C ${path} config user.email ${quote(BOT_EMAIL)}`,

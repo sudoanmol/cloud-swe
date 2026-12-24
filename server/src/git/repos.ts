@@ -24,7 +24,8 @@ export function registerRepo(store: SessionStore, url: string, path: string, cal
 
 /**
  * Ends the claim of the git_clone call `call` on the repo it registered. A failed clone takes the repo back, and the first
- * one left becomes the base in its place.
+ * one left becomes the base in its place. One that is there stays, though another chat in the sandbox claimed it: that
+ * one's clone may still fail, because this one got there first.
  */
 export function settleRepo(store: SessionStore, url: string, call: string, cloned: boolean): void {
   store.transaction(() => {
@@ -32,7 +33,9 @@ export function settleRepo(store: SessionStore, url: string, call: string, clone
     const { baseUrl, repos } = store.repos();
 
     if (cloned) {
-      const settled = repos.map((repo) => (isClaimed(repo) ? { url: repo.url, path: repo.path } : repo));
+      const settled = repos.map((repo) =>
+        repo.url === url && repo.cloning !== undefined ? { url: repo.url, path: repo.path } : repo,
+      );
 
       return store.saveRepos({ baseUrl, repos: settled });
     }

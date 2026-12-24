@@ -147,7 +147,7 @@ test('agents that run commands at once each get the result of their own', async 
   }
 });
 
-test("a stop ends a chat's own commands and those of its subagents, and no others", async () => {
+test("a stop ends a chat's own commands, and none of another chat's in the sandbox", async () => {
   await using rig = await family(['One', 'Two']);
   const [one, two] = rig.children;
   assert.ok(one && two);
@@ -265,11 +265,52 @@ test('when the sandbox is replaced, each chat that worked in it is told once', a
     assert.equal(rig.bodies.at(-1)?.split('this is a new, empty one').length, 2, chat);
   }
   assert.equal(rig.creates().length, 2);
+
+  // Also when all of them are written to at the same moment.
+  await rig.expire(next.id);
+  const all = [id, one, two];
+  await Promise.all(all.map(async (chat) => rig.accepted(await rig.submit(chat, { text: `Now ${chat}` }))));
+
+  for (const chat of all) {
+    assert.equal((await rig.settled(chat)).run.kind, 'completed');
+    const body = rig.bodies.findLast((one) => one.includes(`Now ${chat}`));
+    assert.equal(body?.split('this is a new, empty one').length, 3, chat);
+  }
+  assert.equal(rig.creates().length, 3);
 });
 
-test('a subagent can still answer once its chat is deleted, and says that the sandbox is gone', async () => {
+test('when the sandbox is replaced for one chat, another that waits for a command in it is woken', async () => {
+  // Late enough that none of them finds the deleted sandbox by itself.
+  await using rig = await family(['One', 'Two'], { ...FAST_COMMANDS, COMMAND_RECONCILE_MS: '3000000' });
+  const [one, two] = rig.children;
+  assert.ok(one && two);
+
+  for (const chat of [rig.id, two]) {
+    await rig.accepted(await rig.send(chat, 'Build', undefined, call('bash', { command: 'sleep 60', wait: 1 })));
+    await waitFor(
+      () => rig.session(chat),
+      ({ run }) => run.kind === 'waiting',
+    );
+  }
+
+  await rig.expire(rig.workspace.id);
+  await rig.run(one, 'Look again');
+
+  for (const chat of [rig.id, two]) {
+    assert.equal((await rig.settled(chat)).run.kind, 'completed');
+    assert.equal((await commands(rig, chat))[0]?.state, 'lost');
+    const { entries } = await rig.history(chat);
+    assert.equal(entries.filter((entry) => entry.kind === 'message' && entry.from?.kind === 'command').length, 1);
+  }
+});
+
+test('a chat is not deleted while its subagent is in use, which then can still answer without a sandbox', async () => {
   await using rig = await family();
   await rig.retire(rig.id);
+  await rig.services().sweep();
+  // Not while the subagent is in use: the sandbox would go, with what is only there.
+  assert.equal((await rig.api(`/v1/sessions/${rig.id}`)).status, 200);
+  await rig.archive(rig.child);
   await rig.services().sweep();
   assert.equal((await rig.api(`/v1/sessions/${rig.id}`)).status, 404);
   assert.match(await rig.sh(rig.child, 'true'), /was deleted/);

@@ -49,7 +49,8 @@
   still runs. ResumeForgetsStop leaves a command alone after a restart that was to stop before it. LetGoInSilence
   stops watching a command without a word to the agent.
 
-  Left out: silence and a deleted sandbox, which are ends like any other; how a command is stopped (Commands.tla); a
+  Left out: silence and a deleted sandbox, which are ends like any other for the chat that finds them. One found by
+  another chat in the same sandbox wakes this one too (sessions/workspace-ready.ts, shared-sandbox.test.ts); how a command is stopped (Commands.tla); a
   rewind, which takes the wake back as a stop does; `bash_background`, whose command begins where a handed over one is
   after the handover; and the requests that keep the model's cache while the chat waits (runner.ts, #warmWhileWaiting),
   which read whether it is to be woken, write nothing but their cost, and end before a run starts.

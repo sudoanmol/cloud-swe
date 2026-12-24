@@ -41,7 +41,7 @@ const REPORT_CHARS = 20_000;
 
 // What a subagent is told of its place, after its task.
 const SUBAGENT = `You are a subagent: you work for the agent that made you, not for the user, who can read along but isn't waiting for you. When you end your turn, your last message goes to that agent as your report, and it sees nothing else of your conversation: say what you did, what you found and what is left. If you can't go on without an answer, ask it with \`thread_send\`.`;
-const SHARED = `You work in that agent's sandbox, with its files as they are, committed or not. It and other subagents may be at work there too: change only what your task needs, leave changes and processes that aren't yours alone, and use another port if one is taken. Leave pushing and pull requests to that agent, unless your task says otherwise.`;
+const SHARED = `You work in that agent's sandbox, with its files as they are, committed or not. It and other subagents may be at work there too: change only what your task needs, leave changes and processes that aren't yours alone, and use another port if one is taken. Before you end your turn, stop what you started in the background, unless your task is to leave it running. Leave pushing and pull requests to that agent, unless your task says otherwise.`;
 const WORKER = `You have a sandbox of your own. The base repository is in it on a branch of your own, at the other agent's last commit. Commit what the other agent should get, in small commits: it takes your commits from here. You can't push.`;
 
 /** The session a message comes from, as data and as the agent reads it. */

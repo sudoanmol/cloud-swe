@@ -229,14 +229,25 @@ test('a command stays in the list until its end has been told, however many ende
   const rig = chat();
   const ids = Array.from({ length: BACKGROUND_LIMITS.ended + 5 }, rig.starts);
   const host = rig.host as unknown as ToolHost;
-  endCommandsOfDeletedSandbox(host);
+  endCommandsOfDeletedSandbox(host, undefined);
   assert.equal(rig.arrived().length, ids.length);
   assert.equal(listBackground(rig.store).length, ids.length);
 
   rig.deliver();
   rig.starts();
-  endCommandsOfDeletedSandbox(host);
+  endCommandsOfDeletedSandbox(host, undefined);
   assert.equal(listBackground(rig.store).length, BACKGROUND_LIMITS.ended);
+});
+
+test('a deleted sandbox ends the commands in it, and none in the one that took its place', () => {
+  const rig = chat();
+  const [old, next] = [rig.starts(), rig.starts()];
+  const { workspaceId } = rig.read(old).record.identity;
+  endCommandsOfDeletedSandbox(rig.host as unknown as ToolHost, workspaceId);
+  assert.deepEqual(
+    [old, next].map((id) => rig.read(id).record.kind),
+    ['lost', 'prepared'],
+  );
 });
 
 test("a message of the person's ends a wait, and what an agent or the server sent does not", () => {

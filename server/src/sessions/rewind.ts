@@ -12,8 +12,18 @@ import { stopSubagents } from './cancellation.ts';
 import { pendingMessages, runState } from './run-state.ts';
 import type { SessionHost } from './session-host.ts';
 
-// Tools that can change files or Git in the sandbox. A script can call the others, and a subagent has them too.
-const FILE_TOOLS = new Set(['bash', 'bash_background', 'write', 'edit', 'git_clone', 'execute', 'delegate_task']);
+// Tools that can change files or Git in the sandbox. A script can call the others, and a subagent has them too, which a
+// message can start again.
+const FILE_TOOLS = new Set([
+  'bash',
+  'bash_background',
+  'write',
+  'edit',
+  'git_clone',
+  'execute',
+  'delegate_task',
+  'thread_send',
+]);
 
 const FILES_KEPT_NOTICE =
   'The user went back to this point in the conversation. Files and Git in the sandbox were not reverted and may ' +

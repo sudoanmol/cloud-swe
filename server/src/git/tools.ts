@@ -9,6 +9,7 @@ import { otherAccountNote } from '../environments/sync.ts';
 import { learnRepo } from '../guidance/repo-files.ts';
 import { callKey, type Diagnostic } from '../harness/entries.ts';
 import { keepLines } from '../harness/output.ts';
+import { isSubagent } from '../harness/threads.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import { defineTool, type Tool } from '../harness/tools.ts';
 import { text } from '../lib/tool-result.ts';
@@ -143,5 +144,6 @@ export function repoTools(host: ToolHost): Tool[] {
     },
   });
 
-  return [clone, setBase];
+  // The base goes for the whole sandbox, and is what the parent works on.
+  return isSubagent(host.store) ? [clone] : [clone, setBase];
 }

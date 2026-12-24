@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import type { Session } from '@cloud-swe/protocol';
 
-import { SessionStore } from '../harness/session-store.ts';
+import { SessionStore, SUBAGENT } from '../harness/session-store.ts';
 import { type Delegated, type NewTask, sharing, type Threads } from '../harness/threads.ts';
 import { attachmentsRoot } from '../images/attachments.ts';
 import { logEvent, logFault, type Result } from '../lib/errors.ts';
@@ -133,12 +133,20 @@ export class Sessions implements Threads {
     for (const id of readdirSync(root)) if (!this.exists(id)) rmSync(join(root, id), { recursive: true, force: true });
   }
 
-  /** Deletes every session archived longer ago than the retention. One that fails is tried again by the next sweep. */
+  /**
+   * Deletes every session archived longer ago than the retention, unless a subagent was used since that isn't archived:
+   * the sandbox it works in would go too. One that fails is tried again by the next sweep.
+   */
   async deleteExpired(): Promise<void> {
     const cutoff = new Date(Date.now() - this.deps.env.ARCHIVE_RETENTION_DAYS * 86_400_000).toISOString();
 
     const due = this.deps.db.sql
-      .query<{ id: string }, [string]>('SELECT id FROM sessions WHERE archived_at <= ? ORDER BY archived_at')
+      .query<{ id: string }, [string]>(
+        `SELECT id FROM sessions WHERE archived_at <= ?1 AND NOT EXISTS
+           (SELECT 1 FROM sessions AS child WHERE child.parent_session_id = sessions.id AND child.role = '${SUBAGENT}'
+              AND child.archived_at IS NULL AND child.updated_at > ?1)
+         ORDER BY archived_at`,
+      )
       .all(cutoff);
 
     for (const { id } of due) {
