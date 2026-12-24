@@ -15,8 +15,8 @@
     StopsIt      a command that is to stop does stop, also one that hangs
     ReportKnows  the report to the parent is written after the agent heard of the end it was promised
     SteerRead    a message sent into the run is read, also while a call waits for a command that hangs
-    Settles      the agent hears of an end it was promised, unless someone stopped the command, and the report is
-                 written
+    Settles      the agent hears of an end it was promised, unless someone stopped the command or it was let go, and
+                 the report is written, also when the command hangs
 
   Code it stands for:
     server/src/commands/run.ts           runCommand: the wait
@@ -46,7 +46,8 @@
   ReportsTooSoon doesn't look at the wake. ResumeForgets starts the job only for a chat with a run after a restart.
   WaitIgnoresSteer lets a call wait on after a message from the person. GiveUpForgets ends a run whose model gives no
   answer without a look at the report. ReadDropsWake takes a promised wake back when a call reads that the command
-  still runs. ResumeForgetsStop leaves a command alone after a restart that was to stop before it.
+  still runs. ResumeForgetsStop leaves a command alone after a restart that was to stop before it. LetGoInSilence
+  stops watching a command without a word to the agent.
 
   Left out: silence and a deleted sandbox, which are ends like any other; how a command is stopped (Commands.tla); a
   rewind, which takes the wake back as a stop does; `bash_background`, whose command begins where a handed over one is
@@ -62,7 +63,8 @@ EXTENDS Naturals
 CONSTANTS
   MaxCrashes,
   HandoverApart, HandoverForgets, EndApart, ReadLeavesMessage, TellsWhileRead, StopLeavesWake, ReportsTooSoon,
-  ResumeForgets, WaitIgnoresSteer, GiveUpForgets, ReadDropsWake, ResumeForgetsStop
+  ResumeForgets, WaitIgnoresSteer, GiveUpForgets, ReadDropsWake, ResumeForgetsStop,
+  LetGoInSilence
 
 VARIABLES
   proc,      \* the process: never, running, done
@@ -182,6 +184,14 @@ Remind ==
   /\ reminded' = TRUE /\ message' = "still"
   /\ UNCHANGED <<proc, starts, record, back, owed, promised, untold, busy, call, job, heard, dropped, stopping,
                  person, report, early, crashes, steer, hangs, asked, sending>>
+
+\* It was reminded often enough, and the command has run for a day: nobody looks at it any more. The agent is told, so
+\* that a run ends and the report is written.
+LetGo ==
+  /\ job /\ owed /\ back = "open" /\ reminded
+  /\ owed' = FALSE /\ promised' = FALSE /\ message' = IF LetGoInSilence THEN "none" ELSE "still"
+  /\ UNCHANGED <<proc, starts, record, back, untold, busy, call, job, heard, dropped, stopping, person, report, early,
+                 reminded, crashes, steer, hangs, asked, sending>>
 
 \* bash_output. Reading an end again later is the agent's own wish.
 Read ==
@@ -309,10 +319,16 @@ Work ==
   \/ (steer = "sent" /\ ~WaitIgnoresSteer /\ (HandOver \/ ReadsOn))
   \/ ReadSteer
 
-Next == Work \/ Run \/ HandOver \/ Remind \/ Read \/ ReadsOn \/ AgentStops \/ Stop \/ Steer \/ Write \/ Crash
+Next == Work \/ Run \/ HandOver \/ Remind \/ LetGo \/ Read \/ ReadsOn \/ AgentStops \/ Stop \/ Steer \/ Write \/ Crash
 
-\* Work goes on while there is any. What the agent and the person choose need not happen.
-Fairness == WF_vars(Work)
+\* Work goes on while there is any. What the agent and the person choose need not happen. Time passes: a call returns
+\* from a command that hangs, and the command is let go. A message of the person's must not need that time. An agent
+\* that can end its turn does so some day.
+Fairness ==
+  /\ WF_vars(Work)
+  /\ WF_vars(hangs /\ steer # "sent" /\ HandOver) /\ WF_vars(hangs /\ steer # "sent" /\ ReadsOn)
+  /\ WF_vars(hangs /\ Remind) /\ WF_vars(hangs /\ LetGo)
+  /\ SF_vars(End)
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -326,7 +342,7 @@ HeardOnce == heard <= 1
 StopHolds == person = "stopped" => (~busy \/ stopping)
 ReportKnows == ~early
 
-Settles == <>[](hangs \/ (~busy /\ message = "none" /\ report = "written" /\ (promised /\ ~dropped => heard = 1)))
+Settles == <>[](~busy /\ message = "none" /\ report = "written" /\ (promised /\ ~dropped => heard = 1))
 
 StopsIt == <>[](asked => proc = "done")
 

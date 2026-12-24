@@ -100,12 +100,11 @@ function chat() {
     },
     /** Half an hour goes by. */
     reminds: (id: string) => {
-      const row = read(id);
-      if (row.wakeAt === null) return false;
-      const due = { ...row, wakeAt: new Date(0).toISOString() };
-      store.transaction(() => saveBackground(store, withWake(host, due)));
+      const due = { ...read(id), wakeAt: new Date(0).toISOString() };
+      const next = withWake(host, due);
+      saveBackground(store, next);
 
-      return true;
+      return next.wakeAt !== due.wakeAt;
     },
   };
 }
@@ -135,7 +134,31 @@ test('what an agent is told of its own command is no step away from a person, ho
   assert.equal(other.arrived()[0]?.hops, 7);
 });
 
-test('a command that hangs reminds the agent 20 times at most, also while nothing can be delivered', () => {
+/** A command the agent was reminded of as often as it may be. */
+function remindedOut(rig: ReturnType<typeof chat>) {
+  const id = rig.starts();
+  while (rig.reminds(id)) rig.deliver();
+  rig.step();
+
+  return id;
+}
+
+test('a command that still runs after a day is let go, which the agent is told once', () => {
+  const rig = chat();
+  const id = remindedOut(rig);
+  const { startedAt, ...row } = rig.read(id);
+  saveBackground(rig.store, { ...row, startedAt: new Date(Date.parse(startedAt) - 24 * 3_600_000).toISOString() });
+
+  assert.equal(rig.reminds(id), true);
+  assert.match(rig.arrived()[0]?.said.after ?? '', /You are not woken for it again/);
+  rig.deliver();
+  rig.step();
+  assert.deepEqual([rig.read(id).wakeAt, waitsFor(rig.store.db, rig.store.id)], [null, undefined]);
+  rig.ends(id);
+  assert.deepEqual(rig.arrived(), []);
+});
+
+test('a command that hangs reminds the agent 20 times at most, and its end is told all the same', () => {
   for (const isDelivered of [true, false]) {
     const rig = chat();
     const id = rig.starts();
@@ -144,7 +167,8 @@ test('a command that hangs reminds the agent 20 times at most, also while nothin
     while (rig.reminds(id)) {
       reminders++;
       assert.ok(reminders <= MAX_REMINDERS);
-      assert.equal(rig.arrived().length, 1);
+      const [told] = rig.arrived();
+      assert.equal(told?.said.after?.includes('not reminded of it again'), reminders === MAX_REMINDERS);
 
       if (!isDelivered) continue;
       rig.deliver();
@@ -152,6 +176,12 @@ test('a command that hangs reminds the agent 20 times at most, also while nothin
     }
 
     assert.equal(reminders, MAX_REMINDERS);
+    // The chat still waits for it, so its sandbox stays awake.
+    assert.equal(waitsFor(rig.store.db, rig.store.id), 'command');
+    rig.ends(id);
+    const [end, ...others] = rig.arrived();
+    assert.match(end?.said.before ?? '', /: lost: /);
+    assert.deepEqual([others, rig.read(id).wakeAt], [[], null]);
     // Each command has its own.
     assert.equal(rig.reminds(rig.starts()), true);
   }

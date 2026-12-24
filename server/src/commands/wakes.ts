@@ -27,8 +27,11 @@ import { transition } from './state.ts';
 type Clock = { env: Pick<ToolHost['env'], 'COMMAND_REMIND_MS'> };
 type Host = Clock & Pick<ToolHost, 'store' | 'threads'>;
 
-// How often the agent is told that a command still runs. One that hangs would otherwise wake it for ever.
+// How often the agent is told that a command still runs. One that hangs would otherwise wake it for ever. Its end is
+// still told after that, until it has run for a day: watching it keeps the sandbox awake and holds back a report.
 export const MAX_REMINDERS = 20;
+const WATCHED_MS = 24 * 3_600_000;
+const watchedUntil = (row: Row) => Date.parse(row.startedAt) + WATCHED_MS;
 
 // How much of a command and of its output a message about it shows. `bash_output` has the rest.
 const COMMAND_CHARS = 300;
@@ -49,14 +52,16 @@ export const awaitSteer = ({ store, transcript }: Pick<ToolHost, 'store' | 'tran
 export const nextWake = ({ env }: Clock): string => new Date(Date.now() + env.COMMAND_REMIND_MS).toISOString();
 
 /** The words that wake the agent for a command: the end of its output, with what the agent has to know around it. */
-function wakeWords({ env }: Host, row: Row, view: BackgroundCommand): Omit<Said, 'from'> {
+function wakeWords({ env, store }: Host, row: Row, view: BackgroundCommand): Omit<Said, 'from'> {
   const ran = Math.max(0, Date.now() - Date.parse(row.startedAt));
   const after = ran < 120_000 ? `${Math.round(ran / 1000)} s` : `${minutes(ran)} min`;
   const { text } = keepLines(row.record.output, 'tail', TAIL);
-  const again =
-    row.wakeAt === null
-      ? 'You are not woken for it again'
-      : `You are woken when it ends, or in ${minutes(env.COMMAND_REMIND_MS)} minutes`;
+  const isLast = timesTold(store.db, store.id, row.id) + 1 >= MAX_REMINDERS;
+  const until = new Date(watchedUntil(row)).toISOString();
+  const ahead = isLast
+    ? `You are not reminded of it again, and only woken if it ends before ${until}`
+    : `You are woken when it ends, or in ${minutes(env.COMMAND_REMIND_MS)} minutes`;
+  const again = row.wakeAt === null ? 'You are not woken for it again' : ahead;
 
   const start = `[Your background command ${row.id}: ${describe(view)} after ${after}]\n\nCommand: ${cutText(row.command, COMMAND_CHARS)}`;
 
@@ -75,8 +80,12 @@ export function withWake(host: Host, row: Row): Row {
   const isOpen = isOpenRow(row);
 
   if (row.wakeAt === null || (isOpen && Date.now() < Date.parse(row.wakeAt))) return row;
-  const isRemindedAgain = isOpen && timesTold(store.db, store.id, row.id) + 1 < MAX_REMINDERS;
-  const next = { ...row, wakeAt: isRemindedAgain ? nextWake(host) : null };
+  const told = timesTold(store.db, store.id, row.id);
+  const isWatched = isOpen && (told + 1 < MAX_REMINDERS || Date.now() < watchedUntil(row));
+
+  if (isWatched && told >= MAX_REMINDERS) return row;
+  // The agent is told as well when it is let go: a run has to end for a report to go out.
+  const next = { ...row, wakeAt: isWatched ? nextWake(host) : null };
   const view = backgroundCommandView(next);
   wake(store.db, store.id, view, { words: wakeWords(host, next, view), call: row.reader });
   threads.arrived(store.id);
