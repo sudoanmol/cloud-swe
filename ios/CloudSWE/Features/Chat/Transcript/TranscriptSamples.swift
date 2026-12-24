@@ -192,6 +192,55 @@ nonisolated enum TranscriptSamples {
         ]
     }
 
+    // MARK: Speed up the test suite
+
+    static let suiteStart = Sample.ago(minutes: 9)
+
+    static var subagentSession: Session {
+        Sample.session(
+            id: "speed-up-tests", title: "Speed up the test suite", run: .completed("run-suite"), repos: [retryRepo],
+            updatedAt: Sample.now)
+    }
+
+    /// What the server hands the agent for a report.
+    static func report(from title: String, _ text: String) -> String {
+        "[Report of your subagent 5e0f2c1a-7d3b-4a86-9c55-0b1d2e3f4a5b (\"\(title)\")]\n\n\(text)"
+    }
+
+    static var subagentEntries: [Entry] {
+        let at = { (seconds: Double) in suiteStart.addingTimeInterval(seconds) }
+        let delegate = { (title: String, id: EntryID) in
+            Sample.tool(
+                "delegate_task", arguments: ["title": .string(title), "task": .string("Measure each file, then report.")],
+                outcome: .succeeded(output: "Subagent is working on it. Its report will come to you."), id: id, at: at(8))
+        }
+        return [
+            Sample.user("The test suite takes six minutes. Make it faster.", id: "1", at: suiteStart),
+            Sample.assistant("I'll look at the server's tests and the app's side by side.", id: "2", at: at(6)),
+            delegate("Time the server tests", "3"), delegate("Time the app tests", "4"),
+            Sample.assistant("Both are at work. I'll go on when they report.", id: "5", at: at(12)),
+            Sample.user(
+                report(
+                    from: "Time the server tests",
+                    """
+                    State: done
+
+                    Its last message:
+                    Two files take **four of the six minutes**:
+
+                    - `lifecycle.test.ts` waits on real timers, 150 s
+                    - `rewind.test.ts` makes a sandbox for each case, 95 s
+                    """), id: "6", at: at(200), sent: nil),
+            Sample.assistant("The server's share is clear: two files. I'm waiting for the app's.", id: "7", at: at(206)),
+            Sample.user(
+                report(from: "Time the app tests", "State: failed: The model provider is overloaded."), id: "8",
+                at: at(260), sent: nil),
+            Sample.assistant(
+                "The app's subagent failed, so I timed those tests myself: 20 s in all. The two "
+                    + "server files are where the time goes.", id: "9", at: at(330)),
+        ]
+    }
+
     // MARK: Helpers
 
     static func snapshot(_ session: Session, _ entries: [Entry], live: LiveState = .idle) -> Snapshot {

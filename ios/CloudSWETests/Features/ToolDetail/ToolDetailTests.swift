@@ -276,13 +276,24 @@ struct ToolDetailTests {
         #expect(live.sections[2].body == .nothing("Not finished"))
 
         let done = Sample.toolActivity(
-            "codemode", arguments: ["code": .string("1")], outcome: .succeeded(output: "done"), callID: sample.tool.id)
+            "execute", arguments: ["code": .string("1")], outcome: .succeeded(output: "done"), callID: sample.tool.id)
         let committed = Entry(id: "9", createdAt: Sample.now, body: .tool(done))
         let detail = try #require(
             ToolDetail(entries: sample.entries + [committed], id: sample.entry, session: sample.session))
         #expect(detail.status == ("Passed", "checkmark", .success))
         #expect(detail.sections == [.init("Script", .code("1")), .init("Result", .code("done"))])
         #expect(detail.copyText == "1", "Copy takes a script's code, not its result")
+    }
+
+    @Test func aSubagentsAnswerIsShownWithoutTheWordsForTheAgent() throws {
+        let arguments: [String: JSONValue] = ["title": .string("Count"), "task": .string("Count the **files**.")]
+        func sections(_ output: String) throws -> [ToolDetail.Section] {
+            try single("delegate_task", arguments, outcome: .succeeded(output: output)).sections
+        }
+        let head = "Report of subagent 0505440c-3aed-411b-b0eb-3843d01708f9 (\"Count\")\n\n"
+        let done = try sections(head + "State: done\n\nIts last message:\nThere are **12**.")
+        #expect(done.map(\.body) == [.markdown("Count the **files**."), .markdown("There are **12**.")])
+        #expect(try sections(head + "State: failed: No key").last?.body == .markdown("State: failed: No key"))
     }
 
     @Test func neverShowsASecretsValueEvenWhenTheArgumentsHoldOne() throws {

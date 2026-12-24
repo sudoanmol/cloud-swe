@@ -232,6 +232,29 @@ struct TranscriptLayoutTests {
         #expect(gap(answer, rows[rows.count - 4]) == DSSpacing.lg)
     }
 
+    @Test func anotherAgentsMessageIsAQuietRowThatOpens() {
+        let note = { (message: String) in AgentNote(message: message).map { [$0.title, $0.text] } }
+        let sender = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
+        #expect(note("[Report of your subagent \(sender) (\"Fix (it) \"now\"\")]\n\nState: done\n\nIts last message:\nFixed.")
+            == ["Report from Fix (it) \"now\"", "Fixed."])
+        #expect(note("[Report of your subagent \(sender)]\n\nState: failed: No key") == ["Report from a subagent", "State: failed: No key"])
+        #expect(note("[Report of your subagent \(sender)]\n\nState: done") == ["Report from a subagent", ""])
+        #expect(note("[Task from session \(sender) (\"Ship it\")]\n\nRun the tests.\n\nYou are a subagent: you work for the agent.")
+            == ["Task from Ship it", "Run the tests."])
+        #expect(note("[From session \(sender) (\"Ship it\")]: Which branch?") == ["Message from Ship it", "Which branch?"])
+        #expect(note("[Report of your subagent is missing]") == nil)
+
+        let rows = TranscriptLayout.rows(
+            entries: S.subagentEntries, live: .idle, session: S.subagentSession, expanded: ["u-6"])
+        let notes = rows.compactMap { row in if case .note(let note) = row.content { note } else { nil } }
+        #expect(notes.map(\.title) == ["Report from Time the server tests", "Report from Time the app tests"])
+        #expect(notes.map(\.isExpanded) == [true, false])
+
+        // The person can write the same words themselves, and then it is their message.
+        let typed = Sample.user(S.report(from: "x", "State: done"), id: "1", at: S.suiteStart)
+        #expect(TranscriptLayout.rows(entries: [typed]).allSatisfy { if case .note = $0.content { false } else { true } })
+    }
+
     @Test func showsAnAnswerAsQuestionAndAnswerPairs() {
         let answers = rows(S.flakySession, S.flakyEntries).compactMap { row -> [QuestionAnswers.Pair]? in
             if case .answers(let pairs) = row { pairs } else { nil }

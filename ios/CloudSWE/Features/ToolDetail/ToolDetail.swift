@@ -41,7 +41,7 @@ nonisolated struct ToolDetail: Hashable, Sendable {
 
     struct Section: Hashable, Sendable {
         enum Body: Hashable, Sendable {
-            case code(String), prose(String), nothing(String)
+            case code(String), prose(String), markdown(String), nothing(String)
             case matches([Match]), links([Link]), fields([Field]), calls([NestedCallSummary])
         }
 
@@ -225,7 +225,7 @@ nonisolated struct ToolDetail: Hashable, Sendable {
             sections.append(Section("Text", output.map(Section.Body.prose) ?? .nothing("No output")))
             copyText = output ?? urls.map(\.absoluteString).joined(separator: "\n")
 
-        case "codemode":
+        case "execute":
             let code = tool.argument("code")
             title = "Script"
             if let code { sections.append(Section("Script", .code(code))) }
@@ -235,6 +235,14 @@ nonisolated struct ToolDetail: Hashable, Sendable {
             }
             sections.append(Section("Result", code: output, else: isRunning ? "Not finished" : "No output"))
             copyText = code ?? output ?? ""
+
+        case "delegate_task":
+            let answer = output.map(AgentNote.report)
+            title = "Subagent"
+            headline = tool.argument("title").map { Headline(text: $0) }
+            if let task = tool.argument("task") { sections.append(Section("Task", .markdown(task))) }
+            sections.append(Section("Answer", answer.map(Section.Body.markdown) ?? .nothing(isRunning ? "Not finished" : "No output")))
+            copyText = answer ?? ""
 
         case "git", "git_clone", "git_set_base_repo":
             let fields = ToolReading.gitFields(tool)

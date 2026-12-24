@@ -38,6 +38,9 @@ extension GalleryCatalog {
             GalleryEntry("chat", state: "question-answered") {
                 GalleryChat(S.flakySession, S.flakyEntries)
             },
+            GalleryEntry("chat", state: "subagents") {
+                GalleryChat(S.subagentSession, S.subagentEntries, expanded: ["u-6"])
+            },
             GalleryEntry("chat", state: "todos") {
                 SheetSample {
                     TodosSheet(store: ConversationStore(snapshot: S.snapshot(S.retrySession(), S.retryEntries())))

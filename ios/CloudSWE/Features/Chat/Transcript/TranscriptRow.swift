@@ -7,6 +7,8 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
         case user(text: String, images: [ImageRef])
         /// A message the server wrote for answered questions. Empty pairs mean the questions were declined.
         case answers([QuestionAnswers.Pair])
+        /// What another chat's agent sent.
+        case note(AgentNote)
         case thought(Thought)
         /// A reply's markdown.
         case reply(String)
@@ -155,10 +157,10 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
         }
     }
 
-    /// A message of the person's, or the server's answer on their behalf.
+    /// A message of the person's, the server's answer on their behalf, or another agent's.
     var isMessage: Bool {
         switch content {
-        case .user, .answers: true
+        case .user, .answers, .note: true
         default: false
         }
     }

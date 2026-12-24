@@ -57,6 +57,6 @@ nonisolated extension PendingInput {
     /// A waiting message carries no mark of who wrote it, as an entry does (`Entry.isServerWritten`), so its text says.
     var isServerWritten: Bool {
         text.hasPrefix(QuestionAnswers.answeredPrefix) || text == QuestionAnswers.declinedText
-            || SecretRequestOutcomes.pair(for: text) != nil
+            || SecretRequestOutcomes.pair(for: text) != nil || AgentNote(message: text) != nil
     }
 }

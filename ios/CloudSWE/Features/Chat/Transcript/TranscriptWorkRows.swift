@@ -88,7 +88,7 @@ struct ThoughtRow: View {
                 }
                 .accessibilityLabel("Thought: \(thought.line)")
                 if thought.isExpanded {
-                    ThoughtBody(markdown: thought.text)
+                    QuietText(markdown: thought.text)
                         .padding(.leading, WorkIcon.width + DSSpacing.sm)
                         .transition(.opacity)
                 }
@@ -122,9 +122,37 @@ struct ThoughtRow: View {
     }
 }
 
-/// A thought's whole text, muted and one size down, in a box of its own height up to a cap. A longer thought scrolls
+/// What another agent sent: a quiet row that says from whom, opening in place to the text.
+struct NoteRow: View {
+    let note: AgentNote
+    let toggle: () -> Void
+
+    var body: some View {
+        if note.text.isEmpty {
+            WorkLine(icon: "person.2", text: note.title)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+        } else {
+            VStack(alignment: .leading, spacing: DSSpacing.sm) {
+                DisclosureButton(isExpanded: note.isExpanded, hint: "the text", toggle: toggle) {
+                    HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
+                        WorkLine(icon: "person.2", text: note.title)
+                        DisclosureChevron(isExpanded: note.isExpanded)
+                    }
+                }
+                if note.isExpanded {
+                    QuietText(markdown: note.text)
+                        .padding(.leading, WorkIcon.width + DSSpacing.sm)
+                        .transition(.opacity)
+                }
+            }
+        }
+    }
+}
+
+/// The whole text of a thought or a note, muted and one size down, in a box of its own height up to a cap. A longer one scrolls
 /// inside the box, and fades out at the bottom while there is more below.
-private struct ThoughtBody: View {
+private struct QuietText: View {
     /// About twelve lines of `detail` text: enough to read a thought without losing the chat around it.
     static let cap: CGFloat = 240
     static let fade: CGFloat = 32

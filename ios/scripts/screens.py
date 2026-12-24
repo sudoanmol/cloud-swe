@@ -27,7 +27,7 @@ SHEETS = {
     "new-chat": ["new-chat/default", "new-chat/no-key", "repo-picker/default", "model-picker/default"],
     "models": ["api-key/google", "model-picker/one-key", "model-picker/gemini", "model-picker/failed"],
     "chat-running": ["starting-chat/default", "chat/running", "chat/steer-waiting", "composer/queued"],
-    "chat-done": ["chat/done", "chat/question-answered", "chat/compacted", "chat/todos"],
+    "chat-done": ["chat/done", "chat/question-answered", "chat/subagents", "chat/compacted", "chat/todos"],
     "chat-failed": ["chat/failed-overloaded", "chat/failed-key", "chat/refused", "chat/outcome-unknown"],
     "chat-edit": ["chat/edit", "chat/edit-confirm", "composer/taken-back", "requests/question"],
     "tools": ["command-output/default", "command-output/failed", "session-panel/default", "background-commands/default"],
