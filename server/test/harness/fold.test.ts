@@ -13,8 +13,8 @@ import { runnerRig, says } from '../support/runner-rig.ts';
 const LONG = Array.from({ length: 400 }, (_, line) => `line ${line} of the output`).join('\n');
 
 /** A tool that answers with the text it is asked for, or with a long one. */
-const echo: Tool = {
-  name: 'echo',
+const grep: Tool = {
+  name: 'grep',
   description: 'Says it',
   parameters: { type: 'object', properties: {} },
   run: async ({ arguments: { say } }) => ({ output: typeof say === 'string' ? say : LONG }),
@@ -30,11 +30,11 @@ const resultsIn = ({ messages }: Context) =>
 
 /** A chat whose calls have run, and what the model is shown with the next message after a wait. */
 async function shownAfter(wait: number, calls: Call['arguments'][]) {
-  const rig = await runnerRig([echo]);
+  const rig = await runnerRig([grep]);
   let shown: string[] = [];
 
   rig.answer(
-    ...calls.map((args, index) => says('', { id: `call-${index}`, name: 'echo', arguments: args })),
+    ...calls.map((args, index) => says('', { id: `call-${index}`, name: 'grep', arguments: args })),
     says('Done'),
     (context) => {
       shown = resultsIn(context);
@@ -82,7 +82,7 @@ test('old output is folded once the provider has forgotten the chat, and the app
   await using _ = rig;
 
   assert.deepEqual(
-    shown.map((text) => text.startsWith('[Old echo output, folded]')),
+    shown.map((text) => text.startsWith('[Old grep output, folded]')),
     [true, true, true, true, false, false, false, false],
   );
 
@@ -108,7 +108,7 @@ function chatOf(answers: Partial<ToolResult>[][]): Entry[] {
 
   return answers.flatMap((results) => {
     const entryId = ++id;
-    const calls = results.map(({ toolName = 'echo' }, index) => ({
+    const calls = results.map(({ toolName = 'grep' }, index) => ({
       id: `call-${index}`,
       name: toolName,
       arguments: { path: 'a' },
@@ -122,7 +122,7 @@ function chatOf(answers: Partial<ToolResult>[][]): Entry[] {
         kind: 'tool_result' as const,
         call: { entryId, callId: `call-${index}` },
         result: {
-          toolName: 'echo',
+          toolName: 'grep',
           content: [{ type: 'text' as const, text: LONG }],
           isError: false,
           diagnostics: [],
@@ -153,7 +153,7 @@ test('a chat is folded when the provider has forgotten it, not while a command k
   assert.equal(foldsAt({ model: 'other-model' }), 12);
 });
 
-test('a fold keeps what the agent is not given again, and says where the rest is', () => {
+test('a fold keeps what the agent cannot get again, and says where the rest is', () => {
   const answer = `${LONG}\n[9 characters left out here. Read them: mcp_call with read: {"id": 7, "offset": 5}]\n${LONG}`;
 
   const folds = foldsDue(
@@ -163,6 +163,7 @@ test('a fold keeps what the agent is not given again, and says where the rest is
         { toolName: 'skill' },
         { toolName: 'mcp_call', content: [{ type: 'text', text: answer }] },
         { toolName: 'bash', details: { log: '/tmp/some.log' } },
+        { toolName: 'mcp_call', content: [{ type: 'text', text: `Made ticket 12\n${LONG}` }] },
         ...Array(6).fill({}),
       ],
       [{}],
@@ -171,8 +172,8 @@ test('a fold keeps what the agent is not given again, and says where the rest is
   );
 
   assert.deepEqual(
-    folds.slice(0, 2).map(({ id }) => id),
-    [4, 5],
+    folds.slice(0, 3).map(({ id }) => id),
+    [4, 5, 7],
   );
   assert.match(folds[0]?.text ?? '', /mcp_call with read: \{"id": 7, "offset": 5\}/);
   assert.match(folds[1]?.text ?? '', /^\[Old bash output, folded\. All of it: \/tmp\/some\.log\]/);
@@ -192,7 +193,7 @@ test('what came from a sandbox that is gone is read in full again, and never fol
   let shown: string[] = [];
 
   rig.answer(
-    ...different.map((args, index) => says('', { id: `new-${index}`, name: 'echo', arguments: args })),
+    ...different.map((args, index) => says('', { id: `new-${index}`, name: 'grep', arguments: args })),
     says('Done'),
     (context) => {
       shown = resultsIn(context);
@@ -208,7 +209,7 @@ test('what came from a sandbox that is gone is read in full again, and never fol
 
   assert.ok(transcript.foldedAt(conversationId) > last);
   assert.deepEqual(
-    shown.map((text) => text.startsWith('[Old echo output, folded]')),
+    shown.map((text) => text.startsWith('[Old grep output, folded]')),
     [...Array(8).fill(false), ...Array(4).fill(true), ...Array(4).fill(false)],
   );
 });
