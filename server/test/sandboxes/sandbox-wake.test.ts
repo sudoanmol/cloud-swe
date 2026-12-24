@@ -52,13 +52,14 @@ test('a message leaves a paused sandbox asleep, also at a full cap, and counts a
   await rig.sandbox(box, '/stop', '{}');
   changeWorkspace(rig.services().db, box, (entry) => ({ ...entry, lastActiveAt: new Date(0).toISOString() }));
 
-  // The answer takes longer than a keep-alive tick, which must not wake it either.
+  // The answer takes longer than a keep-alive tick, and the last one comes after the run. Neither must wake it.
   rig.setAnswer(async () => {
     await setTimeout(1500);
 
     return modelAnswer(model.id, []);
   });
   await rig.run(session.id, 'What is a monad?');
+  await setTimeout(1500);
   assert.equal(await rig.boxState(box), 'stopped');
   await rig.services().sweep();
   assert.equal(await rig.boxState(box), 'stopped', 'the sweep leaves the sandbox of a chat in use');
