@@ -3,6 +3,8 @@ import test from 'node:test';
 
 import { z } from 'zod';
 
+import { saveBackground, StoredBackgroundCommand } from '../../src/commands/background-store.ts';
+import { prepared } from '../../src/commands/state.ts';
 import { defineTool } from '../../src/harness/tools.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
 import { providers } from '../support/providers.ts';
@@ -40,9 +42,32 @@ async function building(text = PROMPT) {
   // The answer is saved and its command has started.
   await waitFor(() => rig.transcript.newest(rig.conversationId, 'assistant'));
 
+  const id = crypto.randomUUID();
+
   return {
     ...rig,
     runId,
+    /** Whether a background command of the chat's is to wake it. */
+    owesWake: (wakes: boolean) => {
+      const now = new Date().toISOString();
+
+      saveBackground(
+        rig.store,
+        StoredBackgroundCommand.parse({
+          id,
+          command: 'make',
+          cwd: '/',
+          conversationId: String(rig.conversationId),
+          startedAt: now,
+          record: prepared({ workspaceId: crypto.randomUUID(), operationId: id }, Date.now()),
+          checkedAt: null,
+          endedAt: null,
+          handedOver: true,
+          wakeAt: wakes ? now : null,
+          reader: null,
+        }),
+      );
+    },
     status: () => rig.input(operationId)?.status,
     sent: () => world.asked.map(({ body }) => Sent.parse(JSON.parse(body))),
     /** Lets time pass, and whatever that sends be answered. */
@@ -107,4 +132,42 @@ test('a stop and another model each end it', async () => {
   switched.transcript.setModel(switched.conversationId, { provider: 'google', id: 'gemini-4-neon', effort: 'high' });
   await switched.wait(5 * MINUTE);
   assert.equal(switched.sent().length, 1);
+});
+
+test('a chat that its command is to wake is kept warm until then, and is not at work', async () => {
+  await using rig = await building();
+  rig.owesWake(true);
+  await rig.finish();
+  await rig.wait(5 * MINUTE);
+
+  const sent = rig.sent();
+  assert.equal(sent.length, 3);
+  assert.deepEqual(sent[2], { ...sent[1], max_tokens: 1 }, 'the last request is the one that is kept');
+  assert.equal(rig.status(), 'done');
+  await rig.idle();
+
+  rig.send('More');
+  await rig.idle();
+  assert.equal(rig.sent().length, 4);
+  await rig.wait(5 * MINUTE);
+  assert.equal(rig.sent().length, 5, 'one request at a time, for the newest answer');
+
+  rig.owesWake(false);
+  await rig.wait(5 * MINUTE);
+  assert.equal(rig.sent().length, 5, 'nothing wakes it any more');
+});
+
+test('a summary ends it, because the next request begins another way', async () => {
+  await using rig = await building();
+  rig.owesWake(true);
+  await rig.finish();
+  rig.send(PROMPT);
+  await rig.idle();
+  rig.inputs.startCompaction(rig.conversationId, 'manual');
+  rig.wake();
+  await rig.idle();
+  assert.ok(rig.transcript.newest(rig.conversationId, 'compaction'), 'a summary was made');
+  const { length } = rig.sent();
+  await rig.wait(5 * MINUTE);
+  assert.equal(rig.sent().length, length);
 });

@@ -17,7 +17,7 @@ import type { Live } from './live.ts';
 import { asRead } from './said.ts';
 import type { SessionStore } from './session-store.ts';
 import type { Conversation, Transcript } from './store.ts';
-import { thread } from './threads.ts';
+import { thread, waitsFor } from './threads.ts';
 import { abortedResult, cutOffResult, interruptedResult, runCall, type Tool, type ToolCallContext } from './tools.ts';
 import { goOn, UNFINISHED } from './unfinished.ts';
 import { keepWarm, type SentRequest } from './warming.ts';
@@ -62,6 +62,8 @@ export class Runner {
   readonly #host: RunnerHost;
   readonly #fork: (work: Effect.Effect<void>) => Fiber.Fiber<void>;
   #loop: Fiber.Fiber<void> | undefined;
+  // Keeps the prompt cache between two runs. It is no work: nothing waits for it, and all it saves is what it cost.
+  #warming: Fiber.Fiber<void> | undefined;
   #closed = false;
   // The answers this process received. A call of any other was cut off by a restart.
   readonly #received = new Set<number>();
@@ -86,6 +88,7 @@ export class Runner {
     this.#loop = this.#fork(
       // It starts a moment later, when it is known here, so nothing it does can start a second one.
       Effect.yieldNow.pipe(
+        Effect.andThen(this.#stopWarming()),
         Effect.andThen(this.#steps()),
         Effect.catchCause((cause) => Effect.sync(() => this.#broke(cause))),
       ),
@@ -105,20 +108,38 @@ export class Runner {
     await this.#stop();
   }
 
+  #stopWarming(): Effect.Effect<void> {
+    return Effect.suspend(() => {
+      const warming = this.#warming;
+      this.#warming = undefined;
+
+      return warming ? Effect.uninterruptible(Fiber.interrupt(warming)) : Effect.void;
+    });
+  }
+
   async #stop() {
     const loop = this.#loop;
-
-    if (!loop) return;
-    await Effect.runPromise(Fiber.interrupt(loop));
+    if (loop) await Effect.runPromise(Fiber.interrupt(loop));
     if (this.#loop === loop) this.#loop = undefined;
+    await Effect.runPromise(this.#stopWarming());
   }
 
   #steps() {
     return Effect.gen({ self: this }, function* () {
       for (let work = this.#next(); work; work = this.#next()) yield* work;
       this.#loop = undefined;
+      this.#warmWhileWaiting();
       this.#host.changed();
     });
+  }
+
+  /** A chat that a command or a subagent is to wake goes on by itself, so its prompt cache is kept until then. */
+  #warmWhileWaiting() {
+    const { store } = this.#host;
+    const { conversationId } = store.requireSession();
+    const isWaiting = () => store.session()?.conversationId === conversationId && !!waitsFor(store.db, store.id);
+
+    if (isWaiting()) this.#warming = this.#fork(this.#keepWarm(conversationId, isWaiting));
   }
 
   /** Something here is broken, or the disk is. The run ends, rather than failing the same way for ever. */
@@ -258,12 +279,12 @@ export class Runner {
     // Whatever ends the calls ends the warming with them.
     return Effect.raceFirst(
       Effect.all(work, { concurrency: 'unbounded', discard: true }),
-      Effect.andThen(this.#keepWarm(conversation), Effect.never),
+      Effect.andThen(this.#keepWarm(id), Effect.never),
     );
   }
 
-  /** Keeps the conversation's prompt cache alive for the next request, which the calls hold up. */
-  #keepWarm({ id }: Conversation): Effect.Effect<void> {
+  /** Keeps the conversation's prompt cache alive for the next request, for as long as `isWaiting` says that one comes. */
+  #keepWarm(id: number, isWaiting = () => true): Effect.Effect<void> {
     const { models, transcript } = this.#host;
     const request = this.#lastRequest;
 
@@ -278,6 +299,7 @@ export class Runner {
         return answer;
       },
       isCurrent: () => {
+        if (!isWaiting()) return false;
         const { provider, id: model, effort } = transcript.requireConversation(id).model;
 
         return (
@@ -579,6 +601,8 @@ export class Runner {
         transcript.append(conversation.id, { kind: 'compaction', compaction: content, usage: message.usage });
         inputs.endCompaction(compaction, 'done');
       });
+      // The next request begins with the summary, so nothing needs the last one's cache.
+      this.#lastRequest = undefined;
 
       return changed();
     });

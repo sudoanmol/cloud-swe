@@ -92,7 +92,7 @@ created -> running <-> paused -> deleted
 - **An overloaded model** is asked again up to 30 times over about 26 minutes. The count and the next try are saved, so a restart goes on with them. Any answer sets the count back. A billing error fails at once.
 - **A long conversation** is summarized before the request that would not fit, or after the provider refuses one as too long. The newest 20,000 tokens or so stay as they are. The chat's present model writes the summary, and when the chat is too long even for that, the longest parts are shortened first.
 - **Old tool output is folded** when the provider has lost the chat from its cache, after 5 minutes without a request or with another model, because all of it is written again then anyway. It is also tried before a chat that got too long is summarized. Of a long result the model then reads a few lines, and where the rest is; the app still shows everything (`harness/fold.ts`). The newest four results stay whole, and so does all that came from a sandbox that was replaced, because its files are gone.
-- **While a command runs,** the last request is sent again every four and a half minutes with an answer of one token, for an hour at most, which keeps the chat in that cache (`harness/warming.ts`). An idle chat isn't kept there.
+- **While a command runs, or a chat waits for its command or subagent to wake it,** the last request is sent again every four and a half minutes with an answer of one token, for an hour at most, which keeps the chat in that cache (`harness/warming.ts`). A chat that waits for a person isn't kept there.
 - **The model can change at any time,** also during a run: the next request uses the new one. pi-ai rewrites the history for it at each request, so nothing is handed over. Messages, calls, results, images and summaries stay; the earlier model's thinking is left out, because no other model can use it.
 - **What is still being written or run** is only in memory (`live.ts`). The app sees it beside the transcript.
 
@@ -184,7 +184,7 @@ agent.run                 from the message to the end of the run
   gen_ai.chat             one request to a model: tokens, cost, time to the first token
   tool.<name>             one tool call; of an MCP server's tool, tool.mcp.<server>.<tool>
   agent.compaction        a summary, with its own gen_ai.chat
-  cache.warming           the last request again, to keep its prompt cache while a command runs
+  cache.warming           the last request again, to keep its prompt cache until the next one
 ```
 
 What happens outside a run, such as a new chat's sandbox, is a trace of its own. A run that a restart cut goes on in a second trace with the same session ID.

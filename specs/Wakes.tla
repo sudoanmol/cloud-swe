@@ -52,8 +52,9 @@
   command alone after a restart that was to stop before it.
 
   Left out: silence and a deleted sandbox, which are ends like any other; how a command is stopped (Commands.tla); a
-  rewind, which takes the wake back as a stop does; and `bash_background`, whose command begins where a handed over
-  one is after the handover.
+  rewind, which takes the wake back as a stop does; `bash_background`, whose command begins where a handed over one is
+  after the handover; and the requests that keep the model's cache while the chat waits (runner.ts, #warmWhileWaiting),
+  which read whether it is to be woken, write nothing but their cost, and end before a run starts.
 
   Run it: bun run verify
 

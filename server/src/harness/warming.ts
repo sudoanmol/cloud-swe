@@ -31,7 +31,7 @@ type Host = {
 };
 
 /**
- * Keeps the prompt cache of the last request alive while its calls run, by asking for it again before the cache's time is
+ * Keeps the prompt cache of the last request alive until the next one, by asking for it again before the cache's time is
  * up, with an answer of one token. Writing a long prompt again costs far more. pi-ai knows each model's lifetime and says
  * when it pays; it ends for good once it wouldn't, or once the cache is lost anyway.
  */
