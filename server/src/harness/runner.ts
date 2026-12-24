@@ -1,4 +1,4 @@
-import type { Api, AssistantMessage, Model, ToolCall } from '@earendil-works/pi-ai';
+import type { Api, AssistantMessage, Context, Model, SimpleStreamOptions, ToolCall } from '@earendil-works/pi-ai';
 import type { Models } from '@earendil-works/pi-ai/models';
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow';
 import { isRetryableAssistantError, retryDelayMs } from '@earendil-works/pi-ai/utils/retry';
@@ -7,11 +7,11 @@ import { Cause, Clock, Effect, Fiber } from 'effect';
 import { settled } from '../lib/concurrency.ts';
 import { logFault } from '../lib/errors.ts';
 import type { SessionTrace } from '../telemetry.ts';
-import { summaryOf, summaryRequest } from './compactor.ts';
+import { cachedSummaryRequest, SUMMARY_TOKENS, summaryOf, summaryRequest } from './compactor.ts';
 import { contextTokens, density, modelMessages, RESERVE_TOKENS, selectCut } from './context.ts';
 import { type CallRef, type Entry, isAssistant, isResult, type Notice, toolCalls, type ToolResult } from './entries.ts';
 import { failureFromDetail } from './failures.ts';
-import { foldsDue } from './fold.ts';
+import { CACHE_MS, foldsDue } from './fold.ts';
 import type { Compaction, Failure, Input, Inputs, RetryOwner } from './inputs.ts';
 import type { Live } from './live.ts';
 import { asRead } from './said.ts';
@@ -377,11 +377,14 @@ export class Runner {
     return true;
   }
 
-  /** What the next answer is asked over, with the steers and the notices that are due, and old output folded. */
-  #context(conversation: number, model: Model<Api>, now: number) {
+  /**
+   * What the next answer is asked over, with the steers and the notices that are due, and old output folded. Undefined
+   * when a summary has to come first. Then nothing is folded: the summary reads the chat as the provider has it cached.
+   */
+  #context(conversation: number, model: Model<Api>, now: number): Entry[] | undefined {
     const { store, inputs, transcript, notices } = this.#host;
-    const isTooLong = (entries: readonly Entry[]) =>
-      contextTokens(entries, transcript.foldedAt(conversation)) > model.contextWindow - RESERVE_TOKENS;
+    const isTooLong = (entries: readonly Entry[], foldedAt = transcript.foldedAt(conversation)) =>
+      contextTokens(entries, foldedAt) > model.contextWindow - RESERVE_TOKENS;
 
     return store.transaction(() => {
       inputs.placeSteers(conversation);
@@ -401,11 +404,18 @@ export class Runner {
         replacedAfter: store.requireSession().workspace.after,
       });
 
-      if (folds.length > 0) transcript.fold(conversation, folds);
       const texts = new Map(folds.map(({ id, text }) => [id, text]));
       const folded = entries.map((entry) => (texts.has(entry.id) ? { ...entry, folded: texts.get(entry.id) } : entry));
 
-      return { entries: folded, isTooLong: isTooLong(folded) };
+      // A summary that didn't help enough is not followed by another.
+      const isShortened = transcript.newest(conversation, 'user', 'assistant', 'compaction')?.kind === 'compaction';
+      // What the provider counted was longer than what is left after folding.
+      const isStillTooLong = folds.length > 0 ? isTooLong(folded, Infinity) : isTooLong(entries);
+
+      if (isStillTooLong && !isShortened && selectCut(entries) !== undefined) return undefined;
+      if (folds.length > 0) transcript.fold(conversation, folds);
+
+      return folded;
     });
   }
 
@@ -428,12 +438,9 @@ export class Runner {
   /** Sends the request, unless the conversation needs a summary first. */
   #request(conversation: Conversation, first: Input, model: Model<Api>, now: number): Effect.Effect<void> {
     const { store, inputs, transcript, models, trace, live } = this.#host;
-    const { entries, isTooLong } = this.#context(conversation.id, model, now);
+    const entries = this.#context(conversation.id, model, now);
 
-    // A summary that didn't help enough is not followed by another.
-    const isShortened = transcript.newest(conversation.id, 'user', 'assistant', 'compaction')?.kind === 'compaction';
-
-    if (isTooLong && !isShortened && selectCut(entries) !== undefined) {
+    if (!entries) {
       inputs.startCompaction(conversation.id, 'threshold');
 
       return Effect.void;
@@ -539,6 +546,27 @@ export class Runner {
     return !isRepeat && selectCut(transcript.context(conversation)) !== undefined;
   }
 
+  /** The request for a summary that the provider reads from its cache, if it still has the chat there. */
+  #cachedSummary(
+    model: Model<Api>,
+    entries: readonly Entry[],
+    { reason, instructions }: Compaction,
+    now: number,
+  ): Context | undefined {
+    const last = this.#lastRequest;
+
+    if (!last || last.promptTokens === 0 || reason === 'overflow') return undefined;
+    if (last.model.provider !== model.provider || last.model.id !== model.id) return undefined;
+    if (now - last.usedAt > CACHE_MS) return undefined;
+
+    // Elsewhere a summary's low effort would change how the request begins, and the cache would be lost.
+    const keepsCache =
+      last.options.reasoning === 'low' ||
+      (model.compat && 'supportsMidConvoEffort' in model.compat && model.compat.supportsMidConvoEffort);
+
+    return keepsCache ? cachedSummaryRequest(last.context, entries, instructions) : undefined;
+  }
+
   /** Puts a summary in place of the older part of the conversation. A run that needs it waits, and fails with it. */
   #compact(conversation: Conversation, compaction: Compaction): Effect.Effect<void> | undefined {
     const owner = { table: 'compactions', id: compaction.id } as const;
@@ -566,22 +594,34 @@ export class Runner {
 
     const room = (model.contextWindow - RESERVE_TOKENS) / density(entries);
 
-    const answer = settled(async (signal) => {
-      const message = await models
-        .streamSimple(model, summaryRequest(entries.slice(0, cut), compaction.instructions, room), {
-          signal,
-          sessionId: store.id,
-          // Thinking counts towards the output limit, and a summary needs little of it.
-          reasoning: 'low',
-          cacheRetention: 'none',
-          maxRetries: 0,
-        })
-        .result();
+    // Thinking counts towards the output limit, and a summary needs little of it.
+    const options = { sessionId: store.id, reasoning: 'low', maxRetries: 0 } as const;
 
-      if (signal.aborted) transcript.addUsage(message.usage);
+    const ask = (now: number) =>
+      settled(async (signal) => {
+        const send = async (context: Context, more: SimpleStreamOptions) => {
+          const message = await models.streamSimple(model, context, { ...options, ...more, signal }).result();
+          if (signal.aborted) transcript.addUsage(message.usage);
 
-      return message;
-    });
+          return message;
+        };
+
+        const cached = this.#cachedSummary(model, entries, compaction, now);
+
+        if (cached) {
+          const message = await send(cached, { maxTokens: SUMMARY_TOKENS });
+
+          const isWhole = message.stopReason === 'stop' && summaryOf(message) !== undefined;
+
+          if (signal.aborted || isWhole || isRetryableAssistantError(message)) return message;
+          // It went on with the work, wrote too much or nothing, or was refused as too long, which costs nothing.
+          transcript.addUsage(message.usage);
+        }
+
+        return send(summaryRequest(entries.slice(0, cut), compaction.instructions, room), { cacheRetention: 'none' });
+      });
+
+    const answer = Clock.currentTimeMillis.pipe(Effect.flatMap(ask));
 
     return Effect.zipWith(answer, Clock.currentTimeMillis, (message, now) => {
       const summary = summaryOf(message);

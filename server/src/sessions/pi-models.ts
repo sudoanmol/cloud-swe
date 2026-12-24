@@ -17,6 +17,7 @@ import { isRetryableAssistantError } from '@earendil-works/pi-ai/utils/retry';
 
 import type { Credentials } from '../account/credentials.ts';
 import { nearestEffort, PROVIDERS } from '../account/models.ts';
+import { SUMMARY_TOKENS } from '../harness/compactor.ts';
 import { failureMessage } from '../harness/failures.ts';
 import { noUsage, type RunModel } from '../harness/store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
@@ -117,14 +118,14 @@ const TEXT_BYTES = 4 * 1024 * 1024;
 const REQUEST_BYTES = 20 * 1024 * 1024;
 
 /**
- * What the options tell of a request: a title and a script's have no session, a summary and a script's no cache, and only
- * keeping the cache warm wants a single token.
+ * What the options tell of a request: a title and a script's have no session, a summary and a script's no cache, unless it
+ * has the limit of one asked over the chat, and only keeping the cache warm wants a single token.
  */
 function purposeOf({ sessionId, cacheRetention, maxTokens }: StreamOptions = {}) {
   if (sessionId === undefined) return cacheRetention === 'none' ? 'script' : 'title';
   if (maxTokens === 1) return 'warming';
 
-  return cacheRetention === 'none' ? 'compaction' : 'answer';
+  return cacheRetention === 'none' || maxTokens === SUMMARY_TOKENS ? 'compaction' : 'answer';
 }
 
 /** A provider as a session uses it: each request carries the bytes of its images, and no error of its own gets out. */

@@ -223,3 +223,13 @@ test('a chat that goes back remembers that it was folded', async () => {
   assert.ok(transcript.foldedAt(conversationId) > 0);
   assert.equal(transcript.foldedAt(fork), transcript.foldedAt(conversationId));
 });
+
+test('nothing is folded when a summary comes next, which reads the chat from the cache', async () => {
+  const { rig } = await shownAfter(0, different);
+  await using _ = rig;
+  rig.answer(says('What was said'), says('Done'));
+  rig.send('words '.repeat(180_000));
+  await rig.idle();
+  assert.equal(rig.transcript.newest(rig.conversationId, 'compaction')?.kind, 'compaction');
+  assert.equal(rig.transcript.foldedAt(rig.conversationId), 0);
+});
