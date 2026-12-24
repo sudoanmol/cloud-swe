@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { setTimeout } from 'node:timers/promises';
 
 import { ListSessionsResponse } from '@cloud-swe/protocol';
 
+import { GITHUB_TOKEN_MARGIN_MS } from '../../src/account/github.ts';
 import { branchSuffix } from '../../src/git/repos.ts';
 import { createSession, getSession, gitServer } from '../support/git-env.ts';
 import { FakeGitHub } from '../support/github-fake.ts';
@@ -12,8 +14,9 @@ import { sandboxFetch, sandboxFile, sandboxRun } from '../support/sandbox-reader
 const REPO = 'https://github.com/octo/hello';
 
 /** A chat on a repository, and a shell in it. */
-async function onRepository(settings?: Record<string, string>) {
+async function onRepository(settings?: Record<string, string>, tokenLifeMs?: number) {
   const github = await FakeGitHub.create();
+  github.tokenLifeMs = tokenLifeMs ?? github.tokenLifeMs;
   await github.repo('octo', 'hello');
   const server = await gitServer(github, [], [], settings);
   const { id, workspace } = await createSession(server.api, REPO);
@@ -30,6 +33,7 @@ async function onRepository(settings?: Record<string, string>) {
     github,
     server,
     id,
+    sandbox: workspace.id,
     shell: shellIn(workspace.id),
     shellIn,
     /** Gives a task to a subagent that does nothing by itself, and waits until its clone is there. */
@@ -155,4 +159,60 @@ test('what cannot be handed over says why', async () => {
   const full = await delegate('One too many');
   assert.equal(full?.isError, true);
   assert.match(full.output, /2 /);
+});
+
+test("a pull renews its chat's access to GitHub first, which may have ended while the sandbox slept", async () => {
+  await using rig = await onRepository({}, GITHUB_TOKEN_MARGIN_MS + 2000);
+  const { github } = rig;
+  const { child, shell: inChild } = await rig.delegate('Look');
+  // The subagent builds on a commit that its parent has to get from GitHub.
+  await github.advance('octo', 'hello', 'main', 'newer', 'newer\n');
+  await inChild(`git pull -q --no-rebase --no-edit origin main 2>/dev/null && ${commit('fix')}`);
+
+  for (const { token, readOnly } of github.minted) if (!readOnly) github.expired.add(token);
+  await setTimeout(2000);
+  await sandboxFetch(rig.sandbox, '/stop', { method: 'POST', body: '{}' });
+  const pulled = await rig.pull(child);
+  assert.equal(pulled?.isError, false, pulled?.output);
+  assert.match(pulled.output, / fix$/m);
+});
+
+test('a stop ends a pull whose packing takes long, and the next one gets the commits', async () => {
+  await using rig = await onRepository();
+  const { child, sandbox, shell: inChild } = await rig.delegate('Look');
+  await inChild(commit('fix'));
+  // To say what changed, Git puts a file whose time is new through this filter, which takes its time.
+  await inChild(
+    "echo '* filter=slow' > .git/info/attributes && git config filter.slow.clean 'touch ../packing; sleep 30; cat' && touch README",
+  );
+  const pulling = rig.pull(child);
+  await waitFor(() => sandboxFile(sandbox, 'packing'));
+
+  const { run, activeConversationId } = await getSession(rig.server.api, rig.id);
+  assert.ok('runId' in run && run.runId);
+  const asked = Date.now();
+  await rig.server.api(`/v1/sessions/${rig.id}/conversations/${activeConversationId}/cancel`, 'POST', {
+    operationId: crypto.randomUUID(),
+    runId: run.runId,
+  });
+  await pulling;
+  assert.ok(Date.now() - asked < 10_000, 'the stop did not wait for the packing');
+  assert.equal((await getSession(rig.server.api, rig.id)).run.kind, 'cancelled');
+
+  await inChild('rm .git/info/attributes');
+  assert.match((await rig.pull(child))?.output ?? '', / fix$/m);
+});
+
+test("a pull says so when there is no room to wake the subagent's sandbox, and works once there is", async () => {
+  await using rig = await onRepository({ MAX_SANDBOXES: '2' });
+  const { child, sandbox, shell: inChild } = await rig.delegate('Look');
+  await inChild(commit('fix'));
+  await sandboxFetch(sandbox, '/stop', { method: 'POST', body: '{}' });
+  const { workspace: other } = await createSession(rig.server.api);
+  const refused = await rig.pull(child);
+  assert.equal(refused?.isError, true);
+  assert.match(refused.output, /limit of 2 running sandboxes/);
+
+  await sandboxFetch(other.id, '/stop', { method: 'POST', body: '{}' });
+  assert.match((await rig.pull(child))?.output ?? '', / fix$/m);
 });
