@@ -132,6 +132,23 @@ const VISIBLE = `WITH RECURSIVE below (id) AS (
 export const sees = (db: StateDb, me: string, id: string): boolean =>
   db.sql.query<{ id: string }, Record<string, string>>(`${VISIBLE} AND sessions.id = $id`).get({ me, id }) !== null;
 
+/** Whether a chat is a subagent of another, or of one of its subagents. */
+export function isBelow(db: StateDb, id: string, above: string): boolean {
+  for (let up = thread(db, id)?.parent; up; up = thread(db, up)?.parent) if (up === above) return true;
+
+  return false;
+}
+
+/**
+ * Whether an agent may write to a chat it sees. A subagent may only to its parent and to its own subagents: any other
+ * could do for it what it may not do itself, such as push.
+ */
+export function writesTo(db: StateDb, me: string, id: string): boolean {
+  const { depth = 0, parent } = thread(db, me) ?? {};
+
+  return depth === 0 || parent === id || isBelow(db, id, me);
+}
+
 /** The newest chats an agent may see that aren't archived. */
 export const visible = (db: StateDb, me: string, limit: number): string[] =>
   db.sql

@@ -13,7 +13,19 @@ import { Inputs } from './inputs.ts';
 import { asRead, fromAgent, named } from './said.ts';
 import { SessionStore } from './session-store.ts';
 import { type RunModel, Transcript } from './store.ts';
-import { firstReport, isScout, sees, send, silenced, subagents, type Thread, thread, visible } from './threads.ts';
+import {
+  firstReport,
+  isBelow,
+  isScout,
+  sees,
+  send,
+  silenced,
+  subagents,
+  type Thread,
+  thread,
+  visible,
+  writesTo,
+} from './threads.ts';
 import type { ToolHost } from './tool-host.ts';
 import { defineTool, type Tool } from './tools.ts';
 
@@ -118,10 +130,9 @@ It works beside you and its report comes to you as a message, also after you end
 export function ownSubagent({ store }: ToolHost, id: string): Thread {
   const found = thread(store.db, id);
 
-  for (let above = found?.parent; above; above = thread(store.db, above)?.parent)
-    if (found && above === store.id) return found;
+  if (!found || !isBelow(store.db, id, store.id)) throw new Error(`You have no subagent ${id}`);
 
-  throw new Error(`You have no subagent ${id}`);
+  return found;
 }
 
 /** Where a subagent's task stands, what it said last and what it has cost. */
@@ -179,7 +190,7 @@ export const threadTools = (host: Pick<ToolHost, 'store' | 'transcript' | 'threa
   defineTool({
     name: 'thread_list',
     description:
-      'List the other sessions you can read and write to, newest first: the one that made you, your subagents, and the sessions on the same repository.',
+      'List the other sessions you can read, newest first: the one that made you, your subagents, and the sessions on the same repository.',
     parameters: z.object({}),
     replay: 'safe',
     execute() {
@@ -231,7 +242,7 @@ export const threadTools = (host: Pick<ToolHost, 'store' | 'transcript' | 'threa
   defineTool({
     name: 'thread_send',
     description:
-      'Send a message to another session from `thread_list`. Its agent reads it as coming from yours, and starts again if it had stopped. Answers come to you as a message. A `steer` reaches an agent that is working at its next step, a `followUp` when it is done.',
+      'Send a message to another session from `thread_list`; a subagent only to the one that made it and to its own subagents. Its agent reads it as coming from yours, and starts again if it had stopped. Answers come to you as a message. A `steer` reaches an agent that is working at its next step, a `followUp` when it is done.',
     parameters: z.object({
       session: SessionId,
       message: z.string().trim().min(1).max(50_000),
@@ -242,6 +253,10 @@ export const threadTools = (host: Pick<ToolHost, 'store' | 'transcript' | 'threa
       const { db, id } = host.store;
 
       if (!sees(db, id, session)) throw new Error(`There is no session ${session}`);
+      if (!writesTo(db, id, session))
+        throw new Error(
+          'A subagent writes only to the agent that made it and to its own subagents. Tell the agent that made you what you need from that session',
+        );
       if (new SessionStore(db, session).session()?.archivedAt) throw new Error('The user has archived that session');
       allowSending(host);
       const operationId = operationOf('message', ref);

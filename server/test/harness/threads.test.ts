@@ -121,6 +121,35 @@ test("an agent sees its family and the chats on its person's repository, and not
   assert.deepEqual(arriving(db, elsewhere.id), []);
 });
 
+test('a subagent reads every chat it sees, but writes only to its parent and its own subagents', async () => {
+  const { db, chat } = server();
+  const [top, other] = [chat('Top', REPO), chat('Other', REPO)];
+  const [worker, second] = [chat('Worker', REPO, top), chat('Second', REPO, top)];
+  const scout = chat('Scout', REPO, worker);
+  const write = (from: typeof top, to: typeof top) => from.use('thread_send', { session: to.id, message: 'Push it' });
+
+  for (const [from, to] of [
+    [worker, other],
+    [worker, second],
+    [scout, top],
+  ] as const) {
+    assert.equal((await from.use('thread_read', { session: to.id })).isError, false);
+    const refused = await write(from, to);
+    assert.ok(refused.isError);
+    assert.match(refused.said, /Tell the agent that made you/);
+    assert.deepEqual(arriving(db, to.id), []);
+  }
+
+  for (const [from, to] of [
+    [worker, top],
+    [worker, scout],
+    [scout, worker],
+    [top, scout],
+    [top, other],
+  ] as const)
+    assert.equal((await write(from, to)).isError, false);
+});
+
 test('a message goes out once per call, and says who sent it', async () => {
   const { db, chat } = server();
   const [from, to] = [chat('From', REPO), chat('To', REPO)];
