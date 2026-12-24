@@ -153,7 +153,7 @@ func (p place) save(ctx context.Context, number int, booted bool) error {
 	}
 	at("sleep: written")
 	if booted {
-		if err := wakePrivate(filepath.Join(image, "config.json"), p.uid); err != nil {
+		if err := p.wakePrivate(number); err != nil {
 			return err
 		}
 	}
@@ -168,9 +168,16 @@ func (p place) save(ctx context.Context, number int, booted bool) error {
 }
 
 // wakePrivate has a VM that booted with shared memory (vmConfig) continue with private memory. Only that can be read from
-// the image bit by bit, and be saved again by writing what changed.
-func wakePrivate(path string, uid int) error {
-	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+// the image bit by bit, and be saved again by writing what changed. The VM's process still runs and could put links in its
+// folder, so the file is reached only from there.
+func (p place) wakePrivate(image int) error {
+	folder, err := os.OpenRoot(p.dir)
+	if err != nil {
+		return err
+	}
+	defer folder.Close()
+	path := filepath.Join(filepath.Base(p.image(image)), "config.json")
+	file, err := folder.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
@@ -183,6 +190,9 @@ func wakePrivate(path string, uid int) error {
 	if err := json.Unmarshal(config["memory"], &memory); err != nil {
 		return err
 	}
+	if memory == nil {
+		return errors.New("the image doesn't describe its memory")
+	}
 	memory["shared"] = false
 	if config["memory"], err = json.Marshal(memory); err != nil {
 		return err
@@ -191,15 +201,15 @@ func wakePrivate(path string, uid int) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(path); err != nil {
+	if err := folder.Remove(path); err != nil {
 		return err
 	}
-	next, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	next, err := folder.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
 	_, err = next.Write(changed)
-	return errors.Join(err, next.Chown(uid, uid), next.Close())
+	return errors.Join(err, next.Chown(p.uid, p.uid), next.Close())
 }
 
 // flush puts a file or folder on the disk. The VM's process could have put a link in its folder, so none is followed.

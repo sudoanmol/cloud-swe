@@ -17,7 +17,7 @@ The app server's client is `server/src/sandboxes/vm.ts`. [`specs/SandboxHost.tla
 - **A memory image continues once.** Its use is recorded before the VM starts. Continuing it again would do the agent's work twice, on a disk that has moved on.
 - **One VM per disk.** Prove that the old process is gone before every start.
 - **Only a sandbox that isn't working sleeps to make room,** and nobody waits for a sandbox while holding `deciding`.
-- **Nothing a VM says is trusted.** Its process runs as a user of its own. What it left in its folder may be a link: open it with `O_NOFOLLOW`.
+- **Nothing a VM says is trusted.** Its process runs as a user of its own. What it left in its folder may be a link: open it with `O_NOFOLLOW`. While it runs it can also swap a whole folder for a link: change what is inside an image only through `os.OpenRoot`.
 - **A secret value never reaches a log, an error or a VM.** An error may name a sandbox, a host and a status, nothing more.
 - **Every path to a VM's start has a way out:** the error, the delete, the crash (`recover.go`) and the shutdown.
 - **Set none of huge pages, KSM or resizable memory** for a VM, and shared memory only until its first sleep (`wakePrivate`). Otherwise every sleep writes all of its memory.
