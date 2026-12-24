@@ -7,17 +7,17 @@ import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
  * One keep-alive step; returns whether to run again.
  *
  * A sandbox pauses at its deadline whatever it is doing, so an active run pushes the deadline out, and resumes a sandbox
- * that paused under a command. With no command open it sleeps on, and the next tool that needs it wakes it. Once the run
- * ends, one final renewal shortens the deadline to a few minutes, so the sandbox pauses soon and frees its slot. A
- * failed final renewal is retried by the same job; the existing deadline is the fallback. `changed` tells the session's
- * streams and list row about a command the step ended or refreshed.
+ * that paused under a command. With no command open it sleeps on, also after the run, and the next tool that needs it
+ * wakes it. Once the run ends, one final renewal shortens the deadline to a few minutes, so the sandbox pauses soon and
+ * frees its slot. A failed final renewal is retried by the same job; the existing deadline is the fallback. `changed`
+ * tells the session's streams and list row about a command the step ended or refreshed.
  */
 export async function keepAlive(host: ToolHost, active: boolean, changed: () => void): Promise<boolean> {
   const session = host.store.requireSession();
   const { id } = session.workspace;
 
-  if (active && openCommands(host.store).length === 0 && (await host.workspaces.state(session.id, id)) === 'stopped')
-    return true;
+  if (openCommands(host.store).length === 0 && (await host.workspaces.state(session.id, id)) === 'stopped')
+    return active;
 
   const state = await host.workspaces.keepAlive(session.id, id, active ? 'active' : 'finished');
 
