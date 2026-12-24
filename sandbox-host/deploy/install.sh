@@ -73,15 +73,18 @@ RandomizedDelaySec=0
 Persistent=false
 CONF
 
-# Once a week the disk is told which space is free. Ubuntu's own service passes over a disk that isn't in /etc/fstab.
+# Once a week the disk is told which space is free, at night, because all writes wait for some seconds meanwhile. Ubuntu's
+# own service passes over a disk that isn't in /etc/fstab. Not of the small pieces that memory images leave: there are so
+# many that it would go on for hours.
 install -D -m 644 /dev/stdin /etc/systemd/system/fstrim.service.d/cswe.conf <<CONF
 [Service]
-ExecStartPost=-/opt/cswe/current/deploy/trim.sh $data
+ExecStartPost=-/sbin/fstrim --verbose --quiet-unsupported --minimum 1M $data
 CONF
 install -D -m 644 /dev/stdin /etc/systemd/system/fstrim.timer.d/cswe.conf <<'CONF'
 [Timer]
 OnCalendar=
 OnCalendar=Mon 09:00 UTC
+AccuracySec=1min
 RandomizedDelaySec=0
 Persistent=false
 CONF

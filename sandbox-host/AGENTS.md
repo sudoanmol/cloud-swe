@@ -36,7 +36,7 @@ After a change to sleep, wake or memory, run the crashes and the memory cases, n
 
 ## Lessons
 
-- Never mount the data with `discard`. A SATA SSD erased about 100 small pieces a second, and deleting one memory image that shares data with another left tens of thousands: every write waited for 10 to 67 seconds. The installer has the disk erased once a week instead.
+- Never mount the data with `discard`. A SATA SSD erased about 100 small pieces a second, and deleting one memory image that shares data with another left tens of thousands: every write waited for 10 to 67 seconds. The installer has the disk erased once a week instead, which stops writes for 4 seconds. In parts it is worse: Linux 6.8 erases a free stretch in full for each part that touches it.
 - A VM boots with shared memory and wakes with private memory (`wakePrivate`). Booted with private memory, its first sleep wrote all 8 GB, unused pages too: 35 seconds, or 100 for three at once. Now it writes what is used, in 3 and 6 seconds.
 - Keep `vm.dirty_bytes` small. With Linux's default, sandboxes that went to sleep kept another one's `fsync` waiting for 42 seconds, and a killed VM took over 30 to end.
 - On a SATA SSD, a sandbox that holds 5 GB takes 24 seconds to go to sleep. Meanwhile 99% of the `fsync`s in another one took under 0.5 seconds, against 17 ms without it. So idle ones go to sleep one after the other. A limit of 150 MB/s on the VM's unit (`IOWriteBandwidthMax`) brought that to 0.07 seconds, and the sleep to 39. An NVMe disk was never tested.
