@@ -14,8 +14,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"golang.org/x/time/rate"
 )
 
 const (
@@ -73,9 +71,6 @@ type box struct {
 	// What tend saw last, and when it may try again after a sleep that failed.
 	working       bool
 	noSleepBefore time.Time
-
-	// How many lines what runs in the sandbox may still cause in the log, which all of them share.
-	lines *rate.Limiter
 }
 
 func openHost(c config) (*host, error) {
@@ -128,7 +123,6 @@ func (h *host) startProxy() error {
 		authority: authority,
 		sandbox:   func(from netip.Addr) (string, error) { return h.store.atSlot(slotOf(from)) },
 		target:    originalTarget,
-		mayLog:    h.mayLog,
 		allowed:   public,
 	}
 	x.connect = x.dial
@@ -157,12 +151,10 @@ func (h *host) box(id string) *box {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.boxes[id] == nil {
-		h.boxes[id] = &box{changing: make(chan struct{}, 1), console: &console{}, lines: rate.NewLimiter(1, 100)}
+		h.boxes[id] = &box{changing: make(chan struct{}, 1), console: &console{}}
 	}
 	return h.boxes[id]
 }
-
-func (h *host) mayLog(id string) bool { return h.box(id).lines.Allow() }
 
 func (b *box) acquire(ctx context.Context) error {
 	select {

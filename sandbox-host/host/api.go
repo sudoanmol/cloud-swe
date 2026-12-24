@@ -462,7 +462,7 @@ func (s *server) startCommand(h *host, w http.ResponseWriter, r *http.Request) e
 	}
 	// The app server marks a sandbox as working while a command runs, so waiting for its end needs no hold on it.
 	done()
-	if end, err := running.readAnswer(); err == nil && end.Ended {
+	if end, err := running.readAnswer(maxAnswer); err == nil && end.Ended {
 		_ = lines.Encode(object{"ended": true})
 	}
 	return nil

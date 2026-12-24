@@ -60,10 +60,7 @@ type bench struct {
 }
 
 func newBench(t *testing.T, upstream http.Handler) *bench {
-	b := &bench{ours: newAuthority(t), real: newAuthority(t), log: &bytes.Buffer{}}
-	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(b.log, nil)))
-	t.Cleanup(func() { slog.SetDefault(old) })
+	b := &bench{ours: newAuthority(t), real: newAuthority(t), log: logInto(t)}
 
 	server := httptest.NewUnstartedServer(upstream)
 	server.EnableHTTP2 = true
@@ -89,7 +86,6 @@ func newBench(t *testing.T, upstream http.Handler) *bench {
 		sandbox:   func(netip.Addr) (string, error) { return first, nil },
 		target:    func(*net.TCPConn) (netip.AddrPort, error) { return netip.MustParseAddrPort(far), nil },
 		allowed:   func(to netip.Addr) bool { return to == netip.MustParseAddr("127.0.0.1") },
-		mayLog:    (&host{boxes: map[string]*box{}}).mayLog,
 	}
 	b.proxy.connect = func(ctx context.Context, network, address string) (net.Conn, error) {
 		if address == "inside.test:443" {

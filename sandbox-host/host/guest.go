@@ -90,7 +90,11 @@ func (p place) callGuest(ctx context.Context, call guestCall, body io.Reader) (*
 			_ = conn.SetReadDeadline(time.Now().Add(time.Second))
 		}
 	}
-	answer, err := conn.readAnswer()
+	limit := maxAnswer
+	if call.Op == "exec" {
+		limit = maxOutput
+	}
+	answer, err := conn.readAnswer(limit)
 	if err != nil {
 		return fail(errors.Join(errUnreachable, err))
 	}
@@ -112,8 +116,15 @@ func (p place) ask(ctx context.Context, timeout time.Duration, call guestCall, b
 	return conn.answer, conn.Close()
 }
 
-// readAnswer reads one line. The longest holds the output of a command, whose bytes can take six each in JSON.
-func (c *guestConn) readAnswer() (guestAnswer, error) {
+// How long a line of the helper may be. A path has up to 4 KB, a command's output up to 4 MB, and in JSON a byte can take
+// six.
+const (
+	maxAnswer = 64 << 10
+	maxOutput = 32 << 20
+)
+
+// readAnswer reads one line. Its errors don't say what was in it: a program in the VM can answer in the helper's place.
+func (c *guestConn) readAnswer(limit int) (guestAnswer, error) {
 	var answer guestAnswer
 	var line []byte
 	for {
@@ -125,11 +136,14 @@ func (c *guestConn) readAnswer() (guestAnswer, error) {
 		if !errors.Is(err, bufio.ErrBufferFull) {
 			return answer, err
 		}
-		if len(line) > 32<<20 {
-			return answer, errors.New("the helper's answer has no end")
+		if len(line) > limit {
+			return answer, errors.New("the helper's answer is too long")
 		}
 	}
-	return answer, json.Unmarshal(line, &answer)
+	if json.Unmarshal(line, &answer) != nil {
+		return guestAnswer{}, errors.New("the helper's answer can't be read")
+	}
+	return answer, nil
 }
 
 // dialGuest connects to a port of the VM's vsock, through the socket Cloud Hypervisor keeps for it.

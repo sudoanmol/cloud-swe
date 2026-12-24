@@ -42,8 +42,6 @@ type proxy struct {
 	allowed func(netip.Addr) bool
 	// How it connects: dial, except that tests lead their made-up hosts elsewhere.
 	connect func(ctx context.Context, network, address string) (net.Conn, error)
-	// Whether a sandbox may cause one more line in the log.
-	mayLog func(id string) bool
 
 	ruled chan net.Conn
 }
@@ -204,9 +202,8 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 			}
 		},
 		ModifyResponse: func(r *http.Response) error {
-			if conn := connOf(r.Request); x.mayLog(conn.id) {
-				slog.Info("proxy", "sandbox", conn.id, "host", conn.host, "status", r.StatusCode)
-			}
+			conn := connOf(r.Request)
+			slog.Info("proxy", "sandbox", conn.id, "host", conn.host, "status", r.StatusCode)
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -220,9 +217,8 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 			case r.Context().Err() != nil:
 				reason = "cut off"
 			}
-			if conn := connOf(r); x.mayLog(conn.id) {
-				slog.Warn("proxy", "sandbox", conn.id, "host", conn.host, "failed", reason)
-			}
+			conn := connOf(r)
+			slog.Warn("proxy", "sandbox", conn.id, "host", conn.host, "failed", reason)
 			http.Error(w, "The sandbox's proxy couldn't reach this host: "+reason+".", http.StatusBadGateway)
 		},
 	}

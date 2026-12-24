@@ -45,6 +45,7 @@ func main() {
 	flag.BoolVar(&c.anyKernel, "any-kernel", false, "run sandboxes on any kernel, for tests")
 	onlyCheck := flag.Bool("check-kernel", false, "only say whether sandboxes may run on this kernel")
 	flag.Parse()
+	slog.SetDefault(slog.New(newSparing(slog.NewTextHandler(os.Stderr, nil))))
 
 	if *onlyCheck {
 		if err := c.checkKernel(); err != nil {
