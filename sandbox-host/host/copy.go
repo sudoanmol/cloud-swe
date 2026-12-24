@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-
 	"sync"
 	"time"
 )
@@ -61,7 +60,7 @@ func (s *source) clone(to place) error {
 		if _, err := s.place.ask(ctx, 30*time.Second, guestCall{Op: "sync"}, nil); err != nil {
 			return err
 		}
-		if err := flush(s.place.disk()); err != nil {
+		if err := s.place.flush(s.place.disk()); err != nil {
 			return err
 		}
 		held, err := s.cloneFrozen(ctx, to)

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"io"
-	"net"
 	"sync"
 	"time"
 )
@@ -53,7 +52,7 @@ func (h *host) watch(r record) {
 	}
 	go func() {
 		for !replaced() {
-			if conn, err := net.Dial("unix", p.serial()); err == nil {
+			if conn, err := p.dial(context.Background(), p.serial()); err == nil {
 				_, _ = io.Copy(b.console, conn)
 				conn.Close()
 			}

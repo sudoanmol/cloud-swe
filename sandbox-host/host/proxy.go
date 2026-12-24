@@ -39,6 +39,8 @@ type proxy struct {
 	allowed func(netip.Addr) bool
 	// How it connects: dial, except that tests lead their made-up hosts elsewhere.
 	connect func(ctx context.Context, network, address string) (net.Conn, error)
+	// Whether a sandbox may cause one more line in the log.
+	mayLog func(id string) bool
 
 	ruled chan net.Conn
 }
@@ -77,7 +79,7 @@ func (q queue) Addr() net.Addr            { return q.address }
 func (x *proxy) route(conn *net.TCPConn) {
 	from := conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr().Unmap()
 	id, err := x.sandbox(from)
-	if err != nil {
+	if err != nil || !x.book.arrive(id) {
 		conn.Close()
 		return
 	}
@@ -180,7 +182,9 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 			}
 		},
 		ModifyResponse: func(r *http.Response) error {
-			logRequest(r.Request, r.StatusCode)
+			if conn := connOf(r.Request); x.mayLog(conn.id) {
+				slog.Info("proxy", "sandbox", conn.id, "host", conn.host, "status", r.StatusCode)
+			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -194,13 +198,18 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 			case r.Context().Err() != nil:
 				reason = "cut off"
 			}
-			slog.Warn("proxy", "sandbox", connOf(r).id, "host", connOf(r).host, "failed", reason)
+			if conn := connOf(r); x.mayLog(conn.id) {
+				slog.Warn("proxy", "sandbox", conn.id, "host", conn.host, "failed", reason)
+			}
 			http.Error(w, "The sandbox's proxy couldn't reach this host: "+reason+".", http.StatusBadGateway)
 		},
 	}
 	return &http.Server{
 		ErrorLog:    silent,
 		IdleTimeout: 5 * time.Minute,
+		// Also for the TLS handshake.
+		ReadHeaderTimeout: 10 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 		TLSConfig: &tls.Config{
 			MinVersion: tls.VersionTLS12,
 			GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
@@ -214,7 +223,7 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 			conn := connOf(r)
 			// Read for every request. A host that has lost its rule meanwhile isn't ours to answer for.
 			headers := x.book.find(conn.id, conn.host)
-			if headers == nil || r.Method == http.MethodConnect || hostName(strings.TrimSuffix(r.Host, ":443")) != conn.host {
+			if headers == nil || unanswered[r.Method] || hostName(strings.TrimSuffix(r.Host, ":443")) != conn.host {
 				http.Error(w, "misdirected request", http.StatusMisdirectedRequest)
 				return
 			}
@@ -225,16 +234,15 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 	}
 }
 
+// CONNECT asks for a tunnel. The answers to the others repeat the request, with the headers that were set.
+var unanswered = map[string]bool{http.MethodConnect: true, http.MethodTrace: true, "TRACK": true}
+
 type (
 	connKey    struct{}
 	headersKey struct{}
 )
 
 func connOf(r *http.Request) *sandboxConn { return r.Context().Value(connKey{}).(*sandboxConn) }
-
-func logRequest(r *http.Request, status int) {
-	slog.Info("proxy", "sandbox", connOf(r).id, "host", connOf(r).host, "status", status)
-}
 
 // hostName is a host as rules have it.
 func hostName(name string) string { return strings.ToLower(strings.TrimSuffix(name, ".")) }

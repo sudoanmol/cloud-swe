@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -97,7 +98,7 @@ func clone(from, to string, uid int) error {
 		return err
 	}
 	defer source.Close()
-	target, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	target, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
@@ -106,6 +107,78 @@ func clone(from, to string, uid int) error {
 		return fmt.Errorf("clone %s: %w", from, err)
 	}
 	return target.Chown(uid, uid)
+}
+
+// dial connects to a socket of the VM's process. A link in its folder could lead to another sandbox's or to one of this
+// server's, so whoever answers must run as this sandbox's user.
+func (p place) dial(ctx context.Context, socket string) (net.Conn, error) {
+	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", socket)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := conn.(*net.UnixConn).SyscallConn()
+	var peer *unix.Ucred
+	if err == nil {
+		var failure error
+		err = raw.Control(func(fd uintptr) { peer, failure = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED) })
+		err = errors.Join(err, failure)
+	}
+	if err == nil && int(peer.Uid) != p.uid {
+		err = errors.New("the socket isn't this sandbox's")
+	}
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+// open opens a file or folder of the sandbox to read it. The VM's process may have put links there, or do it now: none is
+// followed out of the sandbox's folder.
+func (p place) open(path string) (*os.File, error) {
+	folder, err := os.OpenRoot(p.dir)
+	if err != nil {
+		return nil, err
+	}
+	defer folder.Close()
+	path, err = filepath.Rel(p.dir, path)
+	if err != nil {
+		return nil, err
+	}
+	return folder.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
+}
+
+// flush puts a file or folder of the sandbox on the disk.
+func (p place) flush(path string) error {
+	file, err := p.open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(file.Sync(), file.Close())
+}
+
+// flushImage puts everything in a memory image on the disk.
+func (p place) flushImage(number int) error {
+	image, err := p.open(p.image(number))
+	if err != nil {
+		return err
+	}
+	files, err := image.ReadDir(-1)
+	for _, file := range files {
+		err = errors.Join(err, p.flush(filepath.Join(p.image(number), file.Name())))
+	}
+	return errors.Join(err, image.Sync(), image.Close())
+}
+
+// prefetch asks for the memory in an image to be read into this server's memory that nobody else needs, so the next wake
+// finds it there.
+func (p place) prefetch(number int) {
+	file, err := p.open(filepath.Join(p.image(number), "memory-ranges"))
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	_ = unix.Fadvise(int(file.Fd()), 0, 0, unix.FADV_WILLNEED)
 }
 
 // remove deletes a file or folder that no VM uses. The disk frees a deleted file later, so the files are emptied first:
