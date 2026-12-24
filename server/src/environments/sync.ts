@@ -65,12 +65,14 @@ function githubHeaders(token: string, api: boolean): HostHeaders {
 
 const envFilePath = async (sandbox: Sandbox) => platformPath(await sandbox.root(), 'env.json');
 
-async function writeEnvFile(sandbox: Sandbox, path: string, content: string) {
-  // The content goes through the files API, which E2B doesn't log; the command's text holds only paths.
+async function writeEnvFile(sandbox: Sandbox, path: string, content: string, first: boolean) {
+  // The content goes through the files API, which E2B doesn't log; the command's text holds only paths. Until a sync
+  // succeeded no command is told of the file, so nothing can read the first one half written.
+  if (first) return sandbox.write(path, content, AbortSignal.timeout(10_000));
   await sandbox.write(path + '.next', content, AbortSignal.timeout(10_000));
   const [next, current] = [quote(path + '.next'), quote(path)];
 
-  const { exitCode } = await sandbox.exec(`chmod 600 ${next} && mv -f ${next} ${current}`, 30_000);
+  const { exitCode } = await sandbox.exec(`mv -f ${next} ${current}`, 30_000);
 
   if (exitCode !== 0) throw new Error('The env file could not be put in place');
 }
@@ -157,7 +159,7 @@ async function apply(
   // Before the headers are on their way: nothing would catch their failure while this waits.
   const path = envFile === known?.envFile ? undefined : await envFilePath(sandbox);
   const headers = syncHeaders(host, sandbox, change, known?.github, warn);
-  const file = path === undefined ? Promise.resolve() : writeEnvFile(sandbox, path, content);
+  const file = path === undefined ? Promise.resolve() : writeEnvFile(sandbox, path, content, known === undefined);
 
   // Both end before the next sync starts, also when one fails: a slow one could otherwise put an older key back.
   await Promise.allSettled([headers, file]);

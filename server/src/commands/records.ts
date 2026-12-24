@@ -261,13 +261,17 @@ async function reconcileCommand(
   };
 }
 
-/** Polls the command until it leaves its open states. Fails only when a deadline was given and passes first. */
+/**
+ * Polls the command until it leaves its open states. Fails only when a deadline was given and passes first. With
+ * `ended`, for a command sent just now, it first waits, and looks as soon as that resolves.
+ */
 export function pollCommand(
   host: ToolHost,
   sandbox: Sandbox,
   initial: CommandOperation,
   options: {
     every: Duration.Input;
+    ended?: Promise<void>;
     deadline?: Duration.Input;
     limits?: ProgressLimits;
     onProgress?: (progress: ShellProgress) => void;
@@ -276,8 +280,32 @@ export function pollCommand(
   let operation = initial;
   // When this poll last reached the sandbox after a failed read, or first tried to.
   let reachedAt: number | undefined;
+  let { ended } = options;
+  let waits = ended !== undefined;
 
-  const poll = Effect.tryPromise(async () => {
+  const pause = Effect.suspend(() => {
+    if (!waits) {
+      waits = true;
+
+      return Effect.void;
+    }
+
+    const spaced = Effect.sleep(options.every);
+    const ending = ended;
+
+    if (!ending) return spaced;
+
+    // Heard once: a command still open after its connection dropped is polled like any other.
+    const heard = Effect.promise(() => ending).pipe(
+      Effect.map(() => {
+        ended = undefined;
+      }),
+    );
+
+    return Effect.raceFirst(spaced, heard);
+  });
+
+  const read = Effect.tryPromise(async () => {
     reachedAt ??= Date.now();
     let result: Awaited<ReturnType<typeof reconcileCommand>>;
 
@@ -293,10 +321,9 @@ export function pollCommand(
     if (result.progress) options.onProgress?.(result.progress);
 
     return result;
-  }).pipe(
-    Effect.retry({ schedule: READ_BACKOFF }),
-    Effect.repeat({ schedule: Schedule.spaced(options.every), while: (result) => isOpen(result.operation) }),
-  );
+  }).pipe(Effect.retry({ schedule: READ_BACKOFF }));
+
+  const poll = pause.pipe(Effect.andThen(read), Effect.repeat({ while: (result) => isOpen(result.operation) }));
 
   return options.deadline === undefined ? poll : poll.pipe(Effect.timeout(options.deadline));
 }

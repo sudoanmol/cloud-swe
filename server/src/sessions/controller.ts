@@ -18,7 +18,7 @@ import { commandOutput, stopCommand } from '../commands/background-requests.ts';
 import { reconcileCommands } from '../commands/interrupt.ts';
 import { openCommands } from '../commands/records.ts';
 import { answerSecretRequest, secretRequests } from '../environments/secret-requests.ts';
-import { pushKeys } from '../environments/sync.ts';
+import { pushKeys, syncSandbox } from '../environments/sync.ts';
 import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
 import { startInitialClone } from '../git/clone.ts';
 import { worthCompacting } from '../harness/context.ts';
@@ -205,8 +205,13 @@ export class SessionController {
     return this.session();
   }
 
-  /** Sets up the session's new sandbox before anything else uses it: the clone of its repository is under way. */
+  /**
+   * Sets up the session's new sandbox before anything else uses it: it has its environment, and the clone of its
+   * repository is under way.
+   */
   async prepareSandbox({ request: { repo } }: SessionCreation, sandbox: Sandbox): Promise<void> {
+    await syncSandbox(this.host, sandbox);
+
     if (repo) await startInitialClone(this.host, sandbox, repo, this.closing.signal);
   }
 

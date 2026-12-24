@@ -47,7 +47,8 @@
   is confirmed by watching for one more heartbeat: that is one more ToolRead before ToolSilent, and
   time is left out, so it has no step of its own. A call aborted after its record is saved leaves the
   record as it is, so stopping the server is the same step as a crash. A cancel's check and the
-  reconciler share one read, of the open records and then of their calls' results.
+  reconciler share one read, of the open records and then of their calls' results. Hearing that a
+  command ended only brings the next ToolRead forward: the progress file still says how it ended.
 *)
 EXTENDS Naturals
 
