@@ -1,3 +1,5 @@
+import { Buffer } from 'node:buffer';
+
 import {
   AuthenticationError,
   CommandExitError,
@@ -14,12 +16,14 @@ import { isRefusal, WorkspaceError } from './errors.ts';
 import {
   checkFileSize,
   FileContent,
+  FileError,
+  fileLimit,
   type ListedSandbox,
-  MAX_FILE_BYTES,
   type Provider,
   type ProviderKeys,
   RemoteFileInfo,
   type SandboxApi,
+  startHeard,
   statusError,
 } from './provider.ts';
 import { IDLE_TTL_SECONDS } from './settings.ts';
@@ -106,14 +110,13 @@ async function inspect(env: ProviderKeys, sandboxId: string, signal: AbortSignal
 }
 
 /** A file's bytes; one over the limit is given up on as soon as it passes it. */
-async function boundedBytes(body: ReadableStream<Uint8Array>): Promise<Buffer> {
+async function boundedBytes(body: ReadableStream<Uint8Array>, limit: number): Promise<Buffer> {
   const chunks: Uint8Array[] = [];
   let size = 0;
 
   for await (const chunk of body) {
     size += chunk.byteLength;
-
-    if (size > MAX_FILE_BYTES) throw new Error('Sandbox response too large');
+    checkFileSize(size, limit);
     chunks.push(chunk);
   }
 
@@ -133,30 +136,35 @@ function open(env: ProviderKeys, sandboxId: string): SandboxApi {
     try {
       return await call(await connect(env, sandboxId, signal));
     } catch (error) {
+      if (error instanceof FileError) throw error;
+
       if (error instanceof NotFoundError) throw statusError(404);
       throw statusError(error instanceof InvalidArgumentError ? 400 : 500);
     }
   }
 
-  const read = (path: string, signal: AbortSignal) =>
-    on(signal, async (client) => boundedBytes(await client.files.read(path, { format: 'stream', signal })));
+  const read = (path: string, signal: AbortSignal, maxBytes?: number) =>
+    on(signal, async (client) =>
+      boundedBytes(await client.files.read(path, { format: 'stream', signal }), fileLimit(maxBytes)),
+    );
 
   return {
     readText: async (path, signal) => FileContent.parse({ content: (await read(path, signal)).toString() }).content,
     readBytes: read,
-    write: async (path, content, signal) => {
-      checkFileSize(content);
+    write: async (path, content, signal, maxBytes) => {
+      checkFileSize(Buffer.byteLength(content), fileLimit(maxBytes));
+      const data = typeof content === 'string' ? content : new Blob([content]);
 
       return on(signal, async (client) => {
         try {
-          await client.files.write(path, content, { signal });
+          await client.files.write(path, data, { signal });
         } catch (error) {
           if (!(error instanceof SandboxError && error.message.includes('permission denied'))) throw error;
           // E2B's file API opens files as root, and fs.protected_regular stops that reopening another user's file in a
           // sticky directory such as /tmp, even when told to write as its owner. Writing as root works in place, keeping
           // the file's mode and links, but hands it to root, so the owner is restored (verified live).
           const { owner, group } = await client.files.getInfo(path, { signal });
-          await client.files.write(path, content, { signal, user: 'root' });
+          await client.files.write(path, data, { signal, user: 'root' });
           await client.commands.run(`chown -- ${quote(`${owner}:${group}`)} ${quote(path)}`, { user: 'root', signal });
         }
       });
@@ -178,12 +186,16 @@ function open(env: ProviderKeys, sandboxId: string): SandboxApi {
           kind: file.symlinkTarget === undefined ? kind : 'symlink',
         });
       }),
-    dispatch: (command, signal) =>
-      on(signal, async (client) => {
-        // Detached: the process keeps running after this request ends, and reports through its progress file.
-        const handle = await client.commands.run(command, { background: true, timeoutMs: 0, signal });
-        await handle.disconnect();
-      }),
+    dispatch: async (command, signal, listener) => {
+      // Detached: the process keeps running after this connection ends, and reports through its progress file.
+      const start = (until: AbortSignal) =>
+        on(until, (client) => client.commands.run(command, { background: true, timeoutMs: 0, signal: until }));
+
+      if (!listener) return (await start(signal)).disconnect();
+      const handle = await startHeard(signal, listener, start);
+      // A non-zero exit rejects, and so does a dropped connection.
+      void handle.wait().then(listener.ended, listener.ended);
+    },
     exec: (command, timeoutMs) => {
       const signal = AbortSignal.timeout(timeoutMs + 5000);
 

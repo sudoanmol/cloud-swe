@@ -1,5 +1,7 @@
 // The client of the Docker test double (server/test/support/sandbox.ts), which stands in for E2B in `bun run test`.
 
+import { Buffer } from 'node:buffer';
+
 import { WorkspaceId } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
@@ -7,11 +9,13 @@ import { isRefusal, WorkspaceError } from './errors.ts';
 import {
   checkFileSize,
   FileContent,
+  fileLimit,
   type HostHeaders,
   type Provider,
   type ProviderKeys,
   RemoteFileInfo,
   type SandboxApi,
+  startHeard,
   statusError,
 } from './provider.ts';
 
@@ -32,8 +36,8 @@ type Method = 'GET' | 'PUT' | 'POST' | 'DELETE';
 type Body =
   | { ttlSeconds: number }
   | { installationId: string }
-  | { path: string; content?: string }
-  | { command: string; timeoutMs?: number }
+  | { path: string; content?: string; base64?: true }
+  | { command: string; timeoutMs?: number; heard?: true }
   | { headers: HostHeaders };
 
 async function send(env: ProviderKeys, method: Method, path: string, signal: AbortSignal, body?: Body) {
@@ -87,17 +91,33 @@ function open(env: ProviderKeys, sandboxId: string): SandboxApi {
 
   return {
     readText: async (path, signal) => FileContent.parse(await (await get('/file', path, signal)).json()).content,
-    readBytes: async (path, signal) => new Uint8Array(await (await get('/bytes', path, signal)).arrayBuffer()),
-    write: async (path, content, signal) => {
-      checkFileSize(content);
-      await request('/file', signal, { path, content });
+    readBytes: async (path, signal, maxBytes) => {
+      const route = `/bytes?path=${encodeURIComponent(path)}&maxBytes=${fileLimit(maxBytes)}`;
+
+      return new Uint8Array(await (await request(route, signal)).arrayBuffer());
+    },
+    write: async (path, content, signal, maxBytes) => {
+      checkFileSize(Buffer.byteLength(content), fileLimit(maxBytes));
+      // JSON holds only text, so bytes go as base64.
+      const body =
+        typeof content === 'string'
+          ? { path, content }
+          : { path, content: Buffer.from(content).toString('base64'), base64: true as const };
+
+      await request('/file', signal, body);
     },
     mkdir: async (path, signal) => {
       await request('/directory', signal, { path });
     },
     info: async (path, signal) => RemoteFileInfo.parse(await (await get('/info', path, signal)).json()),
-    dispatch: async (command, signal) => {
-      await request('/commands', signal, { command });
+    dispatch: async (command, signal, listener) => {
+      if (!listener) return void (await request('/commands', signal, { command }));
+
+      const response = await startHeard(signal, listener, (until) =>
+        request('/commands', until, { command, heard: true }),
+      );
+
+      void response.text().then(listener.ended, listener.ended);
     },
     exec: async (command, timeoutMs) => {
       const response = await request('/exec', AbortSignal.timeout(timeoutMs + 5000), { command, timeoutMs });

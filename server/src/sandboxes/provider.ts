@@ -1,5 +1,3 @@
-import { Buffer } from 'node:buffer';
-
 import type { Session } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
@@ -16,6 +14,8 @@ export const RemoteFileInfo = z.strictObject({
 
 // Our own bound on any file written or read as bytes, so one call can't take the server's memory.
 export const MAX_FILE_BYTES = 5_242_880;
+// The most a caller may ask for instead, for bytes the server itself moves.
+export const MAX_TRANSFER_BYTES = 67_108_864;
 
 export const FileContent = z.strictObject({ content: z.string().max(400_000) });
 
@@ -43,15 +43,25 @@ export class FileError extends Error {
   }
 }
 
-/** What the server does inside one sandbox. */
+/**
+ * Stays connected to a dispatched command. `ended` is called once, when the command ends or the connection drops, so it
+ * only means that now is a good time to look. `signal` closes the connection, which counts as a drop, and the command
+ * goes on.
+ */
+type EndListener = { ended: () => void; signal: AbortSignal };
+
+/** What the server does inside one sandbox. `maxBytes` is `MAX_FILE_BYTES` by default, and `MAX_TRANSFER_BYTES` at most. */
 export interface SandboxApi {
   readText(path: string, signal: AbortSignal): Promise<string>;
-  readBytes(path: string, signal: AbortSignal): Promise<Uint8Array>;
-  write(path: string, content: string, signal: AbortSignal): Promise<void>;
+  readBytes(path: string, signal: AbortSignal, maxBytes?: number): Promise<Uint8Array>;
+  write(path: string, content: string | Uint8Array, signal: AbortSignal, maxBytes?: number): Promise<void>;
   mkdir(path: string, signal: AbortSignal): Promise<void>;
   info(path: string, signal: AbortSignal): Promise<ReturnType<typeof RemoteFileInfo.parse>>;
-  /** Starts a command and leaves it running. */
-  dispatch(command: string, signal: AbortSignal): Promise<void>;
+  /**
+   * Starts a command and leaves it running. Resolves once it has started, and `signal` covers only that. Rejects when the
+   * start fails or either signal is aborted before it; `ended` may then never be called.
+   */
+  dispatch(command: string, signal: AbortSignal, listener?: EndListener): Promise<void>;
   /**
    * Runs a short platform command to its end. Never for agent commands: those go through the supervisor, so a lost
    * receipt can't run them twice. A search is ours, though its pattern is the agent's. The text must hold none of our
@@ -82,8 +92,32 @@ export interface Provider {
   open(env: ProviderKeys, sandboxId: string): SandboxApi;
 }
 
-export function checkFileSize(content: string) {
-  if (Buffer.byteLength(content) > MAX_FILE_BYTES) throw new FileError('invalid', 'File exceeds 5 MiB');
+export const fileLimit = (maxBytes = MAX_FILE_BYTES) => Math.min(maxBytes, MAX_TRANSFER_BYTES);
+
+export function checkFileSize(size: number, limit: number) {
+  if (size > limit) throw new FileError('invalid', `File exceeds ${limit / 1_048_576} MiB`);
+}
+
+/**
+ * Starts a command whose connection stays open. The signal `start` gets follows `signal` until the command has started,
+ * and the listener's until the end.
+ */
+export async function startHeard<Started>(
+  signal: AbortSignal,
+  listener: EndListener,
+  start: (signal: AbortSignal) => Promise<Started>,
+): Promise<Started> {
+  const starting = new AbortController();
+  const abort = () => starting.abort(signal.reason);
+
+  if (signal.aborted) abort();
+  signal.addEventListener('abort', abort);
+
+  try {
+    return await start(AbortSignal.any([starting.signal, listener.signal]));
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
 }
 
 // Upstream bodies are never surfaced: only the status decides the code.
