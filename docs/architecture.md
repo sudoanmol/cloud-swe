@@ -61,7 +61,17 @@ created -> running <-> paused -> deleted
                 deadline   tool call   a time without activity
 ```
 
-- **A new chat** is answered with `workspace.state` `starting`, as soon as the cap has a slot for its sandbox. The sandbox is made in the background and the clone of the base repository starts first in it. Meanwhile the chat takes messages and asks the model. Only a tool call or something the app reads from the sandbox waits, all on the same attempt (`Provisioner` in `sandboxes/provision.ts`), and stopping the run ends a tool's wait.
+Two **sandbox providers** can run them: E2B, and [a server of our own](../sandbox-host/AGENTS.md) with a VM per sandbox. `WORKSPACE_BACKEND` says where new ones go. A chat keeps the one its sandbox was made at, so both can be in use.
+
+|                                | E2B                                                            | Our own server                                  |
+| ------------------------------ | -------------------------------------------------------------- | ----------------------------------------------- |
+| How many run at once           | `MAX_SANDBOXES`                                                | As many as its memory holds; the server decides |
+| No room                        | The chat is refused at once                                    | The chat waits in line, 10 minutes at most      |
+| Stays awake after a run        | About 6 minutes                                                | 1 hour, or until another chat needs the memory  |
+| Deleted without activity after | 7 days                                                         | 30 days, or sooner when its disk is nearly full |
+| A changed or deleted key       | Reaches it with the next command, or within 2 minutes of a run | Reaches it at once, asleep too                  |
+
+- **A new chat** is answered with `workspace.state` `starting`, as soon as the cap has a slot for its sandbox. The sandbox is made in the background and gets its environment, and then the clone of the base repository starts first in it. Meanwhile the chat takes messages and asks the model. Only a tool call or something the app reads from the sandbox waits, all on the same attempt (`Provisioner` in `sandboxes/provision.ts`), and stopping the run ends a tool's wait.
 - **One that can't be made** fails the tool that waited, with the reason for the agent, and the chat reads `unreachable`. The next message, tool call or app read tries again. After a clear refusal it needs a new slot. A clone that fails, or that a crash cut off, is left to the agent's `git_clone`.
 - **Creation:** our own server takes the ID the sandbox should have, so asking twice makes one. E2B has no such key, so there each sandbox is labelled with the chat's workspace ID. Before creating one whose ID was never recorded, the server lists by that label. One match is used; more than one, or an incomplete list, stops with an error instead of making another. E2B's list shows a new sandbox up to half a second late, so after a create without a clear answer the next attempt first waits 5 seconds (`SANDBOX_LANDING_MS`).
 - **Running:** a sandbox pauses at its deadline and keeps its files and processes. While a run is active, a tick every 2 minutes pushes the deadline out and also resumes one that E2B paused under a command at its plan's 1-hour limit. After the run it gets the shorter time in the table.

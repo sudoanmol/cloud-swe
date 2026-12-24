@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { setNetworkSecret } from '../../src/environments/environments.ts';
 import { readWorkspace } from '../../src/sandboxes/store.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { refusal, runEnded, waitFor } from '../support/rig.ts';
@@ -155,6 +156,51 @@ test('a chat keeps the sandbox provider it was made on when new ones go elsewher
   assert.equal(vm.boxes.has(young.workspace.id), false);
   const states = [old, young].map(({ workspace }) => readWorkspace(rig.services().db, workspace.id)?.state);
   assert.deepEqual(states, ['deleted', 'deleted']);
+});
+
+test('a key changed or deleted in Settings reaches a sandbox that sleeps, also after a failure and a restart', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const secret = '/v1/environments/dev/network-secrets/KEY';
+  const save = (value: string) => rig.api(secret, { value }, 'PUT');
+  await rig.api('/v1/environments/dev', {}, 'PUT');
+  const access = { hosts: ['api.example.test'], header: 'Authorization', format: 'Bearer {key}' };
+  setNetworkSecret(rig.services().db, 'dev', 'KEY', { value: 'old-key', ...access });
+  const { id, workspace } = await rig.create('dev');
+  await rig.run(id, 'go', rig.bash('true'));
+  const headers = () => vm.boxes.get(workspace.id)?.headers ?? '';
+  assert.match(headers(), /old-key/);
+
+  vm.sleep(workspace.id);
+  await save('new-key');
+  await waitFor(headers, (sent) => sent.includes('new-key'));
+  assert.equal(vm.boxes.get(workspace.id)?.state, 'stopped', 'it was not woken for it');
+
+  vm.failing = 'headers';
+  await rig.api(secret, {}, 'DELETE');
+  await Bun.sleep(100);
+  assert.match(headers(), /new-key/);
+  vm.failing = '';
+  await rig.restart();
+  await waitFor(headers, (sent) => !sent.includes('new-key'));
+});
+
+test('a key deleted before a first sync was finished is taken out too', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  await rig.api('/v1/environments/dev', {}, 'PUT');
+  const access = { hosts: ['api.example.test'], header: 'Authorization', format: 'Bearer {key}' };
+  setNetworkSecret(rig.services().db, 'dev', 'KEY', { value: 'old-key', ...access });
+
+  // The headers arrive, and the file with the variables doesn't.
+  vm.failing = 'file';
+  const { workspace } = await rig.begin('dev');
+  const headers = () => vm.boxes.get(workspace.id)?.headers ?? '';
+  await waitFor(headers, (sent) => sent.includes('old-key'));
+  await rig.services().workspaces.idle();
+
+  await rig.api('/v1/environments/dev/network-secrets/KEY', {}, 'DELETE');
+  await waitFor(headers, (sent) => sent !== '' && !sent.includes('old-key'));
 });
 
 test('a stop without room for the sandbox fails at once and takes no place in line', async () => {

@@ -18,6 +18,7 @@ import { commandOutput, stopCommand } from '../commands/background-requests.ts';
 import { reconcileCommands } from '../commands/interrupt.ts';
 import { openCommands } from '../commands/records.ts';
 import { answerSecretRequest, secretRequests } from '../environments/secret-requests.ts';
+import { pushKeys } from '../environments/sync.ts';
 import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
 import { startInitialClone } from '../git/clone.ts';
 import { worthCompacting } from '../harness/context.ts';
@@ -108,6 +109,11 @@ export class SessionController {
     this.host.reconciler.watch();
     this.delivery.watch();
     this.publish();
+  }
+
+  /** Gives the session's sandbox the keys that changed. Returns whether to try again. */
+  pushKeys(): Promise<boolean> {
+    return pushKeys(this.host);
   }
 
   /** Stops the session's work, which goes on after the next start. */
