@@ -33,7 +33,7 @@ The header must be one made for keys. Servers repeat others, such as `Origin`, i
 
 ## Limits
 
-- **8 hosts per environment.** E2B allows 10 per sandbox and GitHub takes 2. Past that, the least important key becomes a variable.
+- **7 hosts per environment.** E2B allows 10 per sandbox and GitHub takes 3. Past that, the least important key becomes a variable.
 - **One key per host and header,** at most 2,048 characters. Hosts are exact names. GitHub, E2B and package registries are refused: E2B's API would return the headers, and a sandbox's port URL would hand the key back.
 - **Only HTTPS on port 443.** Plain `http://` never gets the key.
 - **A key in the URL or body, or a signed request** (AWS SigV4), needs a variable. The agent and the transcript can see a variable, so use a dev-only key there.

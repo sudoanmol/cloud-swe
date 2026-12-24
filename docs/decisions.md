@@ -43,7 +43,7 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 - **Full autonomy: the agent uses `gh` for everything and nobody approves** (2026-11-28), "like Devin". What limits it is the GitHub App's permissions, the repositories picked at install, and GitHub's own branch rules.
 - **Commits are by the app's bot, with the owner as co-author** (2026-11-02). The agent's work and the owner's are told apart, and the credit still counts. A Git hook adds the line, so it doesn't depend on the agent.
 - **Pull requests merge with a merge commit** (2026-11-02), as the owner does it, unless asked otherwise.
-- **E2B adds GitHub's token and the network secrets outside the sandbox** (2026-12-21): "alrighty lets get this done then". Programs work unchanged, whatever they use. Accepted costs: E2B holds the finished header values, an environment's network secrets cover 8 hosts in all, a sandbox reaches one GitHub account's private repositories, and it ties us to a provider with this feature.
+- **E2B adds GitHub's token and the network secrets outside the sandbox** (2026-12-21): "alrighty lets get this done then". Programs work unchanged, whatever they use. Accepted costs: E2B holds the finished header values, an environment's network secrets cover 7 hosts in all, a sandbox reaches one GitHub account's private repositories, and it ties us to a provider with this feature.
 
 ## Keys and secrets
 
