@@ -43,6 +43,9 @@ install -d -m 700 /etc/cswe /etc/cswe/firewall.d
 cat >/etc/sysctl.d/60-cswe.conf <<'CONF'
 net.ipv4.ip_forward = 1
 vm.swappiness = 10
+# A sandbox's first sleep writes 8 GB. Left to pile up in memory, that kept the others' small writes waiting for 40 seconds.
+vm.dirty_background_bytes = 67108864
+vm.dirty_bytes = 268435456
 CONF
 sysctl --quiet --load /etc/sysctl.d/60-cswe.conf
 

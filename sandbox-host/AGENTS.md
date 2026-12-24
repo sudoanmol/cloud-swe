@@ -38,6 +38,7 @@ After a change to sleep, wake or memory, run the crashes and the memory cases, n
 
 - Never mount the data with `discard`. A SATA SSD erased about 100 small pieces a second, and deleting one memory image that shares data with another left tens of thousands: every write waited for 10 to 67 seconds. The installer has the disk erased once a week instead.
 - A sandbox's first sleep writes all 8 GB and takes about half a minute. The ones after it write what changed, in about a second.
+- Keep `vm.dirty_bytes` small. With Linux's default, three first sleeps at once kept another sandbox's `fsync` waiting for 42 seconds, and a killed VM took over 30 to end. With 256 MB the longest wait was 5 seconds, and the sleeps took as long as before.
 - Set the VM's clock again when the call was slow: it waits in line while the VM thaws, and brings an old time.
 - After a VM is ended, the end of a file that was never flushed may be blank, as after a power cut.
 - `memory.stat` of a VM that woke doesn't count the pages it hasn't changed: they belong to whoever read the image. Ask the VM what it holds.

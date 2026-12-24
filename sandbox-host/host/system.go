@@ -42,8 +42,11 @@ func (p place) unitEnded(ctx context.Context) (bool, error) {
 	return state == "inactive" || state == "failed", err
 }
 
-// stopUnit ends the VM's process at once, and returns only when it is proven gone: its disk may then be used again.
+// stopUnit ends the VM's process at once, and returns only when it is proven gone: its disk may then be used again. A
+// killed process goes only when the disk has taken what it was writing, and a busy disk can need most of a minute.
 func (p place) stopUnit(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
 	if _, err := command(ctx, "systemctl", "stop", p.unit()); err != nil {
 		return err
 	}
