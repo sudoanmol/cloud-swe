@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -25,6 +26,8 @@ type config struct {
 	// Each sandbox's memory at most.
 	memoryMB int64
 	cpus     int
+	// What a sandbox that starts is expected to use, in the first minutes at least.
+	countMB int64
 }
 
 func main() {
@@ -35,6 +38,7 @@ func main() {
 	flag.StringVar(&c.device, "device", "", "encrypted disk to unlock and mount at -data")
 	flag.Int64Var(&c.memoryMB, "memory-mb", 8192, "memory of a sandbox")
 	flag.IntVar(&c.cpus, "cpus", 4, "CPU threads of a sandbox")
+	flag.Int64Var(&c.countMB, "count-mb", 3072, "memory to count for a sandbox that starts")
 	flag.Parse()
 
 	if err := run(c, *listen, *tokenFile); err != nil {
@@ -65,18 +69,32 @@ func run(c config, listen, tokenFile string) error {
 	web := &http.Server{Addr: listen, Handler: s, ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
+	ended := make(chan struct{})
 	go func() {
+		defer close(ended)
 		<-ctx.Done()
-		// Sandboxes run in units of their own and go on without us, so there is nothing to wind down but the calls.
 		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = web.Shutdown(end)
 		_ = web.Close()
 	}()
-
 	slog.Info("listening", "address", listen, "version", version)
 	if err := web.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	// Until the calls have ended too, a sandbox with one can't sleep.
+	<-ended
+	if h := s.host.Load(); h != nil {
+		h.close()
+		// Sandboxes run in units of their own and go on without us, unless the whole server ends.
+		if shuttingDown() {
+			h.sleepAll()
+		}
+	}
 	return nil
+}
+
+func shuttingDown() bool {
+	state, _ := exec.Command("systemctl", "is-system-running").Output()
+	return strings.TrimSpace(string(state)) == "stopping"
 }

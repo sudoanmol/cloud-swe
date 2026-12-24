@@ -47,6 +47,10 @@ type guestAnswer struct {
 	Stdout   string `json:"stdout"`
 
 	Ended bool `json:"ended"`
+
+	// Memory in use before and after a reclaim, in bytes.
+	Before string `json:"before"`
+	After  string `json:"after"`
 }
 
 // A guestConn is one call to the helper, whose first line has been answered.
@@ -169,13 +173,17 @@ func (p place) setClock(ctx context.Context) error {
 	return err
 }
 
-// waitForGuest returns once the helper answers and the clock is right. Both calls are harmless to repeat, and one made
-// while the VM is starting can be lost.
+// waitForGuest returns once the helper answers and the clock is right. The call is harmless to repeat. One made while the
+// VM is starting can be lost, or arrive so late that the time it brings is old.
 func (p place) waitForGuest(ctx context.Context) error {
-	for {
+	for late := 0; ; {
+		sent := time.Now()
 		err := p.setClock(ctx)
 		if err == nil {
-			return nil
+			if late++; time.Since(sent) < 50*time.Millisecond || late == 5 {
+				return nil
+			}
+			continue
 		}
 		select {
 		case <-ctx.Done():

@@ -19,7 +19,7 @@ cp server/scripts/e2b-template/runc "$staging/image/files/runc"
 
 to=/opt/cswe/releases/$release
 # Unpacked beside an earlier copy and swapped in, because the server may be running from it.
-COPYFILE_DISABLE=1 tar -czf - -C "$staging" . |
+COPYFILE_DISABLE=1 tar --no-xattrs -czf - -C "$staging" . |
   ssh "$host" "sudo bash -c 'set -euo pipefail; rm -rf $to.new; mkdir -p $to.new; tar -xzf - --no-same-owner -C $to.new; rm -rf $to; mv $to.new $to'"
 
 if [[ -n $device ]]; then

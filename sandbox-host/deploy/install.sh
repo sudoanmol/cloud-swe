@@ -20,8 +20,10 @@ fail() {
 [[ -e /dev/kvm ]] || fail 'This needs /dev/kvm: turn on virtualization, or use a machine that has it.'
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
-apt-get update -qq
-apt-get install -y -qq cryptsetup curl debootstrap dnsmasq-base jq nftables openssl xfsprogs >/dev/null
+# A new server installs its first updates for a while.
+wait_for_lock=(-o DPkg::Lock::Timeout=1800)
+apt-get "${wait_for_lock[@]}" update -qq
+apt-get "${wait_for_lock[@]}" install -y -qq cryptsetup curl debootstrap dnsmasq-base jq nftables openssl xfsprogs >/dev/null
 # Its own rules would replace ours.
 systemctl disable --quiet --now nftables
 
@@ -54,23 +56,41 @@ install -D -m 644 /dev/stdin /etc/needrestart/conf.d/cswe.conf <<'CONF'
 $nrconf{override_rc}{qr(^cswe-vm@)} = 0;
 CONF
 
+# Updates restart the network for a moment, so they come at night too.
+install -D -m 644 /dev/stdin /etc/systemd/system/apt-daily-upgrade.timer.d/cswe.conf <<'CONF'
+[Timer]
+OnCalendar=
+OnCalendar=*-*-* 09:30 UTC
+RandomizedDelaySec=0
+Persistent=false
+CONF
+
+# Once a week the disk is told which space is free. Ubuntu's own service passes over a disk that isn't in /etc/fstab.
+# Not of the small pieces that memory images leave: there are so many that it would go on for hours.
+install -D -m 644 /dev/stdin /etc/systemd/system/fstrim.service.d/cswe.conf <<CONF
+[Service]
+ExecStartPost=-/sbin/fstrim --verbose --quiet-unsupported --minimum 1M $data
+CONF
+
 mkdir -p "$data"
 
 if [[ -n $device && ! -e /dev/disk/by-label/$label ]]; then
   [[ -b $device ]] || fail "$device is not a disk."
   # Without -a, wipefs only lists what it finds.
-  [[ -z $(wipefs "$device") && $(lsblk -nro NAME "$device" | wc -l) == 1 ]] || fail "$device isn't empty, so it stays as it is."
-  # On file descriptor 3, because standard input is read again below.
+  [[ -z $(wipefs "$device") && $(lsblk -nro NAME "$device" | wc -l) == 1 ]] || fail "$device isn't empty, so it stays as it is. If only an earlier try of this is on it, clear it with: wipefs --all $device"
+  # In memory, because it is needed twice.
   key=$(mktemp -p /dev/shm)
   trap 'rm -f "$key"' EXIT
   cat >"$key"
   [[ $(wc -c <"$key") -ge 32 ]] || fail 'The key for the disk is missing on standard input.'
-  cryptsetup luksFormat --batch-mode --type luks2 --label "$label" --key-file "$key" "$device"
+  cryptsetup luksFormat --batch-mode --type luks2 --key-file "$key" "$device"
   cryptsetup open --type luks2 --key-file "$key" --allow-discards "$device" cswe
   rm -f "$key"
   mkfs.xfs -q -m reflink=1 /dev/mapper/cswe
+  # Last, because it says that the disk is ready.
+  cryptsetup config "$device" --label "$label"
   mount -o noatime /dev/mapper/cswe "$data"
-  udevadm settle
+  udevadm trigger --settle "$device"
 fi
 
 if mountpoint --quiet "$data"; then
@@ -96,9 +116,11 @@ else
 fi
 
 ln -sfn "$release" /opt/cswe/current
-install -m 644 "$release"/deploy/cswe-{firewall,dns,host,vm@}.service /etc/systemd/system/
+install -m 644 "$release"/deploy/cswe-{firewall,dns,host,vm@,reboot}.service "$release/deploy/cswe-reboot.timer" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --quiet cswe-firewall cswe-dns cswe-host
+systemctl enable --quiet --now cswe-reboot.timer
+systemctl restart apt-daily-upgrade.timer
 systemctl restart cswe-firewall cswe-dns cswe-host
 
 if command -v tailscale >/dev/null && tailscale status >/dev/null 2>&1; then

@@ -33,7 +33,18 @@ type record struct {
 	activeAt     time.Time
 	workingUntil time.Time
 	awakeUntil   time.Time
+	// How long it stays awake after its work.
+	idle time.Duration
+	// The memory image its next start continues, and the one its VM started from. 0 is none: the disk alone.
+	nextImage, usedImage int
+	// The host kernel that wrote nextImage. Another one may not be able to read it.
+	imageKernel string
+	// When it was last created or started, and the memory it held when it went to sleep before that.
+	startedAt time.Time
+	held      int64
 }
+
+func (r record) working(now time.Time) bool { return now.Before(r.workingUntil) }
 
 // Each entry upgrades the database by one version. Add to the end; never edit one that a server has run.
 var migrations = []string{
@@ -46,6 +57,14 @@ var migrations = []string{
 		active_at INTEGER NOT NULL,
 		working_until INTEGER NOT NULL,
 		awake_until INTEGER NOT NULL,
+		idle_ms INTEGER NOT NULL,
+		-- Images are numbered, and a number is never used again.
+		images INTEGER NOT NULL DEFAULT 0,
+		next_image INTEGER NOT NULL DEFAULT 0,
+		used_image INTEGER NOT NULL DEFAULT 0,
+		image_kernel TEXT NOT NULL DEFAULT '',
+		started_at INTEGER NOT NULL,
+		held INTEGER NOT NULL DEFAULT 0,
 		-- The headers to set, by host. Secret.
 		rules TEXT NOT NULL DEFAULT '{}'
 	) STRICT;
@@ -78,14 +97,17 @@ func openStore(path string) (*store, error) {
 	return &store{db}, nil
 }
 
-const columns = "id, installation, slot, state, created_at, active_at, working_until, awake_until"
+const columns = `id, installation, slot, state, created_at, active_at, working_until, awake_until, idle_ms, next_image,
+	used_image, image_kernel, started_at, held`
 
 func scan(row interface{ Scan(...any) error }) (record, error) {
 	var r record
-	var created, active, working, awake int64
-	err := row.Scan(&r.id, &r.installation, &r.slot, &r.state, &created, &active, &working, &awake)
-	r.createdAt, r.activeAt = time.UnixMilli(created), time.UnixMilli(active)
+	var created, active, working, awake, idle, started int64
+	err := row.Scan(&r.id, &r.installation, &r.slot, &r.state, &created, &active, &working, &awake, &idle, &r.nextImage,
+		&r.usedImage, &r.imageKernel, &started, &r.held)
+	r.createdAt, r.activeAt, r.startedAt = time.UnixMilli(created), time.UnixMilli(active), time.UnixMilli(started)
 	r.workingUntil, r.awakeUntil = time.UnixMilli(working), time.UnixMilli(awake)
+	r.idle = time.Duration(idle) * time.Millisecond
 	return r, err
 }
 
@@ -123,7 +145,7 @@ func (s *store) all() ([]record, error) {
 }
 
 // insert records a new sandbox in the lowest free slot. Creates call it one at a time.
-func (s *store) insert(id, installation string, now time.Time, working time.Duration) (record, error) {
+func (s *store) insert(id, installation string, now time.Time, working, idle time.Duration) (record, error) {
 	records, err := s.all()
 	if err != nil {
 		return record{}, err
@@ -135,11 +157,11 @@ func (s *store) insert(id, installation string, now time.Time, working time.Dura
 	if slot >= slots {
 		return record{}, errors.New("every address is in use")
 	}
-	until := now.Add(working)
-	r := record{id, installation, slot, creating, now, now, until, until}
-	_, err = s.db.Exec("INSERT INTO sandboxes ("+columns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?)", r.id, r.installation, r.slot,
-		r.state, now.UnixMilli(), now.UnixMilli(), until.UnixMilli(), until.UnixMilli())
-	return r, err
+	at, until := now.UnixMilli(), now.Add(working)
+	return scan(s.db.QueryRow(`INSERT INTO sandboxes
+		(id, installation, slot, state, created_at, active_at, started_at, working_until, awake_until, idle_ms)
+		VALUES (?, ?, ?, 'creating', ?, ?, ?, ?, ?, ?) RETURNING `+columns,
+		id, installation, slot, at, at, at, until.UnixMilli(), until.Add(idle).UnixMilli(), idle.Milliseconds()))
 }
 
 // setState fails with errDeleted once a delete has begun: nothing undoes one.
@@ -154,13 +176,51 @@ func (s *store) setState(id string, to state) error {
 	return nil
 }
 
-func (s *store) setWorking(id string, now, until time.Time) error {
-	_, err := s.db.Exec("UPDATE sandboxes SET active_at = ?, working_until = ? WHERE id = ?", now.UnixMilli(), until.UnixMilli(), id)
+// setWorking marks a sandbox as working, and returns it as it was at that moment. Its idle time starts after the work.
+func (s *store) setWorking(id string, now, until time.Time) (record, error) {
+	return scan(s.db.QueryRow(`UPDATE sandboxes SET active_at = ?, working_until = ?2, awake_until = ?2 + idle_ms WHERE id = ?3
+		RETURNING `+columns, now.UnixMilli(), until.UnixMilli(), id))
+}
+
+func (s *store) setIdle(id string, now time.Time, idle time.Duration) error {
+	_, err := s.db.Exec("UPDATE sandboxes SET active_at = ?, idle_ms = ?, awake_until = ? WHERE id = ?",
+		now.UnixMilli(), idle.Milliseconds(), now.Add(idle).UnixMilli(), id)
 	return err
 }
 
-func (s *store) setAwake(id string, now, until time.Time) error {
-	_, err := s.db.Exec("UPDATE sandboxes SET active_at = ?, awake_until = ? WHERE id = ?", now.UnixMilli(), until.UnixMilli(), id)
+// newImage returns a number no image of the sandbox has had.
+func (s *store) newImage(id string) (number int, err error) {
+	err = s.db.QueryRow("UPDATE sandboxes SET images = images + 1 WHERE id = ? RETURNING images", id).Scan(&number)
+	return number, err
+}
+
+// setAsleep records that a sandbox stopped and continues from an image. That is the moment it counts as asleep. It says
+// false, and changes nothing, when the sandbox is no longer to sleep: the reason must hold in the same statement.
+func (s *store) setAsleep(id string, image int, kernel string, held int64, because reason, now time.Time) (bool, error) {
+	result, err := s.db.Exec(`UPDATE sandboxes SET state = 'stopped', next_image = ?, image_kernel = ?, held = ?
+		WHERE id = ? AND state = 'running' AND (?5 = 'asked' OR working_until <= ?6 AND (?5 = 'room' OR awake_until <= ?6))`,
+		image, kernel, held, id, because, now.UnixMilli())
+	if err != nil {
+		return false, err
+	}
+	changed, err := result.RowsAffected()
+	return changed == 1, err
+}
+
+// setStarting records that a stopped sandbox starts, before anything of it does. Its image counts as used from here on,
+// so no crash can make it continue twice.
+func (s *store) setStarting(id string, now time.Time) (record, error) {
+	r, err := scan(s.db.QueryRow(`UPDATE sandboxes SET state = 'starting', used_image = next_image, next_image = 0, started_at = ?
+		WHERE id = ? AND state = 'stopped' RETURNING `+columns, now.UnixMilli(), id))
+	if errors.Is(err, sql.ErrNoRows) {
+		err = errDeleted
+	}
+	return r, err
+}
+
+// setBooted records that the VM started from its disk, not from an image.
+func (s *store) setBooted(id string) error {
+	_, err := s.db.Exec("UPDATE sandboxes SET used_image = 0 WHERE id = ?", id)
 	return err
 }
 

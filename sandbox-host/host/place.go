@@ -35,8 +35,15 @@ func (c config) place(slot int) place {
 	}
 }
 
-// slotOf is the slot whose VM has the address.
+const imagePrefix = "image-"
+
+var sandboxes = netip.MustParsePrefix("10.200.0.0/16")
+
+// slotOf is the slot whose VM has the address. Slot 0 is never used, so it stands for every other address.
 func slotOf(addr netip.Addr) int {
+	if !sandboxes.Contains(addr) {
+		return 0
+	}
 	b := addr.As4()
 	return (int(b[2])<<8 | int(b[3])) / 4
 }
@@ -46,4 +53,7 @@ func (p place) kernel() string { return filepath.Join(p.dir, "vmlinuz") }
 func (p place) api() string    { return filepath.Join(p.dir, "api.sock") }
 func (p place) vsock() string  { return filepath.Join(p.dir, "vsock.sock") }
 func (p place) serial() string { return filepath.Join(p.dir, "serial.sock") }
-func (p place) unit() string   { return fmt.Sprintf("cswe-vm@%d.service", p.uid) }
+func (p place) image(number int) string {
+	return filepath.Join(p.dir, fmt.Sprint(imagePrefix, number))
+}
+func (p place) unit() string { return fmt.Sprintf("cswe-vm@%d.service", p.uid) }

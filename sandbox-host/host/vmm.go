@@ -13,10 +13,28 @@ import (
 
 // vmm sends one call to the Cloud Hypervisor process of a sandbox.
 func (p place) vmm(ctx context.Context, call string, body any) error {
+	_, err := p.askVMM(ctx, http.MethodPut, call, body)
+	return err
+}
+
+// vmState is what the process says about its VM: Created, Running, Paused or Shutdown. Without a VM it is an error.
+func (p place) vmState(ctx context.Context) (string, error) {
+	var info struct {
+		State string `json:"state"`
+	}
+	content, err := p.askVMM(ctx, http.MethodGet, "vm.info", nil)
+	if err != nil {
+		return "", err
+	}
+	err = json.Unmarshal(content, &info)
+	return info.State, err
+}
+
+func (p place) askVMM(ctx context.Context, method, call string, body any) ([]byte, error) {
 	var content bytes.Buffer
 	if body != nil {
 		if err := json.NewEncoder(&content).Encode(body); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	client := http.Client{Transport: &http.Transport{
@@ -25,21 +43,21 @@ func (p place) vmm(ctx context.Context, call string, body any) error {
 			return new(net.Dialer).DialContext(ctx, "unix", p.api())
 		},
 	}}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPut, "http://vmm/api/v1/"+call, &content)
+	request, err := http.NewRequestWithContext(ctx, method, "http://vmm/api/v1/"+call, &content)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	response, err := client.Do(request)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 300 {
 		reason, _ := io.ReadAll(io.LimitReader(response.Body, 2048))
-		return fmt.Errorf("%s: %d: %s", call, response.StatusCode, reason)
+		return nil, fmt.Errorf("%s: %d: %s", call, response.StatusCode, reason)
 	}
-	return nil
+	return io.ReadAll(response.Body)
 }
 
 // waitForVMM returns once the process that was just started takes calls.

@@ -19,6 +19,9 @@ var (
 	errTooLarge    = apiError{http.StatusRequestEntityTooLarge, "too_large"}
 	errLocked      = apiError{http.StatusLocked, "locked"}
 	errWrongKey    = apiError{http.StatusForbidden, "wrong_key"}
+	errNoMemory    = apiError{http.StatusServiceUnavailable, "no_memory"}
+	errNoDisk      = apiError{http.StatusInsufficientStorage, "no_disk"}
+	errBusy        = apiError{http.StatusConflict, "busy"}
 	errUnreachable = apiError{http.StatusBadGateway, "unreachable"}
 	errFailed      = apiError{http.StatusInternalServerError, "failed"}
 )

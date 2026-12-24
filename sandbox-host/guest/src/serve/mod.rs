@@ -16,6 +16,7 @@
 //! | `clock` | `ns` | Sets the wall clock |
 //! | `sync` | | Flushes every file system |
 //! | `trim` | | `bytes` handed back from the free space of `/` |
+//! | `reclaim` | | Gives up memory that holds files: the bytes in use `before` and `after` |
 //! | `info` | `path` | `name`, `path`, `kind` (`file`, `directory`, `symlink`), `size`, `mtimeMs` |
 //! | `read` | `path`, `max` | `length`, then that many bytes. Fewer mean that reading failed halfway |
 //! | `write` | `path`, `length`, `max`?, then `length` bytes | Written |
@@ -67,6 +68,7 @@ enum Request {
     },
     Sync,
     Trim,
+    Reclaim,
     Info {
         path: String,
     },
@@ -264,6 +266,7 @@ fn handle(
             let bytes = system::trim()?.to_string();
             send(stream, &json!({ "ok": true, "bytes": bytes }));
         }
+        Request::Reclaim => send(stream, &system::reclaim()?),
         Request::Info { path } => send(stream, &files::info(&account.path(&path)?)?),
         Request::Read { path, max } => {
             let (file, length) = files::open(&account.path(&path)?, max)?;

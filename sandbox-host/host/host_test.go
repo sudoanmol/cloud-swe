@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -57,9 +58,9 @@ func TestPlacesNeverOverlap(t *testing.T) {
 
 func TestStoreKeepsIDsAndSlotsApart(t *testing.T) {
 	s, now := testStore(t), time.Now()
-	one, err := s.insert(first, "installation", now, time.Minute)
+	one, err := s.insert(first, "installation", now, time.Minute, time.Hour)
 	must(t, err)
-	two, err := s.insert(second, "installation", now, time.Minute)
+	two, err := s.insert(second, "installation", now, time.Minute, time.Hour)
 	must(t, err)
 	if one.slot == two.slot {
 		t.Fatal("two sandboxes share a slot")
@@ -76,6 +77,147 @@ func TestStoreKeepsIDsAndSlotsApart(t *testing.T) {
 	}
 	if _, err := s.get("never"); !errors.Is(err, errGone) {
 		t.Fatalf("an unknown ID is not gone: %v", err)
+	}
+}
+
+func TestSleepIsRecordedOnlyWhileItsReasonHolds(t *testing.T) {
+	now := time.Now()
+	for _, test := range []struct {
+		name          string
+		work, idle    time.Duration
+		because       reason
+		deleted, want bool
+	}{
+		{"idle time over", -time.Minute, time.Second, forIdle, false, true},
+		{"still idle", -time.Minute, time.Hour, forIdle, false, false},
+		{"idle, and room is needed", -time.Minute, time.Hour, forRoom, false, true},
+		{"working, and room is needed", time.Minute, 0, forRoom, false, false},
+		{"working, but asked to", time.Minute, time.Hour, asked, false, true},
+		{"being deleted", -time.Minute, 0, asked, true, false},
+	} {
+		s := testStore(t)
+		_, err := s.insert(first, "installation", now, test.work, test.idle)
+		must(t, err)
+		must(t, s.setState(first, running))
+		if test.deleted {
+			must(t, s.setState(first, deleting))
+		}
+		image, err := s.newImage(first)
+		must(t, err)
+		asleep, err := s.setAsleep(first, image, "kernel", 1, test.because, now)
+		must(t, err)
+		if asleep != test.want {
+			t.Errorf("%s: asleep is %v", test.name, asleep)
+		}
+	}
+}
+
+func TestAnImageIsUsedOnce(t *testing.T) {
+	s, now := testStore(t), time.Now()
+	_, err := s.insert(first, "installation", now, 0, 0)
+	must(t, err)
+	must(t, s.setState(first, running))
+	image, err := s.newImage(first)
+	must(t, err)
+	_, err = s.setAsleep(first, image, "kernel", 1, asked, now)
+	must(t, err)
+	r, err := s.setStarting(first, now)
+	must(t, err)
+	if r.usedImage != image || r.nextImage != 0 || r.state != starting {
+		t.Errorf("a start: %+v", r)
+	}
+	// The start failed, and the next one must not find the image again.
+	must(t, s.setState(first, stopped))
+	if r, err = s.setStarting(first, now); err != nil || r.usedImage != 0 {
+		t.Errorf("a second start: %+v %v", r, err)
+	}
+	if again, err := s.newImage(first); err != nil || again == image {
+		t.Errorf("the number %d was given twice: %v", again, err)
+	}
+	must(t, s.setState(first, deleting))
+	if _, err := s.setStarting(first, now); !errors.Is(err, errDeleted) {
+		t.Errorf("a deleted sandbox starts: %v", err)
+	}
+}
+
+func TestNeededMemory(t *testing.T) {
+	const gb = 1 << 30
+	for _, test := range []struct {
+		name        string
+		count, held int64
+		recent      []start
+		want        int64
+	}{
+		{"nothing else", 3 * gb, 0, nil, 6 * gb},
+		{"a wake that held more", 3 * gb, 5 * gb, nil, 8 * gb},
+		{"a wake that held less", 3 * gb, gb, nil, 6 * gb},
+		{"one that started and uses nothing yet", 3 * gb, 0, []start{{0, 0}}, 9 * gb},
+		{"one that uses a part", 3 * gb, 0, []start{{0, 2 * gb}}, 7 * gb},
+		{"one that uses more than was counted", 3 * gb, 0, []start{{0, 6 * gb}}, 6 * gb},
+		{"one that woke and held more", 3 * gb, 0, []start{{5 * gb, gb}}, 10 * gb},
+		{"several at once", 3 * gb, 0, []start{{0, 0}, {0, gb}, {0, 3 * gb}}, 11 * gb},
+	} {
+		if got := needed(test.count, test.held, test.recent); got != test.want {
+			t.Errorf("%s: %d GB, not %d", test.name, got/gb, test.want/gb)
+		}
+	}
+}
+
+func TestStepsWhenMemoryIsShort(t *testing.T) {
+	for _, test := range []struct {
+		available, clear, sleep int64
+		canClear, haveIdle      bool
+		want                    step
+	}{
+		// A newcomer needs 9.
+		{9, 9, 9, true, true, enough},
+		{8, 9, 9, true, true, clearing},
+		{8, 9, 9, false, true, sleepOne},
+		{8, 9, 9, false, false, full},
+		// Sandboxes grow: caches go below 6, and idle ones sleep below 3.
+		{6, 6, 3, true, true, enough},
+		{5, 6, 3, true, true, clearing},
+		{5, 6, 3, false, true, enough},
+		{2, 6, 3, true, true, clearing},
+		{2, 6, 3, false, true, sleepOne},
+		{2, 6, 3, false, false, full},
+	} {
+		if got := nextStep(test.available, test.clear, test.sleep, test.canClear, test.haveIdle); got != test.want {
+			t.Errorf("%+v: %s", test, got)
+		}
+	}
+}
+
+func TestCallsAndSleepExcludeEachOther(t *testing.T) {
+	c := config{data: t.TempDir()}
+	h := &host{config: c, store: testStore(t), book: newRuleBook(nil), boxes: map[string]*box{}}
+	_, err := h.store.insert(first, "installation", time.Now(), 0, 0)
+	must(t, err)
+	must(t, h.store.setState(first, running))
+
+	_, done, err := h.use(first)
+	must(t, err)
+	b := h.box(first)
+	if _, ok := b.quiet(); ok {
+		t.Error("a sleep began during a call")
+	}
+	done()
+	done()
+	end, ok := b.quiet()
+	if !ok {
+		t.Fatal("a call that ended still holds the sandbox")
+	}
+	if _, _, err := h.use(first); !errors.Is(err, errPaused) {
+		t.Errorf("a call began during a sleep: %v", err)
+	}
+	waiting, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if b.settle(waiting) {
+		t.Error("a resume didn't wait for the sleep to end")
+	}
+	end()
+	if !b.settle(context.Background()) || b.calls != 0 {
+		t.Error("the sleep never ended")
 	}
 }
 
@@ -115,7 +257,7 @@ func testServer(t *testing.T) (*server, place) {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	c := config{data: dir}
 	h := &host{config: c, store: testStore(t), book: newRuleBook(map[string]rules{}), boxes: map[string]*box{}}
-	r, err := h.store.insert(first, "installation", time.Now(), time.Minute)
+	r, err := h.store.insert(first, "installation", time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	must(t, h.store.setState(first, running))
 	s := newServer(c, testToken)
@@ -134,7 +276,7 @@ func call(s *server, method, path string, body io.Reader) *httptest.ResponseReco
 func TestRefusals(t *testing.T) {
 	s, _ := testServer(t)
 	h := s.host.Load()
-	_, err := h.store.insert(second, "installation", time.Now(), time.Minute)
+	_, err := h.store.insert(second, "installation", time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	must(t, h.store.setState(second, stopped))
 	unknown := "00000000-0000-4000-8000-000000000009"

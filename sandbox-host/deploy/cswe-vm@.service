@@ -2,8 +2,13 @@
 # tells it over api.sock what to run.
 [Unit]
 Description=Sandbox VM %i
+# At a shutdown systemd goes the other way: cswe-host ends first, and has put every sandbox to sleep by then.
+Before=cswe-host.service
+After=cswe-firewall.service srv-cswe.mount
 
 [Service]
+# Where cswe-host reads how much memory it uses.
+Slice=cswe.slice
 # setpriv, because systemd accepts only users that have an entry in /etc/passwd.
 ExecStart=/usr/bin/setpriv --reuid=%i --regid=%i --groups=kvm --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs \
   /opt/cswe/bin/cloud-hypervisor-55.0 -v --api-socket path=/srv/cswe/sandboxes/%i/api.sock
@@ -17,6 +22,7 @@ TimeoutStopSec=30
 # The VM's 8 GB and the process around it.
 MemoryMax=9G
 OOMPolicy=kill
+# If the server runs out of memory a VM ends, never the service. cswe-host raises this for the idle ones.
 OOMScoreAdjust=500
 LimitNOFILE=65536
 LimitCORE=0

@@ -1,0 +1,292 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// specs/SandboxHost.tla is the model of this file. Read it before changing the order of anything here.
+
+// Why a sandbox goes to sleep, which decides what must still hold when that is recorded.
+type reason string
+
+const (
+	// It isn't working, and its idle time is over.
+	forIdle reason = "idle"
+	// It isn't working, and another one needs its memory.
+	forRoom reason = "room"
+	// The app server said so, or this server shuts down.
+	asked reason = "asked"
+)
+
+const (
+	// An image can be as large as the memory. This much disk stays free beside it.
+	diskReserve = 20 << 30
+	// The first image of a VM that booted takes half a minute, because all of the memory is written.
+	saveWithin = 3 * time.Minute
+)
+
+func (r record) maySleep(because reason, now time.Time) bool {
+	return r.state == running && (because == asked || !r.working(now) && (because == forRoom || !now.Before(r.awakeUntil)))
+}
+
+// quiet keeps calls out of the sandbox until the function it returns has run. It says false when one is under way.
+func (b *box) quiet() (func(), bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.calls > 0 {
+		return nil, false
+	}
+	settled := make(chan struct{})
+	b.settled = settled
+	return func() {
+		b.mu.Lock()
+		b.settled = nil
+		b.mu.Unlock()
+		close(settled)
+	}, true
+}
+
+// sleep saves the memory of a running sandbox and ends its VM. When it fails, the sandbox is awake as before. The caller
+// holds the box.
+func (h *host) sleep(b *box, id string, because reason) error {
+	end, ok := b.quiet()
+	if !ok {
+		return errBusy
+	}
+	defer end()
+	// Read only now: a resume marks the sandbox first and looks for a sleep second, so one of the two sees the other.
+	r, err := h.store.get(id)
+	if err != nil {
+		return err
+	}
+	if !r.maySleep(because, time.Now()) {
+		return errBusy
+	}
+	disk, err := diskSpace(h.config.data)
+	if err != nil {
+		return err
+	}
+	if disk.free < h.config.memoryMB<<20+diskReserve {
+		return errNoDisk
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), saveWithin)
+	defer cancel()
+	p, began := h.config.place(r.slot), time.Now()
+	if _, err := p.ask(ctx, 5*time.Second, guestCall{Op: "sync"}, nil); err != nil {
+		slog.Warn("no sync before sleep", "sandbox", id, "error", err)
+	}
+	number, err := h.store.newImage(id)
+	if err != nil {
+		return err
+	}
+	at("sleep: numbered")
+	held := p.held()
+	if err := p.save(ctx, number, r.usedImage == 0); err != nil {
+		return errors.Join(err, h.thaw(p, r))
+	}
+
+	at("sleep: flushed")
+	asleep, err := h.store.setAsleep(id, number, h.kernel, held, because, time.Now())
+	if err != nil {
+		// Only the database can say whether it was recorded.
+		now, unknown := h.store.get(id)
+		if unknown != nil {
+			// Going on might continue the same memory twice. A new process looks at everything again.
+			slog.Error("the database is lost", "sandbox", id, "error", errors.Join(err, unknown))
+			os.Exit(1)
+		}
+		asleep = now.state == stopped && now.nextImage == number
+	}
+	if !asleep {
+		return errors.Join(errBusy, err, h.thaw(p, r))
+	}
+	at("sleep: recorded")
+	slog.Info("asleep", "sandbox", id, "because", because, "ms", time.Since(began).Milliseconds(), "heldMB", held>>20)
+	h.book.drop(id, false)
+	if h.closing.Load() {
+		// systemd ends the VM next, and waits for us: asking it to would never return.
+		return nil
+	}
+	if err := p.stopUnit(context.Background()); err != nil {
+		return err
+	}
+	at("sleep: ended")
+	prefetch(p.memory(number))
+	return p.tidy(number)
+}
+
+func (p place) memory(image int) string { return filepath.Join(p.image(image), "memory-ranges") }
+
+// save freezes the VM and writes its memory to disk.
+func (p place) save(ctx context.Context, number int, whole bool) error {
+	image := p.image(number)
+	if err := os.Mkdir(image, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chown(image, p.uid, p.uid); err != nil {
+		return err
+	}
+	if err := p.vmm(ctx, "vm.pause", nil); err != nil {
+		return err
+	}
+	at("sleep: frozen")
+	if err := p.vmm(ctx, "vm.snapshot", object{"destination_url": "file://" + image}); err != nil {
+		return err
+	}
+	at("sleep: written")
+	if whole {
+		// A VM that booted writes all of its memory, empty pages too.
+		if _, err := command(ctx, "fallocate", "--dig-holes", p.memory(number)); err != nil {
+			return err
+		}
+	}
+	files, err := os.ReadDir(image)
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		err = errors.Join(err, flush(filepath.Join(image, file.Name())))
+	}
+	return errors.Join(err, flush(image), flush(p.disk()), flush(p.dir))
+}
+
+// flush puts a file or folder on the disk. The VM's process could have put a link in its folder, so none is followed.
+func flush(path string) error {
+	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	return errors.Join(file.Sync(), file.Close())
+}
+
+// prefetch asks for a file to be read into memory that nobody else needs, so the next wake finds it there.
+func prefetch(path string) {
+	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	_ = unix.Fadvise(int(file.Fd()), 0, 0, unix.FADV_WILLNEED)
+}
+
+// thaw lets a VM go on that was to sleep. One that can't is ended: then its programs are gone and its files are not.
+func (h *host) thaw(p place, r record) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err := p.goOn(ctx)
+	if err != nil {
+		h.book.drop(r.id, false)
+		return errors.Join(err, p.stopUnit(context.Background()), h.store.setState(r.id, stopped), p.tidy())
+	}
+	return p.tidy(r.usedImage)
+}
+
+// goOn makes sure that a VM which has memory runs, whoever froze it, and gives it the time.
+func (p place) goOn(ctx context.Context) error {
+	state, err := p.vmState(ctx)
+	if err != nil {
+		return err
+	}
+	switch state {
+	case "Paused":
+		if err := p.vmm(ctx, "vm.resume", nil); err != nil {
+			return err
+		}
+	case "Running":
+	default:
+		return fmt.Errorf("the VM is %q", state)
+	}
+	at("wake: going on")
+	return p.waitForGuest(ctx)
+}
+
+// wake continues a sandbox from the image its record says it uses.
+func (h *host) wake(ctx context.Context, p place, r record) error {
+	if r.imageKernel != h.kernel {
+		return errors.New("its image is of another kernel of this server")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	prefetch(p.memory(r.usedImage))
+	if err := h.launch(ctx, p); err != nil {
+		return err
+	}
+	at("wake: launched")
+	restore := object{"source_url": "file://" + p.image(r.usedImage), "memory_restore_mode": "CopyOnWrite", "resume": false}
+	if err := p.vmm(ctx, "vm.restore", restore); err != nil {
+		return err
+	}
+	at("wake: restored")
+	h.watch(r)
+	return p.goOn(ctx)
+}
+
+// tidy deletes every memory image but these.
+func (p place) tidy(keep ...int) error {
+	entries, err := os.ReadDir(p.dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		path := filepath.Join(p.dir, entry.Name())
+		if strings.HasPrefix(entry.Name(), imagePrefix) && !slices.ContainsFunc(keep, func(n int) bool { return p.image(n) == path }) {
+			err = errors.Join(err, os.RemoveAll(path))
+		}
+	}
+	return err
+}
+
+// pause puts a sandbox to sleep now, also while it works.
+func (h *host) pause(ctx context.Context, id string) error {
+	b := h.box(id)
+	if err := b.acquire(ctx); err != nil {
+		return err
+	}
+	defer b.release()
+	r, err := h.visible(id)
+	if err != nil || r.state == stopped {
+		return err
+	}
+	return h.sleep(b, id, asked)
+}
+
+// sleepNow puts a sandbox to sleep unless somebody else holds it: nobody waits for a box while others wait for them.
+func (h *host) sleepNow(id string, because reason) error {
+	b := h.box(id)
+	select {
+	case b.changing <- struct{}{}:
+	default:
+		return errBusy
+	}
+	defer b.release()
+	return h.sleep(b, id, because)
+}
+
+// sleepAll is for a shutdown of the server.
+func (h *host) sleepAll() {
+	h.closing.Store(true)
+	records, err := h.store.all()
+	if err != nil {
+		slog.Error("shutdown", "error", err)
+		return
+	}
+	for _, r := range records {
+		if r.state != running {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), saveWithin)
+		h.logged("sleep before shutdown", r.id, h.pause(ctx, r.id))
+		cancel()
+	}
+}

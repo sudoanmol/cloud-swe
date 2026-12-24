@@ -44,6 +44,7 @@ func newServer(c config, token string) *server {
 	s.opened("DELETE /v1/sandboxes/{id}", s.delete)
 	s.opened("POST /v1/sandboxes/{id}/resume", s.resume)
 	s.opened("POST /v1/sandboxes/{id}/renew", s.renew)
+	s.opened("POST /v1/sandboxes/{id}/pause", s.pause)
 	s.opened("PUT /v1/sandboxes/{id}/headers", s.setHeaders)
 
 	s.opened("GET /v1/sandboxes/{id}/file", s.readFile)
@@ -162,9 +163,12 @@ func (s *server) health(w http.ResponseWriter, _ *http.Request) error {
 	if err != nil {
 		return err
 	}
-	counts := map[state]int{}
+	counts, working := map[state]int{}, 0
 	for _, r := range records {
 		counts[r.state]++
+		if r.state == running && r.working(time.Now()) {
+			working++
+		}
 	}
 	memory, err := availableMemory()
 	if err != nil {
@@ -175,7 +179,7 @@ func (s *server) health(w http.ResponseWriter, _ *http.Request) error {
 		return err
 	}
 	answer(w, http.StatusOK, object{
-		"status": "ready", "version": version, "sandboxes": counts,
+		"status": "ready", "version": version, "sandboxes": counts, "working": working,
 		"memoryAvailable": memory, "diskFree": disk.free, "diskTotal": disk.total,
 	})
 	return nil
@@ -275,6 +279,10 @@ func (s *server) renew(h *host, w http.ResponseWriter, r *http.Request) error {
 	return answerState(w, to, err)
 }
 
+func (s *server) pause(h *host, w http.ResponseWriter, r *http.Request) error {
+	return answerState(w, stopped, h.pause(r.Context(), r.PathValue("id")))
+}
+
 func (s *server) setHeaders(h *host, w http.ResponseWriter, r *http.Request) error {
 	request, err := body[struct {
 		Headers rules `json:"headers"`
@@ -313,10 +321,11 @@ func (s *server) readFile(h *host, w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	p, err := h.awake(r.PathValue("id"))
+	p, done, err := h.use(r.PathValue("id"))
 	if err != nil {
 		return err
 	}
+	defer done()
 	file, err := p.callGuest(r.Context(), guestCall{Op: "read", Path: path, Max: limit}, nil)
 	if err != nil {
 		return err
@@ -340,10 +349,11 @@ func (s *server) writeFile(h *host, w http.ResponseWriter, r *http.Request) erro
 	if r.ContentLength > limit {
 		return errTooLarge
 	}
-	p, err := h.awake(r.PathValue("id"))
+	p, done, err := h.use(r.PathValue("id"))
 	if err != nil {
 		return err
 	}
+	defer done()
 	call := guestCall{Op: "write", Path: path, Length: &r.ContentLength}
 	if _, err := p.ask(r.Context(), 5*time.Minute, call, r.Body); err != nil {
 		return err
@@ -357,10 +367,11 @@ func (s *server) info(h *host, w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	p, err := h.awake(r.PathValue("id"))
+	p, done, err := h.use(r.PathValue("id"))
 	if err != nil {
 		return err
 	}
+	defer done()
 	file, err := p.ask(r.Context(), 30*time.Second, guestCall{Op: "info", Path: path}, nil)
 	if err != nil {
 		return err
@@ -381,10 +392,11 @@ func (s *server) makeDirectory(h *host, w http.ResponseWriter, r *http.Request) 
 	if request.Path == "" {
 		return errInvalid
 	}
-	p, err := h.awake(r.PathValue("id"))
+	p, done, err := h.use(r.PathValue("id"))
 	if err != nil {
 		return err
 	}
+	defer done()
 	if _, err := p.ask(r.Context(), 30*time.Second, guestCall{Op: "mkdir", Path: request.Path}, nil); err != nil {
 		return err
 	}
@@ -404,10 +416,11 @@ func (s *server) startCommand(h *host, w http.ResponseWriter, r *http.Request) e
 	if request.Command == "" {
 		return errInvalid
 	}
-	p, err := h.awake(r.PathValue("id"))
+	p, done, err := h.use(r.PathValue("id"))
 	if err != nil {
 		return err
 	}
+	defer done()
 	running, err := p.callGuest(r.Context(), guestCall{Op: "start", Command: request.Command}, nil)
 	if err != nil {
 		return err
@@ -419,6 +432,8 @@ func (s *server) startCommand(h *host, w http.ResponseWriter, r *http.Request) e
 	if err := http.NewResponseController(w).Flush(); err != nil {
 		return nil
 	}
+	// The app server marks a sandbox as working while a command runs, so waiting for its end needs no hold on it.
+	done()
 	if end, err := running.readAnswer(); err == nil && end.Ended {
 		_ = lines.Encode(object{"ended": true})
 	}
@@ -437,10 +452,11 @@ func (s *server) exec(h *host, w http.ResponseWriter, r *http.Request) error {
 	if request.Command == "" || timeout <= 0 || timeout > maxExec {
 		return errInvalid
 	}
-	p, err := h.awake(r.PathValue("id"))
+	p, done, err := h.use(r.PathValue("id"))
 	if err != nil {
 		return err
 	}
+	defer done()
 	call := guestCall{Op: "exec", Command: request.Command, TimeoutMs: request.TimeoutMs}
 	ran, err := p.ask(r.Context(), timeout+10*time.Second, call, nil)
 	if err != nil {
