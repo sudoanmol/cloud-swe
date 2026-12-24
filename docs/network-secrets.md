@@ -29,7 +29,7 @@ The same sync runs every 2 minutes during a run, so a deleted key stops being se
 | `x-api-key: sk-…`               | `x-api-key`     | `{key}`          |
 | `Authorization: Basic dXNlcjo…` | `Authorization` | `Basic {base64}` |
 
-The header must be one made for keys. Servers repeat others, such as `Origin`, in their answers, and an agent that was taken over could read the key there.
+The header must be one made for keys, and not for a proxy. Servers repeat others, such as `Origin`, in their answers, and an agent that was taken over could read the key there.
 
 ## Limits
 
