@@ -90,16 +90,17 @@ async function connect() {
   // The key spans many lines; parsing it proves it reached the container whole.
   assert.equal(createPrivateKey(key).asymmetricKeyType, 'rsa');
   const app = { GITHUB_APP_CLIENT_ID: process.env.GITHUB_APP_CLIENT_ID ?? '', GITHUB_APP_PRIVATE_KEY: key };
-  const installation = (await appInstallations(app)).get(OWNER);
-  assert.ok(installation, "the GitHub App is installed on the scratch repository's account");
-  const { token } = await mintInstallationToken(app, installation);
+  const tokens = (await appInstallations(app)).get(OWNER);
+  assert.ok(tokens, "the GitHub App is installed on the scratch repository's account");
+  const { token } = await mintInstallationToken(app, tokens.full);
+  const { token: readOnly } = await mintInstallationToken(app, tokens.readOnly);
 
-  return { app, token };
+  return { app, token, readOnly };
 }
 
 test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeout: 600_000 }, async (t) => {
   const template = cloud ? process.env.E2B_TEMPLATE || 'cloud-swe' : 'base';
-  const { app, token } = await connect();
+  const { app, token, readOnly } = await connect();
   const startBranches = await branches(token);
   const main = await readBranch(token, 'main');
   const calls: Call[][] = [];
@@ -144,6 +145,18 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
 
       assert.equal(head.isError, false, head.output);
       assert.equal(/[0-9a-f]{40}/.exec(head.output)?.[0], main);
+    });
+
+    await t.test("a subagent's token reads the repository and can't write to it", async () => {
+      assert.equal(await readBranch(readOnly, 'main'), main);
+
+      const { status } = await realFetch(`https://api.github.com/repos/${SLUG}/git/refs`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${readOnly}`, 'User-Agent': 'cloud-swe' },
+        body: JSON.stringify({ ref: `refs/heads/cloud-swe/live-read-only-${suffix}`, sha: main }),
+      });
+
+      assert.equal(status, 403);
     });
 
     await t.test('the agent commits and pushes its session branch, authored by the bot', async () => {

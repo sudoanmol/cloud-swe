@@ -160,6 +160,11 @@ export class SessionStore {
     return session;
   }
 
+  /** Whether its sandbox may change anything on GitHub. A subagent's may not: its commits go to the chat that made it. */
+  mayPush(): boolean {
+    return this.db.sql.query('SELECT 1 FROM sessions WHERE id = ? AND push_allowed = 1').get(this.id) !== null;
+  }
+
   /** The session's first write: from here on it exists, is listed, and has the repository it was created with. */
   createSession(session: z.input<typeof StoredSession>, repos: StoredRepos) {
     const activity = { preview: null, run: { kind: 'idle' }, openRequests: 0, updatedAt: session.createdAt };

@@ -38,9 +38,9 @@ async function send<S extends z.ZodType>(schema: S, url: string, init: RequestIn
 }
 
 /** One API request. */
-const ask = <S extends z.ZodType>(schema: S, token: string, path: string, method: 'GET' | 'POST' = 'GET') =>
+const ask = <S extends z.ZodType>(schema: S, token: string, path: string, init: RequestInit = {}) =>
   send(schema, `https://api.github.com${path}`, {
-    method,
+    ...init,
     headers: {
       Accept: 'application/vnd.github+json',
       Authorization: 'Bearer ' + token,
@@ -57,7 +57,11 @@ const GitHubUser = z.object({
 
 // An enterprise account has no login, so one is not required.
 const GitHubInstallations = z.array(
-  z.object({ id: z.number().int(), account: z.object({ login: z.string().optional() }).nullable() }),
+  z.object({
+    id: z.number().int(),
+    account: z.object({ login: z.string().optional() }).nullable(),
+    permissions: z.record(z.string(), z.string()),
+  }),
 );
 
 const GitHubInstallationToken = z.object({ token: z.string().min(1), expires_at: z.iso.datetime() });
@@ -82,19 +86,44 @@ async function appJwt(env: AppEnv): Promise<string> {
     .sign(await importPKCS8(env.GITHUB_APP_PRIVATE_KEY, 'RS256'));
 }
 
+/** What a token is asked for: an installation, and the only permissions the token gets, or all the App has there. */
+export type TokenRequest = { installation: number; permissions?: Record<string, string> };
+
+/** The permissions GitHub gives only to write. Asking to read them is an error. */
+const WRITE_ONLY = new Set(['workflows', 'profile']);
+
+const readOnly = (permissions: Record<string, string>) =>
+  Object.fromEntries(
+    Object.keys(permissions)
+      .filter((name) => !WRITE_ONLY.has(name))
+      .map((name) => [name, 'read']),
+  );
+
 /**
- * The installation ID of each account the App is installed on, by lower-case login.
+ * How to ask for a token of each account the App is installed on, by lower-case login: one that may do all the App may,
+ * and one that reads the same and changes nothing.
  * ponytail: the first 100 installations; follow the Link header if one owner ever has more.
  */
-export async function appInstallations(env: AppEnv): Promise<Map<string, number>> {
+export async function appInstallations(
+  env: AppEnv,
+): Promise<Map<string, { full: TokenRequest; readOnly: TokenRequest }>> {
   const listed = await ask(GitHubInstallations, await appJwt(env), '/app/installations?per_page=100');
 
-  return new Map(listed.flatMap(({ id, account }) => (account?.login ? [[account.login.toLowerCase(), id]] : [])));
+  return new Map(
+    listed.flatMap(({ id: installation, account, permissions }) => {
+      const tokens = { full: { installation }, readOnly: { installation, permissions: readOnly(permissions) } };
+
+      return account?.login ? [[account.login.toLowerCase(), tokens]] : [];
+    }),
+  );
 }
 
-/** A token for every repository the installation was given, with all the App's permissions. */
-export async function mintInstallationToken(env: AppEnv, installation: number) {
-  return ask(GitHubInstallationToken, await appJwt(env), `/app/installations/${installation}/access_tokens`, 'POST');
+/** A token for every repository the installation was given. */
+export async function mintInstallationToken(env: AppEnv, { installation, permissions }: TokenRequest) {
+  return ask(GitHubInstallationToken, await appJwt(env), `/app/installations/${installation}/access_tokens`, {
+    method: 'POST',
+    ...(permissions && { body: JSON.stringify({ permissions }) }),
+  });
 }
 
 const GitHubRepositories = z.object({

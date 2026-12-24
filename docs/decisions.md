@@ -79,7 +79,7 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 
 ## Subagents
 
-- **A subagent is a chat with its own sandbox, and only the one that made it pushes** ([ANM-7](https://linear.app/anmol-hurkat/issue/ANM-7), 2026-12-03). It is in the app like any other chat, so its work can be read and stopped. Worktrees in one sandbox were tried and dropped: every worker shared one machine.
+- **A subagent is a chat with its own sandbox, and only the one that made it pushes** ([ANM-7](https://linear.app/anmol-hurkat/issue/ANM-7), 2026-12-03). It is in the app like any other chat, so its work can be read and stopped. The server sees to it with a token that only reads, not with an instruction. Worktrees in one sandbox were tried and dropped: every worker shared one machine.
 - **Agents may write to each other, within limits** (2026-12-23): only to chats they may see, and for 20 steps after a person's last message. Two agents that answer each other would otherwise go on until the money is gone. A report always arrives, or its parent would wait for ever.
 - **An agent sees its own family and the chats on its repository** (2026-12-23). The repository is the one the person picked. The base repository and the clones don't count, because an agent changes those itself and could let itself in anywhere. Known gap: a chat that also cloned a second repository can be read by chats on its first.
 - **Stopping a chat stops its subagents** (2026-12-24). Their reports would start again what the person has just stopped.

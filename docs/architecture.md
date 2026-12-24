@@ -129,6 +129,7 @@ With `HARNESS_TRY=scripts` the agent has one more tool, `execute`, which runs Ja
 
 - **Access:** the GitHub App makes one token per account it is installed on, for every repository picked there. E2B adds it to each request to `github.com` and `*.github.com` outside the sandbox, so `git`, `gh`, package managers and containers work with no setup. `GH_TOKEN` in the sandbox is a placeholder that makes `gh` count as signed in. A `GH_TOKEN` or `GITHUB_TOKEN` of the user's own wins for the API.
 - **One account per sandbox:** the base repository's owner if the App is installed there, else the signed-in account, else any. A second account's private repositories answer "not found", and `git_clone` says why. Public ones always work.
+- **A subagent only reads GitHub:** its token has each of the App's permissions as `read`, and a `GH_TOKEN` or `GITHUB_TOKEN` of the user's own is left out of its sandbox. Its commits go to the chat that made it, which pushes.
 - **Tokens** last an hour, stay in memory and are replaced 15 minutes before they end.
 - **Limits** are GitHub's: the App's permissions, the repositories picked, and branch rules. Put a ruleset on `main`, or an agent that was taken over can merge or force push.
 - **Commits** are by the app's bot. A `prepare-commit-msg` hook adds the owner as co-author. It is registered twice, in `.git/hooks` and in Git's config, because tools such as husky replace the hooks folder.

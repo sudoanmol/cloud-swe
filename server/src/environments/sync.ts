@@ -39,6 +39,12 @@ type GitHubState = NonNullable<SandboxSync['github']>;
 /** What `GH_TOKEN` holds in a sandbox, so `gh` counts as signed in. Not a secret: the real token replaces it outside. */
 const GITHUB_PLACEHOLDER = 'cloudswe_ph_GH_TOKEN';
 
+/** The variables `gh` takes a token from. */
+const GITHUB_VARIABLES = ['GH_TOKEN', 'GITHUB_TOKEN'];
+
+const withoutGitHubTokens = (variables: Record<string, string>) =>
+  Object.fromEntries(Object.entries(variables).filter(([name]) => !GITHUB_VARIABLES.includes(name)));
+
 /**
  * How soon to look again when the headers act for another account than the base repository's owner, so installing the
  * App on that owner's account takes effect in a session that is already open.
@@ -81,7 +87,7 @@ async function askGitHub(
   warn: Warn | undefined,
 ): Promise<{ headers: HostHeaders; github: GitHubState } | undefined> {
   try {
-    const access = await host.credentials.githubAccess(baseOwner);
+    const access = await host.credentials.githubAccess(baseOwner, host.store.mayPush());
     const askSoon = Date.now() + OTHER_ACCOUNT_MS;
 
     if (!access) return { headers: {}, github: { baseOwner, account: null, expiresAt: 0, askAgainAt: askSoon } };
@@ -134,12 +140,16 @@ async function apply(
 ): Promise<SandboxSync> {
   const { environment } = host.store.requireSession();
 
-  const { variables, placeholders, revision } = environment
-    ? sandboxView(host.store.db, environment)
-    : { variables: {}, placeholders: {}, revision: '' };
+  const {
+    variables: all,
+    placeholders,
+    revision,
+  } = environment ? sandboxView(host.store.db, environment) : { variables: {}, placeholders: {}, revision: '' };
 
-  // A GitHub token of the user's own wins. A header would replace it, so the API hosts then get none.
-  const ownToken = 'GH_TOKEN' in variables || 'GITHUB_TOKEN' in variables;
+  // A GitHub token of the user's own wins. A header would replace it, so the API hosts then get none. A chat that may
+  // not push isn't given the user's token, which could.
+  const variables = host.store.mayPush() ? all : withoutGitHubTokens(all);
+  const ownToken = GITHUB_VARIABLES.some((name) => name in variables);
   const values = { ...(!ownToken && { GH_TOKEN: GITHUB_PLACEHOLDER }), ...variables, ...placeholders };
   const content = JSON.stringify(Object.fromEntries(Object.entries(values).toSorted(([a], [b]) => a.localeCompare(b))));
   const envFile = sha256(content);

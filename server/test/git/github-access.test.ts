@@ -5,8 +5,9 @@ import { branchSuffix } from '../../src/git/repos.ts';
 import { createSession, getSession, gitServer, send, settled } from '../support/git-env.ts';
 import { FakeGitHub } from '../support/github-fake.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
+import { modelAnswer } from '../support/model-answer.ts';
 import { toolResults } from '../support/provider-request.ts';
-import { type Call, call, storedText, waitFor } from '../support/rig.ts';
+import { type Call, call, model, storedText, waitFor } from '../support/rig.ts';
 import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
 import { DockerCommand } from '../support/sandbox-tools.ts';
 
@@ -153,6 +154,49 @@ test('a command that outlives its GitHub token gets a new one from the keep-aliv
   assert.match(result?.output ?? '', /after-the-hour/);
   assert.ok(await fake.sha('octo', 'hello', branch));
   assert.ok(fake.minted.length > 1);
+});
+
+test("a subagent reads what its parent does on GitHub, but can't push, not even with the user's own token", async () => {
+  const fake = await FakeGitHub.create();
+  await fake.repo('octo', 'hello', { private: true });
+  const asked = { parent: 0, child: [] as string[] };
+
+  const work = [
+    'until [ -f hello/README ]; do sleep 0.2; done',
+    'gh api repos/octo/hello/git/ref/heads/main --jq .object.sha',
+    'echo "own=${GITHUB_TOKEN-none}"',
+    'git -C hello push origin HEAD:refs/heads/sneaky; echo "push=$?"',
+  ].join('; ');
+
+  const answer = (body: string) => {
+    if (body.includes('"name":"delegate_task"')) {
+      const task = call('delegate_task', { title: 'Try it', task: 'Push something', wait: true });
+
+      return modelAnswer(model.id, asked.parent++ === 0 ? [task] : []);
+    }
+
+    return modelAnswer(model.id, asked.child.push(body) === 1 ? [call('bash', { command: work })] : []);
+  };
+
+  await using server = await gitServer(Object.assign(fake, { answer }));
+  const { api } = server;
+  await api('/v1/environments/dev', 'PUT', {});
+  await api('/v1/environments/dev/variables/GITHUB_TOKEN', 'PUT', { value: 'the-users-own' });
+
+  const session = await createSession(api, 'https://github.com/octo/hello', 'base', 'dev');
+  await send(api, session.id, 'Ask a subagent');
+  await settled(api, session.id);
+
+  const output = toolResults(asked.child[1] ?? '').at(-1)?.output ?? '';
+  assert.ok(output.includes((await fake.sha('octo', 'hello', 'main')) ?? '-'), output);
+  assert.match(output, /own=none/);
+  assert.match(output, /403[^]*push=128/);
+  assert.equal(await fake.sha('octo', 'hello', 'sneaky'), undefined);
+
+  // The parent's own sandbox still pushes.
+  const pushed = await sandboxRun(session.workspace.id, 'git -C hello push -q origin HEAD:refs/heads/open');
+  assert.equal(pushed.code, 0, pushed.output);
+  assert.deepEqual(fake.minted.map(({ readOnly }) => readOnly).toSorted(), [false, true]);
 });
 
 test('a git_clone that fails before its command runs registers nothing', async () => {
