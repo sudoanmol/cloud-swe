@@ -86,6 +86,7 @@ created -> running <-> paused -> deleted
 The system prompt is the same all through a chat, so the model's cache holds. What the agent learns on the way is added at the end of the transcript, as a `notice` or with a tool's result (`server/src/guidance/`, and `prompts/index.ts` for the environment):
 
 - **The environment:** the names of its variables and network secrets, and again when they change.
+- **The base repository:** its address and folder, before the first answer, unless the agent cloned it itself.
 - **`AGENTS.md`:** the one at the top of the base repository once its clone is there, and those of deeper folders with the first file tool that touches a file under them. At most 32 KB of each. The first answer never waits for them.
 - **Skills:** a list of names and when to use each, at most 12 KB. The `skill` tool loads the text of one. They come from `.agents/skills` of the chat's repositories, and from the owner's own, which [`deploy/skills.sh`](../deploy/skills.sh) copies to `<DATA_DIR>/skills`. The owner's wins a name. One that is only text needs no sandbox; the other files of one are copied into the sandbox, and only there do its scripts run.
 - **`/name`** at the start of a message loads that skill. It is the only way to one with `disable-model-invocation: true`, which isn't listed.

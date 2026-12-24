@@ -13,10 +13,12 @@ type Options = {
   /** Whether it wants a sign-in, at a provider that is the same process. */
   oauth?: boolean;
   port?: number;
+  /** The name of one more tool. */
+  extra?: string;
 };
 
 /** A real MCP server on this machine, over HTTP, with an OAuth provider double when it wants a sign-in. */
-export function mcpServer({ key, oauth = false, port = 0 }: Options = {}) {
+export function mcpServer({ key, oauth = false, port = 0, extra }: Options = {}) {
   const log: ToolLog = { ran: [], aborted: [] };
   const requests: string[] = [];
   // Every token and code the provider ever gave out, to look for where none may be.
@@ -29,7 +31,7 @@ export function mcpServer({ key, oauth = false, port = 0 }: Options = {}) {
   let refreshes = 0;
   let tokensBroken = false;
   let forbidding = false;
-  const handler = createMcpHandler(() => toolServer(log, key));
+  const handler = createMcpHandler(() => toolServer(log, key, extra));
 
   const issue = () => {
     access = secret('access');

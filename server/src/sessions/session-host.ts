@@ -19,6 +19,7 @@ import { environmentDue, systemPrompt } from '../prompts/index.ts';
 import type { Workspaces } from '../sandboxes/lifecycle.ts';
 import { SessionTrace } from '../telemetry.ts';
 import { toolsOf } from '../tools/registry.ts';
+import { besideFirecrawl } from '../tools/web/web-tools.ts';
 import { sessionModels } from './pi-models.ts';
 
 /** What a session shares with the rest of the server. */
@@ -62,6 +63,7 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
   const guidance = new Guidance(tools);
   const own = toolsOf(tools, guidance);
   const withMcp = [...own, ...mcpTools(tools)];
+  const withFirecrawl = besideFirecrawl(withMcp);
 
   const runner = new Runner({
     store,
@@ -70,7 +72,11 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
     live,
     models,
     // Read for each request, so a chat that is open gets the tools with the first server that is added.
-    tools: () => (mcp.servers.isEmpty() ? own : withMcp),
+    tools: () => {
+      if (mcp.servers.isEmpty()) return own;
+
+      return mcp.servers.offers('firecrawl_search') ? withFirecrawl : withMcp;
+    },
     systemPrompt: systemPrompt(id, env.HARNESS_TRY),
     notices: (conversation, context) => [...environmentDue(store, context), ...guidance.due(conversation, context)],
     keepImages: keepImages(attachments),

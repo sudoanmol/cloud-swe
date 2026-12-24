@@ -35,6 +35,24 @@ test('a chat has the two tools and the catalog while there is a server, also one
   assert.equal(offered(rig), false);
 });
 
+test("the web tools point to Firecrawl's own server, and to no other", async () => {
+  await using other = mcpServer({ key: KEY });
+  await using firecrawl = mcpServer({ key: KEY, extra: 'firecrawl_search' });
+  await using rig = await lifecycleRig({ FIRECRAWL_API_KEY: 'fc-test' });
+  const { id } = await rig.create();
+  const pointers = () => rig.bodies.at(-1)?.match(/The Firecrawl MCP server can do more/g)?.length ?? 0;
+
+  for (const [remote, expected] of [
+    [other, 0],
+    [firecrawl, 2],
+  ] as const) {
+    await add(rig, remote.url);
+    assert.equal((await rig.api('/v1/mcp/servers/tracker/test', {})).status, 200);
+    await rig.run(id, 'hello');
+    assert.deepEqual([offered(rig), pointers()], [true, expected]);
+  }
+});
+
 test('a key that a server repeats is in no request to the model, transcript, log, trace or table', async () => {
   const traces: string[] = [];
 
