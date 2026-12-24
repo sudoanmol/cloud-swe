@@ -1,0 +1,61 @@
+#!/usr/sbin/nft -f
+# Replaces the table in one step, so running sandboxes are never without rules.
+table inet cswe
+delete table inet cswe
+
+table inet cswe {
+  # Everything that isn't the public internet.
+  set private {
+    type ipv4_addr; flags interval
+    elements = {
+      0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24,
+      192.88.99.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3
+    }
+  }
+
+  # A sandbox (cs1, cs2, …) may only send from the address its own device leads to, and no IPv6.
+  chain sources {
+    type filter hook prerouting priority raw
+    iifname != "cs*" accept
+    meta nfproto != ipv4 drop
+    fib saddr type != unicast drop
+    fib saddr . iif oif missing drop
+  }
+
+  chain redirect_dns {
+    type nat hook prerouting priority dstnat
+    iifname "cs*" meta l4proto { tcp, udp } th dport 53 redirect
+  }
+
+  chain to_internet {
+    type nat hook postrouting priority srcnat
+    iifname "cs*" masquerade
+  }
+
+  chain input {
+    type filter hook input priority filter; policy drop
+    iifname "lo" accept
+    iifname "cs*" meta l4proto { tcp, udp } th dport 53 accept
+    iifname "cs*" drop
+    ct state established,related accept
+    # The API is behind `tailscale serve`, which takes its connections on this device.
+    iifname "tailscale0" accept
+    # What the server needs to keep its own addresses.
+    udp sport 67 udp dport 68 accept
+    ip6 saddr fe80::/10 udp dport 546 accept
+    icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert, packet-too-big } accept
+    # Rules of this one server, such as SSH from outside the tailnet.
+    include "/etc/cswe/firewall.d/*.nft"
+  }
+
+  chain forward {
+    type filter hook forward priority filter; policy drop
+    oifname "cs*" ct state established,related accept
+    iifname != "cs*" drop
+    oifname { "cs*", "tailscale0" } drop
+    ip daddr @private drop
+    tcp flags syn tcp option maxseg size set rt mtu
+    # No UDP: browsers then use normal HTTPS and not QUIC, which the proxy can't read.
+    meta l4proto tcp accept
+  }
+}

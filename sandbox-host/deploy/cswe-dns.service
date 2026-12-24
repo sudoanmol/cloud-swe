@@ -1,0 +1,12 @@
+[Unit]
+Description=DNS for sandboxes
+Requires=cswe-firewall.service
+After=network.target cswe-firewall.service
+
+[Service]
+ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/opt/cswe/current/deploy/dnsmasq.conf
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

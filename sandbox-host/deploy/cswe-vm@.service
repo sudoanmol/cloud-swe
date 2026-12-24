@@ -1,0 +1,44 @@
+# One sandbox's VM. The name after the @ is the number of its own user, and of its folder. cswe-host starts it empty and
+# tells it over api.sock what to run.
+[Unit]
+Description=Sandbox VM %i
+
+[Service]
+# setpriv, because systemd accepts only users that have an entry in /etc/passwd.
+ExecStart=/usr/bin/setpriv --reuid=%i --regid=%i --groups=kvm --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs \
+  /opt/cswe/bin/cloud-hypervisor-55.0 -v --api-socket path=/srv/cswe/sandboxes/%i/api.sock
+WorkingDirectory=/srv/cswe/sandboxes/%i
+UMask=0077
+Restart=no
+# Nothing is saved by an orderly end: what must last is on the disk already.
+KillSignal=SIGKILL
+TimeoutStopSec=30
+
+# The VM's 8 GB and the process around it.
+MemoryMax=9G
+OOMPolicy=kill
+OOMScoreAdjust=500
+LimitNOFILE=65536
+LimitCORE=0
+
+ProtectSystem=strict
+ReadWritePaths=/srv/cswe/sandboxes/%i
+ProtectHome=yes
+PrivateTmp=yes
+PrivateMounts=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+DeviceAllow=/dev/net/tun rw
+SystemCallArchitectures=native

@@ -1,0 +1,17 @@
+# Read the log with `journalctl -u cswe-host`. Sandboxes run in units of their own, so a restart leaves them alone.
+[Unit]
+Description=Cloud SWE sandboxes
+Requires=cswe-firewall.service
+After=network.target cswe-firewall.service
+
+[Service]
+ExecStart=/opt/cswe/current/bin/cswe-host -device /dev/disk/by-label/cswe-data
+Restart=always
+RestartSec=1
+OOMScoreAdjust=-900
+LimitNOFILE=1048576
+# The disk's key is in its memory.
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
