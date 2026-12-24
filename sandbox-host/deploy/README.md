@@ -4,7 +4,7 @@ How to turn an empty machine into a server that runs sandboxes, and how to look 
 
 **You need**
 
-- A physical x86-64 machine with **Ubuntu 24.04**, 32 GB of memory or more, and a **second disk with nothing on it**, or an empty partition. A virtual machine works only where the provider allows VMs inside it: `ls /dev/kvm` must find something. Rent by the hour to try it; a monthly plan costs a month at least.
+- A physical x86-64 machine with **Ubuntu 24.04**, 32 GB of memory or more, and a **second disk with nothing on it**, or an empty partition. Many providers put Ubuntu on both disks as a mirror unless you change the layout in their installer: put it on the first disk only. A virtual machine works only where the provider allows VMs inside it: `ls /dev/kvm` must find something. Rent by the hour to try it; a monthly plan costs a month at least.
 - SSH to it as a user that may use `sudo` without a password. Below, `my-sandboxes` stands for its SSH name.
 - A [Tailscale](https://tailscale.com) network with HTTPS certificates turned on.
 - On your own machine: this repository, Go 1.26 or later, and Rust with `rustup`.
