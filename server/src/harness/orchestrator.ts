@@ -72,7 +72,7 @@ async function awaitReport(host: ToolHost, child: string, signal: AbortSignal): 
 }
 
 const SCOUTS = `With \`isolation\` \`shared_readonly\` it starts at once and looks at your sandbox as it is, uncommitted changes included, but only with \`read\`, \`grep\`, \`glob\` and the web: it changes nothing and runs nothing. Use that to find something out, or for a review, for which you first write the diff to a file.`;
-const WORKERS = `With \`sandbox\` it can work as you do, in a sandbox of its own that starts from your last commit in your base repository. It gets nothing you haven't committed, so commit first what it needs, and take its commits with \`pull_subagent_commits\`.`;
+const WORKERS = `With \`sandbox\` it can work as you do, in a sandbox of its own that starts from your last commit in your base repository. It doesn't get changes in your repositories that you haven't committed, so commit first what it needs, and take its commits with \`pull_subagent_commits\`.`;
 
 const delegateTool = (host: ToolHost, scoutsOnly: boolean) =>
   defineTool({

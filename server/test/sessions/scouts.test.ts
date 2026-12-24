@@ -107,6 +107,24 @@ test('a scout says so when the sandbox it reads is gone, and never makes one', a
   assert.equal(rig.creates().length, 2);
 });
 
+test("a scout at work keeps its parent's sandbox awake", async () => {
+  await using rig = await withScout({ KEEPALIVE_INTERVAL_SECONDS: '1' });
+  const gate = Promise.withResolvers<void>();
+
+  rig.setAnswer(async () => {
+    await gate.promise;
+
+    return modelAnswer(model.id);
+  });
+  await rig.accepted(await rig.submit(rig.child, { text: 'Look on' }));
+  await waitFor(() => rig.bodies.at(-1)?.includes('Look on'), Boolean);
+  const renewals = () => rig.requests('POST', new RegExp(`${rig.workspace.id}/(ttl|resume)$`)).length;
+  const seen = renewals();
+  await waitFor(() => renewals() > seen + 2, Boolean);
+  gate.resolve();
+  await rig.settled(rig.child);
+});
+
 test('a subagent with its own sandbox can make scouts and nothing else, and a scout nobody', async () => {
   await using rig = await lifecycleRig();
   const { id } = await rig.create();

@@ -16,7 +16,7 @@ import {
   waitForWorkspace,
 } from '../../src/sandboxes/index.ts';
 import { SessionCreation } from '../../src/sandboxes/store.ts';
-import { copySandbox } from '../../src/sandboxes/vm.ts';
+import { vm } from '../../src/sandboxes/vm.ts';
 import { model, waitFor } from '../support/rig.ts';
 import {
   checkDeleteGone,
@@ -207,7 +207,7 @@ test('a copy has the files and nothing of what runs', { skip: !live, timeout: 30
   const { workspaceId: to, sessionId: chat } = newCreation();
   made.push(to);
   const request = { from, to, installationId: crypto.randomUUID(), chat, repositories: ['/home/user/repo'] };
-  await copySandbox(env, request, AbortSignal.timeout(60_000));
+  await vm.copy?.(env, request, AbortSignal.timeout(60_000));
   const child = openSandbox(env, { id: to, provider: 'vm', sandboxId: to });
 
   const count = await sh(child, 'tail -1 count');
@@ -239,7 +239,7 @@ test('a copy has the files and nothing of what runs', { skip: !live, timeout: 30
 
   // It stays what it is after a sleep, and a sleeping one can't be copied.
   await pause(to);
-  await assert.rejects(copySandbox(env, { ...request, from: to, to: newCreation().workspaceId }, signal()), {
+  await assert.rejects(async () => vm.copy?.(env, { ...request, from: to, to: newCreation().workspaceId }, signal()), {
     reason: 'refused',
   });
   await run(resumeWorkspace(env, { provider: 'vm', sandboxId: to }, 300));

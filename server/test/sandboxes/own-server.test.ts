@@ -3,8 +3,8 @@ import test from 'node:test';
 
 import { setNetworkSecret } from '../../src/environments/environments.ts';
 import { readWorkspace } from '../../src/sandboxes/store.ts';
-import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
-import { call, refusal, runEnded, waitFor } from '../support/rig.ts';
+import { lifecycleRig, type Rig, type SandboxRequest } from '../support/lifecycle-rig.ts';
+import { call, refusal, runEnded, sandboxSettled, waitFor } from '../support/rig.ts';
 import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
 import { vmDouble } from '../support/vm-double.ts';
 
@@ -258,8 +258,8 @@ const HELLO = 'https://github.com/octo/hello';
 const delegate = (title: string) => call('delegate_task', { title, task: 'Work', wait: true });
 
 /** A chat with a clone it has worked in: a commit, a branch, a package that Git ignores, and changes in no commit. */
-async function working(rig: Rig) {
-  const { id, workspace } = await rig.create();
+async function working(rig: Rig, environment?: string) {
+  const { id, workspace } = await rig.create(environment);
   const shell = async (sandbox: string, script: string) => {
     const { code, output } = await sandboxRun(sandbox, `cd hello && ${script}`);
     assert.equal(code, 0, output);
@@ -309,9 +309,15 @@ test("a subagent on our own server gets a copy of its parent's sandbox, at the l
   assert.match(rig.lastOutput(), / fixed$/m);
   assert.doesNotMatch(rig.lastOutput(), /other branches/);
   assert.equal(await shell(sandbox, `git log -1 --format=%s ${branch}`), 'fixed');
+
+  // Nor is it when that branch is the one checked out there.
+  await rig.run(child.id, 'Go', rig.bash('cd hello && git switch -q feat/other'));
+  await rig.run(id, 'Go', call('pull_subagent_commits', { session: child.id }));
+  assert.match(rig.lastOutput(), / fixed$/m);
+  assert.equal(await shell(sandbox, `git log -1 --format=%s ${branch}`), 'fixed');
 });
 
-test('a copy that has no room or cannot be set up leaves no chat and no sandbox', async () => {
+test('a copy that has no room leaves no chat, and one that cannot be set up gives way to a new sandbox', async () => {
   await using server = await ownServer({ ROOM_WAIT_MS: '60000' });
   const { rig, vm } = server;
   const { id, shell, sandbox } = await working(rig);
@@ -319,41 +325,70 @@ test('a copy that has no room or cannot be set up leaves no chat and no sandbox'
   await rig.run(id, 'Go', delegate('No room'));
   assert.equal(rig.lastResult()?.isError, true);
   assert.match(rig.lastOutput(), /memory/);
+  assert.deepEqual([vm.boxes.size, (await rig.list()).sessions.length], [1, 1]);
 
   vm.room = Infinity;
   // A file where Git wants to put the copied branches.
   await shell(sandbox, 'mkdir -p .git/refs/cloud-swe && touch .git/refs/cloud-swe/copied');
   await rig.run(id, 'Go', delegate('Broken'));
-  assert.equal(rig.lastResult()?.isError, true);
-  assert.deepEqual([...vm.boxes.keys()], [sandbox]);
-  assert.equal((await rig.list()).sessions.length, 1);
+  assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
+  const child = (await rig.list()).sessions.find(({ title }) => title === 'Broken');
+  assert.ok(child);
+  const { workspace } = await waitFor(() => rig.session(child.id), sandboxSettled);
+  await rig.services().workspaces.idle();
+  assert.deepEqual([...vm.boxes.keys()].sort(), [sandbox, workspace.id].sort());
+  assert.equal((await sandboxRun(workspace.id, 'ls hello/node_modules')).code, 2, 'it is no copy');
 });
 
-test('stopping a chat while a sandbox is copied for it leaves no chat and no sandbox', async () => {
+for (const [when, isIt] of [
+  ['made', ({ path }: SandboxRequest) => path.endsWith('/copies')],
+  ['set up', ({ body }: SandboxRequest) => body.includes('--no-track -B')],
+] as const) {
+  test(`stopping a chat while a copy is ${when} for it leaves no chat and no sandbox`, async () => {
+    await using server = await ownServer();
+    const { rig, vm } = server;
+    const { id, sandbox } = await working(rig);
+    const [done, heard] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+
+    // The sandbox server has done it, and the app server hasn't heard.
+    rig.setIntercept(async (request) => {
+      const answer = await vm.intercept(request);
+
+      if (isIt(request)) {
+        done.resolve();
+        await heard.promise;
+      }
+
+      return answer;
+    });
+
+    const { runId } = await rig.accepted(await rig.send(id, 'Go', undefined, delegate('Stopped')));
+    await done.promise;
+    assert.equal(vm.boxes.size, 2);
+    await rig.cancelled(await rig.cancel(id, runId));
+    assert.equal((await rig.settled(id)).run.kind, 'cancelled');
+    heard.resolve();
+    await waitFor(() => vm.boxes.size === 1, Boolean);
+    assert.deepEqual([...vm.boxes.keys()], [sandbox]);
+    assert.equal((await rig.list()).sessions.length, 1);
+  });
+}
+
+test('a copy whose chat can no longer be made is deleted', async () => {
   await using server = await ownServer();
   const { rig, vm } = server;
-  const { id, sandbox } = await working(rig);
-  const [made, heard] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  await rig.api('/v1/environments/dev', {}, 'PUT');
+  const { id, sandbox } = await working(rig, 'dev');
 
-  // The copy is there, and the server hasn't heard of it.
-  rig.setIntercept(async (request) => {
-    const answer = await vm.intercept(request);
+  rig.setIntercept((request) => {
+    if (request.body.includes('--no-track -B'))
+      rig.services().db.sql.query("DELETE FROM environments WHERE name = 'dev'").run();
 
-    if (request.path.endsWith('/copies')) {
-      made.resolve();
-      await heard.promise;
-    }
-
-    return answer;
+    return vm.intercept(request);
   });
-
-  const { runId } = await rig.accepted(await rig.send(id, 'Go', undefined, delegate('Stopped')));
-  await made.promise;
-  assert.equal(vm.boxes.size, 2);
-  await rig.cancelled(await rig.cancel(id, runId));
-  heard.resolve();
-  assert.equal((await rig.settled(id)).run.kind, 'cancelled');
-  await waitFor(() => vm.boxes.size === 1, Boolean);
+  await rig.run(id, 'Go', delegate('Too late'));
+  assert.equal(rig.lastResult()?.isError, true);
+  assert.equal(vm.asked.length, 2, "the chat's own, and the copy");
   assert.deepEqual([...vm.boxes.keys()], [sandbox]);
   assert.equal((await rig.list()).sessions.length, 1);
 });

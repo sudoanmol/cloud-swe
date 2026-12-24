@@ -65,7 +65,7 @@ async function pack(
     ...(known ? [`git cat-file -e ${quote(known)} 2>/dev/null && set -- "$@" ${quote(known)}`] : []),
     `for name in ${refs.map(quote).join(' ')}; do`,
     '  found=$(git rev-parse -q --verify "$name^{commit}") || continue',
-    '  count=$(git rev-list --count "$found" --not "$@") || exit 1',
+    `  count=$(git rev-list --count "$found" --not "$@" --glob=${quote(COPIED)}) || exit 1`,
     '  commit=$found ref=$name',
     '  [ "$count" = 0 ] || break',
     'done',

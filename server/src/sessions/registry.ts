@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Session } from '@cloud-swe/protocol';
 
 import { SessionStore } from '../harness/session-store.ts';
-import type { Delegated, NewTask, Threads } from '../harness/threads.ts';
+import { type Delegated, type NewTask, SCOUT, subagents, type Threads } from '../harness/threads.ts';
 import { attachmentsRoot } from '../images/attachments.ts';
 import { logEvent, logFault, type Result } from '../lib/errors.ts';
 import { Job } from '../lib/job.ts';
@@ -64,7 +64,8 @@ export class Sessions implements Threads {
 
   /** What the session's clients see of its sandbox changed: it was made, could not be, or waits for room. */
   sandboxChanged(sessionId: string) {
-    this.controllers.get(sessionId)?.publish();
+    const scouts = subagents(this.deps.db, sessionId).filter(({ role }) => role === SCOUT);
+    for (const id of [sessionId, ...scouts.map((scout) => scout.id)]) this.controllers.get(id)?.publish();
   }
 
   delegate(parent: string, task: NewTask): Promise<Result<Delegated>> {

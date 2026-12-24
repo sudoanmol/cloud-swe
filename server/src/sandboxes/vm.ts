@@ -7,6 +7,7 @@ import { setTimeout } from 'node:timers/promises';
 import { WorkspaceId } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
+import { untilAborted } from '../lib/concurrency.ts';
 import { logCallFailed } from '../lib/errors.ts';
 import { quote } from '../lib/text.ts';
 import { WorkspaceError } from './errors.ts';
@@ -257,7 +258,7 @@ const resetRepository = [
   'git reset -q --hard && git clean -fdq',
 ].join('\n');
 
-export async function copySandbox(
+async function copySandbox(
   env: ProviderKeys,
   { from, to, installationId, chat, repositories }: CopyRequest,
   signal: AbortSignal,
@@ -275,7 +276,8 @@ export async function copySandbox(
     if (copied !== 'running') throw new WorkspaceError('unavailable');
 
     for (const repository of repositories) {
-      const { exitCode } = await open(env, to).exec(`repository=${quote(repository)}\n${resetRepository}`, 60_000);
+      const reset = open(env, to).exec(`repository=${quote(repository)}\n${resetRepository}`, 60_000);
+      const { exitCode } = await untilAborted(reset, signal);
 
       if (exitCode !== 0) throw new WorkspaceError('unavailable');
     }

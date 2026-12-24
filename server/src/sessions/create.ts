@@ -24,6 +24,7 @@ import { failure, type Result, success } from '../lib/errors.ts';
 import { deterministicUuid } from '../lib/ids.ts';
 import { configuredProviders } from '../sandboxes/index.ts';
 import { atCapacity, newCreation } from '../sandboxes/provision.ts';
+import type { Place } from '../sandboxes/room.ts';
 import {
   adoptWorkspace,
   readCreation,
@@ -41,7 +42,7 @@ const MOST_SCOUTS = 8;
 type Admitted = { creation: SessionCreation; replay: boolean };
 
 /** Where a new session's sandbox will be, or null for one without. The IDs are given for one that is there already. */
-type Placing = { provider: WorkspaceProvider | null; ids?: { sessionId: string; workspaceId: string } };
+type Placing = { provider: WorkspaceProvider | null; ids?: Place };
 
 /** Records the creation's intent, or returns the one already recorded for its operation ID. Nothing runs in between. */
 function admitCreation(
@@ -141,7 +142,10 @@ const idsOf = (parent: string, operationId: string) => ({
   workspaceId: WorkspaceId.parse(deterministicUuid(`copy:${parent}:${operationId}`)),
 });
 
-/** Copies the parent's sandbox for a subagent, on a branch of its own. Undefined where no copy can be made. */
+/**
+ * Copies the parent's sandbox for a subagent, on a branch of its own. Undefined where no copy can be made: Git can't clean
+ * the repositories, say, or a stop of the server deleted the one an earlier try of the call made, whose ID is spent.
+ */
 async function copyFor(
   workspaces: Services['workspaces'],
   above: SessionStore,
@@ -160,8 +164,11 @@ async function copyFor(
   });
 
   if (typeof copy !== 'string') return success(copy);
+  // A new sandbox wouldn't have any either.
+  if (copy === 'no_room') return failure('sandbox_no_room');
+  signal.throwIfAborted();
 
-  return failure(copy === 'no_room' ? 'sandbox_no_room' : 'sandbox_unreachable');
+  return undefined;
 }
 
 /** Throws when the agent may not make this subagent now. */
@@ -205,11 +212,11 @@ function writeSubagent(
 
   const created = admitCreation(db, env, requestFor(above, task), {
     provider: isScout ? null : (copy?.provider ?? env.WORKSPACE_BACKEND),
-    ids: copy && idsOf(parent, operationId),
+    ids: copy && { sessionId: copy.sessionId, workspaceId: copy.id },
   });
 
   if (!created.ok) return created;
-  // Undoes the creation too.
+  // Looked at before as well, but much can happen while a sandbox is copied. This undoes the creation too.
   allow(above, isScout);
   const { creation } = created.value;
   const id = creation.sessionId;
@@ -254,6 +261,7 @@ export async function createSubagent(
 
   // The call runs again. What the subagent was made with may have changed since.
   if (made) return made.deleted ? failure('session_not_found') : launch(db, sessions, made.creation);
+  allow(above, task.isScout);
   const ground: Ground = {};
 
   if (!task.isScout) {

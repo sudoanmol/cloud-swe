@@ -4,6 +4,7 @@ import type { z } from 'zod';
 
 import { decode, type StateDb } from '../db/state.ts';
 import type { Result } from '../lib/errors.ts';
+import type { Place } from '../sandboxes/room.ts';
 import { answers, type CallRef, messageText } from './entries.ts';
 import type { Input, Inputs } from './inputs.ts';
 import { type Delivered, type Ending, reportOf, type Said, Sender } from './said.ts';
@@ -93,9 +94,9 @@ export function thread(db: StateDb, id: string): Thread | undefined {
 export const isScout = ({ db, id }: SessionStore): boolean => thread(db, id)?.role === SCOUT;
 
 /** The sandbox a chat works in, which is its parent's for a scout. Undefined for one whose parent is gone. */
-export const sandboxOf = ({ db, id }: SessionStore): { sessionId: string; workspaceId: string } | undefined =>
+export const sandboxOf = ({ db, id }: SessionStore): Place | undefined =>
   db.sql
-    .query<{ sessionId: string; workspaceId: string }, [string, string]>(
+    .query<Place, [string, string]>(
       `SELECT its.id AS sessionId, its.record ->> '$.workspace.id' AS workspaceId FROM sessions
        JOIN sessions AS its ON its.id = iif(sessions.role = ?, sessions.parent_session_id, sessions.id)
        WHERE sessions.id = ?`,

@@ -19,7 +19,7 @@ import { todoTool } from './todo.ts';
 import { webTools } from './web/web-tools.ts';
 
 /**
- * The tools of a subagent that only reads. Two agents share its sandbox, so none of them may change anything there. MCP
+ * The tools of a subagent that only reads. Two agents share its sandbox, so none of them may change a file of the parent's: only a long web page is saved, among the server's own files. MCP
  * servers' are left out as well, because nothing says for certain which of those change something.
  */
 const scoutTools = (host: ToolHost, guidance: Guidance, web: Tool[]): Tool[] => [

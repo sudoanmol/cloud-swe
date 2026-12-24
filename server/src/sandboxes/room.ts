@@ -4,7 +4,8 @@ import type { Env } from '../env.ts';
 import { logEvent } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
 
-type Place = { sessionId: string; workspaceId: string };
+/** A sandbox and the chat it belongs to. */
+export type Place = { sessionId: string; workspaceId: string };
 
 /**
  * The chats whose sandbox our own server has no memory for, first come, first served. Its `no_memory` means that nothing

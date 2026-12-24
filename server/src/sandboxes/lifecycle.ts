@@ -3,7 +3,7 @@ import type { ApiErrorCode } from '@cloud-swe/protocol';
 import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { singleFlight, untilAborted } from '../lib/concurrency.ts';
-import { logEvent, renderMessage, type Result, success } from '../lib/errors.ts';
+import { logEvent, logFault, renderMessage, type Result, success } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
 import { WorkspaceError } from './errors.ts';
 import {
@@ -19,7 +19,7 @@ import {
 } from './index.ts';
 import type { WorkspaceState as State } from './provider.ts';
 import { admitReplacement, atCapacity, type FirstSandbox, Provisioner } from './provision.ts';
-import { RoomLine } from './room.ts';
+import { type Place, RoomLine } from './room.ts';
 import { sandboxTtls } from './settings.ts';
 import {
   changeWorkspace,
@@ -36,8 +36,6 @@ import {
   type WorkspaceProvider,
   writeWorkspace,
 } from './store.ts';
-
-type Place = { sessionId: string; workspaceId: string };
 
 /** Why a sandbox can't run: the cap or our own server is full, it is gone for good, or the provider didn't answer. */
 export type Refusal = 'limit' | 'no_room' | 'expired' | 'unavailable';
@@ -556,10 +554,13 @@ export class Workspaces {
     };
 
     try {
-      await prepare(openSandbox(this.env, copy));
+      await untilAborted(prepare(openSandbox(this.env, copy)), signal);
     } catch (error) {
+      if (!signal.aborted)
+        logFault('A copied sandbox could not be set up', error, { chat: sessionId, sandbox: workspaceId });
       await this.discard(copy);
-      throw error;
+
+      return 'unavailable';
     }
 
     logEvent('Sandbox made', {
