@@ -17,8 +17,17 @@ export function failureMessage(code: RunFailureCode): string {
   return FAILURE_MESSAGES[code];
 }
 
+// A run in progress can move to a model of a provider without a key. pi-ai then makes no request, and says this.
+const NO_KEY = 'Provider is not configured';
+
+const NO_KEY_FAILURE = {
+  code: 'auth',
+  message: "There is no key for this model's provider. Add one in Settings, or choose another model.",
+} as const;
+
 /** Reads a saved safe message back. Anything else, such as an orphaned compaction's reason, stays unknown and unshown. */
 export function failureFromDetail(detail: string | undefined) {
+  if (detail?.startsWith(NO_KEY)) return NO_KEY_FAILURE;
   const code = RunFailureCode.options.find((candidate) => detail?.includes(FAILURE_MESSAGES[candidate])) ?? 'unknown';
 
   return { code, message: FAILURE_MESSAGES[code] };

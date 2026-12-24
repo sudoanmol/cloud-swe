@@ -75,6 +75,10 @@ export function contextTokens(entries: readonly Entry[]): number {
   return counted + estimateAll(entries.slice(measured + 1));
 }
 
+/** How many tokens the conversation takes for each one we estimate: more than one for code, or for some languages. */
+export const density = (entries: readonly Entry[]) =>
+  Math.max(1, contextTokens(entries) / Math.max(1, estimateAll(entries)));
+
 /** Whether what a model keeps may start at an entry: never between an answer's calls and their results. */
 function mayStart(entries: readonly Entry[], index: number): boolean {
   const entry = entries[index];

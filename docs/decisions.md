@@ -57,7 +57,8 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 
 ## Models
 
-- **Claude, Gemini or GPT, each with the account's own API key** (2026-12-21). A chat can change model and effort between messages (2026-12-02). Test chats run on Sonnet (2026-12-12).
+- **Claude, Gemini or GPT, each with the account's own API key** (2026-12-21). Test chats run on Sonnet (2026-12-12).
+- **A chat can move to any model at any time, also during a run** (2026-12-24): "I should be able to switch models mid chat. It is not a recommended thing. But it should be a thing." The server holds the whole chat, so there is no handoff step. The next request costs more, because the new model has nothing cached.
 - **A new chat starts on Opus 5.6 at high** (2026-12-21): "pls make the default model opus 5.6 at high". A choice already made in the app is kept, also after an upgrade: "If it's actually honoring what I already had before [...] then let it be" (2026-12-22).
 - **Fable 5.2 is offered** (2026-12-22): "also add fable 5.2 as anthropic models". Opus stays first, because a saved choice that is gone falls back to the first model, and Fable costs twice as much.
 - **Chats compact against 400K tokens** (2026-12-21): "yes make autocompact default to 400k instead of 500k". Every request carries the whole conversation. OpenAI's models keep their own 272K, above which OpenAI charges more for the whole request.
