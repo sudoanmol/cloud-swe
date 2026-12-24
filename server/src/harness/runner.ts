@@ -4,7 +4,6 @@ import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow';
 import { isRetryableAssistantError, retryDelayMs } from '@earendil-works/pi-ai/utils/retry';
 import { Cause, Clock, Effect, Fiber } from 'effect';
 
-import type { Env } from '../env.ts';
 import { settled } from '../lib/concurrency.ts';
 import { logFault } from '../lib/errors.ts';
 import type { SessionTrace } from '../telemetry.ts';
@@ -45,8 +44,6 @@ export type RunnerHost = {
   /** Moves the images in a result out of it, leaving a reference to each. */
   keepImages: (result: ToolResult) => Promise<ToolResult>;
   trace: SessionTrace;
-  /** The ideas being tried. */
-  ideas: Env['HARNESS_TRY'];
   /** The transcript, the run or its messages changed. */
   changed: () => void;
 };
@@ -261,10 +258,10 @@ export class Runner {
 
   /** Keeps the conversation's prompt cache alive for the next request, which the calls hold up. */
   #keepWarm({ id }: Conversation): Effect.Effect<void> {
-    const { models, transcript, ideas } = this.#host;
+    const { models, transcript } = this.#host;
     const request = this.#lastRequest;
 
-    if (!request || !ideas.includes('warm')) return Effect.void;
+    if (!request) return Effect.void;
 
     return keepWarm(request, {
       send: async ({ model, context }, options) => {
@@ -356,7 +353,7 @@ export class Runner {
 
   /** What the next answer is asked over, with the steers and the notices that are due, and old output folded. */
   #context(conversation: number, model: Model<Api>, now: number) {
-    const { store, inputs, transcript, notices, ideas } = this.#host;
+    const { store, inputs, transcript, notices } = this.#host;
     const isTooLong = (entries: readonly Entry[]) =>
       contextTokens(entries, transcript.foldedAt(conversation)) > model.contextWindow - RESERVE_TOKENS;
 
@@ -368,8 +365,6 @@ export class Runner {
       );
 
       const entries = [...context, ...added];
-
-      if (!ideas.includes('fold')) return { entries, isTooLong: isTooLong(entries) };
 
       const folds = foldsDue(entries, {
         model: model.id,
