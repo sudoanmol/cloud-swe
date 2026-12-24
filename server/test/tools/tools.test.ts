@@ -114,6 +114,27 @@ test('files are reached by ~ and through links, and what is no text or too large
   assert.match(outputs[7] ?? '', /Showing lines 1-2000 of 2001/);
 });
 
+test('a file anywhere in the sandbox can be used, and the model is told why one can not', async () => {
+  await using rig = await lifecycleRig();
+  const folder = `/tmp/anywhere-${crypto.randomUUID()}`;
+
+  const calls = [
+    call('write', { path: `${folder}/new/a.md`, content: 'one\n' }),
+    call('edit', { path: `${folder}/new/a.md`, edits: [{ oldText: 'one', newText: 'two' }] }),
+    call('read', { path: `${folder}/new/a.md` }),
+    call('write', { path: `${folder}/new`, content: 'a folder has this name' }),
+    call('edit', { path: `${folder}/gone.md`, edits: [{ oldText: 'one', newText: 'two' }] }),
+  ];
+
+  rig.setAnswer(() => modelAnswer(model.id, calls.splice(0, 1)));
+  const session = await rig.create();
+  await rig.run(session.id, 'Use the files');
+  const outputs = toolResults(rig.bodies.at(-1) ?? '').map(({ output }) => output);
+  assert.match(outputs[2] ?? '', /two/);
+  assert.match(outputs[3] ?? '', new RegExp(`Could not use ${folder}/new. It is a folder`));
+  assert.match(outputs[4] ?? '', new RegExp(`File not found: ${folder}/gone.md`));
+});
+
 test('an edit refuses a file in another encoding, which writing it back would damage', async () => {
   await using rig = await lifecycleRig();
 

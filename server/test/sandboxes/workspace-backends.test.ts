@@ -6,6 +6,7 @@ import {
   AuthenticationError,
   FileNotFoundError,
   InvalidArgumentError,
+  NotEnoughSpaceError,
   Sandbox,
   SandboxError,
   SandboxNotFoundError,
@@ -47,17 +48,20 @@ const apiError = (status: number) =>
 test('E2B errors map to file errors and never expose upstream bodies', async (t) => {
   let failure: Error = new FileNotFoundError('path does not exist');
 
-  connectTo(t, {
-    read: async () => {
-      throw failure;
-    },
-  });
+  const fail = async () => {
+    throw failure;
+  };
+
+  connectTo(t, { read: fail, write: fail });
   const signal = AbortSignal.timeout(5000);
 
   await assert.rejects(sandbox.readText('/gone', signal), { code: 'not_found' });
 
   failure = new InvalidArgumentError('path is a directory');
   await assert.rejects(sandbox.readText('/tmp', signal), { code: 'invalid' });
+
+  failure = new NotEnoughSpaceError('not enough disk space available');
+  await assert.rejects(sandbox.write('/x', 'text', signal), { code: 'no_space' });
 
   failure = apiError(500);
   await assert.rejects(

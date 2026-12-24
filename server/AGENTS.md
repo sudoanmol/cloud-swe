@@ -77,7 +77,6 @@ Run the last after changing `prompts/environment.md` or the `request_network_sec
 4. `report <results.jsonl …>` with the files of both variants. The score is the cost per solved task; the share solved must not drop.
 5. `clean` after a run that was killed.
 
-- **The task's folder has two names in there.** The double's file calls refuse any path outside its own folder, so a volume shows the task's folder in both places, and the message tells the model.
 - **Never score on a Mac:** no firewall rule reaches Docker's virtual machine there, so `run` needs `--local-unprotected`.
 
 ## Models
