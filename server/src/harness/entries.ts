@@ -198,6 +198,10 @@ export const toolCalls = ({ content }: Pick<AssistantMessage, 'content'>): ToolC
 export const messageText = (content: AssistantMessage['content']): string =>
   content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join(' ');
 
+/** Whether an answer has nothing to read and calls nothing: it is empty, or only thought. */
+export const isSilent = ({ content }: Pick<AssistantMessage, 'content'>): boolean =>
+  content.every((block) => block.type === 'thinking' || (block.type === 'text' && block.text.trim() === ''));
+
 /** What a reader finds an entry by: the words of the person and the agent, on one line. */
 export function spokenText(body: EntryBody): string | undefined {
   if (body.kind !== 'user' && body.kind !== 'assistant') return undefined;
@@ -244,7 +248,7 @@ export function resultMessage(entry: Pick<ResultEntry, 'call' | 'result' | 'crea
 
 const SUMMARY_INTRO = 'The conversation history before this point was compacted into the following summary:';
 
-/** An entry as the model reads it, or undefined for an answer that was cut off. */
+/** An entry as the model reads it, or undefined for an answer that a stop cut off, or that a provider would refuse as empty. */
 export function modelMessage(entry: Entry): Message | undefined {
   switch (entry.kind) {
     case 'user': {
@@ -254,7 +258,9 @@ export function modelMessage(entry: Entry): Message | undefined {
       return userMessage(attachments.length > 0 ? content : text, entry.createdAt);
     }
     case 'assistant':
-      return entry.message.stopReason === 'aborted' || entry.message.stopReason === 'error' ? undefined : entry.message;
+      return entry.message.stopReason === 'aborted' || entry.message.stopReason === 'error' || isSilent(entry.message)
+        ? undefined
+        : entry.message;
     case 'tool_result':
       return resultMessage(entry);
     case 'compaction':
