@@ -72,23 +72,6 @@ export function keepLines(
   };
 }
 
-// What a command's output is cut to: most say what they do first and how it went last.
-const HEAD_LIMITS = { lines: 80, bytes: 5734 };
-const TAIL_LIMITS = { lines: 120, bytes: 8602 };
-
-export const isLong = (all: { lines: number; bytes: number }) =>
-  all.lines > HEAD_LIMITS.lines + TAIL_LIMITS.lines || all.bytes > HEAD_LIMITS.bytes + TAIL_LIMITS.bytes;
-
-/** The first and the last lines of a long output, given a piece of it from each end. */
-export function keepEnds(start: string, end: string, all: { lines: number; bytes: number }): string {
-  const [head, tail] = [keepLines(start, 'head', HEAD_LIMITS).text, keepLines(end, 'tail', TAIL_LIMITS).text];
-  const size = formatSize(all.bytes - Buffer.byteLength(head) - Buffer.byteLength(tail));
-  // Both ends can be pieces of one line.
-  const lines = Math.max(0, all.lines - linesOf(head).length - linesOf(tail).length);
-
-  return `${head}\n[… ${lines} lines, ${size}, left out …]\n${tail}`;
-}
-
 /** What the model is told when only the beginning or the end of an output is left. */
 export const truncated = (
   left: 'beginning' | 'end',

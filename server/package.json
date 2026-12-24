@@ -8,7 +8,6 @@
     "e2b:template": "bun --env-file=../.env scripts/e2b-template.ts"
   },
   "dependencies": {
-    "@babel/parser": "8.1.8",
     "@cloud-swe/protocol": "workspace:*",
     "@earendil-works/pi-ai": "1.11.0",
     "@earendil-works/pi-codemode": "1.11.0",

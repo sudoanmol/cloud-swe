@@ -73,8 +73,7 @@ export interface SandboxApi {
   dispatch(command: string, signal: AbortSignal, listener?: EndListener): Promise<void>;
   /**
    * Runs a short platform command to its end. Never for agent commands: those go through the supervisor, so a lost
-   * receipt can't run them twice. A search is ours, though its pattern is the agent's. The text must hold none of our
-   * secrets (E2B logs it).
+   * receipt can't run them twice. Its text must hold no secret (E2B logs it).
    */
   exec(command: string, timeoutMs: number): Promise<{ exitCode: number; stdout: string }>;
   /**

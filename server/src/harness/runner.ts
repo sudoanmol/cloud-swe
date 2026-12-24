@@ -8,7 +8,6 @@ import type { Env } from '../env.ts';
 import { settled } from '../lib/concurrency.ts';
 import { logFault } from '../lib/errors.ts';
 import type { SessionTrace } from '../telemetry.ts';
-import { notesOn } from './again.ts';
 import { summaryOf, summaryRequest } from './compactor.ts';
 import { contextTokens, density, modelMessages, RESERVE_TOKENS, selectCut } from './context.ts';
 import { type CallRef, type Entry, isAssistant, isResult, type Notice, toolCalls, type ToolResult } from './entries.ts';
@@ -297,7 +296,7 @@ export class Runner {
     { ref, asked, tool, isCutOff }: OpenCall & { tool: Tool | undefined; isCutOff: boolean },
     signal: AbortSignal,
   ) {
-    const { transcript, live, trace, keepImages, changed, store, ideas } = this.#host;
+    const { transcript, live, trace, keepImages, changed, store } = this.#host;
 
     const progress: ToolCallContext['progress'] = (update) => {
       const shown = live.call(ref);
@@ -306,12 +305,10 @@ export class Runner {
 
     trace.toolStarted(ref, asked.name, asked.arguments);
 
-    const answered = isCutOff
+    const result = isCutOff
       ? interruptedResult(asked.name, await tool?.cutOff?.(ref))
       : await keepImages(await runCall(tool, asked, { ref, conversationId, runId, operationId, signal, progress }));
 
-    const notes = ideas.length > 0 ? notesOn(ideas, transcript.context(conversationId), asked, answered) : [];
-    const result = { ...answered, diagnostics: [...answered.diagnostics, ...notes] };
     trace.toolEnded(ref, result);
 
     // Stopped before it was done: whoever stopped it says what becomes of the call. What it did finish still counts.
@@ -379,13 +376,12 @@ export class Runner {
       if (!ideas.includes('fold')) return { entries, isTooLong: isTooLong(entries) };
 
       const folds = foldsDue(entries, {
-        model,
-        lastFold: transcript.foldedAt(conversation),
+        model: model.id,
         now,
         warmedAt: this.#lastRequest?.usedAt ?? 0,
         // It would be summarized otherwise.
         isCold: isTooLong(entries),
-        hasPointers: ideas.includes('dedupe'),
+        replacedAfter: store.requireSession().workspace.after,
       });
 
       if (folds.length > 0) transcript.fold(conversation, folds);
@@ -414,7 +410,7 @@ export class Runner {
 
   /** Sends the request, unless the conversation needs a summary first. */
   #request(conversation: Conversation, first: Input, model: Model<Api>, now: number): Effect.Effect<void> {
-    const { store, inputs, transcript, models, trace, live, ideas } = this.#host;
+    const { store, inputs, transcript, models, trace, live } = this.#host;
     const { entries, isTooLong } = this.#context(conversation.id, model, now);
 
     // A summary that didn't help enough is not followed by another.
@@ -430,7 +426,7 @@ export class Runner {
 
     const context = {
       systemPrompt: this.#host.systemPrompt,
-      messages: modelMessages(entries, ideas.includes('dedupe')),
+      messages: modelMessages(entries),
       tools: this.#host.tools().map(({ name, description, parameters }) => ({ name, description, parameters })),
     };
 

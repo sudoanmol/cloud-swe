@@ -21,7 +21,8 @@ export const StoredSession = z.object({
   conversationId: z.int(),
   // The time of the last rewind, which counts as activity; absent on a session never rewound.
   rewoundAt: Timestamp.optional(),
-  workspace: z.object({ id: WorkspaceId }),
+  // `after` is the newest entry when this sandbox replaced a deleted one: none up to there knew its files.
+  workspace: z.object({ id: WorkspaceId, after: z.int().default(0) }),
   environment: EnvironmentName.nullable(),
   title: z.string().nullable(),
   // Set with the provisional title, the first user message's first line: that message's operation ID, whose text a
@@ -287,15 +288,23 @@ export class SessionStore {
     this.setAwake(true);
   }
 
-  /** Binds the session to its replacement sandbox and queues the notice, as one write. */
+  /**
+   * Binds the session to its replacement sandbox and queues the notice, as one write. The model reads all of the old
+   * output again: where a folded one said that the rest is, there is nothing now.
+   */
   rebindWorkspace(workspaceId: StoredSession['workspace']['id'], notice: string) {
     this.transaction(() => {
       const session = this.requireSession();
 
       // A concurrent message may have bound it already, and its notice may be delivered by now. Bind once.
       if (session.workspace.id === workspaceId) return;
-      this.saveSession({ ...session, workspace: { id: workspaceId } });
+      const { sql } = this.db;
+      const newest = sql.query<{ id: number }, [string]>('SELECT max(id) AS id FROM entries WHERE session_id = ?');
+      const after = newest.get(this.id)?.id ?? 0;
+      this.saveSession({ ...session, workspace: { id: workspaceId, after } });
       this.setColumn('pending_notice', notice);
+      sql.query('UPDATE entries SET folded_text = NULL WHERE session_id = ?').run(this.id);
+      sql.query('UPDATE conversations SET folded_at = ? WHERE session_id = ?').run(after, this.id);
     });
   }
 

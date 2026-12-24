@@ -4,12 +4,10 @@ import { type CommandEnd, runCommand } from '../commands/run.ts';
 import { commandParameters, MAX_WAIT_SECONDS, shellInput } from '../commands/shell-input.ts';
 import { commandPrefix, type ShellProgress } from '../commands/supervisor.ts';
 import type { Diagnostic } from '../harness/entries.ts';
-import { isLong, keepEnds, keepLines, OUTPUT_LIMITS, truncated } from '../harness/output.ts';
+import { keepLines, OUTPUT_LIMITS, truncated } from '../harness/output.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import { defineTool } from '../harness/tools.ts';
-import { quote } from '../lib/text.ts';
 import { toolDescriptions } from '../prompts/index.ts';
-import type { Sandbox } from '../sandboxes/index.ts';
 
 // How long a call waits for its command, unless it says otherwise.
 const WAIT_SECONDS = 120;
@@ -23,39 +21,20 @@ const bashParameters = commandParameters.extend({
     .describe('Seconds to wait before the command goes on in the background, for one you know is slow'),
 });
 
-const startOf = async (sandbox: Sandbox, path: string) =>
-  (await sandbox.exec(`head -c 8192 ${quote(path)}`, 5000).catch(() => ({ stdout: '' }))).stdout;
-
 /** The end of a command's output, and what the model is told of the rest, which is in a file in the sandbox. */
-async function shown(progress: ShellProgress, sandbox: Sandbox, hasBothEnds: boolean) {
-  const { identity, output, outputBytes, outputNewlines } = progress;
-  const lines = outputNewlines + (output !== '' && !output.endsWith('\n') ? 1 : 0);
-  const all = { lines, bytes: outputBytes };
-  const path = `${commandPrefix(identity)}.log`;
-
-  if (hasBothEnds) {
-    if (!isLong(all)) return { text: output, diagnostics: [] };
-    // The supervisor reports the end of a very long output only.
-    const isAll = Buffer.byteLength(output) === outputBytes;
-    const start = isAll ? output : await startOf(sandbox, path);
-
-    return {
-      text: keepEnds(start, output, all),
-      path,
-      diagnostics: [{ severity: 'info', code: 'truncated', message: `Full output: ${path}` } satisfies Diagnostic],
-    };
-  }
-
+function shown({ identity, output, outputBytes, outputNewlines }: ShellProgress) {
   const { text } = keepLines(output, 'tail');
+  const lines = outputNewlines + (output !== '' && !output.endsWith('\n') ? 1 : 0);
 
   if (outputBytes <= OUTPUT_LIMITS.bytes && lines <= OUTPUT_LIMITS.lines) return { text, diagnostics: [] };
+  const path = `${commandPrefix(identity)}.log`;
 
   return {
     text,
     path,
     diagnostics: [
       { severity: 'info', code: 'full_output', message: `Full output: ${path}` } satisfies Diagnostic,
-      truncated('end', all, text),
+      truncated('end', { lines, bytes: outputBytes }, text),
     ],
   };
 }
@@ -95,12 +74,10 @@ function problem({ progress, handedOver, failure }: CommandEnd, timeout: number 
   }
 }
 
-export const bashTool = (host: ToolHost) => {
-  const hasBothEnds = host.env.HARNESS_TRY.includes('head-tail');
-
-  return defineTool({
+export const bashTool = (host: ToolHost) =>
+  defineTool({
     name: 'bash',
-    description: hasBothEnds ? toolDescriptions.bashEnds : toolDescriptions.bash,
+    description: toolDescriptions.bash,
     parameters: bashParameters,
     // The call that runs again finds the job it started; it never sends the command a second time.
     replay: 'safe',
@@ -118,9 +95,7 @@ export const bashTool = (host: ToolHost) => {
 
       const { progress, handedOver } = end;
 
-      const { text, path, diagnostics } = progress
-        ? await shown(progress, sandbox, hasBothEnds)
-        : { text: '', diagnostics: [] };
+      const { text, path, diagnostics } = progress ? shown(progress) : { text: '', diagnostics: [] };
       const wrong = problem(end, args.timeout);
 
       return {
@@ -144,4 +119,3 @@ export const bashTool = (host: ToolHost) => {
       };
     },
   });
-};

@@ -60,7 +60,7 @@ export const MIGRATIONS = [
 
   CREATE INDEX sessions_parent ON sessions (parent_session_id) WHERE parent_session_id IS NOT NULL;
 
-  -- A rewind starts a new conversation that shares its parent's entries up to and including forked_after_entry_id. The model and effort are read before every model request. folded_at is the newest answer when old output was last folded.
+  -- A rewind starts a new conversation that shares its parent's entries up to and including forked_after_entry_id. The model and effort are read before every model request. folded_at is the newest entry when what the model reads of old output last changed.
   CREATE TABLE conversations (
     id INTEGER PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
