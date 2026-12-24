@@ -43,7 +43,6 @@ function server() {
           from: { kind: 'person' },
           text: 'Go',
           attachments: [],
-          notice: null,
           hops,
         });
 

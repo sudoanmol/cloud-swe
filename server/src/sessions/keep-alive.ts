@@ -2,7 +2,6 @@ import { dueCommands } from '../commands/background-store.ts';
 import { endCommandsOfDeletedSandbox, refreshBackgrounds } from '../commands/background.ts';
 import { openCommands } from '../commands/records.ts';
 import { resyncSandbox } from '../environments/sync.ts';
-import { sandboxOf } from '../harness/threads.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 
 /**
@@ -15,9 +14,14 @@ import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
  * tells the session's streams and list row about a command the step ended or refreshed.
  */
 export async function keepAlive(host: ToolHost, active: boolean, changed: () => void): Promise<boolean> {
-  const place = sandboxOf(host.store);
+  const place = host.store.place();
 
-  if (!place) return false;
+  if (!place) {
+    if (endCommandsOfDeletedSandbox(host)) changed();
+
+    return false;
+  }
+
   const { sessionId, workspaceId } = place;
 
   if (openCommands(host.store).length === 0 && dueCommands(host.store).length === 0) {

@@ -241,24 +241,20 @@ test('a sandbox that fell asleep while the server was down is woken before a com
   assert.equal((await sandbox.exec('echo here', 5000)).stdout, 'here\n');
 });
 
-test("a subagent that only reads wakes its parent's sandbox, also when it was seen awake a moment ago", async () => {
+test("a subagent wakes its parent's sandbox, also when it was seen awake a moment ago", async () => {
   await using server = await ownServer({ SANDBOX_STATE_CACHE_MS: '60000' });
   const { rig, vm } = server;
   const { id, workspace } = await rig.create();
   await rig.run(id, 'go', rig.bash('echo "not committed" > draft'));
-  await rig.run(
-    id,
-    'look',
-    call('delegate_task', { title: 'Look around', task: 'Look', isolation: 'shared_readonly', wait: true }),
-  );
-  const scout = (await rig.list()).sessions.find(({ title }) => title === 'Look around');
-  assert.ok(scout);
+  await rig.run(id, 'look', call('delegate_task', { title: 'Look around', task: 'Look', wait: true }));
+  const child = (await rig.list()).sessions.find(({ title }) => title === 'Look around');
+  assert.ok(child);
 
   vm.wakeMs = 500;
   vm.sleep(workspace.id);
-  await rig.run(scout.id, 'read it', call('read', { path: 'draft' }));
+  await rig.run(child.id, 'read it', call('read', { path: 'draft' }));
   assert.match(rig.lastOutput() ?? '', /not committed/);
-  assert.equal((await rig.session(scout.id)).workspace.id, workspace.id);
+  assert.equal((await rig.session(child.id)).workspace.id, workspace.id);
 });
 
 test('a sandbox that still starts when its create is answered is waited for', async () => {
@@ -277,7 +273,7 @@ test('a sandbox that still starts when its create is answered is waited for', as
 });
 
 const HELLO = 'https://github.com/octo/hello';
-const delegate = (title: string) => call('delegate_task', { title, task: 'Work', wait: true });
+const delegate = (title: string) => call('delegate_task', { title, task: 'Work', isolation: 'sandbox', wait: true });
 
 /** A chat with a clone it has worked in: a commit, a branch, a package that Git ignores, and changes in no commit. */
 async function working(rig: Rig, environment?: string) {
@@ -302,7 +298,7 @@ async function working(rig: Rig, environment?: string) {
   return { id, sandbox: workspace.id, shell };
 }
 
-test("a subagent on our own server gets a copy of its parent's sandbox, at the last commit", async () => {
+test("a subagent with a sandbox of its own on our own server gets a copy of its parent's sandbox, at the last commit", async () => {
   await using server = await ownServer();
   const { rig, vm } = server;
   const { id, sandbox, shell } = await working(rig);

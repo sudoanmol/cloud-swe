@@ -70,7 +70,6 @@ test('every provider is asked for the title as JSON', async () => {
         from: { kind: 'person' },
         text: 'hey so the parser is broken',
         attachments: [],
-        notice: null,
       });
 
       await writeTitle({

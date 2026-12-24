@@ -156,7 +156,7 @@ test('a command that outlives its GitHub token gets a new one from the keep-aliv
   assert.ok(fake.minted.length > 1);
 });
 
-test("a subagent reads what its parent does on GitHub, but can't push, not even with the user's own token", async () => {
+test("a subagent with a sandbox of its own reads what its parent does on GitHub, but can't push, not even with the user's own token", async () => {
   const fake = await FakeGitHub.create();
   await fake.repo('octo', 'hello', { private: true });
   const asked = { parent: 0, child: [] as string[] };
@@ -170,9 +170,9 @@ test("a subagent reads what its parent does on GitHub, but can't push, not even 
 
   const answer = (body: string) => {
     if (!isSubagents(body)) {
-      const task = call('delegate_task', { title: 'Try it', task: 'Push something', wait: true });
+      const task = { title: 'Try it', task: 'Push something', isolation: 'sandbox', wait: true };
 
-      return modelAnswer(model.id, asked.parent++ === 0 ? [task] : []);
+      return modelAnswer(model.id, asked.parent++ === 0 ? [call('delegate_task', task)] : []);
     }
 
     return modelAnswer(model.id, asked.child.push(body) === 1 ? [call('bash', { command: work })] : []);

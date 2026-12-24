@@ -20,7 +20,7 @@ import { dueCommands } from '../commands/background-store.ts';
 import { reconcileCommands } from '../commands/interrupt.ts';
 import { openCommands } from '../commands/records.ts';
 import { answerSecretRequest, secretRequests } from '../environments/secret-requests.ts';
-import { pushKeys, resyncSandbox, syncSandbox } from '../environments/sync.ts';
+import { pushKeys, syncSandbox } from '../environments/sync.ts';
 import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
 import { startInitialClone } from '../git/clone.ts';
 import { type Base, packBase } from '../git/handover.ts';
@@ -28,7 +28,8 @@ import { worthCompacting } from '../harness/context.ts';
 import type { FollowUpHost } from '../harness/follow-ups.ts';
 import { asRead, isPersons, PERSON, type Sender } from '../harness/said.ts';
 import type { RunModel } from '../harness/store.ts';
-import { arriving, closeTask, type Delivery, dropMessages, isScout, sandboxOf, thread } from '../harness/threads.ts';
+import { arriving, closeTask, type Delivery, dropMessages, thread } from '../harness/threads.ts';
+import { sandboxState } from '../harness/tool-host.ts';
 import { waitAtMost } from '../lib/concurrency.ts';
 import { failure, logFault, type Result, success } from '../lib/errors.ts';
 import { rowId } from '../lib/ids.ts';
@@ -133,11 +134,6 @@ export class SessionController {
     return pushKeys(this.host);
   }
 
-  /** Gives the session's sandbox the keys that are due, for a subagent that reads in it. */
-  resync(): Promise<void> {
-    return resyncSandbox(this.host);
-  }
-
   /** Stops the session's work, which goes on after the next start. */
   async close(): Promise<void> {
     this.closing.abort();
@@ -207,11 +203,7 @@ export class SessionController {
 
   /** The one part of the public session that may ask the sandbox's provider. */
   private async workspaceState(): Promise<WorkspaceState> {
-    const place = sandboxOf(this.store);
-
-    if (!place) return 'deleted';
-
-    return this.host.workspaces.state(place.sessionId, place.workspaceId).catch((): WorkspaceState => 'unreachable');
+    return sandboxState(this.host).catch((): WorkspaceState => 'unreachable');
   }
 
   private async view(): Promise<Session> {
@@ -224,7 +216,7 @@ export class SessionController {
 
     if (!this.store.session()) setUpSession(this.host, creation);
     // In the background: the chat starts without its sandbox, and only what needs it waits.
-    if (!isScout(this.store)) await this.host.workspaces.start(creation);
+    if (this.store.place()?.sessionId === creation.sessionId) await this.host.workspaces.start(creation);
 
     return this.session();
   }
@@ -239,7 +231,7 @@ export class SessionController {
     if (repo) await startInitialClone(this.host, sandbox, repo, this.closing.signal);
   }
 
-  /** What a subagent of this session starts from. */
+  /** What a subagent of this session with a sandbox of its own starts from. */
   packBase(signal: AbortSignal): Promise<Base | undefined> {
     return packBase(this.host, signal);
   }
@@ -340,7 +332,7 @@ export class SessionController {
       const source = {
         read: this.reader(conversation),
         workspace: () => this.workspaceState(),
-        waitsForRoom: () => this.host.workspaces.waitsForRoom(sandboxOf(this.store)?.workspaceId ?? ''),
+        waitsForRoom: () => this.host.workspaces.waitsForRoom(this.store.place()?.workspaceId ?? ''),
         subscribe: (listener: () => void) => this.host.live.subscribe(listener),
         closed: this.closing.signal,
       };

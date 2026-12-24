@@ -3,11 +3,12 @@ import type { Env } from '../env.ts';
 import type { Job } from '../lib/job.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import type { Workspaces } from '../sandboxes/lifecycle.ts';
+import type { WorkspaceState } from '../sandboxes/provider.ts';
 import { readWorkspace } from '../sandboxes/store.ts';
 import type { Services } from '../services.ts';
 import type { SessionStore } from './session-store.ts';
 import type { Transcript } from './store.ts';
-import { sandboxOf, type Threads } from './threads.ts';
+import type { Threads } from './threads.ts';
 
 export type ToolHost = {
   env: Env;
@@ -31,13 +32,23 @@ export async function toolWorkspace(
   { store, workspaces, woken }: Pick<ToolHost, 'store' | 'workspaces' | 'woken'>,
   signal?: AbortSignal,
 ): Promise<Sandbox> {
-  const place = sandboxOf(store);
+  const place = store.place();
 
-  if (!place) throw new Error('The session whose sandbox this one reads was deleted');
+  if (!place) throw new Error('The session whose sandbox this one works in was deleted');
   const { sessionId, workspaceId } = place;
   const slept = readWorkspace(store.db, workspaceId)?.state === 'stopped';
   const sandbox = await workspaces.binding(sessionId, workspaceId, signal);
   if (slept) woken();
 
   return sandbox;
+}
+
+/** What the provider says of the sandbox the session works in. It goes with the chat it was made for. */
+export async function sandboxState({
+  store,
+  workspaces,
+}: Pick<ToolHost, 'store' | 'workspaces'>): Promise<WorkspaceState> {
+  const place = store.place();
+
+  return place ? workspaces.state(place.sessionId, place.workspaceId) : 'deleted';
 }

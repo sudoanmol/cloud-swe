@@ -85,7 +85,7 @@ export async function runnerRig(tools: Tool[] = [], { models }: { models?: Runne
     /** Moves the clock, which ends the waits that are over by then. */
     pass: (ms: number) => Effect.runPromise(clock.adjust(ms)),
     wake: () => runner.wake(),
-    send: (text = 'Go', notice: string | null = null, sender: Sender = PERSON) => {
+    send: (text = 'Go', sender: Sender = PERSON) => {
       const input = inputs.add(conversationId, {
         operationId: OperationId.parse(crypto.randomUUID()),
         runId: RunId.parse(crypto.randomUUID()),
@@ -93,7 +93,6 @@ export async function runnerRig(tools: Tool[] = [], { models }: { models?: Runne
         ...sender,
         text,
         attachments: [],
-        notice,
       });
 
       if (inputs.running(conversationId).length === 0) inputs.placeNext(conversationId);

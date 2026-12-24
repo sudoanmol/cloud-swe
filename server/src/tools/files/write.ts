@@ -4,30 +4,22 @@ import { hasUnresolvedCommands } from '../../commands/interrupt.ts';
 import { UNRESOLVED } from '../../commands/state.ts';
 import { type ToolHost, toolWorkspace } from '../../harness/tool-host.ts';
 import { defineTool } from '../../harness/tools.ts';
+import { oneAtATime } from '../../lib/concurrency.ts';
 import { toolDescriptions } from '../../prompts/index.ts';
 import { brief, placed, reasonOf } from './paths.ts';
 
 /**
- * A chat's changes to files happen one after the other, so two calls side by side can't lose each other's. There is one
- * queue for all files, because two paths can be links to the same one.
+ * The changes to a sandbox's files happen one after the other, so two calls side by side can't lose each other's, also
+ * those of a chat and its subagents. There is one queue for all files, because two paths can be links to the same one.
  */
-export class FileTurns {
-  #last: Promise<unknown> = Promise.resolve();
-
-  take<T>(work: () => Promise<T>): Promise<T> {
-    const turn = this.#last.then(work, work);
-    this.#last = turn;
-
-    return turn;
-  }
-}
+export const inFileTurn = oneAtATime();
 
 /** A command whose end nobody knows may still be writing, so no file is changed beside it. */
 export function assertCommandsResolved(host: ToolHost) {
   if (hasUnresolvedCommands(host)) throw new Error(UNRESOLVED);
 }
 
-export const writeTool = (host: ToolHost, turns: FileTurns) =>
+export const writeTool = (host: ToolHost) =>
   defineTool({
     name: 'write',
     description: toolDescriptions.write,
@@ -40,7 +32,7 @@ export const writeTool = (host: ToolHost, turns: FileTurns) =>
       const sandbox = await toolWorkspace(host, signal);
       const absolute = await placed(sandbox, path);
 
-      return turns.take(async () => {
+      return inFileTurn(sandbox.id, async () => {
         signal.throwIfAborted();
 
         await sandbox.write(absolute, content, brief(signal)).catch((error: unknown) => {

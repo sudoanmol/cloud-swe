@@ -36,8 +36,9 @@ export const MIGRATIONS = [
   -- activity is what the chat list shows, kept here so that listing reads one row a chat. usage_json is what the chat has
   -- spent. guidance is what its repositories tell the agent. home_repo is the repository picked when the chat was made.
   -- awake is set while the harness may have work, so a restart goes on with it. pending_notice is server-written context
-  -- the next message carries to the model. sandbox_sync is what was last applied to the chat's sandbox. The parent, role
-  -- and push_allowed are for a chat another made, and owes_report is set while its parent waits to hear from it.
+  -- the model gets with its next request. sandbox_sync is what was last applied to the chat's sandbox. The parent, role
+  -- and push_allowed are for a chat another made, and owes_report is set while its parent waits to hear from it. One that
+  -- works in its parent's sandbox (role 'subagent') leaves its own repos, guidance and sandbox_sync unused.
   CREATE TABLE sessions (
     id TEXT PRIMARY KEY,
     parent_session_id TEXT REFERENCES sessions (id) ON DELETE SET NULL,
@@ -120,7 +121,7 @@ export const MIGRATIONS = [
   END;
 
   -- Every message to the model, once per operation ID. sender_json says who it is from, and holds what only the agent
-  -- reads around its text. The running ones are the current run, and share its fate. notice is context placed just before the message. hop_count is 0 for a person's, and
+  -- reads around its text. The running ones are the current run, and share its fate. hop_count is 0 for a person's, and
   -- for another chat's how many steps it is from one. The retry columns, on a run's first input, say how often its model
   -- request has failed and when it is tried again; error_json says why it did.
   CREATE TABLE inputs (
@@ -135,7 +136,6 @@ export const MIGRATIONS = [
     hop_count INTEGER NOT NULL DEFAULT 0,
     text TEXT NOT NULL,
     attachments_json TEXT NOT NULL DEFAULT '[]',
-    notice TEXT,
     placed_entry_id INTEGER REFERENCES entries (id) ON DELETE SET NULL,
     retry_count INTEGER NOT NULL DEFAULT 0,
     retry_at TEXT,

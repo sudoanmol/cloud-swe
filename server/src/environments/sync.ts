@@ -4,7 +4,6 @@ import { GITHUB_TOKEN_MARGIN_MS } from '../account/github.ts';
 import { encode } from '../db/state.ts';
 import type { Diagnostic } from '../harness/entries.ts';
 import type { SessionStore } from '../harness/session-store.ts';
-import { sandboxOf } from '../harness/threads.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import { oneAtATime } from '../lib/concurrency.ts';
 import { logFault } from '../lib/errors.ts';
@@ -203,31 +202,26 @@ async function syncOnce(host: ToolHost, sandbox: Sandbox, warn: Warn | undefined
   return applied && envFilePath(sandbox);
 }
 
-// Parallel commands in one session apply one change once: each waits for the one before, then finds it applied.
-const syncInTurn = oneAtATime<SessionStore>();
+// Parallel commands in one sandbox apply one change once: each waits for the one before, then finds it applied.
+const syncInTurn = oneAtATime();
 
 /**
  * Run just before a fresh command's dispatch; `warn` gets what its result should say. Returns the env file path for its supervisor,
  * if the sandbox has one.
  */
 export const syncSandbox = (host: ToolHost, sandbox: Sandbox, warn?: Warn) =>
-  syncInTurn(host.store, () => syncOnce(host, sandbox, warn));
+  syncInTurn(sandbox.id, () => syncOnce(host, sandbox, warn));
 
 /**
  * From each keep-alive tick and after a client read wakes the sandbox: syncs a sandbox that was synced before, with no
  * command starting. A long-running command, or a process that was paused past the GitHub token's hour, then keeps a live
  * token, and a network secret the user deleted or replaced stops being sent. A failure is retried next time, and every
- * fresh command syncs first anyway. A sandbox has the keys of the chat it was made for, so for a subagent that only reads
- * its parent does this.
+ * fresh command syncs first anyway.
  */
 export async function resyncSandbox(host: ToolHost): Promise<void> {
-  const place = sandboxOf(host.store);
-
-  if (place && place.sessionId !== host.store.id) return host.threads.resync(place.sessionId);
   const applied = readSync(host.store);
-  const { workspace } = host.store.requireSession();
 
-  if (applied?.workspaceId !== workspace.id) return;
+  if (!applied || applied.workspaceId !== host.store.place()?.workspaceId) return;
 
   try {
     await syncSandbox(host, await toolWorkspace(host));
@@ -263,7 +257,7 @@ export async function pushKeys(host: ToolHost): Promise<boolean> {
   if (workspace?.provider !== 'vm' || isGone(workspace)) return false;
 
   try {
-    await syncInTurn(host.store, () => pushOnce(host, openSandbox(host.env, workspace)));
+    await syncInTurn(id, () => pushOnce(host, openSandbox(host.env, workspace)));
 
     return false;
   } catch (error) {

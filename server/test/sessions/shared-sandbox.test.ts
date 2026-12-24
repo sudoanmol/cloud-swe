@@ -1,0 +1,305 @@
+// A chat and its subagents, which all work in one sandbox.
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+
+import { z } from 'zod';
+
+import { deleteNetworkSecret, putEnvironment, setNetworkSecret } from '../../src/environments/environments.ts';
+import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
+import { modelAnswer } from '../support/model-answer.ts';
+import { isSubagents, toolResults } from '../support/provider-request.ts';
+import { type Call, call, model, refusal, waitFor } from '../support/rig.ts';
+import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
+import type { Settings } from '../support/server.ts';
+
+const Tools = z.object({ tools: z.array(z.object({ name: z.string() })) });
+// pi-ai adds one of its own, with two underscores in front.
+const toolsIn = (body = '') =>
+  Tools.parse(JSON.parse(body))
+    .tools.map(({ name }) => name)
+    .filter((name) => !name.startsWith('__'));
+
+/** The newest session whose title is this. */
+const titled = async (rig: Rig, title: string) => {
+  const found = (await rig.list()).sessions.find((one) => one.title === title);
+  assert.ok(found, `no session "${title}"`);
+
+  return found.id;
+};
+
+/** A chat and subagents of its own, which have reported once and now do what a person tells them to. */
+async function family(titles: readonly string[] = ['Look around'], settings: Settings = {}) {
+  const rig = await lifecycleRig(settings);
+  const { id, workspace } = await rig.create();
+  const children: string[] = [];
+
+  for (const title of titles) {
+    await rig.run(id, 'Get help', call('delegate_task', { title, task: 'Look', wait: true }));
+    assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
+    children.push(await titled(rig, title));
+  }
+
+  const [child] = children;
+  assert.ok(child);
+
+  /** What one call of a chat's agent gives back. */
+  const use = async (chat: string, name: string, args: Call['arguments']) => {
+    await rig.run(chat, 'Go', call(name, args));
+
+    return rig.lastOutput();
+  };
+
+  return {
+    ...rig,
+    id,
+    child,
+    children,
+    workspace,
+    use,
+    sh: (chat: string, command: string) => use(chat, 'bash', { command }),
+  };
+}
+
+/** Starts a command in each chat that says it started and then goes on for long, and returns the runs. */
+async function busy(rig: Awaited<ReturnType<typeof family>>, chats: readonly string[]) {
+  rig.setAnswer((body) => {
+    const name = /Start (\w+)/.exec(body)?.[1] ?? '';
+    const command = `trap 'echo end > ended-${name}' EXIT; echo $$ > started-${name}; sleep 60 & wait`;
+
+    return modelAnswer(
+      model.id,
+      toolResults(body).some(({ output }) => output.includes('cancelled')) ? [] : [rig.bash(command)],
+    );
+  });
+
+  return Promise.all(
+    chats.map(async (chat, index) => {
+      const { runId } = await rig.accepted(await rig.submit(chat, { text: `Start number${index}` }));
+      const pid = (await waitFor(() => sandboxFile(rig.workspace.id, `started-number${index}`))).trim();
+
+      return { chat, runId, runs: async () => (await sandboxRun(rig.workspace.id, `kill -0 ${pid}`)).code === 0 };
+    }),
+  );
+}
+
+test("a subagent works in its parent's sandbox, with its tools and its files as they are", async () => {
+  // The cap would leave no place for another sandbox.
+  await using rig = await family(undefined, { MAX_SANDBOXES: '1' });
+  const { id, child, workspace } = rig;
+  await rig.sh(id, 'mkdir -p repo && echo "not committed" > repo/draft');
+  assert.match(await rig.use(child, 'read', { path: 'repo/draft' }), /not committed/);
+  const own = toolsIn(rig.bodies.at(-1));
+  assert.deepEqual(
+    ['read', 'write', 'edit', 'bash', 'git_clone', 'thread_send'].filter((name) => !own.includes(name)),
+    [],
+  );
+  assert.ok(!own.includes('delegate_task'));
+
+  await rig.use(child, 'write', { path: 'repo/draft', content: 'changed by the subagent\n' });
+  assert.equal(await rig.sh(id, 'cat repo/draft'), 'changed by the subagent\n');
+
+  const shown = await rig.session(child);
+  assert.deepEqual([shown.workspace.id, shown.workspace.state], [workspace.id, 'running']);
+
+  // It goes on after a restart, and wakes the sandbox when it sleeps.
+  await rig.restart();
+  await rig.sandbox(workspace.id, '/stop', '{}');
+  assert.match(await rig.sh(child, 'cat repo/draft'), /changed by/);
+  assert.equal(rig.creates().length, 1);
+
+  // Nobody else gets it: neither another chat nor a subagent that was made with one of its own.
+  await rig.restart(undefined, { MAX_SANDBOXES: undefined });
+  const other = await rig.create();
+  await rig.run(id, 'Go', call('delegate_task', { title: 'Apart', task: 'Look', isolation: 'sandbox', wait: true }));
+  const apart = await titled(rig, 'Apart');
+
+  for (const chat of [other.id, apart]) {
+    assert.equal(await rig.sh(chat, 'cat repo/draft 2>/dev/null || echo nothing'), 'nothing\n');
+    assert.notEqual((await rig.session(chat)).workspace.id, workspace.id);
+  }
+});
+
+test('agents that run commands at once each get the result of their own', async () => {
+  await using rig = await family(['One', 'Two']);
+  const chats = [rig.id, ...rig.children];
+
+  rig.setAnswer((body) => {
+    const name = /Say (\w+)/.exec(body)?.[1] ?? '';
+    // Each waits until all of them run.
+    const command = `touch here-${name}; until [ $(ls here-* | wc -l) = 3 ]; do sleep 0.1; done; echo I am ${name}`;
+    const [result] = toolResults(body).slice(-1);
+    const isDone = result?.output.includes('I am');
+
+    return modelAnswer(model.id, isDone ? [] : [rig.bash(command)], { text: `${name} read: ${result?.output}` });
+  });
+
+  await Promise.all(
+    chats.map(async (chat, index) => rig.accepted(await rig.submit(chat, { text: `Say name${index}` }))),
+  );
+
+  for (const [index, chat] of chats.entries()) {
+    assert.equal((await rig.settled(chat)).run.kind, 'completed');
+    const body = rig.bodies.findLast((one) => one.includes(`Say name${index}`));
+    assert.equal(toolResults(body ?? '').at(-1)?.output, `I am name${index}\n`);
+  }
+});
+
+test("a stop ends a chat's own commands and those of its subagents, and no others", async () => {
+  await using rig = await family(['One', 'Two']);
+  const [one, two] = rig.children;
+  assert.ok(one && two);
+  const [parent, first, second] = await busy(rig, [rig.id, one, two]);
+  assert.ok(parent && first && second);
+
+  await rig.cancelled(await rig.cancel(one, first.runId));
+  assert.equal((await rig.settled(one)).run.kind, 'cancelled');
+  assert.deepEqual(await Promise.all([parent, first, second].map(({ runs }) => runs())), [true, false, true]);
+
+  // The person started the second one's run, so it owes no report and isn't its parent's to stop.
+  await rig.cancelled(await rig.cancel(rig.id, parent.runId));
+  assert.equal((await rig.settled(rig.id)).run.kind, 'cancelled');
+  assert.deepEqual(await Promise.all([parent, second].map(({ runs }) => runs())), [false, true]);
+});
+
+test('stopping a chat ends the commands that its subagents run for it', async () => {
+  await using rig = await family();
+  const { id, child, workspace } = rig;
+
+  rig.setAnswer((body) =>
+    modelAnswer(model.id, [
+      isSubagents(body)
+        ? rig.bash('echo $$ > pid; sleep 60')
+        : call('thread_send', { session: child, message: 'Go on' }),
+      ...(isSubagents(body) ? [] : [rig.bash('sleep 60')]),
+    ]),
+  );
+  const { runId } = await rig.accepted(await rig.submit(id, { text: 'Have it go on' }));
+  const pid = (await waitFor(() => sandboxFile(workspace.id, 'pid'))).trim();
+  await rig.cancelled(await rig.cancel(id, runId));
+  for (const chat of [id, child]) assert.equal((await rig.settled(chat)).run.kind, 'cancelled');
+  assert.notEqual((await sandboxRun(workspace.id, `kill -0 ${pid}`)).code, 0);
+});
+
+test('when the sandbox is replaced, each chat that worked in it is told once', async () => {
+  await using rig = await family(['One', 'Two']);
+  const { id, children, workspace } = rig;
+  const [one, two] = children;
+  assert.ok(one && two);
+  await rig.sh(id, 'echo here > file');
+  await rig.expire(workspace.id);
+
+  // A message to any of them brings a new one, for all.
+  assert.match(await rig.sh(one, 'cat file || echo gone'), /gone/);
+  const { workspace: next } = await rig.session(id);
+  assert.notEqual(next.id, workspace.id);
+  assert.deepEqual(await Promise.all(children.map(async (chat) => (await rig.session(chat)).workspace.id)), [
+    next.id,
+    next.id,
+  ]);
+
+  for (const chat of [two, id, one]) {
+    await rig.run(chat, 'Still there?');
+    assert.equal(rig.bodies.at(-1)?.split('this is a new, empty one').length, 2, chat);
+  }
+  assert.equal(rig.creates().length, 2);
+});
+
+test('a subagent can still answer once its chat is deleted, and says that the sandbox is gone', async () => {
+  await using rig = await family();
+  await rig.retire(rig.id);
+  await rig.services().sweep();
+  assert.equal((await rig.api(`/v1/sessions/${rig.id}`)).status, 404);
+  assert.match(await rig.sh(rig.child, 'true'), /was deleted/);
+  assert.equal((await refusal(await rig.api(`/v1/sessions/${rig.child}/files`))).code, 'sandbox_deleted');
+  assert.equal(rig.creates().length, 1);
+});
+
+/** Has a chat work until `letGo`, without a command. */
+async function thinking(rig: Rig, chat: string) {
+  const gate = Promise.withResolvers<void>();
+
+  rig.setAnswer(async () => {
+    await gate.promise;
+
+    return modelAnswer(model.id);
+  });
+  await rig.accepted(await rig.submit(chat, { text: 'Look on' }));
+  await waitFor(() => rig.bodies.at(-1)?.includes('Look on'), Boolean);
+
+  return () => {
+    gate.resolve();
+
+    return rig.settled(chat);
+  };
+}
+
+test('a subagent at work keeps the sandbox awake, also after its parent ended', async () => {
+  await using rig = await family(undefined, { KEEPALIVE_INTERVAL_SECONDS: '1' });
+  const letGo = await thinking(rig, rig.child);
+  const renewals = () => rig.requests('POST', new RegExp(`${rig.workspace.id}/(ttl|resume)$`)).length;
+  const seen = renewals();
+  await waitFor(() => renewals() > seen + 2, Boolean);
+  await letGo();
+});
+
+test('a subagent at work brings the keys of the sandbox up to date', async () => {
+  await using rig = await family(undefined, { KEEPALIVE_INTERVAL_SECONDS: '1' });
+  const { db } = rig.services();
+  const secret = { hosts: ['api.example.test'], header: 'Authorization', format: 'Bearer {key}' };
+  putEnvironment(db, 'dev');
+  setNetworkSecret(db, 'dev', 'KEY', { value: 'real', ...secret });
+
+  for (const chat of [rig.id, rig.child]) {
+    const store = rig.store(chat);
+    store.saveSession({ ...store.requireSession(), environment: 'dev' });
+  }
+  await rig.sh(rig.id, 'true');
+  const sent = () => rig.requests('POST', new RegExp(`${rig.workspace.id}/headers$`)).map(({ body }) => body);
+  assert.match(sent().at(-1) ?? '', /api\.example\.test/);
+
+  // Its parent's last keep-alive step, a second after its run, would bring them itself.
+  await delay(2500);
+  const letGo = await thinking(rig, rig.child);
+  deleteNetworkSecret(db, 'dev', 'KEY');
+  await waitFor(() => !sent().at(-1)?.includes('api.example.test'), Boolean);
+  await letGo();
+});
+
+test('only so many subagents work in a sandbox at once, however they are started', async () => {
+  await using rig = await family(['Idle']);
+  const { id, child } = rig;
+  const gate = Promise.withResolvers<void>();
+  const results: string[] = [];
+  const make = (title: string) => call('delegate_task', { title, task: 'Look' });
+
+  rig.setAnswer(async (body) => {
+    if (isSubagents(body)) {
+      await gate.promise;
+
+      return modelAnswer(model.id);
+    }
+
+    // The first result is that of the call that made the idle one.
+    const last = toolResults(body).slice(1);
+    results.splice(0, results.length, ...last.map(({ output }) => output));
+
+    if (last.length === 0)
+      return modelAnswer(
+        model.id,
+        [1, 2, 3, 4].map((index) => make(`Look ${index}`)),
+      );
+
+    const more = [make('One too many'), call('thread_send', { session: child, message: 'Look again' })];
+
+    return modelAnswer(model.id, last.length === 4 ? more : []);
+  });
+
+  await rig.accepted(await rig.submit(id, { text: 'Look everywhere' }));
+  await waitFor(() => results[5]);
+  for (const refused of results.slice(4)) assert.match(refused, /4 subagents are at work in your sandbox already/);
+  assert.equal((await rig.list()).sessions.length, 6);
+  gate.resolve();
+  await rig.settled(id);
+});

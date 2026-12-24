@@ -9,7 +9,7 @@ import { Live } from '../harness/live.ts';
 import { Runner } from '../harness/runner.ts';
 import { SessionStore } from '../harness/session-store.ts';
 import { Transcript } from '../harness/store.ts';
-import { isScout, taskEnded, type Threads } from '../harness/threads.ts';
+import { taskEnded, type Threads } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { Attachments } from '../images/attachments.ts';
 import { keepImages } from '../images/capture.ts';
@@ -76,14 +76,12 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
 
   // Read for each request, so a chat that is open gets the tools with the first server that is added.
   const offered = () => {
-    if (mcp.servers.isEmpty() || isScout(store)) return own;
+    if (mcp.servers.isEmpty()) return own;
 
     return mcp.servers.offers('firecrawl_search') ? withFirecrawl : withMcp;
   };
 
-  // A script can call every MCP server, which a scout can't.
-  const hasScripts = env.AGENT_SCRIPTS && !isScout(store);
-  const scripts = hasScripts ? [scriptTool({ ...tools, tools: offered, models, trace })] : [];
+  const scripts = env.AGENT_SCRIPTS ? [scriptTool({ ...tools, tools: offered, models, trace })] : [];
 
   const runner = new Runner({
     store,
@@ -93,7 +91,15 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
     models,
     tools: () => [...offered(), ...scripts],
     systemPrompt: systemPrompt(id),
-    notices: (conversation, context) => [...environmentDue(store, context), ...guidance.due(conversation, context)],
+    notices: (conversation, context) => {
+      const waiting = store.takeNotice();
+
+      return [
+        ...(waiting === null ? [] : [{ source: 'server', text: waiting }]),
+        ...environmentDue(store, context),
+        ...guidance.due(conversation, context),
+      ];
+    },
     keepImages: keepImages(attachments),
     trace,
     runEnded: () => {

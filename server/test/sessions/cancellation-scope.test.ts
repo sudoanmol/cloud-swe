@@ -23,7 +23,6 @@ function conversation() {
       from: { kind: 'person' },
       text: 'Go',
       attachments: [],
-      notice: null,
     });
 
   const scope = (runId: string) =>

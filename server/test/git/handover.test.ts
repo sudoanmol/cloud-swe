@@ -13,7 +13,7 @@ import { sandboxFetch, sandboxFile, sandboxRun } from '../support/sandbox-reader
 
 const REPO = 'https://github.com/octo/hello';
 
-/** A chat on a repository, and a shell in it. */
+/** A chat on a repository, and a shell in it. Its subagents have sandboxes of their own. */
 async function onRepository(settings?: Record<string, string>, tokenLifeMs?: number) {
   const github = await FakeGitHub.create();
   github.tokenLifeMs = tokenLifeMs ?? github.tokenLifeMs;
@@ -38,7 +38,8 @@ async function onRepository(settings?: Record<string, string>, tokenLifeMs?: num
     shellIn,
     /** Gives a task to a subagent that does nothing by itself, and waits until its clone is there. */
     async delegate(title: string) {
-      const made = await server.agent(id, 'delegate_task', { title, task: 'Wait for me', wait: true });
+      const task = { title, task: 'Wait for me', isolation: 'sandbox', wait: true };
+      const made = await server.agent(id, 'delegate_task', task);
       assert.equal(made?.isError, false, made?.output);
       const listed = ListSessionsResponse.parse(await (await server.api('/v1/sessions')).json());
       const child = listed.sessions.find((session) => session.title === title)?.id;
@@ -146,7 +147,8 @@ test('only the chat above a subagent gets its commits', async () => {
 
 test('what cannot be handed over says why', async () => {
   await using rig = await onRepository({ MAX_SANDBOXES: '2' });
-  const delegate = (title: string) => rig.server.agent(rig.id, 'delegate_task', { title, task: 'Look', wait: true });
+  const delegate = (title: string) =>
+    rig.server.agent(rig.id, 'delegate_task', { title, task: 'Look', isolation: 'sandbox', wait: true });
   const large = await rig.shell(
     `git rev-parse HEAD && head -c 68000000 /dev/urandom > large && git add large && git commit -qm large 2>/dev/null`,
   );

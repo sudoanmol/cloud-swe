@@ -109,7 +109,6 @@ test("a subagent works beside its parent, and its report starts the parent's nex
   // The subagent is a session like any other, which knows whom it works for and can ask only it.
   const made = await rig.session(child);
   assert.equal(made.title, 'Find the answer');
-  assert.notEqual(made.workspace.id, (await rig.session(id)).workspace.id);
   // Each message says who it is from as data, and its text has only their words.
   const { title } = await rig.session(id);
   assert.deepEqual(messageFrom(await rig.history(child), 'task'), {
@@ -265,7 +264,8 @@ test("stopping a subagent takes back only what is between it and its parent, and
       from,
       to: child,
       mode: 'followUp',
-      said: kind === 'task' ? taskFrom(db, from, { text: 'Hello', isScout: false }) : fromAgent(db, from, 'Hello'),
+      said:
+        kind === 'task' ? taskFrom(db, from, { text: 'Hello', hasOwnSandbox: false }) : fromAgent(db, from, 'Hello'),
       call: null,
     });
 

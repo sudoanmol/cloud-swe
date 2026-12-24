@@ -10,8 +10,10 @@ import { outputSlice } from './output-slice.ts';
 
 /** The session's sandbox if the provider says it runs right now. A deleted one took its open commands with it. */
 async function running(host: ToolHost, changed: () => void) {
-  const { store, workspaces } = host;
-  const found = await workspaces.running(store.id, store.requireSession().workspace.id);
+  const place = host.store.place();
+  const found = place
+    ? await host.workspaces.running(place.sessionId, place.workspaceId)
+    : { state: 'deleted' as const, sandbox: undefined };
 
   if (found.state === 'deleted' && endCommandsOfDeletedSandbox(host)) changed();
 

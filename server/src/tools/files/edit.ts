@@ -7,7 +7,7 @@ import { toolDescriptions } from '../../prompts/index.ts';
 import { MAX_FILE_BYTES } from '../../sandboxes/provider.ts';
 import { applyEdits } from './apply-edits.ts';
 import { brief, findFile, reasonOf } from './paths.ts';
-import { assertCommandsResolved, type FileTurns } from './write.ts';
+import { assertCommandsResolved, inFileTurn } from './write.ts';
 
 const Edit = z.object({
   oldText: z
@@ -55,7 +55,7 @@ function textOf(bytes: Uint8Array, path: string): string {
   }
 }
 
-export const editTool = (host: ToolHost, turns: FileTurns) =>
+export const editTool = (host: ToolHost) =>
   defineTool({
     name: 'edit',
     description: toolDescriptions.edit,
@@ -74,7 +74,7 @@ export const editTool = (host: ToolHost, turns: FileTurns) =>
       if (info.size > MAX_FILE_BYTES)
         throw new Error(`Could not edit file: ${path}. It is over 5 MiB; change it with bash.`);
 
-      return turns.take(async () => {
+      return inFileTurn(sandbox.id, async () => {
         signal.throwIfAborted();
         const bytes = await sandbox.readBytes(absolute, brief(signal)).catch(refused(path));
         const { before, after, content } = applyEdits(textOf(bytes, path), edits, path);

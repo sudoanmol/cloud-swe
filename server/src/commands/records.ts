@@ -168,8 +168,11 @@ export async function readProgress(sandbox: Sandbox, identity: CommandRecord['id
  * Whether the sandbox is gone, which ends its commands for good. A paused one keeps them, and an unreachable one says
  * nothing.
  */
-const sandboxDeleted = async ({ store, workspaces }: ToolHost, sandbox: Sandbox): Promise<boolean> =>
-  (await workspaces.state(store.id, sandbox.id, true)) === 'deleted';
+async function sandboxDeleted({ store, workspaces }: ToolHost, sandbox: Sandbox): Promise<boolean> {
+  const place = store.place();
+
+  return !place || (await workspaces.state(place.sessionId, sandbox.id, true)) === 'deleted';
+}
 
 /**
  * Reads until the supervisor reports past `from`, or `COMMAND_CONFIRM_MS` pass; undefined if it never does. A silent
@@ -209,6 +212,9 @@ export async function look(
   { reachedAt, prove }: { reachedAt?: number; prove: 'never' | 'silence' | 'always' },
 ): Promise<Look> {
   const { identity } = record;
+
+  // It ran in one that was replaced since, and knows nothing of this one.
+  if (identity.workspaceId !== sandbox.id) return { progress: null, verdict: { kind: 'sandbox_deleted' } };
   let progress: ShellProgress | null;
 
   try {

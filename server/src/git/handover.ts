@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type { StateDb } from '../db/state.ts';
 import { syncSandbox } from '../environments/sync.ts';
 import { ownSubagent } from '../harness/orchestrator.ts';
-import { SessionStore, type StoredRepo } from '../harness/session-store.ts';
+import { SessionStore, type StoredRepo, WORKER } from '../harness/session-store.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import { defineTool } from '../harness/tools.ts';
 import { untilAborted } from '../lib/concurrency.ts';
@@ -200,11 +200,13 @@ export const pullTool = (host: ToolHost) =>
   defineTool({
     name: 'pull_subagent_commits',
     description:
-      "Get what a subagent of yours committed in your base repository into your own clone, as a branch `subagent/<name>`. It merges nothing: look at the branch, then merge or push what you want. Call it again for the subagent's later commits. The branch then moves to its newest one, so don't commit on it yourself.",
+      "Get what a subagent of yours with a sandbox of its own committed in your base repository into your own clone, as a branch `subagent/<name>`. It merges nothing: look at the branch, then merge or push what you want. Call it again for the subagent's later commits. The branch then moves to its newest one, so don't commit on it yourself.",
     parameters: z.object({ session: SessionId }),
     replay: 'safe',
     async execute({ session }, { signal }) {
-      const { id } = ownSubagent(host, session);
+      const { id, role } = ownSubagent(host, session);
+
+      if (role !== WORKER) return text(`Subagent ${id} works in your sandbox, so its commits are there already.`);
       const { theirs, path, branch } = sharedRepo(host, id);
       // First, so that the subagent's sandbox isn't woken for a chat whose own can't be.
       const sandbox = await toolWorkspace(host, signal);

@@ -30,8 +30,6 @@ const Input = z.object({
   ...Sender.shape,
   text: z.string(),
   attachments: Attachments,
-  // Context the server put with it, an entry of its own just before the message.
-  notice: z.string().nullable(),
   placedEntryId: z.int().nullable(),
   retry: Retry,
   error: Failure.nullable(),
@@ -40,7 +38,7 @@ const Input = z.object({
 
 export type Input = z.infer<typeof Input>;
 export type NewInput = Said &
-  Pick<Input, 'operationId' | 'runId' | 'mode' | 'attachments' | 'notice'> & {
+  Pick<Input, 'operationId' | 'runId' | 'mode' | 'attachments'> & {
     /** How many steps another chat's message is from a person's. */
     hops?: number;
   };
@@ -63,7 +61,6 @@ type InputRow = {
   sender_json: string;
   text: string;
   attachments_json: string;
-  notice: string | null;
   placed_entry_id: number | null;
   retry_count: number;
   retry_at: string | null;
@@ -82,7 +79,6 @@ const inputOf = (row: InputRow): Input =>
     ...decode(Sender, row.sender_json),
     text: row.text,
     attachments: decode(Attachments, row.attachments_json),
-    notice: row.notice,
     placedEntryId: row.placed_entry_id,
     retry: { count: row.retry_count, at: row.retry_at },
     error: row.error_json === null ? null : decode(Failure, row.error_json),
@@ -156,8 +152,8 @@ export class Inputs {
     const { lastInsertRowid } = this.#db.sql
       .query(
         `INSERT INTO inputs (session_id, conversation_id, operation_id, run_id, mode, status, sender_json, text,
-           attachments_json, notice, hop_count, created_at)
-         VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`,
+           attachments_json, hop_count, created_at)
+         VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
       )
       .run(
         this.#session,
@@ -168,7 +164,6 @@ export class Inputs {
         JSON.stringify(Sender.parse(input)),
         input.text,
         JSON.stringify(Attachments.parse(input.attachments)),
-        input.notice,
         input.hops ?? 0,
         new Date().toISOString(),
       );
@@ -181,13 +176,8 @@ export class Inputs {
 
   /** Puts a waiting message into the transcript, as part of the run going on or the first of one. */
   place(input: Input, steered: boolean) {
-    const { conversationId, notice } = input;
-
     this.#db.transaction(() => {
-      if (notice !== null)
-        this.#transcript.append(conversationId, { kind: 'notice', notice: { text: notice, source: 'server' } });
-
-      const { id } = this.#transcript.append(conversationId, {
+      const { id } = this.#transcript.append(input.conversationId, {
         kind: 'user',
         user: { ...input, steered },
       });

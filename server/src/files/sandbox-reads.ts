@@ -1,6 +1,5 @@
 import { resyncSandbox } from '../environments/sync.ts';
 import type { SessionStore } from '../harness/session-store.ts';
-import { sandboxOf } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { failure, logFault, type Result } from '../lib/errors.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
@@ -29,7 +28,7 @@ export async function inRepo<T>(
  * still use them, so the sandbox is synced alongside the read. A sync that fails never fails the read.
  */
 export async function sandboxRead(host: ToolHost, read: SandboxRead): Promise<Result<unknown>> {
-  const place = sandboxOf(host.store);
+  const place = host.store.place();
 
   if (!place) return failure('sandbox_deleted');
 

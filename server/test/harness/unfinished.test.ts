@@ -54,7 +54,7 @@ test('news that asks for no answer may get none, but only at once and without a 
   ] as const) {
     await using rig = await runnerRig();
     rig.answer(first, ...(asked === 3 ? [EMPTY] : []), says('Done'));
-    const { operationId } = rig.send('Found it', null, sender);
+    const { operationId } = rig.send('Found it', sender);
     await rig.idle();
     assert.deepEqual([rig.asked(), rig.input(operationId)?.status], [asked, 'done']);
   }
@@ -64,7 +64,7 @@ test('a chat that owes a report may not be silent about news: its last answer is
   await using rig = await runnerRig();
   rig.store.db.sql.query('UPDATE sessions SET owes_report = 1 WHERE id = ?').run(rig.store.id);
   rig.answer(EMPTY, says('It is built'));
-  const { operationId } = rig.send('Found it', null, {
+  const { operationId } = rig.send('Found it', {
     from: { kind: 'report', sessionId: SESSION, title: 'Look', state: 'completed' },
   });
   await rig.idle();

@@ -3,7 +3,6 @@ import { posix } from 'node:path';
 import { type Entry, type Instructions, isAssistant, isResult, type Notice, toolCalls } from '../harness/entries.ts';
 import { isPersons } from '../harness/said.ts';
 import type { Skill, StoredRepo } from '../harness/session-store.ts';
-import { isScout } from '../harness/threads.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import type { Tool } from '../harness/tools.ts';
 import { type Sandbox, sandboxPath } from '../sandboxes/index.ts';
@@ -130,10 +129,8 @@ export class Guidance {
     if (!base || isKnown) return [];
 
     const text =
-      `This session's base repository is ${base.url}, cloned into \`${base.path}\` in your home folder.` +
-      (isScout(this.#host.store)
-        ? ''
-        : " In a new session that clone may still be running: if the folder isn't there yet, call `git_clone` with the same URL, which is safe to repeat.");
+      `This session's base repository is ${base.url}, cloned into \`${base.path}\` in your home folder. ` +
+      "In a new session that clone may still be running: if the folder isn't there yet, call `git_clone` with the same URL, which is safe to repeat.";
 
     return [{ source: 'repository', text }];
   }
@@ -141,8 +138,7 @@ export class Guidance {
   /** The MCP servers there are. One added later is found by `mcp_search`, whose tool says so. */
   #serversDue(context: readonly Entry[]): Notice[] {
     if (context.some((entry) => entry.kind === 'notice' && entry.notice.source === 'mcp')) return [];
-    // A scout has no tools of theirs.
-    const text = isScout(this.#host.store) ? undefined : this.#host.mcp.catalog();
+    const text = this.#host.mcp.catalog();
 
     return text === undefined ? [] : [{ source: 'mcp', text }];
   }
@@ -244,8 +240,7 @@ export class Guidance {
 
     if ('text' in skill) {
       const { text } = skill;
-      // The folder is made anew, and a scout's parent may be using it.
-      if (!this.#own.hasFiles(name) || isScout(this.#host.store)) return { text };
+      if (!this.#own.hasFiles(name)) return { text };
 
       return { text, folder: await this.#own.copy(name, await toolWorkspace(this.#host, signal), signal) };
     }

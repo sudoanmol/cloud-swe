@@ -40,9 +40,9 @@ export const asRead = ({ from, before = '', text, after = '' }: Said): string =>
 const REPORT_CHARS = 20_000;
 
 // What a subagent is told of its place, after its task.
-const SUBAGENT = `You are a subagent: you work for the agent that made you, not for the user, who can read along but isn't waiting for you. When you end your turn, your last message goes to that agent as your report, and it sees nothing else of your work: say what you did, what you found and what is left. If you can't go on without an answer, ask it with \`thread_send\`.`;
+const SUBAGENT = `You are a subagent: you work for the agent that made you, not for the user, who can read along but isn't waiting for you. When you end your turn, your last message goes to that agent as your report, and it sees nothing else of your conversation: say what you did, what you found and what is left. If you can't go on without an answer, ask it with \`thread_send\`.`;
+const SHARED = `You work in that agent's sandbox, with its files as they are, committed or not. It and other subagents may be at work there too: change only what your task needs, leave changes and processes that aren't yours alone, and use another port if one is taken. Leave pushing and pull requests to that agent, unless your task says otherwise.`;
 const WORKER = `You have a sandbox of your own. The base repository is in it on a branch of your own, at the other agent's last commit. Commit what the other agent should get, in small commits: it takes your commits from here. You can't push.`;
-const SCOUT = `You have no sandbox of your own. You read in that of the other agent, which may be changing its files while you look. You can change nothing there and run nothing: search with \`grep\` and \`glob\`, and open files with \`read\`.`;
 
 /** The session a message comes from, as data and as the agent reads it. */
 function sessionOf(db: StateDb, id: string) {
@@ -68,12 +68,16 @@ export function fromAgent(db: StateDb, sender: string, text: string): Delivered 
 export function taskFrom(
   db: StateDb,
   sender: string,
-  { text, isScout }: { text: string; isScout: boolean },
+  { text, hasOwnSandbox }: { text: string; hasOwnSandbox: boolean },
 ): Delivered {
   const { ref, name } = sessionOf(db, sender);
-  const after = `\n\n${SUBAGENT}\n\n${isScout ? SCOUT : WORKER}`;
 
-  return { from: { kind: 'task', ...ref }, before: `[Task from session ${name}]\n\n`, text, after };
+  return {
+    from: { kind: 'task', ...ref },
+    before: `[Task from session ${name}]\n\n`,
+    text,
+    after: `\n\n${SUBAGENT}\n\n${hasOwnSandbox ? WORKER : SHARED}`,
+  };
 }
 
 /** How a subagent's task ended. */

@@ -370,7 +370,7 @@ async function withRepo() {
   it.server.store(it.session.id).saveRepos({ baseUrl: HELLO, repos: [{ url: HELLO, path: 'hello' }] });
 
   /** Makes a subagent that reports at once, and returns its session once its sandbox is ready. */
-  const delegate = async (title: string, isolation = 'sandbox') => {
+  const delegate = async (title: string, isolation = 'shared') => {
     const made = await it.use('delegate_task', { title, task: 'Work', isolation, wait: true });
     assert.equal(made.isError, false, made.output);
     const { sessions } = ListSessionsResponse.parse(await (await api('/v1/sessions')).json());
@@ -384,11 +384,11 @@ async function withRepo() {
 }
 
 test(
-  "a subagent works in a copy of its parent's sandbox, and its commits come back",
+  "a subagent with a sandbox of its own works in a copy of its parent's, and its commits come back",
   { skip: !live, timeout: 300_000 },
   async () => {
     await using it = await withRepo();
-    const child = await it.delegate('Fix it');
+    const child = await it.delegate('Fix it', 'sandbox');
     assert.notEqual(child.workspace.id, it.sandboxId);
     assert.equal(
       await it.sh('cat node_modules/package; ls; git status --short', child.id),
@@ -407,7 +407,7 @@ test(
     // A file where Git wants to put the copied branches: this one can't be set up, and gives way to a new sandbox.
     const before = await it.sandboxes();
     await it.sh('mkdir -p .git/refs/cloud-swe && touch .git/refs/cloud-swe/copied');
-    const other = await it.delegate('Another');
+    const other = await it.delegate('Another', 'sandbox');
     assert.deepEqual(await it.sandboxes(), [...before, other.workspace.id].sort());
     const looked = await it.use('bash', { command: 'ls hello/node_modules' }, other.id);
     assert.equal(looked.isError, true, 'it is no copy');
@@ -418,7 +418,7 @@ test('a chat stopped while a copy is made for it leaves no sandbox', { skip: !li
   await using it = await withRepo();
   const { api } = it.server;
   const before = await it.sandboxes();
-  it.calls.push([tool('make', 'delegate_task', { title: 'Stopped', task: 'Work', wait: true })]);
+  it.calls.push([tool('make', 'delegate_task', { title: 'Stopped', task: 'Work', isolation: 'sandbox', wait: true })]);
   await it.say('Go');
   await waitFor(async () => (await it.sandboxes()).length > before.length, Boolean, 60_000);
 
@@ -435,15 +435,16 @@ test('a chat stopped while a copy is made for it leaves no sandbox', { skip: !li
 });
 
 test(
-  "a subagent that only reads wakes its parent's sandbox, and makes none",
+  "a subagent works in its parent's sandbox, wakes it, and makes none",
   { skip: !live, timeout: 300_000 },
   async () => {
     await using it = await withRepo();
     const before = await it.sandboxes();
-    const scout = await it.delegate('Look around', 'shared_readonly');
-    assert.equal(scout.workspace.id, it.sandboxId);
+    const child = await it.delegate('Look around');
+    assert.equal(child.workspace.id, it.sandboxId);
     await pause(it.sandboxId);
-    assert.equal((await it.use('read', { path: 'hello/untracked' }, scout.id)).output.trim(), 'draft');
+    assert.equal(await it.sh('cat untracked && echo changed > untracked', child.id), 'draft');
+    assert.equal(await it.sh('cat untracked'), 'changed');
     assert.equal(await stateOf(it.sandboxId), 'running');
     assert.deepEqual(await it.sandboxes(), before);
   },

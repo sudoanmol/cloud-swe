@@ -101,7 +101,6 @@ for (const { provider, id, setting, host } of PROVIDERS) {
       from: { kind: 'person' },
       text: REQUEST,
       attachments: [],
-      notice: null,
     });
 
     const models = sessionModels({ modelKey: (asked) => (asked === provider ? key : undefined) }, () =>

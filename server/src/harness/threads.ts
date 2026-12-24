@@ -4,11 +4,10 @@ import type { z } from 'zod';
 
 import { decode, type StateDb } from '../db/state.ts';
 import type { Result } from '../lib/errors.ts';
-import type { Place } from '../sandboxes/room.ts';
 import { answers, type CallRef, messageText } from './entries.ts';
 import type { Input, Inputs } from './inputs.ts';
 import { type Delivered, type Ending, reportOf, type Said, Sender } from './said.ts';
-import type { SessionStore } from './session-store.ts';
+import { type SessionStore, SUBAGENT, WORKER } from './session-store.ts';
 import type { RunModel, Transcript } from './store.ts';
 
 // Chats that work together: an agent gives a task to a subagent, which is a chat of its own, and gets a report when it
@@ -34,10 +33,10 @@ export type Thread = {
 const MAIN = 'main';
 
 /**
- * The role of a subagent that has no sandbox of its own: it only reads, in its parent's. Its tools can change nothing
- * there (tools/registry.ts).
+ * How many subagents of a chat may be at work at once. They share its sandbox, which has 4 CPUs and 8 GB: a CPU and 2 GB
+ * for each, a guess at what a build or a test run needs.
  */
-export const SCOUT = 'scout';
+const MOST_SUBAGENTS = 4;
 
 export type Delivery = {
   id: number;
@@ -53,8 +52,8 @@ export type Delivery = {
 export type NewTask = {
   operationId: z.infer<typeof OperationId>;
   title: string;
-  /** Whether it only reads, in its parent's sandbox. */
-  isScout: boolean;
+  /** Whether it gets a sandbox of its own, rather than its parent's. */
+  hasOwnSandbox: boolean;
   text: string;
   /** Asked only for a new one. Throws when the call may not have it. */
   model: () => RunModel;
@@ -75,8 +74,6 @@ export type Threads = {
   arrived: (id: string) => void;
   /** Stops a chat's subagent. Part of the caller's write, but for the runs, which end a moment later. */
   stop: (id: string) => void;
-  /** Gives a chat's sandbox the keys that are due, if it is awake. */
-  resync: (id: string) => Promise<void>;
   /** Every value that nothing read from a chat may show. */
   secrets: (id: string) => string[];
 };
@@ -95,18 +92,6 @@ export function thread(db: StateDb, id: string): Thread | undefined {
   return row ? threadOf(row) : undefined;
 }
 
-export const isScout = ({ db, id }: SessionStore): boolean => thread(db, id)?.role === SCOUT;
-
-/** The sandbox a chat works in, which is its parent's for a scout. Undefined for one whose parent is gone. */
-export const sandboxOf = ({ db, id }: SessionStore): Place | undefined =>
-  db.sql
-    .query<Place, [string, string]>(
-      `SELECT its.id AS sessionId, its.record ->> '$.workspace.id' AS workspaceId FROM sessions
-       JOIN sessions AS its ON its.id = iif(sessions.role = ?, sessions.parent_session_id, sessions.id)
-       WHERE sessions.id = ?`,
-    )
-    .get(SCOUT, id) ?? undefined;
-
 /** A chat's own subagents, or those it made since a time, oldest first. */
 export const subagents = (db: StateDb, id: string, since = ''): Thread[] =>
   db.sql
@@ -116,6 +101,12 @@ export const subagents = (db: StateDb, id: string, since = ''): Thread[] =>
     )
     .all(id, since)
     .map(threadOf);
+
+/** The chats that work in the sandbox made for `id`: that one and the subagents that share it. */
+export const sharing = (db: StateDb, id: string): string[] => [
+  id,
+  ...subagents(db, id).flatMap((child) => (child.role === SUBAGENT ? [child.id] : [])),
+];
 
 /**
  * The chats an agent may see: its parent, its subagents, and every chat on the repository its person picked. This is the
@@ -229,12 +220,24 @@ export function silenced({ store, inputs }: Pick<Host, 'store' | 'inputs'>): str
   return undefined;
 }
 
+/** Throws when no other subagent may start to work in a chat's sandbox. */
+export function allowSubagent(db: StateDb, parent: string) {
+  const working = subagents(db, parent).filter(({ role, owesReport }) => role === SUBAGENT && owesReport);
+
+  if (working.length >= MOST_SUBAGENTS)
+    throw new Error(
+      `${MOST_SUBAGENTS} subagents are at work in your sandbox already. Wait for a report, or stop one first`,
+    );
+}
+
+/** Whether a call that runs again has sent its message already. */
+export const isSent = (db: StateDb, operationId: string): boolean =>
+  db.sql.query('SELECT 1 FROM thread_deliveries WHERE operation_id = ?').get(operationId) !== null;
+
 /** Puts a task or a message on its way, once per operation ID. A subagent owes its parent a report for either. */
 export function send(db: StateDb, message: Outgoing) {
   db.transaction(() => {
-    const isSent = db.sql.query('SELECT 1 FROM thread_deliveries WHERE operation_id = ?').get(message.operationId);
-
-    if (isSent) return;
+    if (isSent(db, message.operationId)) return;
     write(db, message);
     db.sql
       .query('UPDATE sessions SET owes_report = 1 WHERE id = ? AND parent_session_id = ?')
@@ -447,12 +450,17 @@ export const awaitWake = (db: StateDb, id: string, command: string, { entryId, c
     )
     .run(entryId, callId, id, command);
 
-/** Puts a new chat under the one whose agent made it. It sees the chats its parent sees, and can't push. */
-export function adopt(db: StateDb, id: string, parent: string, role: string) {
+/**
+ * Puts a new chat under the one whose agent made it. It sees the chats its parent sees. It works in its parent's sandbox,
+ * or with the role `WORKER` in one of its own, from which it can't push.
+ */
+export function adopt(db: StateDb, id: string, parent: string, role: typeof SUBAGENT | typeof WORKER) {
   db.sql
     .query(
-      `UPDATE sessions SET parent_session_id = up.id, role = ?3, push_allowed = 0, home_repo = up.home_repo
-       FROM (SELECT id, home_repo FROM sessions WHERE id = ?2) AS up WHERE sessions.id = ?1`,
+      `UPDATE sessions SET parent_session_id = up.id, role = ?3, push_allowed = ?3 <> '${WORKER}', home_repo = up.home_repo,
+         record = iif(?3 = '${SUBAGENT}', json_set(sessions.record, '$.workspace', json(up.workspace)), sessions.record)
+       FROM (SELECT id, home_repo, record -> '$.workspace' AS workspace FROM sessions WHERE id = ?2) AS up
+       WHERE sessions.id = ?1`,
     )
     .run(id, parent, role);
 }

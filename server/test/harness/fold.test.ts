@@ -13,8 +13,8 @@ import { runnerRig, says } from '../support/runner-rig.ts';
 const LONG = Array.from({ length: 400 }, (_, line) => `line ${line} of the output`).join('\n');
 
 /** A tool that answers with the text it is asked for, or with a long one. */
-const grep: Tool = {
-  name: 'grep',
+const search: Tool = {
+  name: 'web_search',
   description: 'Says it',
   parameters: { type: 'object', properties: {} },
   run: async ({ arguments: { say } }) => ({ output: typeof say === 'string' ? say : LONG }),
@@ -30,11 +30,11 @@ const resultsIn = ({ messages }: Context) =>
 
 /** A chat whose calls have run, and what the model is shown with the next message after a wait. */
 async function shownAfter(wait: number, calls: Call['arguments'][]) {
-  const rig = await runnerRig([grep]);
+  const rig = await runnerRig([search]);
   let shown: string[] = [];
 
   rig.answer(
-    ...calls.map((args, index) => says('', { id: `call-${index}`, name: 'grep', arguments: args })),
+    ...calls.map((args, index) => says('', { id: `call-${index}`, name: 'web_search', arguments: args })),
     says('Done'),
     (context) => {
       shown = resultsIn(context);
@@ -82,7 +82,7 @@ test('old output is folded once the provider has forgotten the chat, and the app
   await using _ = rig;
 
   assert.deepEqual(
-    shown.map((text) => text.startsWith('[Old grep output, folded]')),
+    shown.map((text) => text.startsWith('[Old web_search output, folded]')),
     [true, true, true, true, false, false, false, false],
   );
 
@@ -108,7 +108,7 @@ function chatOf(answers: Partial<ToolResult>[][]): Entry[] {
 
   return answers.flatMap((results) => {
     const entryId = ++id;
-    const calls = results.map(({ toolName = 'grep' }, index) => ({
+    const calls = results.map(({ toolName = 'web_search' }, index) => ({
       id: `call-${index}`,
       name: toolName,
       arguments: { path: 'a' },
@@ -122,7 +122,7 @@ function chatOf(answers: Partial<ToolResult>[][]): Entry[] {
         kind: 'tool_result' as const,
         call: { entryId, callId: `call-${index}` },
         result: {
-          toolName: 'grep',
+          toolName: 'web_search',
           content: [{ type: 'text' as const, text: LONG }],
           isError: false,
           diagnostics: [],
@@ -195,7 +195,7 @@ test('what came from a sandbox that is gone is read in full again, and never fol
   let shown: string[] = [];
 
   rig.answer(
-    ...different.map((args, index) => says('', { id: `new-${index}`, name: 'grep', arguments: args })),
+    ...different.map((args, index) => says('', { id: `new-${index}`, name: 'web_search', arguments: args })),
     says('Done'),
     (context) => {
       shown = resultsIn(context);
@@ -211,7 +211,7 @@ test('what came from a sandbox that is gone is read in full again, and never fol
 
   assert.ok(transcript.foldedAt(conversationId) > last);
   assert.deepEqual(
-    shown.map((text) => text.startsWith('[Old grep output, folded]')),
+    shown.map((text) => text.startsWith('[Old web_search output, folded]')),
     [...Array(8).fill(false), ...Array(4).fill(true), ...Array(4).fill(false)],
   );
 });

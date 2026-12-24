@@ -13,6 +13,7 @@ import { EnvironmentName } from '@cloud-swe/protocol/environments';
 import { z } from 'zod';
 
 import { decode, encode, type StateDb } from '../db/state.ts';
+import type { Place } from '../sandboxes/room.ts';
 import { noUsage } from './store.ts';
 
 export const StoredSession = z.object({
@@ -36,8 +37,8 @@ export const StoredSession = z.object({
 export type StoredSession = z.infer<typeof StoredSession>;
 
 // `cloning` names the git_clone call that registered it, until that call ends: when it runs again it then knows the
-// registration is its own. `start` is a subagent's: the branch its clone is on, the commit of its parent's it begins at, and
-// whether its parent had changes that weren't committed.
+// registration is its own. `start` is for a subagent with a sandbox of its own: the branch its clone is on, the commit of
+// its parent's it begins at, and whether its parent had changes that weren't committed.
 export const StoredRepo = z.object({
   url: z.string(),
   path: z.string(),
@@ -122,6 +123,19 @@ export type RewindOperation = z.infer<typeof RewindOperation>;
 type OperationKind = 'cancel' | 'rewind';
 type Column = 'record' | 'repos' | 'guidance' | 'activity' | 'sandbox_sync' | 'pending_notice';
 
+/** The role of a chat that another made, and that works in the sandbox of that one, its parent. */
+export const SUBAGENT = 'subagent';
+
+/** The role of a chat that another made, with a sandbox of its own. */
+export const WORKER = 'worker';
+
+/** The chat a sandbox was made for, given one that works in it. */
+const OWNER = `(SELECT iif(role = '${SUBAGENT}', parent_session_id, id) FROM sessions WHERE id = ?)`;
+
+// What is known of a sandbox is kept once, with the chat it was made for.
+const OF_SANDBOX = new Set<Column>(['repos', 'guidance', 'sandbox_sync']);
+const rowOf = (name: Column) => (OF_SANDBOX.has(name) ? OWNER : '?');
+
 /** The session archived, keeping the first time on a repeat, or unarchived. */
 const withArchive = (session: StoredSession, archived: boolean): StoredSession => ({
   ...session,
@@ -147,13 +161,13 @@ export class SessionStore {
 
   private column(name: Column): string | null | undefined {
     return this.db.sql
-      .query<{ value: string | null }, [string]>(`SELECT ${name} AS value FROM sessions WHERE id = ?`)
+      .query<{ value: string | null }, [string]>(`SELECT ${name} AS value FROM sessions WHERE id = ${rowOf(name)}`)
       .get(this.id)?.value;
   }
 
-  /** Writes to the session's row. One whose session was deleted meanwhile writes nothing. */
+  /** Writes to the session's row, or to that of its sandbox. One whose session was deleted meanwhile writes nothing. */
   private setColumn(name: Column, value: string | null) {
-    this.db.sql.query(`UPDATE sessions SET ${name} = ? WHERE id = ?`).run(value, this.id);
+    this.db.sql.query(`UPDATE sessions SET ${name} = ? WHERE id = ${rowOf(name)}`).run(value, this.id);
   }
 
   /** Undefined for a session that was never set up, or has been deleted. */
@@ -171,9 +185,23 @@ export class SessionStore {
     return session;
   }
 
-  /** Whether its sandbox may change anything on GitHub. A subagent's may not: its commits go to the chat that made it. */
+  /**
+   * Whether its sandbox may change anything on GitHub. That of a subagent's own may not: its commits go to the chat that
+   * made it.
+   */
   mayPush(): boolean {
-    return this.db.sql.query('SELECT 1 FROM sessions WHERE id = ? AND push_allowed = 1').get(this.id) !== null;
+    return this.db.sql.query(`SELECT 1 FROM sessions WHERE id = ${OWNER} AND push_allowed = 1`).get(this.id) !== null;
+  }
+
+  /** The sandbox the session works in. Undefined for one that worked in its parent's, once that chat is gone. */
+  place(): Place | undefined {
+    return (
+      this.db.sql
+        .query<Place, [string]>(
+          `SELECT id AS sessionId, record ->> '$.workspace.id' AS workspaceId FROM sessions WHERE id = ${OWNER}`,
+        )
+        .get(this.id) ?? undefined
+    );
   }
 
   /** The session's first write: from here on it exists, is listed, and has the repository it was created with. */
@@ -266,7 +294,7 @@ export class SessionStore {
     this.setColumn('sandbox_sync', json);
   }
 
-  /** Takes the notice for the next message, set when the session's sandbox is replaced. */
+  /** Takes the notice for the model's next request, set when the session's sandbox is replaced. */
   takeNotice(): string | null {
     const notice = this.column('pending_notice') ?? null;
     if (notice !== null) this.setColumn('pending_notice', null);
@@ -294,8 +322,6 @@ export class SessionStore {
     this.transaction(() => {
       const session = this.requireSession();
 
-      // A concurrent message may have bound it already, and its notice may be delivered by now. Bind once.
-      if (session.workspace.id === workspaceId) return;
       const { sql } = this.db;
       const newest = sql.query<{ id: number }, [string]>('SELECT max(id) AS id FROM entries WHERE session_id = ?');
       const after = newest.get(this.id)?.id ?? 0;

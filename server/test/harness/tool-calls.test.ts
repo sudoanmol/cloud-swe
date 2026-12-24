@@ -135,22 +135,6 @@ test('an error that repeats a large argument is cut', async () => {
   assert.ok(result?.isError && result.said.length <= 4096, String(result?.said.length));
 });
 
-test('what the server had to say with a withdrawn message still reaches the model', async () => {
-  const { tool, started } = waiting('wait');
-  await using rig = await runnerRig([tool]);
-  rig.answer(says('Waiting', call('wait', { label: 'a' })), says('Done'));
-  const { runId } = rig.send();
-  await waitFor(() => started.length === 1, Boolean);
-  rig.send('Later', 'Your sandbox is a new one');
-  await rig.stop(runId);
-
-  const notices = rig.transcript
-    .entries(rig.conversationId)
-    .flatMap((entry) => (entry.kind === 'notice' ? [entry.notice.text] : []));
-
-  assert.deepEqual(notices, ['Your sandbox is a new one']);
-});
-
 test('a schema says which numbers fit, and nothing about the ones any number fits', () => {
   const { parameters } = defineTool({
     name: 'count',

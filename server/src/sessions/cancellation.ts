@@ -90,12 +90,10 @@ export function admitCancellation(
     store.saveCancellation(conversation, operation);
     inputs.settle(queued, 'cancelled');
 
-    // The agent still needs a withdrawn answer or outcome, and what the server had to tell it, but must not start again
-    // for them.
+    // The agent still needs a withdrawn answer or outcome, but must not start again for it.
     for (const input of queued)
-      for (const kept of [input.notice, isPersons(input) ? null : asRead(input)])
-        if (kept !== null)
-          transcript.append(conversation, { kind: 'notice', notice: { text: kept, source: 'withdrawn' } });
+      if (!isPersons(input))
+        transcript.append(conversation, { kind: 'notice', notice: { text: asRead(input), source: 'withdrawn' } });
 
     if (scope.length > queued.length) dismissWork(host);
 

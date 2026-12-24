@@ -11,10 +11,12 @@ import type { CallRef } from './entries.ts';
 import { findInHistory, newestHistory, readEntry } from './history.ts';
 import { Inputs } from './inputs.ts';
 import { asRead, fromAgent, named } from './said.ts';
-import { SessionStore } from './session-store.ts';
+import { SessionStore, SUBAGENT } from './session-store.ts';
 import { type RunModel, Transcript } from './store.ts';
 import {
+  allowSubagent,
   firstReport,
+  isSent,
   isSubagent,
   sees,
   send,
@@ -82,34 +84,36 @@ async function awaitReport(host: ToolHost, child: string, signal: AbortSignal): 
   }
 }
 
-const SCOUTS = `With \`isolation\` \`shared_readonly\` it starts at once and looks at your sandbox as it is, uncommitted changes included, but only with \`read\`, \`grep\`, \`glob\` and the web: it changes nothing and runs nothing. Use that to find something out, or for a review, for which you first write the diff to a file.`;
-const WORKERS = `With \`sandbox\` it can work as you do, in a sandbox of its own that starts from your last commit in your base repository. It doesn't get changes in your repositories that you haven't committed, so commit first what it needs, and take its commits with \`pull_subagent_commits\`.`;
-
 const delegateTool = (host: ToolHost) =>
   defineTool({
     name: 'delegate_task',
-    description: `Give a task to a subagent: an agent like you, in a session of its own. ${WORKERS} ${SCOUTS} Use one for a piece of work that stands on its own and takes many steps, or for several at once. Do small things yourself: a subagent costs a whole conversation, and knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report.
+    description: `Give a task to a subagent: an agent like you, with a session of its own, that works in your sandbox with your tools. It finds your files as they are now, committed or not, and what it changes there is there for you at once. Use one for a piece of work that stands on its own and takes many steps, such as a search through much code, a review or a change, or for several at once. Do small things yourself: a subagent costs a whole conversation, and knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report. When it should change nothing, as in a search or a review, say so.
+
+When several change files at once, give each a Git worktree: make it with \`git worktree add\`, name its folder in the task, and merge its branch once it is done. Otherwise your own folder will do. Pushing stays with you, unless the task says otherwise.
+
+With \`isolation\` \`sandbox\` it gets a sandbox of its own instead, for work that needs a machine to itself. That one starts from your last commit in your base repository, without the changes you haven't committed. Take its commits with \`pull_subagent_commits\`: it can't push.
 
 It works beside you and its report comes to you as a message, also after you ended your turn, so don't wait or ask for it. With \`wait\` this call returns the report instead. Read its state with \`task_status\`.`,
     parameters: z.object({
       title: SessionTitle.describe('A few words that name the task'),
       task: z.string().trim().min(1).max(50_000),
-      isolation: z.enum(['sandbox', 'shared_readonly']).default('sandbox'),
+      isolation: z
+        .enum(['shared', 'sandbox'])
+        .default('shared')
+        .describe('Whether it works in your sandbox or in one of its own'),
       wait: z.boolean().default(false).describe('Return only when it is done, with its report'),
       model: z.string().optional().describe('Model ID, when the user asked for another than yours'),
       effort: ThinkingEffort.optional(),
     }),
     replay: 'safe',
     async execute({ title, task, isolation, wait, ...asked }, { ref, signal }) {
-      const operationId = operationOf('task', ref);
-      const call = wait ? ref : null;
       const made = await host.threads.delegate(host.store.id, {
-        operationId,
+        operationId: operationOf('task', ref),
         title,
-        isScout: isolation === 'shared_readonly',
+        hasOwnSandbox: isolation === 'sandbox',
         text: task,
         model: () => modelFor(host, asked),
-        call,
+        call: wait ? ref : null,
         signal,
       });
 
@@ -133,7 +137,7 @@ export function ownSubagent({ store }: ToolHost, id: string): Thread {
 }
 
 /** Where a subagent's task stands, what it said last and what it has cost. */
-function status(host: ToolHost, { id, role, owesReport }: Thread): string {
+function status(host: ToolHost, { id, owesReport }: Thread): string {
   const { db } = host.store;
   const store = new SessionStore(db, id);
   const transcript = new Transcript(db, id, () => []);
@@ -146,7 +150,7 @@ function status(host: ToolHost, { id, role, owesReport }: Thread): string {
   const said = store.activity().preview;
 
   return [
-    `${id} ("${title}"), ${role}: ${state}`,
+    `${id} ("${title}"): ${state}`,
     `Cost so far: $${cost.total.toFixed(2)}, ${totalTokens} tokens`,
     ...(said ? [`Last message: ${said}`] : []),
   ].join('\n');
@@ -168,7 +172,7 @@ const taskTools = (host: ToolHost) => [
   defineTool({
     name: 'task_cancel',
     description:
-      'Stop a subagent. It keeps its session and its work, sends no report, and goes on if you send it a message.',
+      'Stop a subagent and its commands. It keeps its session and its work, sends no report, and goes on if you send it a message.',
     parameters: z.object({ session: SessionId }),
     replay: 'safe',
     execute({ session }) {
@@ -255,6 +259,9 @@ export const threadTools = (host: Pick<ToolHost, 'store' | 'transcript' | 'threa
       if (new SessionStore(db, session).session()?.archivedAt) throw new Error('The user has archived that session');
       allowSending(host);
       const operationId = operationOf('message', ref);
+      const to = thread(db, session);
+      const startsHere = to?.parent === id && to.role === SUBAGENT && !to.owesReport;
+      if (startsHere && !isSent(db, operationId)) allowSubagent(db, id);
       send(db, { operationId, from: id, to: session, mode, said: fromAgent(db, id, message), call: null });
       host.threads.arrived(session);
 

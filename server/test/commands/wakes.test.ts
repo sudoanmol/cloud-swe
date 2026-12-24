@@ -39,7 +39,6 @@ function chat() {
       ...sender,
       text: 'Words',
       attachments: [],
-      notice: null,
       hops,
     });
 

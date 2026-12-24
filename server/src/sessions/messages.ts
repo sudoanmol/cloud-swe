@@ -100,7 +100,6 @@ export function admitMessage(
       ...sender,
       text,
       attachments: images,
-      notice: store.takeNotice(),
       hops: delivery?.hops,
     });
 

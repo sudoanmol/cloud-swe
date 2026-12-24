@@ -29,8 +29,6 @@ const READ_ON = 'mcp_call with read:';
 // tool said is only here, such as the number of a ticket that an MCP tool made, so it stays whole unless it says itself
 // where the rest is.
 const ASKED_AGAIN = new Set([
-  'grep',
-  'glob',
   'web_search',
   'web_fetch',
   'mcp_search',

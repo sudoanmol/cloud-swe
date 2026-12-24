@@ -4,7 +4,6 @@ import type { z } from 'zod';
 import { backgroundProjection } from '../commands/background.ts';
 import { secretRequests } from '../environments/secret-requests.ts';
 import type { StoredActivity } from '../harness/session-store.ts';
-import { sandboxOf } from '../harness/threads.ts';
 import { cutText } from '../lib/text.ts';
 import type { WorkspaceState } from '../sandboxes/provider.ts';
 import { questionProjection } from '../tools/questions.ts';
@@ -41,7 +40,7 @@ export function sessionProjection(host: RunHost, workspace: WorkspaceState): Ses
     id: saved.id,
     title: saved.title,
     activeConversationId: String(conversationId),
-    workspace: { id: sandboxOf(store)?.workspaceId ?? saved.workspace.id, state: workspace },
+    workspace: { id: store.place()?.workspaceId ?? saved.workspace.id, state: workspace },
     environment: saved.environment,
     archivedAt: saved.archivedAt,
     createdAt: saved.createdAt,

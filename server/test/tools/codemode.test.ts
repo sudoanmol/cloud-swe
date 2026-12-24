@@ -230,7 +230,7 @@ test('a report a script asked for and did not wait for comes as a message instea
     async execute({ title, task, wait }, { ref, signal }) {
       if (task !== 'Never ends') return { output: `Report of ${title}: ${wait}` };
       const { store } = chat;
-      const said = taskFrom(store.db, store.id, { text: task, isScout: false });
+      const said = taskFrom(store.db, store.id, { text: task, hasOwnSandbox: false });
       send(store.db, { operationId, from: store.id, to: child.id, mode: 'steer', said, call: ref });
 
       return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));

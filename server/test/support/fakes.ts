@@ -29,7 +29,6 @@ export const noThreads: Threads = {
   delegate: () => Promise.reject(new Error('No other chats')),
   arrived: () => {},
   stop: () => {},
-  resync: () => Promise.resolve(),
   secrets: () => [],
 };
 

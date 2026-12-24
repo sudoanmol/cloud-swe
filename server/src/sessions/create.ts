@@ -16,9 +16,9 @@ import { type Base, saveBundle, startInCopy } from '../git/handover.ts';
 import { subagentBranch } from '../git/repos.ts';
 import { Inputs } from '../harness/inputs.ts';
 import { taskFrom } from '../harness/said.ts';
-import { SessionStore, type StoredRepos } from '../harness/session-store.ts';
+import { SessionStore, type StoredRepos, SUBAGENT, WORKER } from '../harness/session-store.ts';
 import { Transcript } from '../harness/store.ts';
-import { adopt, type Delegated, type NewTask, SCOUT, send, silenced, subagents } from '../harness/threads.ts';
+import { adopt, allowSubagent, type Delegated, type NewTask, send, silenced } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
 import { deterministicUuid } from '../lib/ids.ts';
@@ -35,9 +35,6 @@ import {
   writeCreation,
 } from '../sandboxes/store.ts';
 import type { Services } from '../services.ts';
-
-// How many of a chat's scouts may be at work at once. They take no sandbox, so no other limit holds them.
-const MOST_SCOUTS = 8;
 
 type Admitted = { creation: SessionCreation; replay: boolean };
 
@@ -172,15 +169,12 @@ async function copyFor(
 }
 
 /** Throws when the agent may not make this subagent now. */
-function allow(above: SessionStore, isAScout: boolean) {
+function allow(above: SessionStore, { hasOwnSandbox }: NewTask) {
   const { db, id } = above;
   const why = silenced({ store: above, inputs: new Inputs(db, id, new Transcript(db, id, () => [])) });
 
   if (why) throw new Error(why);
-  const scouts = subagents(db, id).filter(({ role, owesReport }) => role === SCOUT && owesReport);
-
-  if (isAScout && scouts.length >= MOST_SCOUTS)
-    throw new Error(`${MOST_SCOUTS} subagents are reading in your sandbox already. Wait for a report first`);
+  if (!hasOwnSandbox) allowSubagent(db, id);
 }
 
 /** What a subagent is created with: its parent's environment, template and base repository. */
@@ -200,45 +194,49 @@ function requestFor(above: SessionStore, { operationId, model }: NewTask): Creat
   };
 }
 
+/** What a new subagent with a sandbox of its own finds in it. The clones of its parent's are in a copy. */
+function groundRepos(above: SessionStore, { request, sessionId }: SessionCreation, title: string, ground: Ground) {
+  const { base, copy } = ground;
+  const { baseUrl, repos } = above.repos();
+  const branch = subagentBranch(title, sessionId);
+  const start = { branch, commit: base?.commit, isPartial: base?.isPartial ?? false };
+
+  if (!copy) return initialRepos(request.repo, start);
+
+  const found = repos
+    .filter(({ cloning }) => cloning === undefined)
+    .map(({ url, path }) => ({ url, path, ...(url === baseUrl && { start }) }));
+
+  return { baseUrl, repos: found };
+}
+
 /** Writes a subagent as one write: its creation, its row under its parent, what it starts from and its task. */
-function writeSubagent(
-  { db, env }: Services,
-  above: SessionStore,
-  task: NewTask,
-  { base, copy }: Ground,
-): Result<Admitted> {
-  const { operationId, title, isScout, call } = task;
+function writeSubagent({ db, env }: Services, above: SessionStore, task: NewTask, ground: Ground): Result<Admitted> {
+  const { operationId, title, hasOwnSandbox, call } = task;
+  const { base, copy } = ground;
   const parent = above.id;
 
   const created = admitCreation(db, env, requestFor(above, task), {
-    provider: isScout ? null : (copy?.provider ?? env.WORKSPACE_BACKEND),
+    provider: hasOwnSandbox ? (copy?.provider ?? env.WORKSPACE_BACKEND) : null,
     ids: copy && { sessionId: copy.sessionId, workspaceId: copy.id },
   });
 
   if (!created.ok) return created;
   // Looked at before as well, but much can happen while a sandbox is copied. This undoes the creation too.
-  allow(above, isScout);
+  allow(above, task);
   const { creation } = created.value;
   const id = creation.sessionId;
   const store = new SessionStore(db, id);
-  // The clones of its parent's are in the sandbox it reads, or in its copy.
-  const hasClones = isScout || copy !== undefined;
-  const { baseUrl, repos } = above.repos();
-  const start = { branch: subagentBranch(title, id), commit: base?.commit, isPartial: base?.isPartial ?? false };
+  const repos = hasOwnSandbox ? groundRepos(above, creation, title, ground) : initialRepos(undefined);
+  setUpSession({ store, transcript: new Transcript(db, id, () => []) }, creation, { title, repos });
 
-  const found = repos
-    .filter(({ cloning }) => cloning === undefined)
-    .map(({ url, path }) => ({ url, path, ...(url === baseUrl && !isScout && { start }) }));
+  if (copy) {
+    for (const [path, known] of Object.entries(above.guidance())) store.saveGuidance(path, known);
+    adoptWorkspace(db, copy);
+  }
 
-  setUpSession({ store, transcript: new Transcript(db, id, () => []) }, creation, {
-    title,
-    repos: hasClones ? { baseUrl, repos: found } : initialRepos(creation.request.repo, start),
-  });
-
-  if (hasClones) for (const [path, known] of Object.entries(above.guidance())) store.saveGuidance(path, known);
-  if (copy) adoptWorkspace(db, copy);
   if (base?.bundle) saveBundle(db, id, base.bundle);
-  adopt(db, id, parent, isScout ? SCOUT : 'worker');
+  adopt(db, id, parent, hasOwnSandbox ? WORKER : SUBAGENT);
   send(db, { operationId, from: parent, to: id, mode: 'followUp', said: taskFrom(db, parent, task), call });
 
   return created;
@@ -246,8 +244,9 @@ function writeSubagent(
 
 /**
  * Makes a subagent of `parent` with its task, or finds the one its operation ID already made. It is a session like any
- * other. A scout has no sandbox. Any other gets one under the same cap as a person's chat: a copy of its parent's where
- * its provider makes copies, and else a new one with a clone. `packBase` gives the commits it starts from.
+ * other, and works in its parent's sandbox. With one of its own it falls under the same cap as a person's chat: a copy
+ * of its parent's where its provider makes copies, and else a new one with a clone. `packBase` gives the commits it
+ * starts from then.
  */
 export async function createSubagent(
   services: Services,
@@ -261,10 +260,10 @@ export async function createSubagent(
 
   // The call runs again. What the subagent was made with may have changed since.
   if (made) return made.deleted ? failure('session_not_found') : launch(db, sessions, made.creation);
-  allow(above, task.isScout);
+  allow(above, task);
   const ground: Ground = {};
 
-  if (!task.isScout) {
+  if (task.hasOwnSandbox) {
     const provider = workspaces.copiesAt(above.requireSession().workspace.id) ?? env.WORKSPACE_BACKEND;
 
     // Before the parent's sandbox is woken for it. The admission below looks again.
