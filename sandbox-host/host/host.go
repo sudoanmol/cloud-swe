@@ -413,9 +413,14 @@ func (h *host) boot(ctx context.Context, b *box, p place, r record, vm json.RawM
 	return nil
 }
 
+// mayStart says what is wrong with this server as a whole, so that no sandbox may start.
+func (h *host) mayStart(ctx context.Context) error {
+	return errors.Join(h.config.checkKernel(), checkFirewall(ctx))
+}
+
 // launch starts an empty VM process on a place where none is left.
 func (h *host) launch(ctx context.Context, p place) error {
-	if err := errors.Join(h.config.checkKernel(), checkFirewall(ctx)); err != nil {
+	if err := h.mayStart(ctx); err != nil {
 		return err
 	}
 	if err := p.stopUnit(ctx); err != nil {

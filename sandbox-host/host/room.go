@@ -81,8 +81,12 @@ type offer struct{ taken atomic.Bool }
 
 func (o *offer) take() bool { return o.taken.CompareAndSwap(false, true) }
 
-// admit makes room for one more sandbox and records its start, as one decision. It fails with errNoMemory.
+// admit makes room for one more sandbox and records its start, as one decision. It fails with errNoMemory. A server that
+// may start none says so first: once a start is recorded, the sandbox's image is used.
 func (h *host) admit(o *offer, held int64, record func() error) error {
+	if err := h.mayStart(context.Background()); err != nil {
+		return err
+	}
 	// Go serves the ones that wait here in turn.
 	h.deciding.Lock()
 	defer h.deciding.Unlock()
