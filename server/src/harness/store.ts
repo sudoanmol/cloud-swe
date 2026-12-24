@@ -210,7 +210,7 @@ export class Transcript {
     });
   }
 
-  /** The newest answer when old output of the conversation was last folded, or 0. */
+  /** The newest entry when what the model reads of the conversation's old output last changed, or 0. */
   foldedAt(conversation: number): number {
     const row = this.#db.sql
       .query<{ at: number }, [number, string]>(

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { WorkspaceId } from '@cloud-swe/protocol';
 import type { Context } from '@earendil-works/pi-ai';
 
 import type { Entry, ToolResult } from '../../src/harness/entries.ts';
@@ -132,7 +133,7 @@ function chatOf(answers: Partial<ToolResult>[][]): Entry[] {
   });
 }
 
-const folding = { model: 'some-model', now: 0, warmedAt: 0, isCold: true };
+const folding = { model: 'some-model', now: 0, warmedAt: 0, isCold: true, replacedAfter: 0 };
 
 test('results the model has not read yet are never folded', () => {
   const chat = chatOf([[{}, {}, {}], Array(10).fill({})]);
@@ -175,6 +176,41 @@ test('a fold keeps what the agent is not given again, and says where the rest is
   );
   assert.match(folds[0]?.text ?? '', /mcp_call with read: \{"id": 7, "offset": 5\}/);
   assert.match(folds[1]?.text ?? '', /^\[Old bash output, folded\. All of it: \/tmp\/some\.log\]/);
+});
+
+test('what came from a sandbox that is gone is read in full again, and never folded', async () => {
+  const { rig } = await shownAfter(6 * 60_000, different);
+  await using _ = rig;
+  const { store, transcript, conversationId } = rig;
+  const isFolded = () => transcript.context(conversationId).map((entry) => 'folded' in entry);
+  assert.ok(isFolded().includes(true));
+
+  store.rebindWorkspace(WorkspaceId.parse(crypto.randomUUID()), 'It is a new, empty sandbox');
+  assert.ok(!isFolded().includes(true));
+
+  const last = transcript.newest(conversationId, 'assistant')?.id ?? 0;
+  let shown: string[] = [];
+
+  rig.answer(
+    ...different.map((args, index) => says('', { id: `new-${index}`, name: 'echo', arguments: args })),
+    says('Done'),
+    (context) => {
+      shown = resultsIn(context);
+
+      return says('Done again');
+    },
+  );
+  rig.send();
+  await rig.idle();
+  await rig.pass(6 * 60_000);
+  rig.send();
+  await rig.idle();
+
+  assert.ok(transcript.foldedAt(conversationId) > last);
+  assert.deepEqual(
+    shown.map((text) => text.startsWith('[Old echo output, folded]')),
+    [...Array(8).fill(false), ...Array(4).fill(true), ...Array(4).fill(false)],
+  );
 });
 
 test('a chat that goes back remembers that it was folded', async () => {

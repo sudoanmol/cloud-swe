@@ -377,6 +377,7 @@ export class Runner {
         warmedAt: this.#lastRequest?.usedAt ?? 0,
         // It would be summarized otherwise.
         isCold: isTooLong(entries),
+        replacedAfter: store.requireSession().workspace.after,
       });
 
       if (folds.length > 0) transcript.fold(conversation, folds);

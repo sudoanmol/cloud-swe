@@ -107,6 +107,8 @@ type State = {
   warmedAt: number;
   /** Whether the context will be written to the cache again in any case. */
   isCold: boolean;
+  /** The newest entry from before the chat's sandbox was replaced, or 0. */
+  replacedAfter: number;
 };
 
 /** Whether the provider still has the context in its cache, as far as one can tell. */
@@ -121,15 +123,17 @@ function isCacheCold(entries: readonly Entry[], model: string, now: number, warm
 
 /**
  * What must stay as it is: a skill, which is instructions, an `AGENTS.md` the agent read itself, which it isn't given
- * again, and an answer's own results, which the model hasn't read yet.
+ * again, an answer's own results, which the model hasn't read yet, and what came from a sandbox that is gone, whose files
+ * nobody can read again.
  */
-const mustStay = ({ call, result }: ResultEntry, newest: number | undefined) =>
+const mustStay = ({ id, call, result }: ResultEntry, newest: number | undefined, replacedAfter: number) =>
+  id <= replacedAfter ||
   result.toolName === 'skill' ||
   call.entryId === newest ||
   (result.instructions ?? []).some(({ text }) => text === undefined);
 
 /** The results to fold now: none while the provider has the context in its cache, or when that saves too little. */
-export function foldsDue(entries: readonly Entry[], { model, now, warmedAt, isCold }: State): Fold[] {
+export function foldsDue(entries: readonly Entry[], { model, now, warmedAt, isCold, replacedAfter }: State): Fold[] {
   if (!isCold && !isCacheCold(entries, model, now, warmedAt)) return [];
 
   const calls = callsOf(entries);
@@ -139,7 +143,7 @@ export function foldsDue(entries: readonly Entry[], { model, now, warmedAt, isCo
     .filter(isResult)
     .slice(0, -KEEP_NEWEST)
     .flatMap((entry) => {
-      if (entry.folded !== undefined || mustStay(entry, newest) || !isLong(entry)) return [];
+      if (entry.folded !== undefined || mustStay(entry, newest, replacedAfter) || !isLong(entry)) return [];
       const text = foldOf(entry, calls.get(callKey(entry.call)));
 
       if (text === undefined) return [];
