@@ -10,7 +10,8 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 - **Chats run on API keys, with a harness of our own** (2026-11-01, 2026-12-23). Anthropic's terms bar developers from storing or passing on subscription tokens, and code in a sandbox could read one. So no Claude credential goes near it.
 - **No cap on a chat** (2026-10-30). No limit on tokens, turns or time, and `bash` has no default timeout. `MAX_SANDBOXES` is the only enforced limit.
 - **A chat may have no repository, or several** (2026-10-29). The base repository is context, not the only checkout allowed.
-- **A native SwiftUI iPhone app** (2026-11-03). One user on one platform, so cross-platform buys nothing.
+- **The iPhone app will be rewritten in Expo, and a web client comes too** (2026-12-24): "Shared types yes. Plus I will be building a web client too. Plus agents can use android on Linux to test the app for cloud-swe." So the protocol gets two TypeScript clients, and holds nothing that only Swift needs. It gets the care now: every new state, action and error has a schema, a sample and a line in its docs, also when no screen uses it.
+- **Until then the Swift app only gets what keeps it working** (2026-12-24): "They don't really need to polish it or make it work because it's going to get rewritten in a better way anyway. So just focus on the back end". It builds, reads the protocol and passes its tests, and a new state shows as the nearest one it has. What a change does is tested through the API.
 - **No preview deployments** (2026-11-16). Pull requests run checks only, and `main` is the only long-lived branch (2026-11-28).
 
 ## Where it runs
