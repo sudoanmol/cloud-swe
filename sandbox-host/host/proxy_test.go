@@ -21,6 +21,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -242,7 +243,7 @@ func TestWhatOneSandboxCanTake(t *testing.T) {
 			conn.Close()
 		}
 	}()
-	for range maxConns + 1 {
+	for range most.conns + 1 {
 		conn, err := net.Dial("tcp4", b.address)
 		must(t, err)
 		conns = append(conns, conn)
@@ -284,7 +285,7 @@ func TestWhatOneSandboxCanTake(t *testing.T) {
 
 // One connection carries many requests, so these are counted too.
 func TestOpenRequestsHaveAnEnd(t *testing.T) {
-	arrived, end := make(chan struct{}, maxRequests), make(chan struct{})
+	arrived, end := make(chan struct{}, most.requests), make(chan struct{})
 	b := newBench(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/held" {
 			arrived <- struct{}{}
@@ -293,10 +294,10 @@ func TestOpenRequestsHaveAnEnd(t *testing.T) {
 	}))
 	release := sync.OnceFunc(func() { close(end) })
 	t.Cleanup(release)
+	// 0 is a request that was cut off.
 	get := func(client *http.Client, path string) int {
 		response, err := client.Get("https://api.test" + path)
 		if err != nil {
-			t.Error(err)
 			return 0
 		}
 		response.Body.Close()
@@ -307,32 +308,92 @@ func TestOpenRequestsHaveAnEnd(t *testing.T) {
 		client := b.client(b.ours, true)
 		client.Timeout = time.Minute
 		// It has a connection now. Without one, each of many requests at once would open its own.
-		get(client, "/")
+		if code := get(client, "/"); code != http.StatusOK {
+			t.Fatalf("the first request: %d", code)
+		}
 		clients = append(clients, client)
 	}
 	var open sync.WaitGroup
-	for n := range maxRequests {
+	for n := range most.requests {
 		open.Go(func() {
 			if code := get(clients[n%len(clients)], "/held"); code != http.StatusOK {
-				t.Errorf("one of the first %d requests: %d", maxRequests, code)
+				t.Errorf("one of the first %d requests: %d", most.requests, code)
 			}
 		})
 	}
 	late := time.After(time.Minute)
-	for n := range maxRequests {
+	for n := range most.requests {
 		select {
 		case <-arrived:
 		case <-late:
-			t.Fatalf("%d of %d requests arrived", n, maxRequests)
+			t.Fatalf("%d of %d requests arrived", n, most.requests)
 		}
 	}
-	if code := get(clients[0], "/"); code != http.StatusServiceUnavailable {
+	if code := get(clients[0], "/"); code != 0 {
 		t.Errorf("one more request: %d", code)
 	}
 	release()
 	open.Wait()
 	if code := get(clients[0], "/"); code != http.StatusOK {
 		t.Errorf("a request after the others ended: %d", code)
+	}
+}
+
+// What a sandbox doesn't read is held here, and all of them share this memory.
+func TestUnreadAnswersTakeLittleMemory(t *testing.T) {
+	b := newBench(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.CopyN(w, zeros{}, 8<<20)
+	}))
+	inUse := func() int64 {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return int64(m.HeapAlloc)
+	}
+	before := inUse()
+	client := b.client(b.ours, true)
+	// As little as HTTP/2 lets it take.
+	client.Transport.(*http.Transport).HTTP2 = &http.HTTP2Config{MaxReceiveBufferPerStream: 64 << 10}
+	for range 100 {
+		response, err := client.Get("https://api.test/")
+		must(t, err)
+		defer response.Body.Close()
+	}
+	// The answers go on arriving for a moment. The client and the far server are in this process too.
+	most := int64(0)
+	for range 20 {
+		time.Sleep(100 * time.Millisecond)
+		most = max(most, inUse()-before)
+	}
+	if most > 200<<20 {
+		t.Errorf("100 unread answers take %d MB", most>>20)
+	}
+}
+
+func TestAllSandboxesShareTheProxy(t *testing.T) {
+	book := newRuleBook(nil)
+	asked := map[string][]load{}
+	for n := range 20 {
+		id := fmt.Sprint(n)
+		for range most.requests + 1 {
+			if given, ok := book.ask(id); ok {
+				asked[id] = append(asked[id], given)
+			}
+		}
+		if n == 0 && (len(asked[id]) != most.requests || book.all.large != most.large) {
+			t.Errorf("one sandbox has %d requests open, %d of them large", len(asked[id]), book.all.large)
+		}
+	}
+	if book.all != (load{requests: mostAll.requests, large: mostAll.large}) {
+		t.Errorf("all of them have %+v open", book.all)
+	}
+	for id, given := range asked {
+		for _, one := range given {
+			book.answered(id, one)
+		}
+	}
+	if book.all != (load{}) || len(book.loads) != 0 {
+		t.Errorf("%+v is left, of %d sandboxes", book.all, len(book.loads))
 	}
 }
 

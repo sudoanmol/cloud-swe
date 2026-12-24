@@ -48,25 +48,35 @@ func loses(old, next map[string]string) bool {
 	return false
 }
 
-// A ruleBook holds every sandbox's current rules and its open connections, so that a change reaches both at once.
+// A load is what sandboxes have open at the proxy.
+type load struct {
+	// With the connections whose host isn't known yet.
+	conns int
+	// Requests that have no whole answer yet. One HTTP/2 connection carries many.
+	requests int
+	// Those of them that may hold much of their answer (proxy.transport).
+	large int
+}
+
+// What one sandbox may have open, and all of them together. An open request holds up to 0.9 MB: 256 KB of its answer and as
+// much of its body, 512 KB on the way out, and its headers. A large one holds 4 MB, and a connection under 0.1 MB. So all
+// of it stays under 3 GB, and the service may take 4 (../deploy/cswe-host.service).
+var (
+	most    = load{conns: 1000, requests: 250, large: 16}
+	mostAll = load{conns: 8000, requests: 2000, large: 128}
+)
+
+// A ruleBook holds every sandbox's current rules and what it has open, so that a change reaches both at once.
 type ruleBook struct {
 	mu    sync.Mutex
 	rules map[string]rules
 	conns map[string]map[net.Conn]string
-	// The connections of each sandbox, with those whose host isn't known yet.
-	count map[string]int
-	// The requests of each sandbox that have no whole answer yet. One HTTP/2 connection carries many.
-	requests map[string]int
+	loads map[string]*load
+	all   load
 }
 
-// A browser or a package manager opens far fewer. All sandboxes share the memory that these take.
-const (
-	maxConns    = 1000
-	maxRequests = 1000
-)
-
 func newRuleBook(saved map[string]rules) *ruleBook {
-	return &ruleBook{rules: saved, conns: map[string]map[net.Conn]string{}, count: map[string]int{}, requests: map[string]int{}}
+	return &ruleBook{rules: saved, conns: map[string]map[net.Conn]string{}, loads: map[string]*load{}}
 }
 
 func (b *ruleBook) find(sandbox, host string) map[string]string {
@@ -75,14 +85,39 @@ func (b *ruleBook) find(sandbox, host string) map[string]string {
 	return b.rules[sandbox][host]
 }
 
-// arrive counts a new connection, and says false when the sandbox has too many. open and closed follow it.
+// add changes what a sandbox has open, up for 1 and down for -1. The caller holds the lock.
+func (b *ruleBook) add(sandbox string, by int, more load) {
+	l := b.loads[sandbox]
+	if l == nil {
+		l = &load{}
+		b.loads[sandbox] = l
+	}
+	for _, l := range []*load{l, &b.all} {
+		l.conns += by * more.conns
+		l.requests += by * more.requests
+		l.large += by * more.large
+	}
+	if *l == (load{}) {
+		delete(b.loads, sandbox)
+	}
+}
+
+// has is what a sandbox has open. The caller holds the lock.
+func (b *ruleBook) has(sandbox string) load {
+	if l := b.loads[sandbox]; l != nil {
+		return *l
+	}
+	return load{}
+}
+
+// arrive counts a new connection, and says false when there are too many. open and closed follow it.
 func (b *ruleBook) arrive(sandbox string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.count[sandbox] == maxConns {
+	if b.has(sandbox).conns >= most.conns || b.all.conns >= mostAll.conns {
 		return false
 	}
-	b.count[sandbox]++
+	b.add(sandbox, 1, load{conns: 1})
 	return true
 }
 
@@ -103,32 +138,34 @@ func (b *ruleBook) closed(sandbox string, conn net.Conn) {
 	if _, open := b.conns[sandbox][conn]; !open {
 		return
 	}
-	if b.count[sandbox]--; b.count[sandbox] == 0 {
-		delete(b.count, sandbox)
-	}
+	b.add(sandbox, -1, load{conns: 1})
 	delete(b.conns[sandbox], conn)
 	if len(b.conns[sandbox]) == 0 {
 		delete(b.conns, sandbox)
 	}
 }
 
-// ask counts a new request, and says false when the sandbox has too many. answered follows it.
-func (b *ruleBook) ask(sandbox string) bool {
+// ask counts a new request, and says false when there are too many. Its answer may be a large one while the sandbox has
+// few of those. The caller calls answered at the end of a request that was let in.
+func (b *ruleBook) ask(sandbox string) (given load, ok bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.requests[sandbox] == maxRequests {
-		return false
+	has := b.has(sandbox)
+	if has.requests >= most.requests || b.all.requests >= mostAll.requests {
+		return given, false
 	}
-	b.requests[sandbox]++
-	return true
+	given.requests = 1
+	if has.large < most.large && b.all.large < mostAll.large {
+		given.large = 1
+	}
+	b.add(sandbox, 1, given)
+	return given, true
 }
 
-func (b *ruleBook) answered(sandbox string) {
+func (b *ruleBook) answered(sandbox string, given load) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.requests[sandbox]--; b.requests[sandbox] == 0 {
-		delete(b.requests, sandbox)
-	}
+	b.add(sandbox, -1, given)
 }
 
 // replace makes the rules the current ones. It ends connections to a host that loses a header, so a removed key stops at
