@@ -2,10 +2,13 @@
 or done twice.
 
     checker.py start             begin a new set of programs, in a folder of its own
-    checker.py check [--ended]   print what is wrong, as a JSON list. --ended: the VM died, so no program need be alive
+    checker.py check [--ended [n]]   print what is wrong, as a JSON list. --ended: the VM died, so no program need be
+                                 alive, but the files that were flushed until `flushed` said n are there
+    checker.py flushed           how many files are on the disk for good
     checker.py damage file|memory|counter|repeat   break one thing, to prove that `check` sees it
 """
 
+import fcntl
 import hashlib
 import json
 import os
@@ -15,6 +18,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 HOME = Path.home() / "check"
@@ -57,6 +61,14 @@ def blobs(folder):
         time.sleep(0.2)
 
 
+@contextmanager
+def taking_turns(folder):
+    """The commits and the check of the repository never overlap. The lock ends with its process."""
+    with open(folder / "repo.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def commits(folder):
     repo = folder / "repo"
 
@@ -64,14 +76,16 @@ def commits(folder):
         subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True)
 
     subprocess.run(["git", "init", "-q", repo], check=True)
-    for name, value in {"user.name": "Test", "user.email": "test@example.com", "core.fsync": "all", "gc.auto": "50"}.items():
+    for name, value in {"user.name": "Test", "user.email": "test@example.com", "core.fsync": "all", "gc.auto": "50",
+                        "gc.autoDetach": "false"}.items():
         git("config", name, value)
     n = 0
     while True:
         n += 1
         (repo / f"file-{n % 30}").write_text(f"{n}\n" * 500)
-        git("add", "-A")
-        git("commit", "-qm", str(n))
+        with taking_turns(folder):
+            git("add", "-A")
+            git("commit", "-qm", str(n))
         time.sleep(0.2)
 
 
@@ -135,9 +149,10 @@ def start():
     sys.exit("the programs did not start")
 
 
-def numbers(path, wrong):
-    """The numbers in a file that must be 1, 2, 3 and so on."""
-    lines = path.read_text().splitlines() if path.exists() else []
+def numbers(path, wrong, unflushed=False):
+    """The numbers in a file that must be 1, 2, 3 and so on. A power loss blanks the end of a file that wasn't flushed."""
+    text = path.read_text() if path.exists() else ""
+    lines = (text.rstrip("\0") if unflushed else text).splitlines()
     found = [line.split()[0] if line.split() else "" for line in lines]
     for i, line in enumerate(found):
         if line != str(i + 1):
@@ -148,8 +163,8 @@ def numbers(path, wrong):
 
 def inspect(folder, alive):
     wrong, done = [], {}
-    done["counter"] = numbers(folder / "counter", wrong)
-    done["container"] = numbers(folder / "data/container", wrong)
+    done["counter"] = numbers(folder / "counter", wrong, unflushed=not alive)
+    done["container"] = numbers(folder / "data/container", wrong, unflushed=not alive)
 
     written = numbers(folder / "blobs", wrong)
     for n in range(max(1, written - KEPT + 2), written + 1):
@@ -160,7 +175,9 @@ def inspect(folder, alive):
             wrong.append(f"blob {n} is wrong")
     done["blobs"] = written
 
-    fsck = subprocess.run(["git", "-C", folder / "repo", "fsck", "--full", "--no-dangling"], capture_output=True, text=True)
+    # It lists the objects before it reads the commits, so one made meanwhile would look like damage.
+    with taking_turns(folder):
+        fsck = subprocess.run(["git", "-C", folder / "repo", "fsck", "--full", "--no-dangling"], capture_output=True, text=True)
     if fsck.returncode:
         wrong.append(f"git fsck: {(fsck.stdout + fsck.stderr)[:300]}")
     subjects = subprocess.run(["git", "-C", folder / "repo", "log", "--format=%s", "--reverse"], capture_output=True, text=True)
@@ -194,8 +211,14 @@ def inspect(folder, alive):
     return wrong, done
 
 
-def check(ended):
+def flushed():
+    print(numbers(folders()[-1] / "blobs", []))
+
+
+def check(ended, least=0):
     wrong = []
+    if numbers(folders()[-1] / "blobs", []) < least:
+        wrong.append(f"the disk went back to before file {least}")
     for folder in folders():
         last = folder == folders()[-1]
         found, done = inspect(folder, alive=last and not ended)
@@ -244,8 +267,12 @@ match sys.argv[1:]:
         globals()[name](Path(folder))
     case ["start"]:
         start()
-    case ["check", *more]:
-        check("--ended" in more)
+    case ["check"]:
+        check(False)
+    case ["check", "--ended", *least]:
+        check(True, *map(int, least))
+    case ["flushed"]:
+        flushed()
     case ["gap"]:
         longest_gap()
     case ["damage", what]:
