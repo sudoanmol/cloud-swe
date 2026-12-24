@@ -50,12 +50,17 @@ export type NewTask = {
   model: () => RunModel;
   /** The call that waits for the report. Without one the report comes as a message. */
   call: CallRef | null;
+  /** Aborted when nobody waits for the subagent to be made any more. */
+  signal: AbortSignal;
 };
+
+/** A subagent, and whether its parent has changes it doesn't get, because they aren't committed. */
+export type Delegated = { id: string; isPartial: boolean };
 
 /** What the rest of the server does for chats that work together (sessions/registry.ts). */
 export type Threads = {
   /** Makes a subagent of `parent` with its task, or finds the one the operation ID already made. */
-  delegate: (parent: string, task: NewTask) => Promise<Result<string>>;
+  delegate: (parent: string, task: NewTask) => Promise<Result<Delegated>>;
   /** Something is on its way to a chat. */
   arrived: (id: string) => void;
   /** Stops a chat's subagent, and its own. Part of the caller's write, but for the runs, which end a moment later. */

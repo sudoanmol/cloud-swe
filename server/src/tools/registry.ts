@@ -1,6 +1,7 @@
 import { backgroundTools } from '../commands/background-tools.ts';
 import { secretRequestTool } from '../environments/secret-requests.ts';
 import { environmentTool } from '../environments/variable-tool.ts';
+import { pullTool } from '../git/handover.ts';
 import { repoTools } from '../git/tools.ts';
 import type { Guidance } from '../guidance/guidance.ts';
 import { isSubagent, orchestrationTools } from '../harness/orchestrator.ts';
@@ -37,5 +38,6 @@ export function toolsOf(host: ToolHost, guidance: Guidance): Tool[] {
     // The person isn't watching a subagent, which asks its parent instead.
     ...(isSubagent(host) ? [] : [questionTool(host), secretRequestTool(host)]),
     ...orchestrationTools(host),
+    ...(isSubagent(host) ? [] : [pullTool(host)]),
   ];
 }

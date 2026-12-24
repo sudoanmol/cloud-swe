@@ -74,7 +74,7 @@ async function awaitReport(host: ToolHost, child: string, signal: AbortSignal): 
 const delegateTool = (host: ToolHost) =>
   defineTool({
     name: 'delegate_task',
-    description: `Give a task to a subagent: an agent like you, in a session and a sandbox of its own, that starts from a fresh clone of your base repository, not from your files. Use one for a piece of work that stands on its own and takes many steps, or for several at once. Do small things yourself: a subagent costs a whole conversation, and knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report.
+    description: `Give a task to a subagent: an agent like you, in a session and a sandbox of its own, that starts from your last commit in your base repository. It gets nothing you haven't committed, so commit first what it needs. Use one for a piece of work that stands on its own and takes many steps, or for several at once. Do small things yourself: a subagent costs a whole conversation, and knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report.
 
 It works beside you and its report comes to you as a message, also after you ended your turn, so don't wait or ask for it. With \`wait\` this call returns the report instead. Read its state with \`task_status\`, and take its commits with \`pull_subagent_commits\`.`,
     parameters: z.object({
@@ -95,19 +95,21 @@ It works beside you and its report comes to you as a message, also after you end
         text: task,
         model: () => modelFor(host, asked),
         call,
+        signal,
       });
 
       if (!made.ok) return text(renderMessage(made.code, made.params), true);
-      const child = made.value;
+      const { id, isPartial } = made.value;
+      const missing = isPartial ? "\n\nIt didn't get your uncommitted changes." : '';
 
-      if (!wait) return text(`Subagent ${child} ("${title}") is working on it. Its report will come to you.`);
+      if (!wait) return text(`Subagent ${id} ("${title}") is working on it. Its report will come to you.${missing}`);
 
-      return text(await awaitReport(host, child, signal));
+      return text(`${await awaitReport(host, id, signal)}${missing}`);
     },
   });
 
 /** One of the chat's own subagents, or of theirs. */
-function ownSubagent({ store }: ToolHost, id: string): Thread {
+export function ownSubagent({ store }: ToolHost, id: string): Thread {
   const found = thread(store.db, id);
 
   for (let above = found?.parent; above; above = thread(store.db, above)?.parent)

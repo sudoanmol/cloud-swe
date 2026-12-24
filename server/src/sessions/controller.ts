@@ -22,6 +22,7 @@ import { openCommands } from '../commands/records.ts';
 import { answerSecretRequest, secretRequests } from '../environments/secret-requests.ts';
 import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
 import { startInitialClone } from '../git/clone.ts';
+import { type Packed, packBase } from '../git/handover.ts';
 import { worthCompacting } from '../harness/context.ts';
 import type { FollowUpHost } from '../harness/follow-ups.ts';
 import { asRead, isPersons, PERSON, type Sender } from '../harness/said.ts';
@@ -217,6 +218,11 @@ export class SessionController {
   /** Sets up the session's new sandbox before anything else uses it: the clone of its repository is under way. */
   async prepareSandbox({ request: { repo } }: SessionCreation, sandbox: Sandbox): Promise<void> {
     if (repo) await startInitialClone(this.host, sandbox, repo, this.closing.signal);
+  }
+
+  /** What a subagent of this session starts from. */
+  packBase(signal: AbortSignal): Promise<Packed | undefined> {
+    return packBase(this.host, signal);
   }
 
   session(): Promise<Result<Session>> {

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Session } from '@cloud-swe/protocol';
 
 import { SessionStore } from '../harness/session-store.ts';
-import type { NewTask, Threads } from '../harness/threads.ts';
+import type { Delegated, NewTask, Threads } from '../harness/threads.ts';
 import { attachmentsRoot } from '../images/attachments.ts';
 import { logFault, type Result } from '../lib/errors.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
@@ -56,8 +56,8 @@ export class Sessions implements Threads {
     this.controllers.get(sessionId)?.publish();
   }
 
-  delegate(parent: string, task: NewTask): Promise<Result<string>> {
-    return createSubagent(this.deps, parent, task);
+  delegate(parent: string, task: NewTask): Promise<Result<Delegated>> {
+    return createSubagent(this.deps, parent, task, () => this.controller(parent).packBase(task.signal));
   }
 
   arrived(id: string) {

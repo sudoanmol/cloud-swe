@@ -314,6 +314,12 @@ export const MIGRATIONS = [
     record TEXT NOT NULL
   ) STRICT, WITHOUT ROWID;
 
+  -- The commits a subagent starts from that GitHub doesn't have, as a Git bundle.
+  CREATE TABLE handed_over (
+    session_id TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
+    bundle BLOB NOT NULL
+  ) STRICT;
+
   -- unsent_order is set while no message names the attachment, and says which of those is oldest.
   CREATE TABLE attachments (
     session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,

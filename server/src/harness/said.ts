@@ -38,7 +38,7 @@ const REPORT_CHARS = 20_000;
 
 const SUBAGENT = `You are a subagent: you work for the agent that made you, not for the user, who can read along but isn't waiting for you. When you end your turn, your last message goes to that agent as your report, and it sees nothing else of your work: say what you did, what you found and what is left. If you can't go on without an answer, ask it with \`thread_send\`.
 
-You have a sandbox of your own. Commit what the other agent should get, in small commits: it takes your commits from here. You can't push.`;
+You have a sandbox of your own. The base repository is in it on a branch of your own, at the other agent's last commit. Commit what the other agent should get, in small commits: it takes your commits from here. You can't push.`;
 
 /** The session a message comes from, as data and as the agent reads it. */
 function sessionOf(db: StateDb, id: string) {

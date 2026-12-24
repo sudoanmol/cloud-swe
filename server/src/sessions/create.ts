@@ -5,11 +5,13 @@ import { type StateDb, sameRequest } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { hasEnvironment } from '../environments/environments.ts';
 import { initialRepos } from '../git/clone.ts';
+import { type Packed, saveBundle } from '../git/handover.ts';
+import { subagentBranch } from '../git/repos.ts';
 import { Inputs } from '../harness/inputs.ts';
 import { fromAgent } from '../harness/said.ts';
-import { SessionStore } from '../harness/session-store.ts';
+import { SessionStore, type StoredRepo } from '../harness/session-store.ts';
 import { Transcript } from '../harness/store.ts';
-import { adopt, type NewTask, send, silenced } from '../harness/threads.ts';
+import { adopt, type Delegated, type NewTask, send, silenced } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
 import { providerConfigured } from '../sandboxes/index.ts';
@@ -78,7 +80,7 @@ export async function createSession(
 export function setUpSession(
   { store, transcript }: Pick<ToolHost, 'store' | 'transcript'>,
   creation: SessionCreation,
-  title: string | null = null,
+  { title = null, start }: { title?: string | null; start?: StoredRepo['start'] } = {},
 ) {
   const { repo, environment } = creation.request;
 
@@ -95,25 +97,28 @@ export function setUpSession(
   };
 
   store.transaction(() => {
-    store.createSession(session, initialRepos(repo));
+    store.createSession(session, initialRepos(repo, start));
     store.saveSession({ ...session, conversationId: transcript.createConversation(creation.model) });
   });
 }
 
 /**
  * Makes a subagent of `parent` with its task, or finds the one its operation ID already made. It is a session like any
- * other, admitted under the same cap: its row, its place under its parent and its task are one write.
+ * other, admitted under the same cap: its row, its place under its parent, its task and the commits it starts from are
+ * one write. `packBase` gives those commits.
  */
 export async function createSubagent(
   { db, env, workspaces, sessions }: Services,
   parent: string,
   { operationId, title, role, model, text, call }: NewTask,
-): Promise<Result<string>> {
+  packBase: () => Promise<Packed | undefined>,
+): Promise<Result<Delegated>> {
   const above = new SessionStore(db, parent);
   const made = readCreation(db, operationId);
 
   // The call runs again. What the subagent was made with may have changed since.
-  if (made) return made.deleted ? failure('session_not_found') : launch(sessions, made.creation);
+  if (made) return made.deleted ? failure('session_not_found') : launch(sessions, made.creation, false);
+  const packed = await packBase();
 
   const admitted = await workspaces.admit(() =>
     db.transaction(() => {
@@ -138,7 +143,12 @@ export async function createSubagent(
       if (why) throw new Error(why);
       const { creation } = created.value;
       const id = creation.sessionId;
-      setUpSession({ store: new SessionStore(db, id), transcript: new Transcript(db, id, () => []) }, creation, title);
+      setUpSession({ store: new SessionStore(db, id), transcript: new Transcript(db, id, () => []) }, creation, {
+        title,
+        start: { branch: subagentBranch(title, id), commit: packed?.commit },
+      });
+
+      if (packed?.bundle) saveBundle(db, id, packed.bundle);
       adopt(db, id, parent, role);
       send(db, {
         operationId,
@@ -153,13 +163,17 @@ export async function createSubagent(
     }),
   );
 
-  return admitted.ok ? launch(sessions, admitted.value.creation) : admitted;
+  return admitted.ok ? launch(sessions, admitted.value.creation, packed?.isPartial ?? false) : admitted;
 }
 
 /** Sees to it that a subagent has its sandbox and its task. */
-async function launch(sessions: Services['sessions'], creation: SessionCreation): Promise<Result<string>> {
+async function launch(
+  sessions: Services['sessions'],
+  creation: SessionCreation,
+  isPartial: boolean,
+): Promise<Result<Delegated>> {
   const started = await sessions.initialize(creation);
   sessions.arrived(creation.sessionId);
 
-  return started.ok ? success(creation.sessionId) : started;
+  return started.ok ? success({ id: creation.sessionId, isPartial }) : started;
 }

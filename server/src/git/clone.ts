@@ -4,16 +4,25 @@ import type { z } from 'zod';
 import type { GitIdentity } from '../account/github.ts';
 import { syncSandbox } from '../environments/sync.ts';
 import { learnFirstRepo } from '../guidance/repo-files.ts';
-import type { StoredRepos } from '../harness/session-store.ts';
+import type { StoredRepo, StoredRepos } from '../harness/session-store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { quote } from '../lib/text.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
+import { placeBundle } from './handover.ts';
 
 /** GitHub links commits to the app's bot through this address; the number is the bot account's user ID. */
 const BOT_NAME = 'cloud-swe[bot]';
 const BOT_EMAIL = '332717987+cloud-swe[bot]@users.noreply.github.com';
 
 type CloneTarget = { url: string; path: string; branch?: string };
+
+/** Where a subagent's clone begins, and the file with what GitHub doesn't have of it. */
+type Start = NonNullable<StoredRepo['start']> & { bundle?: string };
+
+const onBranch = ({ branch, commit = 'HEAD', bundle }: Start) => [
+  ...(bundle ? [`  git -C "$staging" fetch -q ${quote(bundle)} HEAD`] : []),
+  `  git -C "$staging" checkout -q --no-track -B ${quote(branch)} ${quote(commit)}`,
+];
 
 const CO_AUTHOR_HOOK = 'hook.cloud-swe-co-author';
 
@@ -35,8 +44,10 @@ function coAuthorHook(identity: GitIdentity): string {
  * a config-defined hook (Git 2.54+), which still runs when a tool such as husky moves `core.hooksPath`; when both run,
  * `addIfDifferent` adds the line once.
  */
-export function cloneScript(input: CloneTarget & { identity?: GitIdentity }): string {
+export function cloneScript({ start, ...input }: CloneTarget & { identity?: GitIdentity; start?: Start }): string {
   const path = quote(input.path);
+  // With a commit to begin at, the branch says nothing, and GitHub may not have it any more.
+  const branch = start?.commit ? undefined : input.branch;
   const hooks = `${input.path}/.git/hooks`;
 
   return [
@@ -46,7 +57,8 @@ export function cloneScript(input: CloneTarget & { identity?: GitIdentity }): st
     `  mkdir -p -- "$(dirname -- ${path})"`,
     `  staging=$(mktemp -d ${quote(input.path + '.cloning.')}XXXXXX)`,
     `  trap 'rm -rf "$staging"' EXIT`,
-    `  GIT_TERMINAL_PROMPT=0 git clone${input.branch ? ' --branch ' + quote(input.branch) : ''} -- ${quote(input.url)} "$staging"`,
+    `  GIT_TERMINAL_PROMPT=0 git clone${branch ? ' --branch ' + quote(branch) : ''} -- ${quote(input.url)} "$staging"`,
+    ...(start ? onBranch(start) : []),
     `  [ -d ${path}/.git ] || mv -T "$staging" ${path}`,
     'fi',
     `git -C ${path} config user.name ${quote(BOT_NAME)}`,
@@ -67,8 +79,10 @@ export function cloneScript(input: CloneTarget & { identity?: GitIdentity }): st
 /** The clone command and the directory it runs in. */
 export async function prepareClone(host: ToolHost, sandbox: Sandbox, target: CloneTarget) {
   const root = await sandbox.root();
+  const given = host.store.repos().repos.find(({ url }) => url === target.url)?.start;
+  const start = given && { ...given, bundle: await placeBundle(host.store, sandbox) };
 
-  return { root, script: cloneScript({ ...target, identity: host.credentials.githubIdentity() }) };
+  return { root, script: cloneScript({ ...target, identity: host.credentials.githubIdentity(), start }) };
 }
 
 type Repo = z.output<typeof InitialRepo>;
@@ -86,8 +100,8 @@ function directory(repo: Repo): string {
  * The inventory of a session created with a repository. It is the agent's context, not an authorization, and is written
  * with the session, so the session never exists without its repository.
  */
-export const initialRepos = (repo: Repo | undefined): StoredRepos =>
-  repo ? { baseUrl: repo.url, repos: [{ url: repo.url, path: directory(repo) }] } : { baseUrl: null, repos: [] };
+export const initialRepos = (repo: Repo | undefined, start?: StoredRepo['start']): StoredRepos =>
+  repo ? { baseUrl: repo.url, repos: [{ url: repo.url, path: directory(repo), start }] } : { baseUrl: null, repos: [] };
 
 /**
  * The clone in a chat's new sandbox, started before any tool gets that sandbox. It is a detached, unreconciled command,

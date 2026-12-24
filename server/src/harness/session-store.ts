@@ -35,8 +35,13 @@ export const StoredSession = z.object({
 export type StoredSession = z.infer<typeof StoredSession>;
 
 // `cloning` names the git_clone call that registered it, until that call ends: when it runs again it then knows the
-// registration is its own.
-export const StoredRepo = z.object({ url: z.string(), path: z.string(), cloning: z.string().optional() });
+// registration is its own. `start` is a subagent's: the branch its clone is on, and the commit of its parent's it begins at.
+export const StoredRepo = z.object({
+  url: z.string(),
+  path: z.string(),
+  cloning: z.string().optional(),
+  start: z.object({ branch: z.string(), commit: z.string().optional() }).optional(),
+});
 
 export type StoredRepo = z.infer<typeof StoredRepo>;
 
