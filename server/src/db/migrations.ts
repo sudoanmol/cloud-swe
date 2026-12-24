@@ -36,13 +36,12 @@ export const MIGRATIONS = [
   -- activity is what the chat list shows, kept here so that listing reads one row a chat. usage_json is what the chat has
   -- spent. guidance is what its repositories tell the agent. home_repo is the repository picked when the chat was made.
   -- awake is set while the harness may have work, so a restart goes on with it. pending_notice is server-written context
-  -- the next message carries to the model. sandbox_sync is what was last applied to the chat's sandbox. The parent, role,
-  -- depth and push_allowed are for a chat another made, and owes_report is set while its parent waits to hear from it.
+  -- the next message carries to the model. sandbox_sync is what was last applied to the chat's sandbox. The parent, role
+  -- and push_allowed are for a chat another made, and owes_report is set while its parent waits to hear from it.
   CREATE TABLE sessions (
     id TEXT PRIMARY KEY,
     parent_session_id TEXT REFERENCES sessions (id) ON DELETE SET NULL,
     role TEXT NOT NULL DEFAULT 'main',
-    depth INTEGER NOT NULL DEFAULT 0,
     push_allowed INTEGER NOT NULL DEFAULT 1,
     owes_report INTEGER NOT NULL DEFAULT 0,
     record TEXT NOT NULL,

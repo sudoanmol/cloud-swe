@@ -26,10 +26,12 @@ export type Thread = {
   id: string;
   parent: string | null;
   role: string;
-  depth: number;
   /** Set while a task of its parent's has no report yet. */
   owesReport: boolean;
 };
+
+/** The role of a chat that a person made. */
+const MAIN = 'main';
 
 /**
  * The role of a subagent that has no sandbox of its own: it only reads, in its parent's. Its tools can change nothing
@@ -71,7 +73,7 @@ export type Threads = {
   delegate: (parent: string, task: NewTask) => Promise<Result<Delegated>>;
   /** Something is on its way to a chat. */
   arrived: (id: string) => void;
-  /** Stops a chat's subagent, and its own. Part of the caller's write, but for the runs, which end a moment later. */
+  /** Stops a chat's subagent. Part of the caller's write, but for the runs, which end a moment later. */
   stop: (id: string) => void;
   /** Gives a chat's sandbox the keys that are due, if it is awake. */
   resync: (id: string) => Promise<void>;
@@ -81,7 +83,7 @@ export type Threads = {
 
 type Host = { store: SessionStore; inputs: Inputs; transcript: Transcript };
 
-const COLUMNS = 'id, parent_session_id AS parent, role, depth, owes_report AS owes';
+const COLUMNS = 'id, parent_session_id AS parent, role, owes_report AS owes';
 
 type ThreadRow = Omit<Thread, 'owesReport'> & { owes: number };
 
@@ -116,17 +118,14 @@ export const subagents = (db: StateDb, id: string, since = ''): Thread[] =>
     .map(threadOf);
 
 /**
- * The chats an agent may see: its parent, its subagents and theirs, and every chat on the repository its person picked.
- * This is the only place that decides it, for what it lists, reads and writes to. The repository is the one picked when
- * the chat was made, because an agent can change every other one itself.
+ * The chats an agent may see: its parent, its subagents, and every chat on the repository its person picked. This is the
+ * only place that decides it, for what it lists, reads and writes to. The repository is the one picked when the chat was
+ * made, because an agent can change every other one itself.
  */
-const VISIBLE = `WITH RECURSIVE below (id) AS (
-    SELECT id FROM sessions WHERE parent_session_id = $me
-    UNION SELECT sessions.id FROM sessions JOIN below ON sessions.parent_session_id = below.id
-  ), me AS (SELECT parent_session_id, home_repo FROM sessions WHERE id = $me)
+const VISIBLE = `WITH me AS (SELECT parent_session_id, home_repo FROM sessions WHERE id = $me)
   SELECT sessions.id FROM sessions, me
   WHERE sessions.id <> $me AND (
-    sessions.id IN (SELECT id FROM below)
+    sessions.parent_session_id = $me
     OR sessions.id = me.parent_session_id
     OR sessions.home_repo = me.home_repo
   )`;
@@ -134,22 +133,16 @@ const VISIBLE = `WITH RECURSIVE below (id) AS (
 export const sees = (db: StateDb, me: string, id: string): boolean =>
   db.sql.query<{ id: string }, Record<string, string>>(`${VISIBLE} AND sessions.id = $id`).get({ me, id }) !== null;
 
-/** Whether a chat is a subagent of another, or of one of its subagents. */
-export function isBelow(db: StateDb, id: string, above: string): boolean {
-  for (let up = thread(db, id)?.parent; up; up = thread(db, up)?.parent) if (up === above) return true;
-
-  return false;
-}
+/** Whether another chat's agent made it. One that is only being made is a person's: a subagent's row comes first. */
+export const isSubagent = ({ db, id }: Pick<SessionStore, 'db' | 'id'>): boolean =>
+  (thread(db, id)?.role ?? MAIN) !== MAIN;
 
 /**
- * Whether an agent may write to a chat it sees. A subagent may only to its parent and to its own subagents: any other
- * could do for it what it may not do itself, such as push.
+ * Whether an agent may write to a chat it sees. A subagent may only to its parent: any other could do for it what it may
+ * not do itself, such as push.
  */
-export function writesTo(db: StateDb, me: string, id: string): boolean {
-  const { depth = 0, parent } = thread(db, me) ?? {};
-
-  return depth === 0 || parent === id || isBelow(db, id, me);
-}
+export const writesTo = (db: StateDb, me: string, id: string): boolean =>
+  !isSubagent({ db, id: me }) || thread(db, me)?.parent === id;
 
 /** The newest chats an agent may see that aren't archived. */
 export const visible = (db: StateDb, me: string, limit: number): string[] =>
@@ -344,8 +337,7 @@ export const disown = (db: StateDb, { entryId, callId }: CallRef) =>
 
 /**
  * Reports to the parent when a subagent's task has ended, and returns the parent then. Part of the write that ends a run.
- * Not while another run is sure to come: for the next message, for a command that is to wake it, or because a subagent
- * of its own still owes a report. `ending` says how it ended when that is not how its last run did.
+ * Not while another run is sure to come: for the next message, or for a command that is to wake it. `ending` says how it ended when that is not how its last run did.
  */
 export function taskEnded(host: Host, ending?: Ending): string | undefined {
   const { store, inputs, transcript } = host;
@@ -459,9 +451,8 @@ export const awaitWake = (db: StateDb, id: string, command: string, { entryId, c
 export function adopt(db: StateDb, id: string, parent: string, role: string) {
   db.sql
     .query(
-      `UPDATE sessions SET parent_session_id = up.id, role = ?3, depth = up.depth + 1, push_allowed = 0,
-         home_repo = up.home_repo
-       FROM (SELECT id, depth, home_repo FROM sessions WHERE id = ?2) AS up WHERE sessions.id = ?1`,
+      `UPDATE sessions SET parent_session_id = up.id, role = ?3, push_allowed = 0, home_repo = up.home_repo
+       FROM (SELECT id, home_repo FROM sessions WHERE id = ?2) AS up WHERE sessions.id = ?1`,
     )
     .run(id, parent, role);
 }

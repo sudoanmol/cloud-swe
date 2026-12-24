@@ -155,23 +155,6 @@ test("a scout at work brings the keys of its parent's sandbox up to date", async
   await rig.settled(rig.child);
 });
 
-test('a subagent with its own sandbox can make scouts and nothing else, and a scout nobody', async () => {
-  await using rig = await lifecycleRig();
-  const { id } = await rig.create();
-  await rig.run(id, 'Go', call('delegate_task', { title: 'Worker', task: 'Work', wait: true }));
-  const worker = await titled(rig, 'Worker');
-
-  await rig.run(worker, 'Go', call('delegate_task', { title: 'Copy', task: 'Work', isolation: 'sandbox' }));
-  assert.equal(rig.lastResult()?.isError, true);
-  await rig.run(worker, 'Go', call('delegate_task', { title: 'Look around', task: 'Look', wait: true }));
-  assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
-  assert.equal(
-    (await rig.session(await titled(rig, 'Look around'))).workspace.id,
-    (await rig.session(worker)).workspace.id,
-  );
-  assert.equal((await rig.list()).sessions.length, 3);
-});
-
 test('only so many scouts look at once', async () => {
   await using rig = await lifecycleRig();
   const { id } = await rig.create();

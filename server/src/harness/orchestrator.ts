@@ -15,8 +15,7 @@ import { SessionStore } from './session-store.ts';
 import { type RunModel, Transcript } from './store.ts';
 import {
   firstReport,
-  isBelow,
-  isScout,
+  isSubagent,
   sees,
   send,
   silenced,
@@ -86,18 +85,16 @@ async function awaitReport(host: ToolHost, child: string, signal: AbortSignal): 
 const SCOUTS = `With \`isolation\` \`shared_readonly\` it starts at once and looks at your sandbox as it is, uncommitted changes included, but only with \`read\`, \`grep\`, \`glob\` and the web: it changes nothing and runs nothing. Use that to find something out, or for a review, for which you first write the diff to a file.`;
 const WORKERS = `With \`sandbox\` it can work as you do, in a sandbox of its own that starts from your last commit in your base repository. It doesn't get changes in your repositories that you haven't committed, so commit first what it needs, and take its commits with \`pull_subagent_commits\`.`;
 
-const delegateTool = (host: ToolHost, scoutsOnly: boolean) =>
+const delegateTool = (host: ToolHost) =>
   defineTool({
     name: 'delegate_task',
-    description: `Give a task to a subagent: an agent like you, in a session of its own. ${scoutsOnly ? SCOUTS : `${WORKERS} ${SCOUTS}`} Use one for a piece of work that stands on its own and takes many steps, or for several at once. Do small things yourself: a subagent costs a whole conversation, and knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report.
+    description: `Give a task to a subagent: an agent like you, in a session of its own. ${WORKERS} ${SCOUTS} Use one for a piece of work that stands on its own and takes many steps, or for several at once. Do small things yourself: a subagent costs a whole conversation, and knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report.
 
 It works beside you and its report comes to you as a message, also after you ended your turn, so don't wait or ask for it. With \`wait\` this call returns the report instead. Read its state with \`task_status\`.`,
     parameters: z.object({
       title: SessionTitle.describe('A few words that name the task'),
       task: z.string().trim().min(1).max(50_000),
-      isolation: scoutsOnly
-        ? z.literal('shared_readonly').default('shared_readonly')
-        : z.enum(['sandbox', 'shared_readonly']).default('sandbox'),
+      isolation: z.enum(['sandbox', 'shared_readonly']).default('sandbox'),
       wait: z.boolean().default(false).describe('Return only when it is done, with its report'),
       model: z.string().optional().describe('Model ID, when the user asked for another than yours'),
       effort: ThinkingEffort.optional(),
@@ -126,11 +123,11 @@ It works beside you and its report comes to you as a message, also after you end
     },
   });
 
-/** One of the chat's own subagents, or of theirs. */
+/** One of the chat's own subagents. */
 export function ownSubagent({ store }: ToolHost, id: string): Thread {
   const found = thread(store.db, id);
 
-  if (!found || !isBelow(store.db, id, store.id)) throw new Error(`You have no subagent ${id}`);
+  if (found?.parent !== store.id) throw new Error(`You have no subagent ${id}`);
 
   return found;
 }
@@ -142,11 +139,9 @@ function status(host: ToolHost, { id, role, owesReport }: Thread): string {
   const transcript = new Transcript(db, id, () => []);
   const inputs = new Inputs(db, id, transcript);
   const { conversationId, title } = store.requireSession();
-  const isWaiting = inputs.running(conversationId).length === 0 && subagents(db, id).some((child) => child.owesReport);
   const last = inputs.lastPlaced(conversationId)?.status ?? 'done';
   const ended = last === 'done' ? 'completed' : last;
-  const working = isWaiting ? 'waiting_for_children' : 'running';
-  const state = owesReport ? working : ended;
+  const state = owesReport ? 'running' : ended;
   const { cost, totalTokens } = transcript.usage();
   const said = store.activity().preview;
 
@@ -173,7 +168,7 @@ const taskTools = (host: ToolHost) => [
   defineTool({
     name: 'task_cancel',
     description:
-      'Stop a subagent, and its own subagents. It keeps its session and its work, sends no report, and goes on if you send it a message.',
+      'Stop a subagent. It keeps its session and its work, sends no report, and goes on if you send it a message.',
     parameters: z.object({ session: SessionId }),
     replay: 'safe',
     execute({ session }) {
@@ -242,7 +237,7 @@ export const threadTools = (host: Pick<ToolHost, 'store' | 'transcript' | 'threa
   defineTool({
     name: 'thread_send',
     description:
-      'Send a message to another session from `thread_list`; a subagent only to the one that made it and to its own subagents. Its agent reads it as coming from yours, and starts again if it had stopped. Answers come to you as a message. A `steer` reaches an agent that is working at its next step, a `followUp` when it is done.',
+      'Send a message to another session from `thread_list`; a subagent only to the one that made it. Its agent reads it as coming from yours, and starts again if it had stopped. Answers come to you as a message. A `steer` reaches an agent that is working at its next step, a `followUp` when it is done.',
     parameters: z.object({
       session: SessionId,
       message: z.string().trim().min(1).max(50_000),
@@ -255,7 +250,7 @@ export const threadTools = (host: Pick<ToolHost, 'store' | 'transcript' | 'threa
       if (!sees(db, id, session)) throw new Error(`There is no session ${session}`);
       if (!writesTo(db, id, session))
         throw new Error(
-          'A subagent writes only to the agent that made it and to its own subagents. Tell the agent that made you what you need from that session',
+          'A subagent writes only to the agent that made it. Tell that agent what you need from the session',
         );
       if (new SessionStore(db, session).session()?.archivedAt) throw new Error('The user has archived that session');
       allowSending(host);
@@ -268,11 +263,8 @@ export const threadTools = (host: Pick<ToolHost, 'store' | 'transcript' | 'threa
   }),
 ];
 
-/** Whether the chat was made by another. One that is only being made is a person's: a subagent's row comes first. */
-export const isSubagent = ({ store }: Pick<ToolHost, 'store'>) => (thread(store.db, store.id)?.depth ?? 0) > 0;
-
-/** What the agent of a chat gets to work with others. A subagent's own subagents are scouts, and a scout has none. */
+/** What the agent of a chat gets to work with others. A subagent makes none of its own. */
 export const orchestrationTools = (host: ToolHost): Tool[] => [
-  ...(isScout(host.store) ? [] : [delegateTool(host, isSubagent(host)), ...taskTools(host)]),
+  ...(isSubagent(host.store) ? [] : [delegateTool(host), ...taskTools(host)]),
   ...threadTools(host),
 ];

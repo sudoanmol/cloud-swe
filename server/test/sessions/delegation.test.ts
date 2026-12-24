@@ -121,6 +121,7 @@ test("a subagent works beside its parent, and its report starts the parent's nex
     text: 'The answer is 42',
   });
   assert.doesNotMatch(asked.child[0] ?? '', /"name":"(ask_user_question|request_network_secret)"/);
+  assert.doesNotMatch(asked.child[0] ?? '', /"name":"(delegate_task|task_status|task_cancel)"/);
   assert.match(asked.child[0] ?? '', /"name":"thread_send"/);
 
   // Another message of the person's to the subagent is between the two of them.

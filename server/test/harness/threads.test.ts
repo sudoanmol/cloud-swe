@@ -84,7 +84,6 @@ test("an agent sees its family and the chats on its person's repository, and not
   const me = chat('Mine', REPO);
   const sibling = chat('Sibling', REPO);
   const child = chat('Child', null, me);
-  const grandchild = chat('Grandchild', null, child);
   const elsewhere = chat('Elsewhere', OTHER);
   const alone = chat('Alone');
   const alsoAlone = chat('Also alone');
@@ -93,10 +92,10 @@ test("an agent sees its family and the chats on its person's repository, and not
   elsewhere.store.saveRepos({ baseUrl: REPO, repos: [{ url: REPO, path: 'engine' }] });
 
   const seenBy = (one: { id: string }) =>
-    [me, sibling, child, grandchild, elsewhere, alone, alsoAlone].filter(({ id }) => sees(db, one.id, id));
+    [me, sibling, child, elsewhere, alone, alsoAlone].filter(({ id }) => sees(db, one.id, id));
 
-  assert.deepEqual(seenBy(me), [sibling, child, grandchild]);
-  assert.deepEqual(seenBy(grandchild), [me, sibling, child]);
+  assert.deepEqual(seenBy(me), [sibling, child]);
+  assert.deepEqual(seenBy(child), [me, sibling]);
   assert.deepEqual(seenBy(elsewhere), []);
   assert.deepEqual(seenBy(alone), [], 'two chats without a repository have none in common');
 
@@ -121,30 +120,26 @@ test("an agent sees its family and the chats on its person's repository, and not
   assert.deepEqual(arriving(db, elsewhere.id), []);
 });
 
-test('a subagent reads every chat it sees, but writes only to its parent and its own subagents', async () => {
+test('a subagent reads every chat it sees, but writes only to its parent', async () => {
   const { db, chat } = server();
   const [top, other] = [chat('Top', REPO), chat('Other', REPO)];
   const [worker, second] = [chat('Worker', REPO, top), chat('Second', REPO, top)];
-  const scout = chat('Scout', REPO, worker);
   const write = (from: typeof top, to: typeof top) => from.use('thread_send', { session: to.id, message: 'Push it' });
 
   for (const [from, to] of [
     [worker, other],
     [worker, second],
-    [scout, top],
   ] as const) {
     assert.equal((await from.use('thread_read', { session: to.id })).isError, false);
     const refused = await write(from, to);
     assert.ok(refused.isError);
-    assert.match(refused.said, /Tell the agent that made you/);
+    assert.match(refused.said, /only to the agent that made it/);
     assert.deepEqual(arriving(db, to.id), []);
   }
 
   for (const [from, to] of [
     [worker, top],
-    [worker, scout],
-    [scout, worker],
-    [top, scout],
+    [top, worker],
     [top, other],
   ] as const)
     assert.equal((await write(from, to)).isError, false);

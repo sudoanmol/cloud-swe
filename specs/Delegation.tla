@@ -2,8 +2,8 @@
 (*
   A model of what chats send each other: a task to a subagent, a message, and the report that comes back.
 
-  The cast: P, the chat of a person; C, a subagent it can make; G, a subagent C can make. An agent sends
-  while its run is on. A chat that makes a subagent either goes on, or its call waits for the report. The person
+  The cast: P, the chat of a person, and C, a subagent it can make. An agent sends
+  while its run is on. P either goes on after making C, or its call waits for the report. The person
   may stop P, and may write to it once more, or may stop C once, whose parent then hears of that.
 
   Promises:
@@ -11,7 +11,7 @@
     SeenOnce    an agent reads it at most once: a report is a message or the answer of the call that waited
                 for it, never both
     Settles     everything sent is read or was withdrawn by a stop, every task has a report that was written
-                after the subagent read it and heard from its own subagents, and then all of it ends
+                after the subagent read it, and then all of it ends
     HopsEnd     agents can't go on among themselves: nothing they send is more than Cap steps from the last
                 message of a person, and at some point they have sent all they will
     StopHolds   a chat the person stopped does not run again until they write to it
@@ -23,27 +23,27 @@
     server/src/sessions/create.ts        createSubagent
     server/src/sessions/messages.ts      admitMessage, which takes a row in
     server/src/sessions/controller.ts    takeArrivals, the delivery job; stopTask
-    server/src/sessions/cancellation.ts  a stop, which covers a chat and its subagents, and reports when no run's end does
+    server/src/sessions/cancellation.ts  a stop, which covers a chat and its subagents
 
   What one step is. The server is one process and SQLite answers it synchronously, so each write
   transaction is one step, and nothing else happens inside it. The server can stop between any two.
   What was saved survives that: see CommitLost in Commands.tla.
 
   A subagent owes a report from when something is sent to it by its parent until the report is written.
-  The report is part of the write that ends its run, and is put off while something is on its way to it or a
-  subagent of its own still owes one: each of those starts another run, which ends too.
+  The report is part of the write that ends its run, and is put off while something is on its way to it:
+  that starts another run, which ends too.
 
   Each switch has a .cfg that sets it alone and must fail. MarkedApart takes a message in and marks its row in two
   writes. JobTakesAwaited delivers a report that an open call waits for. MarkedEarly marks a report when the
   call has it, before its result is saved. ReportApart writes the report
   after the run's end, in a write of its own. ReportsTooSoon doesn't look at what is still on its way.
   ResumeForgets starts only the chats with a run after a restart. StopApart stops the subagents after their
-  parent, in a write of its own. StopLeavesReports ends only the tasks that have no report yet. StopTellsNobody
-  stops a subagent that only waits without a report. HopsRestart counts a report as a new beginning.
+  parent, in a write of its own. StopLeavesReports ends only the tasks that have no report yet. HopsRestart
+  counts a report as a new beginning.
 
-  Left out: a run that fails, which reports like any other end; rewind and archiving, which close tasks as a
-  stop does; a subagent its parent stops, which is a stop of C's family without a report; a command that a chat is
-  to be woken for, which puts off its report as a subagent does (Wakes.tla); messages between two chats of a person, which are like C's to P without a report, and which a
+  Left out: a run that fails, which reports like any other end; a rewind, which closes tasks as a
+  stop does; a subagent its parent stops, which is a stop of P that leaves P's run; a command that a chat is
+  to be woken for, which puts off its report (Wakes.tla); messages between two chats of a person, which are like C's to P without a report, and which a
   stop doesn't take back; and the sandbox cap. A subagent's sandbox is admitted like any other chat's (SandboxCap.tla).
 
   Run it: bun run verify
@@ -58,10 +58,10 @@ CONSTANTS
   MaxSent,         \* more rows than agents can write before the cap ends it
   MaxCrashes,
   MarkedApart, JobTakesAwaited, MarkedEarly, ReportApart, ReportsTooSoon, ResumeForgets, StopApart,
-  StopLeavesReports, StopTellsNobody, HopsRestart
+  StopLeavesReports, HopsRestart
 
-Chats == {"P", "C", "G"}
-Parent == [c \in Chats |-> CASE c = "C" -> "P" [] c = "G" -> "C" [] OTHER -> "none"]
+Chats == {"P", "C"}
+Parent == [P |-> "none", C |-> "P"]
 Max(a, b) == IF a > b THEN a ELSE b
 
 VARIABLES
@@ -168,7 +168,7 @@ Mark(i) ==
 \* taskEnded(): whether the report is due now, or another run will come and end.
 IsDue(c) ==
   /\ c \in owes
-  /\ ReportsTooSoon \/ ({i \in Pending(c) : admits[i] + seen[i] = 0} = {} /\ \A d \in owes : Parent[d] # c)
+  /\ ReportsTooSoon \/ {i \in Pending(c) : admits[i] + seen[i] = 0} = {}
 
 Report(c) ==
   /\ sent' = Append(sent, Row(c, Parent[c], "report", ReadBy(c)))
@@ -193,8 +193,8 @@ ReportLater(c) ==
 
 ---- \* The person
 
-\* The subagents a stop of P ends: those at work on a task, and those of them.
-AtWork == IF "C" \in owes THEN {"C"} \cup ({"G"} \cap owes) ELSE {}
+\* The subagents a stop of P ends: those at work on a task.
+AtWork == owes
 
 \* closeTask() for each: they owe nothing, their runs are cancelled, and nothing between one and its parent arrives.
 \* A subagent that has reported goes on, if the person talks to it, but its report is taken back when it is not read.
@@ -223,23 +223,12 @@ StopLater ==
   /\ Close({})
   /\ UNCHANGED <<admits, seen, made, busy, spoke, level, unwritten, call, armed, person, crashes, cut>>
 
-\* The person stops C, while it has a run or only waits for G. What is between C and G ends, and C's report is written
-\* with the end of its run, or here when it has none.
+\* The person stops C. Its report is written with the end of its run.
 StopChild ==
-  LET Between(i) == {sent[i].from, sent[i].to} = {"C", "G"}
-      left == [i \in Rows |->
-        IF sent[i].state = "pending" /\ admits[i] = 0 /\ Between(i) THEN [sent[i] EXCEPT !.state = "dropped"] ELSE sent[i]]
-      isDue == "C" \in owes \ busy /\ {i \in Rows : left[i].to = "C" /\ left[i].state = "pending"} = {}
-  IN
-  /\ person = "watching" /\ ~cut /\ ("C" \in busy \/ "G" \in owes) /\ "C" \notin stopping
+  /\ person = "watching" /\ ~cut /\ "C" \in busy \ stopping
   /\ cut' = TRUE
-  /\ stopping' = stopping \cup (busy \cap {"C", "G"})
-  /\ IF isDue /\ ~StopTellsNobody
-       THEN /\ sent' = Append(left, Row("C", "P", "report", ReadBy("C")))
-            /\ admits' = Append(admits, 0) /\ seen' = Append(seen, 0)
-            /\ owes' = owes \ {"C", "G"} /\ armed' = armed \cup {"P"}
-       ELSE sent' = left /\ owes' = owes \ {"G"} /\ UNCHANGED <<admits, seen, armed>>
-  /\ UNCHANGED <<made, busy, spoke, level, unwritten, call, person, halted, crashes>>
+  /\ stopping' = stopping \cup {"C"}
+  /\ UNCHANGED <<sent, admits, seen, made, busy, spoke, level, owes, unwritten, call, armed, person, halted, crashes>>
 
 \* The runner ends a run that a saved cancellation covers, also after a restart.
 EndStopped(c) ==
@@ -304,9 +293,7 @@ Answered(i) ==
 Done ==
   /\ busy = {} /\ owes = {} /\ \A c \in Chats : call[c] = "none"
   /\ \A i \in Rows : sent[i].state = "dropped" \/ (sent[i].state = "delivered" /\ seen[i] = 1)
-  /\ person = "watching" =>
-       /\ \A c \in made \ (IF cut THEN {"P", "G"} ELSE {"P"}) : \A i \in Tasks(c) : Answered(i)
-       /\ \A i \in Rows : sent[i].from = "G" /\ sent[i].kind = "report" => Answered(i)
+  /\ person = "watching" => \A i \in Tasks("C") : Answered(i)
 
 Settles == <>[]Done
 ====

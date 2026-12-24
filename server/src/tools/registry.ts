@@ -4,8 +4,8 @@ import { environmentTool } from '../environments/variable-tool.ts';
 import { pullTool } from '../git/handover.ts';
 import { repoTools } from '../git/tools.ts';
 import type { Guidance } from '../guidance/guidance.ts';
-import { isSubagent, orchestrationTools } from '../harness/orchestrator.ts';
-import { isScout } from '../harness/threads.ts';
+import { orchestrationTools } from '../harness/orchestrator.ts';
+import { isScout, isSubagent } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import type { Tool } from '../harness/tools.ts';
 import { bashTool } from './bash.ts';
@@ -52,8 +52,8 @@ export function toolsOf(host: ToolHost, guidance: Guidance): Tool[] {
     todoTool(host.transcript),
     environmentTool(host.store),
     // The person isn't watching a subagent, which asks its parent instead.
-    ...(isSubagent(host) ? [] : [questionTool(host), secretRequestTool(host)]),
+    ...(isSubagent(host.store) ? [] : [questionTool(host), secretRequestTool(host)]),
     ...orchestrationTools(host),
-    ...(isSubagent(host) ? [] : [pullTool(host)]),
+    ...(isSubagent(host.store) ? [] : [pullTool(host)]),
   ];
 }
