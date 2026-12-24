@@ -38,6 +38,51 @@ test('arguments that break the schema are refused here, with what is wrong', asy
   assert.deepEqual(remote.ran, []);
 });
 
+test("a schema's patterns and references are left to its server", async () => {
+  await using remote = mcpServer();
+  await using rig = mcpRig();
+  rig.put('tracker', { url: remote.url });
+  // Each definition refers to the one before it twice.
+  const ref = (n: number) => ({ $ref: `#/$defs/d${n}` });
+  const defs = Array.from({ length: 30 }, (_, n) => [`d${n + 1}`, { allOf: [ref(n), ref(n)] }]);
+  const slow = { type: 'string', pattern: '^(.|.)*\u0001$', allOf: [ref(30)] };
+  const inputSchema = {
+    type: 'object',
+    properties: { text: slow },
+    required: ['text'],
+    $defs: { d0: { minLength: 1 }, ...Object.fromEntries(defs) },
+  };
+  rig.mcp.servers.saveTools(rig.mcp.servers.idOf('tracker') ?? '', [{ name: 'echo', description: '', inputSchema }]);
+  const words = 'how do I list the open issues of a project';
+  const start = performance.now();
+  assert.equal(said(await rig.use('tracker', 'echo', { text: words })), `${words}: no secret`);
+  assert.ok(performance.now() - start < 1000);
+  assert.match(said(await rig.use('tracker', 'echo')), /Validation failed[^]*text/);
+});
+
+test('a redirect to another address is not followed, so no key goes there', async () => {
+  const arrived: string[] = [];
+  using other = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: (request) => {
+      arrived.push(request.url);
+
+      return new Response();
+    },
+  });
+  using server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: () => Response.redirect(`http://127.0.0.1:${other.port}/mcp`, 307),
+  });
+  await using rig = mcpRig();
+  rig.put('tracker', { url: `http://127.0.0.1:${server.port}/mcp`, headers: { 'X-Api-Key': KEY } });
+  const refused = await rig.use('tracker', 'echo');
+  assert.equal(said(refused), 'tracker: It answered HTTP 307. The tool was not run.');
+  assert.deepEqual(arrived, []);
+});
+
 test('unknown servers and tools are named as such', async () => {
   await using remote = mcpServer();
   await using rig = mcpRig();
@@ -94,6 +139,9 @@ test('a long answer comes as its start and end, and the rest can be read by its 
 
   const stored = () => rig.db.sql.query('SELECT id FROM mcp_answers').all().length;
   assert.equal(stored(), 1);
+  for (let more = 0; more < 20; more++) await rig.use('tracker', 'report');
+  assert.equal(stored(), 20);
+  assert.match(said(await read(0)), /no stored answer .* keeps the newest 20/);
   rig.db.sql.query('DELETE FROM sessions WHERE id = ?').run(rig.store.id);
   assert.equal(stored(), 0);
 });

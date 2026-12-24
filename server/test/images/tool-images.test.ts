@@ -13,7 +13,7 @@ import { Attachments } from '../../src/images/attachments.ts';
 import { keepImages } from '../../src/images/capture.ts';
 import { toolImages, withImages } from '../../src/images/image-refs.ts';
 import { withheldNote } from '../../src/images/image-size.ts';
-import { memoryDb } from '../support/fakes.ts';
+import { memoryDb, storedSession } from '../support/fakes.ts';
 import { realPng } from '../support/images.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { type Call, printed, storedText } from '../support/rig.ts';
@@ -58,6 +58,34 @@ test('an image the store fails on becomes a note, never its base64', async () =>
     });
 
     assert.match(logs, /Tool image store failed/);
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('a result brings 20 images at most, and a chat holds 500 MB of them', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'cloud-swe-images-'));
+
+  try {
+    const { db, id } = storedSession();
+    const store = new Attachments(db, dataDir, id);
+    const image = { type: 'image' as const, data: realPng(2, 2).toString('base64'), mimeType: 'image/png' };
+    const text = { type: 'text' as const, text: 'seen' };
+    const keep = async (images: number) => {
+      const content = [...Array.from({ length: images }, () => ({ ...image })), text];
+
+      return (await keepImages(store)({ toolName: 'read', content, isError: false, diagnostics: [] })).content;
+    };
+
+    const many = await keep(23);
+    assert.equal(many.filter(({ type }) => type === 'image').length, 20);
+    assert.deepEqual(many.slice(20), [text, { type: 'text', text: '3 more images were dropped: a result shows 20.' }]);
+
+    db.sql.query("UPDATE attachments SET record = json_set(record, '$.model.bytes', 25000000)").run();
+    assert.deepEqual(await keep(1), [
+      { type: 'text', text: 'An image was dropped: this chat holds as many as it can.' },
+      text,
+    ]);
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }
