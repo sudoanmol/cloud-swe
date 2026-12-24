@@ -809,12 +809,13 @@ def everything(minutes=60, seed=None):
             what = dice.choices(["build", "sleep", "idle", "clear", "grow", "check", "copy", "delete"], [3, 4, 3, 4, 2, 4, 2, 1])[0]
             count(what)
             if what == "build":
-                box.work()
+                wake(box)
                 box.sh("rm -rf app && mkdir app && cd app && npm init -y >/dev/null && npm install --no-audit --no-fund typescript vite", 600)
             elif what == "sleep":
                 box.pause()
                 time.sleep(dice.uniform(0, 10))
             elif what == "idle":
+                wake(box)
                 box.idle()
                 time.sleep(dice.uniform(0, 60))
             elif what == "clear":
