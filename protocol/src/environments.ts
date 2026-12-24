@@ -6,8 +6,8 @@ export const ENVIRONMENT_LIMITS = {
   environments: 20,
   variables: 50,
   networkSecrets: 20,
-  // Across all of an environment's network secrets: a sandbox can have headers for 10 hosts, and GitHub takes two.
-  hosts: 8,
+  // Across all of an environment's network secrets: a sandbox can have headers for 10 hosts, and GitHub takes three.
+  hosts: 7,
   // The longest host a sandbox's provider takes a header for.
   hostLength: 128,
   secretNameLength: 128,

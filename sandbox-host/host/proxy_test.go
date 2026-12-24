@@ -414,18 +414,10 @@ func TestRuleChangesReachOpenConnections(t *testing.T) {
 	close(next)
 }
 
-func TestFindRules(t *testing.T) {
-	r := rules{"*.b.test": {"A": "far"}, "*.a.b.test": {"A": "near"}, "x.a.b.test": {"A": "exact"}}
-	for host, want := range map[string]string{
-		"x.a.b.test": "exact", "y.a.b.test": "near", "z.y.a.b.test": "near", "c.b.test": "far", "b.test": "", "xb.test": "", "": "",
-	} {
-		if got := r.find(host)["A"]; got != want {
-			t.Errorf("%q: %q, not %q", host, got, want)
-		}
-	}
+func TestRefusesBadRules(t *testing.T) {
 	for _, bad := range []rules{
 		{"api.test": {"A": "x\r\nB: y"}}, {"api.test": {"a b": "x"}}, {"api.test": {"host": "x"}}, {"api.test:443": {"A": "x"}},
-		{"*": {"A": "x"}}, {"API.test": {"A": "x"}}, {"api.test": {}},
+		{"*": {"A": "x"}}, {"*.api.test": {"A": "x"}}, {"API.test": {"A": "x"}}, {"api.test": {}},
 	} {
 		if bad.valid() {
 			t.Errorf("accepted: %v", bad)
