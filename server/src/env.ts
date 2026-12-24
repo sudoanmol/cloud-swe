@@ -91,9 +91,10 @@ const Env = z.object({
   SSE_HEARTBEAT_MS: positive(15_000),
   // How long a session waits for a model's title before it keeps the provisional one.
   TITLE_TIMEOUT_MS: positive(30_000),
-  // Where traces go (telemetry.ts); none are made without it. OpenTelemetry reads it from the environment itself, as it
-  // does OTEL_EXPORTER_OTLP_HEADERS, which holds the service's key.
+  // Where traces go (telemetry.ts); none are made without it. OpenTelemetry reads it from the environment itself, and
+  // the headers, which hold the service's key: `name=value,name=value`, percent-encoded.
   OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
+  OTEL_EXPORTER_OTLP_HEADERS: optional,
   OTEL_SERVICE_NAME: z.string().default('cloud-swe-server'),
   // Names the agent loop in every trace, so runs of two of them can be compared.
   OTEL_HARNESS_TAG: z.string().default('custom-v1'),
