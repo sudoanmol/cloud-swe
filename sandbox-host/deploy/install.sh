@@ -18,6 +18,9 @@ fail() {
 . /etc/os-release
 [[ $ID$VERSION_ID == ubuntu24.04 && $(uname -m) == x86_64 ]] || fail 'This needs Ubuntu 24.04 on x86-64.'
 [[ -e /dev/kvm ]] || fail 'This needs /dev/kvm: turn on virtualization, or use a machine that has it.'
+if [[ -e /etc/cswe/host.env ]]; then . /etc/cswe/host.env; fi
+# shellcheck disable=SC2086
+"$release/bin/cswe-host" ${OPTIONS:-} -check-kernel || fail 'Get it with: apt-get update && apt-get full-upgrade && reboot'
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 # A new server installs its first updates for a while.

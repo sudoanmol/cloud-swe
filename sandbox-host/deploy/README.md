@@ -4,7 +4,7 @@ How to turn an empty machine into a server that runs sandboxes, and how to look 
 
 **You need**
 
-- A physical x86-64 machine with **Ubuntu 24.04**, 32 GB of memory or more, and a **second disk with nothing on it**, or an empty partition. Many providers put Ubuntu on both disks as a mirror unless you change the layout in their installer: put it on the first disk only. A virtual machine works only where the provider allows VMs inside it: `ls /dev/kvm` must find something. Rent by the hour to try it; a monthly plan costs a month at least.
+- A physical x86-64 machine with **Ubuntu 24.04** and one of its two standard kernels (`linux-generic` or `linux-generic-hwe-24.04`), up to date, 32 GB of memory or more, and a **second disk with nothing on it**, or an empty partition. Many providers put Ubuntu on both disks as a mirror unless you change the layout in their installer: put it on the first disk only. A virtual machine works only where the provider allows VMs inside it: `ls /dev/kvm` must find something. Rent by the hour to try it; a monthly plan costs a month at least.
 - SSH to it as a user that may use `sudo` without a password. Below, `my-sandboxes` stands for its SSH name.
 - A [Tailscale](https://tailscale.com) network with HTTPS certificates turned on.
 - On your own machine: this repository, Go 1.26 or later, and Rust with `rustup`.
@@ -57,7 +57,7 @@ It refuses a disk that holds anything. The disk is encrypted, and its key is now
 - **Log:** `ssh my-sandboxes sudo journalctl -u cswe-host -f`
 - **Memory, disk and sandboxes:** `GET /v1/health` with the token.
 - **A reboot** puts every sandbox to sleep first. After it the disk is locked until the app server's next call brings the key, so nobody has to do anything.
-- **Security updates** install themselves at 09:30 UTC. One that needs a reboot gets it between 10:00 and 13:00 UTC, as soon as nothing works. The disk's free space is erased on Mondays at 09:00 UTC. To change the hours, edit `cswe-reboot.timer` and the two timers in `install.sh`.
+- **Security updates** install themselves at 09:30 UTC. One that needs a reboot gets it between 10:00 and 13:00 UTC, as soon as nothing works, and after three days also while something does. The disk's free space is erased on Mondays at 09:00 UTC. To change the hours, edit `cswe-reboot.timer` and the two timers in `install.sh`.
 - **Sandboxes are in no backup.** What isn't pushed is gone when the disk is.
 
 ### Settings

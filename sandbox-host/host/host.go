@@ -400,7 +400,7 @@ func (h *host) boot(ctx context.Context, b *box, p place, r record) error {
 
 // launch starts an empty VM process on a place where none is left.
 func (h *host) launch(ctx context.Context, p place) error {
-	if err := checkFirewall(ctx); err != nil {
+	if err := errors.Join(h.config.checkKernel(), checkFirewall(ctx)); err != nil {
 		return err
 	}
 	if err := p.stopUnit(ctx); err != nil {
