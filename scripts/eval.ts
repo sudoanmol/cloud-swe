@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { appendFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { loadavg } from 'node:os';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { MODEL_IDS, ModelChoice, ModelProvider } from '@cloud-swe/protocol';
@@ -213,7 +213,7 @@ async function oracle() {
 const message = (box: Box, instruction: string) => `${instruction.trim()}
 
 ---
-About this machine: the task is in ${box.workdir}. ${box.shared} is the same folder, and the only name of it your file tools (read, write, edit) accept, also as \`${basename(box.shared)}/…\`; commands can use either. You are root and can reach the internet. There is no repository to clone or push. Nobody can answer questions, so decide for yourself and finish the task. When you are done it is checked in this machine as you leave it: keep any service it asks for running.`;
+About this machine: the task is in ${box.workdir}. You are root and can reach the internet. There is no repository to clone or push. Nobody can answer questions, so decide for yourself and finish the task. When you are done it is checked in this machine as you leave it: keep any service it asks for running.`;
 
 const NAME_VALUE = /^([A-Z][A-Z0-9_]*)=(.*)$/s;
 
