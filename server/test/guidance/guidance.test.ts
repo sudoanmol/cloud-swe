@@ -102,6 +102,13 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
     return (result.instructions ?? []).map(({ path: file, text }) => (text === undefined ? `(${file})` : file));
   }
 
+  const add = () =>
+    guidance.due(conversationId, transcript.context(conversationId)).map((notice) => {
+      const entry = transcript.append(conversationId, { kind: 'notice', notice });
+
+      return { source: notice.source, text: String(modelMessage(entry)?.content) };
+    });
+
   return {
     root,
     store,
@@ -109,13 +116,10 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
     conversationId,
     used: () => used,
     learn: () => learnRepo(store, sandbox, 'app'),
-    /** What the runner does before each request: adds the notices that are due, and gives their texts. */
-    due: () =>
-      guidance.due(conversationId, transcript.context(conversationId)).map((notice) => {
-        const entry = transcript.append(conversationId, { kind: 'notice', notice });
-
-        return String(modelMessage(entry)?.content);
-      }),
+    /** What the runner does before each request: adds the notices that are due. Gives the texts of all but the repository's. */
+    due: () => add().flatMap(({ source, text }) => (source === 'repository' ? [] : [text])),
+    /** The same, and gives the repository's. */
+    repository: () => add().flatMap(({ source, text }) => (source === 'repository' ? [text] : [])),
     says: (text: string): Entry =>
       transcript.append(conversationId, { kind: 'user', user: { text, attachments: [], steered: false } }),
     touch,
@@ -149,6 +153,21 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
     },
   };
 }
+
+test('the agent is told its base repository before its first answer, and again after a summary', async () => {
+  await using rig = await guidanceRig({});
+  const [told = '', ...more] = rig.repository();
+  assert.match(told, /https:\/\/github\.com\/octo\/app, cloned into `app`/);
+  assert.deepEqual([...more, ...rig.repository()], []);
+  rig.summarize(rig.says('Go on').id);
+  assert.equal(rig.repository().length, 1);
+});
+
+test('nobody tells the agent of a repository that it cloned itself', async () => {
+  await using rig = await guidanceRig({});
+  await rig.touch('app', { tool: 'git_clone' });
+  assert.deepEqual(rig.repository(), []);
+});
 
 test("a repository's AGENTS.md reaches the agent once, and again after a summary", async () => {
   await using rig = await guidanceRig({ 'app/AGENTS.md': 'Use tabs.' });

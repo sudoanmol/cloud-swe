@@ -177,7 +177,8 @@ test('a deleted sandbox is replaced once, the model gets one notice that clients
   }
 
   const entries = (await rig.history(session.id)).entries;
-  assert.equal(entries.filter((e) => e.kind === 'notice').length, 1);
+  // The base repository's, which this chat got late, and the one of the new sandbox.
+  assert.equal(entries.filter((e) => e.kind === 'notice').length, 2);
   const users = entries.flatMap((e) => (e.kind === 'message' && e.role === 'user' ? [e.content] : []));
   assert.deepEqual(users, [[{ kind: 'text', text: 'continue' }]], 'the user message is exactly what was sent');
 
@@ -191,7 +192,7 @@ test('a deleted sandbox is replaced once, the model gets one notice that clients
     (s) => s.run.kind === 'completed' && rig.bodies.length > bodies,
   );
   assert.equal(rig.creates().length, 2);
-  assert.equal((await rig.history(session.id)).entries.filter((e) => e.kind === 'notice').length, 1);
+  assert.equal((await rig.history(session.id)).entries.filter((e) => e.kind === 'notice').length, 2);
 });
 
 test('an orphaned command is stopped by the reconcile job after a restart, with no client request', async () => {

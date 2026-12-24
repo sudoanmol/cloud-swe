@@ -181,7 +181,7 @@ export const isResult = (entry: Entry): entry is EntryOf<'tool_result'> => entry
 
 /** Whether an entry is a notice that the model is given again after a summary, which then has nothing to say of it. */
 export const isRepeatable = (entry: Entry): boolean =>
-  entry.kind === 'notice' && ['instructions', 'skills', 'mcp'].includes(entry.notice.source);
+  entry.kind === 'notice' && ['repository', 'instructions', 'skills', 'mcp'].includes(entry.notice.source);
 
 /** The tools a message calls. */
 export const toolCalls = ({ content }: Pick<AssistantMessage, 'content'>): ToolCall[] =>

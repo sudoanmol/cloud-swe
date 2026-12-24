@@ -53,7 +53,7 @@ const instructionsIn = (entry: Entry): Instructions => {
 };
 
 /**
- * What a chat's agent is told beyond its system prompt: the `AGENTS.md` files of its repositories, and which skills and MCP
+ * What a chat's agent is told beyond its system prompt: its base repository, the `AGENTS.md` files of its repositories, and which skills and MCP
  * servers there are. It goes at the end of the transcript, never into the system prompt, so the model's cache holds. What the agent has
  * already is read from the transcript itself, so after a summary or a rewind it gets again what it lost.
  */
@@ -93,10 +93,31 @@ export class Guidance {
   /** What the agent lacks before its next answer, given what it has. */
   due(conversation: number, context: readonly Entry[]): Notice[] {
     return [
+      ...this.#repositoryDue(context),
       ...this.#instructionsDue(conversation, context),
       ...this.#skillsDue(conversation, context),
       ...this.#serversDue(context),
     ];
+  }
+
+  /** The repository the chat is about, unless the agent cloned it itself. Its first clone may still be under way. */
+  #repositoryDue(context: readonly Entry[]): Notice[] {
+    const { baseUrl, repos } = this.#host.store.repos();
+    const base = repos.find(({ url }) => url === baseUrl);
+
+    const isKnown = context.some((entry) =>
+      entry.kind === 'notice'
+        ? entry.notice.source === 'repository'
+        : isResult(entry) && entry.result.toolName === 'git_clone',
+    );
+
+    if (!base || isKnown) return [];
+
+    const text =
+      `This session's base repository is ${base.url}, cloned into \`${base.path}\` in your home folder. ` +
+      "In a new session that clone may still be running: if the folder isn't there yet, call `git_clone` with the same URL, which is safe to repeat.";
+
+    return [{ source: 'repository', text }];
   }
 
   /** The MCP servers there are. One added later is found by `mcp_search`, whose tool says so. */
