@@ -8,6 +8,7 @@ import type { Tool } from '../harness/tools.ts';
 import { bashTool } from './bash.ts';
 import { editTool } from './files/edit.ts';
 import { readTool } from './files/read.ts';
+import { searchTools } from './files/search.ts';
 import { FileTurns, writeTool } from './files/write.ts';
 import { questionTool } from './questions.ts';
 import { skillTool } from './skill.ts';
@@ -24,6 +25,7 @@ export function toolsOf(host: ToolHost, guidance: Guidance): Tool[] {
     guidance.guided(writeTool(host, turns)),
     guidance.guided(editTool(host, turns)),
     guidance.guided(bashTool(host)),
+    ...(host.env.HARNESS_TRY.includes('search') ? searchTools(host).map((tool) => guidance.guided(tool)) : []),
     ...backgroundTools(host),
     ...(firecrawlKey ? webTools(host, firecrawlKey) : []),
     // There is no git_push: agents push with git, and the GitHub token is added outside the sandbox (environments/sync.ts).

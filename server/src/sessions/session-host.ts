@@ -71,7 +71,7 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void):
     models,
     // Read for each request, so a chat that is open gets the tools with the first server that is added.
     tools: () => (mcp.servers.isEmpty() ? own : withMcp),
-    systemPrompt: systemPrompt(id),
+    systemPrompt: systemPrompt(id, env.HARNESS_TRY),
     notices: (conversation, context) => [...environmentDue(store, context), ...guidance.due(conversation, context)],
     keepImages: keepImages(attachments),
     trace,

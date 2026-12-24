@@ -7,6 +7,7 @@ import { toolDescriptions } from '../../prompts/index.ts';
 import { FileError, MAX_FILE_BYTES } from '../../sandboxes/provider.ts';
 import { applyEdits } from './apply-edits.ts';
 import { brief, findFile } from './paths.ts';
+import { syntaxNotes } from './syntax.ts';
 import { assertCommandsResolved, type FileTurns } from './write.ts';
 
 const Edit = z.object({
@@ -94,6 +95,9 @@ export const editTool = (host: ToolHost, turns: FileTurns) =>
           output: `Successfully replaced ${edits.length} block(s) in ${path}.`,
           // Lines cut from the end change none that is left.
           details: { patch, firstChangedLine: firstChangedLine || after.split('\n').length },
+          diagnostics: host.env.HARNESS_TRY.includes('checks')
+            ? await syntaxNotes(sandbox, absolute, after, before)
+            : [],
         };
       });
     },

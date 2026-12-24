@@ -1,0 +1,1 @@
+Search the contents of files with ripgrep. Returns `path:line:text` for each match, at most 100, sorted by path; a long line is cut. Skips what Git ignores; with `glob`, only the folders it ignores. Set `context` to see the code around each match without reading the file.
