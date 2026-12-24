@@ -100,12 +100,14 @@ export const callKey = ({ entryId, callId }: CallRef) => `${entryId}:${callId}`;
 export type EntryBody =
   | { kind: 'user'; user: z.infer<typeof UserContent> }
   | { kind: 'assistant'; message: AssistantMessage }
-  | { kind: 'tool_result'; call: CallRef; result: ToolResult }
+  // `folded` is what the model reads in place of the result's content.
+  | { kind: 'tool_result'; call: CallRef; result: ToolResult; folded?: string }
   | { kind: 'compaction'; compaction: z.infer<typeof CompactionContent>; usage: Usage }
   | { kind: 'notice'; notice: Notice };
 
 export type Entry = { id: number; createdAt: string } & EntryBody;
 type EntryOf<Kind extends EntryBody['kind']> = Extract<Entry, { kind: Kind }>;
+export type ResultEntry = EntryOf<'tool_result'>;
 
 /** An entry's row in the database, without its IDs and time. */
 export type EntryColumns = {
@@ -148,7 +150,9 @@ export function encodeEntry(body: EntryBody): EntryColumns {
   }
 }
 
-export function decodeEntry(stored: EntryColumns & { id: number; created_at: string }): Entry {
+export type StoredEntry = EntryColumns & { id: number; created_at: string; folded_text: string | null };
+
+export function decodeEntry(stored: StoredEntry): Entry {
   const { kind } = stored;
   const entry = { id: stored.id, createdAt: stored.created_at };
   const content: unknown = JSON.parse(stored.content_json);
@@ -167,7 +171,9 @@ export function decodeEntry(stored: EntryColumns & { id: number; created_at: str
       if (stored.assistant_entry_id === null || stored.tool_call_id === null) throw new Error('A result names no call');
       const call = { entryId: stored.assistant_entry_id, callId: stored.tool_call_id };
 
-      return { ...entry, kind, call, result: ToolResult.parse(content) };
+      const folded = stored.folded_text ?? undefined;
+
+      return { ...entry, kind, call, result: ToolResult.parse(content), ...(folded !== undefined && { folded }) };
     }
     case 'compaction':
       return { ...entry, kind, compaction: CompactionContent.parse(content), usage: usage() };
@@ -177,7 +183,7 @@ export function decodeEntry(stored: EntryColumns & { id: number; created_at: str
 }
 
 export const isAssistant = (entry: Entry): entry is EntryOf<'assistant'> => entry.kind === 'assistant';
-export const isResult = (entry: Entry): entry is EntryOf<'tool_result'> => entry.kind === 'tool_result';
+export const isResult = (entry: Entry): entry is ResultEntry => entry.kind === 'tool_result';
 
 /** Whether an entry is a notice that the model is given again after a summary, which then has nothing to say of it. */
 export const isRepeatable = (entry: Entry): boolean =>
@@ -217,7 +223,7 @@ const instructionsText = (instructions: Instructions = []): string[] =>
   );
 
 /** A tool's result as the model reads it: its content, then what the harness has to say about it. */
-export function resultMessage(entry: Pick<EntryOf<'tool_result'>, 'call' | 'result' | 'createdAt'>): ToolResultMessage {
+export function resultMessage(entry: Pick<ResultEntry, 'call' | 'result' | 'createdAt' | 'folded'>): ToolResultMessage {
   const { toolName, content, isError, diagnostics, instructions } = entry.result;
   const lines = diagnostics.map(({ severity, message }) => `[${severity}] ${message}`).join('\n');
   const added = [...(lines ? [`<harness>\n${lines}\n</harness>`] : []), ...instructionsText(instructions)];
@@ -226,7 +232,10 @@ export function resultMessage(entry: Pick<EntryOf<'tool_result'>, 'call' | 'resu
     role: 'toolResult',
     toolCallId: entry.call.callId,
     toolName,
-    content: [...content, ...added.map((text) => ({ type: 'text' as const, text }))],
+    content: [
+      ...(entry.folded === undefined ? content : [{ type: 'text' as const, text: entry.folded }]),
+      ...added.map((text) => ({ type: 'text' as const, text })),
+    ],
     isError,
     timestamp: Date.parse(entry.createdAt),
   };

@@ -75,6 +75,7 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void):
     notices: (conversation, context) => [...environmentDue(store, context), ...guidance.due(conversation, context)],
     keepImages: keepImages(attachments),
     trace,
+    ideas: env.HARNESS_TRY,
     changed,
   });
 

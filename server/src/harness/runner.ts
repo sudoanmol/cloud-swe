@@ -1,15 +1,17 @@
-import type { AssistantMessage, ToolCall } from '@earendil-works/pi-ai';
+import type { Api, AssistantMessage, Model, ToolCall } from '@earendil-works/pi-ai';
 import type { Models } from '@earendil-works/pi-ai/models';
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow';
 import { isRetryableAssistantError, retryDelayMs } from '@earendil-works/pi-ai/utils/retry';
 import { Cause, Clock, Effect, Fiber } from 'effect';
 
+import type { Env } from '../env.ts';
 import { logFault } from '../lib/errors.ts';
 import type { SessionTrace } from '../telemetry.ts';
 import { summaryOf, summaryRequest } from './compactor.ts';
 import { contextTokens, modelMessages, RESERVE_TOKENS, selectCut } from './context.ts';
 import { type CallRef, type Entry, isAssistant, isResult, type Notice, toolCalls, type ToolResult } from './entries.ts';
 import { failureFromDetail } from './failures.ts';
+import { foldsDue } from './fold.ts';
 import type { Compaction, Failure, Input, Inputs, RetryOwner } from './inputs.ts';
 import type { Live } from './live.ts';
 import type { SessionStore } from './session-store.ts';
@@ -40,6 +42,8 @@ export type RunnerHost = {
   /** Moves the images in a result out of it, leaving a reference to each. */
   keepImages: (result: ToolResult) => Promise<ToolResult>;
   trace: SessionTrace;
+  /** The ideas being tried. */
+  ideas: Env['HARNESS_TRY'];
   /** The transcript, the run or its messages changed. */
   changed: () => void;
 };
@@ -333,9 +337,11 @@ export class Runner {
     return true;
   }
 
-  /** What the next answer is asked over, with the steers and the notices that are due. */
-  #context(conversation: number): Entry[] {
-    const { store, inputs, transcript, notices } = this.#host;
+  /** What the next answer is asked over, with the steers and the notices that are due, and old output folded. */
+  #context(conversation: number, model: Model<Api>, now: number) {
+    const { store, inputs, transcript, notices, ideas } = this.#host;
+    const isTooLong = (entries: readonly Entry[]) =>
+      contextTokens(entries, transcript.foldedAt(conversation)) > model.contextWindow - RESERVE_TOKENS;
 
     return store.transaction(() => {
       inputs.placeSteers(conversation);
@@ -344,18 +350,33 @@ export class Runner {
         transcript.append(conversation, { kind: 'notice', notice }),
       );
 
-      return [...context, ...added];
+      const entries = [...context, ...added];
+
+      if (!ideas.includes('fold')) return { entries, isTooLong: isTooLong(entries) };
+
+      const folds = foldsDue(entries, {
+        model,
+        lastFold: transcript.foldedAt(conversation),
+        now,
+        // It would be summarized otherwise.
+        isCold: isTooLong(entries),
+        hasPointers: ideas.includes('dedupe'),
+      });
+
+      if (folds.length > 0) transcript.fold(conversation, folds);
+      const texts = new Map(folds.map(({ id, text }) => [id, text]));
+      const folded = entries.map((entry) => (texts.has(entry.id) ? { ...entry, folded: texts.get(entry.id) } : entry));
+
+      return { entries: folded, isTooLong: isTooLong(folded) };
     });
   }
 
-  /** Asks the model for the run's next answer, unless the conversation needs a summary first. */
+  /** Asks the model for the run's next answer, once a failed request is due again. */
   #ask(conversation: Conversation, first: Input): Effect.Effect<void> | undefined {
-    const owner = { table: 'inputs', id: first.id } as const;
-    const waiting = this.#retryWait(owner, first);
+    const waiting = this.#retryWait({ table: 'inputs', id: first.id }, first);
 
     if (waiting) return waiting;
-    const { store, inputs, transcript, models, trace, live } = this.#host;
-    const model = models.getModel(conversation.model.provider, conversation.model.id);
+    const model = this.#host.models.getModel(conversation.model.provider, conversation.model.id);
 
     if (!model) {
       this.#fail(conversation.id, NO_MODEL);
@@ -363,8 +384,13 @@ export class Runner {
       return this.#next();
     }
 
-    const entries = this.#context(conversation.id);
-    const isTooLong = contextTokens(entries) > model.contextWindow - RESERVE_TOKENS;
+    return Clock.currentTimeMillis.pipe(Effect.flatMap((now) => this.#request(conversation, first, model, now)));
+  }
+
+  /** Sends the request, unless the conversation needs a summary first. */
+  #request(conversation: Conversation, first: Input, model: Model<Api>, now: number): Effect.Effect<void> {
+    const { store, inputs, transcript, models, trace, live, ideas } = this.#host;
+    const { entries, isTooLong } = this.#context(conversation.id, model, now);
 
     // A summary that didn't help enough is not followed by another.
     const isShortened = transcript.newest(conversation.id, 'user', 'assistant', 'compaction')?.kind === 'compaction';
@@ -372,14 +398,14 @@ export class Runner {
     if (isTooLong && !isShortened && selectCut(entries) !== undefined) {
       inputs.startCompaction(conversation.id, 'threshold');
 
-      return this.#next();
+      return Effect.void;
     }
 
     trace.beginRun(conversation.model, first.text);
 
     const request = {
       systemPrompt: this.#host.systemPrompt,
-      messages: modelMessages(entries),
+      messages: modelMessages(entries, ideas.includes('dedupe')),
       tools: this.#host.tools().map(({ name, description, parameters }) => ({ name, description, parameters })),
     };
 
@@ -401,8 +427,8 @@ export class Runner {
       return message;
     });
 
-    return Effect.zipWith(answer, Clock.currentTimeMillis, (message, now) =>
-      this.#keepAnswer(conversation, first, message, now),
+    return Effect.zipWith(answer, Clock.currentTimeMillis, (message, answeredAt) =>
+      this.#keepAnswer(conversation, first, message, answeredAt),
     );
   }
 

@@ -10,6 +10,7 @@ import {
 import { Clock, Effect, Exit, Scope } from 'effect';
 import { TestClock } from 'effect/testing';
 
+import type { Env } from '../../src/env.ts';
 import { failureMessage } from '../../src/harness/failures.ts';
 import { Inputs } from '../../src/harness/inputs.ts';
 import { Live } from '../../src/harness/live.ts';
@@ -37,7 +38,7 @@ export const refuses = (code: Parameters<typeof failureMessage>[0]) =>
   fauxAssistantMessage([], { stopReason: 'error', errorMessage: failureMessage(code) });
 
 /** A runner over a database in memory, with a scripted model and a clock that only the test moves. */
-export async function runnerRig(tools: Tool[] = []) {
+export async function runnerRig(tools: Tool[] = [], ideas: Env['HARNESS_TRY'] = []) {
   const scope = Effect.runSync(Scope.make());
   const clock = await Effect.runPromise(TestClock.make().pipe(Scope.provide(scope)));
   const store = storedSession();
@@ -61,6 +62,7 @@ export async function runnerRig(tools: Tool[] = []) {
         notices: () => [],
         keepImages: async (result) => result,
         trace: new SessionTrace(store.id, () => []),
+        ideas,
         changed: () => {},
       },
       (work) => Effect.runFork(Effect.provideService(work, Clock.Clock, clock)),

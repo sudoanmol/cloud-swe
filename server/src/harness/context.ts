@@ -8,9 +8,11 @@ import {
   isRepeatable,
   isResult,
   modelMessage,
+  type ResultEntry,
   resultMessage,
   toolCalls,
 } from './entries.ts';
+import { repeats } from './fold.ts';
 
 // A summary keeps the newest messages as they are, up to about this many tokens.
 const KEEP_RECENT_TOKENS = 20_000;
@@ -25,9 +27,19 @@ export const RESERVE_TOKENS = 16_384;
 const MIN_COMPACT_TOKENS = 2 * KEEP_RECENT_TOKENS;
 const NO_RESULT = 'Tool result unavailable: history ends before this call completed.';
 
-/** The entries as messages to the model. Providers want each answer followed by a result for every call it made. */
-export function modelMessages(entries: readonly Entry[]): Message[] {
-  const results = new Map(entries.filter(isResult).map((entry) => [callKey(entry.call), entry]));
+/**
+ * The entries as messages to the model. Providers want each answer followed by a result for every call it made. With
+ * `hasPointers` a result that repeats an earlier one only points to it.
+ */
+export function modelMessages(entries: readonly Entry[], hasPointers = false): Message[] {
+  const repeated = hasPointers ? repeats(entries) : new Map<number, number>();
+
+  const shown = (entry: ResultEntry): ResultEntry =>
+    repeated.has(entry.id)
+      ? { ...entry, folded: `[The same as what your identical ${entry.result.toolName} call returned.]` }
+      : entry;
+
+  const results = new Map(entries.filter(isResult).map((entry) => [callKey(entry.call), shown(entry)]));
 
   return entries.flatMap((entry) => {
     const message = isResult(entry) ? undefined : modelMessage(entry);
@@ -59,11 +71,11 @@ const estimateAll = (entries: readonly Entry[]) => entries.reduce((tokens, entry
 
 /**
  * How large a request over the context is: what the provider counted for the newest answer since the last summary, and
- * an estimate of what came after it.
+ * an estimate of what came after it. It counts no answer from before `foldedAt`, when the context was still longer.
  */
-export function contextTokens(entries: readonly Entry[]): number {
+export function contextTokens(entries: readonly Entry[], foldedAt = 0): number {
   const [head] = entries;
-  const since = head?.kind === 'compaction' ? head.id : 0;
+  const since = Math.max(foldedAt, head?.kind === 'compaction' ? head.id : 0);
 
   const measured = entries.findLastIndex(
     (entry) => isAssistant(entry) && entry.id > since && calculateContextTokens(entry.message.usage) > 0,

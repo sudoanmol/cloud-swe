@@ -29,6 +29,7 @@ const detailsOf = ({ identity, kind, outputBytes }: ShellProgress) => ({
   operationId: identity.operationId,
   status: kind,
   outputBytes,
+  log: `${commandPrefix(identity)}.log`,
 });
 
 const error = (message: string, code?: string): Diagnostic => ({ severity: 'error', ...(code && { code }), message });
