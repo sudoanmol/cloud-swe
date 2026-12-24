@@ -1,6 +1,7 @@
-# Restarts the server for an update that needs it, unless a sandbox is working. cswe-reboot.timer asks again a bit later.
+# Restarts the server for an update that needs it, unless a sandbox is working. cswe-reboot.timer asks again a bit later,
+# and after three days it restarts all the same.
 [Unit]
-Description=Restart for updates when no sandbox works
+Description=Restart for updates
 
 [Service]
 Type=oneshot

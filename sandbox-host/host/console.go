@@ -5,9 +5,10 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"net"
 	"sync"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 const consoleBytes = 64 << 10
@@ -16,6 +17,8 @@ const consoleBytes = 64 << 10
 // kernel killed.
 type console struct {
 	sandbox string
+	// The sandbox's share of the log (box).
+	lines *rate.Limiter
 
 	mu   sync.Mutex
 	text []byte
@@ -33,7 +36,7 @@ func (c *console) Write(p []byte) (int, error) {
 		if !whole {
 			break
 		}
-		logKills(c.sandbox, string(line))
+		logKills(c.sandbox, string(line), c.lines)
 		c.line = rest
 	}
 	if len(c.line) > 4096 {
@@ -72,7 +75,7 @@ func (h *host) watch(r record) {
 	}
 	go func() {
 		for !replaced() {
-			if conn, err := net.Dial("unix", p.serial()); err == nil {
+			if conn, err := p.dial(context.Background(), p.serial()); err == nil {
 				_, _ = io.Copy(b.console, conn)
 				conn.Close()
 			}

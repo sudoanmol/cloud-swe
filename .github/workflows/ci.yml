@@ -44,6 +44,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sandbox-host/host/test.sh
       - run: sandbox-host/guest/test.sh
+      - run: sandbox-host/deploy/test.sh
 
   # One small sandbox on a sandbox server installed right here. GitHub's runners can run VMs, but don't promise it.
   sandbox-vm:
@@ -71,7 +72,7 @@ jobs:
           truncate -s 60G "$RUNNER_TEMP/disk"
           disk=$(sudo losetup --find --show "$RUNNER_TEMP/disk")
           sudo install -d -m 700 /etc/cswe
-          echo 'OPTIONS="-memory-mb 2048 -count-mb 2048 -cpus 2"' | sudo tee /etc/cswe/host.env
+          echo 'OPTIONS="-memory-mb 2048 -count-mb 2048 -cpus 2 -any-kernel"' | sudo tee /etc/cswe/host.env
           # The installer goes to another machine over SSH. Here that machine is this one.
           mkdir "$RUNNER_TEMP/bin"
           printf '#!/bin/sh\n[ "$1" = -n ] && shift\nshift\nexec bash -c "$*"\n' >"$RUNNER_TEMP/bin/ssh"

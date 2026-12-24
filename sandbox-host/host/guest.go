@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +10,6 @@ import (
 	"io"
 	"net"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -139,7 +139,7 @@ func (c *guestConn) readAnswer() (guestAnswer, error) {
 
 // dialGuest connects to a port of the VM's vsock, through the socket Cloud Hypervisor keeps for it.
 func (p place) dialGuest(ctx context.Context, port int) (*guestConn, error) {
-	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", p.vsock())
+	conn, err := p.dial(ctx, p.vsock())
 	if err != nil {
 		return nil, err
 	}
@@ -147,9 +147,9 @@ func (p place) dialGuest(ctx context.Context, port int) (*guestConn, error) {
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	_, err = fmt.Fprintf(conn, "CONNECT %d\n", port)
 	if err == nil {
-		var line string
-		line, err = reader.ReadString('\n')
-		if err == nil && !strings.HasPrefix(line, "OK ") {
+		var line []byte
+		line, err = reader.ReadSlice('\n')
+		if err == nil && !bytes.HasPrefix(line, []byte("OK ")) {
 			err = errors.New("the VM refused the connection")
 		}
 	}

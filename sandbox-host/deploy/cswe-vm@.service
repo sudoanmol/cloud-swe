@@ -32,6 +32,8 @@ ProtectSystem=strict
 ReadWritePaths=/srv/cswe/sandboxes/%i
 ProtectHome=yes
 PrivateTmp=yes
+# The sockets of this server's other services are there.
+TemporaryFileSystem=/run
 PrivateMounts=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
@@ -43,7 +45,7 @@ RestrictNamespaces=yes
 RestrictSUIDSGID=yes
 RestrictRealtime=yes
 LockPersonality=yes
-RestrictAddressFamilies=AF_UNIX AF_INET
+RestrictAddressFamilies=AF_UNIX
 IPAddressDeny=any
 DevicePolicy=closed
 DeviceAllow=/dev/kvm rw

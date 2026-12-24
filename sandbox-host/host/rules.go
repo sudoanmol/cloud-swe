@@ -71,16 +71,32 @@ type ruleBook struct {
 	mu    sync.Mutex
 	rules map[string]rules
 	conns map[string]map[net.Conn]string
+	// The connections of each sandbox, with those whose host isn't known yet.
+	count map[string]int
 }
 
+// A browser or a package manager opens far fewer. All sandboxes share the memory that connections take.
+const maxConns = 1000
+
 func newRuleBook(saved map[string]rules) *ruleBook {
-	return &ruleBook{rules: saved, conns: map[string]map[net.Conn]string{}}
+	return &ruleBook{rules: saved, conns: map[string]map[net.Conn]string{}, count: map[string]int{}}
 }
 
 func (b *ruleBook) find(sandbox, host string) map[string]string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.rules[sandbox].find(host)
+}
+
+// arrive counts a new connection, and says false when the sandbox has too many. open and closed follow it.
+func (b *ruleBook) arrive(sandbox string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.count[sandbox] == maxConns {
+		return false
+	}
+	b.count[sandbox]++
+	return true
 }
 
 // open notes a connection to a host, and returns whether the host has a rule now. No change can come in between.
@@ -97,6 +113,12 @@ func (b *ruleBook) open(sandbox, host string, conn net.Conn) (ruled bool) {
 func (b *ruleBook) closed(sandbox string, conn net.Conn) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if _, open := b.conns[sandbox][conn]; !open {
+		return
+	}
+	if b.count[sandbox]--; b.count[sandbox] == 0 {
+		delete(b.count, sandbox)
+	}
 	delete(b.conns[sandbox], conn)
 	if len(b.conns[sandbox]) == 0 {
 		delete(b.conns, sandbox)

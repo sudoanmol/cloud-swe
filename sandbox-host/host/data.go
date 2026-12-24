@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,9 @@ import (
 
 // What the opened disk is called under /dev/mapper.
 const mapped = "cswe"
+
+// As the install script mounts it. uquota counts what each VM's user has on it.
+const mountOptions = "noatime,uquota"
 
 // mounted is whether the data folder is a file system of its own.
 func (c config) mounted() bool {
@@ -40,7 +44,7 @@ func (c config) unlock(ctx context.Context, key []byte) error {
 	if !c.mounted() {
 		// Without discard: many a disk takes so long to erase a deleted memory image that every write waits for it. A timer
 		// has it done.
-		if _, err := command(ctx, "mount", "-o", "noatime", "/dev/mapper/"+mapped, c.data); err != nil {
+		if _, err := command(ctx, "mount", "-o", mountOptions, "/dev/mapper/"+mapped, c.data); err != nil {
 			return err
 		}
 	}
@@ -56,6 +60,20 @@ func (c config) unlock(ctx context.Context, key []byte) error {
 		}
 	}
 	return nil
+}
+
+// The largest disk of a sandbox (../image/build.sh).
+const diskMB = 40 << 10
+
+// limitDisk keeps each VM's process from filling the data disk, or a folder with files without end. While one goes to
+// sleep it has two memory images, and a dozen files.
+func (c config) limitDisk() error {
+	if c.device == "" {
+		return nil
+	}
+	limit := fmt.Sprintf("limit -d bhard=%dm ihard=1000", diskMB+3*c.memoryMB)
+	_, err := command(context.Background(), "xfs_quota", "-x", "-c", limit, c.data)
+	return err
 }
 
 func exists(path string) bool {

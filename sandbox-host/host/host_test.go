@@ -14,7 +14,9 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -257,11 +259,31 @@ func TestCallsAndSleepExcludeEachOther(t *testing.T) {
 	}
 }
 
-// fakeGuest answers as Cloud Hypervisor's socket and the helper behind it do.
-func fakeGuest(t *testing.T, p place, answer func(call guestCall, conn net.Conn, reader *bufio.Reader)) {
+// listenAs answers on a socket as the VM's process does, which runs as the sandbox's user.
+func listenAs(t *testing.T, p place, socket string, answer func(net.Conn)) {
+	must(t, os.MkdirAll(filepath.Dir(p.dir), 0o711))
 	must(t, os.MkdirAll(p.dir, 0o700))
-	listener, err := net.Listen("unix", p.vsock())
-	must(t, err)
+	must(t, os.Chown(p.dir, p.uid, p.uid))
+	listening := make(chan net.Listener)
+	go func() {
+		defer close(listening)
+		// Only for this thread, which ends with this function.
+		runtime.LockOSThread()
+		if _, _, failed := syscall.RawSyscall(syscall.SYS_SETRESUID, ^uintptr(0), uintptr(p.uid), ^uintptr(0)); failed != 0 {
+			t.Error(failed)
+			return
+		}
+		listener, err := net.Listen("unix", socket)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		listening <- listener
+	}()
+	listener := <-listening
+	if listener == nil {
+		t.FailNow()
+	}
 	t.Cleanup(func() { listener.Close() })
 	go func() {
 		for {
@@ -271,19 +293,26 @@ func fakeGuest(t *testing.T, p place, answer func(call guestCall, conn net.Conn,
 			}
 			go func() {
 				defer conn.Close()
-				reader := bufio.NewReader(conn)
-				if line, _ := reader.ReadString('\n'); line != "CONNECT 1024\n" {
-					return
-				}
-				_, _ = io.WriteString(conn, "OK 1\n")
-				line, _ := reader.ReadBytes('\n')
-				var call guestCall
-				if json.Unmarshal(line, &call) == nil {
-					answer(call, conn, reader)
-				}
+				answer(conn)
 			}()
 		}
 	}()
+}
+
+// fakeGuest answers as Cloud Hypervisor's socket and the helper behind it do.
+func fakeGuest(t *testing.T, p place, answer func(call guestCall, conn net.Conn, reader *bufio.Reader)) {
+	listenAs(t, p, p.vsock(), func(conn net.Conn) {
+		reader := bufio.NewReader(conn)
+		if line, _ := reader.ReadString('\n'); line != "CONNECT 1024\n" {
+			return
+		}
+		_, _ = io.WriteString(conn, "OK 1\n")
+		line, _ := reader.ReadBytes('\n')
+		var call guestCall
+		if json.Unmarshal(line, &call) == nil {
+			answer(call, conn, reader)
+		}
+	})
 }
 
 func testServer(t *testing.T) (*server, place) {
@@ -291,6 +320,7 @@ func testServer(t *testing.T) (*server, place) {
 	dir, err := os.MkdirTemp("/tmp", "cswe")
 	must(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
+	must(t, os.Chmod(dir, 0o711))
 	c := config{data: dir}
 	h := &host{config: c, store: testStore(t), book: newRuleBook(map[string]rules{}), boxes: map[string]*box{}}
 	r, err := h.store.insert(first, owner{"installation", "chat"}, false, time.Now(), time.Minute, time.Hour)
@@ -487,36 +517,45 @@ func TestPorts(t *testing.T) {
 		fmt.Fprint(conn, "HTTP/1.1 201 Created\r\nContent-Length: 5\r\n\r\nhello")
 	})
 
-	got := call(s, "POST", "/v1/sandboxes/"+first+"/ports/3000/a%2Fb//../c?q=1;2", strings.NewReader("body"))
+	request := httptest.NewRequest("POST", "/v1/sandboxes/"+first+"/ports/3000/a%2Fb//../c?q=1;2", strings.NewReader("body"))
+	request.Header.Set("Authorization", "Bearer "+testToken)
+	request.Header.Set("Tailscale-User-Login", "somebody")
+	got := httptest.NewRecorder()
+	s.ServeHTTP(got, request)
 	if got.Code != http.StatusCreated || got.Body.String() != "hello" {
 		t.Errorf("answered %d %q", got.Code, got.Body)
 	}
-	request := <-seen
+	request = <-seen
 	if request.RequestURI != "/a%2Fb//../c?q=1;2" || request.Host != "localhost:3000" || request.Method != "POST" {
 		t.Errorf("%s %s to %s", request.Method, request.RequestURI, request.Host)
 	}
 	if request.Header.Get("Authorization") != "" {
 		t.Error("the server's token reached the sandbox")
 	}
+	if request.Header.Get("Tailscale-User-Login") != "" {
+		t.Error("the sandbox learns who called")
+	}
 	if got := call(s, "GET", "/v1/sandboxes/"+first+"/ports/3001/", nil); got.Code != http.StatusNotFound {
 		t.Errorf("a port nobody listens on answers %d", got.Code)
 	}
 }
 
-func TestWakePrivateChangesOnlyTheMemory(t *testing.T) {
+// The description that a VM's process left in its image counts for nothing.
+func TestAnImageIsStartedAsItsVMWas(t *testing.T) {
 	p := place{uid: os.Getuid(), dir: t.TempDir()}
 	config := filepath.Join(p.image(1), "config.json")
 	must(t, os.Mkdir(p.image(1), 0o700))
-	must(t, os.WriteFile(config, []byte(`{"cpus":{"boot_vcpus":4},"memory":{"size":8589934592,"shared":true,"thp":true}}`), 0o600))
-	must(t, p.wakePrivate(1))
+	must(t, os.WriteFile(config, []byte(`{"landlock_enable":false}`), 0o600))
+	vm, err := toWake(`{"landlock_enable":true,"memory":{"size":8589934592,"shared":true}}`)
+	must(t, err)
+	must(t, p.describe(1, vm))
 	got, err := os.ReadFile(config)
 	must(t, err)
-	if want := `{"cpus":{"boot_vcpus":4},"memory":{"shared":false,"size":8589934592,"thp":true}}`; string(got) != want {
+	if want := `{"landlock_enable":true,"memory":{"shared":false,"size":8589934592}}`; string(got) != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
-	must(t, os.WriteFile(config, []byte(`{"memory":null}`), 0o600))
-	if p.wakePrivate(1) == nil {
-		t.Fatal("took an image that doesn't describe its memory")
+	if _, err := toWake(""); err == nil {
+		t.Fatal("a VM that never booted has an image")
 	}
 }
 
@@ -524,11 +563,14 @@ func TestWakePrivateChangesOnlyTheMemory(t *testing.T) {
 func TestAnImageThatIsALinkLeadsNowhere(t *testing.T) {
 	p, outside := place{uid: os.Getuid(), dir: t.TempDir()}, t.TempDir()
 	config := filepath.Join(outside, "config.json")
-	content := []byte(`{"memory":{"shared":true}}`)
+	content := []byte("outside")
 	must(t, os.WriteFile(config, content, 0o600))
 	must(t, os.Symlink(outside, p.image(1)))
-	if p.wakePrivate(1) == nil {
-		t.Fatal("changed a file outside the folder")
+	if p.describe(1, []byte("{}")) == nil {
+		t.Error("changed a file outside the folder")
+	}
+	if p.flushImage(1) == nil || p.flush(filepath.Join(p.image(1), "config.json")) == nil {
+		t.Error("opened a file outside the folder")
 	}
 	_ = remove(p.image(1))
 	if _, err := os.Lstat(p.image(1)); !errors.Is(err, os.ErrNotExist) {
@@ -538,5 +580,80 @@ func TestAnImageThatIsALinkLeadsNowhere(t *testing.T) {
 	must(t, err)
 	if !bytes.Equal(got, content) {
 		t.Fatalf("the file outside holds %q", got)
+	}
+}
+
+func TestASocketMustBeTheSandboxsOwn(t *testing.T) {
+	_, own := testServer(t)
+	other := config{data: filepath.Dir(filepath.Dir(own.dir))}.place(2)
+	fakeGuest(t, other, func(call guestCall, conn net.Conn, _ *bufio.Reader) {
+		t.Errorf("another sandbox was asked to %s", call.Op)
+	})
+	must(t, os.MkdirAll(own.dir, 0o700))
+	for _, socket := range []string{own.api(), own.vsock(), own.serial()} {
+		must(t, os.Symlink(other.vsock(), socket))
+		if conn, err := own.dial(context.Background(), socket); err == nil {
+			conn.Close()
+			t.Errorf("%s led to another sandbox", filepath.Base(socket))
+		}
+	}
+	if _, err := own.ask(context.Background(), time.Second, guestCall{Op: "sync"}, nil); err == nil {
+		t.Error("another sandbox answered")
+	}
+}
+
+// What a VM's process says is kept in memory, so none of it may go on for ever.
+func TestAnswersHaveAnEnd(t *testing.T) {
+	_, p := testServer(t)
+	endless := func(start string) func(net.Conn) {
+		return func(conn net.Conn) {
+			_, _ = io.WriteString(conn, start)
+			sent, _ := io.Copy(conn, io.LimitReader(zeros{}, 256<<20))
+			if sent == 256<<20 {
+				t.Errorf("after %q it read everything", start)
+			}
+		}
+	}
+	listenAs(t, p, p.vsock(), endless("OK "))
+	listenAs(t, p, p.api(), endless("HTTP/1.1 200 OK\r\n\r\n"))
+	if _, err := p.dialGuest(context.Background(), guestPort); err == nil {
+		t.Error("took a line without an end")
+	}
+	if _, err := p.vmState(context.Background()); err == nil {
+		t.Error("took an answer without an end")
+	}
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) { return len(p), nil }
+
+func TestOldRulesAreGoneFromTheDisk(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "host.db")
+	s, err := openStore(path)
+	must(t, err)
+	defer s.db.Close()
+	_, err = s.insert(first, owner{"installation", first}, false, time.Now(), time.Minute, time.Hour)
+	must(t, err)
+	written := func() (times int) {
+		for _, file := range []string{path, path + "-wal"} {
+			content, err := os.ReadFile(file)
+			must(t, err)
+			times += bytes.Count(content, []byte("planted"))
+		}
+		return times
+	}
+	must(t, s.setRules(first, rules{"api.test": {"Authorization": "planted"}}))
+	if written() == 0 {
+		t.Fatal("the search doesn't find a rule that is there")
+	}
+	must(t, s.setRules(first, rules{}))
+	if n := written(); n != 0 {
+		t.Errorf("a rule that was removed is there %d times", n)
+	}
+	must(t, s.setRules(first, rules{"api.test": {"Authorization": "planted"}}))
+	must(t, s.remove(first))
+	if n := written(); n != 0 {
+		t.Errorf("a rule of a deleted sandbox is there %d times", n)
 	}
 }

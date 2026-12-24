@@ -9,6 +9,7 @@ import type { Hono } from 'hono';
 import { z } from 'zod';
 
 import { decode, encode, type StateDb } from '../db/state.ts';
+import { sandboxDiskKey } from '../db/vault.ts';
 import type { Env } from '../env.ts';
 import { parse, parseBody } from '../lib/errors.ts';
 import {
@@ -44,11 +45,14 @@ const FALLBACK = {
 
 // The server's other keys that no text it passes on may hold.
 const PLATFORM_KEYS = [
+  'DOCKER_SANDBOX_TOKEN',
   'E2B_API_KEY',
   'FIRECRAWL_API_KEY',
   'GITHUB_APP_CLIENT_SECRET',
   'GITHUB_APP_PRIVATE_KEY',
   'MASTER_KEY',
+  'SANDBOX_HOST_DISK_KEY',
+  'SANDBOX_HOST_TOKEN',
 ] as const satisfies ReadonlyArray<keyof Env>;
 
 type CredentialEnv = Pick<
@@ -63,10 +67,12 @@ export class Credentials {
   private readonly tokens: Cache.Cache<TokenRequest, Awaited<ReturnType<typeof mintInstallationToken>>, unknown>;
   private readonly db: StateDb;
   private readonly env: CredentialEnv;
+  private readonly diskKey: string;
 
   constructor(db: StateDb, env: CredentialEnv) {
     this.db = db;
     this.env = env;
+    this.diskKey = sandboxDiskKey(env.MASTER_KEY);
     this.installations = Effect.runSync(
       Effect.cachedWithTTL(
         ask(() => appInstallations(env)),
@@ -107,7 +113,7 @@ export class Credentials {
   secrets(): string[] {
     const models = ModelProvider.options.map((provider) => this.modelKey(provider));
 
-    return [...models, ...PLATFORM_KEYS.map((name) => this.env[name])].filter((key) => key !== undefined);
+    return [...models, ...PLATFORM_KEYS.map((name) => this.env[name]), this.diskKey].filter((key) => key !== undefined);
   }
 
   modelStatus(provider: ModelProvider) {

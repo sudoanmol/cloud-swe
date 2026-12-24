@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 
 import { z } from 'zod';
 
@@ -7,6 +7,10 @@ const TAG_BYTES = 16;
 
 /** MASTER_KEY: 32 random bytes in hex, as `openssl rand -hex 32` prints them. */
 export const MasterKey = z.string().regex(/^[0-9a-f]{64}$/i, 'MASTER_KEY must be 32 bytes in hex');
+
+/** The key of the sandbox server's data disk. It is made for this use alone, so it says nothing about `MASTER_KEY`. */
+export const sandboxDiskKey = (masterKey: string) =>
+  Buffer.from(hkdfSync('sha256', Buffer.from(masterKey, 'hex'), '', 'cloud-swe sandbox disk', 32)).toString('hex');
 
 export class Vault {
   readonly #key: Buffer;
