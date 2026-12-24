@@ -23,8 +23,8 @@ async function sweepOrphans(db: StateDb, env: Env, minAgeMs: number): Promise<vo
     const failed = await deleteWorkspace(env, sandboxId);
 
     if (failed instanceof WorkspaceError)
-      logEvent('Orphan sandbox delete failed', { sandboxId, reason: failed.reason });
-    else logEvent('Orphan sandbox deleted', { sandboxId });
+      logEvent('Orphan sandbox delete failed', { sandbox: sandboxId, reason: failed.reason });
+    else logEvent('Orphan sandbox deleted', { sandbox: sandboxId });
   }
 }
 
@@ -43,7 +43,7 @@ export async function sweepSandboxes(db: StateDb, env: Env): Promise<void> {
     changeWorkspace(db, id, (current) => ({ ...current, state: 'deleted', deletePending: true }));
     const failed = await deleteWorkspace(env, entry.sandboxId);
 
-    if (failed instanceof WorkspaceError) logEvent('Sandbox delete failed', { sandboxId: entry.sandboxId });
+    if (failed instanceof WorkspaceError) logEvent('Sandbox delete failed', { sandbox: entry.sandboxId });
     else changeWorkspace(db, id, ({ deletePending: _done, ...current }) => current);
   }
 

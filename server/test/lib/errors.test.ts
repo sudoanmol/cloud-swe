@@ -21,13 +21,18 @@ test('every API error code answers with an error status and a complete, valid me
   assert.match(limit.error.message, /limit of 4 running/);
 });
 
-test('a fault logs one line of JSON with its class and session, never its message', (t) => {
+test('a fault logs one line of JSON with its class and its chat, never its message', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 0 });
   const error = t.mock.method(console, 'error', () => {});
 
-  logFault('Sandbox replacement failed', new TypeError('token sk-secret leaked'), 'session-1');
+  logFault('Sandbox replacement failed', new TypeError('token sk-secret leaked'), { chat: 'chat-1' });
 
   assert.deepEqual(
     error.mock.calls.map((call) => call.arguments),
-    [['{"message":"Sandbox replacement failed","error":"TypeError","sessionId":"session-1"}']],
+    [
+      [
+        '{"time":"1970-01-01T00:00:00.000Z","level":"error","event":"Sandbox replacement failed","chat":"chat-1","error":"TypeError"}',
+      ],
+    ],
   );
 });

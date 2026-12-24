@@ -166,6 +166,7 @@ test('a finished command replayed after a restart answers with the report it end
     call: { entryId: 1, callId: 'call' },
     messageOperationId: crypto.randomUUID(),
     runId: crypto.randomUUID(),
+    startedAt: new Date().toISOString(),
     intent: '{}',
   });
 

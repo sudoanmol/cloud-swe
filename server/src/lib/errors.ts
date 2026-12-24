@@ -214,18 +214,30 @@ export function parse<S extends z.ZodType>(
 export const parseBody = async <S extends z.ZodType>(c: Context, schema: S): Promise<z.output<S>> =>
   parse(schema, await c.req.json().catch(() => null));
 
+/** The IDs an event is about, by the names the sandbox server's log has for them too, and what else there is to say. */
+type LogFields = { chat?: string; run?: string; command?: string; sandbox?: string } & Record<
+  string,
+  string | number | null | undefined
+>;
+
+type LogLevel = 'info' | 'warn' | 'error';
+
 /**
- * Logs an expected operational event as one line of JSON, since systemd's journal makes an entry of every line. The
- * fields carry no secret.
+ * Logs one event as one line of JSON, since systemd's journal makes an entry of every line. docs/architecture.md lists
+ * the events. No field holds a secret, a header, a query, a body, a command, a file name, a prompt or text from outside.
  */
-export function logEvent(what: string, fields: Record<string, string | number | undefined>): void {
+export function logEvent(event: string, fields: LogFields = {}, level: LogLevel = 'info'): void {
   // oxlint-disable-next-line eslint/no-console -- the server's one log sink.
-  console.error(JSON.stringify({ message: what, ...fields }));
+  console.error(JSON.stringify({ time: new Date().toISOString(), level, event, ...fields }));
 }
 
 /** Logs that something unexpected was thrown. Only the error's class: a message can carry upstream text or a secret. */
-export const logFault = (what: string, error: unknown, sessionId?: string) =>
-  logEvent(what, { error: error instanceof Error ? error.name : 'unknown', sessionId });
+export const logFault = (event: string, error: unknown, fields: LogFields = {}) =>
+  logEvent(event, { ...fields, error: error instanceof Error ? error.name : 'unknown' }, 'error');
+
+/** Logs that a service the server asked didn't do it. `status` is its HTTP answer, or 0 when there was none. */
+export const logCallFailed = (to: string, fields: LogFields & { status?: number; reason?: string }) =>
+  logEvent('Call failed', { to, ...fields }, 'warn');
 
 export function handleError(error: Error): Response {
   if (error instanceof HTTPException) return error.getResponse();

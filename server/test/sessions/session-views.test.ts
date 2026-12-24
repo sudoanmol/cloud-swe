@@ -21,7 +21,7 @@ test('a stream that fails ends, logs the kind of error without its text, and a n
     );
   }, /Session event stream failed/);
 
-  assert.match(output, /"message":"Session event stream failed","error":"SQLiteError"/);
+  assert.match(output, /"event":"Session event stream failed","error":"SQLiteError"/);
   assert.doesNotMatch(output, /follow_ups/);
 
   sql.exec('ALTER TABLE misplaced RENAME TO follow_ups');

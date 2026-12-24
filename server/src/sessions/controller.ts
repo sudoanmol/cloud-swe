@@ -171,7 +171,7 @@ export class SessionController {
     try {
       if (this.store.session()) saveActivity(this.host);
     } catch (error) {
-      logFault('Session list row not saved', error, this.store.id);
+      logFault('Session list row not saved', error, { chat: this.store.id });
     }
 
     this.host.live.changed();

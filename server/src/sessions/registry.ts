@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Session } from '@cloud-swe/protocol';
 
 import { attachmentsRoot } from '../images/attachments.ts';
-import { logFault, type Result } from '../lib/errors.ts';
+import { logEvent, logFault, type Result } from '../lib/errors.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import type { SessionCreation } from '../sandboxes/store.ts';
 import { SessionController } from './controller.ts';
@@ -67,7 +67,10 @@ export class Sessions {
       )
       .all();
 
-    for (const { id } of unfinished) this.controller(id).resume();
+    for (const { id } of unfinished) {
+      logEvent('Chat goes on after a restart', { chat: id });
+      this.controller(id).resume();
+    }
   }
 
   /** Deletes the files of sessions that have no row: ones cut off while being created or deleted. */
@@ -90,7 +93,7 @@ export class Sessions {
       try {
         if (await this.controller(id).remove(cutoff)) this.controllers.delete(id);
       } catch (error) {
-        logFault('Session deletion failed', error, id);
+        logFault('Session deletion failed', error, { chat: id });
       }
     }
   }

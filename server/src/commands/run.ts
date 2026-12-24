@@ -7,7 +7,7 @@ import type { ToolHost } from '../harness/tool-host.ts';
 import type { ToolCallContext } from '../harness/tools.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import { hasUnresolvedCommands } from './interrupt.ts';
-import { CommandOperation, moveCommand, pollCommand, readCommand, saveCommand } from './records.ts';
+import { CommandOperation, logCommand, moveCommand, pollCommand, readCommand, saveCommand } from './records.ts';
 import { lostReason, prepared, UNRESOLVED } from './state.ts';
 import { ShellInput, type ShellProgress, supervisorCommand } from './supervisor.ts';
 
@@ -38,10 +38,12 @@ async function prepare(
     call: call.ref,
     messageOperationId: call.operationId,
     runId: call.runId,
+    startedAt: new Date().toISOString(),
     intent,
   });
 
   saveCommand(host.store, operation);
+  logCommand({ ...operation, chat: host.store.id, run: call.runId, kind: 'call' });
   host.reconciler.watch();
 
   return { operation, envPath };

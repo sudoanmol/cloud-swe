@@ -187,7 +187,7 @@ export function authRoutes(app: Hono, services: Services) {
       githubId = await confirmedAccount(services, query.data.code, pending.verifier);
     } catch (error) {
       if (!(error instanceof GitHubError)) throw error;
-      logEvent('GitHub sign-in failed', { status: error.status });
+      logEvent('GitHub sign-in failed', { status: error.status }, 'warn');
 
       return apiError('github_unavailable');
     }

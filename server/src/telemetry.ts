@@ -56,7 +56,8 @@ function reported(exporter: SpanExporter): SpanExporter {
       exporter.export(spans, (result) => {
         // `code` is 0 for success. The error's text may hold the answer of the service, so it isn't logged.
         const failed = result.code !== 0;
-        if (failed !== failing) logEvent(failed ? 'Traces are not being sent' : 'Traces are being sent again', {});
+        if (failed !== failing)
+          logEvent(failed ? 'Traces are not being sent' : 'Traces are being sent again', {}, failed ? 'warn' : 'info');
         failing = failed;
         done(result);
       });

@@ -1,4 +1,4 @@
-import { OperationId, RunId, ToolCallId } from '@cloud-swe/protocol';
+import { OperationId, RunId, Timestamp, ToolCallId } from '@cloud-swe/protocol';
 import { type Duration, Effect, Schedule } from 'effect';
 import { z } from 'zod';
 
@@ -6,6 +6,7 @@ import { decode, encode } from '../db/state.ts';
 import type { CallRef } from '../harness/entries.ts';
 import type { SessionStore } from '../harness/session-store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
+import { logEvent } from '../lib/errors.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import { FileError } from '../sandboxes/provider.ts';
 import {
@@ -27,6 +28,7 @@ export const CommandOperation = z.strictObject({
   call: z.strictObject({ entryId: z.int().positive(), callId: ToolCallId }),
   messageOperationId: OperationId,
   runId: RunId,
+  startedAt: Timestamp,
   intent: z.string().max(100_000),
 });
 
@@ -77,6 +79,28 @@ export function openCommands(store: SessionStore): OpenCommandOperation[] {
     .filter(isOpen);
 }
 
+type LoggedCommand = {
+  chat: string;
+  run?: string;
+  record: CommandRecord;
+  startedAt: string;
+  kind: 'call' | 'background';
+};
+
+/** Logs a command's start, and its end once its record says one: never its text or what it wrote. */
+export function logCommand({ chat, run, record, startedAt, kind }: LoggedCommand) {
+  const { identity, stoppedBy } = record;
+  const about = { chat, run, command: identity.operationId, sandbox: identity.workspaceId, kind };
+
+  if (isOpenRecord(record)) return logEvent('Command started', about);
+  const how =
+    record.kind === 'exited'
+      ? { exitCode: record.exitCode, outcome: record.termination }
+      : { outcome: 'lost', reason: record.cause };
+  const ended = { ...about, ...how, stoppedBy, ms: Date.now() - Date.parse(startedAt) };
+  logEvent('Command ended', ended, record.kind === 'lost' ? 'warn' : 'info');
+}
+
 /** Moves a call's command on, as one write. `ended` is the supervisor's last report of one that exited. */
 export function moveCommand(
   { store }: Pick<ToolHost, 'store'>,
@@ -93,6 +117,7 @@ export function moveCommand(
     if (record === current.record) return current;
     const next = { ...current, record };
     saveCommand(store, next, ended);
+    if (!isOpen(next)) logCommand({ ...next, chat: store.id, run: next.runId, kind: 'call' });
 
     return next;
   });

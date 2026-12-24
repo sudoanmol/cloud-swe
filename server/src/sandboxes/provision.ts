@@ -128,7 +128,7 @@ export class Provisioner {
 
       if (!provisioned.ok) {
         // The chat shows it only once something needs the sandbox.
-        logEvent('Sandbox not made', { sessionId: creation.sessionId, reason: provisioned.code });
+        logEvent('Sandbox not made', { chat: creation.sessionId, reason: provisioned.code }, 'warn');
 
         return provisioned;
       }
@@ -139,7 +139,7 @@ export class Provisioner {
 
       return success(workspace);
     } catch (error) {
-      logFault('Sandbox creation failed', error, creation.sessionId);
+      logFault('Sandbox creation failed', error, { chat: creation.sessionId });
 
       return failure('internal_error');
     }

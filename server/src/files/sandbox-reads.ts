@@ -36,7 +36,7 @@ export async function sandboxRead(host: ToolHost, read: SandboxRead): Promise<Re
     try {
       return await read(sandbox, host.store);
     } catch (error) {
-      logFault('Sandbox read failed', error, id);
+      logFault('Sandbox read failed', error, { chat: id });
 
       return failure('sandbox_unreachable');
     } finally {
