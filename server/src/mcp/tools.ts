@@ -104,6 +104,20 @@ function outputOf(host: McpHost, server: McpServer, { content, structuredContent
   };
 }
 
+const TypeName = z.enum(['string', 'number', 'integer', 'boolean', 'array', 'object', 'null']);
+
+/**
+ * What a tool takes, as far as this server checks it: which arguments it must have, and the type of each. Patterns,
+ * references and the rest of the schema are left to the MCP server, whose own they are.
+ */
+const Checked = z.object({
+  type: z.literal('object').catch('object'),
+  properties: z
+    .record(z.string(), z.object({ type: z.union([TypeName, z.array(TypeName)]).optional() }).catch({}))
+    .catch({}),
+  required: z.array(z.string()).catch([]),
+});
+
 const list = (names: readonly string[]) => names.join(', ') || 'none';
 
 /** The two tools that reach every tool of every MCP server, so that none of those takes room in each request. */
@@ -179,7 +193,7 @@ export function mcpTools(host: McpHost): Tool[] {
 
         // Repairs what nearly fits, as for the agent's own tools, and throws what is wrong with the rest.
         const checked: unknown = validateToolArguments(
-          { name: toolName, description: tool.description, parameters: tool.inputSchema },
+          { name: toolName, description: tool.description, parameters: Checked.parse(tool.inputSchema) },
           { type: 'toolCall', id: ref.callId, name: toolName, arguments: args },
         );
 

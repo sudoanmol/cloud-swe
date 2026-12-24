@@ -38,6 +38,28 @@ test('arguments that break the schema are refused here, with what is wrong', asy
   assert.deepEqual(remote.ran, []);
 });
 
+test("a schema's patterns and references are left to its server", async () => {
+  await using remote = mcpServer();
+  await using rig = mcpRig();
+  rig.put('tracker', { url: remote.url });
+  // Each definition refers to the one before it twice.
+  const ref = (n: number) => ({ $ref: `#/$defs/d${n}` });
+  const defs = Array.from({ length: 30 }, (_, n) => [`d${n + 1}`, { allOf: [ref(n), ref(n)] }]);
+  const slow = { type: 'string', pattern: '^(.|.)*\u0001$', allOf: [ref(30)] };
+  const inputSchema = {
+    type: 'object',
+    properties: { text: slow },
+    required: ['text'],
+    $defs: { d0: { minLength: 1 }, ...Object.fromEntries(defs) },
+  };
+  rig.mcp.servers.saveTools(rig.mcp.servers.idOf('tracker') ?? '', [{ name: 'echo', description: '', inputSchema }]);
+  const words = 'how do I list the open issues of a project';
+  const start = performance.now();
+  assert.equal(said(await rig.use('tracker', 'echo', { text: words })), `${words}: no secret`);
+  assert.ok(performance.now() - start < 1000);
+  assert.match(said(await rig.use('tracker', 'echo')), /Validation failed[^]*text/);
+});
+
 test('unknown servers and tools are named as such', async () => {
   await using remote = mcpServer();
   await using rig = mcpRig();
