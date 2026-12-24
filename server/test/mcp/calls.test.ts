@@ -60,6 +60,29 @@ test("a schema's patterns and references are left to its server", async () => {
   assert.match(said(await rig.use('tracker', 'echo')), /Validation failed[^]*text/);
 });
 
+test('a redirect to another address is not followed, so no key goes there', async () => {
+  const arrived: string[] = [];
+  using other = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: (request) => {
+      arrived.push(request.url);
+
+      return new Response();
+    },
+  });
+  using server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: () => Response.redirect(`http://127.0.0.1:${other.port}/mcp`, 307),
+  });
+  await using rig = mcpRig();
+  rig.put('tracker', { url: `http://127.0.0.1:${server.port}/mcp`, headers: { 'X-Api-Key': KEY } });
+  const refused = await rig.use('tracker', 'echo');
+  assert.equal(said(refused), 'tracker: It answered HTTP 307. The tool was not run.');
+  assert.deepEqual(arrived, []);
+});
+
 test('unknown servers and tools are named as such', async () => {
   await using remote = mcpServer();
   await using rig = mcpRig();
