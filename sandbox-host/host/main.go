@@ -1,0 +1,82 @@
+// cswe-host runs one virtual machine per sandbox on this server, and answers the app server's calls about them.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Set at build time to the commit it was built from.
+var version = "dev"
+
+type config struct {
+	// Where images, sandboxes and the database are: the mounted data disk.
+	data string
+	// The encrypted disk mounted there, or empty when the folder is used as it is (tests on GitHub's runners).
+	device string
+	// Each sandbox's memory at most.
+	memoryMB int64
+	cpus     int
+}
+
+func main() {
+	var c config
+	listen := flag.String("listen", "127.0.0.1:7070", "address of the API: loopback, with tailscale serve in front")
+	tokenFile := flag.String("token-file", "/etc/cswe/token", "file with the API's bearer token")
+	flag.StringVar(&c.data, "data", "/srv/cswe", "folder of images, sandboxes and the database")
+	flag.StringVar(&c.device, "device", "", "encrypted disk to unlock and mount at -data")
+	flag.Int64Var(&c.memoryMB, "memory-mb", 8192, "memory of a sandbox")
+	flag.IntVar(&c.cpus, "cpus", 4, "CPU threads of a sandbox")
+	flag.Parse()
+
+	if err := run(c, *listen, *tokenFile); err != nil {
+		slog.Error("stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(c config, listen, tokenFile string) error {
+	// The disk key passes through this process, so it must never be written to disk in a crash.
+	if err := syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{}); err != nil {
+		return err
+	}
+
+	token, err := os.ReadFile(tokenFile)
+	if err != nil {
+		return err
+	}
+	if len(strings.TrimSpace(string(token))) < 32 {
+		return errors.New("the API token is missing or too short")
+	}
+
+	s := newServer(c, strings.TrimSpace(string(token)))
+	if err := s.openIfMounted(); err != nil {
+		return err
+	}
+
+	web := &http.Server{Addr: listen, Handler: s, ReadHeaderTimeout: 10 * time.Second}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		// Sandboxes run in units of their own and go on without us, so there is nothing to wind down but the calls.
+		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = web.Shutdown(end)
+		_ = web.Close()
+	}()
+
+	slog.Info("listening", "address", listen, "version", version)
+	if err := web.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}

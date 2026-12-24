@@ -1,0 +1,87 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"time"
+)
+
+// vmm sends one call to the Cloud Hypervisor process of a sandbox.
+func (p place) vmm(ctx context.Context, call string, body any) error {
+	var content bytes.Buffer
+	if body != nil {
+		if err := json.NewEncoder(&content).Encode(body); err != nil {
+			return err
+		}
+	}
+	client := http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, "unix", p.api())
+		},
+	}}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPut, "http://vmm/api/v1/"+call, &content)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode >= 300 {
+		reason, _ := io.ReadAll(io.LimitReader(response.Body, 2048))
+		return fmt.Errorf("%s: %d: %s", call, response.StatusCode, reason)
+	}
+	return nil
+}
+
+// waitForVMM returns once the process that was just started takes calls.
+func (p place) waitForVMM(ctx context.Context) error {
+	for {
+		conn, err := net.Dial("unix", p.api())
+		if err == nil {
+			return conn.Close()
+		}
+		if ended, _ := p.unitEnded(ctx); ended {
+			return fmt.Errorf("%s ended at once", p.unit())
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%s doesn't answer: %w", p.unit(), ctx.Err())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+type object = map[string]any
+
+// vmConfig describes the VM. It sets none of shared memory, huge pages, KSM or resizable memory: each would make every
+// sleep write all of the memory.
+func (c config) vmConfig(p place) object {
+	return object{
+		"payload": object{
+			"kernel": p.kernel(),
+			// The image reads its address from here (cswe-network in the image).
+			"cmdline": fmt.Sprintf("root=/dev/vda rw console=ttyS0 quiet net.ifnames=0 systemd.mask=serial-getty@ttyS0.service"+
+				" cswe.ip=%s/30 cswe.gw=%s", p.addr, p.host),
+		},
+		"cpus":    object{"boot_vcpus": c.cpus, "max_vcpus": c.cpus},
+		"memory":  object{"size": c.memoryMB << 20},
+		"disks":   []object{{"path": p.disk(), "image_type": "Raw"}},
+		"net":     []object{{"tap": p.tap, "mac": p.mac}},
+		"vsock":   object{"cid": 3, "socket": p.vsock()},
+		"balloon": object{"size": 0, "free_page_reporting": true},
+		"serial":  object{"mode": "Socket", "socket": p.serial()},
+		"console": object{"mode": "Off"},
+		// The process may open its own folder and nothing else. The folder is named because sleep writes images there.
+		"landlock_enable": true,
+		"landlock_rules":  []object{{"path": p.dir, "access": "rw"}},
+	}
+}

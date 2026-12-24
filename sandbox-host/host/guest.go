@@ -1,0 +1,186 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// The protocol of the helper inside the VM is described in ../guest/src/serve.rs: one call per connection, one line of
+// JSON each way, and raw bytes after it for files and ports.
+const guestPort = 1024
+
+type guestCall struct {
+	Op        string `json:"op"`
+	Path      string `json:"path,omitempty"`
+	Command   string `json:"command,omitempty"`
+	TimeoutMs int64  `json:"timeoutMs,omitempty"`
+	Length    *int64 `json:"length,omitempty"`
+	Max       int64  `json:"max,omitempty"`
+	Port      int    `json:"port,omitempty"`
+	Ns        string `json:"ns,omitempty"`
+}
+
+type guestAnswer struct {
+	OK      bool   `json:"ok"`
+	Error   string `json:"error"`
+	Message string `json:"message"`
+
+	RealtimeNs string `json:"realtimeNs"`
+
+	Length int64 `json:"length"`
+
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	Kind    string `json:"kind"`
+	Size    int64  `json:"size"`
+	MtimeMs int64  `json:"mtimeMs"`
+
+	ExitCode int    `json:"exitCode"`
+	Stdout   string `json:"stdout"`
+
+	Ended bool `json:"ended"`
+}
+
+// A guestConn is one call to the helper, whose first line has been answered.
+type guestConn struct {
+	net.Conn
+	reader *bufio.Reader
+	answer guestAnswer
+}
+
+func (c *guestConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
+
+// callGuest makes one call. The call ends, and its connection closes, when ctx does. A call is never sent twice: the
+// first one may have run.
+func (p place) callGuest(ctx context.Context, call guestCall, body io.Reader) (*guestConn, error) {
+	conn, err := p.dialGuest(ctx, guestPort)
+	if err != nil {
+		return nil, errors.Join(errUnreachable, err)
+	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	fail := func(err error) (*guestConn, error) {
+		stop()
+		conn.Close()
+		return nil, err
+	}
+
+	line, err := json.Marshal(call)
+	if err != nil {
+		return fail(err)
+	}
+	if _, err := conn.Write(append(line, '\n')); err != nil {
+		return fail(errors.Join(errUnreachable, err))
+	}
+	if body != nil {
+		if _, err := io.Copy(conn, body); err != nil {
+			// Either the caller's upload broke off, or the helper refused the file early: then its answer is waiting.
+			_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+		}
+	}
+	answer, err := conn.readAnswer()
+	if err != nil {
+		return fail(errors.Join(errUnreachable, err))
+	}
+	if !answer.OK {
+		return fail(guestError(answer))
+	}
+	conn.answer = answer
+	return conn, nil
+}
+
+// ask is a call whose answer is one line.
+func (p place) ask(ctx context.Context, timeout time.Duration, call guestCall, body io.Reader) (guestAnswer, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	conn, err := p.callGuest(ctx, call, body)
+	if err != nil {
+		return guestAnswer{}, err
+	}
+	return conn.answer, conn.Close()
+}
+
+// readAnswer reads one line. The longest holds the output of a command, whose bytes can take six each in JSON.
+func (c *guestConn) readAnswer() (guestAnswer, error) {
+	var answer guestAnswer
+	var line []byte
+	for {
+		part, err := c.reader.ReadSlice('\n')
+		line = append(line, part...)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return answer, err
+		}
+		if len(line) > 32<<20 {
+			return answer, errors.New("the helper's answer has no end")
+		}
+	}
+	return answer, json.Unmarshal(line, &answer)
+}
+
+// dialGuest connects to a port of the VM's vsock, through the socket Cloud Hypervisor keeps for it.
+func (p place) dialGuest(ctx context.Context, port int) (*guestConn, error) {
+	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", p.vsock())
+	if err != nil {
+		return nil, err
+	}
+	reader := bufio.NewReader(conn)
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_, err = fmt.Fprintf(conn, "CONNECT %d\n", port)
+	if err == nil {
+		var line string
+		line, err = reader.ReadString('\n')
+		if err == nil && !strings.HasPrefix(line, "OK ") {
+			err = errors.New("the VM refused the connection")
+		}
+	}
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return &guestConn{Conn: conn, reader: reader}, nil
+}
+
+func guestError(answer guestAnswer) error {
+	switch answer.Error {
+	case "not_found":
+		return errNotFound
+	case "invalid":
+		return errInvalid
+	case "too_large":
+		return errTooLarge
+	}
+	return errors.Join(errFailed, errors.New(answer.Message))
+}
+
+// setClock gives the VM the host's time, which it doesn't have after a boot or a sleep.
+func (p place) setClock(ctx context.Context) error {
+	_, err := p.ask(ctx, 2*time.Second, guestCall{Op: "clock", Ns: strconv.FormatInt(time.Now().UnixNano(), 10)}, nil)
+	return err
+}
+
+// waitForGuest returns once the helper answers and the clock is right. Both calls are harmless to repeat, and one made
+// while the VM is starting can be lost.
+func (p place) waitForGuest(ctx context.Context) error {
+	for {
+		err := p.setClock(ctx)
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the helper doesn't answer: %w", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
