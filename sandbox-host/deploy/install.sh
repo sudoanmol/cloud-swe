@@ -66,10 +66,9 @@ Persistent=false
 CONF
 
 # Once a week the disk is told which space is free. Ubuntu's own service passes over a disk that isn't in /etc/fstab.
-# Not of the small pieces that memory images leave: there are so many that it would go on for hours.
 install -D -m 644 /dev/stdin /etc/systemd/system/fstrim.service.d/cswe.conf <<CONF
 [Service]
-ExecStartPost=-/sbin/fstrim --verbose --quiet-unsupported --minimum 1M $data
+ExecStartPost=-/opt/cswe/current/deploy/trim.sh $data
 CONF
 
 mkdir -p "$data"
