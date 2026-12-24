@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { readFileSync, rmSync, statSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { constants } from 'node:os';
 import test from 'node:test';
 
@@ -12,6 +13,7 @@ import { type CommandRecord, judge, type OpenRecord } from '../../src/commands/s
 import { CommandIdentity, commandPrefix, ShellProgress, supervisorCommand } from '../../src/commands/supervisor.ts';
 import { openSandbox } from '../../src/sandboxes/index.ts';
 import { storedSession } from '../support/fakes.ts';
+import { waitFor } from '../support/rig.ts';
 
 const newIdentity = () => CommandIdentity.parse({ workspaceId: crypto.randomUUID(), operationId: crypto.randomUUID() });
 
@@ -53,6 +55,34 @@ test('a command that ignores SIGTERM is killed two seconds after its time is up'
     'timeout',
     128 + constants.signals.SIGKILL,
   ]);
+});
+
+test('a stop also ends what ignores SIGTERM in the background of a shell that is gone', async () => {
+  const pid = `/tmp/${crypto.randomUUID()}`;
+  const ignoring = `(trap '' TERM; echo $BASHPID > ${pid}; exec sleep 30) > /dev/null 2>&1 & sleep 30`;
+  const stopped = supervise(ignoring, 0.5);
+  assert.equal(stopped.kind === 'exited' && stopped.termination, 'timeout');
+  const status = `/proc/${readFileSync(pid, 'utf8').trim()}/status`;
+  await waitFor(() => !existsSync(status) || /^State:\s+Z/m.test(readFileSync(status, 'utf8')), Boolean);
+});
+
+test('a supervisor that is asked to end stops its command, which is not deaf to signals itself', async () => {
+  const identity = newIdentity();
+  const command = "grep SigBlk /proc/self/status; trap 'echo asked; exit 7' TERM; while :; do sleep 0.1; done";
+  const supervisor = spawn('bash', ['-c', `exec ${supervisorCommand(identity, { command, cwd: '/tmp' })}`]);
+  const report = () => ShellProgress.parse(JSON.parse(readFileSync(commandPrefix(identity) + '.json', 'utf8')));
+  await waitFor(() => existsSync(commandPrefix(identity) + '.json') && report().output.includes('SigBlk'), Boolean);
+  const ended = once(supervisor, 'exit');
+  supervisor.kill('SIGTERM');
+  await ended;
+
+  const stopped = report();
+  assert.deepEqual(stopped.kind === 'exited' && [stopped.termination, stopped.exitCode], ['cancelled', 7]);
+  assert.match(stopped.output, /^SigBlk:\s0+\n[^]*asked\n/);
+});
+
+test('half an emoji in a command does not keep it from running', () => {
+  assert.equal(supervise("printf 'a\ud83d'").output, 'a\ufffd');
 });
 
 test('a command dispatched twice runs once: the second supervisor finds the claim of the first and stops', () => {

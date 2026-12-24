@@ -52,7 +52,9 @@ export function commandPrefix(identity: CommandIdentity): string {
  * (environments/sync.ts); its values join the command's environment.
  */
 export function supervisorCommand(identity: CommandIdentity, input: ShellInput, envPath?: string): string {
-  const intent = { identity, ...input, prefix: commandPrefix(identity), envPath };
+  // Half an emoji can't be sent.
+  const command = input.command.toWellFormed();
+  const intent = { identity, ...input, command, prefix: commandPrefix(identity), envPath };
 
   return 'cswe-exec supervise ' + quote(JSON.stringify(intent));
 }

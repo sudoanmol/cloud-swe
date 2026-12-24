@@ -67,7 +67,13 @@ pub fn run(intent: &str) -> io::Result<()> {
     match spawn(&intent) {
         Ok(child) => {
             let (code, termination) = watch(child, &signals, intent.timeout_seconds, &mut report)?;
-            report.save_exited(code, termination)
+            // The report matters more than the log when both don't fit on the disk.
+            report.save_exited(code, termination).or_else(|_| {
+                // An open file keeps its space after it is removed.
+                report.log = None;
+                fs::remove_file(intent.prefix.clone() + ".log")?;
+                report.save_exited(code, termination)
+            })
         }
         Err(error) => {
             report.append("Unable to start shell");
@@ -281,8 +287,20 @@ fn watch(
         let now = Instant::now();
         let is_due = |at: Option<Instant>| at.is_some_and(|at| at <= now);
 
+        if is_due(kill_at) {
+            kill_at = None;
+            signal_group(group, libc::SIGKILL);
+        }
+        // What the command left in the background may go on, but not after a stop: that waits until it is gone or killed.
+        if is_due(leave_at) {
+            leave_at = None;
+            stdout = None;
+            stderr = None;
+        }
         if let Some(code) = code
-            && (is_due(leave_at) || (stdout.is_none() && stderr.is_none()))
+            && stdout.is_none()
+            && stderr.is_none()
+            && (kill_at.is_none() || !is_group_alive(group))
         {
             return Ok((code, termination));
         }
@@ -301,10 +319,6 @@ fn watch(
             stop_at = None;
             kill_at = Some(now + STOP_GRACE);
             signal_group(group, libc::SIGTERM);
-        }
-        if is_due(kill_at) {
-            kill_at = None;
-            signal_group(group, libc::SIGKILL);
         }
         if is_beat {
             beat_at = now + HEARTBEAT;
@@ -372,6 +386,11 @@ fn catch_signals() -> io::Result<OwnedFd> {
         let fd = check(libc::signalfd(-1, &set, libc::SFD_CLOEXEC))?;
         Ok(OwnedFd::from_raw_fd(fd))
     }
+}
+
+fn is_group_alive(group: libc::pid_t) -> bool {
+    // SAFETY: a plain system call. Signal 0 only asks.
+    unsafe { libc::kill(-group, 0) == 0 }
 }
 
 /// It may have ended by itself.

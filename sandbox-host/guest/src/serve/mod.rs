@@ -196,7 +196,6 @@ fn accept(listener: &OwnedFd) -> io::Result<UnixStream> {
     }
 }
 
-/// The error of a system call that answers -1.
 fn answer(stream: &UnixStream, account: &Account) {
     let mut input = BufReader::new(stream);
     let result =
