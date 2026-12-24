@@ -90,7 +90,7 @@ func checkFirewall(ctx context.Context) error {
 }
 
 // clone makes a copy that shares its blocks with the original until either changes, so it takes no time or space.
-// It isn't flushed.
+// It isn't flushed. A file that an earlier try left is replaced.
 func clone(from, to string, uid int) error {
 	// It may be the folder of a VM, whose process could have put a link there.
 	source, err := os.OpenFile(from, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
@@ -98,7 +98,7 @@ func clone(from, to string, uid int) error {
 		return err
 	}
 	defer source.Close()
-	target, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
+	target, err := create(to)
 	if err != nil {
 		return err
 	}
@@ -107,6 +107,14 @@ func clone(from, to string, uid int) error {
 		return fmt.Errorf("clone %s: %w", from, err)
 	}
 	return target.Chown(uid, uid)
+}
+
+// create makes a new, empty file in place of what has the name. It never opens what is there, which may be a link.
+func create(path string) (*os.File, error) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 }
 
 // dial connects to a socket of the VM's process. A link in its folder could lead to another sandbox's or to one of this
