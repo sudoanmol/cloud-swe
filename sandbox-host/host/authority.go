@@ -20,7 +20,7 @@ type authority struct {
 	key         crypto.PrivateKey
 
 	mu sync.Mutex
-	// By host. A program can ask for any name under a `*.` rule, so there is an end to them.
+	// By host. Rules come and go, so there is an end to them.
 	leaves map[string]*tls.Certificate
 }
 

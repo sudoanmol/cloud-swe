@@ -67,6 +67,11 @@ test('a tool too large for the answer loses its descriptions first, and then all
   const huge = searchText(offers([tool('huge', 'Short.', properties, ['field_1'])]), []);
   assert.ok(bytes(huge) <= 8192);
   assert.match(huge, /"arguments":\["field_0",.*"required":\["field_1"\],"note":"Too long to show whole/);
+
+  const deep = JSON.parse('{"a":'.repeat(4000) + '1' + '}'.repeat(4000));
+  const start = performance.now();
+  assert.match(searchText(offers([tool('deep', 'Short.', deep)]), []), /"arguments":\["a"\]/);
+  assert.ok(performance.now() - start < 500);
 });
 
 test('the catalog says as much as fits in 4 KB, and names every server whatever they offer', () => {

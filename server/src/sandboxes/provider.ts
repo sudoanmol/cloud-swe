@@ -35,8 +35,7 @@ export type WorkspaceState = Session['workspace']['state'];
 export type ListedSandbox = { sandboxId: string; installationId: string | undefined; startedAt: number };
 
 /**
- * Headers by host, set on every HTTPS request a sandbox sends there and replacing what the request carried. The host is
- * exact, or `*.` and a domain for every name under it; an exact one wins.
+ * Headers by exact host, set on every HTTPS request a sandbox sends there and replacing what the request carried.
  */
 export type HostHeaders = Record<string, Record<string, string>>;
 

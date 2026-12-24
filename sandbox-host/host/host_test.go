@@ -583,6 +583,27 @@ func TestAnImageThatIsALinkLeadsNowhere(t *testing.T) {
 	}
 }
 
+// A copy of a disk is tried again when the first one took too long.
+func TestANewFileReplacesWhatIsThere(t *testing.T) {
+	path, outside := filepath.Join(t.TempDir(), "disk"), filepath.Join(t.TempDir(), "file")
+	must(t, os.WriteFile(outside, []byte("outside"), 0o600))
+	must(t, os.Symlink(outside, path))
+	for _, content := range []string{"first", "2nd"} {
+		file, err := create(path)
+		must(t, err)
+		_, err = file.WriteString(content)
+		must(t, errors.Join(err, file.Close()))
+		got, err := os.ReadFile(path)
+		must(t, err)
+		if string(got) != content {
+			t.Errorf("got %q, not %q", got, content)
+		}
+	}
+	if got, _ := os.ReadFile(outside); string(got) != "outside" {
+		t.Errorf("the file outside holds %q", got)
+	}
+}
+
 func TestASocketMustBeTheSandboxsOwn(t *testing.T) {
 	_, own := testServer(t)
 	other := config{data: filepath.Dir(filepath.Dir(own.dir))}.place(2)

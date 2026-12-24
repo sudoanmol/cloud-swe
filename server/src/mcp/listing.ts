@@ -91,15 +91,18 @@ const Properties = z.record(z.string(), z.json());
 function withoutDescriptions(schema: Schema): Schema {
   const strip = (value: z.core.util.JSONType, isProperties: boolean): z.core.util.JSONType => {
     if (Array.isArray(value)) return value.map((item) => strip(item, false));
-    const object = Properties.safeParse(value);
 
-    if (!object.success) return value;
-    const kept = Object.entries(object.data).filter(([key]) => isProperties || key !== 'description');
-
-    return Object.fromEntries(kept.map(([key, item]) => [key, strip(item, !isProperties && key === 'properties')]));
+    return typeof value === 'object' && value !== null ? stripped(value, isProperties) : value;
   };
 
-  return Properties.parse(strip(schema, false));
+  const stripped = (object: Schema, isProperties: boolean): Schema =>
+    Object.fromEntries(
+      Object.entries(object)
+        .filter(([key]) => isProperties || key !== 'description')
+        .map(([key, item]) => [key, strip(item, !isProperties && key === 'properties')]),
+    );
+
+  return stripped(schema, false);
 }
 
 /** Only the names of a tool's arguments, and which it must have. */

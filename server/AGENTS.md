@@ -104,7 +104,7 @@ Run the last after changing `prompts/environment.md` or the `request_network_sec
 
 - A new tool, or a change to `cswe-exec`, reaches sandboxes only after the template is rebuilt (`bun run --cwd server e2b:template`, which needs rustup). A sandbox made before keeps the old one.
 - `setEnvs` reaches only the build. A variable for commands goes in a file under `/etc/profile.d/`, which also runs in the build steps.
-- `updateNetwork` replaces every rule, and fails on a paused sandbox as if it were deleted. `*.github.com` doesn't cover `github.com`, and Git needs `Basic`.
+- `updateNetwork` replaces every rule, and fails on a paused sandbox as if it were deleted. Git needs `Basic`.
 - Its logs keep command text and `envs`, but not files. No value goes into a command.
 - Wiping a data folder gives the server a new ID, so its old sandboxes are never swept: delete them by hand.
 

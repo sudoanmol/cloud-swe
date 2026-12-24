@@ -162,7 +162,7 @@ With `HARNESS_TRY=scripts` the agent has one more tool, `execute`, which runs Ja
 
 ## GitHub
 
-- **Access:** the GitHub App makes one token per account it is installed on, for every repository picked there. What runs the sandbox adds it, outside, to each request to `github.com` and `*.github.com`, so `git`, `gh`, package managers and containers work with no setup. `GH_TOKEN` in the sandbox is a placeholder that makes `gh` count as signed in. A `GH_TOKEN` or `GITHUB_TOKEN` of the user's own wins for the API.
+- **Access:** the GitHub App makes one token per account it is installed on, for every repository picked there. What runs the sandbox adds it, outside, to each request to `github.com`, `api.github.com` and `uploads.github.com`, so `git`, `gh`, package managers and containers work with no setup. `GH_TOKEN` in the sandbox is a placeholder that makes `gh` count as signed in. A `GH_TOKEN` or `GITHUB_TOKEN` of the user's own wins for the API.
 - **One account per sandbox:** the base repository's owner if the App is installed there, else the signed-in account, else any. A second account's private repositories answer "not found", and `git_clone` says why. Public ones always work.
 - **A subagent only reads GitHub:** its token has each of the App's permissions as `read`, and a `GH_TOKEN` or `GITHUB_TOKEN` of the user's own is left out of its sandbox. Its commits go to the chat that made it, which pushes.
 - **Tokens** last an hour, stay in memory and are replaced 15 minutes before they end.

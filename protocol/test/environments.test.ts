@@ -49,7 +49,7 @@ test('secret names reject platform and shell reserved names', () => {
   }
 });
 
-test('hosts are lowercase DNS names, never IPs, ports, wildcards, localhost or excluded hosts, and must be 1 to 8 unique', () => {
+test('hosts are lowercase DNS names, never IPs, ports, wildcards, localhost or excluded hosts, and must be 1 to 7 unique', () => {
   for (const host of [
     'api.openai.com',
     'api.anthropic.com',
@@ -95,7 +95,7 @@ test('hosts are lowercase DNS names, never IPs, ports, wildcards, localhost or e
     assert.equal(ok(Hostname, host), false, host);
   }
 
-  for (const hosts of [[], ['api.openai.com', 'api.openai.com'], Array.from({ length: 9 }, (_, i) => `h${i}.com`)]) {
+  for (const hosts of [[], ['api.openai.com', 'api.openai.com'], Array.from({ length: 8 }, (_, i) => `h${i}.com`)]) {
     assert.equal(SecretHosts.safeParse(hosts).success, false);
   }
 });

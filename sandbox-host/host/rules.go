@@ -4,16 +4,15 @@ import (
 	"net"
 	"net/http"
 	"regexp"
-	"strings"
 	"sync"
 
 	"golang.org/x/net/http/httpguts"
 )
 
-// Rules are the headers to set by host, exact or `*.` and a domain. The values are secrets: they are never logged.
+// Rules are the headers to set, by exact host. The values are secrets: they are never logged.
 type rules map[string]map[string]string
 
-var hostPattern = regexp.MustCompile(`^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+var hostPattern = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 
 // These say how a request travels or where to, which the proxy decides itself.
 var reserved = map[string]bool{
@@ -33,23 +32,6 @@ func (r rules) valid() bool {
 		}
 	}
 	return true
-}
-
-// find returns the headers for a host. An exact rule beats `*.`, and a nearer `*.` beats a farther one.
-func (r rules) find(host string) map[string]string {
-	if headers := r[host]; headers != nil {
-		return headers
-	}
-	for {
-		_, rest, inside := strings.Cut(host, ".")
-		if !inside {
-			return nil
-		}
-		if headers := r["*."+rest]; headers != nil {
-			return headers
-		}
-		host = rest
-	}
 }
 
 // loses is whether a header that was set in one version isn't in the next.
@@ -73,19 +55,24 @@ type ruleBook struct {
 	conns map[string]map[net.Conn]string
 	// The connections of each sandbox, with those whose host isn't known yet.
 	count map[string]int
+	// The requests of each sandbox that have no whole answer yet. One HTTP/2 connection carries many.
+	requests map[string]int
 }
 
-// A browser or a package manager opens far fewer. All sandboxes share the memory that connections take.
-const maxConns = 1000
+// A browser or a package manager opens far fewer. All sandboxes share the memory that these take.
+const (
+	maxConns    = 1000
+	maxRequests = 1000
+)
 
 func newRuleBook(saved map[string]rules) *ruleBook {
-	return &ruleBook{rules: saved, conns: map[string]map[net.Conn]string{}, count: map[string]int{}}
+	return &ruleBook{rules: saved, conns: map[string]map[net.Conn]string{}, count: map[string]int{}, requests: map[string]int{}}
 }
 
 func (b *ruleBook) find(sandbox, host string) map[string]string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.rules[sandbox].find(host)
+	return b.rules[sandbox][host]
 }
 
 // arrive counts a new connection, and says false when the sandbox has too many. open and closed follow it.
@@ -107,7 +94,7 @@ func (b *ruleBook) open(sandbox, host string, conn net.Conn) (ruled bool) {
 		b.conns[sandbox] = map[net.Conn]string{}
 	}
 	b.conns[sandbox][conn] = host
-	return b.rules[sandbox].find(host) != nil
+	return b.rules[sandbox][host] != nil
 }
 
 func (b *ruleBook) closed(sandbox string, conn net.Conn) {
@@ -125,6 +112,25 @@ func (b *ruleBook) closed(sandbox string, conn net.Conn) {
 	}
 }
 
+// ask counts a new request, and says false when the sandbox has too many. answered follows it.
+func (b *ruleBook) ask(sandbox string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.requests[sandbox] == maxRequests {
+		return false
+	}
+	b.requests[sandbox]++
+	return true
+}
+
+func (b *ruleBook) answered(sandbox string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.requests[sandbox]--; b.requests[sandbox] == 0 {
+		delete(b.requests, sandbox)
+	}
+}
+
 // replace makes the rules the current ones. It ends connections to a host that loses a header, so a removed key stops at
 // once, and the untouched ones to a host that gets its first rule. Where only a value changes they go on: a long push
 // must survive a new GitHub token.
@@ -134,7 +140,7 @@ func (b *ruleBook) replace(sandbox string, next rules) {
 	old := b.rules[sandbox]
 	b.rules[sandbox] = next
 	for conn, host := range b.conns[sandbox] {
-		before, after := old.find(host), next.find(host)
+		before, after := old[host], next[host]
 		if loses(before, after) || (before == nil && after != nil) {
 			conn.Close()
 		}
