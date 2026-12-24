@@ -2,7 +2,7 @@
 
 import { existsSync } from 'node:fs';
 import { appendFile, mkdir, readFile, rm, statfs } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 
 import { z } from 'zod';
 
@@ -136,8 +136,6 @@ export type Box = {
   workspaceId: string;
   /** The task's folder as its image names it. */
   workdir: string;
-  /** The same folder inside the double's own, the only place its file calls reach. */
-  shared: string;
   /** The variables a command of ours needs to find what the task's image meant it to. */
   env: string[];
 };
@@ -156,21 +154,15 @@ export async function startBox({ task, workspaceId, port, token, scratch }: Star
   const path = own.findLast((pair) => pair.startsWith('PATH='))?.slice(5) ?? '/usr/local/bin:/usr/bin:/bin';
   const name = `cloud-swe-eval-${workspaceId}`;
   const workdir = config.WorkingDir;
-  const shared = `/workspace/${workspaceId}/${basename(workdir)}`;
 
-  // The double's file calls refuse a path outside its folder, and it resolves links. So the task's folder is a volume,
-  // which Docker fills from the image, mounted at both places. Nothing can be renamed from it to another folder, which the
-  // tests of `path-tracing-reverse` do: that task always scores 0 here.
-  await sh(['docker', 'volume', 'create', '--label', LABEL, name]);
   await sh(
     [
       ['docker', 'create', '--name', name, '--label', LABEL, '--init', '--entrypoint', 'sh'],
       ['--memory', `${memory}m`, '--memory-swap', `${memory}m`, '--cpus', String(cpus), '--pids-limit', '2048'],
       ['--cap-drop', 'NET_RAW', '--network', NETWORK, ...DNS, '--publish', `127.0.0.1:${port}:9000`],
-      ['--volume', `${name}:${workdir}`, '--volume', `${name}:${shared}`],
       ['--env', 'DOCKER_SANDBOX_TOKEN', image],
       // Our tools first for the double itself, whose certificates need our openssl. Commands get the profile's path.
-      ['-c', `PATH=${TOOLS}/bin:$PATH exec node ${TOOLS}/sandbox.mjs`],
+      ['-c', `mkdir -p /workspace && PATH=${TOOLS}/bin:$PATH exec node ${TOOLS}/sandbox.mjs`],
     ].flat(),
     { env: { DOCKER_SANDBOX_TOKEN: token } },
   );
@@ -197,7 +189,7 @@ export async function startBox({ task, workspaceId, port, token, scratch }: Star
   await watchDisk(name);
 
   const env = [...own.filter((pair) => !pair.startsWith('PATH=')), `PATH=${path}`];
-  const box = { name, url: `http://127.0.0.1:${port}`, token, workspaceId, workdir, shared, env };
+  const box = { name, url: `http://127.0.0.1:${port}`, token, workspaceId, workdir, env };
   await waitUntilHealthy(box);
   // As the server's commands find them: an image's own Node wins, so it must be one that can run their supervisor.
   await sh(['docker', 'exec', name, 'bash', '-lc', 'node --input-type=module -e "await 0" && git --version && rg -V']);
@@ -272,7 +264,7 @@ export async function score(box: Box, task: Task, log: string): Promise<{ reward
   return { reward: reward === 0 && ran.code !== 0 ? null : reward, timedOut: false };
 }
 
-const ofLabel = async (kind: 'container' | 'volume' | 'network' | 'image') => {
+const ofLabel = async (kind: 'container' | 'network' | 'image') => {
   const all = kind === 'container' ? ['--all'] : [];
   const listed = await attempt(['docker', kind, 'ls', ...all, '--quiet', '--filter', `label=${LABEL}`], {}, true);
 
@@ -283,13 +275,9 @@ const ofLabel = async (kind: 'container' | 'volume' | 'network' | 'image') => {
 export async function removeBoxes() {
   for (const watch of watches) clearInterval(watch);
   watches.clear();
-  const remove = { container: ['rm', '--force', '--volumes'], volume: ['rm', '--force'] };
+  const found = await ofLabel('container');
 
-  for (const kind of ['container', 'volume'] as const) {
-    const found = await ofLabel(kind);
-
-    if (found.length > 0) await attempt(['docker', kind, ...remove[kind], ...found], {}, true);
-  }
+  if (found.length > 0) await attempt(['docker', 'container', 'rm', '--force', '--volumes', ...found], {}, true);
 }
 
 /** Removes everything that runs made: safe to repeat, and to call after a run that was cut off anywhere. */
@@ -312,7 +300,7 @@ export async function removeAll({ images }: { images: boolean }) {
 
 /** What benchmarks have left on this machine. */
 export async function leftovers(): Promise<string[]> {
-  const kinds = ['container', 'volume', 'network', 'image'] as const;
+  const kinds = ['container', 'network', 'image'] as const;
   const found = await Promise.all(kinds.map(async (kind) => ({ kind, ids: await ofLabel(kind) })));
 
   return [

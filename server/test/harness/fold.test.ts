@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { WorkspaceId } from '@cloud-swe/protocol';
 import type { Context } from '@earendil-works/pi-ai';
 
 import type { Entry, ToolResult } from '../../src/harness/entries.ts';
@@ -28,8 +29,8 @@ const resultsIn = ({ messages }: Context) =>
   );
 
 /** A chat whose calls have run, and what the model is shown with the next message after a wait. */
-async function shownAfter(ideas: ('fold' | 'dedupe')[], wait: number, calls: Call['arguments'][]) {
-  const rig = await runnerRig([echo], { ideas });
+async function shownAfter(wait: number, calls: Call['arguments'][]) {
+  const rig = await runnerRig([echo]);
   let shown: string[] = [];
 
   rig.answer(
@@ -77,7 +78,7 @@ test('a fold keeps the start, the end and the lines that say how it went', () =>
 });
 
 test('old output is folded once the provider has forgotten the chat, and the app still has all of it', async () => {
-  const { rig, shown } = await shownAfter(['fold'], 6 * 60_000, different);
+  const { rig, shown } = await shownAfter(6 * 60_000, different);
   await using _ = rig;
 
   assert.deepEqual(
@@ -91,21 +92,13 @@ test('old output is folded once the provider has forgotten the chat, and the app
   assert.deepEqual(stored[0]?.result.content, [{ type: 'text', text: different[0]?.say }]);
 });
 
-test('a chat the provider still has in its cache is not rewritten for a small saving', async () => {
-  const { rig, shown } = await shownAfter(['fold'], 1000, different);
+test('a chat the provider still has in its cache is not rewritten', async () => {
+  const { rig, shown } = await shownAfter(1000, different);
   await using _ = rig;
   assert.deepEqual(
     shown,
     different.map(({ say }) => say),
   );
-});
-
-test('a repeated result points to the first, which is then never folded', async () => {
-  const { rig, shown } = await shownAfter(['fold', 'dedupe'], 6 * 60_000, [{}, {}, ...different]);
-  await using _ = rig;
-  assert.equal(shown[0], LONG);
-  assert.equal(shown[1], '[The same as what your identical echo call returned.]');
-  assert.match(shown[2] ?? '', /^\[Old echo output, folded\]/);
 });
 
 /** A chat of answers, each with the results of the calls it made at once. */
@@ -140,15 +133,7 @@ function chatOf(answers: Partial<ToolResult>[][]): Entry[] {
   });
 }
 
-const folding = {
-  // What Sonnet costs per million tokens.
-  model: { id: 'some-model', cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
-  lastFold: 0,
-  now: 0,
-  warmedAt: 0,
-  isCold: true,
-  hasPointers: false,
-};
+const folding = { model: 'some-model', now: 0, warmedAt: 0, isCold: true, replacedAfter: 0 };
 
 test('results the model has not read yet are never folded', () => {
   const chat = chatOf([[{}, {}, {}], Array(10).fill({})]);
@@ -158,16 +143,14 @@ test('results the model has not read yet are never folded', () => {
   );
 });
 
-test('a long chat the provider still has in its cache is folded once that pays', () => {
-  const warm = { ...folding, isCold: false };
-  assert.equal(foldsDue(chatOf(Array(40).fill([{}])), warm).length, 36);
-  const short = chatOf(Array(16).fill([{}]));
-  assert.equal(foldsDue(short, warm).length, 0);
-
-  // Ten minutes later the cache is gone, unless it was kept alive for a command.
-  const later = { ...warm, now: 10 * 60_000 };
-  assert.equal(foldsDue(short, later).length, 12);
-  assert.equal(foldsDue(short, { ...later, warmedAt: 9 * 60_000 }).length, 0);
+test('a chat is folded when the provider has forgotten it, not while a command kept it alive', () => {
+  const chat = chatOf(Array(16).fill([{}]));
+  const foldsAt = (state: Partial<typeof folding>) => foldsDue(chat, { ...folding, isCold: false, ...state }).length;
+  assert.equal(foldsAt({}), 0);
+  assert.equal(foldsAt({ now: 10 * 60_000 }), 12);
+  assert.equal(foldsAt({ now: 10 * 60_000, warmedAt: 9 * 60_000 }), 0);
+  // Another model has a cache of its own.
+  assert.equal(foldsAt({ model: 'other-model' }), 12);
 });
 
 test('a fold keeps what the agent is not given again, and says where the rest is', () => {
@@ -195,8 +178,43 @@ test('a fold keeps what the agent is not given again, and says where the rest is
   assert.match(folds[1]?.text ?? '', /^\[Old bash output, folded\. All of it: \/tmp\/some\.log\]/);
 });
 
+test('what came from a sandbox that is gone is read in full again, and never folded', async () => {
+  const { rig } = await shownAfter(6 * 60_000, different);
+  await using _ = rig;
+  const { store, transcript, conversationId } = rig;
+  const isFolded = () => transcript.context(conversationId).map((entry) => 'folded' in entry);
+  assert.ok(isFolded().includes(true));
+
+  store.rebindWorkspace(WorkspaceId.parse(crypto.randomUUID()), 'It is a new, empty sandbox');
+  assert.ok(!isFolded().includes(true));
+
+  const last = transcript.newest(conversationId, 'assistant')?.id ?? 0;
+  let shown: string[] = [];
+
+  rig.answer(
+    ...different.map((args, index) => says('', { id: `new-${index}`, name: 'echo', arguments: args })),
+    says('Done'),
+    (context) => {
+      shown = resultsIn(context);
+
+      return says('Done again');
+    },
+  );
+  rig.send();
+  await rig.idle();
+  await rig.pass(6 * 60_000);
+  rig.send();
+  await rig.idle();
+
+  assert.ok(transcript.foldedAt(conversationId) > last);
+  assert.deepEqual(
+    shown.map((text) => text.startsWith('[Old echo output, folded]')),
+    [...Array(8).fill(false), ...Array(4).fill(true), ...Array(4).fill(false)],
+  );
+});
+
 test('a chat that goes back remembers that it was folded', async () => {
-  const { rig } = await shownAfter(['fold'], 6 * 60_000, different);
+  const { rig } = await shownAfter(6 * 60_000, different);
   await using _ = rig;
   const { transcript, conversationId } = rig;
   const upto = transcript.entries(conversationId).at(-1)?.id ?? 0;
@@ -204,4 +222,14 @@ test('a chat that goes back remembers that it was folded', async () => {
   const fork = transcript.createConversation(model, { conversation: conversationId, upto });
   assert.ok(transcript.foldedAt(conversationId) > 0);
   assert.equal(transcript.foldedAt(fork), transcript.foldedAt(conversationId));
+});
+
+test('nothing is folded when a summary comes next, which reads the chat from the cache', async () => {
+  const { rig } = await shownAfter(0, different);
+  await using _ = rig;
+  rig.answer(says('What was said'), says('Done'));
+  rig.send('words '.repeat(180_000));
+  await rig.idle();
+  assert.equal(rig.transcript.newest(rig.conversationId, 'compaction')?.kind, 'compaction');
+  assert.equal(rig.transcript.foldedAt(rig.conversationId), 0);
 });

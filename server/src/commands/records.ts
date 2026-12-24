@@ -270,6 +270,7 @@ export function pollCommand(
   sandbox: Sandbox,
   initial: CommandOperation,
   options: {
+    /** The longest wait between two looks. */
     every: Duration.Input;
     ended?: Promise<void>;
     deadline?: Duration.Input;

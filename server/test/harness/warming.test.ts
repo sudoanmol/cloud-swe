@@ -3,7 +3,6 @@ import test from 'node:test';
 
 import { z } from 'zod';
 
-import type { Env } from '../../src/env.ts';
 import { defineTool } from '../../src/harness/tools.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
 import { providers } from '../support/providers.ts';
@@ -16,7 +15,7 @@ const PROMPT = `Build it ${'word '.repeat(40_000)}`;
 const Sent = z.looseObject({ max_tokens: z.number(), messages: z.array(z.unknown()) });
 
 /** A chat on Claude whose one command runs until `finish`. Its messages are long enough for the cache to matter. */
-async function building({ ideas = ['warm'], text = PROMPT }: { ideas?: Env['HARNESS_TRY']; text?: string } = {}) {
+async function building(text = PROMPT) {
   const world = providers({ calls: [call('build', {})] }, ...Array.from({ length: 20 }, () => ({ text: 'Done' })));
   answerFetch(world.outbound);
   const done = Promise.withResolvers<void>();
@@ -34,7 +33,7 @@ async function building({ ideas = ['warm'], text = PROMPT }: { ideas?: Env['HARN
   });
 
   const models = sessionModels({ modelKey: () => 'key' }, () => Promise.reject(new Error('It has no attachments')));
-  const rig = await runnerRig([build], { ideas, models });
+  const rig = await runnerRig([build], { models });
   rig.transcript.setModel(rig.conversationId, { provider: 'anthropic', id: 'claude-sonnet-5-6', effort: 'high' });
   const { operationId, runId } = rig.send(text);
   await waitFor(() => world.asked[0]);
@@ -91,12 +90,10 @@ test('a cache is kept for an hour at most', async () => {
   assert.equal(rig.sent().length, 1 + 13);
 });
 
-test('nothing is sent again when that would cost more than it saves, or the idea is not tried', async () => {
-  for (const options of [{ text: 'Short' }, { ideas: [] }]) {
-    await using rig = await building(options);
-    await rig.wait(5 * MINUTE);
-    assert.equal(rig.sent().length, 1);
-  }
+test('nothing is sent again when that would cost more than it saves', async () => {
+  await using rig = await building('Short');
+  await rig.wait(5 * MINUTE);
+  assert.equal(rig.sent().length, 1);
 });
 
 test('a stop and another model each end it', async () => {

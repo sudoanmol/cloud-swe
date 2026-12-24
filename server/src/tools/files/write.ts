@@ -6,7 +6,6 @@ import { type ToolHost, toolWorkspace } from '../../harness/tool-host.ts';
 import { defineTool } from '../../harness/tools.ts';
 import { toolDescriptions } from '../../prompts/index.ts';
 import { brief, placed, reasonOf } from './paths.ts';
-import { syntaxNotes } from './syntax.ts';
 
 /**
  * A chat's changes to files happen one after the other, so two calls side by side can't lose each other's. There is one
@@ -48,10 +47,7 @@ export const writeTool = (host: ToolHost, turns: FileTurns) =>
           throw new Error(reasonOf(error, path), { cause: error });
         });
 
-        return {
-          output: `Successfully wrote to ${path}`,
-          diagnostics: host.env.HARNESS_TRY.includes('checks') ? await syntaxNotes(sandbox, absolute, content) : [],
-        };
+        return { output: `Successfully wrote to ${path}` };
       });
     },
   });
