@@ -138,6 +138,10 @@ const API_ERRORS = {
     status: 409,
     message: "You've reached your limit of {limit} running sandboxes. Wait for one to stop, then try again.",
   },
+  sandbox_no_room: {
+    status: 503,
+    message: 'The sandbox server has no memory left. Wait for other chats to finish, then try again.',
+  },
   sandbox_not_ready: { status: 503, message: "This session's sandbox isn't ready yet. Try again in a moment." },
   sandbox_deleted: {
     status: 409,

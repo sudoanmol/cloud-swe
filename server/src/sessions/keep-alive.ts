@@ -16,8 +16,11 @@ export async function keepAlive(host: ToolHost, active: boolean, changed: () => 
   const session = host.store.requireSession();
   const { id } = session.workspace;
 
-  if (openCommands(host.store).length === 0 && (await host.workspaces.state(session.id, id)) === 'stopped')
-    return active;
+  if (openCommands(host.store).length === 0) {
+    const state = await host.workspaces.state(session.id, id);
+
+    if (state === 'stopped' || state === 'waiting') return active;
+  }
 
   const state = await host.workspaces.keepAlive(session.id, id, active ? 'active' : 'finished');
 
@@ -27,8 +30,8 @@ export async function keepAlive(host: ToolHost, active: boolean, changed: () => 
   if (state === 'starting') return active;
   if (state !== 'running') return false;
 
-  // On the final step too: the sandbox then runs at most IDLE_TTL_SECONDS, less than the token's margin, so its GitHub token
-  // outlives it.
+  // On the final step too, so that the GitHub token outlives a sandbox at E2B, which runs for minutes more. One on our own
+  // server may stay awake for an hour, and a program that goes on in it can outlive the token: the next command renews it.
   await resyncSandbox(host);
 
   // Every step, the final one included, while the sandbox runs anyway: background commands are refreshed only when

@@ -10,12 +10,13 @@ import {
 } from '../../src/commands/supervisor.ts';
 import { WorkspaceError } from '../../src/sandboxes/errors.ts';
 import { deleteWorkspace, inspectWorkspace, listSandboxes, type Sandbox } from '../../src/sandboxes/index.ts';
-import { MAX_FILE_BYTES } from '../../src/sandboxes/provider.ts';
+import { MAX_FILE_BYTES, type ProviderKeys } from '../../src/sandboxes/provider.ts';
+import type { WorkspaceProvider } from '../../src/sandboxes/store.ts';
 import { waitFor } from './rig.ts';
 
 const signal = () => AbortSignal.timeout(20_000);
 
-type WorkspaceEnv = Parameters<typeof deleteWorkspace>[0];
+type Made = Parameters<typeof deleteWorkspace>[1];
 
 /** A provider call's answer; a `WorkspaceError` it returned is thrown. */
 export async function run<Value>(call: Promise<Value | WorkspaceError>): Promise<Value> {
@@ -27,17 +28,17 @@ export async function run<Value>(call: Promise<Value | WorkspaceError>): Promise
 }
 
 /** A session deletion's view of a paused sandbox: deleting it succeeds, and it is gone afterwards. */
-export async function checkDeletePaused(env: WorkspaceEnv, sandboxId: string): Promise<void> {
-  assert.equal(await run(inspectWorkspace(env, sandboxId)), 'stopped');
-  await run(deleteWorkspace(env, sandboxId));
-  assert.equal(await run(inspectWorkspace(env, sandboxId)), 'deleted');
+export async function checkDeletePaused(env: ProviderKeys, made: Made): Promise<void> {
+  assert.equal(await run(inspectWorkspace(env, made)), 'stopped');
+  await run(deleteWorkspace(env, made));
+  assert.equal(await run(inspectWorkspace(env, made)), 'deleted');
 }
 
 /** And of one already gone: deleting it again still succeeds, so a retried deletion step can finish. */
-export async function checkDeleteGone(env: WorkspaceEnv, sandboxId: string): Promise<void> {
-  assert.equal(await run(inspectWorkspace(env, sandboxId)), 'deleted');
-  await run(deleteWorkspace(env, sandboxId));
-  assert.equal(await run(inspectWorkspace(env, sandboxId)), 'deleted');
+export async function checkDeleteGone(env: ProviderKeys, made: Made): Promise<void> {
+  assert.equal(await run(inspectWorkspace(env, made)), 'deleted');
+  await run(deleteWorkspace(env, made));
+  assert.equal(await run(inspectWorkspace(env, made)), 'deleted');
 }
 
 /**
@@ -45,11 +46,12 @@ export async function checkDeleteGone(env: WorkspaceEnv, sandboxId: string): Pro
  * time, and another installation's listing doesn't. Only lists; it never deletes.
  */
 export async function checkSandboxListing(
-  env: Parameters<typeof listSandboxes>[0],
+  env: ProviderKeys,
+  provider: WorkspaceProvider,
   installationId: string,
   sandboxId: string,
 ): Promise<void> {
-  const list = (installation: string) => run(listSandboxes(env, installation));
+  const list = (installation: string) => run(listSandboxes(env, provider, installation));
   let listed = await list(installationId);
 
   // E2B's list takes up to about half a second to show a new sandbox.

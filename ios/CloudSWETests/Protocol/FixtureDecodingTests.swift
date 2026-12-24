@@ -18,6 +18,7 @@ struct FixtureDecodingTests {
     static let types: [String: any Model.Type] = [
         "Account": AccountResponse.self,
         "ApiError": ApiError.self,
+        "ApiError.no_room": ApiError.self,
         "Attachment": Attachment.self,
         "AuthToken": AuthToken.self,
         "BackgroundCommand.exited": BackgroundCommand.self,
@@ -69,6 +70,7 @@ struct FixtureDecodingTests {
         "SecretRequest": SecretRequest.self,
         "SecretRequest.saved": SecretRequest.self,
         "Session": Session.self,
+        "Session.waiting": Session.self,
         "SessionEvent.entries": SessionEvent.self,
         "SessionEvent.live": SessionEvent.self,
         "SessionEvent.session": SessionEvent.self,

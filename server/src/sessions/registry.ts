@@ -47,8 +47,8 @@ export class Sessions {
     await this.get(creation.sessionId)?.prepareSandbox(creation, sandbox);
   }
 
-  /** The session's first sandbox is ready, or could not be made: its clients see which. */
-  sandboxSettled(sessionId: string) {
+  /** What the session's clients see of its sandbox changed: it was made, could not be, or waits for room. */
+  sandboxChanged(sessionId: string) {
     this.controllers.get(sessionId)?.publish();
   }
 

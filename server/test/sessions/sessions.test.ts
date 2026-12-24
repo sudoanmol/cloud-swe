@@ -108,7 +108,7 @@ test('sessions are created once each, and survive a restart', async (t) => {
   });
 });
 
-test('a provider with no key fails closed, and one no longer used holds no slot', async () => {
+test('a provider with no key fails closed, and a sandbox at another one still holds its slot', async () => {
   await using rig = await lifecycleRig({ MAX_SANDBOXES: '1' });
   const noProvider = { WORKSPACE_BACKEND: 'e2b' };
 
@@ -122,7 +122,7 @@ test('a provider with no key fails closed, and one no longer used holds no slot'
   await rig.restart(undefined, { WORKSPACE_BACKEND: 'docker' });
   await rig.create();
 
-  // The stored entry still says running and fills the cap, and asking the new provider about it can only fail.
+  // It runs where it was made, whatever new ones use.
   await rig.restart(undefined, noProvider);
-  assert.deepEqual(await refused(), notConfigured);
+  assert.deepEqual(await refused(), { status: 409, code: 'sandbox_limit_reached' });
 });

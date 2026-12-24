@@ -201,10 +201,10 @@ function finishRun(sessionId: string, outcome: string) {
   endSpan(run.span, outcome === 'answer' ? undefined : outcome);
 }
 
-/** Traces a sandbox being created or woken. `work` answers with why it failed, or undefined. */
+/** Traces a sandbox being created, woken or waited for. `work` answers with why it failed, or undefined. */
 export async function tracedWake<T>(
   sessionId: string,
-  how: 'create' | 'resume',
+  how: 'create' | 'resume' | 'wait',
   work: () => Promise<T>,
   refusalOf: (result: T) => string | undefined,
 ): Promise<T> {

@@ -45,8 +45,8 @@ export async function sandboxRead(host: ToolHost, read: SandboxRead): Promise<Re
   });
 
   if (done.ok) return done.value;
-
   if (done.refused === 'limit') return failure('sandbox_limit_reached', { limit: host.env.MAX_SANDBOXES });
+  if (done.refused === 'no_room') return failure('sandbox_no_room');
 
   return failure(done.refused === 'expired' ? 'sandbox_deleted' : 'sandbox_unreachable');
 }

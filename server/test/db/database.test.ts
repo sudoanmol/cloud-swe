@@ -1,12 +1,15 @@
+import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import test from 'node:test';
 
+import { MIGRATIONS } from '../../src/db/migrations.ts';
 import { StateDb } from '../../src/db/state.ts';
 import { Vault } from '../../src/db/vault.ts';
 import { readEnv } from '../../src/env.ts';
+import { heldProvisioning, listWorkspaces } from '../../src/sandboxes/store.ts';
 import { Services } from '../../src/services.ts';
 import { fakeSession, storedSession } from '../support/fakes.ts';
 import { settings } from '../support/server.ts';
@@ -64,6 +67,32 @@ test('the database keeps its rows when reopened, undoes a failed change, and ref
     db.sql.run('PRAGMA user_version = 1000');
     db.close();
     assert.throws(() => new StateDb(path, KEY), /newer server/);
+  }));
+
+test('a sandbox that was still to be deleted before the update is deleted after it', () =>
+  withFolder((folder) => {
+    const path = join(folder, 'state.db');
+    const old = new Database(path);
+    old.run(MIGRATIONS[0] ?? '');
+    old.run('PRAGMA user_version = 1');
+
+    const [pending, gone] = [true, undefined].map((deletePending) => {
+      const id = crypto.randomUUID();
+      const made = { id, sessionId: crypto.randomUUID(), provider: 'e2b', sandboxId: 'box', state: 'deleted' };
+      const record = JSON.stringify({ ...made, lastActiveAt: new Date(0).toISOString(), deletePending });
+      old.query('INSERT INTO workspaces (id, record) VALUES (?, ?)').run(id, record);
+
+      return id;
+    });
+
+    old.run('INSERT INTO provisioning (workspace_id, since) VALUES (?, ?)', ['asked', Date.now()]);
+    old.close();
+
+    const db = new StateDb(path, KEY);
+    const states = Object.fromEntries(listWorkspaces(db).map(({ id, state }) => [id, state]));
+    assert.deepEqual(states, { [pending ?? '']: 'deleting', [gone ?? '']: 'deleted' });
+    assert.equal(heldProvisioning(db, 'asked'), 'e2b');
+    db.close();
   }));
 
 test('a missing or malformed setting stops the server by name, without its value', () => {

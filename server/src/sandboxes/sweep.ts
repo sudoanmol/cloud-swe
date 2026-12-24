@@ -2,50 +2,65 @@ import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { logEvent } from '../lib/errors.ts';
 import { WorkspaceError } from './errors.ts';
-import { deleteWorkspace, listSandboxes } from './index.ts';
-import { changeWorkspace, installationId, knownSandbox, listWorkspaces, readWorkspace } from './store.ts';
+import { configuredProviders, deleteWorkspace, listSandboxes } from './index.ts';
+import { deleteAfterMs } from './settings.ts';
+import {
+  changeWorkspace,
+  installationId,
+  knownSandbox,
+  listWorkspaces,
+  readWorkspace,
+  type WorkspaceProvider,
+} from './store.ts';
 
 /**
- * Deletes this installation's sandboxes that no row points to, such as one whose create succeeded but whose row was
- * never written. Only sandboxes stamped with this installation's ID are listed. One is left alone until it is as old
- * as the idle limit: a create in flight, or a retry that may still adopt its sandbox by metadata, is far younger. Rows
+ * Deletes this installation's sandboxes at a provider that no row points to, such as one whose create succeeded but whose
+ * row was never written. Only sandboxes stamped with this installation's ID are listed. One is left alone until it is as
+ * old as the idle limit: a create in flight, or a retry that may still adopt its sandbox by metadata, is far younger. Rows
  * are never removed, so a sandbox the idle sweep is deleting or retrying still has its row and is skipped here.
  */
-async function sweepOrphans(db: StateDb, env: Env, minAgeMs: number): Promise<void> {
-  const listed = await listSandboxes(env, installationId(db));
+async function sweepOrphans(db: StateDb, env: Env, provider: WorkspaceProvider): Promise<void> {
+  const listed = await listSandboxes(env, provider, installationId(db));
 
   // A failed list deletes nothing.
-  if (listed instanceof WorkspaceError) return logEvent('Orphan sandbox list failed', { reason: listed.reason });
+  if (listed instanceof WorkspaceError)
+    return logEvent('Orphan sandboxes not listed', { provider, reason: listed.reason }, 'warn');
 
   for (const { sandboxId, startedAt } of listed) {
     // Read after listing, and again for each one: a row written meanwhile claims its sandbox.
-    if (startedAt + minAgeMs > Date.now() || knownSandbox(db, sandboxId)) continue;
-    const failed = await deleteWorkspace(env, sandboxId);
+    if (startedAt + deleteAfterMs(env, provider) > Date.now() || knownSandbox(db, sandboxId)) continue;
+    const failed = await deleteWorkspace(env, { provider, sandboxId });
 
     if (failed instanceof WorkspaceError)
-      logEvent('Orphan sandbox delete failed', { sandbox: sandboxId, reason: failed.reason });
-    else logEvent('Orphan sandbox deleted', { sandbox: sandboxId });
+      logEvent('Sandbox not deleted', { sandbox: sandboxId, provider, reason: failed.reason }, 'warn');
+    else logEvent('Sandbox deleted', { sandbox: sandboxId, provider, reason: 'orphan' });
   }
 }
 
 /** One sweep. A delete that fails is tried again by the next one. */
 export async function sweepSandboxes(db: StateDb, env: Env): Promise<void> {
-  const deleteAfterMs = env.SANDBOX_DELETE_AFTER_DAYS * 86_400_000;
-
   for (const { id } of listWorkspaces(db)) {
     // Each delete takes a while, so a sandbox from the list may have seen activity since. Decide on its current state.
     const entry = readWorkspace(db, id);
 
-    if (!entry || (entry.state === 'deleted' && !entry.deletePending)) continue;
+    if (!entry || entry.state === 'deleted') continue;
+    const due = Date.parse(entry.lastActiveAt) + deleteAfterMs(env, entry.provider);
 
-    if (!entry.deletePending && Date.parse(entry.lastActiveAt) + deleteAfterMs > Date.now()) continue;
+    if (entry.state !== 'deleting' && due > Date.now()) continue;
     // Claimed first, so no message can resume or touch a sandbox that this call is about to delete.
-    changeWorkspace(db, id, (current) => ({ ...current, state: 'deleted', deletePending: true }));
-    const failed = await deleteWorkspace(env, entry.sandboxId);
+    changeWorkspace(db, id, (current) => ({ ...current, state: 'deleting' }));
+    const failed = await deleteWorkspace(env, entry);
 
-    if (failed instanceof WorkspaceError) logEvent('Sandbox delete failed', { sandbox: entry.sandboxId });
-    else changeWorkspace(db, id, ({ deletePending: _done, ...current }) => current);
+    const about = { chat: entry.sessionId, sandbox: id, provider: entry.provider };
+
+    if (failed instanceof WorkspaceError) {
+      logEvent('Sandbox not deleted', { ...about, reason: failed.reason }, 'warn');
+      continue;
+    }
+
+    changeWorkspace(db, id, (current) => ({ ...current, state: 'deleted' }));
+    logEvent('Sandbox deleted', { ...about, reason: due > Date.now() ? 'chat_deleted' : 'unused' });
   }
 
-  await sweepOrphans(db, env, deleteAfterMs);
+  for (const provider of configuredProviders(env)) await sweepOrphans(db, env, provider);
 }

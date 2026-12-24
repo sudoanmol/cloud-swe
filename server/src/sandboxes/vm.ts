@@ -7,6 +7,7 @@ import { setTimeout } from 'node:timers/promises';
 import { WorkspaceId } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
+import { logCallFailed } from '../lib/errors.ts';
 import { quote } from '../lib/text.ts';
 import { WorkspaceError } from './errors.ts';
 import {
@@ -23,6 +24,7 @@ import {
 } from './provider.ts';
 
 const State = z.strictObject({ state: z.enum(['starting', 'running', 'stopped']) });
+const Refused = z.object({ error: z.string() });
 const Listed = z.array(z.strictObject({ sandboxId: WorkspaceId, installationId: z.string(), startedAt: z.number() }));
 // As large as the Docker double's, for the same callers.
 const ExecResult = z.strictObject({ exitCode: z.int(), stdout: z.string().max(4_194_304) });
@@ -80,12 +82,17 @@ async function call(env: ProviderKeys, method: Method, path: string, signal: Abo
 }
 
 /** Why the server didn't do it. Every answer of its own that isn't a success means that nothing was made. */
-function refusal({ status }: Response) {
-  if (status === 401) return new WorkspaceError('configuration');
-  // 503 and 507 are no room in memory or on the disk.
+async function refusal(response: Response) {
+  const { status } = response;
+
+  if (status === 401) return new WorkspaceError('configuration', status);
+  if (status === 503 && Refused.safeParse(await response.json().catch(() => null)).data?.error === 'no_memory')
+    return new WorkspaceError('no_room');
+
+  // 507 is no room on the disk.
   const refused = (status >= 400 && status < 500) || status === 503 || status === 507;
 
-  return new WorkspaceError(refused ? 'refused' : 'unavailable');
+  return new WorkspaceError(refused ? 'refused' : 'unavailable', status);
 }
 
 const isGone = ({ status }: Response) => status === 404 || status === 410;
@@ -104,7 +111,7 @@ async function state(
 
   if (isGone(response)) return 'deleted' as const;
 
-  if (!response.ok) throw refusal(response);
+  if (!response.ok) throw await refusal(response);
 
   return State.parse(await response.json()).state;
 }
@@ -133,9 +140,18 @@ async function readToEnd(reader: Awaited<ReturnType<typeof started>>) {
 
 function open(env: ProviderKeys, sandboxId: string): SandboxApi {
   async function request(method: Method, route: string, signal: AbortSignal, body?: Json | Uint8Array) {
-    const response = await call(env, method, `/sandboxes/${sandboxId}${route}`, signal, body);
+    // The query has a file's name in it.
+    const failed = (status: number) => logCallFailed('vm', { sandbox: sandboxId, call: route.split('?')[0], status });
+
+    const response = await call(env, method, `/sandboxes/${sandboxId}${route}`, signal, body).catch((error) => {
+      // Whoever stopped waiting for it knows; a time limit is a failure.
+      if (!signal.aborted || (signal.reason instanceof Error && signal.reason.name === 'TimeoutError')) failed(0);
+      throw error;
+    });
 
     if (isGone(response)) throw statusError(404);
+    // A file that can't be read is an answer for the agent.
+    if (!response.ok && response.status !== 400 && response.status !== 413) failed(response.status);
     // Too large is as invalid as any other file that can't be handled.
     if (!response.ok) throw statusError(response.status === 413 ? 400 : response.status);
 
@@ -200,7 +216,7 @@ export const vm: Provider = {
   async list(env, installationId, signal) {
     const response = await call(env, 'GET', `/sandboxes?${query({ installationId })}`, signal);
 
-    if (!response.ok) throw new WorkspaceError('unavailable');
+    if (!response.ok) throw new WorkspaceError('unavailable', response.status);
 
     return Listed.parse(await response.json());
   },
@@ -216,7 +232,7 @@ export const vm: Provider = {
   async delete(env, sandboxId, signal) {
     const response = await call(env, 'DELETE', `/sandboxes/${sandboxId}`, signal);
 
-    if (!response.ok && !isGone(response)) throw refusal(response);
+    if (!response.ok && !isGone(response)) throw await refusal(response);
   },
   open,
 };

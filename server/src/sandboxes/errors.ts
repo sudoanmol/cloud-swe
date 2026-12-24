@@ -1,15 +1,19 @@
 import type { ApiErrorCode } from '@cloud-swe/protocol';
 
-type Reason = 'configuration' | 'unavailable' | 'invalid_response' | 'uncertain' | 'expired' | 'refused';
+// `no_room`: our own server has no memory for the sandbox now. Nothing was made or woken, so asking again is safe.
+type Reason = 'configuration' | 'unavailable' | 'invalid_response' | 'uncertain' | 'expired' | 'refused' | 'no_room';
 
 /** Why a call to the sandboxes' provider failed. */
 export class WorkspaceError extends Error {
   override readonly name = 'WorkspaceError';
   readonly reason: Reason;
+  /** The provider's HTTP answer, for the log. */
+  readonly status: number | undefined;
 
-  constructor(reason: Reason) {
+  constructor(reason: Reason, status?: number) {
     super(`Sandbox call failed: ${reason}`);
     this.reason = reason;
+    this.status = status;
   }
 }
 
@@ -26,4 +30,5 @@ export const WORKSPACE_API_ERROR = {
   uncertain: 'sandbox_creation_unconfirmed',
   expired: 'sandbox_creation_unconfirmed',
   refused: 'sandbox_refused',
+  no_room: 'sandbox_no_room',
 } satisfies Record<Reason, ApiErrorCode>;

@@ -31,6 +31,18 @@ Two files on the server, owned by root with mode 600. systemd reads them; the se
 
 `MASTER_KEY` and `RESTIC_PASSWORD` are in no backup, so keep a copy of both in a password manager. After a change, restart: `ssh my-server sudo systemctl restart cloud-swe`. The GitHub App needs `<APP_URL>/v1/auth/callback/github` on its list of callback URLs.
 
+## Sandboxes on a server of your own
+
+[`sandbox-host/deploy/README.md`](../sandbox-host/deploy/README.md) sets one up. This server may not reach the tailnet, so allow that one address, as root, and restart:
+
+```sh
+mkdir -p /etc/systemd/system/cloud-swe.service.d
+printf '[Service]\nIPAddressAllow=%s\n' <its Tailscale IP> >/etc/systemd/system/cloud-swe.service.d/sandboxes.conf
+systemctl daemon-reload && systemctl restart cloud-swe
+```
+
+`WORKSPACE_BACKEND` in the settings says where new sandboxes go. Chats keep the sandbox they have, so it can be changed back and forth.
+
 ## Your own skills
 
 `deploy/skills.sh my-server` copies the skills in `~/.agents/skills` to the server, where every chat can use them. Run it again after a change: it also removes what you removed. `--exclude <name>` leaves one out. A skill is a folder with a `SKILL.md`; anything else there is skipped.
