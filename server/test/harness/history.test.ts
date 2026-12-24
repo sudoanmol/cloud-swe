@@ -152,7 +152,7 @@ test("another chat's agent reads what was said and called, and no results", () =
 
   // Nor what a command wrote that ended later.
   const ended = chat.ended('E5678');
-  assert.match(readEntry(chat.own(), ended, 0) ?? '', /E5678$/);
+  assert.match(readEntry(chat.own(), ended, 0) ?? '', /<quoted>\nE5678\n<\/quoted>$/);
   assert.match(readEntry(chat.others(), ended, 0) ?? '', /server:\n\[Your background command: exited\]$/);
   assert.match(findInHistory(chat.others(), 'E5678'), /^Nothing/);
   assert.equal(chat.transcript.entry(chat.own().conversation, ended)?.kind, 'user');

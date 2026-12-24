@@ -136,7 +136,7 @@ An agent can give a task to a subagent, which is a chat like any other, with a t
 | `sandbox`                                     | Its own, at its parent's last commit       | Everything but push to GitHub              |
 | `shared_readonly`, called a scout in the code | None: it reads its parent's as that is now | `read`, `grep`, `glob`, the web and skills |
 
-- **Every message has its sender** (`harness/said.ts`): who it is from goes to clients as data (`MessageFrom` in the protocol), and what the agent reads around the words, such as whose report it is, is kept beside them and goes to no client.
+- **Every message has its sender** (`harness/said.ts`): who it is from goes to clients as data (`MessageFrom` in the protocol), and what the agent reads around the words, such as whose report it is, is kept beside them and goes to no client. The words of another agent or a command are read between `<quoted>` tags, which they can't close themselves, and the system prompt says that they are never the user's permission.
 - **A task, a message and a report** are each a row in `thread_deliveries`. The chat it is for takes it in as a message, and marks the row in the same write, so a restart neither loses nor repeats one.
 - **A subagent owes a report** from when its parent sends it something until the run that settles it ends. The write that ends the run also inserts the report. It is put off while something is on its way to the subagent, or while a subagent of its own still owes one.
 - **The parent goes on meanwhile,** and the report starts a run of it. With `wait`, the call itself returns the first report, and it comes as a message only if that result was never saved.

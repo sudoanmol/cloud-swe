@@ -30,8 +30,11 @@ export const isFromPerson = (sender: Sender): boolean =>
   isPersons(sender) || sender.from.kind === 'question' || sender.from.kind === 'secret_request';
 /** Whether it is the server's word on what the chat itself started: a subagent's report, or a command's end. */
 export const isNews = ({ from }: Sender): boolean => from.kind === 'report' || from.kind === 'command';
-/** A message as the agent reads it. */
-export const asRead = ({ before = '', text, after = '' }: Said): string => `${before}${text}${after}`;
+/** Words that aren't the user's, between marks that they can't write themselves, so the agent sees where they end. */
+const quoted = (text: string) => `<quoted>\n${text.replaceAll(/<(?=[\s/]*quoted)/gi, '&lt;')}\n</quoted>`;
+/** A message as the agent reads it. A task is what a subagent is there for, so it is read as it is. */
+export const asRead = ({ from, before = '', text, after = '' }: Said): string =>
+  `${before}${text && (from.kind === 'message' || isNews({ from })) ? quoted(text) : text}${after}`;
 
 // How much of a subagent's last answer its report holds. `thread_read` has the rest.
 const REPORT_CHARS = 20_000;
@@ -58,7 +61,7 @@ export const named = (id: string, title: string | null | undefined) => (title ? 
 export function fromAgent(db: StateDb, sender: string, text: string): Delivered {
   const { ref, name } = sessionOf(db, sender);
 
-  return { from: { kind: 'message', ...ref }, before: `[From session ${name}]: `, text };
+  return { from: { kind: 'message', ...ref }, before: `[From session ${name}]\n`, text };
 }
 
 /** What a subagent is to do, in the words of the agent that makes it. */
