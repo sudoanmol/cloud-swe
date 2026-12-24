@@ -36,6 +36,7 @@ test('past its retention an archived session is gone: every route 404s, and its 
   const created = await rig.createResponse(operationId);
   assert.equal(created.status, 201);
   const { session: running } = CreateSessionResponse.parse(await created.json());
+  await rig.services().workspaces.idle();
   const paused = await rig.create();
   const vanished = await rig.create();
   const recent = await rig.create();

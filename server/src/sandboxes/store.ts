@@ -98,6 +98,27 @@ export function writeCreation(db: StateDb, creation: SessionCreation) {
   holdProvisioning(db, creation.workspaceId);
 }
 
+/**
+ * The first sandboxes a stop of the server cut short: the chat is there, its sandbox has no row, and nothing proved that
+ * none was made. A creation without its chat is finished by the client, which got no answer.
+ */
+export const unfinishedCreations = (db: StateDb): SessionCreation[] =>
+  db.records(
+    SessionCreation,
+    `SELECT creations.record FROM provisioning
+     JOIN creations ON creations.record ->> '$.workspaceId' = provisioning.workspace_id
+     JOIN sessions ON sessions.id = creations.session_id
+     WHERE creations.deleted_at IS NULL AND provisioning.since > ?`,
+    Date.now() - PROVISIONING_MS,
+  );
+
+/** The sandboxes, first ones and replacements, that may have been asked for with no answer yet: each holds a slot. */
+export const unanswered = (db: StateDb): string[] =>
+  db.sql
+    .query<{ workspace_id: string }, [number]>('SELECT workspace_id FROM provisioning WHERE since > ?')
+    .all(Date.now() - PROVISIONING_MS)
+    .map(({ workspace_id }) => workspace_id);
+
 /** The one creation that replaces a deleted sandbox, so retries share it. */
 export function readReplacement(db: StateDb, oldWorkspaceId: string): SessionCreation | undefined {
   return db.record(SessionCreation, 'SELECT record FROM replacements WHERE old_workspace_id = ?', oldWorkspaceId);
@@ -162,8 +183,8 @@ export const knownSandbox = (db: StateDb, sandboxId: string): boolean =>
   db.sql.query('SELECT 1 FROM workspaces WHERE sandbox_id = ?').get(sandboxId) !== null;
 
 /**
- * A new sandbox's first row, which takes over the slot its creation held. One made for a session deleted meanwhile (a
- * replacement that raced the deletion) is written delete-pending, and the next sweep deletes it.
+ * A new sandbox's first row, which takes over the slot its creation held. One made for a session deleted meanwhile is
+ * written delete-pending, and the next sweep deletes it.
  */
 export function adoptWorkspace(db: StateDb, workspace: WorkspaceEntry) {
   db.transaction(() => {

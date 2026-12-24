@@ -48,6 +48,7 @@ for (const { provider, id, setting, host } of PROVIDERS) {
       const created = await rig.api('/v1/sessions', { operationId: crypto.randomUUID(), model: { provider, id } });
       assert.equal(created.status, 201, await created.clone().text());
       const { session } = CreateSessionResponse.parse(await created.json());
+      await rig.services().workspaces.idle();
       // Only a command in the sandbox can find this out.
       const token = crypto.randomUUID();
       assert.equal((await sandboxRun(session.workspace.id, `printf %s ${token} > live-check.txt`)).code, 0);

@@ -20,10 +20,12 @@
     - Time. "Idle for 7 days" and "a marker a day old" are steps that may happen whenever their
       other conditions hold.
     - A replacement sandbox. It is admitted like a creation, so a spare box stands for it.
-    - A create that times out and lands later, making a second sandbox for one creation.
+    - A create that lands after the next attempt looked for it (SANDBOX_LANDING_MS and E2B's late list),
+      making a second sandbox for one creation. The orphan sweep deletes it.
     - The orphan sweep, the 15 s state cache, and an inspect that fails (it writes nothing).
-    - A session's deletion, which hands its sandbox to the sweep whatever is in flight. A resume under
-      way at that moment may land, and the sandbox then runs uncounted until that same sweep deletes it.
+    - A session's deletion, which hands its sandbox to the sweep whatever is in flight. A resume or a
+      create under way at that moment may land, and the sandbox then runs uncounted until the sweep that
+      follows deletes it.
     - The provider's `starting` state. inspect() writes it as running with no cap check, and wake()
       skips claim() for it; here it is live = running, which a resume reads the same way.
 
@@ -41,8 +43,11 @@
   Last confirmed against the code on 2026-12-23. ResumeApply checks the cap for a resume that read the
   box stopped only when its entry is stored stopped, as takeSlot() does. RenewSend also covers a
   run's final keep-alive tick, which renews an entry stored stopped.
-  Provisioning is Workspaces.create(): the intent and its marker are written in the admission's
-  transaction, then come holdSlot(), the provider's create and adoptWorkspace().
+  Provisioning is Provisioner.provision(): the intent and its marker are written in the admission's
+  transaction, then come holdSlot(), the provider's create and adoptWorkspace(). A session's first sandbox
+  is made in the background. A message, a tool call, an app read, a repeated creation or the server's next
+  start tries again, which is Admit after a refusal and RetryLost after a lost answer, both through
+  holdSlot(). While the row is absent a message takes no other slot and a keep-alive tick does nothing.
 *)
 EXTENDS Naturals, FiniteSets
 

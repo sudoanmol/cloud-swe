@@ -193,8 +193,9 @@ test('a creation cut off after its sandbox was made is finished by a retry, with
 
   const response = await rig.createResponse(operationId);
   const { session } = CreateSessionResponse.parse(await response.json());
+  await rig.services().workspaces.idle();
   const made = rig.creates().map(({ path }) => path);
   assert.deepEqual(made, [`/workspaces/${session.workspace.id}`]);
   assert.equal(session.id, intended);
-  assert.equal(session.workspace.state, 'running');
+  assert.equal((await rig.session(session.id)).workspace.state, 'running');
 });

@@ -188,8 +188,8 @@ export function events(
         { bufferSize: 1, strategy: 'sliding' },
       );
 
-      // A heartbeat is a `session` event, and the only time the stream looks up the sandbox's state. The first tick is
-      // immediate, so the first frame is one.
+      // A heartbeat is a `session` event, and the only time the stream looks up the state of a sandbox it knows is there.
+      // The first tick is immediate, so the first frame is one.
       const beats = Stream.tick(`${heartbeatMs} millis`).pipe(Stream.map(() => 'heartbeat' as const));
       // Pi's entry IDs are positive integers: anything else resumes nothing.
       let resume = after === undefined ? undefined : nativeId(after);
@@ -205,7 +205,10 @@ export function events(
           Effect.promise(async () => {
             const heartbeat = !sent || signals.includes('heartbeat');
 
-            if (heartbeat) workspace = await source.workspace();
+            // One that is starting, or that could not be made and may be tried again, is looked up on every frame, so a
+            // client sees it ready without waiting for the heartbeat. The provider's own `unreachable` is a cached answer.
+            if (heartbeat || workspace === 'starting' || workspace === 'unreachable')
+              workspace = await source.workspace();
             const state = await source.read(watch.value, workspace);
 
             if (resume !== undefined) sent = resumed(state, resume);

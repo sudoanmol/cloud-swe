@@ -17,7 +17,7 @@ import { changeWorkspace } from '../../src/sandboxes/store.ts';
 import { sessionEvents } from './event-stream.ts';
 import { modelAnswer, titleAnswer, titledMessage } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
-import { type Call, call, callApi, headers, type Json, model, runEnded, waitFor } from './rig.ts';
+import { type Call, call, callApi, headers, type Json, model, runEnded, sandboxSettled, waitFor } from './rig.ts';
 import { commandIdentity, commandProgress, sandboxFetch, sandboxLedger } from './sandbox-reader.ts';
 import { DOCKER, realFetch, type Settings, testServer } from './server.ts';
 
@@ -200,11 +200,18 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     lastOutput: () => rig.lastResult()?.output ?? '',
     createResponse: (operationId = crypto.randomUUID(), environment?: string) =>
       api('/v1/sessions', { operationId, template: 'base', model, ...(environment && { environment }) }),
-    create: async (environment?: string) => {
+    /** A new chat, as the app gets it: its sandbox is still being made. */
+    begin: async (environment?: string) => {
       const response = await rig.createResponse(undefined, environment);
       assert.equal(response.status, 201, await response.clone().text());
 
       return CreateSessionResponse.parse(await response.json()).session;
+    },
+    /** A new chat whose sandbox is ready. */
+    create: async (environment?: string) => {
+      const { id } = await rig.begin(environment);
+
+      return waitFor(() => session(id), sandboxSettled);
     },
     send: (
       id: string,

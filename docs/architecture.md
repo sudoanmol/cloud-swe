@@ -29,7 +29,7 @@ The sandbox owns the files, processes and Docker data of its chat. Which sandbox
 
 ## Starting and stopping
 
-- **Start:** the port is bound first, so a second server stops before it opens a chat. Files of chats with no row are removed. If `state.db` is missing beside existing chats, the server refuses to start, because it would remove them all. Then every chat with work left goes on: Pi resumes its run, open commands are looked up by ID, and owed answers are sent.
+- **Start:** the port is bound first, so a second server stops before it opens a chat. Files of chats with no row are removed. If `state.db` is missing beside existing chats, the server refuses to start, because it would remove them all. Then every chat with work left goes on: Pi resumes its run, open commands are looked up by ID, owed answers are sent, and sandboxes that were being made are finished.
 - **Stop:** streams end, and the chats and the sweep get up to 10 seconds. A command that was running is found again at the next start.
 - **Crash or power loss:** the same without the goodbye. Every commit is flushed, so the server knows about each command it sent.
 - **An idle chat** closes its Pi file after 10 minutes and opens again when asked for.
@@ -62,7 +62,9 @@ created -> running <-> paused -> deleted
                 deadline   message   7 days without activity
 ```
 
-- **Creation:** E2B has no idempotency key, so each sandbox is labelled with the chat's workspace ID. Before creating one whose ID was never recorded, the server lists by that label. One match is used; more than one, or an incomplete list, stops with an error instead of making another.
+- **A new chat** is answered with `workspace.state` `starting`, as soon as the cap has a slot for its sandbox. The sandbox is made in the background and the clone of the base repository starts first in it. Meanwhile the chat takes messages and asks the model. Only a tool call or something the app reads from the sandbox waits, all on the same attempt (`Provisioner` in `sandboxes/provision.ts`), and stopping the run ends a tool's wait.
+- **One that can't be made** fails the tool that waited, with the reason for the agent, and the chat reads `unreachable`. The next message, tool call or app read tries again. After a clear refusal it needs a new slot. A clone that fails, or that a crash cut off, is left to the agent's `git_clone`.
+- **Creation:** E2B has no idempotency key, so each sandbox is labelled with the chat's workspace ID. Before creating one whose ID was never recorded, the server lists by that label. One match is used; more than one, or an incomplete list, stops with an error instead of making another. E2B's list shows a new sandbox up to half a second late, so after a create without a clear answer the next attempt first waits 5 seconds (`SANDBOX_LANDING_MS`).
 - **Running:** a sandbox pauses at its deadline and keeps its files and processes. While a run is active, a tick every 2 minutes pushes the deadline out and also resumes one that E2B paused at its plan's 1-hour limit. After the run it has about 6 minutes left.
 - **Paused:** a message, a tool call, or opening files or changes wakes it. A background command's output or stop does not.
 - **Deleted:** the sweep deletes one after 7 days without activity. The next message gets a new, empty one, and the model is told once which repositories and commands went with the old.

@@ -42,7 +42,7 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
       if (!path.success)
         return text('Invalid path: use a relative path of letters, digits, dot, dash and underscore', true);
 
-      const sandbox = await toolWorkspace(host);
+      const sandbox = await toolWorkspace(host, context.abortSignal);
 
       try {
         registerRepo(host.store, url.data, path.data, api.taskId);

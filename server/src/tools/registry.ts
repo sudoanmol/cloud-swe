@@ -44,7 +44,14 @@ export function toolRegistry(host: ToolHost, images: ImageStore, trace: SessionT
     sections: promptSections(host.store),
   });
   const bash = createBashTool();
-  const read = { ...createReadTool({ images: unchangedImages }), description: toolDescriptions.read };
+
+  const read: ToolRegistration = {
+    ...createReadTool({ images: unchangedImages }),
+    description: toolDescriptions.read,
+    // It changes nothing, so one that a restart cut short, or that still waited for its sandbox, runs again.
+    replay: 'safe',
+  };
+
   const write = { ...createWriteTool(), description: toolDescriptions.write };
   const edit = { ...createEditTool(), description: toolDescriptions.edit };
 
@@ -54,9 +61,9 @@ export function toolRegistry(host: ToolHost, images: ImageStore, trace: SessionT
     // Only the application wrapper replays: it reattaches to the saved UUID job, not to the shell command.
     replay: 'safe',
     async execute(args, api, context) {
-      const sandbox = await toolWorkspace(host);
+      const sandbox = await toolWorkspace(host, context.abortSignal);
 
-      const env = await environment(host, (command, options, ctx) =>
+      const env = environment(host, await sandbox.root(), (command, options, ctx) =>
         executeCommand(host, sandbox, api, command, options, ctx),
       );
 
