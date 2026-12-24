@@ -63,7 +63,7 @@ test('an image the store fails on becomes a note, never its base64', async () =>
   }
 });
 
-test('a result brings 20 images at most, and a chat holds 500 MB of them', async () => {
+test('a result brings 20 images at most, of a type the model takes, and a chat holds 500 MB of them', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'cloud-swe-images-'));
 
   try {
@@ -80,6 +80,12 @@ test('a result brings 20 images at most, and a chat holds 500 MB of them', async
     const many = await keep(23);
     assert.equal(many.filter(({ type }) => type === 'image').length, 20);
     assert.deepEqual(many.slice(20), [text, { type: 'text', text: '3 more images were dropped: a result shows 20.' }]);
+
+    const odd = [{ ...image, mimeType: 'x'.repeat(1_000_000) }];
+    assert.deepEqual(
+      (await keepImages(store)({ toolName: 'mcp_call', content: odd, isError: false, diagnostics: [] })).content,
+      [{ type: 'text', text: 'An image was dropped: the model takes PNG, JPEG, GIF and WebP.' }],
+    );
 
     db.sql.query("UPDATE attachments SET record = json_set(record, '$.model.bytes', 25000000)").run();
     assert.deepEqual(await keep(1), [
