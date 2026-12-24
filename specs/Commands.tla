@@ -17,7 +17,7 @@
     server/src/commands/state.ts       the record, transition, judge
     server/src/commands/records.ts     readProgress, look, reconcileCommand, moveCommand
     server/src/commands/interrupt.ts   interruptCommands, for a cancel or the reconciler
-    server/src/commands/supervisor.ts  the supervisor that runs inside the sandbox
+    sandbox-host/guest/src/supervise.rs  the supervisor that runs inside the sandbox
     server/src/commands/background.ts  startBackground and refreshBackground (see below)
 
   The background path is covered for the marker before `lost` and the single dispatch only. Its
@@ -288,7 +288,7 @@ IntrFails ==
   /\ iseen' = "none"
   /\ UNCHANGED <<cancelReq, live, tool, tseen, flying, sup, lock, file, marker, child, spawns, gone>>
 
----- \* The sandbox: supervisor.ts
+---- \* The sandbox: supervise.rs
 
 \* A dispatch request arrives and its supervisor process starts.
 Land(p) ==
@@ -305,7 +305,7 @@ Drop ==
   /\ flying' = flying - 1
   /\ UNCHANGED <<rec, cancelReq, live, tool, tseen, intr, iseen, sup, lock, file, marker, child, spawns, gone>>
 
-\* mkdirSync(prefix + '.lock'): a second supervisor for the same command exits.
+\* Making the `.lock` folder: a second supervisor for the same command exits.
 TakeLock(p) ==
   /\ ~gone
   /\ sup[p] = "started"
@@ -314,7 +314,7 @@ TakeLock(p) ==
        ELSE sup' = [sup EXCEPT ![p] = "locked"] /\ lock' = TRUE
   /\ UNCHANGED <<rec, cancelReq, live, tool, tseen, intr, iseen, flying, file, marker, child, spawns, gone>>
 
-\* save({ kind: 'running' }): the first progress, written before the marker is looked for.
+\* save_running(): the first progress, written before the marker is looked for.
 FirstSave(p) ==
   /\ ~gone
   /\ sup[p] = "locked"
@@ -323,8 +323,8 @@ FirstSave(p) ==
   /\ sup' = [sup EXCEPT ![p] = "saved"]
   /\ UNCHANGED <<rec, cancelReq, live, tool, tseen, intr, iseen, flying, lock, marker, child, spawns, gone>>
 
-\* if (existsSync(prefix + '.cancel')) exit; else spawn('bash', ...): two statements with nothing between
-\* them. Cancelled before it started, the command never runs.
+\* is_cancelled(), then either save_exited() or spawn(), with nothing between that another process sees. Cancelled
+\* before it started, the command never runs.
 CheckAndSpawn(p) ==
   /\ ~gone
   /\ sup[p] = "saved"

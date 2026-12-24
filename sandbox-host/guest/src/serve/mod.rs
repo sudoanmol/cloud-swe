@@ -53,6 +53,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::process::{check, exit_code};
 use account::Account;
 
 const VSOCK_PORT: u32 = 1024;
@@ -196,13 +197,6 @@ fn accept(listener: &OwnedFd) -> io::Result<UnixStream> {
 }
 
 /// The error of a system call that answers -1.
-fn check(result: libc::c_int) -> io::Result<libc::c_int> {
-    if result == -1 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(result)
-}
-
 fn answer(stream: &UnixStream, account: &Account) {
     let mut input = BufReader::new(stream);
     let result =
@@ -290,7 +284,7 @@ fn handle(
             send(stream, &json!({ "ok": true, "pid": child.id() }));
             // Waiting also reaps it, so this goes on when the caller is gone.
             if let Ok(status) = child.wait() {
-                let code = commands::exit_code(status);
+                let code = exit_code(status);
                 send(stream, &json!({ "ended": true, "exitCode": code }));
             }
         }

@@ -10,8 +10,7 @@ services:
       - /tmp:uid=1000,gid=1000,mode=0700
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    # Every test shares this machine. Each background command runs its own Node supervisor (about 20 MB). A full run
-    # peaked at 487 MB on 11 CPUs (22 Dec 2026).
+    # Every test shares this machine. A full run took about 155 MB on 11 CPUs, looked at every few seconds (24 Dec 2026).
     mem_limit: 768m
     cpus: 1
     environment:

@@ -5,7 +5,8 @@ use std::io;
 
 use serde_json::{Value, json};
 
-use super::{Code, Failure, check};
+use super::{Code, Failure};
+use crate::process::check;
 
 const NS_PER_SECOND: i64 = 1_000_000_000;
 

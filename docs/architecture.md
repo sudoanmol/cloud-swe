@@ -45,7 +45,7 @@ The sandbox owns the files, processes and Docker data of its chat. Which sandbox
 A command can outlive the request, the server and a pause of its sandbox. These rules make sure it never runs twice:
 
 1. The server saves the command's ID and intent, then sends it.
-2. In the sandbox, a small supervisor claims that ID. A second delivery of the same ID finds the claim and does nothing.
+2. In the sandbox, a small supervisor of its own (`cswe-exec supervise`, in `sandbox-host/guest`) claims that ID. A second delivery of the same ID finds the claim and does nothing.
 3. The supervisor writes a heartbeat every 200 ms, the output, and the exit. After any interruption the server reads those by ID.
 4. A command that stops reporting ends as `lost`. A cancel marker is written first, so it can't start late. What it already did may have happened, and the agent is told so.
 5. While the sandbox can't be read, the outcome is `uncertain`, and the chat takes no new work until it is known.
