@@ -39,6 +39,11 @@ test('a cancelled run shows as cancelling until it has ended, needs no model key
 
   try {
     await writing.held();
+    // The keep-alive brings the environment too, and may have been first: before the call, a cancel has nothing to wait for.
+    await waitFor(
+      () => rig.snapshot(id),
+      ({ live }) => live.tools.length > 0,
+    );
     assert.equal((await rig.api('/v1/credentials/models/anthropic', {}, 'DELETE')).status, 200);
     const cancelled = cancel();
     const during = await waitFor(

@@ -21,6 +21,7 @@ var (
 	errWrongKey    = apiError{http.StatusForbidden, "wrong_key"}
 	errNoMemory    = apiError{http.StatusServiceUnavailable, "no_memory"}
 	errNoDisk      = apiError{http.StatusInsufficientStorage, "no_disk"}
+	errNoSpace     = apiError{http.StatusInsufficientStorage, "no_space"}
 	errBusy        = apiError{http.StatusConflict, "busy"}
 	errUnreachable = apiError{http.StatusBadGateway, "unreachable"}
 	errFailed      = apiError{http.StatusInternalServerError, "failed"}

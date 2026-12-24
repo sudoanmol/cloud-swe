@@ -13,6 +13,7 @@ import { WorkspaceError } from './errors.ts';
 import {
   checkFileSize,
   FileContent,
+  FileError,
   fileLimit,
   type CopyRequest,
   type HostHeaders,
@@ -151,10 +152,10 @@ function open(env: ProviderKeys, sandboxId: string): SandboxApi {
     });
 
     if (isGone(response)) throw statusError(404);
-    // A file that can't be read is an answer for the agent.
-    if (!response.ok && response.status !== 400 && response.status !== 413) failed(response.status);
-    // Too large is as invalid as any other file that can't be handled.
-    if (!response.ok) throw statusError(response.status === 413 ? 400 : response.status);
+    if (response.status === 413) throw new FileError('invalid', 'It is too large');
+    // A file that can't be read or written is an answer for the agent, and so is a full disk in its sandbox.
+    if (!response.ok && response.status !== 400 && response.status !== 507) failed(response.status);
+    if (!response.ok) throw statusError(response.status);
 
     return response;
   }
