@@ -13,7 +13,7 @@ const script = (code: string) => call('execute', { code });
 
 /** A chat that may run scripts. */
 async function scripting() {
-  const rig = await lifecycleRig({ HARNESS_TRY: 'scripts' });
+  const rig = await lifecycleRig({ AGENT_SCRIPTS: 'true' });
   const { id } = await rig.create();
   const commands = () => rig.dispatches().map(({ body }) => commandIdentity(body));
 
@@ -35,6 +35,24 @@ async function scripting() {
       ),
   };
 }
+
+test('an agent can write scripts only when the server is set so', async () => {
+  for (const [settings, has] of [
+    [{}, false],
+    [{ AGENT_SCRIPTS: 'true' }, true],
+  ] as const) {
+    await using rig = await lifecycleRig(settings);
+    const { id } = await rig.create();
+    const asked: string[] = [];
+    rig.setAnswer((body) => {
+      asked.push(body);
+
+      return modelAnswer(model.id, []);
+    });
+    await rig.run(id, 'Hello');
+    assert.equal(asked[0]?.includes('"name":"execute"'), has);
+  }
+});
 
 test('a script gets files and exit codes, and a command it did not wait for is stopped when it ends', async () => {
   await using rig = await scripting();

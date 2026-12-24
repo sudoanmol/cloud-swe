@@ -84,7 +84,7 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
   };
 
   // A script can call every MCP server, which a scout can't.
-  const hasScripts = env.HARNESS_TRY.includes('scripts') && !isScout(store);
+  const hasScripts = env.AGENT_SCRIPTS && !isScout(store);
   const scripts = hasScripts ? [scriptTool({ ...tools, tools: offered, models, trace })] : [];
 
   const runner = new Runner({

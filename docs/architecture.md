@@ -152,7 +152,7 @@ An agent can give a task to a subagent, which is a chat like any other, with a t
 
 ## Scripts
 
-With `HARNESS_TRY=scripts` the agent has one more tool, `execute`, which runs JavaScript that calls the others (`tools/codemode.ts`). Only what the script returns or prints reaches the model.
+Off by default. With `AGENT_SCRIPTS=true` in the server's settings the agent has one more tool, `execute`, which runs JavaScript that calls the others (`tools/codemode.ts`). Only what the script returns or prints reaches the model.
 
 - **A script runs in QuickJS,** in a thread and a heap of its own (`tools/script-sandbox.ts`, on `@earendil-works/pi-codemode`). It has no network, files, timers or settings, only the calls the server answers: the chat's tools, the MCP servers' (`tools.<server>.<tool>`), `api` to look them up, `agent` for a subagent's report and `llm` for one answer of a model.
 - **Its calls are the chat's own:** the same checks, limits and traces, and the same rule for which chats it sees. Each is named after the script's call, `<call>/<number>`, and the script's result answers for all of them. So a command it leaves open belongs to nobody once it ends, and is stopped.
