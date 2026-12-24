@@ -792,7 +792,7 @@ def case_order():
     for box in idle:
         box.idle()
     # Theirs are cleared as soon as they rest. That memory must be back before the rest of it is taken.
-    wait_for("the idle ones' caches to be cleared", lambda: journal(rested).count("caches cleared") >= len(idle), 60)
+    wait_for("the idle ones' caches to be cleared", lambda: len(events(rested, "Caches cleared")) >= len(idle), 60)
     time.sleep(5)
     since = time.time()
     busy.grow(6)
