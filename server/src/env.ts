@@ -37,6 +37,7 @@ const Idea = z.enum([
   'parallel',
   'scripts',
   'search',
+  'warm',
 ]);
 
 const Env = z.object({

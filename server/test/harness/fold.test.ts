@@ -145,6 +145,7 @@ const folding = {
   model: { id: 'some-model', cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
   lastFold: 0,
   now: 0,
+  warmedAt: 0,
   isCold: true,
   hasPointers: false,
 };
@@ -160,7 +161,13 @@ test('results the model has not read yet are never folded', () => {
 test('a long chat the provider still has in its cache is folded once that pays', () => {
   const warm = { ...folding, isCold: false };
   assert.equal(foldsDue(chatOf(Array(40).fill([{}])), warm).length, 36);
-  assert.equal(foldsDue(chatOf(Array(16).fill([{}])), warm).length, 0);
+  const short = chatOf(Array(16).fill([{}]));
+  assert.equal(foldsDue(short, warm).length, 0);
+
+  // Ten minutes later the cache is gone, unless it was kept alive for a command.
+  const later = { ...warm, now: 10 * 60_000 };
+  assert.equal(foldsDue(short, later).length, 12);
+  assert.equal(foldsDue(short, { ...later, warmedAt: 9 * 60_000 }).length, 0);
 });
 
 test('a fold keeps what the agent is not given again, and says where the rest is', () => {

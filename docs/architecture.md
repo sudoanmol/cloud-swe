@@ -167,6 +167,7 @@ agent.run                 from the message to the end of the run
   gen_ai.chat             one request to a model: tokens, cost, time to the first token
   tool.<name>             one tool call; of an MCP server's tool, tool.mcp.<server>.<tool>
   agent.compaction        a summary, with its own gen_ai.chat
+  cache.warming           the last request again, to keep its prompt cache while a command runs
 ```
 
 What happens outside a run, such as a new chat's sandbox, is a trace of its own. A run that a restart cut goes on in a second trace with the same session ID.

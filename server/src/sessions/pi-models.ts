@@ -116,9 +116,13 @@ const TEXT_BYTES = 4 * 1024 * 1024;
 // For a model whose catalog entry names no request limit; the smallest any of the providers has.
 const REQUEST_BYTES = 20 * 1024 * 1024;
 
-/** What the options tell of a request: a title and a script's have no session, and a summary and a script's no cache. */
-function purposeOf({ sessionId, cacheRetention }: StreamOptions = {}) {
+/**
+ * What the options tell of a request: a title and a script's have no session, a summary and a script's no cache, and only
+ * keeping the cache warm wants a single token.
+ */
+function purposeOf({ sessionId, cacheRetention, maxTokens }: StreamOptions = {}) {
   if (sessionId === undefined) return cacheRetention === 'none' ? 'script' : 'title';
+  if (maxTokens === 1) return 'warming';
 
   return cacheRetention === 'none' ? 'compaction' : 'answer';
 }

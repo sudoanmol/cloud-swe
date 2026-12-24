@@ -54,6 +54,7 @@
   each step, and ends a run whose cancellation is saved before anything else, also after a restart.
   What another chat sends is taken in like A, and a cancel of a run stops its subagents in the same write: both are in
   Delegation.tla.
+  Asking for the last request again, to keep its prompt cache while a command runs, changes no input.
 *)
 EXTENDS Naturals, FiniteSets
 
