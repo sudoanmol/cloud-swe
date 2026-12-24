@@ -25,6 +25,19 @@ const NOTABLE =
 // How a long answer of an MCP server says to read the rest of it (mcp/tools.ts). Without it, only a second call would.
 const READ_ON = 'mcp_call with read:';
 
+// The tools whose answer can be had again without doing anything twice; `read` has a rule of its own below. What any other
+// tool said is only here, such as the number of a ticket that an MCP tool made, so it stays whole unless it says itself
+// where the rest is.
+const ASKED_AGAIN = new Set([
+  'grep',
+  'glob',
+  'web_search',
+  'web_fetch',
+  'mcp_search',
+  'bash_background',
+  'bash_output',
+]);
+
 // Where all of a command's output is (tools/bash.ts).
 const Logged = z.object({ log: z.string() });
 const ReadArguments = z.object({ path: z.string(), offset: z.number().optional(), limit: z.number().optional() });
@@ -71,9 +84,12 @@ function foldOf(entry: ResultEntry, call: ToolCall | undefined): string | undefi
 
   if (toolName !== 'read') {
     const logged = Logged.safeParse(details);
+    const text = textOf(entry.result);
+
+    if (!logged.success && !ASKED_AGAIN.has(toolName) && !text.includes(READ_ON)) return undefined;
     const all = logged.success ? `. All of it: ${logged.data.log}` : '';
 
-    return foldedText(textOf(entry.result), `[Old ${toolName} output, folded${all}]`);
+    return foldedText(text, `[Old ${toolName} output, folded${all}]`);
   }
 
   const args = ReadArguments.safeParse(call?.arguments);

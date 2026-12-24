@@ -56,6 +56,36 @@ test('after two such requests in a row the run fails, and says why', async () =>
   assert.equal(rig.input(next.operationId)?.status, 'done');
 });
 
+test('an answer that is cut off in a tool call counts too, and its results alone tell the model', async () => {
+  await using rig = await runnerRig();
+  const cut = () => saysCut('Writing it', call('write', { path: 'big' }));
+  rig.answer(cut(), EMPTY, cut(), says('Never asked for'));
+  const { operationId } = rig.send();
+  await rig.idle();
+  assert.equal(rig.asked(), 3);
+  assert.equal(notices(rig).length, 1, 'only for the empty one');
+  const ended = rig.input(operationId);
+  assert.deepEqual([ended?.status, ended?.error?.code], ['failed', 'unfinished']);
+
+  // A call that is whole starts the count again.
+  rig.answer(cut(), cut(), says('', call('none')), cut(), cut(), says('Done'));
+  const next = rig.send();
+  await rig.idle();
+  assert.deepEqual([rig.asked(), rig.input(next.operationId)?.status], [9, 'done']);
+});
+
+test('what an empty answer cost is counted', async () => {
+  await using rig = await runnerRig();
+  rig.answer(EMPTY, says('Done'));
+  rig.send();
+  await rig.idle();
+  const kept = rig.transcript
+    .entries(rig.conversationId)
+    .flatMap((entry) => (entry.kind === 'assistant' ? [entry.message.usage.totalTokens] : []));
+  assert.equal(kept.length, 1);
+  assert.ok(rig.transcript.usage().totalTokens > (kept[0] ?? 0));
+});
+
 test('a tool call starts the count again, and a restart does not', async () => {
   await using rig = await runnerRig();
   rig.answer(EMPTY, EMPTY, says('', call('none')), EMPTY, EMPTY, EMPTY, says('Never asked for'));
