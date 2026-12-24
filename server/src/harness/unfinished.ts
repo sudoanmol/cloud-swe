@@ -18,39 +18,37 @@ const SILENT =
 
 export const UNFINISHED: Failure = { code: 'unfinished', message: failureMessage('unfinished') };
 
-/** Whether an answer was cut off in a call, which then didn't run: the call's result says so already. */
-const isCutCall = (message: AssistantMessage) => message.stopReason === 'length' && toolCalls(message).length > 0;
+const isNotice = (entry: Entry) => entry.kind === 'notice' && entry.notice.source === SOURCE;
 
 /** What to tell the model of an answer that can't be its last word. Undefined for any other. */
 function gap(message: AssistantMessage): string | undefined {
-  if (toolCalls(message).length > 0) return undefined;
   if (message.stopReason === 'length') return CUT;
 
-  return isSilent(message) ? SILENT : undefined;
+  return toolCalls(message).length === 0 && isSilent(message) ? SILENT : undefined;
 }
-
-const isRequest = (entry: Entry) => entry.kind === 'notice' && entry.notice.source === SOURCE;
 
 /** Whether the run has nothing to answer but news, and the model has done nothing about it yet. */
 const hasOnlyNews = (entries: readonly Entry[]): boolean =>
   !entries.some((entry) => isAssistant(entry) || (entry.kind === 'user' && !isNews(entry.user)));
 
-/** How often in a row the model was asked to go on, or told that its call was cut off, and sent nothing better since. */
+/** Whether an answer was cut off with calls in it. None of them ran, and their results tell the model why. */
+const isCutCall = (message: AssistantMessage) => message.stopReason === 'length' && toolCalls(message).length > 0;
+
+/** How often in a row the model was asked to go on, by a notice or by such results, and sent nothing better since. */
 function asked(entries: readonly Entry[]): number {
   const whole = entries.findLastIndex(
-    (entry) =>
-      entry.kind === 'user' || (isAssistant(entry) && gap(entry.message) === undefined && !isCutCall(entry.message)),
+    (entry) => entry.kind === 'user' || (isAssistant(entry) && gap(entry.message) === undefined),
   );
 
-  return entries.slice(whole + 1).filter((entry) => (isAssistant(entry) ? isCutCall(entry.message) : isRequest(entry)))
+  return entries.slice(whole + 1).filter((entry) => (isAssistant(entry) ? isCutCall(entry.message) : isNotice(entry)))
     .length;
 }
 
 /**
  * How the run goes on after an answer: with a notice that asks the model for more, or not at all, because it was asked
- * often enough. Undefined for an answer that is whole, for one cut off in a call until that has come too often as well, and
- * for a silent one to news that asks for none: a subagent's report or a command's end. A chat that `owesReport` may not be
- * silent, because its last answer is the report. `run` gives the run's entries until then.
+ * often enough. Undefined when it needs no notice: the answer is whole, the results of its calls say what is wrong, or it
+ * is silent about news that asks for no answer: a subagent's report or a command's end. A chat that `owesReport` may not
+ * be silent, because its last answer is the report. `run` gives the run's entries until then.
  */
 export function goOn(
   message: AssistantMessage,
@@ -58,11 +56,11 @@ export function goOn(
 ): Notice | 'give up' | undefined {
   const text = gap(message);
 
-  if (text === undefined && !isCutCall(message)) return undefined;
+  if (text === undefined) return undefined;
   const entries = run();
 
   if (text === SILENT && !owesReport && hasOnlyNews(entries)) return undefined;
   if (asked(entries) >= MOST) return 'give up';
 
-  return text === undefined ? undefined : { text, source: SOURCE };
+  return isCutCall(message) ? undefined : { text, source: SOURCE };
 }

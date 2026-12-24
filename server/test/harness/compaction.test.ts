@@ -151,8 +151,9 @@ async function cachedChat({ effort = 'high', answers }: { effort?: 'high' | 'low
 }
 
 test('a summary is asked for over the chat as the provider has it in its cache, with low effort', async () => {
-  await using rig = await cachedChat({ answers: [{ text: 'What was said' }] });
-  assert.equal(await rig.compact(), 'What was said');
+  const text = '## Goal\nShip it\n\n## Next Steps\n1. Test it';
+  await using rig = await cachedChat({ answers: [{ text }] });
+  assert.equal(await rig.compact(), text);
 
   const [, last, summary] = rig.sent();
   assert.ok(last && summary);
@@ -194,6 +195,11 @@ test('without that cache, the chat is told as text', async () => {
   assert.equal(await busy.compact(), 'Told');
   assert.ok(isToldAsText(busy), 'the model went on with the work');
   assert.equal(busy.sent().length, 4);
+  await busy[Symbol.asyncDispose]();
+
+  await using wordy = await cachedChat({ answers: [{ text: 'I will fix the login page now.' }, { text: 'Told' }] });
+  assert.equal(await wordy.compact(), 'Told');
+  assert.ok(isToldAsText(wordy), 'the model went on in words');
 });
 
 test('a summary reads a long argument of a call in part, as it does a result', () => {

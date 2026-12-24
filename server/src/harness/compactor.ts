@@ -49,6 +49,9 @@ Use this EXACT format:
 
 Keep each section concise. Preserve exact file paths, function names, and error messages.`;
 
+// The first and one of the last headings above. The rest a summary may leave out.
+const HEADINGS = ['## Goal', '## Next Steps'];
+
 // The agent is in the middle of its work here, with its tools at hand.
 const OVER_CHAT =
   'Stop here for now: the conversation above is about to be replaced by a summary of it. Do NOT go on with the work, do NOT answer anything in it and do NOT call a tool. ONLY output the structured summary.';
@@ -135,6 +138,13 @@ export function cachedSummaryRequest(
   if (!isDeepStrictEqual(messages.slice(0, sent.messages.length), sent.messages)) return undefined;
 
   return { ...sent, messages: [...messages, { role: 'user', content: asked(OVER_CHAT, instructions), timestamp: 0 }] };
+}
+
+/** Whether an answer is a whole summary in the format above, and not a chat that went on in words. */
+export function isSummary({ stopReason, content }: AssistantMessage): boolean {
+  const lines = textOf(content).split('\n');
+
+  return stopReason === 'stop' && HEADINGS.every((heading) => lines.some((line) => line.startsWith(heading)));
 }
 
 /** The summary in an answer, or undefined when there is none. One that reached the output limit is still worth having. */

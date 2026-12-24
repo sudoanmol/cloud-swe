@@ -17,17 +17,15 @@ type Block = ToolResult['content'][number];
  * of the chat's attachments stays; a type the model can't take, or an image that can't be stored, becomes a note.
  */
 async function kept(store: Attachments, image: Extract<Block, { type: 'image' }>): Promise<Block> {
-  const { data, mimeType } = image;
+  const { data } = image;
   const id = attachmentOf(data);
 
   if (id !== undefined && store.file(id, 'model').ok) return image;
-  const mediaType = ImageMediaType.safeParse(mimeType);
+  const mediaType = ImageMediaType.safeParse(image.mimeType);
 
+  // Its type isn't named: an MCP server can write anything there, of any length.
   if (!mediaType.success)
-    return {
-      type: 'text',
-      text: `An image of type ${mimeType} was dropped: the model takes PNG, JPEG, GIF and WebP.`,
-    };
+    return { type: 'text', text: 'An image was dropped: the model takes PNG, JPEG, GIF and WebP.' };
 
   const bytes = Buffer.from(data, 'base64');
 
