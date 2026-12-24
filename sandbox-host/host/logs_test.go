@@ -1,20 +1,15 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"io"
-	"log/slog"
 	"strings"
 	"testing"
 )
 
-// All sandboxes share the log, and what runs in one decides what its kernel and its helper say.
-func TestWhatASandboxCanLog(t *testing.T) {
-	var log bytes.Buffer
-	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
-	defer slog.SetDefault(old)
+// What runs in a sandbox decides what its kernel and its helper say.
+func TestWhatIsSaidOfASandboxsMemoryIsShort(t *testing.T) {
+	log := logInto(t)
 	b := (&host{boxes: map[string]*box{}}).box(first)
 	kill := "Killed process 1 (" + strings.Repeat("a", 2000) + ") total-vm:1kB, anon-rss:2048kB\n"
 	_, _ = io.Copy(b.console, strings.NewReader(strings.Repeat(kill, 1000)))

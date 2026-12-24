@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
-	"golang.org/x/time/rate"
 )
 
 // chats holds the chat each sandbox belongs to, so that every line about one names both. It is only for the log.
@@ -21,7 +20,7 @@ var chats sync.Map
 // newLogger writes one JSON line for each event, with the names the app server's log uses for the same things:
 // deploy/logs.sh puts the two together. No line may hold a header, a query, a body, a command, a file's name or content.
 func newLogger() *slog.Logger {
-	return slog.New(withChat{slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+	return slog.New(newSparing(withChat{slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 		switch a.Key {
 		case slog.TimeKey:
 			return slog.String("time", a.Value.Time().UTC().Format("2006-01-02T15:04:05.000Z"))
@@ -32,7 +31,7 @@ func newLogger() *slog.Logger {
 			return slog.String("level", strings.ToLower(a.Value.String()))
 		}
 		return a
-	}})})
+	}})}))
 }
 
 type withChat struct{ slog.Handler }
@@ -59,8 +58,8 @@ var unprintable = regexp.MustCompile(`[^\w.:/ -]`)
 func process(name string) string { return unprintable.ReplaceAllString(name[:min(len(name), 15)], "?") }
 
 // logKills reports the processes that died for want of memory inside the VM, from a line of its serial port.
-func logKills(id, line string, lines *rate.Limiter) {
-	if found := killed.FindStringSubmatch(line); found != nil && lines.Allow() {
+func logKills(id, line string) {
+	if found := killed.FindStringSubmatch(line); found != nil {
 		kb, _ := strconv.ParseInt(found[2], 10, 64)
 		slog.Warn("process killed for memory", "sandbox", id, "process", process(found[1]), "mb", kb>>10)
 	}

@@ -29,8 +29,10 @@ func (p place) vmState(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	err = json.Unmarshal(content, &info)
-	return info.State, err
+	if json.Unmarshal(content, &info) != nil {
+		return "", errors.New("vm.info: the answer can't be read")
+	}
+	return info.State, nil
 }
 
 func (p place) askVMM(ctx context.Context, method, call string, body any) ([]byte, error) {
@@ -45,6 +47,7 @@ func (p place) askVMM(ctx context.Context, method, call string, body any) ([]byt
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return p.dial(ctx, p.api())
 		},
+		MaxResponseHeaderBytes: maxHeaders,
 	}}
 	request, err := http.NewRequestWithContext(ctx, method, "http://vmm/api/v1/"+call, &content)
 	if err != nil {

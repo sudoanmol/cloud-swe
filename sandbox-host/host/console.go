@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"sync"
 	"time"
-
-	"golang.org/x/time/rate"
 )
 
 const consoleBytes = 64 << 10
@@ -17,8 +15,6 @@ const consoleBytes = 64 << 10
 // kernel killed.
 type console struct {
 	sandbox string
-	// The sandbox's share of the log (box).
-	lines *rate.Limiter
 
 	mu   sync.Mutex
 	text []byte
@@ -36,7 +32,7 @@ func (c *console) Write(p []byte) (int, error) {
 		if !whole {
 			break
 		}
-		logKills(c.sandbox, string(line), c.lines)
+		logKills(c.sandbox, string(line))
 		c.line = rest
 	}
 	if len(c.line) > 4096 {

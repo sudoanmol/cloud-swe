@@ -26,6 +26,9 @@ import (
 // The firewall sends every connection a sandbox makes to port 443 here.
 const proxyPort = 8443
 
+// Of a request, and of an answer.
+const maxHeaders = 64 << 10
+
 // A proxy joins a sandbox's HTTPS connections to where they were going, unread. Only for a host that has a rule does it
 // answer itself, set the rule's headers and send the request on.
 type proxy struct {
@@ -39,8 +42,6 @@ type proxy struct {
 	allowed func(netip.Addr) bool
 	// How it connects: dial, except that tests lead their made-up hosts elsewhere.
 	connect func(ctx context.Context, network, address string) (net.Conn, error)
-	// Whether a sandbox may cause one more line in the log.
-	mayLog func(id string) bool
 
 	ruled chan net.Conn
 }
@@ -151,22 +152,41 @@ func (x *proxy) dial(ctx context.Context, _, address string) (net.Conn, error) {
 	return dialer.DialContext(ctx, "tcp4", address)
 }
 
+// transport makes the requests to hosts that have a rule. Of an answer over HTTP/2 that the sandbox doesn't read, it holds
+// as much as window says: by default 4 MB, which a fast download over a long distance needs.
+func (x *proxy) transport(roots *x509.CertPool, window int) *http.Transport {
+	return &http.Transport{
+		DialContext:         x.connect,
+		TLSClientConfig:     &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+		TLSHandshakeTimeout: 10 * time.Second,
+		ForceAttemptHTTP2:   true,
+		HTTP2:               &http.HTTP2Config{MaxReceiveBufferPerStream: window, MaxReadFrameSize: 16 << 10},
+		// Go's own limit is 10 MB.
+		MaxResponseHeaderBytes: maxHeaders,
+		// The answer goes on as it came.
+		DisableCompression:  true,
+		MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:     90 * time.Second,
+	}
+}
+
+// bySize sends a request with the transport it was counted for (ruleBook.ask).
+type bySize struct{ small, large http.RoundTripper }
+
+func (t bySize) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Context().Value(grantKey{}).(grant).large {
+		return t.large.RoundTrip(r)
+	}
+	return t.small.RoundTrip(r)
+}
+
 // server answers for hosts that have a rule.
 func (x *proxy) server(roots *x509.CertPool) *http.Server {
 	silent := log.New(io.Discard, "", 0)
 	forward := &httputil.ReverseProxy{
 		ErrorLog:      silent,
 		FlushInterval: -1,
-		Transport: &http.Transport{
-			DialContext:         x.connect,
-			TLSClientConfig:     &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
-			TLSHandshakeTimeout: 10 * time.Second,
-			ForceAttemptHTTP2:   true,
-			// The answer goes on as it came.
-			DisableCompression:  true,
-			MaxIdleConnsPerHost: 16,
-			IdleConnTimeout:     90 * time.Second,
-		},
+		Transport:     bySize{small: x.transport(roots, 256<<10), large: x.transport(roots, 0)},
 		Rewrite: func(p *httputil.ProxyRequest) {
 			conn := connOf(p.In)
 			p.Out.URL = &url.URL{Scheme: "https", Host: conn.host, Path: p.In.URL.Path, RawPath: p.In.URL.RawPath, RawQuery: p.In.URL.RawQuery}
@@ -177,14 +197,13 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 					p.Out.Header[name] = slices.Clone(values)
 				}
 			}
-			for name, value := range p.In.Context().Value(headersKey{}).(map[string]string) {
+			for name, value := range p.In.Context().Value(grantKey{}).(grant).headers {
 				p.Out.Header.Set(name, value)
 			}
 		},
 		ModifyResponse: func(r *http.Response) error {
-			if conn := connOf(r.Request); x.mayLog(conn.id) {
-				slog.Info("proxy", "sandbox", conn.id, "host", conn.host, "status", r.StatusCode)
-			}
+			conn := connOf(r.Request)
+			slog.Info("proxy", "sandbox", conn.id, "host", conn.host, "status", r.StatusCode)
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -198,9 +217,8 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 			case r.Context().Err() != nil:
 				reason = "cut off"
 			}
-			if conn := connOf(r); x.mayLog(conn.id) {
-				slog.Warn("proxy", "sandbox", conn.id, "host", conn.host, "reason", reason)
-			}
+			conn := connOf(r)
+			slog.Warn("proxy", "sandbox", conn.id, "host", conn.host, "reason", reason)
 			http.Error(w, "The sandbox's proxy couldn't reach this host: "+reason+".", http.StatusBadGateway)
 		},
 	}
@@ -209,7 +227,12 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 		IdleTimeout: 5 * time.Minute,
 		// Also for the TLS handshake.
 		ReadHeaderTimeout: 10 * time.Second,
-		MaxHeaderBytes:    64 << 10,
+		MaxHeaderBytes:    maxHeaders,
+		// A sandbox is near, so little is under way. Go's own limits are 1 MB, for each connection.
+		HTTP2: &http.HTTP2Config{
+			MaxConcurrentStreams: 100, MaxReadFrameSize: 16 << 10,
+			MaxReceiveBufferPerConnection: 256 << 10, MaxReceiveBufferPerStream: 256 << 10,
+		},
 		TLSConfig: &tls.Config{
 			MinVersion: tls.VersionTLS12,
 			GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
@@ -221,20 +244,21 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 		},
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			conn := connOf(r)
+			given, ok := x.book.ask(conn.id)
+			if !ok {
+				// Not an answer, which would be held until the sandbox reads it.
+				panic(http.ErrAbortHandler)
+			}
+			defer x.book.answered(conn.id, given)
 			// Read for every request. A host that has lost its rule meanwhile isn't ours to answer for.
 			headers := x.book.find(conn.id, conn.host)
 			if headers == nil || unanswered[r.Method] || hostName(strings.TrimSuffix(r.Host, ":443")) != conn.host {
 				http.Error(w, "misdirected request", http.StatusMisdirectedRequest)
 				return
 			}
-			if !x.book.ask(conn.id) {
-				http.Error(w, "The sandbox's proxy has too many requests of this sandbox open.", http.StatusServiceUnavailable)
-				return
-			}
-			defer x.book.answered(conn.id)
 			// An answer may begin while the request is still being sent. HTTP/2 always allows that.
 			_ = http.NewResponseController(w).EnableFullDuplex()
-			forward.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), headersKey{}, headers)))
+			forward.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), grantKey{}, grant{headers, given.large == 1})))
 		}),
 	}
 }
@@ -243,9 +267,15 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 var unanswered = map[string]bool{http.MethodConnect: true, http.MethodTrace: true, "TRACK": true}
 
 type (
-	connKey    struct{}
-	headersKey struct{}
+	connKey  struct{}
+	grantKey struct{}
 )
+
+// A grant is what a request gets from the rule book.
+type grant struct {
+	headers map[string]string
+	large   bool
+}
 
 func connOf(r *http.Request) *sandboxConn { return r.Context().Value(connKey{}).(*sandboxConn) }
 

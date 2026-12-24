@@ -76,6 +76,10 @@ export function vmDouble() {
     room: Infinity,
     /** The one kind of call that fails, such as `headers`. */
     failing: '',
+    /** How many of the next looks at a sandbox get no useful answer. */
+    unseen: 0,
+    /** The commands started in the sandboxes. */
+    commands: [] as string[],
     /** Whether a new sandbox still starts when its create is answered: until `boot`. */
     boots: false,
     /** How long a sleeping one takes to wake. */
@@ -137,6 +141,14 @@ export function vmDouble() {
       }
 
       if (route && route === double.failing) return refuse(500, 'failed');
+
+      if (method === 'GET' && !route && double.unseen > 0) {
+        double.unseen--;
+
+        return refuse(500, 'failed');
+      }
+
+      if (route === 'commands') double.commands.push(body);
 
       if (route === 'headers') {
         box.headers = body;
