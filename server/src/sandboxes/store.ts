@@ -1,11 +1,19 @@
-import { OperationId, SessionId, TemplateName, ThinkingEffort, Timestamp, WorkspaceId } from '@cloud-swe/protocol';
+import {
+  ModelProvider,
+  OperationId,
+  SessionId,
+  TemplateName,
+  ThinkingEffort,
+  Timestamp,
+  WorkspaceId,
+} from '@cloud-swe/protocol';
 import { EnvironmentName } from '@cloud-swe/protocol/environments';
 import { BranchName } from '@cloud-swe/protocol/git';
 import { z } from 'zod';
 
 import { decode, encode, type StateDb } from '../db/state.ts';
 
-const Model = z.object({ provider: z.string(), id: z.string() });
+const Model = z.object({ provider: ModelProvider, id: z.string() });
 
 // A creation's model with the effort it asked for, or (as granted) the effort the session starts with.
 const RequestedModel = Model.extend({ effort: ThinkingEffort.optional() });

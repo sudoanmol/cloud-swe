@@ -5,9 +5,9 @@ import { resourceFromAttributes } from '@opentelemetry/resources';
 import { BatchSpanProcessor, type SpanExporter, TracerProvider } from '@opentelemetry/sdk-trace';
 import { z } from 'zod';
 
-import { NativeImage } from './core/pi-records.ts';
 import type { Env } from './env.ts';
-import { attachmentOf } from './images/image-refs.ts';
+import { attachmentOf, type CallRef, callKey, ImageBlock, type ToolResult } from './harness/entries.ts';
+import type { RunModel } from './harness/store.ts';
 import { waitAtMost } from './lib/concurrency.ts';
 import { logEvent } from './lib/errors.ts';
 import { redactSecrets } from './lib/redact.ts';
@@ -37,8 +37,8 @@ type Run = {
   span: Span;
   context: Context;
   tags: string[];
-  // Open tool calls, by Pi's task.
-  tools: Map<number, Span>;
+  // Open tool calls, by the key of each.
+  tools: Map<string, Span>;
   turns: number;
   compactions: number;
   output: string | undefined;
@@ -124,7 +124,7 @@ export function redactForTrace(value: unknown, secrets: readonly string[]): stri
           if (typeof item === 'string') return redactSecrets(item, secrets);
           const setting = NewVariable.safeParse(item);
           if (setting.success) return { ...setting.data, arguments: withoutValue(setting.data.arguments) };
-          const image = NativeImage.safeParse(item);
+          const image = ImageBlock.safeParse(item);
 
           if (!image.success) return item;
           const { data, mimeType } = image.data;
@@ -172,9 +172,9 @@ function startSpan(sessionId: string, name: string, attributes: Attributes, pare
   );
 }
 
-const tagsOf = (env: TraceEnv, model?: ModelName) => [
+const tagsOf = (env: TraceEnv, model?: RunModel) => [
   env.OTEL_HARNESS_TAG,
-  ...(model ? [model.provider, model.modelId] : []),
+  ...(model ? [model.provider, model.id] : []),
   ...(env.EVAL_TASK_ID ? [env.EVAL_TASK_ID] : []),
 ];
 
@@ -188,7 +188,7 @@ function finishRun(sessionId: string, outcome: string) {
 
   if (!run) return;
   runs.delete(sessionId);
-  // A tool Pi gave up on never reported its end.
+  // A tool that was stopped never reported its end.
   for (const tool of run.tools.values()) endSpan(tool, 'unfinished');
 
   run.span.setAttributes({
@@ -197,7 +197,7 @@ function finishRun(sessionId: string, outcome: string) {
     'cloud_swe.compactions': run.compactions,
     ...(run.output !== undefined && { 'langfuse.observation.output': run.output }),
   });
-  endSpan(run.span, outcome === 'answer' || outcome === 'terminate' ? undefined : outcome);
+  endSpan(run.span, outcome === 'answer' ? undefined : outcome);
 }
 
 /** Traces a sandbox being created or woken. `work` answers with why it failed, or undefined. */
@@ -222,8 +222,6 @@ export async function tracedWake<T>(
   }
 }
 
-type ModelName = { provider: string; modelId: string };
-
 /** What a request to the model is for: the agent's next step, a summary of the chat, or the chat's title. */
 type ChatPurpose = 'answer' | 'compaction' | 'title';
 
@@ -238,11 +236,6 @@ export class SessionTrace {
     this.#secrets = secrets;
   }
 
-  /** Whether traces are sent. */
-  get on(): boolean {
-    return active !== undefined;
-  }
-
   #content(name: 'input' | 'output', value: unknown): Record<string, string> {
     if (!active?.env.OTEL_CAPTURE_CONTENT || value === undefined) return {};
 
@@ -255,7 +248,7 @@ export class SessionTrace {
   }
 
   /** Starts the trace of a run, unless the chat is in one. Returns whether it did. */
-  beginRun(model: ModelName | undefined, input: unknown): boolean {
+  beginRun(model: RunModel, input: unknown): boolean {
     if (!active || runs.has(this.#id)) return false;
     const tags = tagsOf(active.env, model);
 
@@ -272,40 +265,34 @@ export class SessionTrace {
     return true;
   }
 
-  /** Ends the run's trace. Any outcome but `answer` and `terminate` marks it as failed. */
+  /** Ends the run's trace. Any outcome but `answer` marks it as failed. */
   endRun(outcome: string): void {
     finishRun(this.#id, outcome);
   }
 
-  toolStarted(task: number, name: string, input: unknown, parentTask?: number): void {
+  toolStarted(ref: CallRef, name: string, input: unknown): void {
     const run = runs.get(this.#id);
 
-    // Pi asks again after a wait, for the same task.
-    if (!run || run.tools.has(task)) return;
-    const parent = parentTask === undefined ? undefined : run.tools.get(parentTask);
+    if (!run) return;
 
-    const span = startSpan(
-      this.#id,
-      `tool.${name}`,
-      {
-        'langfuse.observation.type': 'tool',
-        'gen_ai.tool.name': name,
-        ...this.#content('input', name === NEW_VARIABLE ? withoutValue(input) : input),
-      },
-      parent,
-    );
+    const span = startSpan(this.#id, `tool.${name}`, {
+      'langfuse.observation.type': 'tool',
+      'gen_ai.tool.name': name,
+      ...this.#content('input', name === NEW_VARIABLE ? withoutValue(input) : input),
+    });
 
-    if (span) run.tools.set(task, span);
+    if (span) run.tools.set(callKey(ref), span);
   }
 
-  toolEnded(task: number, output: unknown, failed: boolean): void {
+  toolEnded(ref: CallRef, { content, isError, diagnostics }: ToolResult): void {
     const tools = runs.get(this.#id)?.tools;
-    const span = tools?.get(task);
+    const span = tools?.get(callKey(ref));
 
     if (!span) return;
-    tools?.delete(task);
-    span.setAttributes(this.#content('output', output));
-    endSpan(span, failed ? 'tool_error' : undefined);
+    tools?.delete(callKey(ref));
+    // Why a call failed is only in its diagnostics.
+    span.setAttributes(this.#content('output', isError ? [content, diagnostics] : content));
+    endSpan(span, isError ? 'tool_error' : undefined);
   }
 
   /**

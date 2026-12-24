@@ -6,7 +6,7 @@ import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow';
 import { isRetryableAssistantError } from '@earendil-works/pi-ai/utils/retry';
 
-import { failureFromDetail, failureMessage } from '../../src/sessions/failures.ts';
+import { failureFromDetail, failureMessage } from '../../src/harness/failures.ts';
 import { classifyProviderError } from '../../src/sessions/pi-models.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { modelAnswer, providerError } from '../support/model-answer.ts';
@@ -54,7 +54,7 @@ const verdict = (errorMessage: string) => ({
   retry: isRetryableAssistantError(failed(errorMessage)),
 });
 
-test('a fixed message keeps the verdicts Pi reached on the raw provider text', () => {
+test('a fixed message keeps the verdicts reached on the raw provider text', () => {
   for (const [raw, code] of samples) {
     assert.equal(classifyProviderError(failed(raw)), code, raw);
     const safe = failureMessage(code);
@@ -92,7 +92,7 @@ test('real generations retry, fail and report their code without saving provider
 
   const settled = () => until((run) => run.kind === 'completed' || run.kind === 'failed');
 
-  // A 429 retries through Pi, with exactly one HTTP request per Pi attempt, and then succeeds.
+  // A 429 is retried by the runner, with exactly one HTTP request per try, and then succeeds.
   answers.push(() => providerError(429, 'rate_limit_error', rawDetail));
   await submit();
   const retrying = await until((run) => run.kind === 'retrying');

@@ -44,7 +44,7 @@ test('sessions are created once each, and survive a restart', async (t) => {
     assert.deepEqual(await list(), []);
   });
 
-  await t.test('creation starts the sandbox and opens a native Pi conversation', async () => {
+  await t.test('creation starts the sandbox and opens a conversation', async () => {
     const response = await create(intent);
     assert.equal(response.status, 201, await response.clone().text());
     const body = CreateSessionResponse.parse(await response.json());
@@ -96,7 +96,7 @@ test('sessions are created once each, and survive a restart', async (t) => {
     assert.equal((await post(JSON.stringify({ ...bare, model }))).status, 409);
   });
 
-  await t.test('session, native configuration, and deduplication survive a restart', async () => {
+  await t.test('session, model and deduplication survive a restart', async () => {
     assert.ok(session);
     await rig.restart();
     assert.deepEqual(await rig.session(session.id), session);

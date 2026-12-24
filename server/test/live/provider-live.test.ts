@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { CreateSessionResponse, SESSION_TITLE_LIMIT } from '@cloud-swe/protocol';
+import { CreateSessionResponse, OperationId, RunId, SESSION_TITLE_LIMIT } from '@cloud-swe/protocol';
 
-import { MessageOperation } from '../../src/core/session-store.ts';
 import { readEnv } from '../../src/env.ts';
 import { registerRepo } from '../../src/git/repos.ts';
+import { Inputs } from '../../src/harness/inputs.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
 import { writeTitle } from '../../src/sessions/title.ts';
-import { fakeSession, storedSession } from '../support/fakes.ts';
+import { fakeSession, storedSession, transcriptOf } from '../support/fakes.ts';
 import { realPng } from '../support/images.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { headers } from '../support/rig.ts';
@@ -90,23 +90,19 @@ for (const { provider, id, setting, host } of PROVIDERS) {
     const operationId = crypto.randomUUID();
     const provisional = 'hey so the session list';
     const store = storedSession(fakeSession({ title: provisional, titleFrom: operationId }));
-    registerRepo(store, 'https://github.com/sudoanmol/cloud-swe', 'cloud-swe', 0);
+    registerRepo(store, 'https://github.com/sudoanmol/cloud-swe', 'cloud-swe', '0');
 
-    store.admitMessage(
-      MessageOperation.parse({
-        request: { operationId, text: REQUEST, mode: 'reject' },
-        receipt: {
-          operationId,
-          sessionId: store.id,
-          conversationId: '1',
-          runId: crypto.randomUUID(),
-          action: 'submit_message',
-          status: 'accepted',
-          acceptedAt: new Date().toISOString(),
-        },
-        state: 'accepted',
-      }),
-    );
+    const inputs = new Inputs(store.db, store.id, transcriptOf(store));
+
+    inputs.add(store.requireSession().conversationId, {
+      operationId: OperationId.parse(operationId),
+      runId: RunId.parse(crypto.randomUUID()),
+      mode: 'reject',
+      system: false,
+      text: REQUEST,
+      attachments: [],
+      notice: null,
+    });
 
     const models = sessionModels({ modelKey: (asked) => (asked === provider ? key : undefined) }, () =>
       Promise.reject(new Error('no images in a title request')),
@@ -115,7 +111,9 @@ for (const { provider, id, setting, host } of PROVIDERS) {
     await writeTitle({
       env: readEnv({ ...settings, ...DOCKER, DATA_DIR: 'unused' }),
       store,
+      inputs,
       models,
+      secrets: () => [],
       provider,
       changed: () => {},
     });

@@ -104,7 +104,7 @@ test('a dispatch lost in transit ends as lost, frees the session, and cannot run
   assert.equal((await session.settled()).run.kind, 'completed');
   assert.equal(attempts, 1, 'a lost receipt never redispatches the shell');
   assert.equal(session.lastResult()?.isError, true);
-  assert.match(session.lastOutput(), /stopped reporting/);
+  assert.match(session.lastOutput(), /start couldn't be confirmed/);
 
   assert.ok(dropped);
   const identity = commandIdentity(dropped);

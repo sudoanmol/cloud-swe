@@ -14,7 +14,6 @@ import {
   OperationReceipt,
   Session,
   SessionEvent,
-  WorkspaceId,
 } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
@@ -145,27 +144,15 @@ async function answered<S extends z.ZodType>(schema: S, response: Response): Pro
   return schema.parse(JSON.parse(body));
 }
 
-const Creation = z.object({ workspaceId: WorkspaceId });
-
 /**
- * Creates the task's chat. The server picks the sandbox's ID, and the container needs it before it starts. So the first
- * try finds no sandbox service, which leaves the creation recorded, and the same request completes it once
- * `startSandbox` has made the container: what the API promises for any retry.
+ * Creates the task's chat, then its container, which needs the sandbox's ID the server picked. The server makes the
+ * sandbox in the background and tries again for the first message, so it doesn't matter that the first try finds nothing.
  */
 export async function createChat(server: Server, model: ModelChoice, startSandbox: (id: string) => Promise<Box>) {
   const request = { operationId: crypto.randomUUID(), model };
-  const early = await server.send('POST', '/v1/sessions', request);
-
-  if (early.status < 500) throw new Error(`The server answered ${early.status}: ${await early.text()}`);
-
-  const row = server.db
-    .query<{ record: string }, [string]>('SELECT record FROM creations WHERE operation_id = ?')
-    .get(request.operationId);
-
-  const box = await startSandbox(Creation.parse(JSON.parse(row?.record ?? 'null')).workspaceId);
   const { session } = await answered(CreateSessionResponse, await server.send('POST', '/v1/sessions', request));
 
-  return { box, session };
+  return { box: await startSandbox(session.workspace.id), session };
 }
 
 /** The conversation's events. A lost connection is opened again from the start, which sends a whole snapshot first. */
@@ -209,7 +196,7 @@ async function* events(server: Server, path: string, signal: AbortSignal): Async
   }
 }
 
-/** Where the time of a run went, in milliseconds. `waiting` is Pi waiting out a provider's failure. */
+/** Where the time of a run went, in milliseconds. `waiting` is the wait after a provider's failure. */
 type Clock = { model: number; tool: number; waiting: number };
 
 const phaseOf = (session: Session, live: LiveState): keyof Clock => {

@@ -1,6 +1,5 @@
 import { OperationId, WorkspaceId } from '@cloud-swe/protocol';
 import { BACKGROUND_LIMITS } from '@cloud-swe/protocol/background';
-import type { ShellOutputSkip, ShellOutputWindow, ShellSpillOptions } from '@earendil-works/pi-durable/env';
 import { z } from 'zod';
 
 import { quote } from '../lib/text.ts';
@@ -10,7 +9,7 @@ export const CommandIdentity = z.strictObject({ workspaceId: WorkspaceId, operat
 
 export type CommandIdentity = z.infer<typeof CommandIdentity>;
 
-// Transport/storage bounds, not copies of Pi's native tool parameter schemas.
+// Bounds on what is sent and stored. The tools' own parameters say what a model may ask for.
 export const ShellInput = z.strictObject({
   command: z.string().min(1).max(16_000),
   // Absent means the command runs until it exits. The bound is Node's setTimeout limit (~23 days).
@@ -25,9 +24,8 @@ const progress = {
   // The tail of the output the supervisor keeps, starting on a character boundary.
   output: z.string().max(64_000),
   outputBytes: z.number().int().nonnegative(),
-  // Newlines in all output, and whether the text dropped before `output` ended with one: Pi's spill and skip counts.
+  // Newlines in all output.
   outputNewlines: z.int().nonnegative(),
-  droppedEndsWithNewline: z.boolean(),
 };
 
 export const ShellProgress = z.discriminatedUnion('kind', [
@@ -64,11 +62,11 @@ let vars = {};
 if (envPath) { try { vars = JSON.parse(fs.readFileSync(envPath, 'utf8')); } catch {} }
 try { fs.mkdirSync(prefix + '.lock', { mode: 0o700 }); }
 catch { process.exit(1); }
-let output = '', outputBytes = 0, outputNewlines = 0, droppedEndsWithNewline = false;
+let output = '', outputBytes = 0, outputNewlines = 0;
 let heartbeat = 0, finished = false, termination = 'exit', killer, logFull = false;
 const save = (extra) => {
   fs.writeFileSync(prefix + '.next', JSON.stringify({
-    identity, output, outputBytes, outputNewlines, droppedEndsWithNewline, ...extra
+    identity, output, outputBytes, outputNewlines, ...extra
   }), { mode: 0o600 });
   fs.renameSync(prefix + '.next', prefix + '.json');
 };
@@ -84,7 +82,6 @@ const append = (chunk) => {
   const bytes = Buffer.from(output + chunk);
   let start = Math.max(0, bytes.length - ${BACKGROUND_LIMITS.liveBytes});
   while (start < bytes.length && (bytes[start] & 0xc0) === 0x80) start++;
-  if (start > 0) droppedEndsWithNewline = bytes[start - 1] === 10;
   output = bytes.subarray(start).toString();
 };
 save({ kind: 'running', heartbeat });
@@ -138,43 +135,4 @@ export function supervisorCommand(identity: CommandIdentity, input: ShellInput, 
   const intent = { identity, ...input, prefix: commandPrefix(identity), envPath };
 
   return 'node --input-type=module -e ' + quote(supervisor) + ' ' + quote(JSON.stringify(intent));
-}
-
-/** Whether the output went past either spill threshold, counting a last line without a newline as a line. */
-export function spilled(progress: ShellProgress, spill: ShellSpillOptions): boolean {
-  const lines = progress.outputNewlines + (progress.output !== '' && !progress.output.endsWith('\n') ? 1 : 0);
-
-  return progress.outputBytes > spill.afterBytes || lines > spill.afterLines;
-}
-
-type Chunk = { text: string; skipped?: ShellOutputSkip };
-
-/**
- * The output between the last delivery (`seen`) and this progress. When more arrived than the supervisor keeps, the
- * omission goes to Pi as `skipped`, which it allows only with a `window` and before a chunk larger than that window.
- * Otherwise the chunk is the part that is kept, and `lost` says some went undelivered.
- */
-export function outputChunk(
-  progress: ShellProgress,
-  seen: { bytes: number; newlines: number },
-  window: ShellOutputWindow | undefined,
-): Chunk & { lost: boolean } {
-  const bytes = new TextEncoder().encode(progress.output);
-  const delta = progress.outputBytes - seen.bytes;
-
-  if (delta <= bytes.length)
-    return { text: new TextDecoder().decode(bytes.subarray(bytes.length - delta)), lost: false };
-  const kept = progress.output.split('\n').length - 1;
-
-  if (window && (bytes.length > window.maxBytes || kept > window.maxLines)) {
-    const skipped = {
-      bytes: delta - bytes.length,
-      newlines: Math.max(0, progress.outputNewlines - seen.newlines - kept),
-      endsWithNewline: progress.droppedEndsWithNewline,
-    };
-
-    return { text: progress.output, skipped, lost: false };
-  }
-
-  return { text: progress.output, lost: true };
 }

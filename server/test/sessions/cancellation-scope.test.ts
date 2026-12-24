@@ -1,42 +1,74 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { MessageOperation } from '../../src/core/session-store.ts';
+import { OperationId, RunId } from '@cloud-swe/protocol';
+
+import { CommandOperation, saveCommand } from '../../src/commands/records.ts';
+import { Inputs } from '../../src/harness/inputs.ts';
 import { cancellationScope } from '../../src/sessions/cancellation.ts';
+import { storedSession, transcriptOf } from '../support/fakes.ts';
 
-function pending(status: 'queued' | 'running') {
-  const operationId = crypto.randomUUID();
+/** A stored conversation, whose messages are placed or left waiting by hand. */
+function conversation() {
+  const store = storedSession();
+  const transcript = transcriptOf(store);
+  const inputs = new Inputs(store.db, store.id, transcript);
+  const { conversationId } = store.requireSession();
 
-  const operation = MessageOperation.parse({
-    request: { operationId, mode: 'followUp', text: operationId },
-    receipt: {
-      operationId,
-      sessionId: crypto.randomUUID(),
-      conversationId: '1',
-      runId: crypto.randomUUID(),
-      action: 'submit_message',
-      status: 'accepted',
-      acceptedAt: new Date().toISOString(),
-    },
-    state: 'accepted',
-  });
+  const send = () =>
+    inputs.add(conversationId, {
+      operationId: OperationId.parse(crypto.randomUUID()),
+      runId: RunId.parse(crypto.randomUUID()),
+      mode: 'followUp',
+      system: false,
+      text: 'Go',
+      attachments: [],
+      notice: null,
+    });
 
-  return { operation, status };
+  const scope = (runId: string) =>
+    cancellationScope({ store, transcript, inputs }, conversationId, runId)?.map((input) => input.runId);
+
+  return { store, inputs, send, scope };
 }
 
-test('a cancelled uncertain run stays in scope while other inputs are pending', () => {
-  // A target that settled natively but owns unresolved remote work is not in the pending list.
-  const target = pending('running');
-  const queued = pending('queued');
+test('the run is cancelled with everything behind it, and a waiting message alone', () => {
+  const { inputs, send, scope } = conversation();
+  const [running, first, second] = [send(), send(), send()];
+  inputs.place(running, false);
 
-  assert.deepEqual(cancellationScope(target, [queued]), [target, queued]);
+  assert.deepEqual(scope(running.runId), [running.runId, first.runId, second.runId]);
+  assert.deepEqual(scope(second.runId), [second.runId]);
+
+  inputs.settle([running], 'done');
+  assert.equal(scope(running.runId), undefined, 'a run that has ended');
+  assert.equal(scope(crypto.randomUUID()), undefined, 'one that never was');
 });
 
-test('a placed input takes the pending scope and a queued input is withdrawn alone', () => {
-  const running = pending('running');
-  const queued = pending('queued');
+test('a run that has ended can still be cancelled while a command of it may be going on', () => {
+  const { store, inputs, send, scope } = conversation();
+  const [ended, waiting] = [send(), send()];
+  inputs.place(ended, false);
+  inputs.settle([ended], 'cancelled');
 
-  assert.deepEqual(cancellationScope(running, [running, queued]), [running, queued]);
-  assert.deepEqual(cancellationScope(queued, [running, queued]), [queued]);
-  assert.deepEqual(cancellationScope(running, []), [running]);
+  saveCommand(
+    store,
+    CommandOperation.parse({
+      record: {
+        kind: 'uncertain',
+        identity: { workspaceId: store.requireSession().workspace.id, operationId: crypto.randomUUID() },
+        stoppedBy: 'user',
+        heartbeat: 0,
+        lastSeenAt: 0,
+        output: '',
+        outputBytes: 0,
+      },
+      call: { entryId: 1, callId: 'call' },
+      messageOperationId: ended.operationId,
+      runId: ended.runId,
+      intent: '{}',
+    }),
+  );
+
+  assert.deepEqual(scope(ended.runId), [ended.runId, waiting.runId]);
 });

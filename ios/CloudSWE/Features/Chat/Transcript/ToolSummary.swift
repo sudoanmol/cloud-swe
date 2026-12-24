@@ -127,7 +127,7 @@ nonisolated fileprivate extension ToolActivity {
         argument("command").map { String($0.prefix { !$0.isNewline }) }
     }
 
-    /// Lines added and removed in an edit, from the unified patch Pi's `edit` tool puts in its details.
+    /// Lines added and removed in an edit, from the unified patch the `edit` tool puts in its details.
     var patchCounts: (added: Int?, removed: Int?) {
         guard case .object(let fields) = details, case .string(let patch) = fields["patch"] else { return (nil, nil) }
         let lines = patch.split(separator: "\n").filter { !$0.hasPrefix("+++") && !$0.hasPrefix("---") }

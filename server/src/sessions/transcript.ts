@@ -1,498 +1,375 @@
 import {
+  ContentBlock,
   Entry,
   HISTORY_PAGE_LIMIT,
-  SNAPSHOT_TOOLS_LIMIT,
   HistoryResponse,
   LiveState,
   type PageQuery,
-  type SentMessage,
   type Session,
-  Snapshot,
-  ToolActivity,
   SessionId,
+  Snapshot,
+  SNAPSHOT_TOOLS_LIMIT,
+  ToolActivity,
 } from '@cloud-swe/protocol';
-import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
-import {
-  type Conversation,
-  type ConversationView,
-  type Cursor,
-  type EntryRecord,
-  LiveDoc,
-  NestedCallDoc,
-} from '@earendil-works/pi-durable';
+import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { z } from 'zod';
 
-import type { OpenCommandOperation } from '../commands/records.ts';
-import type { LocalPiHarness } from '../core/pi-harness.ts';
+import { type OpenCommandOperation, openCommands } from '../commands/records.ts';
+import { UNRESOLVED } from '../commands/state.ts';
 import {
-  NativeCodemodeDetails,
-  NativeContent,
-  type NativeDiagnostic,
-  NativeLive,
-  NativeNestedResult,
-  NativeNestedText,
-  NativeToolData,
-  NativeToolResult,
-} from '../core/pi-records.ts';
-import { imageBlocks, imageReplacer, toolImages } from '../images/image-refs.ts';
+  type CallRef,
+  callKey,
+  type Entry as StoredEntry,
+  isAssistant,
+  toolCalls,
+  type ToolResult,
+} from '../harness/entries.ts';
+import type { Live, LiveCall } from '../harness/live.ts';
+import type { Transcript } from '../harness/store.ts';
+import { toolImages } from '../images/image-refs.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
-import { copyJson } from '../lib/json.ts';
-import { isModelOnly, NOTICE_KIND } from './notice.ts';
-import { sentMessages } from './sent.ts';
+import type { SessionHost } from './session-host.ts';
+
+type ToolOutcome = ToolActivity['outcome'];
+
+type Host = Pick<SessionHost, 'store' | 'transcript' | 'inputs' | 'live'>;
 
 // A history cursor: bound to one conversation, so it is refused on another.
-export const HistoryPosition = z.strictObject({
+const HistoryPosition = z.strictObject({
   sessionId: SessionId,
-  conversationId: z.string(),
-  native: z.strictObject({
-    after: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-    order: z.literal('descending'),
-  }),
+  conversationId: z.int().positive(),
+  before: z.int().positive(),
 });
 
-export type HistoryPosition = z.infer<typeof HistoryPosition>;
+type HistoryPosition = z.infer<typeof HistoryPosition>;
 
-/** Each tool call's arguments, by call ID, from records in ID order. A call ID can come again in a later message. */
-function toolArguments(records: readonly EntryRecord[]) {
-  const argumentsByCall = new Map<string, Array<{ entryId: number; arguments: ToolActivity['arguments'] }>>();
+const encodePosition = (position: z.input<typeof HistoryPosition>) =>
+  btoa(JSON.stringify(HistoryPosition.parse(position)));
 
-  for (const record of records) {
-    for (const message of record.model ?? []) {
-      if (message.role !== 'assistant') continue;
-
-      for (const block of NativeContent.parse(message.content)) {
-        if (block.kind === 'tool_call') {
-          const previous = argumentsByCall.get(block.toolCallId) ?? [];
-          previous.push({ entryId: Number(record.id), arguments: block.arguments });
-          argumentsByCall.set(block.toolCallId, previous);
-        }
-      }
-    }
-  }
-
-  return argumentsByCall;
-}
-
-function remoteOutcome(command: OpenCommandOperation | undefined): ToolActivity['outcome'] | undefined {
-  if (!command || (command.record.kind !== 'uncertain' && !command.record.cancelRequested)) return undefined;
-
-  return {
-    kind: 'uncertain',
-    operationId: command.record.identity.operationId,
-    reason:
-      command.record.kind === 'uncertain' ? command.record.reason : 'Remote command interruption is not confirmed',
-    output: command.record.output,
-  };
-}
-
-function resultOutcome(
-  isError: boolean,
-  output: string | null,
-  diagnostics: readonly NativeDiagnostic[],
-): ToolActivity['outcome'] {
-  const failure = diagnostics.find((diagnostic) => diagnostic.severity === 'error');
-
-  if (failure?.code && ['aborted', 'interrupted', 'abandoned'].includes(failure.code)) {
-    return { kind: 'interrupted', reason: failure.message, output: output ?? undefined };
-  }
-
-  if (isError) return { kind: 'failed', message: failure?.message || 'Tool failed', output: output ?? undefined };
-
-  return { kind: 'succeeded', output };
-}
-
-function nestedSummary(name: string, details: ToolActivity['details']) {
-  if (name !== 'codemode') return [];
-  const parsed = NativeCodemodeDetails.safeParse(details);
-
-  if (!parsed.success) return [];
-  const statuses = { running: 'running', ok: 'succeeded', error: 'failed', cancelled: 'interrupted' };
-
-  return parsed.data.calls.map((call) => ({
-    localId: call.id,
-    name: call.name,
-    argumentsPreview: call.args,
-    status: statuses[call.status],
-    durationMs: call.durationMs,
-    error: call.error,
-  }));
-}
-
-function toolResultEntry(
-  record: EntryRecord,
-  argumentsByCall: ReturnType<typeof toolArguments>,
-  commands: readonly OpenCommandOperation[],
-): Entry | undefined {
-  const native = record.model?.length === 1 ? record.model[0] : undefined;
-  const parsed = NativeToolResult.safeParse(native);
-
-  if (!parsed.success) return undefined;
-  const message = parsed.data;
-
-  const output = message.content
-    .filter((block) => block.kind === 'text')
-    .map((block) => block.text)
-    .join('\n');
-
-  const diagnostics = NativeToolData.safeParse(record.data);
-  const command = commands.find((operation) => operation.nativeTaskId === record.byTaskId);
-  const shown = toolImages({ ...message, content: native?.content });
-
-  return Entry.parse({
-    id: String(record.id),
-    createdAt: new Date(message.timestamp).toISOString(),
-    kind: 'tool',
-    toolCallId: message.toolCallId,
-    name: message.toolName,
-    taskId: record.byTaskId === undefined ? null : String(record.byTaskId),
-    arguments:
-      argumentsByCall.get(message.toolCallId)?.findLast((call) => call.entryId < Number(record.id))?.arguments ?? null,
-    outcome:
-      remoteOutcome(command) ??
-      resultOutcome(message.isError, output, diagnostics.success ? diagnostics.data.diagnostics : []),
-    details: shown.details,
-    structuredOutput: shown.structuredOutput,
-    nestedCalls: nestedSummary(message.toolName, message.details),
-    images: shown.images,
-  });
-}
-
-type Live = ReturnType<typeof NativeLive.parse>;
-
-type Slot = NonNullable<Live['nestedTools']>[number];
-
-/** How a live call stands without a committed entry; `result` is a finished nested call's own. */
-function slotOutcome(
-  slot: Pick<Slot, 'status' | 'output' | 'summary'>,
-  result: NativeNestedResult | undefined,
-): ToolActivity['outcome'] {
-  if (slot.status === 'pending') return { kind: 'pending' };
-
-  if (slot.status !== 'done') return { kind: 'running', output: slot.output };
-
-  if (result) {
-    const text = NativeNestedText.safeParse(result.structuredOutput);
-
-    return resultOutcome(result.isError, text.success ? text.data : null, result.diagnostics);
-  }
-
-  if (!slot.summary) return { kind: 'unavailable', reason: 'Native tool ended without a readable result' };
-
-  return slot.summary.isError
-    ? { kind: 'failed', message: slot.summary.error || 'Nested tool failed', output: slot.output }
-    : { kind: 'succeeded', output: slot.output ?? null };
-}
-
-/** The results of a conversation's finished nested calls among `callIds`, while their caller still runs. */
-async function nestedResults(harness: LocalPiHarness, conversationId: string, callIds: ReadonlySet<string>) {
-  const results = new Map<string, NativeNestedResult>();
-
-  if (callIds.size === 0) return results;
-  const pi = await harness.pi();
-  const conversation = await harness.requireConversation(conversationId);
-  const live = await pi.snapshot(LiveDoc, conversation.id, BG);
-
-  // Use native typed parent IDs, never cast an unvalidated JSON number to a Pi TaskId.
-  for (const slot of live?.nestedTools ?? []) {
-    if (!callIds.has(slot.callId) || slot.status !== 'done') continue;
-    const key = slot.callId.slice(slot.parentCallId.length + 1);
-    const state = await pi.snapshot(NestedCallDoc, slot.parentTaskId, key, BG);
-
-    if (state?.result) results.set(slot.callId, NativeNestedResult.parse(state.result));
-  }
-
-  return results;
-}
-
-async function liveTools(
-  harness: LocalPiHarness,
-  conversationId: string,
-  view: ConversationView,
-  live: Live,
-  argumentsByCall: ReturnType<typeof toolArguments>,
-  commands: readonly OpenCommandOperation[],
-  projectOne: (record: EntryRecord) => Entry,
-) {
-  const committedEntry = (id: number | undefined) => {
-    const record = id === undefined ? undefined : view.entries.find((entry) => Number(entry.id) === id);
-
-    const entry = record && projectOne(record);
-
-    return entry?.kind === 'tool' ? entry : undefined;
-  };
-
-  const remoteOf = (taskId: number | undefined) =>
-    remoteOutcome(commands.find((operation) => operation.nativeTaskId === taskId));
-
-  const activities: ToolActivity[] = (live.tools ?? []).map((slot) => {
-    const committed = committedEntry(slot.entry);
-
-    return ToolActivity.parse({
-      toolCallId: slot.callId,
-      taskId: slot.taskId === undefined ? null : String(slot.taskId),
-      name: slot.name,
-      arguments: argumentsByCall.get(slot.callId)?.at(-1)?.arguments ?? null,
-      outcome: remoteOf(slot.taskId) ?? committed?.outcome ?? slotOutcome(slot, undefined),
-      details: committed?.details ?? toolImages({ details: slot.details }).details,
-      structuredOutput: committed?.structuredOutput,
-      nestedCalls: committed?.nestedCalls,
-      images: committed?.images,
-    });
-  });
-
-  const nested = live.nestedTools ?? [];
-
-  const results = await nestedResults(
-    harness,
-    conversationId,
-    new Set(nested.filter((slot) => slot.status === 'done').map((slot) => slot.callId)),
-  );
-
-  // The calls of the scripts still running. They have no entries: a finished one's result is in Pi's own record of it.
-  for (const slot of nested) {
-    const result = results.get(slot.callId);
-    // A result without details keeps the last ones the call reported.
-    const shown = toolImages({ details: slot.details, ...result });
-
-    activities.push(
-      ToolActivity.parse({
-        toolCallId: slot.callId,
-        parentToolCallId: slot.parentCallId,
-        taskId: String(slot.taskId),
-        name: slot.name,
-        arguments: slot.arguments,
-        outcome: remoteOf(slot.taskId) ?? slotOutcome(slot, result),
-        details: shown.details,
-        structuredOutput: shown.structuredOutput,
-        images: shown.images,
-      }),
-    );
-  }
-
-  for (const block of live.generation?.message?.content ?? []) {
-    if (block.kind !== 'tool_call' || activities.some((activity) => activity.toolCallId === block.toolCallId)) continue;
-    activities.push(
-      ToolActivity.parse({
-        toolCallId: block.toolCallId,
-        name: block.name,
-        arguments: block.arguments,
-        outcome: { kind: 'pending' },
-      }),
-    );
-  }
-
-  for (const command of commands) {
-    if (activities.some((activity) => activity.taskId === String(command.nativeTaskId))) continue;
-    activities.push(
-      ToolActivity.parse({
-        toolCallId: command.toolCallId,
-        parentToolCallId: command.parentToolCallId,
-        taskId: String(command.nativeTaskId),
-        name: 'bash',
-        arguments: null,
-        outcome: remoteOutcome(command) ?? {
-          kind: 'uncertain',
-          operationId: command.record.identity.operationId,
-          reason: 'Remote work outlived its native invocation',
-          output: command.record.output,
-        },
-      }),
-    );
-  }
-
-  return activities;
-}
-
-// The notice is for the model. Clients see that something happened, never the notice text as a user message.
-const visible = (record: EntryRecord): EntryRecord =>
-  record.kind === NOTICE_KIND ? { ...record, model: undefined } : record;
-
-// No image data leaves the server in a record: the projected message names its attachment instead.
-const plain = (record: EntryRecord) => copyJson<NonNullable<Entry['native']>>(record, imageReplacer());
-
-/** A record as Pi stores it: one that is neither a message nor a tool result, or that can't be read as either. */
-const rawEntry = (record: EntryRecord, createdAt: string) =>
-  Entry.parse({ id: String(record.id), createdAt, kind: 'native', nativeKind: record.kind, payload: plain(record) });
-
-// Entries carry no raw `native` record; paginated history adds it, snapshots and SSE frames stay small.
-function projectRecord(
-  session: Session,
-  record: EntryRecord,
-  args: ReturnType<typeof toolArguments>,
-  commands: readonly OpenCommandOperation[],
-  sent: ReadonlyMap<number, SentMessage>,
-): Entry {
-  const tool = toolResultEntry(record, args, commands);
-
-  if (tool) return tool;
-  const message = record.model?.length === 1 ? record.model[0] : undefined;
-  const createdAt = message ? new Date(message.timestamp).toISOString() : session.createdAt;
-  const content = message ? [...NativeContent.parse(message.content), ...imageBlocks(record)] : [];
-
-  if (
-    message &&
-    !isModelOnly(record) &&
-    (message.role === 'user' || message.role === 'assistant') &&
-    content.length > 0
-  ) {
-    return Entry.parse({
-      id: String(record.id),
-      createdAt,
-      kind: 'message',
-      role: message.role,
-      content,
-      status: message.role === 'assistant' && message.stopReason === 'aborted' ? 'interrupted' : 'committed',
-      sent: message.role === 'user' ? sent.get(Number(record.id)) : undefined,
-    });
-  }
-
-  return rawEntry(record, createdAt);
-}
-
-/**
- * Every view's projection of one record. A record the projection can't read (a bad timestamp, a shape the strict entry
- * refuses) is shown as its raw native record, so no Pi content can fail a snapshot, history page or stream.
- */
-function project(...args: Parameters<typeof projectRecord>): Entry {
+/** The entry a cursor resumes before, if it was made for this conversation of this session. */
+function decodePosition(cursor: string, sessionId: string, conversationId: number): number | undefined {
   try {
-    return projectRecord(...args);
-  } catch {
-    const [session, record] = args;
+    const position: HistoryPosition = HistoryPosition.parse(JSON.parse(atob(cursor)));
 
-    return rawEntry(record, session.createdAt);
-  }
-}
-
-function encodePosition(session: Session, conversationId: string, native: Cursor) {
-  return btoa(JSON.stringify(HistoryPosition.parse({ sessionId: session.id, conversationId, native })));
-}
-
-/** Where a cursor resumes, if it was made for this conversation of this session. */
-function decodePosition(session: Session, conversationId: string, cursor: string) {
-  try {
-    const position = HistoryPosition.parse(JSON.parse(atob(cursor)));
-
-    return position.sessionId === session.id && position.conversationId === conversationId
-      ? position.native
-      : undefined;
+    return position.sessionId === sessionId && position.conversationId === conversationId ? position.before : undefined;
   } catch {
     return undefined;
   }
 }
 
-/** The records before an entry, newest first: one page, which reaches past any realistic run of inputs and notes. */
-const earlierRecords = (conversation: Conversation) => async (before: number) =>
-  (await conversation.entries({ order: 'descending' }, HISTORY_PAGE_LIMIT, { after: before, order: 'descending' }, BG))
-    .items;
+// pi-ai writes this in place of thinking the provider redacted. It says nothing to a reader.
+const REDACTED_REASONING = '[Reasoning redacted]';
 
-/** A page of the conversation's committed entries, newest page first, each page in transcript order. */
-export async function history(
-  harness: LocalPiHarness,
-  session: Session,
-  conversationId: string,
-  query: PageQuery,
-  commands: readonly OpenCommandOperation[],
-): Promise<Result<Snapshot['history']>> {
-  const native = query.cursor === undefined ? undefined : decodePosition(session, conversationId, query.cursor);
-
-  if (query.cursor !== undefined && native === undefined) return failure('invalid_cursor');
-
-  const conversation = await harness.requireConversation(conversationId);
-  const page = await conversation.entries({ order: 'descending' }, query.limit, native, BG);
-
-  const records = page.items.toReversed().map(visible);
-  const sent = await sentMessages(records, earlierRecords(conversation));
-
-  const projectAll = (args: ReturnType<typeof toolArguments>) =>
-    records.map((record) => ({ ...project(session, record, args, commands, sent), native: plain(record) }));
-
-  let entries = projectAll(toolArguments(records));
-
-  // A tool result's call is in the assistant message just before it, which may be on the next (older) page.
-  // One extra page covers any realistic parallel-call fan-out; a call beyond it stays truthfully null.
-  if (page.next && entries.some((entry) => entry.kind === 'tool' && entry.arguments === null)) {
-    const older = await conversation.entries({ order: 'descending' }, HISTORY_PAGE_LIMIT, page.next, BG);
-
-    entries = projectAll(toolArguments([...older.items.toReversed(), ...records]));
+function shownBlock(block: AssistantMessage['content'][number]) {
+  switch (block.type) {
+    case 'text':
+      return { kind: 'text', text: block.text };
+    case 'thinking':
+      return { kind: 'reasoning', text: block.thinking.replaceAll(REDACTED_REASONING, '') };
+    case 'toolCall':
+      return { kind: 'tool_call', toolCallId: block.id, name: block.name, arguments: block.arguments };
   }
+}
+
+/** What a client shows of an answer. A block it can't take, such as one with an unusable tool name, is left out. */
+const contentOf = (content: AssistantMessage['content']): ContentBlock[] =>
+  content.flatMap((block) => {
+    const parsed = ContentBlock.safeParse(shownBlock(block));
+
+    return parsed.success ? [parsed.data] : [];
+  });
+
+/** How a call stands whose command in the sandbox can't be accounted for. It comes before the call's own result. */
+function remoteOutcome({ record }: OpenCommandOperation): ToolOutcome | undefined {
+  if (record.kind !== 'uncertain' && record.stoppedBy === null) return undefined;
+
+  return {
+    kind: 'uncertain',
+    operationId: record.identity.operationId,
+    reason: record.kind === 'uncertain' ? UNRESOLVED : 'Remote command interruption is not confirmed',
+    output: record.output,
+  };
+}
+
+function resultOutcome({ content, isError, diagnostics }: ToolResult): ToolOutcome {
+  const output = content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n');
+  const reason = diagnostics.find(({ severity }) => severity === 'error');
+
+  if (reason?.code === 'aborted' || reason?.code === 'interrupted')
+    return { kind: 'interrupted', reason: reason.message, output };
+
+  // A tool that threw says why in a diagnostic, and one that answered with a failure in its output.
+  return isError
+    ? { kind: 'failed', message: reason?.message || 'Tool failed', output }
+    : { kind: 'succeeded', output };
+}
+
+/** The conversation's open commands, by the call that started each. */
+function conversationCommands({ store, inputs }: Pick<Host, 'store' | 'inputs'>, conversation: number) {
+  const commands = openCommands(store).filter(
+    ({ messageOperationId }) => inputs.find(messageOperationId)?.conversationId === conversation,
+  );
+
+  return new Map(commands.map((command) => [callKey(command.call), command]));
+}
+
+type Commands = ReturnType<typeof conversationCommands>;
+
+const remoteOf = (commands: Commands, ref: CallRef): ToolOutcome | undefined => {
+  const command = commands.get(callKey(ref));
+
+  return command && remoteOutcome(command);
+};
+
+/** What the model passed to a call, from the answer that made it. */
+function argumentsOf(answer: StoredEntry | undefined, { callId }: CallRef): ToolActivity['arguments'] {
+  const asked = answer && isAssistant(answer) ? toolCalls(answer.message).find(({ id }) => id === callId) : undefined;
+
+  return asked ? z.record(z.string(), z.json()).parse(asked.arguments) : null;
+}
+
+type View = { transcript: Transcript; conversation: number; commands: Commands };
+
+function projectEntry(entry: StoredEntry, answerOf: (ref: CallRef) => StoredEntry | undefined, commands: Commands) {
+  const fields = { id: String(entry.id), createdAt: entry.createdAt };
+
+  switch (entry.kind) {
+    case 'notice':
+      return Entry.parse({ ...fields, kind: 'notice' });
+    case 'compaction':
+      return Entry.parse({ ...fields, kind: 'compaction' });
+    case 'user': {
+      const { text, attachments, operationId, steered } = entry.user;
+
+      return Entry.parse({
+        ...fields,
+        kind: 'message',
+        role: 'user',
+        content: [
+          { kind: 'text', text },
+          ...attachments.map(({ id, mediaType }) => ({ kind: 'image', attachmentId: id, mediaType })),
+        ],
+        status: 'committed',
+        ...(operationId !== undefined && { sent: { operationId, steered } }),
+      });
+    }
+    case 'assistant':
+      return Entry.parse({
+        ...fields,
+        kind: 'message',
+        role: 'assistant',
+        content: contentOf(entry.message.content),
+        status: entry.message.stopReason === 'aborted' ? 'interrupted' : 'committed',
+      });
+    case 'tool_result': {
+      const { call, result } = entry;
+
+      return Entry.parse({
+        ...fields,
+        kind: 'tool',
+        toolCallId: call.callId,
+        name: result.toolName,
+        arguments: argumentsOf(answerOf(call), call),
+        outcome: remoteOf(commands, call) ?? resultOutcome(result),
+        details: result.details,
+        structuredOutput: result.structuredOutput,
+        images: toolImages(result),
+      });
+    }
+  }
+}
+
+/**
+ * Entries as clients see them. One that a client can't be shown, such as an answer without any content, becomes a notice,
+ * so nothing a model writes can fail a snapshot, a history page or a stream.
+ */
+function project({ transcript, conversation, commands }: View, entries: readonly StoredEntry[]): Entry[] {
+  const known = new Map(entries.map((entry) => [entry.id, entry]));
+
+  // The answer that made a call can be on the page before.
+  const answerOf = ({ entryId }: CallRef) => {
+    const answer = known.get(entryId) ?? transcript.entry(conversation, entryId);
+    if (answer) known.set(entryId, answer);
+
+    return answer;
+  };
+
+  return entries.map((entry) => {
+    try {
+      return projectEntry(entry, answerOf, commands);
+    } catch {
+      return Entry.parse({ id: String(entry.id), createdAt: entry.createdAt, kind: 'notice' });
+    }
+  });
+}
+
+/** A page of the conversation's entries, newest page first, each page in transcript order. */
+export function history(
+  host: Omit<Host, 'live'>,
+  conversation: number,
+  { cursor, limit }: PageQuery,
+): Result<Snapshot['history']> {
+  const { store, transcript } = host;
+  const before = cursor === undefined ? undefined : decodePosition(cursor, store.id, conversation);
+
+  if (cursor !== undefined && before === undefined) return failure('invalid_cursor');
+  const found = transcript.entries(conversation, { before, limit: limit + 1, newestFirst: true });
+  const page = found.slice(0, limit).reverse();
+  const [oldest] = page;
+  const view = { transcript, conversation, commands: conversationCommands(host, conversation) };
 
   return success(
     HistoryResponse.parse({
-      entries,
-      nextCursor: page.next ? encodePosition(session, conversationId, page.next) : null,
+      entries: project(view, page),
+      nextCursor:
+        oldest && found.length > limit
+          ? encodePosition({ sessionId: store.id, conversationId: conversation, before: oldest.id })
+          : null,
     }),
   );
 }
 
-/** What a conversation's snapshot and stream events are made from, read once per frame from Pi's view of it. */
-export type ConversationState = {
-  /** The newest committed entries in ID order, as many as STREAM_WINDOW holds, with compaction and reset markers in place. */
-  records: readonly EntryRecord[];
-  /** Describes the active conversation, whichever this is. */
-  session: Session;
-  live: LiveState;
-  /** Each tool task's unresolved remote outcome, as JSON: it overrides the task's committed result until it resolves. */
-  remote: ReadonlyMap<number, string>;
-  project: (records: readonly EntryRecord[]) => Entry[];
-  snapshot: () => Snapshot;
-};
+/**
+ * How much of the transcript a stream keeps: at least two history pages, so that an entry a resuming client names a whole
+ * page back is in it.
+ */
+const WINDOW = { min: 2 * HISTORY_PAGE_LIMIT, max: 3 * HISTORY_PAGE_LIMIT };
 
-export async function conversationState(
-  harness: LocalPiHarness,
-  session: Session,
-  conversationId: string,
-  view: ConversationView,
-  commands: readonly OpenCommandOperation[],
-): Promise<ConversationState> {
-  const args = toolArguments(view.entries);
-  const sent = await sentMessages(view.entries, earlierRecords(await harness.requireConversation(conversationId)));
+/** The newest entries of a conversation, kept between a stream's frames so that each reads only what is new. */
+export class TranscriptWindow {
+  readonly #transcript: Transcript;
+  readonly #conversation: number;
+  #entries: readonly StoredEntry[] = [];
 
-  const projectOne = (record: EntryRecord) => project(session, visible(record), args, commands, sent);
-  const projectAll = (records: readonly EntryRecord[]) => records.map(projectOne);
+  constructor(transcript: Transcript, conversation: number) {
+    this.#transcript = transcript;
+    this.#conversation = conversation;
+  }
 
-  const parsed = NativeLive.safeParse(view.docs['pi.live']);
-  const native = parsed.success ? parsed.data : {};
-  const message = native.generation?.message;
+  read(): readonly StoredEntry[] {
+    const newest = this.#entries.at(-1);
 
-  const tools = await liveTools(harness, conversationId, view, native, args, commands, projectOne);
+    const fresh = this.#transcript
+      .entries(this.#conversation, { after: newest?.id, limit: WINDOW.max, newestFirst: true })
+      .reverse();
 
-  const live = LiveState.parse({
-    message:
-      message && message.content.length > 0
-        ? { createdAt: new Date(message.timestamp).toISOString(), content: message.content }
-        : null,
-    tools: tools.slice(0, SNAPSHOT_TOOLS_LIMIT),
-    toolsTruncated: tools.length > SNAPSHOT_TOOLS_LIMIT,
-  });
+    const entries = [...this.#entries, ...fresh];
+    this.#entries = entries.length > WINDOW.max ? entries.slice(-WINDOW.min) : entries;
 
-  const remote = new Map(
-    commands.flatMap((command) => {
-      const outcome = remoteOutcome(command);
+    return this.#entries;
+  }
+}
 
-      return outcome ? [[command.nativeTaskId, JSON.stringify(outcome)] as const] : [];
+/** The calls being made: those running, those of the answer being written, and commands that outlived their call. */
+function liveTools(calls: readonly LiveCall[], message: ContentBlock[], commands: Commands): ToolActivity[] {
+  const running = calls.map(({ ref, name, arguments: args, output, details }) =>
+    ToolActivity.parse({
+      toolCallId: ref.callId,
+      name,
+      arguments: args,
+      outcome: remoteOf(commands, ref) ?? { kind: 'running', output },
+      details,
     }),
   );
 
-  // Older entries, before a compaction or reset too, come from history pages.
+  const asked = message.flatMap((block) =>
+    block.kind === 'tool_call'
+      ? [
+          ToolActivity.parse({
+            toolCallId: block.toolCallId,
+            name: block.name,
+            arguments: block.arguments,
+            outcome: { kind: 'pending' },
+          }),
+        ]
+      : [],
+  );
+
+  const made = new Set(calls.map(({ ref }) => callKey(ref)));
+
+  const outlived = [...commands]
+    .filter(([key]) => !made.has(key))
+    .map(([, command]) =>
+      ToolActivity.parse({
+        toolCallId: command.call.callId,
+        name: 'bash',
+        arguments: null,
+        outcome: remoteOutcome(command) ?? {
+          kind: 'uncertain',
+          operationId: command.record.identity.operationId,
+          reason: 'Remote work outlived its tool call',
+          output: command.record.output,
+        },
+      }),
+    );
+
+  return [...running, ...asked, ...outlived];
+}
+
+function liveState(live: Live, isActive: boolean, commands: Commands): LiveState {
+  // Only the active conversation runs. A command may have been started from another.
+  const message = isActive ? live.message : undefined;
+  const content = contentOf(message?.content ?? []);
+
+  const tools = liveTools(isActive ? live.calls : [], content, commands);
+
+  return LiveState.parse({
+    message: message && content.length > 0 ? { createdAt: new Date(message.timestamp).toISOString(), content } : null,
+    tools: tools.slice(0, SNAPSHOT_TOOLS_LIMIT),
+    toolsTruncated: tools.length > SNAPSHOT_TOOLS_LIMIT,
+  });
+}
+
+/** What a conversation's snapshot and stream events are made from, read once per frame. */
+export type ConversationState = {
+  /** The newest entries in ID order, as many as a window holds. */
+  entries: readonly StoredEntry[];
+  /** Describes the active conversation, whichever this is. */
+  session: Session;
+  live: LiveState;
+  /** Each call's unresolved remote outcome, as JSON: it overrides the call's result until it resolves. */
+  remote: ReadonlyMap<string, string>;
+  project: (entries: readonly StoredEntry[]) => Entry[];
+  snapshot: () => Snapshot;
+};
+
+export function conversationState(
+  host: Host,
+  session: Session,
+  conversation: number,
+  entries: readonly StoredEntry[],
+): ConversationState {
+  const { store, transcript } = host;
+  const commands = conversationCommands(host, conversation);
+  const view = { transcript, conversation, commands };
+  const live = liveState(host.live, session.activeConversationId === String(conversation), commands);
+
+  const remote = new Map(
+    [...commands].flatMap(([key, command]) => {
+      const outcome = remoteOutcome(command);
+
+      return outcome ? [[key, JSON.stringify(outcome)] as const] : [];
+    }),
+  );
+
+  // Older entries, those before a compaction too, come from history pages.
   const snapshot = () => {
-    const tail = view.entries.slice(-HISTORY_PAGE_LIMIT);
-    const first = tail[0];
-    // The view names the entry before its window, and none when the window starts the conversation.
-    const hasOlder = view.before !== undefined || view.entries.length > tail.length;
+    const tail = entries.slice(-HISTORY_PAGE_LIMIT);
+    const [first] = tail;
+    const hasOlder = first && transcript.entries(conversation, { before: first.id, limit: 1 }).length > 0;
 
     return Snapshot.parse({
-      conversationId,
+      conversationId: String(conversation),
       session,
       history: {
-        entries: projectAll(tail),
-        nextCursor:
-          first && hasOlder
-            ? encodePosition(session, conversationId, { after: Number(first.id), order: 'descending' })
-            : null,
+        entries: project(view, tail),
+        nextCursor: hasOlder
+          ? encodePosition({ sessionId: store.id, conversationId: conversation, before: first.id })
+          : null,
       },
       live,
     });
   };
 
-  return { records: view.entries, session, live, remote, project: projectAll, snapshot };
+  return { entries, session, live, remote, project: (some) => project(view, some), snapshot };
 }

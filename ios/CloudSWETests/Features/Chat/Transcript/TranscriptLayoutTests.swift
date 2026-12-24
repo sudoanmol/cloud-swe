@@ -324,8 +324,7 @@ struct TranscriptLayoutTests {
     @Test func timesAFinishedTurnByItsMessagesAndTools() {
         // After an edit the server writes a notice into the turn with a time older than the turn's first message.
         let notice = Entry(
-            id: "17", createdAt: S.darkStart.addingTimeInterval(-3),
-            body: .native(.init(nativeKind: "cloud-swe.notice", payload: .object([:]))))
+            id: "17", createdAt: S.darkStart.addingTimeInterval(-3), body: .notice)
         let rows = rows(S.darkSession(), S.darkEntries() + [notice])
         #expect(rows.contains(worked(372)))
     }
@@ -393,7 +392,7 @@ struct TranscriptLayoutTests {
     }
 
     @Test func showsTheLiveAnswerUnderASummaryMadeDuringTheRun() throws {
-        // Pi summarises after it takes the person's message and before it asks the model, so the marker comes last.
+        // The server summarises after it takes the person's message and before it asks the model, so the marker comes last.
         let live = Sample.live("Running the proxy tests now.", tools: [])
         let rows = TranscriptLayout.rows(
             entries: [Sample.user(id: "1", at: S.retryStart), S.compactionMarker], live: live,

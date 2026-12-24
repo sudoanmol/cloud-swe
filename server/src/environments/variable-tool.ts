@@ -1,8 +1,9 @@
 import { ENVIRONMENT_LIMITS, SecretName, VariableValue } from '@cloud-swe/protocol/environments';
-import { defineTool } from '@earendil-works/pi-durable';
-import { nullable, obj, opt, str } from '@earendil-works/pi-schema';
+import { z } from 'zod';
 
-import type { SessionStore } from '../core/session-store.ts';
+import { callKey } from '../harness/entries.ts';
+import type { SessionStore } from '../harness/session-store.ts';
+import { defineTool } from '../harness/tools.ts';
 import { renderMessage } from '../lib/errors.ts';
 import { deterministicUuid } from '../lib/ids.ts';
 import { invalid, text } from '../lib/tool-result.ts';
@@ -10,26 +11,24 @@ import { setVariable } from './environments.ts';
 
 const DESCRIPTION = `Set or remove a normal variable in this session's environment. It is shared with the user and with every session that uses the environment, and it reaches commands started after this call; a process that is already running, such as a dev server, keeps its old value until restarted. Omit value or pass null to remove it. Values are visible to the user and the transcript: never store a production secret. Network secrets can't be set here; ask the user for one.`;
 
-const parameters = obj({
-  name: str({
-    description: 'An env var name, such as DATABASE_URL',
-    maxLength: ENVIRONMENT_LIMITS.secretNameLength,
-  }),
-  value: opt(
-    nullable(str({ maxLength: ENVIRONMENT_LIMITS.variableBytes }), {
-      description: 'The new value; null or omitted removes the variable',
-    }),
-  ),
+const parameters = z.object({
+  name: z.string().max(ENVIRONMENT_LIMITS.secretNameLength).describe('An env var name, such as DATABASE_URL'),
+  value: z
+    .string()
+    .max(ENVIRONMENT_LIMITS.variableBytes)
+    .nullable()
+    .optional()
+    .describe('The new value; null or omitted removes the variable'),
 });
 
-export function environmentTool(store: SessionStore) {
-  return defineTool({
+export const environmentTool = (store: SessionStore) =>
+  defineTool({
     name: 'set_environment_variable',
     description: DESCRIPTION,
     parameters,
     // A receipt written with the change, keyed by this call, makes a replay a no-op that can't undo a newer edit.
     replay: 'safe',
-    async execute(args, api) {
+    execute(args, { ref }) {
       const session = store.requireSession();
 
       if (!session.environment) return text(renderMessage('no_environment'), true);
@@ -47,7 +46,7 @@ export function environmentTool(store: SessionStore) {
         name.data,
         value,
         { kind: 'session', sessionId: session.id },
-        deterministicUuid(`environment-variable:${session.id}:${api.callId}`),
+        deterministicUuid(`environment-variable:${session.id}:${callKey(ref)}`),
       );
 
       if (!result.ok) return text(renderMessage(result.code), true);
@@ -59,4 +58,3 @@ export function environmentTool(store: SessionStore) {
       );
     },
   });
-}

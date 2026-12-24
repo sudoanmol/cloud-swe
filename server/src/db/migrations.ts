@@ -33,65 +33,170 @@ export const MIGRATIONS = [
     sealed BLOB NOT NULL
   ) STRICT, WITHOUT ROWID;
 
-  -- activity is what the chat list shows from Pi, copied here so that listing opens no session. awake is set while Pi may
-  -- have work, so a restart goes on with it. pending_notice is server-written context the next message carries to the
-  -- model. sandbox_sync is what was last applied to the session's sandbox. mirrored_entry is the last entry copied into
-  -- messages.
+  -- activity is what the chat list shows, kept here so that listing reads one row a chat. usage_json is what the chat has
+  -- spent. home_repo is the repository picked when the chat was made.
+  -- awake is set while the harness may have work, so a restart goes on with it. pending_notice is server-written context
+  -- the next message carries to the model. sandbox_sync is what was last applied to the chat's sandbox. The parent, role,
+  -- depth and push_allowed are for a chat another made.
   CREATE TABLE sessions (
     id TEXT PRIMARY KEY,
+    parent_session_id TEXT REFERENCES sessions (id) ON DELETE SET NULL,
+    role TEXT NOT NULL DEFAULT 'main',
+    depth INTEGER NOT NULL DEFAULT 0,
+    push_allowed INTEGER NOT NULL DEFAULT 1,
     record TEXT NOT NULL,
     repos TEXT NOT NULL,
+    home_repo TEXT,
     activity TEXT NOT NULL,
+    usage_json TEXT NOT NULL,
     archived_at TEXT AS (record ->> 'archivedAt'),
     updated_at TEXT NOT NULL AS (activity ->> 'updatedAt'),
     awake INTEGER NOT NULL DEFAULT 0,
     sandbox_sync TEXT,
-    pending_notice TEXT,
-    mirrored_entry INTEGER NOT NULL DEFAULT 0
+    pending_notice TEXT
   ) STRICT, WITHOUT ROWID;
 
-  -- What the user and the agent said in each session's active conversation, copied from Pi for search.
-  CREATE TABLE messages (
+  CREATE INDEX sessions_parent ON sessions (parent_session_id) WHERE parent_session_id IS NOT NULL;
+
+  -- A rewind starts a new conversation that shares its parent's entries up to and including forked_after_entry_id. The model and effort are read before every model request.
+  CREATE TABLE conversations (
     id INTEGER PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
-    entry INTEGER NOT NULL,
-    text TEXT NOT NULL,
-    UNIQUE (session_id, entry)
+    parent_conversation_id INTEGER REFERENCES conversations (id) ON DELETE CASCADE,
+    forked_after_entry_id INTEGER,
+    provider TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    effort TEXT NOT NULL,
+    last_fold_request INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
   ) STRICT;
 
+  CREATE INDEX conversations_session ON conversations (session_id, id);
+
+  -- The transcript, only ever added to. Only a tool_result names the call it answers: a call ID alone can come again in a
+  -- later message. folded_json is a shorter version of the content for the model. search_text is what the user or the
+  -- agent said, without secrets, on entries of the active conversation only.
+  CREATE TABLE entries (
+    id INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    conversation_id INTEGER NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('user', 'assistant', 'tool_result', 'compaction', 'notice')),
+    assistant_entry_id INTEGER,
+    tool_call_id TEXT,
+    content_json TEXT NOT NULL,
+    model_meta_json TEXT,
+    usage_json TEXT,
+    folded_json TEXT,
+    search_text TEXT,
+    created_at TEXT NOT NULL
+  ) STRICT;
+
+  CREATE INDEX entries_conv ON entries (conversation_id, id);
+  CREATE INDEX entries_session ON entries (session_id, id);
+
+  CREATE UNIQUE INDEX entries_result ON entries (conversation_id, assistant_entry_id, tool_call_id)
+    WHERE kind = 'tool_result';
+
   -- Trigrams, so a word is found inside a longer one and in languages without spaces.
-  CREATE VIRTUAL TABLE messages_fts USING fts5 (text, content = 'messages', content_rowid = 'id', tokenize = 'trigram');
+  CREATE VIRTUAL TABLE entries_fts USING fts5 (
+    search_text, content = 'entries', content_rowid = 'id', tokenize = 'trigram'
+  );
 
-  CREATE TRIGGER messages_added AFTER INSERT ON messages BEGIN
-    INSERT INTO messages_fts (rowid, text) VALUES (new.id, new.text);
+  CREATE TRIGGER entries_fts_insert AFTER INSERT ON entries WHEN new.search_text IS NOT NULL BEGIN
+    INSERT INTO entries_fts (rowid, search_text) VALUES (new.id, new.search_text);
   END;
 
-  CREATE TRIGGER messages_removed AFTER DELETE ON messages BEGIN
-    INSERT INTO messages_fts (messages_fts, rowid, text) VALUES ('delete', old.id, old.text);
+  CREATE TRIGGER entries_fts_delete AFTER DELETE ON entries WHEN old.search_text IS NOT NULL BEGIN
+    INSERT INTO entries_fts (entries_fts, rowid, search_text) VALUES ('delete', old.id, old.search_text);
   END;
 
-  -- What a client or the server asked of a session, each once: an operation ID names one message, cancellation or
-  -- rewind. The highest seq of a kind in a conversation is its current one.
+  -- A rewind sets search_text to NULL. Without this the old words would stay in the index for good.
+  CREATE TRIGGER entries_fts_update AFTER UPDATE OF search_text ON entries BEGIN
+    INSERT INTO entries_fts (entries_fts, rowid, search_text)
+      SELECT 'delete', old.id, old.search_text WHERE old.search_text IS NOT NULL;
+    INSERT INTO entries_fts (rowid, search_text)
+      SELECT new.id, new.search_text WHERE new.search_text IS NOT NULL;
+  END;
+
+  -- Every message to the model, from the user or the server (system), once per operation ID. The running ones are the
+  -- current run, and share its fate. notice is context placed just before the message. The retry columns, on a run's first
+  -- input, say how often its model request has failed and when it is tried again; error_json says why it did.
+  CREATE TABLE inputs (
+    id INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    conversation_id INTEGER NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+    operation_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('reject', 'steer', 'followUp')),
+    status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'done', 'cancelled', 'failed')),
+    system INTEGER NOT NULL DEFAULT 0,
+    from_session_id TEXT REFERENCES sessions (id) ON DELETE SET NULL,
+    hop_count INTEGER NOT NULL DEFAULT 0,
+    text TEXT NOT NULL,
+    attachments_json TEXT NOT NULL DEFAULT '[]',
+    notice TEXT,
+    placed_entry_id INTEGER REFERENCES entries (id) ON DELETE SET NULL,
+    retry_count INTEGER NOT NULL DEFAULT 0,
+    retry_at TEXT,
+    error_json TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (session_id, operation_id)
+  ) STRICT;
+
+  CREATE INDEX inputs_status ON inputs (conversation_id, status, id);
+  CREATE INDEX inputs_placed ON inputs (conversation_id, placed_entry_id) WHERE placed_entry_id IS NOT NULL;
+  -- The deletion of an entry looks for the input that names it.
+  CREATE INDEX inputs_entry ON inputs (placed_entry_id) WHERE placed_entry_id IS NOT NULL;
+
+  -- One asked for by hand has no input, so it needs a row of its own to survive a restart.
+  CREATE TABLE compactions (
+    id INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    conversation_id INTEGER NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+    reason TEXT NOT NULL CHECK (reason IN ('manual', 'threshold', 'overflow')),
+    instructions TEXT,
+    status TEXT NOT NULL CHECK (status IN ('running', 'done', 'cancelled', 'failed')),
+    retry_count INTEGER NOT NULL DEFAULT 0,
+    retry_at TEXT,
+    error_json TEXT,
+    created_at TEXT NOT NULL
+  ) STRICT;
+
+  CREATE UNIQUE INDEX compactions_running ON compactions (conversation_id) WHERE status = 'running';
+
+  -- The agent's task list as of an entry, so a rewind brings back the one from then.
+  CREATE TABLE todos (
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    conversation_id INTEGER NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+    after_entry INTEGER NOT NULL,
+    record TEXT NOT NULL,
+    PRIMARY KEY (session_id, conversation_id, after_entry)
+  ) STRICT, WITHOUT ROWID;
+
+  -- What a client asked of a session besides a message, each once. The highest seq of a kind in a conversation is its
+  -- current one. An operation ID is new in both this table and inputs.
   CREATE TABLE operations (
     seq INTEGER PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
     id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('message', 'cancel', 'rewind')),
-    conversation_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('cancel', 'rewind')),
+    conversation_id INTEGER NOT NULL,
     record TEXT NOT NULL,
     UNIQUE (session_id, id)
   ) STRICT;
 
   CREATE INDEX operations_current ON operations (session_id, kind, conversation_id, seq);
 
-  -- The shell commands of tool calls, by Pi task. ended is the supervisor's last report of one that exited.
+  -- The shell commands of tool calls, by the message that made the call. ended is the supervisor's last report of one
+  -- that exited.
   CREATE TABLE commands (
     session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
-    task_id INTEGER NOT NULL,
+    assistant_entry_id INTEGER NOT NULL,
+    tool_call_id TEXT NOT NULL,
     open INTEGER NOT NULL,
     record TEXT NOT NULL,
     ended TEXT,
-    PRIMARY KEY (session_id, task_id)
+    PRIMARY KEY (session_id, assistant_entry_id, tool_call_id)
   ) STRICT, WITHOUT ROWID;
 
   CREATE INDEX commands_open ON commands (session_id) WHERE open;
@@ -114,6 +219,25 @@ export const MIGRATIONS = [
     owed INTEGER NOT NULL,
     UNIQUE (session_id, id)
   ) STRICT;
+
+  -- Messages between chats, delivered at least once and admitted once by their operation ID.
+  CREATE TABLE thread_deliveries (
+    id INTEGER PRIMARY KEY,
+    operation_id TEXT NOT NULL UNIQUE,
+    from_session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    to_session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('delegate', 'message', 'report')),
+    mode TEXT NOT NULL CHECK (mode IN ('steer', 'followUp')),
+    hop_count INTEGER NOT NULL DEFAULT 0,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'delivered', 'failed')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    created_at TEXT NOT NULL,
+    delivered_at TEXT
+  ) STRICT;
+
+  CREATE INDEX thread_deliveries_pending ON thread_deliveries (status, id) WHERE status = 'pending';
 
   -- The tables below outlive their session. A creation is kept so that a late retry of one whose session was deleted
   -- since (deleted_at) can't make it again.

@@ -1,11 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import type { Snapshot } from '@cloud-swe/protocol';
+
 import type { sessionEvents } from '../support/event-stream.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
-import { type Call } from '../support/rig.ts';
+import type { Call } from '../support/rig.ts';
 
-test('snapshot/SSE exposes native parent and nested tool arguments, live output, results, cancellation and restart history', async () => {
+const liveCall = ({ live }: Snapshot, id: string) => live.tools.find(({ toolCallId }) => toolCallId === id);
+
+/** Whether the call runs and has shown `output` so far. */
+const shows = (frame: Snapshot, id: string, output: string) => {
+  const outcome = liveCall(frame, id)?.outcome;
+
+  return outcome?.kind === 'running' && outcome.output?.includes(output) === true;
+};
+
+const saved = ({ history }: Pick<Snapshot, 'history'>, id: string) =>
+  history.entries.find((entry) => entry.kind === 'tool' && entry.toolCallId === id);
+
+test('calls made side by side show their arguments and output as they run, end one by one, and are kept', async () => {
   // A 1 s stop limit, so the cancel below shows within its 3 s wait even if the kill path waits on the limit.
   await using rig = await lifecycleRig({ COMMAND_STOP_MS: '1000' });
   const streams: Array<Awaited<ReturnType<typeof sessionEvents>>> = [];
@@ -20,76 +34,53 @@ test('snapshot/SSE exposes native parent and nested tool arguments, live output,
       return stream;
     };
 
-    const send = async (call: Call) =>
-      rig.accepted(await rig.send(session.id, 'Exercise tool events', undefined, call));
+    const send = async (...calls: Call[]) =>
+      rig.accepted(await rig.send(session.id, 'Exercise tool events', undefined, calls));
 
     const initial = await connect();
     assert.deepEqual((await initial.next()).live.tools, []);
-    await send({
-      id: 'parent-code',
-      name: 'codemode',
-      arguments: {
-        code: `await tools.write({path: 'event.txt', content: 'event-content'});
-await tools.read({path: 'event.txt'});
-const results = await Promise.all([
-  tools.bash({command: 'printf left-start; sleep 1.2; printf left-end'}),
-  tools.bash({command: 'printf right-start; sleep 1.2; printf right-end'})
-]); return results;`,
-      },
-    });
 
-    const running = await initial.until((frame) =>
-      frame.live.tools.some(
-        (tool) =>
-          tool.parentToolCallId === 'parent-code' &&
-          tool.name === 'bash' &&
-          tool.outcome.kind === 'running' &&
-          tool.outcome.output?.includes('left-start'),
-      ),
+    await send(
+      { id: 'write', name: 'write', arguments: { path: 'event.txt', content: 'event-content' } },
+      { id: 'left', name: 'bash', arguments: { command: 'printf left-start; sleep 2; printf left-end' } },
+      { id: 'right', name: 'bash', arguments: { command: 'printf right-start; sleep 2; printf right-end' } },
     );
 
-    const parent = running.live.tools.find((tool) => tool.toolCallId === 'parent-code');
-    assert.equal(parent?.name, 'codemode');
-    assert.equal(parent?.outcome.kind, 'running');
-    assert.match(String(parent?.arguments?.code), /Promise.all/);
-    const children = running.live.tools.filter((tool) => tool.parentToolCallId === 'parent-code');
-    assert.equal(children.filter((tool) => tool.name === 'bash').length, 2);
-    assert.ok(
-      children.every((tool) => tool.toolCallId.startsWith('parent-code/') && /^[0-9]+$/.test(tool.taskId ?? '')),
+    // Both commands run at the same time, and the write is saved before they are done.
+    const running = await initial.until(
+      (frame) =>
+        shows(frame, 'left', 'left-start') &&
+        shows(frame, 'right', 'right-start') &&
+        saved(frame, 'write') !== undefined,
     );
-    const read = children.find((tool) => tool.name === 'read');
-    assert.equal(read?.arguments?.path, 'event.txt');
-    assert.equal(read?.outcome.kind, 'succeeded');
 
-    if (read?.outcome.kind === 'succeeded') assert.equal(read.outcome.output, 'event-content');
+    assert.equal(liveCall(running, 'write'), undefined);
+    assert.equal(liveCall(running, 'left')?.arguments?.command, 'printf left-start; sleep 2; printf left-end');
     await initial.close();
+
     const reconnect = await connect();
     const replacement = await reconnect.next();
     assert.equal(replacement.session.run.kind, 'running');
-    assert.ok(replacement.live.tools.some((tool) => tool.parentToolCallId === 'parent-code' && tool.name === 'bash'));
+    assert.ok(liveCall(replacement, 'left'));
 
-    const finished = await reconnect.until(
-      (frame) =>
-        frame.session.run.kind === 'completed' &&
-        frame.history.entries.some((entry) => entry.kind === 'tool' && entry.name === 'codemode'),
-    );
+    const finished = await reconnect.until(({ session }) => session.run.kind === 'completed');
+    assert.deepEqual(finished.live.tools, []);
 
-    const result = finished.history.entries.find((entry) => entry.kind === 'tool' && entry.name === 'codemode');
-    assert.equal(result?.kind, 'tool');
-
-    if (result?.kind === 'tool') {
-      assert.equal(result.outcome.kind, 'succeeded');
-      assert.match(result.outcome.kind === 'succeeded' ? (result.outcome.output ?? '') : '', /left-end/);
-      assert.equal(result.nestedCalls.length, 4);
-      assert.ok(result.nestedCalls.every((call) => call.status === 'succeeded'));
-      assert.match(result.id, /^[0-9]+$/);
+    for (const [id, output] of [
+      ['left', 'left-startleft-end'],
+      ['right', 'right-startright-end'],
+    ] as const) {
+      const entry = saved(finished, id);
+      assert.ok(entry?.kind === 'tool' && entry.outcome.kind === 'succeeded', id);
+      assert.equal(entry.outcome.output, output);
+      assert.match(entry.id, /^[0-9]+$/);
     }
 
     assert.ok(
       finished.history.entries.some(
         (entry) =>
           entry.kind === 'message' &&
-          entry.content.some((block) => block.kind === 'tool_call' && block.toolCallId === 'parent-code'),
+          entry.content.some((block) => block.kind === 'tool_call' && block.toolCallId === 'left'),
       ),
     );
     await reconnect.close();
@@ -103,30 +94,17 @@ const results = await Promise.all([
       arguments: { command: 'printf cancel-start; sleep 10; printf must-not-run' },
     });
 
-    await cancelStream.until((frame) =>
-      frame.live.tools.some(
-        (tool) =>
-          tool.toolCallId === 'cancel-tool' &&
-          tool.outcome.kind === 'running' &&
-          tool.outcome.output?.includes('cancel-start'),
-      ),
-    );
-
+    await cancelStream.until((frame) => shows(frame, 'cancel-tool', 'cancel-start'));
     await rig.cancelled(await rig.cancel(session.id, active.runId));
-    await cancelStream.until(
-      (frame) =>
-        frame.session.run.kind === 'cancelled' &&
-        frame.history.entries.some(
-          (entry) =>
-            entry.kind === 'tool' && entry.toolCallId === 'cancel-tool' && entry.outcome.kind === 'interrupted',
-        ),
-      3_000,
-    );
+
+    await cancelStream.until((frame) => {
+      const entry = saved(frame, 'cancel-tool');
+
+      return frame.session.run.kind === 'cancelled' && entry?.kind === 'tool' && entry.outcome.kind === 'interrupted';
+    }, 3_000);
+
     await cancelStream.close();
-
     const before = await rig.history(session.id);
-
-    assert.ok(before.entries.some((entry) => entry.kind === 'tool' && entry.name === 'codemode'));
     await rig.restart();
     assert.deepEqual(await rig.history(session.id), before);
     const snapshot = await rig.snapshot(session.id);

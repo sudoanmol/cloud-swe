@@ -116,29 +116,26 @@ nonisolated struct Entry: Hashable, Sendable, Decodable, Identifiable {
     let body: Body
 
     enum Body: Hashable, Sendable {
-        /// A Pi record with no app projection, such as a compaction (`pi.compaction`).
-        case native(Native)
+        /// From here on the model sees a summary of what came before.
+        case compaction
+        /// Context the server wrote for the model. It has nothing to show.
+        case notice
         case message(Message)
         case tool(ToolActivity)
         case unknown(String)
-    }
-
-    struct Native: Hashable, Sendable, Decodable {
-        let nativeKind: String
-        let payload: JSONValue
     }
 
     struct Message: Hashable, Sendable, Decodable {
         enum Role: String, Hashable, Sendable, Decodable { case user, assistant }
         enum Status: String, Hashable, Sendable, Decodable { case committed, interrupted }
 
-        /// How a message the person sent reached the agent (`SentMessage`). Nil on the agent's messages, on the
-        /// server's own, and on messages stored before the server marked them: then it isn't known.
+        /// How a message the person sent reached the agent (`SentMessage`). Nil on the agent's messages and on the
+        /// server's own.
         struct Sent: Hashable, Sendable, Decodable {
             /// The operation ID of the request that sent it: a message shown while it waited is matched to its entry
             /// by this.
             let operationId: OperationID
-            /// Pi took it into a run that was already going, so it continues that turn rather than starting one.
+            /// It joined a run that was already going, so it continues that turn rather than starting one.
             let steered: Bool
         }
 
@@ -157,7 +154,8 @@ nonisolated extension Entry {
         id = try container.decode(EntryID.self, forKey: .id)
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         switch try container.decode(String.self, forKey: .kind) {
-        case "native": body = .native(try Native(from: decoder))
+        case "compaction": body = .compaction
+        case "notice": body = .notice
         case "message": body = .message(try Message(from: decoder))
         case "tool": body = .tool(try ToolActivity(from: decoder))
         case let kind: body = .unknown(kind)
@@ -173,7 +171,7 @@ nonisolated struct HistoryResponse: Hashable, Sendable, Decodable {
 
 /// What is happening now and not yet committed. Each value replaces the last one whole.
 nonisolated struct LiveState: Hashable, Sendable, Decodable {
-    /// The assistant message Pi is streaming; null between messages.
+    /// The assistant message being streamed; null between messages.
     struct Message: Hashable, Sendable, Decodable {
         let createdAt: Date
         let content: [ContentBlock]

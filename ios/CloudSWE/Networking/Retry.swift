@@ -2,7 +2,7 @@ import Foundation
 
 nonisolated extension ServiceError {
     /// The 503 codes that mean "the server can't yet say whether it acted": the same request is sent again, unchanged.
-    static let unconfirmedCodes: Set<ApiErrorCode> = [.messageUnconfirmed, .cancelUnconfirmed, .sandboxCreationUnconfirmed]
+    static let unconfirmedCodes: Set<ApiErrorCode> = [.cancelUnconfirmed, .sandboxCreationUnconfirmed]
 
     /// Statuses a gateway in front of the server answers with when the server's own answer never came, so whether it
     /// acted is unknown. The server's own refusals carry an `ApiError` body and are `.api`.

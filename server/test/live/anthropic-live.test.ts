@@ -4,7 +4,7 @@ import test from 'node:test';
 import type { Session, Snapshot } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
-import { failureMessage } from '../../src/sessions/failures.ts';
+import { failureMessage } from '../../src/harness/failures.ts';
 import { sameState, sessionEvents } from '../support/event-stream.ts';
 import { type Answer, lifecycleRig } from '../support/lifecycle-rig.ts';
 import { headers, runEnded, storedText, waitFor } from '../support/rig.ts';
@@ -64,7 +64,7 @@ test(
     const toolRun = stream.received.length;
 
     // Anthropic sends an answer that follows a tool result whole, so only one without a tool can show a partial. A few
-    // hundred words, so it streams for longer than Pi waits before writing its first one.
+    // hundred words, so it streams for longer than the first save of it takes.
     await rig.accepted(
       await rig.send(session.id, 'Without using any tool, explain in about 300 words how the cat command works.'),
     );
@@ -109,7 +109,7 @@ test(
       assert.ok(partial < committed, 'before an assistant entry committed');
       assert.ok(sameState(stream.held().snapshot, snapshot), 'the events rebuild the server snapshot');
 
-      // Pi marks the newest message for the prompt cache, so most prompt tokens may count as cache writes or reads.
+      // pi-ai marks the newest message for the prompt cache, so most prompt tokens may count as cache writes or reads.
       assert.ok(promptTokens(done) > promptTokens(before), 'prompt tokens grew');
       assert.ok(done.usage.output > before.usage.output, 'output tokens grew');
       assert.ok(done.usage.cost.total > before.usage.cost.total, 'the cost grew');
@@ -133,7 +133,7 @@ test(
       () => rig.boxState(session.workspace.id),
       (state) => state === 'running',
     );
-    const path = `/v1/sessions/${session.id}/conversations/1/messages`;
+    const path = `${rig.conversation(session.id)}/messages`;
     const word = `steer-${crypto.randomUUID().slice(0, 8)}`;
 
     const first = await rig.accepted(
@@ -193,11 +193,12 @@ test(
       (state) => state === 'running',
     );
 
-    await ask(session.id, '1', 'Remember this code word: MANGO. Reply with just OK.');
+    const original = rig.firstConversation(session.id);
+    await ask(session.id, original, 'Remember this code word: MANGO. Reply with just OK.');
 
     const changed = await ask(
       session.id,
-      '1',
+      original,
       'Change of plan: the code word is now PAPAYA, and MANGO is wrong. Use your bash tool to run `printf changed`, then reply with just OK.',
     );
 
@@ -209,7 +210,7 @@ test(
     assert.match(first.said, /MANGO/);
     assert.doesNotMatch(first.said, /PAPAYA/);
 
-    // A cut between a tool call and its result: the provider accepts the result Pi fills in.
+    // A cut between a tool call and its result: the provider accepts the result that is filled in.
     const ran = await ask(session.id, fork, 'Use your bash tool to run `printf again`, then reply with just OK.');
     const result = ran.entries.findLast((entry) => entry.kind === 'tool');
     assert.ok(result, 'a tool result to cut before');

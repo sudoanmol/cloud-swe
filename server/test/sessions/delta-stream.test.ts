@@ -151,7 +151,7 @@ test('compaction adds its marker to the stream and takes nothing away', async ()
   assert.equal(compacted.status, 202);
 
   const deadline = Date.now() + 10_000;
-  const isMarker = (entry: Entry) => entry.kind === 'native' && entry.nativeKind === 'pi.compaction';
+  const isMarker = (entry: Entry) => entry.kind === 'compaction';
   let marked;
 
   while (!marked) {

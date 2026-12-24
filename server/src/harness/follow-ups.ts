@@ -1,6 +1,4 @@
 import { type ApiErrorCode, FOLLOW_UP_LIMIT, SubmitMessageRequest } from '@cloud-swe/protocol';
-import type { Context } from '@earendil-works/chord/context';
-import type { ToolExecutionApi } from '@earendil-works/pi-durable';
 import { z } from 'zod';
 
 import { failure, logFault, type Result, success } from '../lib/errors.ts';
@@ -13,22 +11,9 @@ export type FollowUpHost = {
   deliver: (request: SubmitMessageRequest) => Promise<boolean>;
   // Makes sure the delivery job will retry whatever a decision leaves undelivered.
   armDelivery: () => void;
-  // Tells connected clients the session's requests changed; Pi doesn't publish them.
+  // Tells connected clients that the session's requests changed.
   changed: () => void;
 };
-
-/**
- * A filed request's `afterEntry`: the ID of the newest entry of the calling tool's conversation, its parent's included
- * (0 when it has none). A read-only commit writes nothing.
- */
-export async function newestEntry(api: Pick<ToolExecutionApi, 'commit' | 'conversationId'>, context: Context) {
-  const page = await api.commit(
-    (tx) => tx.scanEntries({ conversationId: api.conversationId, order: 'descending' }, 1),
-    context,
-  );
-
-  return Number(page.items[0]?.id ?? 0);
-}
 
 // Outcomes being delivered right now, by session. Kept in memory, because none of it is still running after a restart.
 const delivering = new WeakMap<SessionStore, number>();
@@ -42,8 +27,9 @@ export const RECENT = 20;
 type Item = { id: string; state: string };
 
 /**
- * An item as filed. `delivered` says that its outcome reached message admission, or is never to be sent. A rewind before
- * entry B removes the items with `afterEntry >= B`, which were filed in the part it cuts.
+ * An item as filed. `afterEntry` is the conversation's newest entry then: a rewind before entry B removes the items with
+ * `afterEntry >= B`, which were filed in the part it cuts. `delivered` says that its outcome reached message admission, or
+ * is never to be sent.
  */
 const Filed = z.object({ delivered: z.boolean(), afterEntry: z.int().nonnegative() });
 
@@ -119,7 +105,8 @@ export function followUps<I extends Item>(kind: {
       });
 
       if (!(await admit(request))) return true;
-      write(store, { ...filed, delivered: true });
+      const now = read(store, filed.item.id);
+      if (now) write(store, { ...now, delivered: true });
 
       return false;
     } catch (error) {

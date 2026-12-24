@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import { Credentials } from './account/credentials.ts';
 import { StateDb } from './db/state.ts';
 import type { Env } from './env.ts';
+import { attachmentsRoot } from './images/attachments.ts';
 import { waitAtMost } from './lib/concurrency.ts';
 import { Job } from './lib/job.ts';
 import { Workspaces } from './sandboxes/lifecycle.ts';
 import { sweepSandboxes } from './sandboxes/sweep.ts';
 import { Sessions } from './sessions/registry.ts';
-import { sessionsRoot } from './sessions/session-host.ts';
 
 const SWEEP_MS = 60 * 60 * 1000;
 
@@ -19,11 +19,11 @@ const SWEEP_MS = 60 * 60 * 1000;
  */
 function openState({ DATA_DIR, MASTER_KEY }: Env): StateDb {
   const path = join(DATA_DIR, 'state.db');
-  const sessions = sessionsRoot(DATA_DIR);
+  const attachments = attachmentsRoot(DATA_DIR);
 
-  if (!existsSync(path) && existsSync(sessions) && readdirSync(sessions).length > 0)
+  if (!existsSync(path) && existsSync(attachments) && readdirSync(attachments).length > 0)
     throw new Error(
-      `${path} is missing, but ${sessions} holds chats. Restore it from the same backup as they are from.`,
+      `${path} is missing, but ${attachments} holds chats' images. Restore it from the same backup as they are from.`,
     );
 
   return new StateDb(path, MASTER_KEY);

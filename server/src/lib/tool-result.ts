@@ -5,8 +5,5 @@ export function invalid({ issues: [issue] }: z.ZodError, name = String(issue?.pa
   return `Invalid ${name}: ${issue?.message}`;
 }
 
-/** The text result every tool returns to Pi. */
-export const text = (message: string, isError = false) => ({
-  output: [{ type: 'text' as const, text: message }],
-  isError,
-});
+/** A tool's answer that is only text. */
+export const text = (output: string, isError = false) => ({ output, isError });

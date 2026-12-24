@@ -11,7 +11,7 @@ deploy/deploy.sh my-server          # HEAD, which must be committed
 deploy/deploy.sh my-server 1a2b3c4  # any commit, such as the one before a bad deploy
 ```
 
-It sends the commit to `/opt/cloud-swe/releases/<commit>`, installs the Bun version from `.bun-version` and the locked dependencies, restarts the service and waits until it answers. The three newest releases stay. Chats that were running go on after the restart. A database never goes back to an older layout: after a deploy with a new migration, an older commit refuses to start, and one with an older Pi can't be trusted with chats a newer Pi has written. Run a [backup](#backups) before a deploy that changes either.
+It sends the commit to `/opt/cloud-swe/releases/<commit>`, installs the Bun version from `.bun-version` and the locked dependencies, restarts the service and waits until it answers. The three newest releases stay. Chats that were running go on after the restart. A database never goes back to an older layout: after a deploy with a new migration, an older commit refuses to start. Run a [backup](#backups) before such a deploy.
 
 The first run stops before starting anything, because the settings below don't exist yet. Create them, then deploy again.
 
@@ -33,7 +33,7 @@ Two files on the server, owned by root with mode 600. systemd reads them; the se
 
 ## Backups
 
-`cloud-swe-backup.timer` runs `backup.py` every hour. It copies each database that changed while the server runs, and sends the copies and the images to an encrypted restic repository. It keeps 48 hourly, 30 daily and 12 weekly backups, so a deleted chat is gone from the last of them after 12 weeks.
+`cloud-swe-backup.timer` runs `backup.py` every hour. It copies the database while the server runs, and sends the copy and the images to an encrypted restic repository. It keeps 48 hourly, 30 daily and 12 weekly backups, so a deleted chat is gone from the last of them after 12 weeks.
 
 - **Did it run?** `ssh my-server systemctl list-timers cloud-swe-backup.timer` and `ssh my-server sudo journalctl -u cloud-swe-backup -n 20`
 - **Run one now:** `ssh my-server sudo systemctl start cloud-swe-backup`

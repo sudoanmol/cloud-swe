@@ -1,7 +1,7 @@
 import { backgroundOfDeletedSandbox, endCommandsOfDeletedSandbox } from '../commands/background.ts';
-import { NOTICE_LIMIT, type StoredSession } from '../core/session-store.ts';
-import type { ToolHost } from '../core/tool-host.ts';
 import { branchSuffix } from '../git/repos.ts';
+import { NOTICE_LIMIT, type StoredSession } from '../harness/session-store.ts';
+import type { ToolHost } from '../harness/tool-host.ts';
 import { type ApiFailure, failure } from '../lib/errors.ts';
 
 /**
@@ -53,7 +53,7 @@ async function replaceWorkspace(host: ToolHost, session: StoredSession) {
 
   const repos = store
     .repos()
-    .map((repo) => `${repo.url} at ${repo.path}, session branches cloud-swe/*-${branchSuffix(session.id)}`);
+    .repos.map((repo) => `${repo.url} at ${repo.path}, session branches cloud-swe/*-${branchSuffix(session.id)}`);
 
   const background = backgroundOfDeletedSandbox(store, session.workspace.id).map(
     (row) => `${row.command} (background command ${row.id})`,

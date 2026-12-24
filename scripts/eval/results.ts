@@ -73,7 +73,7 @@ function measure(entries: readonly Entry[]) {
 
   for (const entry of entries) {
     if (entry.kind === 'message' && entry.role === 'assistant') turns++;
-    if (entry.kind === 'native' && entry.nativeKind === 'pi.compaction') compactions++;
+    if (entry.kind === 'compaction') compactions++;
     if (entry.kind !== 'tool') continue;
 
     for (const { name, failed, what } of callsOf(entry)) {

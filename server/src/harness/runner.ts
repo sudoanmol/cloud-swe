@@ -1,0 +1,524 @@
+import type { AssistantMessage, ToolCall } from '@earendil-works/pi-ai';
+import type { Models } from '@earendil-works/pi-ai/models';
+import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow';
+import { isRetryableAssistantError, retryDelayMs } from '@earendil-works/pi-ai/utils/retry';
+import { Cause, Clock, Effect, Fiber } from 'effect';
+
+import { logFault } from '../lib/errors.ts';
+import type { SessionTrace } from '../telemetry.ts';
+import { summaryOf, summaryRequest } from './compactor.ts';
+import { contextTokens, modelMessages, RESERVE_TOKENS, selectCut } from './context.ts';
+import { type CallRef, type Entry, isAssistant, isResult, toolCalls, type ToolResult } from './entries.ts';
+import { failureFromDetail } from './failures.ts';
+import type { Compaction, Failure, Input, Inputs, RetryOwner } from './inputs.ts';
+import type { Live } from './live.ts';
+import type { SessionStore } from './session-store.ts';
+import type { Conversation, Transcript } from './store.ts';
+import { abortedResult, cutOffResult, interruptedResult, runCall, type Tool, type ToolCallContext } from './tools.ts';
+
+// A provider that is overloaded is asked again for about 26 minutes: after 2 seconds, then twice as long each time, up to
+// a minute. An answer starts the count again.
+const MAX_RETRIES = 30;
+
+// A summary the person asked for says sooner that it failed: nothing depends on it, and only a new run can be stopped.
+const MANUAL_RETRIES = 3;
+const RETRY_WAIT = { baseDelayMs: 2000, maxAgentDelayMs: 60_000 };
+
+const FAULT: Failure = { code: 'internal', message: 'The run ended because of an internal fault' };
+const NO_MODEL: Failure = { code: 'internal', message: 'The configured model is not available' };
+
+export type RunnerHost = {
+  store: SessionStore;
+  transcript: Transcript;
+  inputs: Inputs;
+  live: Live;
+  models: Pick<Models, 'getModel' | 'streamSimple'>;
+  tools: () => readonly Tool[];
+  systemPrompt: () => string;
+  /** Moves the images in a result out of it, leaving a reference to each. */
+  keepImages: (result: ToolResult) => Promise<ToolResult>;
+  trace: SessionTrace;
+  /** The transcript, the run or its messages changed. */
+  changed: () => void;
+};
+
+type OpenCall = { ref: CallRef; asked: ToolCall };
+
+/**
+ * Runs `work` to its end. An interruption aborts its signal and then waits for it, so whatever stopped a run knows that
+ * nothing of it is still going on.
+ */
+const settled = <A>(work: (signal: AbortSignal) => Promise<A>): Effect.Effect<A> =>
+  Effect.suspend(() => {
+    const controller = new AbortController();
+    const done = work(controller.signal);
+
+    return Effect.promise(() => done).pipe(
+      Effect.onInterrupt(() => {
+        controller.abort();
+
+        return Effect.promise(() => done.catch(() => undefined));
+      }),
+    );
+  });
+
+/**
+ * Carries a session's active conversation on until nothing is left to do. What to do next is read from the database at
+ * every step and nothing is remembered in between, so a restart, a stop and a new message all go on the same way.
+ */
+export class Runner {
+  readonly #host: RunnerHost;
+  readonly #fork: (work: Effect.Effect<void>) => Fiber.Fiber<void>;
+  #loop: Fiber.Fiber<void> | undefined;
+  #closed = false;
+  // The answers this process received. A call of any other was cut off by a restart.
+  readonly #received = new Set<number>();
+
+  /** `fork` starts the loop, which a test does with a clock of its own. */
+  constructor(host: RunnerHost, fork: (work: Effect.Effect<void>) => Fiber.Fiber<void> = Effect.runFork) {
+    this.#host = host;
+    this.#fork = fork;
+  }
+
+  /** Whether the model or a tool is at work, or waited for. */
+  get active(): boolean {
+    return this.#loop !== undefined;
+  }
+
+  /** Goes on with whatever there is to do. While the loop runs it finds new work by itself. */
+  wake() {
+    if (this.#closed || this.#loop) return;
+
+    this.#loop = this.#fork(
+      // It starts a moment later, when it is known here, so nothing it does can start a second one.
+      Effect.yieldNow.pipe(
+        Effect.andThen(this.#steps()),
+        Effect.catchCause((cause) => Effect.sync(() => this.#broke(cause))),
+      ),
+    );
+  }
+
+  /** Carries out a saved cancellation: stops what is going on, waits until it has ended, and ends the run. */
+  async cancel(): Promise<void> {
+    await this.#stop();
+    this.#endIfCancelled(this.#host.store.requireSession().conversationId);
+    this.wake();
+  }
+
+  /** Stops for good. What was going on goes on after the next start. */
+  async close(): Promise<void> {
+    this.#closed = true;
+    await this.#stop();
+  }
+
+  async #stop() {
+    const loop = this.#loop;
+
+    if (!loop) return;
+    await Effect.runPromise(Fiber.interrupt(loop));
+    if (this.#loop === loop) this.#loop = undefined;
+  }
+
+  #steps() {
+    return Effect.gen({ self: this }, function* () {
+      for (let work = this.#next(); work; work = this.#next()) yield* work;
+      this.#loop = undefined;
+      this.#host.changed();
+    });
+  }
+
+  /** Something here is broken, or the disk is. The run ends, rather than failing the same way for ever. */
+  #broke(cause: Cause.Cause<unknown>) {
+    const { store, inputs } = this.#host;
+    if (Cause.hasInterruptsOnly(cause) || !store.session()) return;
+    logFault('A run failed', Cause.squash(cause), store.id);
+    this.#loop = undefined;
+
+    try {
+      const { conversationId } = store.requireSession();
+      const compaction = inputs.compaction(conversationId);
+      if (compaction) inputs.endCompaction(compaction, 'failed', FAULT);
+      this.#fail(conversationId, FAULT);
+    } catch (error) {
+      logFault('A broken run could not be ended', error, store.id);
+    }
+  }
+
+  /** What to wait for next, after doing whatever takes no waiting. Undefined when there is nothing left to do. */
+  #next(): Effect.Effect<void> | undefined {
+    const { store, inputs, transcript } = this.#host;
+    const conversation = transcript.requireConversation(store.requireSession().conversationId);
+    // A restart may have come between the cancellation and the end of its run.
+    this.#endIfCancelled(conversation.id);
+    const compaction = inputs.compaction(conversation.id);
+
+    if (compaction) return this.#compact(conversation, compaction);
+    const [first] = inputs.running(conversation.id);
+
+    if (!first) {
+      this.#host.live.clear();
+      store.setAwake(false);
+
+      return undefined;
+    }
+
+    const calls = this.#openCalls(conversation.id, first);
+
+    if (calls.length > 0) return this.#runCalls(conversation, first, calls);
+
+    return this.#ask(conversation, first);
+  }
+
+  /** Ends the run if the person stopped it, keeping what it had written and what its calls had shown. */
+  #endIfCancelled(conversation: number) {
+    const { store, inputs, transcript, live } = this.#host;
+    const running = inputs.running(conversation);
+    const cancellation = store.currentCancellation(conversation);
+    const covered = cancellation?.state === 'prepared' ? cancellation.messageOperationIds : [];
+    const [first] = running;
+
+    if (!first || !running.some(({ operationId }) => covered.includes(operationId))) return;
+    const compaction = inputs.compaction(conversation);
+
+    store.transaction(() => {
+      for (const { ref, asked } of this.#openCalls(conversation, first))
+        transcript.append(conversation, {
+          kind: 'tool_result',
+          call: ref,
+          result: abortedResult(asked.name, live.call(ref)?.output),
+        });
+
+      if (live.message && live.message.content.length > 0) {
+        const message: AssistantMessage = { ...live.message, stopReason: 'aborted' };
+        transcript.append(conversation, { kind: 'assistant', message }, new Date(message.timestamp).toISOString());
+      }
+
+      if (compaction) inputs.endCompaction(compaction, 'cancelled');
+      inputs.settle(running, 'cancelled');
+    });
+
+    live.clear();
+    this.#ended('aborted');
+  }
+
+  #ended(outcome: string) {
+    this.#host.trace.endRun(outcome);
+    this.#host.changed();
+  }
+
+  /** The run ends without an answer. Messages waiting behind it stay, until the next one starts a run. */
+  #fail(conversation: number, failure: Failure) {
+    const { store, inputs, transcript, live } = this.#host;
+    const running = inputs.running(conversation);
+    const [first] = running;
+
+    store.transaction(() => {
+      // Only a fault leaves calls behind, and one without a result would wait for ever.
+      for (const { ref, asked } of first ? this.#openCalls(conversation, first) : [])
+        transcript.append(conversation, { kind: 'tool_result', call: ref, result: interruptedResult(asked.name) });
+      inputs.settle(running, 'failed', failure);
+    });
+
+    live.clear();
+    this.#ended('model_error');
+  }
+
+  /** The calls of the run's newest answer that have no result yet. */
+  #openCalls(conversation: number, first: Input): OpenCall[] {
+    const { transcript } = this.#host;
+    const answer = transcript.newest(conversation, 'assistant');
+
+    // The newest answer may be an earlier run's, whose calls are nobody's business now.
+    if (!answer || !isAssistant(answer) || answer.id < (first.placedEntryId ?? 0)) return [];
+    if (answer.message.stopReason !== 'toolUse') return [];
+
+    const results = new Set(
+      transcript
+        .entries(conversation, { after: answer.id })
+        .flatMap((entry) => (isResult(entry) && entry.call.entryId === answer.id ? [entry.call.callId] : [])),
+    );
+
+    return toolCalls(answer.message)
+      .filter(({ id }) => !results.has(id))
+      .map((asked) => ({ ref: { entryId: answer.id, callId: asked.id }, asked }));
+  }
+
+  /** Runs the calls side by side. Each result is saved as soon as its call ends. */
+  #runCalls({ id }: Conversation, first: Input, calls: readonly OpenCall[]): Effect.Effect<void> {
+    const { live, changed } = this.#host;
+    const tools = this.#host.tools();
+
+    const work = calls.map(({ ref, asked }) => {
+      const tool = tools.find(({ name }) => name === asked.name);
+      const cutOff = !this.#received.has(ref.entryId) && tool?.replay !== 'safe';
+      live.setCall({ ref, name: asked.name, arguments: asked.arguments });
+
+      return settled((signal) => this.#runCall(id, first, { ref, asked }, cutOff ? 'cut off' : tool, signal));
+    });
+
+    changed();
+
+    return Effect.all(work, { concurrency: 'unbounded', discard: true });
+  }
+
+  async #runCall(
+    conversationId: number,
+    { operationId, runId }: Input,
+    { ref, asked }: OpenCall,
+    tool: Tool | 'cut off' | undefined,
+    signal: AbortSignal,
+  ) {
+    const { transcript, live, trace, keepImages, changed, store } = this.#host;
+
+    const progress: ToolCallContext['progress'] = (update) => {
+      const shown = live.call(ref);
+      if (shown) live.setCall({ ...shown, ...update });
+    };
+
+    trace.toolStarted(ref, asked.name, asked.arguments);
+
+    const result =
+      tool === 'cut off'
+        ? interruptedResult(asked.name)
+        : await keepImages(await runCall(tool, asked, { ref, conversationId, runId, operationId, signal, progress }));
+
+    trace.toolEnded(ref, result);
+
+    // Stopped before it was done: whoever stopped it says what becomes of the call. What it did finish still counts.
+    if (signal.aborted && result.isError) return;
+
+    store.transaction(() => void transcript.append(conversationId, { kind: 'tool_result', call: ref, result }));
+    live.removeCall(ref);
+    changed();
+  }
+
+  /** Waits until a failed request is due again, and then lets the loop go on. Undefined when there is nothing to wait for. */
+  #retryWait(owner: RetryOwner, { retry }: Input | Compaction): Effect.Effect<void> | undefined {
+    const { at, count } = retry;
+
+    if (at === null) return undefined;
+
+    return Clock.currentTimeMillis.pipe(
+      Effect.flatMap((now) => Effect.sleep(Math.max(0, Date.parse(at) - now))),
+      Effect.andThen(
+        Effect.sync(() => {
+          this.#host.inputs.setRetry(owner, count);
+          this.#host.changed();
+        }),
+      ),
+    );
+  }
+
+  /** Plans another try of a request that failed for now, if it may have one. */
+  #retryLater(
+    owner: RetryOwner,
+    { retry }: Input | Compaction,
+    message: AssistantMessage,
+    now: number,
+    most = MAX_RETRIES,
+  ): boolean {
+    if (!isRetryableAssistantError(message) || retry.count >= most) return false;
+    const count = retry.count + 1;
+    // Up to a tenth less, so that chats that failed together don't come back together.
+    const wait = retryDelayMs(RETRY_WAIT, count) * (1 - Math.random() / 10);
+
+    this.#host.inputs.setRetry(owner, count, {
+      at: new Date(now + wait).toISOString(),
+      error: failureFromDetail(message.errorMessage),
+    });
+    this.#host.changed();
+
+    return true;
+  }
+
+  /** What the next answer is asked over, with the steers that are due. */
+  #context(conversation: number): Entry[] {
+    const { store, inputs, transcript } = this.#host;
+
+    return store.transaction(() => {
+      inputs.placeSteers(conversation);
+
+      return transcript.context(conversation);
+    });
+  }
+
+  /** Asks the model for the run's next answer, unless the conversation needs a summary first. */
+  #ask(conversation: Conversation, first: Input): Effect.Effect<void> | undefined {
+    const owner = { table: 'inputs', id: first.id } as const;
+    const waiting = this.#retryWait(owner, first);
+
+    if (waiting) return waiting;
+    const { store, inputs, transcript, models, trace, live } = this.#host;
+    const model = models.getModel(conversation.model.provider, conversation.model.id);
+
+    if (!model) {
+      this.#fail(conversation.id, NO_MODEL);
+
+      return this.#next();
+    }
+
+    const entries = this.#context(conversation.id);
+    const isTooLong = contextTokens(entries) > model.contextWindow - RESERVE_TOKENS;
+
+    // A summary that didn't help enough is not followed by another.
+    const isShortened = transcript.newest(conversation.id, 'user', 'assistant', 'compaction')?.kind === 'compaction';
+
+    if (isTooLong && !isShortened && selectCut(entries) !== undefined) {
+      inputs.startCompaction(conversation.id, 'threshold');
+
+      return this.#next();
+    }
+
+    trace.beginRun(conversation.model, first.text);
+
+    const request = {
+      systemPrompt: this.#host.systemPrompt(),
+      messages: modelMessages(entries),
+      tools: this.#host.tools().map(({ name, description, parameters }) => ({ name, description, parameters })),
+    };
+
+    const answer = settled(async (signal) => {
+      const stream = models.streamSimple(model, request, {
+        signal,
+        sessionId: store.id,
+        reasoning: conversation.model.effort,
+        maxRetries: 0,
+      });
+
+      // What was written so far stays there when the request is stopped, for whoever stopped it.
+      for await (const event of stream) if ('partial' in event && !signal.aborted) live.setMessage(event.partial);
+
+      const message = await stream.result();
+      // Stopped, it is paid for all the same. One that wrote something counts when the stop keeps it.
+      if (signal.aborted && (this.#closed || !live.message?.content.length)) transcript.addUsage(message.usage);
+
+      return message;
+    });
+
+    return Effect.zipWith(answer, Clock.currentTimeMillis, (message, now) =>
+      this.#keepAnswer(conversation, first, message, now),
+    );
+  }
+
+  /** Saves an answer, and ends the run when it calls no tool. */
+  #keepAnswer({ id: conversation }: Conversation, first: Input, message: AssistantMessage, now: number) {
+    const { store, inputs, transcript, live, changed } = this.#host;
+    const owner = { table: 'inputs', id: first.id } as const;
+    live.setMessage(undefined);
+
+    if (message.stopReason === 'error' || message.stopReason === 'aborted') {
+      const isOverflow = isContextOverflow(message);
+      transcript.addUsage(message.usage);
+
+      if (isOverflow && this.#mayShorten(conversation)) return inputs.startCompaction(conversation, 'overflow');
+      if (!isOverflow && this.#retryLater(owner, first, message, now)) return undefined;
+
+      return this.#fail(conversation, failureFromDetail(message.errorMessage));
+    }
+
+    const calls = toolCalls(message);
+    const isCut = message.stopReason === 'length';
+    const isFinal = calls.length === 0 || !(isCut || message.stopReason === 'toolUse');
+
+    store.transaction(() => {
+      if (first.retry.count > 0) inputs.setRetry(owner, 0);
+
+      if (message.content.length > 0) {
+        const startedAt = new Date(message.timestamp).toISOString();
+        const entryId = transcript.append(conversation, { kind: 'assistant', message }, startedAt).id;
+        this.#received.add(entryId);
+
+        // The arguments of a call may be incomplete when the answer was cut, so none of them runs.
+        if (isCut)
+          for (const { id, name } of calls)
+            transcript.append(conversation, {
+              kind: 'tool_result',
+              call: { entryId, callId: id },
+              result: cutOffResult(name),
+            });
+      }
+
+      if (!isFinal) return;
+      inputs.settle(inputs.running(conversation), 'done');
+      inputs.placeNext(conversation);
+    });
+
+    if (isFinal) return this.#ended('answer');
+
+    return changed();
+  }
+
+  /** Whether a summary can still help a request the model refused as too long: not when the last one was for the same. */
+  #mayShorten(conversation: number): boolean {
+    const { transcript } = this.#host;
+    const last = transcript.newest(conversation, 'assistant', 'compaction');
+    const isRepeat = last?.kind === 'compaction' && last.compaction.reason === 'overflow';
+
+    return !isRepeat && selectCut(transcript.context(conversation)) !== undefined;
+  }
+
+  /** Puts a summary in place of the older part of the conversation. A run that needs it waits, and fails with it. */
+  #compact(conversation: Conversation, compaction: Compaction): Effect.Effect<void> | undefined {
+    const owner = { table: 'compactions', id: compaction.id } as const;
+    const waiting = this.#retryWait(owner, compaction);
+
+    if (waiting) return waiting;
+    const { inputs, transcript, models, store, changed } = this.#host;
+    const entries = transcript.context(conversation.id);
+    const cut = selectCut(entries);
+    const firstKept = cut === undefined ? undefined : entries[cut]?.id;
+    const model = models.getModel(conversation.model.provider, conversation.model.id);
+
+    const fail = (failure: Failure) => {
+      inputs.endCompaction(compaction, 'failed', failure);
+      if (compaction.reason === 'manual') changed();
+      else this.#fail(conversation.id, failure);
+    };
+
+    if (firstKept === undefined || !model) {
+      if (model) inputs.endCompaction(compaction, 'done');
+      else fail(NO_MODEL);
+
+      return this.#next();
+    }
+
+    const answer = settled(async (signal) => {
+      const message = await models
+        .streamSimple(model, summaryRequest(entries.slice(0, cut), compaction.instructions), {
+          signal,
+          sessionId: store.id,
+          // Thinking counts towards the output limit, and a summary needs little of it.
+          reasoning: 'low',
+          cacheRetention: 'none',
+          maxRetries: 0,
+        })
+        .result();
+
+      if (signal.aborted) transcript.addUsage(message.usage);
+
+      return message;
+    });
+
+    return Effect.zipWith(answer, Clock.currentTimeMillis, (message, now) => {
+      const summary = summaryOf(message);
+
+      if (summary === undefined) {
+        transcript.addUsage(message.usage);
+
+        const most = compaction.reason === 'manual' ? MANUAL_RETRIES : MAX_RETRIES;
+
+        return this.#retryLater(owner, compaction, message, now, most) || fail(failureFromDetail(message.errorMessage));
+      }
+
+      const { reason } = compaction;
+
+      store.transaction(() => {
+        const content = { summary, firstKept, reason };
+        transcript.append(conversation.id, { kind: 'compaction', compaction: content, usage: message.usage });
+        inputs.endCompaction(compaction, 'done');
+      });
+
+      return changed();
+    });
+  }
+}

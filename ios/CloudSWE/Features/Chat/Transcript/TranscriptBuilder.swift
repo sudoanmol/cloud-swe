@@ -148,7 +148,7 @@ nonisolated struct TranscriptBuilder {
             return rows
         case .tool(let tool):
             return [Self.row(of: tool, entry: entry.id)].compactMap(\.self)
-        case .native, .unknown:
+        case .compaction, .notice, .unknown:
             return []
         }
     }
@@ -218,7 +218,7 @@ nonisolated extension Entry {
     var startsTurn: Bool { sent?.steered == false }
 
     var isSummary: Bool {
-        if case .native(let native) = body { native.nativeKind == "pi.compaction" } else { false }
+        body == .compaction
     }
 
     /// The person's message, or the agent's words: work before it stays as it is, whatever comes after.
@@ -284,13 +284,13 @@ nonisolated enum TranscriptTiming {
         return runs.last?.first?.createdAt.addingTimeInterval(-TimeInterval(earlier))
     }
 
-    /// When some work began and ended. Native records are left out: the server writes some (a notice after an edit)
-    /// with a time older than the turn they sit in, which made a finished turn read "Worked for 0s".
+    /// When some work began and ended. Only messages and calls count: the server writes a notice after an edit
+    /// with a time older than the turn it sits in, which made a finished turn read "Worked for 0s".
     static func span(_ entries: some Collection<Entry>) -> ClosedRange<Date>? {
         let times = entries.compactMap { entry -> Date? in
             switch entry.body {
             case .message, .tool: entry.createdAt
-            case .native, .unknown: nil
+            case .compaction, .notice, .unknown: nil
             }
         }
         guard let start = times.min(), let end = times.max() else { return nil }

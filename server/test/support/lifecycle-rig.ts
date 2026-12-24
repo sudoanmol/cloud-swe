@@ -11,7 +11,7 @@ import {
   Snapshot,
 } from '@cloud-swe/protocol';
 
-import { SessionStore } from '../../src/core/session-store.ts';
+import { SessionStore } from '../../src/harness/session-store.ts';
 import { DockerCreate, DockerWorkspaceInfo } from '../../src/sandboxes/docker.ts';
 import { changeWorkspace } from '../../src/sandboxes/store.ts';
 import { sessionEvents } from './event-stream.ts';
@@ -135,8 +135,18 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     return Session.parse(await response.json());
   };
 
+  /** The conversation a session began with. */
+  const firstConversation = (id: string) =>
+    String(
+      server
+        .services()
+        .db.sql.query<{ id: number | null }, [string]>('SELECT min(id) AS id FROM conversations WHERE session_id = ?')
+        .get(id)?.id ?? 1,
+    );
+
   // A conversation's routes; the session's first conversation unless another is named.
-  const conversation = (id: string, conversationId = '1') => `/v1/sessions/${id}/conversations/${conversationId}`;
+  const conversation = (id: string, conversationId = firstConversation(id)) =>
+    `/v1/sessions/${id}/conversations/${conversationId}`;
 
   const rig = {
     bodies,
@@ -158,6 +168,7 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
       store.saveSession({ ...store.requireSession(), archivedAt: archivedAt.toISOString() });
     },
     sandbox,
+    firstConversation,
     conversation,
     events: (id: string, conversationId?: string) =>
       sessionEvents(new URL(conversation(id, conversationId) + '/events', server.url('/')), headers),

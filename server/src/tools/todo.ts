@@ -1,43 +1,37 @@
 import { Todo, TODO_LIMITS, TodoStatus } from '@cloud-swe/protocol/interaction';
-import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
-import { type ConversationId, defineDoc, defineTool, type Harness } from '@earendil-works/pi-durable';
-import { arr, int, obj, oneOf, opt, type Static, str } from '@earendil-works/pi-schema';
+import { z } from 'zod';
 
-import { copyJson } from '../lib/json.ts';
+import { decode, encode } from '../db/state.ts';
+import type { Transcript } from '../harness/store.ts';
+import { defineTool } from '../harness/tools.ts';
 import { text } from '../lib/tool-result.ts';
 
-// A deleted task stays as a tombstone, so older `blockedBy` references still resolve.
-type Task = Omit<Todo, 'status'> & { status: TodoStatus | 'deleted' };
-
-type TodoState = { tasks: Task[]; nextId: number };
-
-// Rewindable and copied as of the fork entry, so the list follows the conversation like the package's branch replay.
-const TodoDoc = defineDoc<TodoState>({
-  kind: 'cloud-swe.todos',
-  version: 1,
-  scope: 'conversation',
-  history: 'rewindable',
-  fork: 'asOf',
-  initial: () => ({ tasks: [], nextId: 1 }),
-  checkpointWhen: () => false,
-});
-
-const ACTIONS = ['create', 'update', 'list', 'get', 'delete', 'clear'] as const;
 const STATUSES = [...TodoStatus.options, 'deleted'] as const;
 
-const parameters = obj({
-  action: oneOf(ACTIONS),
-  id: opt(int({ minimum: 1 })),
-  subject: opt(str({ maxLength: TODO_LIMITS.subject })),
-  description: opt(str({ maxLength: TODO_LIMITS.description })),
-  activeForm: opt(str({ maxLength: TODO_LIMITS.activeForm })),
-  status: opt(oneOf(STATUSES)),
-  blockedBy: opt(arr(int({ minimum: 1 }), { maxItems: TODO_LIMITS.tasks })),
-  addBlockedBy: opt(arr(int({ minimum: 1 }), { maxItems: TODO_LIMITS.tasks })),
-  removeBlockedBy: opt(arr(int({ minimum: 1 }), { maxItems: TODO_LIMITS.tasks })),
+// A deleted task stays as a tombstone, so older `blockedBy` references still resolve.
+const Task = Todo.extend({ status: z.enum(STATUSES) });
+
+type Task = z.infer<typeof Task>;
+
+const TodoState = z.object({ tasks: z.array(Task), nextId: z.int() });
+
+type TodoState = z.infer<typeof TodoState>;
+
+const Ids = z.array(z.int().min(1)).max(TODO_LIMITS.tasks).optional();
+
+const parameters = z.object({
+  action: z.enum(['create', 'update', 'list', 'get', 'delete', 'clear']),
+  id: z.int().min(1).optional(),
+  subject: z.string().max(TODO_LIMITS.subject).optional(),
+  description: z.string().max(TODO_LIMITS.description).optional(),
+  activeForm: z.string().max(TODO_LIMITS.activeForm).optional(),
+  status: z.enum(STATUSES).optional(),
+  blockedBy: Ids,
+  addBlockedBy: Ids,
+  removeBlockedBy: Ids,
 });
 
-type Action = Static<typeof parameters>;
+type Action = z.output<typeof parameters>;
 
 type Applied = { state: TodoState; message: string } | { error: string };
 
@@ -205,9 +199,16 @@ export function applyTodo(state: TodoState, args: Action): Applied {
   };
 }
 
-export const todoTool = defineTool({
-  name: 'todo',
-  description: `Keep a task list the user can see. Actions: create, update, list, get, delete, clear.
+function saved(transcript: Transcript, conversation: number): TodoState {
+  const json = transcript.todos(conversation);
+
+  return json === undefined ? { tasks: [], nextId: 1 } : decode(TodoState, json);
+}
+
+export const todoTool = (transcript: Transcript) =>
+  defineTool({
+    name: 'todo',
+    description: `Keep a task list the user can see. Actions: create, update, list, get, delete, clear.
 
 - Use it for work with 3 or more steps, when the user gives you a list of tasks, or right after new instructions. Skip it for a single trivial task or a purely conversational request.
 - Mark a task in_progress before starting it and completed as soon as it is done; never batch completions. Keep exactly one task in_progress.
@@ -216,25 +217,17 @@ export const todoTool = defineTool({
 - Use blockedBy on create, and addBlockedBy or removeBlockedBy on update; they merge, so do not resend the whole list. Cycles are rejected.
 - A subject is short and imperative; description holds detail; activeForm is the present-continuous label shown while in progress.
 - list hides deleted tasks; pass status to filter by one status.`,
-  parameters,
-  async execute(args, api, context) {
-    return api.commit(async (tx) => {
-      const doc = await tx.doc(TodoDoc, api.conversationId);
-      // A copy: a draft does not outlive its transaction.
-      const result = applyTodo(copyJson(doc), args);
+    parameters,
+    execute(args, { conversationId }) {
+      const result = applyTodo(saved(transcript, conversationId), args);
 
       if ('error' in result) return text(`Error: ${result.error}`, true);
-      doc.tasks = result.state.tasks;
-      doc.nextId = result.state.nextId;
+      transcript.saveTodos(conversationId, encode(TodoState, result.state));
 
       return text(result.message);
-    }, context);
-  },
-});
+    },
+  });
 
 /** The list as clients see it, without tombstones or references to them. */
-export async function readTodos(harness: Pick<Harness, 'snapshot'>, conversationId: ConversationId): Promise<Todo[]> {
-  const state = await harness.snapshot(TodoDoc, conversationId, BG);
-
-  return Todo.array().parse(withoutTombstones(state?.tasks ?? []));
-}
+export const readTodos = (transcript: Transcript, conversation: number): Todo[] =>
+  z.array(Todo).parse(withoutTombstones(saved(transcript, conversation).tasks));

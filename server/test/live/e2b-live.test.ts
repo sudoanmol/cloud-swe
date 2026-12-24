@@ -207,7 +207,7 @@ test(
     try {
       const session = await createSession(api, undefined, E2B_TEMPLATE);
       const path = '/v1/sessions/' + session.id;
-      registerRepo(server.store(session.id), 'https://github.com/octo/live', 'repo', 0);
+      registerRepo(server.store(session.id), 'https://github.com/octo/live', 'repo', '0');
 
       const message = async (text: string, mode = 'reject') => {
         const sent = await api(path + '/conversations/1/messages', 'POST', {

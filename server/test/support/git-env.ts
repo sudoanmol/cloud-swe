@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises';
 
 import { CreateSessionResponse, Session } from '@cloud-swe/protocol';
 
-import { SessionStore } from '../../src/core/session-store.ts';
+import { SessionStore } from '../../src/harness/session-store.ts';
 import { FakeGitHub } from './github-fake.ts';
 import type { Answer } from './lifecycle-rig.ts';
 import { answerTitle, modelAnswer } from './model-answer.ts';
@@ -120,7 +120,9 @@ export async function getSession(api: Api, id: string) {
 }
 
 export async function send(api: Api, sessionId: string, text: string) {
-  const sent = await api(`/v1/sessions/${sessionId}/conversations/1/messages`, 'POST', {
+  const { activeConversationId } = await getSession(api, sessionId);
+
+  const sent = await api(`/v1/sessions/${sessionId}/conversations/${activeConversationId}/messages`, 'POST', {
     operationId: crypto.randomUUID(),
     text,
   });

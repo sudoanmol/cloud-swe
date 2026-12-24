@@ -6,6 +6,7 @@ import { SESSION_TITLE_LIMIT } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { cleanTitle, TITLE_INPUT_LIMIT, titleRequest } from '../../src/sessions/title.ts';
+import { baseRepo } from '../support/fakes.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { generatedTitle, providerError, titleAnswer, titledMessage } from '../support/model-answer.ts';
 import { printed, waitFor } from '../support/rig.ts';
@@ -107,6 +108,21 @@ test(
       rig.setTitleAnswer(undefined);
     });
 
+    await t.test('a key in the first line is in neither title', async () => {
+      const held = holdTitles(rig);
+      const session = await rig.create();
+      await rig.accepted(await rig.send(session.id, `Deploy with ${key}`));
+      const answer = await waitFor(() => held[0]);
+      assert.equal((await rig.session(session.id)).title, 'Deploy with [redacted]');
+      answer();
+      await waitFor(
+        () => listed(session.id),
+        (title) => title === 'About Deploy with [redacted]',
+      );
+      await rig.settled(session.id);
+      rig.setTitleAnswer(undefined);
+    });
+
     await t.test('a rename made before the answer arrives sticks', async () => {
       const held = holdTitles(rig);
       const session = await rig.create();
@@ -168,7 +184,7 @@ test(
     await t.test('the request names the base repository for the model to leave out', async () => {
       const session = await rig.create();
 
-      rig.store(session.id).saveRepos([{ url: 'https://github.com/acme/web', path: 'web', base: true }]);
+      rig.store(session.id).saveRepos(baseRepo('https://github.com/acme/web', 'web'));
 
       const asked = rig.titleBodies.length;
       await rig.accepted(await rig.send(session.id, 'Fix the checkout page'));

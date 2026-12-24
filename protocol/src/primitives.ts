@@ -9,8 +9,7 @@ export const ToolCallId = z.string().min(1).max(256).brand<'ToolCallId'>();
 export const Timestamp = z.iso.datetime();
 export const Cursor = z.string().min(1).max(512).brand<'Cursor'>();
 
-// One conversation in a session: Pi's own conversation ID as a decimal string (the root is "1"). Pi never reuses or
-// deletes one, so it is a stable address within its session. Opaque to clients, who only compare and send it back.
+// One conversation in a session: a rewind starts another. No other in its session ever has its ID. Opaque to clients, who only compare and send it back.
 export const ConversationId = z
   .string()
   .regex(/^[A-Za-z0-9_-]{1,64}$/)
@@ -19,5 +18,4 @@ export const ConversationId = z
 // An uploaded image, named by the client before upload like an operation ID, so a retried upload is the same one.
 export const AttachmentId = z.uuid().brand<'AttachmentId'>();
 
-// Shared with the native parsers, so an oversized name never parses natively and then fails here.
 export const ToolName = z.string().min(1).max(256);

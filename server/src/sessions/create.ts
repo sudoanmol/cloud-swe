@@ -1,18 +1,16 @@
 import { type CreateSessionRequest, DEFAULT_EFFORT, type Session } from '@cloud-swe/protocol';
 
 import { configuredModel, fitsModel, nearestEffort } from '../account/models.ts';
-import { FIRST_CONVERSATION } from '../core/pi-harness.ts';
-import type { ToolHost } from '../core/tool-host.ts';
 import { type StateDb, sameRequest } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { hasEnvironment } from '../environments/environments.ts';
 import { initialRepos } from '../git/clone.ts';
+import type { ToolHost } from '../harness/tool-host.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
 import { providerConfigured } from '../sandboxes/index.ts';
 import { atCapacity, newCreation } from '../sandboxes/provision.ts';
 import { readCreation, SessionCreation, writeCreation } from '../sandboxes/store.ts';
 import type { Services } from '../services.ts';
-import { configureModel } from './pi-models.ts';
 
 type Admitted = { creation: SessionCreation; replay: boolean };
 
@@ -71,23 +69,24 @@ export async function createSession(
   return created.ok ? success({ session: created.value, replay }) : created;
 }
 
-/** Writes a new session: its model on Pi's first conversation, then its row with the repository, in one write. */
-export async function setUpSession(host: ToolHost, creation: SessionCreation): Promise<void> {
-  // Pi makes its first conversation only when asked, and keeps it when a crash loses what came after.
-  await configureModel(await host.harness.root(), creation.model);
+/** Writes a new session with its empty conversation and its repository, as one write. */
+export function setUpSession({ store, transcript }: ToolHost, creation: SessionCreation) {
   const { repo, environment } = creation.request;
 
-  host.store.createSession(
-    {
-      id: creation.sessionId,
-      runtime: { conversationId: FIRST_CONVERSATION },
-      workspace: { id: creation.workspaceId },
-      environment: environment ?? null,
-      title: null,
-      titleFrom: null,
-      archivedAt: null,
-      createdAt: creation.createdAt,
-    },
-    initialRepos(repo),
-  );
+  const session = {
+    id: creation.sessionId,
+    // Until the conversation exists, which needs the session's row first.
+    conversationId: 0,
+    workspace: { id: creation.workspaceId },
+    environment: environment ?? null,
+    title: null,
+    titleFrom: null,
+    archivedAt: null,
+    createdAt: creation.createdAt,
+  };
+
+  store.transaction(() => {
+    store.createSession(session, initialRepos(repo));
+    store.saveSession({ ...session, conversationId: transcript.createConversation(creation.model) });
+  });
 }

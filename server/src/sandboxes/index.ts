@@ -119,5 +119,8 @@ export function openSandbox(
   };
 }
 
+/** Where a path the model wrote is in a sandbox. Its home folder is the one that commands start in. */
+export const sandboxPath = (root: string, path: string) => posix.resolve(root, path.replace(/^~(?=\/|$)/, '.'));
+
 /** Where the server keeps a file of its own in a sandbox. */
 export const platformPath = (root: string, name: string) => posix.join(root, '.cloud-swe', name);

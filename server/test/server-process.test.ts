@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readlinkSync, statSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +9,6 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { CreateSessionResponse, Session } from '@cloud-swe/protocol';
 
 import { StateDb } from '../src/db/state.ts';
-import { piFile } from '../src/sessions/session-host.ts';
 import { answerTitle, modelAnswer } from './support/model-answer.ts';
 import { type Call, callApi, headers, model, runEnded, waitFor } from './support/rig.ts';
 import { sandboxFetch, sandboxLedger } from './support/sandbox-reader.ts';
@@ -122,6 +121,10 @@ async function processRig() {
     /** Whether the next start opens the session, as the server stored it. */
     awake: (id: string) =>
       db?.sql.query<{ awake: number }, [string]>('SELECT awake FROM sessions WHERE id = ?').get(id)?.awake === 1,
+    /** How many entries of the session's transcript are stored. */
+    entries: (id: string) =>
+      db?.sql.query<{ count: number }, [string]>('SELECT count(*) AS count FROM entries WHERE session_id = ?').get(id)
+        ?.count,
     async create() {
       const response = await api('/v1/sessions', 'POST', { operationId: crypto.randomUUID(), template: 'base', model });
       assert.equal(response.status, 201, await response.clone().text());
@@ -132,7 +135,8 @@ async function processRig() {
     async send(id: string) {
       const before = asked.length;
       const message = { operationId: crypto.randomUUID(), text: 'Go' };
-      const response = await api(`/v1/sessions/${id}/conversations/1/messages`, 'POST', message);
+      const { activeConversationId } = await session(id);
+      const response = await api(`/v1/sessions/${id}/conversations/${activeConversationId}/messages`, 'POST', message);
       assert.equal(response.status, 202, await response.clone().text());
 
       return waitFor(() => asked[before]);
@@ -158,32 +162,28 @@ async function stopped(child: Bun.Subprocess, signal: 'SIGTERM' | 'SIGINT') {
   return performance.now() - asked;
 }
 
-/** The files a process has open. */
-const openFiles = (pid: number) =>
-  readdirSync(`/proc/${pid}/fd`).flatMap((fd) => {
-    try {
-      return [readlinkSync(`/proc/${pid}/fd/${fd}`)];
-    } catch {
-      return [];
-    }
-  });
-
 test('a stopped server ends its streams and exits, and the next one takes up its unfinished work with no request from a client', async () => {
   await using rig = await processRig();
 
   const server = await rig.first({ KEEPALIVE_INTERVAL_SECONDS: '1' });
   const [{ id: idle }, { id: busy }, { id: expired }] = [await rig.create(), await rig.create(), await rig.create()];
-  (await rig.send(idle)).answer();
-  await rig.settled(idle);
-  await waitFor(() => !rig.awake(idle), Boolean);
+
+  for (const id of [idle, expired]) {
+    (await rig.send(id)).answer();
+    await rig.settled(id);
+    await waitFor(() => !rig.awake(id), Boolean);
+  }
+
   assert.equal((await rig.api(`/v1/sessions/${expired}/archive`, 'POST', {})).status, 200);
   await rig.send(busy);
-  const stream = (await rig.api(`/v1/sessions/${busy}/conversations/1/events`)).body?.getReader();
+  const { activeConversationId } = await rig.session(busy);
+  const events = await rig.api(`/v1/sessions/${busy}/conversations/${activeConversationId}/events`);
+  const stream = events.body?.getReader();
   assert.equal((await stream?.read())?.done, false);
 
-  // The databases, their logs and the chats hold everything the user said.
+  // The database and its log hold everything the user said.
   const written = readdirSync(rig.dataDir, { recursive: true }).map(String);
-  assert.ok(written.includes('state.db') && written.includes(`sessions/${busy}.db`), written.join());
+  assert.ok(written.includes('state.db'), written.join());
 
   for (const path of ['', ...written])
     assert.equal(statSync(join(rig.dataDir, path)).mode & 0o077, 0, `${path || 'the folder'} is private`);
@@ -192,14 +192,11 @@ test('a stopped server ends its streams and exits, and the next one takes up its
   assert.ok(took < 10_000, `it took ${took} ms`);
   // Its last frames, then its end rather than a broken connection.
   while (!(await stream?.read())?.done);
-  assert.ok(existsSync(piFile(rig.dataDir, expired)));
+  assert.equal(rig.entries(expired), 2);
 
   const next = rig.spawn({ ARCHIVE_RETENTION_DAYS: '0.0000001' });
   const resumed = await waitFor(() => rig.asked.find(({ pid }) => pid === next.pid));
-  await waitFor(() => !existsSync(piFile(rig.dataDir, expired)), Boolean);
-  const files = openFiles(next.pid);
-  assert.ok(files.includes(piFile(rig.dataDir, busy)));
-  assert.ok(!files.includes(piFile(rig.dataDir, idle)), 'a chat with nothing to do stays closed');
+  await waitFor(() => rig.entries(expired) === 0, Boolean);
 
   resumed.answer();
   assert.equal((await rig.settled(busy)).run.kind, 'completed');
@@ -260,7 +257,7 @@ test('a request waits as long as its sandbox takes to start', { timeout: 60_000 
   }
 });
 
-test('a stop waits ten seconds for sandboxes that never answer, and no time for a stuck script', async () => {
+test('a stop waits ten seconds for sandboxes that never answer', async () => {
   await using rig = await processRig();
   const listed = Promise.withResolvers<void>();
   const resuming = Promise.withResolvers<void>();
@@ -280,12 +277,9 @@ test('a stop waits ten seconds for sandboxes that never answer, and no time for 
     return asleep && method === 'GET' && !action ? Response.json({ state: 'stopped' }) : undefined;
   });
 
-  const server = await rig.first({ SCRIPT_COMPUTE_MS: '200', KEEPALIVE_INTERVAL_SECONDS: '1' });
+  const server = await rig.first({ KEEPALIVE_INTERVAL_SECONDS: '1' });
   const { id } = await rig.create();
-  // One search that takes QuickJS far longer than the test. The run goes on past its limit, but its thread stays.
-  const code = `'a'.repeat(4e6).indexOf('a'.repeat(2e6) + 'b')`;
-  (await rig.send(id)).answer([{ id: 'stuck', name: 'codemode', arguments: { code } }]);
-  await waitFor(() => rig.asked[1]);
+  await rig.send(id);
   asleep = true;
   await Promise.all([listed.promise, resuming.promise]);
   const took = await stopped(server, 'SIGINT');

@@ -50,7 +50,6 @@ const ToolImage = z.strictObject({ attachmentId: AttachmentId, mediaType: ImageM
 export const ToolActivity = z.strictObject({
   toolCallId: ToolCallId,
   parentToolCallId: ToolCallId.nullable().default(null),
-  taskId: z.string().min(1).nullable().default(null),
   name: ToolName,
   arguments: z.record(z.string(), z.json()).nullable(),
   outcome: ToolOutcome,
@@ -63,20 +62,28 @@ export const ToolActivity = z.strictObject({
 export type ToolActivity = z.infer<typeof ToolActivity>;
 
 // How a message the person sent reached the agent, on its user message entry. `operationId` is the request's that sent
-// it. `steered` is true when Pi took it into a run that was already going, after a tool round; false when it started a
-// run of its own: sent to an idle chat (whatever its mode), queued behind a run (`followUp`), or a steer the run ended
-// before reading. Absent on the agent's messages, on messages the server writes (a question's answer, a secret
-// request's outcome), and on messages stored before 2026-12-12, whose way in is not known.
+// it. `steered` is true when it joined a run that was already going, before that run's next model request; false when it
+// started a run of its own: sent to an idle chat (whatever its mode), queued behind a run (`followUp`), or a steer the
+// run ended before reading. Absent on the agent's messages and on messages the server writes (a question's answer, a
+// secret request's outcome).
 export const SentMessage = z.strictObject({ operationId: OperationId, steered: z.boolean() });
 
 export type SentMessage = z.infer<typeof SentMessage>;
 
-const entryFields = { id: EntryId, createdAt: Timestamp, native: z.json().optional() };
+// Why a conversation was summarised: asked for by hand, near the model's limit, or refused by the model as too long.
+export const CompactionReason = z.enum(['manual', 'threshold', 'overflow']);
+
+export type CompactionReason = z.infer<typeof CompactionReason>;
+
+const entryFields = { id: EntryId, createdAt: Timestamp };
 
 // A committed transcript entry. Its ID is stable, but its projection is not: a tool entry's outcome can change (an
 // uncertain remote command resolves), so a client replaces an entry it holds when the same ID arrives again.
 export const Entry = z.discriminatedUnion('kind', [
-  z.strictObject({ ...entryFields, kind: z.literal('native'), nativeKind: z.string().min(1), payload: z.json() }),
+  // From here on the model sees a summary of what came before. Nothing before it is removed.
+  z.strictObject({ ...entryFields, kind: z.literal('compaction') }),
+  // Context the server wrote for the model, such as what a rewind kept. It has nothing to show.
+  z.strictObject({ ...entryFields, kind: z.literal('notice') }),
   z.strictObject({
     ...entryFields,
     kind: z.literal('message'),
@@ -106,7 +113,7 @@ export const HistoryResponse = z.strictObject({
 });
 
 /**
- * What is happening now and not yet committed: the assistant message Pi is streaming (null between messages) and the
+ * What is happening now and not yet committed: the assistant message being streamed (null between messages) and the
  * running tools. It is provisional: each `live` value replaces the previous one whole, and once the message commits
  * it arrives as an entry and leaves `message`. That entry's `createdAt` is the message's own, when it started, so a
  * client can tell that the two are one message.

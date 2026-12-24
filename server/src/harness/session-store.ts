@@ -1,10 +1,9 @@
 import {
-  SessionTitle,
-  sessionTitle,
   AttachmentId,
   MessageMode,
   OperationId,
   PENDING_INPUTS_LIMIT,
+  SessionTitle,
   RunId,
   SessionId,
   Timestamp,
@@ -14,12 +13,14 @@ import { EnvironmentName } from '@cloud-swe/protocol/environments';
 import { z } from 'zod';
 
 import { decode, encode, type StateDb } from '../db/state.ts';
+import { noUsage } from './store.ts';
 
 export const StoredSession = z.object({
   id: SessionId,
-  // The active Pi conversation, `Session.activeConversationId`: the root until a rewind makes its fork active.
-  // `rewoundAt` is the time of the last rewind, which counts as activity; absent on a session never rewound.
-  runtime: z.object({ conversationId: z.string(), rewoundAt: Timestamp.optional() }),
+  // The conversation messages go to, `Session.activeConversationId`: a rewind makes another.
+  conversationId: z.int(),
+  // The time of the last rewind, which counts as activity; absent on a session never rewound.
+  rewoundAt: Timestamp.optional(),
   workspace: z.object({ id: WorkspaceId }),
   environment: EnvironmentName.nullable(),
   title: z.string().nullable(),
@@ -33,16 +34,16 @@ export const StoredSession = z.object({
 
 export type StoredSession = z.infer<typeof StoredSession>;
 
-// One element of the session's repository list. `cloning` is the Pi task of the git_clone call that registered it, until
-// that call ends: a replay of it then knows the registration is its own.
-export const StoredRepo = z.object({
-  url: z.string(),
-  path: z.string(),
-  base: z.boolean(),
-  cloning: z.int().optional(),
-});
+// `cloning` names the git_clone call that registered it, until that call ends: when it runs again it then knows the
+// registration is its own.
+export const StoredRepo = z.object({ url: z.string(), path: z.string(), cloning: z.string().optional() });
 
 export type StoredRepo = z.infer<typeof StoredRepo>;
+
+/** A session's registered repositories, and the URL of the one that is its base. */
+const StoredRepos = z.object({ baseUrl: z.string().nullable(), repos: z.array(StoredRepo).max(50) });
+
+export type StoredRepos = z.infer<typeof StoredRepos>;
 
 // What the list shows of a session beyond its own record: the state of its run, how many requests wait on the user, the
 // start of its newest message and the time of its last activity. `run` is a `Session['run']`.
@@ -57,44 +58,19 @@ export type StoredActivity = z.infer<typeof StoredActivity>;
 
 export const NOTICE_LIMIT = 4000;
 
-const MessageReceipt = z.object({
-  operationId: OperationId,
-  sessionId: SessionId,
-  conversationId: z.string(),
-  runId: RunId,
-  action: z.literal('submit_message'),
-  status: z.literal('accepted'),
-  acceptedAt: Timestamp,
-});
-
 const Attachments = z.array(AttachmentId).optional();
-
-// Receipt identity is reserved before Pi dispatch, but returned only after native admission.
-export const MessageOperation = z.object({
-  // The session's model is not kept here: it can change between messages, so a retry is matched by its request alone.
-  request: z.object({ operationId: OperationId, mode: MessageMode, text: z.string(), attachments: Attachments }),
-  receipt: MessageReceipt,
-  state: z.enum(['prepared', 'accepted']),
-  // Server-written context for the model, delivered as its own transcript entry before this message. Never part of
-  // `request`, so operation identity and receipts stay based on what the client sent.
-  notice: z.string().min(1).max(NOTICE_LIMIT).optional(),
-  // Written by the server (a question answer or a secret request's outcome), not typed by the user, so a cancellation
-  // never hands it back to the editor.
-  system: z.literal(true).optional(),
-  // The attachments this message first marked sent. Kept with the intent, since a retry finds them marked already and
-  // could not tell they are its own: a refusal on any attempt hands exactly these back to the unsent uploads.
-  marked: Attachments,
-});
-
-export type MessageOperation = z.infer<typeof MessageOperation>;
 
 export const CancelOperation = z.object({
   request: z.object({ operationId: OperationId, runId: RunId }),
   messageOperationIds: z.array(OperationId).min(1).max(PENDING_INPUTS_LIMIT),
-  // Queued server-written messages the cancellation withdraws. Their text is kept as a notice for the model.
-  withdrawnSystemIds: z.array(OperationId).max(PENDING_INPUTS_LIMIT),
-  receipt: MessageReceipt.extend({
+  receipt: z.object({
+    operationId: OperationId,
+    sessionId: SessionId,
+    conversationId: z.string(),
+    runId: RunId,
     action: z.literal('cancel_run'),
+    status: z.literal('accepted'),
+    acceptedAt: Timestamp,
     restoredMessages: z.array(
       z.object({ operationId: OperationId, mode: MessageMode, text: z.string(), attachments: Attachments }),
     ),
@@ -119,10 +95,8 @@ export const RewindOperation = z.object({
 });
 
 export type RewindOperation = z.infer<typeof RewindOperation>;
-type OperationKind = 'message' | 'cancel' | 'rewind';
+type OperationKind = 'cancel' | 'rewind';
 type Column = 'record' | 'repos' | 'activity' | 'sandbox_sync' | 'pending_notice';
-
-const Repos = z.array(StoredRepo).max(50);
 
 /** The session archived, keeping the first time on a repeat, or unarchived. */
 const withArchive = (session: StoredSession, archived: boolean): StoredSession => ({
@@ -174,12 +148,19 @@ export class SessionStore {
   }
 
   /** The session's first write: from here on it exists, is listed, and has the repository it was created with. */
-  createSession(session: z.input<typeof StoredSession>, repos: StoredRepo[]) {
+  createSession(session: z.input<typeof StoredSession>, repos: StoredRepos) {
     const activity = { preview: null, run: { kind: 'idle' }, openRequests: 0, updatedAt: session.createdAt };
 
     this.db.sql
-      .query('INSERT INTO sessions (id, record, repos, activity) VALUES (?, ?, ?, ?)')
-      .run(this.id, encode(StoredSession, session), encode(Repos, repos), encode(StoredActivity, activity));
+      .query('INSERT INTO sessions (id, record, repos, home_repo, activity, usage_json) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(
+        this.id,
+        encode(StoredSession, session),
+        encode(StoredRepos, repos),
+        repos.baseUrl,
+        encode(StoredActivity, activity),
+        JSON.stringify(noUsage()),
+      );
   }
 
   saveSession(session: z.input<typeof StoredSession>) {
@@ -216,15 +197,15 @@ export class SessionStore {
     });
   }
 
-  repos(): StoredRepo[] {
-    return decode(Repos, this.column('repos') ?? '[]');
+  repos(): StoredRepos {
+    return decode(StoredRepos, this.column('repos') ?? '{"baseUrl":null,"repos":[]}');
   }
 
-  saveRepos(repos: StoredRepo[]) {
-    this.setColumn('repos', encode(Repos, repos));
+  saveRepos(repos: StoredRepos) {
+    this.setColumn('repos', encode(StoredRepos, repos));
   }
 
-  /** What the list row shows from Pi, as sessions/projection.ts last saved it. */
+  /** What the list row shows, as sessions/projection.ts last saved it. */
   activity(): StoredActivity {
     return decode(StoredActivity, this.column('activity') ?? 'null');
   }
@@ -233,7 +214,7 @@ export class SessionStore {
     this.setColumn('activity', encode(StoredActivity, activity));
   }
 
-  /** Whether Pi may have work, for a restarted server to go on with. */
+  /** Whether there may be work left, for a restarted server to go on with. */
   setAwake(awake: boolean) {
     this.db.sql.query('UPDATE sessions SET awake = ? WHERE id = ?').run(awake, this.id);
   }
@@ -247,9 +228,24 @@ export class SessionStore {
     this.setColumn('sandbox_sync', json);
   }
 
-  /** A notice for the next admitted message, set when the session's sandbox is replaced. */
-  notice(): string | undefined {
-    return this.column('pending_notice') ?? undefined;
+  /** Takes the notice for the next message, set when the session's sandbox is replaced. */
+  takeNotice(): string | null {
+    const notice = this.column('pending_notice') ?? null;
+    if (notice !== null) this.setColumn('pending_notice', null);
+
+    return notice;
+  }
+
+  /**
+   * What a new message does to the session: it wakes it and takes it out of the archive. The person's first one also gives
+   * it `title` for now, and is the one a model titles.
+   */
+  messageAdmitted({ operationId, title, system }: { operationId: string; title: string; system: boolean }) {
+    const session = withArchive(this.requireSession(), false);
+    const isFirst = !system && session.title === null;
+    const titled = { title: title || null, titleFrom: OperationId.parse(operationId) };
+    this.saveSession(isFirst ? { ...session, ...titled } : session);
+    this.setAwake(true);
   }
 
   /** Binds the session to its replacement sandbox and queues the notice, as one write. */
@@ -274,116 +270,40 @@ export class SessionStore {
     );
   }
 
-  private currentOperation<S extends z.ZodType>(
-    schema: S,
-    kind: OperationKind,
-    conversationId: string,
-  ): z.output<S> | undefined {
-    return this.db.record(
-      schema,
-      `SELECT record FROM operations WHERE session_id = ? AND kind = ? AND conversation_id = ?
-       ORDER BY seq DESC LIMIT 1`,
-      this.id,
-      kind,
-      conversationId,
-    );
-  }
-
   /** Writes an operation, or its newer state: a rewrite keeps its place in the order. */
-  private putOperation(
-    kind: OperationKind,
-    { request, receipt }: { request: { operationId: string }; receipt: { conversationId: string } },
-    record: string,
-  ) {
+  private putOperation(kind: OperationKind, conversation: number, id: string, record: string) {
     this.db.sql
       .query(
         `INSERT INTO operations (session_id, id, kind, conversation_id, record) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (session_id, id) DO UPDATE SET record = excluded.record WHERE kind = excluded.kind`,
       )
-      .run(this.id, request.operationId, kind, receipt.conversationId, record);
+      .run(this.id, id, kind, conversation, record);
   }
 
-  /** What the operation ID already names in this session, if anything. */
+  /** What the operation ID names in this session besides a message, if anything. */
   operationKind(id: string): OperationKind | undefined {
     return this.db.sql
       .query<{ kind: OperationKind }, [string, string]>('SELECT kind FROM operations WHERE session_id = ? AND id = ?')
       .get(this.id, id)?.kind;
   }
 
-  message(id: string): MessageOperation | undefined {
-    return this.operation(MessageOperation, 'message', id);
-  }
-
-  requireMessage(id: string): MessageOperation {
-    const operation = this.message(id);
-
-    if (!operation) throw new Error('Missing message');
-
-    return operation;
-  }
-
-  /** The conversation's newest admitted message. */
-  currentMessage(conversationId: string): MessageOperation | undefined {
-    return this.currentOperation(MessageOperation, 'message', conversationId);
-  }
-
-  private saveMessage(operation: MessageOperation) {
-    this.putOperation('message', operation, encode(MessageOperation, operation));
-  }
-
-  /**
-   * Records a message's intent before Pi has it, which makes it its conversation's current one and the session awake. A
-   * pending notice moves into the intent. A new message unarchives the session, so an archived one holds no message
-   * admitted since.
-   */
-  admitMessage(operation: MessageOperation) {
-    this.transaction(() => {
-      this.saveMessage(operation);
-      this.setAwake(true);
-
-      if (operation.notice) this.setColumn('pending_notice', null);
-      const session = this.requireSession();
-
-      if (session.archivedAt !== null) this.saveSession(withArchive(session, false));
-    });
-  }
-
-  /**
-   * Confirms an admitted intent. The first user message gives a session that has no title yet its provisional title,
-   * that message's first line, and marks the message as the one a model titles.
-   */
-  acceptMessage(operation: MessageOperation) {
-    if (operation.state === 'accepted') return;
-
-    this.transaction(() => {
-      this.saveMessage({ ...operation, state: 'accepted' });
-
-      if (operation.system) return;
-      const session = this.requireSession();
-
-      if (session.title !== null) return;
-      const titleFrom = operation.request.operationId;
-      const title = sessionTitle(operation.request.text);
-      this.saveSession({ ...session, title: title || null, titleFrom });
-    });
-  }
-
-  /** Takes back a refused message, so its conversation's current one is the message before it again. */
-  withdrawMessage(id: string) {
-    this.db.sql.query("DELETE FROM operations WHERE session_id = ? AND id = ? AND kind = 'message'").run(this.id, id);
-  }
-
   cancellation(id: string): CancelOperation | undefined {
     return this.operation(CancelOperation, 'cancel', id);
   }
 
-  /** The conversation's newest admitted cancellation. */
-  currentCancellation(conversationId: string): CancelOperation | undefined {
-    return this.currentOperation(CancelOperation, 'cancel', conversationId);
+  /** The conversation's newest cancellation. */
+  currentCancellation(conversation: number): CancelOperation | undefined {
+    return this.db.record(
+      CancelOperation,
+      `SELECT record FROM operations WHERE session_id = ? AND kind = 'cancel' AND conversation_id = ?
+       ORDER BY seq DESC LIMIT 1`,
+      this.id,
+      conversation,
+    );
   }
 
-  saveCancellation(operation: CancelOperation) {
-    this.putOperation('cancel', operation, encode(CancelOperation, operation));
+  saveCancellation(conversation: number, operation: CancelOperation) {
+    this.putOperation('cancel', conversation, operation.request.operationId, encode(CancelOperation, operation));
   }
 
   rewind(id: string): RewindOperation | undefined {
@@ -391,7 +311,7 @@ export class SessionStore {
   }
 
   /** Called inside the transaction that moves the session to the fork, so a receipt exists exactly when the move does. */
-  saveRewind(operation: RewindOperation) {
-    this.putOperation('rewind', operation, encode(RewindOperation, operation));
+  saveRewind(conversation: number, operation: RewindOperation) {
+    this.putOperation('rewind', conversation, operation.request.operationId, encode(RewindOperation, operation));
   }
 }

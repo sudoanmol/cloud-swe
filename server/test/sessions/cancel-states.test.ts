@@ -87,12 +87,15 @@ test('until a command is known to have stopped, its cancel stays unconfirmed and
   await rig.run(id, 'Now it is taken');
 });
 
-test('while a command left behind by a script may still run, nothing new starts or writes in the sandbox beside it', async () => {
+test('while a command nobody can account for may still run, nothing new starts or writes in the sandbox beside it', async () => {
   await using rig = await lifecycleRig(FAST);
   let unreachable = true;
 
-  rig.setIntercept(({ path, body }) =>
-    unreachable && path.endsWith('/file') && body.includes('.cancel') ? new Response('no', { status: 503 }) : undefined,
+  // Once the command runs, the sandbox's files can't be reached.
+  rig.setIntercept(({ path }) =>
+    unreachable && rig.dispatches().length > 0 && path.endsWith('/file')
+      ? new Response('no', { status: 503 })
+      : undefined,
   );
 
   const calls: Call[] = [
@@ -103,16 +106,14 @@ test('while a command left behind by a script may still run, nothing new starts 
     { id: 'git_clone', name: 'git_clone', arguments: { url: 'https://github.com/owner/repo' } },
   ];
 
-  // The script returns while its first command runs, and that command can't be told to stop.
-  const code = "tools.bash({ command: 'sleep 30' }); await tools.bash({ command: 'sleep 0.5' }); return 'left';";
-
-  const steps = [[{ id: 'script', name: 'codemode', arguments: { code } }], calls];
+  // A command with a time limit is given up on some seconds after it.
+  const steps = [[{ id: 'lost', name: 'bash', arguments: { command: 'sleep 30', timeout: 1 } }], calls];
   rig.setAnswer(() => modelAnswer(model.id, steps.shift()));
 
   const { id } = await rig.create();
   await rig.accepted(await rig.send(id, 'Go'));
   const body = await waitFor(() => rig.bodies[2]);
-  const refused = toolResults(body).filter(({ callId }) => callId !== 'script');
+  const refused = toolResults(body).filter(({ callId }) => callId !== 'lost');
   assert.equal(refused.length, calls.length);
 
   for (const { callId, isError, output } of refused) {

@@ -125,7 +125,6 @@ test('a message with images reaches the model with their bytes, every client see
   const historyText = await historyResponse.text();
   const history = HistoryResponse.parse(JSON.parse(historyText));
   assert.deepEqual(userOf(history.entries), blocks);
-  assert.ok(userMessage(history.entries)?.native, 'history still carries the native record');
 
   for (const { id, bytes } of images) await assertDownloads(rig, session.id, id, bytes);
   await assertDownloads(rig, session.id, ids[0] ?? '', original, true);

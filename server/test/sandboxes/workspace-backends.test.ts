@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 
 import { WorkspaceId } from '@cloud-swe/protocol';
-import { FileError } from '@earendil-works/pi-durable/env';
 import {
   AuthenticationError,
   FileNotFoundError,
@@ -13,7 +12,7 @@ import {
 } from 'e2b';
 
 import { inspectWorkspace, listSandboxes, openSandbox, provisionWorkspace } from '../../src/sandboxes/index.ts';
-import type { ProviderEnv } from '../../src/sandboxes/provider.ts';
+import { FileError, type ProviderEnv } from '../../src/sandboxes/provider.ts';
 import { SessionCreation } from '../../src/sandboxes/store.ts';
 import { run } from '../support/sandbox-live.ts';
 

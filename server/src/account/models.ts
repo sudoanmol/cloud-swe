@@ -9,8 +9,8 @@ import type { Hono } from 'hono';
 import type { Env } from '../env.ts';
 import type { Services } from '../services.ts';
 
-// Every request carries the whole conversation, so Pi compacts against this instead of a larger catalog window. It is the
-// size Claude Code compacts its own 1M models at; an OpenAI model's 272K window is already under it.
+// Every request carries the whole conversation, so the harness compacts against this instead of a larger catalog window.
+// It is the size Claude Code compacts its own 1M models at; an OpenAI model's 272K window is already under it.
 const USABLE_CONTEXT_TOKENS = 400_000;
 
 /** A provider with each of its models changed by `change`. */
@@ -42,11 +42,11 @@ export const PROVIDERS = {
   openai: withModels(openaiProvider(), capped),
 } satisfies Record<ModelProvider, Provider>;
 
-/** An allowlisted model. Throws for an ID Pi's catalog lacks, which only a wrong allowlist can cause. */
+/** An allowlisted model. Throws for an ID pi-ai's catalog lacks, which only a wrong allowlist can cause. */
 function requireModel(provider: ModelProvider, id: string): Model<Api> {
   const model: Model<Api> | undefined = PROVIDERS[provider].getModels().find((listed) => listed.id === id);
 
-  if (!model) throw new Error(`Pi's catalog has no ${provider} model ${id}`);
+  if (!model) throw new Error(`pi-ai's catalog has no ${provider} model ${id}`);
 
   return model;
 }

@@ -1,6 +1,6 @@
-import type { SessionStore } from '../core/session-store.ts';
 import { promptView } from '../environments/environments.ts';
 import { branchSuffix } from '../git/repos.ts';
+import type { SessionStore } from '../harness/session-store.ts';
 import environmentNotes from './environment.md' with { type: 'text' };
 import system from './system.md' with { type: 'text' };
 import title from './title.md' with { type: 'text' };
@@ -44,11 +44,17 @@ function environmentSection(store: SessionStore): string | undefined {
   ].join('\n');
 }
 
-/** Both are re-rendered before each request, so an edit to the session's environment shows on the next one. */
-export const promptSections = (store: SessionStore) => [
-  { key: 'cloud-swe', render: () => system.trim().replaceAll('{{SESSION_SHORT_ID}}', branchSuffix(store.id)) },
-  { key: 'environment', render: () => environmentSection(store) },
-];
+const section = (name: string, text: string) => `<${name}>\n${text}\n</${name}>`;
+
+/** What each request to the model starts with. It is written afresh, so a change to the environment shows on the next. */
+export function systemPrompt(store: SessionStore): string {
+  const environment = environmentSection(store);
+
+  return [
+    section('cloud-swe', system.trim().replaceAll('{{SESSION_SHORT_ID}}', branchSuffix(store.id))),
+    ...(environment === undefined ? [] : [section('environment', environment)]),
+  ].join('\n\n');
+}
 
 /** The system prompt of the request that titles a session from its first message (`writeTitle` in `server/src/sessions/title.ts`). */
 export const titlePrompt = title.trim();

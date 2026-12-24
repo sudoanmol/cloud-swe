@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readlinkSync } from 'node:fs';
-import { join } from 'node:path';
 import test from 'node:test';
 
 import { CreateSessionResponse } from '@cloud-swe/protocol';
@@ -90,76 +88,26 @@ test('a sweep every hour deletes expired sessions, then their sandboxes, and one
   }
 });
 
-test('a chat file closes after ten minutes without use, never under a stream, and opens again on use', async () => {
-  const timers = heldTimers();
-  await using rig = await lifecycleRig({ KEEPALIVE_INTERVAL_SECONDS: '1' });
-
-  try {
-    const { id } = await rig.create();
-
-    const open = () =>
-      readdirSync('/proc/self/fd').some((fd) => {
-        try {
-          return readlinkSync(join('/proc/self/fd', fd)).endsWith(`${id}.db`);
-        } catch {
-          return false;
-        }
-      });
-
-    const idle = () => timers.end(10 * 60 * 1000);
-    const stream = await rig.events(id);
-    await stream.next();
-    await waitFor(idle, Boolean);
-    // The next wait begins once the job has found the file in use.
-    await waitFor(idle, Boolean);
-    assert.equal(open(), true, 'the stream keeps it open');
-    await rig.accepted(await rig.send(id, 'Hello'));
-    await stream.until(({ session }) => session.run.kind === 'completed');
-
-    const said = await rig.history(id);
-    await stream.close();
-    await waitFor(() => (idle(), !open()), Boolean);
-    assert.deepEqual(await rig.history(id), said);
-    assert.equal(open(), true);
-  } finally {
-    timers.restore();
-  }
-});
-
-test('a list row that could not be saved is saved half a minute later, or when the chat opens after a crash', async () => {
-  const timers = heldTimers();
+test('a list row that could not be saved is saved with the next change, or at the start after a crash', async () => {
   await using rig = await lifecycleRig();
+  const { id } = await rig.create();
+  const allow = refuse(rig, 'UPDATE OF activity');
+  await printed(async () => void (await rig.run(id, 'Hello')), /Session list row not saved/);
+  allow();
+  await rig.update(id, { title: 'Named' });
+  const saved = await rig.row(id);
+  assert.deepEqual([saved?.run.kind, saved?.preview], ['completed', 'Test answer']);
 
-  try {
-    const { id } = await rig.create();
-    const allow = refuse(rig, 'UPDATE OF activity');
+  // As a crash between the end of a run and the save of its row leaves them.
+  const store = rig.store(id);
+  store.saveActivity({ ...store.activity(), run: { kind: 'running', runId: crypto.randomUUID() } });
+  store.setAwake(true);
+  await rig.restart();
 
-    const output = await printed(async () => {
-      await rig.run(id, 'Hello');
-    }, /Job activity failed/);
-
-    assert.match(output, /Job activity failed/);
-    allow();
-    await waitFor(() => timers.end(30_000), Boolean);
-    const saved = await waitFor(
-      () => rig.row(id),
-      (summary) => summary?.run.kind === 'completed',
-    );
-    assert.equal(saved?.preview, 'Test answer');
-
-    // As a crash between the end of the run and the save leaves it.
-    const lost = { ...rig.store(id).activity(), run: { kind: 'running', runId: crypto.randomUUID() } as const };
-    rig.store(id).saveActivity(lost);
-    await rig.restart();
-    assert.equal((await rig.row(id))?.run.kind, 'running');
-    await rig.snapshot(id);
-    await waitFor(
-      () => rig.row(id),
-      (summary) => summary?.run.kind === 'completed',
-    );
-  } finally {
-    timers.restore();
-  }
+  await waitFor(
+    () => rig.row(id),
+    (summary) => summary?.run.kind === 'completed',
+  );
 });
 
 test('a list row previews at most 200 characters of the newest message, and never half an emoji', async () => {

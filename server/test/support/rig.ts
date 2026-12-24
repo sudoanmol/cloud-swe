@@ -116,7 +116,7 @@ export async function waitFor<T>(
 }
 
 /**
- * Everything the databases under `dataDir` hold, as text: each table of the main one and of each session's. A blob is
+ * Everything the databases under `dataDir` hold, as text: each table of each one. A blob is
  * read as Latin-1, which finds any plain text in it.
  */
 export async function storedText(dataDir: string): Promise<string> {

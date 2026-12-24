@@ -155,10 +155,6 @@ const API_ERRORS = {
     status: 503,
     message: 'Add your {provider} API key in Settings, then try again.',
   },
-  message_unconfirmed: {
-    status: 503,
-    message: "We couldn't confirm your message was received. Try again; it won't be sent twice.",
-  },
   cancel_unconfirmed: { status: 503, message: "We couldn't confirm the work was stopped. Try cancelling again." },
   internal_error: { status: 500, message: 'Something went wrong on our side. Try again in a moment.' },
 } satisfies Record<ApiErrorCode, { status: ContentfulStatusCode; message: string }>;

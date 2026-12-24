@@ -3,13 +3,8 @@ import test from 'node:test';
 
 import { ApiError } from '@cloud-swe/protocol';
 import { FileContent } from '@cloud-swe/protocol/files';
-import { createModels } from '@earendil-works/pi-ai/models';
-import { createRegistry } from '@earendil-works/pi-durable';
 import { Sandbox } from 'e2b';
 
-import { LocalPiHarness } from '../../src/core/pi-harness.ts';
-import { configureModel } from '../../src/sessions/pi-models.ts';
-import { piFile } from '../../src/sessions/session-host.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { type Json, printed, refusal } from '../support/rig.ts';
 
@@ -95,15 +90,10 @@ test('requests the server can not serve are refused with a status and a code tha
   });
 
   await t.test('a chat whose model has left the catalog is 400 unknown_model', async () => {
-    await rig.restart(async () => {
-      const pi = new LocalPiHarness(piFile(rig.dataDir, session.id), () => ({
-        models: createModels(),
-        registry: createRegistry(),
-      }));
-
-      await configureModel(await pi.root(), { ...session.model, id: 'claude-that-was' });
-      await pi.close();
-    });
+    rig
+      .services()
+      .db.sql.query("UPDATE conversations SET model_id = 'claude-that-was' WHERE session_id = ?")
+      .run(session.id);
     assert.deepEqual(await refusal(await rig.send(session.id, 'Hello')), { status: 400, code: 'unknown_model' });
   });
 });

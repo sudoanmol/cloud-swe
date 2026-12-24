@@ -126,7 +126,7 @@ nonisolated struct ComposerContext: Equatable, Sendable {
     var activeRun: RunID?
     /// True once a stop was asked for and the run hasn't ended yet.
     var isStopping = false
-    /// A message's admission is still being settled (`uncertain`), which the server finishes on the next message.
+    /// The server is still checking what a stopped command did (`uncertain`), and takes no message until it knows.
     var isSettling = false
     /// The messages waiting for the model (`Session.pending`).
     var pending: [PendingInput] = []

@@ -336,13 +336,13 @@ test('todos reach clients live and survive a restart and compaction', async () =
   const compact = await rig.api(`${rig.conversation(session.id)}/compact`, {});
   assert.equal(compact.status, 202, await compact.clone().text());
 
-  // Idle with no failure is also the state before a compaction starts, so wait for Pi's summary marker too.
+  // Idle with no failure is also the state before a compaction starts, so wait for the summary's marker too.
   const compacted = await waitFor(
     () => rig.snapshot(session.id),
     ({ session: current, history }) =>
       current.compaction === null &&
       current.compactionFailure === null &&
-      history.entries.some((entry) => entry.kind === 'native' && entry.nativeKind === 'pi.compaction'),
+      history.entries.some((entry) => entry.kind === 'compaction'),
     60_000,
   );
 

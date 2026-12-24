@@ -1,34 +1,32 @@
 import { Timestamp } from '@cloud-swe/protocol';
 import { BACKGROUND_LIMITS, BackgroundCommand } from '@cloud-swe/protocol/background';
-import type { ToolExecutionApi } from '@earendil-works/pi-durable';
 import { Effect, Schedule } from 'effect';
 import { z } from 'zod';
 
-import type { SessionStore } from '../core/session-store.ts';
-import type { ToolHost } from '../core/tool-host.ts';
 import { encode } from '../db/state.ts';
 import { syncSandbox } from '../environments/sync.ts';
+import { callKey, type Diagnostic } from '../harness/entries.ts';
+import type { SessionStore } from '../harness/session-store.ts';
+import type { ToolHost } from '../harness/tool-host.ts';
+import type { ToolCallContext } from '../harness/tools.ts';
 import { deterministicUuid } from '../lib/ids.ts';
 import { cutText } from '../lib/text.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import { hasUnresolvedCommands } from './interrupt.ts';
+import { look, moveCommand, openCommands, readProgress, writeCancelMarker } from './records.ts';
 import {
-  after,
+  type CommandEvent,
   CommandRecord,
-  deletedReason,
   isOpenRecord,
-  look,
-  lost,
-  markLost,
-  openCommands,
+  lostReason,
   type OpenRecord,
+  prepared,
   type ProgressLimits,
-  readProgress,
-  silentReason,
   stoppingLimits,
+  transition,
+  type Verdict,
   watchingLimits,
-  writeCancelMarker,
-} from './records.ts';
+} from './state.ts';
 import { type ShellInput, type ShellProgress, supervisorCommand } from './supervisor.ts';
 
 // A background command, with a tool call's command state machine as `record`.
@@ -39,7 +37,6 @@ export const StoredBackgroundCommand = z.object({
   conversationId: z.string(),
   startedAt: Timestamp,
   record: CommandRecord,
-  stoppedBy: z.enum(['agent', 'user']).nullable(),
   checkedAt: Timestamp.nullable(),
   endedAt: Timestamp.nullable(),
 });
@@ -48,8 +45,6 @@ type Row = z.infer<typeof StoredBackgroundCommand>;
 
 type OpenRow = Row & { record: OpenRecord };
 
-const deletedSandboxReason = 'The sandbox was deleted, which ended this command; it was not restarted';
-const unconfirmedReason = "Its start couldn't be confirmed, so it may not have run; it was not retried";
 const isOpenRow = (row: Row): row is OpenRow => isOpenRecord(row.record);
 const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -92,7 +87,7 @@ export function backgroundCommandView(row: Row): BackgroundCommand {
       return BackgroundCommand.parse({ ...common, state: 'starting' });
     case 'running':
     case 'uncertain':
-      return BackgroundCommand.parse({ ...common, state: 'running', stopping: record.cancelRequested });
+      return BackgroundCommand.parse({ ...common, state: 'running', stopping: record.stoppedBy !== null });
     case 'exited': {
       const stopped = record.termination === 'cancelled';
 
@@ -101,13 +96,13 @@ export function backgroundCommandView(row: Row): BackgroundCommand {
         state: 'exited',
         exitCode: record.exitCode,
         termination: stopped ? 'stopped' : record.termination,
-        stoppedBy: stopped ? row.stoppedBy : null,
+        stoppedBy: stopped ? record.stoppedBy : null,
         endedAt,
       });
     }
 
     case 'lost':
-      return BackgroundCommand.parse({ ...common, state: 'lost', reason: record.reason, endedAt });
+      return BackgroundCommand.parse({ ...common, state: 'lost', reason: lostReason(record), endedAt });
   }
 }
 
@@ -116,7 +111,7 @@ export const backgroundOfDeletedSandbox = (store: SessionStore, workspaceId: str
   listBackground(store).filter(
     (row) =>
       row.record.identity.workspaceId === workspaceId &&
-      (isOpenRow(row) || (row.record.kind === 'lost' && row.record.reason === deletedSandboxReason)),
+      (isOpenRow(row) || (row.record.kind === 'lost' && row.record.cause === 'sandbox_deleted')),
   );
 
 const listOpenBackground = (store: SessionStore): OpenRow[] => listBackground(store).filter(isOpenRow);
@@ -133,16 +128,29 @@ function prune(store: SessionStore) {
     store.db.sql.query('DELETE FROM background_commands WHERE session_id = ? AND id = ?').run(store.id, id);
 }
 
-/** Changes an open command as one write. An ended or missing one is returned as it is: an end is final. */
-function update({ store }: Pick<ToolHost, 'store'>, id: string, change: (current: OpenRow) => Row): Row | undefined {
+/** Moves a command on, as one write. `waiting` says that it was looked at and nothing happened. */
+function move(
+  { store }: Pick<ToolHost, 'store'>,
+  id: string,
+  event: CommandEvent | Extract<Verdict, { kind: 'waiting' }>,
+  checkedAt?: string,
+): Row | undefined {
   return store.transaction(() => {
     const current = readBackground(store, id);
 
     if (!current || !isOpenRow(current)) return current;
-    const next = change(current);
-    saveBackground(store, next);
+    const record = event.kind === 'waiting' ? current.record : transition(current.record, event);
+    const hasEnded = !isOpenRecord(record);
 
-    if (!isOpenRow(next)) prune(store);
+    const next: Row = {
+      ...current,
+      record,
+      ...(checkedAt !== undefined && { checkedAt }),
+      ...(hasEnded && { endedAt: iso(Date.now()) }),
+    };
+
+    saveBackground(store, next);
+    if (hasEnded) prune(store);
 
     return next;
   });
@@ -156,12 +164,12 @@ function update({ store }: Pick<ToolHost, 'store'>, id: string, change: (current
 export async function startBackground(
   host: ToolHost,
   sandbox: Sandbox,
-  api: ToolExecutionApi,
   input: ShellInput,
-  signal: AbortSignal | undefined,
+  call: ToolCallContext,
+  warn: (diagnostic: Diagnostic) => void,
 ): Promise<Row | 'blocked' | 'limit'> {
   const { store } = host;
-  const id = deterministicUuid(`background:${store.id}:${api.conversationId}:${api.callId}`);
+  const id = deterministicUuid(`background:${store.id}:${callKey(call.ref)}`);
   const existing = readBackground(store, id);
 
   if (existing) {
@@ -173,30 +181,21 @@ export async function startBackground(
       : existing;
   }
 
-  if (await hasUnresolvedCommands(host)) return 'blocked';
+  if (hasUnresolvedCommands(host)) return 'blocked';
 
   // Synced before the record exists, so a slow sync never counts as the command's silence.
-  const envPath = await syncSandbox(host, sandbox, api);
-  // Cancelled, or the server is stopping. With no record, the call that Pi makes again after a restart starts fresh.
-  signal?.throwIfAborted();
+  const envPath = await syncSandbox(host, sandbox, warn);
+  // Cancelled, or the server is stopping. With no record, the call that runs again after a restart starts fresh.
+  call.signal.throwIfAborted();
   const now = Date.now();
 
   const row = StoredBackgroundCommand.parse({
     id,
     command: input.command,
     cwd: input.cwd,
-    conversationId: String(api.conversationId),
+    conversationId: String(call.conversationId),
     startedAt: iso(now),
-    record: {
-      kind: 'prepared',
-      identity: { workspaceId: sandbox.id, operationId: id },
-      cancelRequested: false,
-      heartbeat: 0,
-      lastSeenAt: now,
-      output: '',
-      outputBytes: 0,
-    },
-    stoppedBy: null,
+    record: prepared({ workspaceId: sandbox.id, operationId: id }, now),
     checkedAt: null,
     endedAt: null,
   });
@@ -251,17 +250,10 @@ async function refreshBackground(
   const seen = await look(host, sandbox, row.record, limits, { prove: gap ? 'always' : 'silence' });
 
   // A stop asked for while the sandbox slept, or whose marker didn't arrive, is sent again until the command ends.
-  if (row.record.cancelRequested && seen.verdict.kind !== 'deleted' && seen.progress?.kind !== 'exited')
+  if (row.record.stoppedBy && seen.verdict.kind !== 'sandbox_deleted' && seen.progress?.kind !== 'exited')
     await writeCancelMarker(sandbox, row.record.identity);
 
-  const now = Date.now();
-
-  const next = update(host, id, (current) => {
-    const silent = current.record.kind === 'prepared' ? unconfirmedReason : silentReason;
-    const record = after(current.record, seen, { deleted: deletedSandboxReason, silent }, now);
-
-    return { ...current, record, checkedAt: iso(now), endedAt: isOpenRecord(record) ? null : iso(now) };
-  });
+  const next = move(host, id, seen.verdict, iso(Date.now()));
 
   return { row: next, progress: seen.progress, changed: next?.record.kind !== row.record.kind };
 }
@@ -339,11 +331,7 @@ export async function refreshOpenBackground(host: ToolHost, sandbox: Sandbox): P
  * stop asked for while the sandbox sleeps happens at the first look after it wakes.
  */
 export const requestStop = (host: ToolHost, id: string, by: 'agent' | 'user') =>
-  update(host, id, (current) => ({
-    ...current,
-    stoppedBy: current.stoppedBy ?? by,
-    record: { ...current.record, cancelRequested: true },
-  }));
+  move(host, id, { kind: 'stop_asked', by });
 
 /** How long a stop waits to be confirmed: the stop limit, and a moment for the supervisor's last save. */
 export const stopWaitMs = (env: ToolHost['env']) => stoppingLimits(env).frozenMs + 3_000;
@@ -375,18 +363,13 @@ export async function stopBackground(
 
 /**
  * The sandbox was deleted or replaced, so every open command's process is gone, a tool call's included. They end now,
- * truthfully. Returns whether a background command ended, which no Pi commit reports.
+ * truthfully. Returns whether a background command ended, which nothing else reports.
  */
 export function endCommandsOfDeletedSandbox(host: ToolHost): boolean {
-  for (const operation of openCommands(host.store)) markLost(host, operation, deletedReason);
+  for (const operation of openCommands(host.store)) moveCommand(host, operation.call, { kind: 'sandbox_deleted' });
   const open = listOpenBackground(host.store);
 
-  for (const { id } of open)
-    update(host, id, (current) => ({
-      ...current,
-      record: lost(current.record, deletedSandboxReason),
-      endedAt: iso(Date.now()),
-    }));
+  for (const { id } of open) move(host, id, { kind: 'sandbox_deleted' });
 
   return open.length > 0;
 }

@@ -9,7 +9,7 @@ const FOLDERS = [
   'db',
   'account',
   'sandboxes',
-  'core',
+  'harness',
   'environments',
   'commands',
   'git',

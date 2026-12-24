@@ -29,7 +29,7 @@ Every route except sign-in needs `Authorization: Bearer <token>`. JSON bodies ar
 
 ## The stream
 
-`snapshot` replaces everything, `session` the session, `entries` adds or replaces finished entries, and `live` replaces what is being written now, at most every 100 ms. In one step they come as `entries`, `live`, `session`, so a run never looks ended before its last entry. A streaming message becomes an entry with the same `createdAt`. A compaction or reset adds a `native` marker and removes nothing.
+`snapshot` replaces everything, `session` the session, `entries` adds or replaces finished entries, and `live` replaces what is being written now, at most every 100 ms. In one step they come as `entries`, `live`, `session`, so a run never looks ended before its last entry. A streaming message becomes an entry with the same `createdAt`. A compaction adds a `compaction` entry and removes nothing. A `notice` entry is context for the model and shows nothing.
 
 ## What a client does with the stream
 

@@ -1,20 +1,23 @@
 import { EntryId, HISTORY_PAGE_LIMIT, type SessionEvent } from '@cloud-swe/protocol';
-import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
-import type { Conversation, ConversationView, EntryRecord } from '@earendil-works/pi-durable';
 import { Cause, Effect, Queue, Stream } from 'effect';
 
-import { nativeId } from '../core/pi-harness.ts';
-import { logEvent, logFault } from '../lib/errors.ts';
+import { callKey, type Entry, isResult } from '../harness/entries.ts';
+import { logFault } from '../lib/errors.ts';
+import { rowId } from '../lib/ids.ts';
 import type { WorkspaceState } from '../sandboxes/provider.ts';
 import type { ConversationState } from './transcript.ts';
 
-// Streaming text stays live at roughly this rate; bursts of publications inside one window share a frame.
+// Streaming text stays live at roughly this rate; bursts of changes inside one window share a frame.
 const FRAME_WINDOW = '100 millis';
 
 /** Where a stream reads from. `read` asks nothing outside the session; `workspace` may ask the sandbox's provider. */
 export type EventSource = {
-  read: (view: ConversationView, workspace: WorkspaceState) => Promise<ConversationState>;
+  read: (workspace: WorkspaceState) => ConversationState;
   workspace: () => Promise<WorkspaceState>;
+  /** Calls the listener on every change, until the function it returns is called. */
+  subscribe: (listener: () => void) => () => void;
+  /** Aborted when the session's work stops, which ends its streams. */
+  closed: AbortSignal;
 };
 
 /** What one connection has sent its client: all the state it keeps between frames. */
@@ -26,49 +29,35 @@ export type Sent = {
   /** The session and live layer last sent, as JSON. */
   session: string;
   live: string;
-  /** The remote outcomes the client's entries were projected with, by tool task. */
-  remote: ReadonlyMap<number, string>;
+  /** The remote outcomes the client's entries were projected with, by call. */
+  remote: ReadonlyMap<string, string>;
   /** A resumed connection's first frame, which starts with the session. */
   resuming: boolean;
 };
-
-const id = (record: EntryRecord) => Number(record.id);
-
-const newestOf = (records: readonly EntryRecord[]) => {
-  const last = records.at(-1);
-
-  return last && id(last);
-};
-
-/**
- * How much of the transcript Pi's view holds: at least two history pages, so that the calls of the oldest tool results a
- * snapshot shows, and an entry a resuming client names a whole page back, are both in it.
- */
-export const STREAM_WINDOW = { min: 2 * HISTORY_PAGE_LIMIT, max: 3 * HISTORY_PAGE_LIMIT };
 
 /**
  * The committed entries a client holding everything up to `newest` lacks, in transcript order, or undefined when one
  * `entries` event can't bring it there.
  */
-function missing(records: readonly EntryRecord[], newest: number | undefined) {
-  if (newest === undefined) return records.length > HISTORY_PAGE_LIMIT ? undefined : records;
+function missing(entries: readonly Entry[], newest: number | undefined) {
+  if (newest === undefined) return entries.length > HISTORY_PAGE_LIMIT ? undefined : entries;
 
-  if (!records.some((record) => id(record) === newest)) return undefined;
-  const fresh = records.filter((record) => id(record) > newest);
+  if (!entries.some(({ id }) => id === newest)) return undefined;
+  const fresh = entries.filter(({ id }) => id > newest);
 
   return fresh.length > HISTORY_PAGE_LIMIT ? undefined : fresh;
 }
 
 /** The oldest entry a client with this view's bounded tail holds; when it holds none, the next one to commit. */
-function floorOf(records: readonly EntryRecord[], newest: number | undefined) {
-  const [oldest] = records.slice(-HISTORY_PAGE_LIMIT);
+function floorOf(entries: readonly Entry[], newest: number | undefined) {
+  const [oldest] = entries.slice(-HISTORY_PAGE_LIMIT);
 
-  return oldest ? id(oldest) : (newest ?? 0) + 1;
+  return oldest?.id ?? (newest ?? 0) + 1;
 }
 
-/** Tool tasks whose remote outcome differs between two frames. */
-function changedTasks(before: ReadonlyMap<number, string>, after: ReadonlyMap<number, string>) {
-  return new Set([...before.keys(), ...after.keys()].filter((task) => before.get(task) !== after.get(task)));
+/** The calls whose remote outcome differs between two frames. */
+function changedCalls(before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>) {
+  return new Set([...before.keys(), ...after.keys()].filter((call) => before.get(call) !== after.get(call)));
 }
 
 /** One SSE event. `newest` sets `id:`; null sets it empty, which tells an EventSource it holds no entry. */
@@ -77,11 +66,11 @@ const encode = (event: SessionEvent, newest?: number | null) =>
 
 /** A snapshot for a connection that holds nothing usable: the start without a cursor, and every reset. */
 function snapshot(state: ConversationState) {
-  const newest = newestOf(state.records);
+  const newest = state.entries.at(-1)?.id;
 
   const sent: Sent = {
     newest,
-    floor: floorOf(state.records, newest),
+    floor: floorOf(state.entries, newest),
     session: JSON.stringify(state.session),
     live: JSON.stringify(state.live),
     remote: state.remote,
@@ -94,7 +83,7 @@ function snapshot(state: ConversationState) {
 /** A resumed connection: the client holds everything up to `after`, and nothing this connection sent. */
 export const resumed = (state: ConversationState, after: number): Sent => ({
   newest: after,
-  floor: floorOf(state.records, after),
+  floor: floorOf(state.entries, after),
   session: '',
   live: '',
   remote: new Map(),
@@ -108,26 +97,22 @@ export const resumed = (state: ConversationState, after: number): Sent => ({
  * whose outcome changed since `sent` is sent again with its ID; no other committed entry is sent twice.
  */
 export function step(sent: Sent | undefined, state: ConversationState, heartbeat: boolean) {
-  const fresh = sent && missing(state.records, sent.newest);
+  const fresh = sent && missing(state.entries, sent.newest);
 
   if (!sent || !fresh) return snapshot(state);
-  const tasks = changedTasks(sent.remote, state.remote);
+  const calls = changedCalls(sent.remote, state.remote);
   const { floor, newest: held } = sent;
 
-  const changed = state.records.filter(
-    (record) =>
-      held !== undefined &&
-      record.byTaskId !== undefined &&
-      tasks.has(record.byTaskId) &&
-      id(record) >= floor &&
-      id(record) <= held,
+  const changed = state.entries.filter(
+    (entry) =>
+      held !== undefined && isResult(entry) && calls.has(callKey(entry.call)) && entry.id >= floor && entry.id <= held,
   );
 
   if (changed.length + fresh.length > HISTORY_PAGE_LIMIT) return snapshot(state);
   const events: string[] = [];
   const session = JSON.stringify(state.session);
   const live = JSON.stringify(state.live);
-  const newest = newestOf(fresh) ?? held;
+  const newest = fresh.at(-1)?.id ?? held;
 
   const sessionEvent =
     heartbeat || session !== sent.session ? [encode({ kind: 'session', session: state.session })] : [];
@@ -145,89 +130,63 @@ export function step(sent: Sent | undefined, state: ConversationState, heartbeat
   return { sent: { newest, floor, session, live, remote: state.remote, resuming: false }, frame: frame.join('') };
 }
 
-/**
- * The stream starts with a snapshot, or resumes after the entry `after` names, then sends what each frame changed.
- * State Pi doesn't publish, such as questions, wakes the stream through a listener the session calls, held in `listeners`
- * while the stream lives.
- */
-export function events(
-  conversation: Conversation,
-  source: EventSource,
-  listeners: Set<() => void>,
-  after: string | undefined,
-  heartbeatMs: number,
-): Response {
+/** The stream starts with a snapshot, or resumes after the entry `after` names, then sends what each frame changed. */
+export function events(source: EventSource, after: string | undefined, heartbeatMs: number): Response {
   const encoder = new TextEncoder();
 
-  const stream = Stream.unwrap(
-    Effect.gen(function* () {
-      // The stream's scope owns the watch, so a cancelled response body stops it too.
-      const watch = yield* Effect.acquireRelease(
-        Effect.promise(() => conversation.watch(BG, STREAM_WINDOW)),
-        (watch) => Effect.promise(() => watch.stop()),
-      );
+  // A sliding buffer of one keeps the newest signal.
+  const changes = Stream.callback<'change'>(
+    (queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const end = () => void Queue.endUnsafe(queue);
+          if (source.closed.aborted) end();
+          source.closed.addEventListener('abort', end);
+          const unsubscribe = source.subscribe(() => void Queue.offerUnsafe(queue, 'change'));
 
-      let wake = () => {};
-      const listener = () => wake();
+          return () => {
+            unsubscribe();
+            source.closed.removeEventListener('abort', end);
+          };
+        }),
+        (release) => Effect.sync(release),
+      ),
+    { bufferSize: 1, strategy: 'sliding' },
+  );
 
-      yield* Effect.acquireRelease(
-        Effect.sync(() => listeners.add(listener)),
-        () => Effect.sync(() => listeners.delete(listener)),
-      );
+  // A heartbeat is a `session` event, and the only time the stream looks up the state of a sandbox it knows is there.
+  // The first tick is immediate, so the first frame is one.
+  const beats = Stream.tick(`${heartbeatMs} millis`).pipe(Stream.map(() => 'heartbeat' as const));
+  let resume = after === undefined ? undefined : rowId(after);
+  let sent: Sent | undefined;
+  let workspace: WorkspaceState = 'unreachable';
 
-      // One signal per publication, in Pi's serial delivery order. A sliding buffer of one keeps the newest signal.
-      const changes = Stream.callback<'change'>(
-        (queue) =>
-          Effect.gen(function* () {
-            wake = () => void Queue.offerUnsafe(queue, 'change');
-            watch.start(async () => void Queue.offerUnsafe(queue, 'change'));
-            const end = yield* Effect.promise(() => watch.closed);
-            logEvent('Session event watch ended', { reason: end.kind });
-            Queue.endUnsafe(queue);
-          }),
-        { bufferSize: 1, strategy: 'sliding' },
-      );
+  // groupedWithin flushes after the first signal of a window, so it never starves under continuous streaming
+  // (unlike debounce), never drops the final signal, and never delays it past one window. Each frame reads the
+  // newest state and diffs it against what the connection sent, so a slow client gets the newest state, not a queue.
+  const stream = Stream.merge(changes, beats, { haltStrategy: 'left' }).pipe(
+    Stream.groupedWithin(Number.MAX_SAFE_INTEGER, FRAME_WINDOW),
+    Stream.mapEffect((signals) =>
+      Effect.promise(async () => {
+        const heartbeat = !sent || signals.includes('heartbeat');
 
-      // A heartbeat is a `session` event, and the only time the stream looks up the state of a sandbox it knows is there.
-      // The first tick is immediate, so the first frame is one.
-      const beats = Stream.tick(`${heartbeatMs} millis`).pipe(Stream.map(() => 'heartbeat' as const));
-      // Pi's entry IDs are positive integers: anything else resumes nothing.
-      let resume = after === undefined ? undefined : nativeId(after);
-      let sent: Sent | undefined;
-      let workspace: WorkspaceState = 'unreachable';
+        // One that is starting, or that could not be made and may be tried again, is looked up on every frame, so a
+        // client sees it ready without waiting for the heartbeat. The provider's own `unreachable` is a cached answer.
+        if (heartbeat || workspace === 'starting' || workspace === 'unreachable') workspace = await source.workspace();
+        const state = source.read(workspace);
 
-      // groupedWithin flushes after the first signal of a window, so it never starves under continuous streaming
-      // (unlike debounce), never drops the final signal, and never delays it past one window. Each frame reads the
-      // newest view and diffs it against what the connection sent, so a slow client gets the newest state, not a queue.
-      return Stream.merge(changes, beats, { haltStrategy: 'left' }).pipe(
-        Stream.groupedWithin(Number.MAX_SAFE_INTEGER, FRAME_WINDOW),
-        Stream.mapEffect((signals) =>
-          Effect.promise(async () => {
-            const heartbeat = !sent || signals.includes('heartbeat');
+        if (resume !== undefined) sent = resumed(state, resume);
+        resume = undefined;
+        const next = step(sent, state, heartbeat);
+        sent = next.sent;
 
-            // One that is starting, or that could not be made and may be tried again, is looked up on every frame, so a
-            // client sees it ready without waiting for the heartbeat. The provider's own `unreachable` is a cached answer.
-            if (heartbeat || workspace === 'starting' || workspace === 'unreachable')
-              workspace = await source.workspace();
-            const state = await source.read(watch.value, workspace);
-
-            if (resume !== undefined) sent = resumed(state, resume);
-            resume = undefined;
-            const next = step(sent, state, heartbeat);
-            sent = next.sent;
-
-            return encoder.encode(next.frame);
-          }),
-        ),
-        Stream.filter((frame) => frame.byteLength > 0),
-      );
-    }),
-  ).pipe(
+        return encoder.encode(next.frame);
+      }),
+    ),
+    Stream.filter((frame) => frame.byteLength > 0),
     Stream.tapCause((cause) =>
       Effect.sync(() => {
-        const error = Cause.squash(cause);
-
-        if (!Cause.hasInterruptsOnly(cause)) logFault('Session event stream failed', error);
+        if (!Cause.hasInterruptsOnly(cause)) logFault('Session event stream failed', Cause.squash(cause));
       }),
     ),
     // Ended rather than failed: Bun prints a failed body's whole error. The client connects again either way.

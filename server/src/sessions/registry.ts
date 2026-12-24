@@ -8,7 +8,7 @@ import { logFault, type Result } from '../lib/errors.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import type { SessionCreation } from '../sandboxes/store.ts';
 import { SessionController } from './controller.ts';
-import { type SessionDeps, sessionsRoot } from './session-host.ts';
+import type { SessionDeps } from './session-host.ts';
 
 export class Sessions {
   private readonly deps: SessionDeps;
@@ -61,6 +61,7 @@ export class Sessions {
     const unfinished = this.deps.db.sql
       .query<{ id: string }, []>(
         `SELECT id FROM sessions WHERE awake
+           OR EXISTS (SELECT 1 FROM compactions WHERE session_id = sessions.id AND status = 'running')
            OR EXISTS (SELECT 1 FROM commands WHERE session_id = sessions.id AND open)
            OR EXISTS (SELECT 1 FROM follow_ups WHERE session_id = sessions.id AND owed)`,
       )
@@ -71,17 +72,10 @@ export class Sessions {
 
   /** Deletes the files of sessions that have no row: ones cut off while being created or deleted. */
   private removeLeftovers() {
-    const { DATA_DIR } = this.deps.env;
+    const root = attachmentsRoot(this.deps.env.DATA_DIR);
+    mkdirSync(root, { recursive: true, mode: 0o700 });
 
-    for (const root of [sessionsRoot(DATA_DIR), attachmentsRoot(DATA_DIR)]) {
-      mkdirSync(root, { recursive: true, mode: 0o700 });
-
-      for (const name of readdirSync(root)) {
-        const [id = ''] = name.split('.');
-
-        if (!this.exists(id)) rmSync(join(root, name), { recursive: true, force: true });
-      }
-    }
+    for (const id of readdirSync(root)) if (!this.exists(id)) rmSync(join(root, id), { recursive: true, force: true });
   }
 
   /** Deletes every session archived longer ago than the retention. One that fails is tried again by the next sweep. */

@@ -12,25 +12,25 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 | `db/`           | `state.db`: tables, access, sealing                                          |
 | `account/`      | Sign-in, model keys, models, GitHub's App and account                        |
 | `sandboxes/`    | Creating, waking, pausing and deleting sandboxes; the E2B and Docker clients |
-| `core/`         | What every tool shares: the chat's stored rows, Pi's harness, owed answers   |
+| `harness/`      | The agent's loop, its transcript and queue, and what every tool shares       |
 | `environments/` | Variables, network secrets, and putting both into a sandbox                  |
 | `commands/`     | Running a command, reading it, stopping it, background commands              |
 | `git/`          | Cloning, a chat's repositories                                               |
 | `files/`        | The app's file and changes views                                             |
 | `images/`       | Uploads, tool images, what the model gets                                    |
 | `prompts/`      | Text the model reads                                                         |
-| `tools/`        | Questions, todos, scripts, `web/` (search and fetch), the list of all tools  |
+| `tools/`        | Files, `bash`, questions, todos, `web/`, and the list of all tools           |
 | `sessions/`     | The chat itself: messages, cancel, rewind, stream, list, search, title       |
 
 ## Working rules
 
 - **The product's agent uses `gh` for everything on GitHub, and nothing it does there needs approval.** Don't bring back pull request tools, approvals or a push policy without the owner's direction.
 - **E2B is the provider; Docker is a test double.** Say when something was only checked in Docker.
-- **Pi tools:** reuse Pi's constructors, types and code mode. Don't build a second scheduler.
+- **A tool** is made with `defineTool` (`harness/tools.ts`). Set `replay: 'safe'` only if running a call twice does no more than running it once. The harness imports no tool, model or image code: it is given them.
 - **API errors** are added only to `API_ERRORS` in `server/src/lib/errors.ts`, in plain words, with no internals or upstream text.
 - **Storage:** never `await` inside `db.transaction`, and never write a value read before an `await`. A `record` column goes through its schema on every read and write. A deployed migration is never edited: add one at the end.
 - **Stored records** are defined beside the code that writes them. A `z.object` drops a key it no longer knows. A `z.strictObject` refuses the whole row, so removing a field from one needs a migration.
-- **Effect** is for caches, locks, polls, retries and deadlines, where it is shorter than plain code. What must survive a restart is a row in `state.db`, never a fiber. An aborted call may still have happened: look it up by its ID.
+- **Effect** is for waiting, stopping, work side by side and streams, where it is shorter or safer than plain code. Database code stays plain. What must survive a restart is a row in `state.db`, never a fiber. An aborted call may still have happened: look it up by its ID.
 - **Log** through `logFault` and `logEvent`, one line of JSON each.
 - **Text the model reads** isn't tested by `bun run test`, whose model is scripted. Say when a change there wasn't tried on a real one.
 
@@ -40,7 +40,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 
 - **No test waits on a production timer.** Each timer is a setting in `server/src/env.ts` with its real value as the default; a test passes a short one to its rig. Never set these in production.
 - **Keep shortened limits apart,** so the wrong path can't pass too. Keep a silence limit at 2.5 s or more: a loaded machine stalls.
-- **A rule about time gets a unit test with a made-up clock,** at the real values, as in `server/test/commands/background-records.test.ts`.
+- **A rule about time gets a unit test with a made-up clock,** at the real values, as in `server/test/harness/retry.test.ts`. `support/runner-rig.ts` runs the loop with a scripted model and no server.
 - **Order events with a gate** (`hold()` in `server/test/sandboxes/sandbox-cap.test.ts`) and wait with `waitFor`. A fixed sleep is only for checking that nothing happened.
 - **Assert the effect, not the number of calls.** Timers send their own.
 - **Tool calls in one answer run in parallel:** find a command by its text, not its place.
@@ -86,20 +86,18 @@ Run the last after changing `prompts/environment.md` or the `request_network_sec
 - **`Model.cfg` must pass.** Each `Model.Switch.cfg` brings back one bug or assumption and must fail, which shows the check works. A new fix gets its own, and a test that replays the steps against the real code.
 - **A step** is the code between two calls that leave the process. Model such a call as two steps: the far side acting, and the answer arriving.
 - **Fairness** goes only to steps the server or client must take, never to a person's choice.
-- **Known limits, not bugs:** `SandboxCap.SandboxCallResumes.cfg`, `Inputs.ClientForgetsMessage.cfg`, `Inputs.ClientForgetsCancel.cfg`.
+- **Known limits, not bugs:** `SandboxCap.SandboxCallResumes.cfg`, `Inputs.ClientForgetsCancel.cfg`.
 - **After a large change, and before upgrading everystate,** run TLC too. Keep models valid for both: write `[][(x \in S) => …]_vars`, with the brackets.
 
 ## Lessons
 
-**Pi**
+**The harness and pi-ai**
 
-- `ConversationView.entries` is a window over the newest entries. Pass `STREAM_WINDOW` to every `watch()`: Pi's default holds less than a page.
-- Admission order isn't run order. The run that ended last is the input with the highest `entry` (`lastPlaced` in `core/pi-harness.ts`).
-- A partial answer reaches `pi.live` only 100 ms after its first content. On Sonnet and Opus, an answer after a tool result arrives in one piece, so test live streaming on a message that needs no tool.
-- A fork copies the agent's configuration and starts everything else empty. Entry IDs only grow, across a session's conversations.
-- `ToolExecutionApi.conversationId` is a number: `String()` it before `ConversationId`.
-- Code mode saves a script's result before `afterTool` runs. Change the output in the wrapped sandbox (`tools/scripts.ts`), never the record.
-- Upgrading Pi can change stored chats one way. First open a copy of chats written by the deployed version: one compacted, cut off mid-answer, running a command, failed, and rewound.
+- Order of admission isn't order of runs. The run that ended last is the message with the highest `placed_entry_id` (`lastPlaced` in `harness/inputs.ts`).
+- pi-ai decides what is retried by reading an error's text, so each text in `harness/failures.ts` must keep its class (`server/test/sessions/model-errors.test.ts`).
+- With tools in a request to Anthropic, pi-ai adds one deferred `__pi_deferred_placeholder__`. The model never sees it, and it keeps the cache warm when tools change later.
+- On Sonnet and Opus, an answer after a tool result arrives in one piece, so test live streaming on a message that needs no tool.
+- A zod object keeps the schema's order of keys, not the input's: compare stored JSON only with JSON that went through the same schema.
 
 **E2B**
 

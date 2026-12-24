@@ -8,7 +8,7 @@ import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
 import { model } from '../support/rig.ts';
 
-test('native history pagination, tool arguments, stable IDs and snapshot SSE survive reconnect and restart', async () => {
+test('history pagination, tool arguments, stable IDs and snapshot SSE survive reconnect and restart', async () => {
   await using rig = await lifecycleRig();
   const answer = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
@@ -64,7 +64,7 @@ test('native history pagination, tool arguments, stable IDs and snapshot SSE sur
     );
     assert.ok(
       full.entries.every((entry) => /^[1-9][0-9]*$/.test(entry.id)),
-      'Pi IDs are plain session-scoped strings',
+      'entry IDs are plain numbers',
     );
     const ids: string[] = [];
     const tools: unknown[] = [];

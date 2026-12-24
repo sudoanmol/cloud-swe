@@ -7,22 +7,9 @@ import test from 'node:test';
 import { BACKGROUND_LIMITS } from '@cloud-swe/protocol/background';
 import { Effect } from 'effect';
 
-import {
-  CommandOperation,
-  type CommandRecord,
-  judge,
-  type OpenRecord,
-  pollCommand,
-  saveCommand,
-} from '../../src/commands/records.ts';
-import {
-  CommandIdentity,
-  commandPrefix,
-  outputChunk,
-  ShellProgress,
-  spilled,
-  supervisorCommand,
-} from '../../src/commands/supervisor.ts';
+import { CommandOperation, pollCommand, saveCommand } from '../../src/commands/records.ts';
+import { type CommandRecord, judge, type OpenRecord } from '../../src/commands/state.ts';
+import { CommandIdentity, commandPrefix, ShellProgress, supervisorCommand } from '../../src/commands/supervisor.ts';
 import { openSandbox } from '../../src/sandboxes/index.ts';
 import { storedSession } from '../support/fakes.ts';
 
@@ -101,9 +88,9 @@ test('a shell killed by a signal exits with 128 plus its number, as bash reports
   if (killed.kind === 'exited') assert.deepEqual([killed.termination, killed.exitCode], ['exit', 137]);
 });
 
-test('the supervisor counts every newline and says whether the text it dropped ended with one', () => {
+test('the supervisor counts every newline, also of the text it dropped', () => {
   const short = supervise("printf 'a\\nb\\nc'");
-  assert.deepEqual([short.output, short.outputNewlines, short.droppedEndsWithNewline], ['a\nb\nc', 2, false]);
+  assert.deepEqual([short.output, short.outputNewlines], ['a\nb\nc', 2]);
 
   // More than the kept window, so its head is dropped.
   const full = Array.from({ length: 20_000 }, (_, index) => `${index + 1}\n`).join('');
@@ -113,85 +100,37 @@ test('the supervisor counts every newline and says whether the text it dropped e
   assert.equal(long.outputNewlines, 20_000);
   assert.ok(Buffer.byteLength(long.output) <= BACKGROUND_LIMITS.liveBytes);
   assert.equal(full.endsWith(long.output), true);
-  assert.equal(long.droppedEndsWithNewline, full.at(-long.output.length - 1) === '\n');
 });
 
 const identity = newIdentity();
-
-const running = (
-  output: string,
-  outputBytes: number,
-  outputNewlines: number,
-  droppedEndsWithNewline = false,
-  heartbeat = 1,
-) =>
-  ShellProgress.parse({
-    kind: 'running',
-    identity,
-    output,
-    outputBytes,
-    outputNewlines,
-    droppedEndsWithNewline,
-    heartbeat,
-  });
-
-test('output past either spill threshold, lines or bytes, names the spill file', () => {
-  const lines = (count: number) => 'x\n'.repeat(count);
-  // What Pi's bash passes.
-  const spill = { afterBytes: 51_200, afterLines: 2_000 };
-
-  assert.equal(spilled(running(lines(2000), 4000, 2000), spill), false);
-  assert.equal(
-    spilled(running(lines(2001), 4002, 2001), spill),
-    true,
-    'over 2000 lines though far under the byte limit',
-  );
-  assert.equal(spilled(running(`${lines(2000)}x`, 4001, 2000), spill), true, 'a last line without a newline counts');
-  assert.equal(spilled(running('x', 51_201, 0), spill), true);
-  assert.equal(spilled(running('x', 60, 0), { afterBytes: 50, afterLines: 10 }), true, "the caller's thresholds rule");
-});
-
-test("output that outran the kept window reaches Pi as an exact skip, only within Pi's window", () => {
-  const window = { maxBytes: 51_200, maxLines: 2000, minIntervalMs: 0, bytesPerSecond: 1 };
-  const kept = 'y\n'.repeat(30_000);
-  const progress = running(kept, 100_000, 40_000, true);
-
-  assert.deepEqual(outputChunk(progress, { bytes: 10, newlines: 5 }, window), {
-    text: kept,
-    skipped: { bytes: 100_000 - 10 - 60_000, newlines: 40_000 - 5 - 30_000, endsWithNewline: true },
-    lost: false,
-  });
-
-  // Without a window Pi wants every chunk, so the gap can only be reported.
-  assert.deepEqual(outputChunk(progress, { bytes: 10, newlines: 5 }, undefined), { text: kept, lost: true });
-
-  // What fits in the kept window is delivered as it is, from where the last delivery stopped.
-  assert.deepEqual(outputChunk(running('abcdef', 106, 0), { bytes: 103, newlines: 0 }, window), {
-    text: 'def',
-    lost: false,
-  });
-});
 
 test("a prepared command's first progress advances it, even a heartbeat 0 read long after it was saved", () => {
   const record: OpenRecord & Extract<CommandRecord, { kind: 'prepared' }> = {
     kind: 'prepared',
     identity,
-    cancelRequested: false,
+    stoppedBy: null,
     heartbeat: 0,
     lastSeenAt: 0,
     output: '',
     outputBytes: 0,
   };
 
-  const late = running('', 0, 0, false, 0);
+  const late = ShellProgress.parse({
+    kind: 'running',
+    identity,
+    output: '',
+    outputBytes: 0,
+    outputNewlines: 0,
+    heartbeat: 0,
+  });
   const limits = { missingMs: 2500, frozenMs: 2500 };
 
-  assert.equal(judge(record, late, limits, 60_000).kind, 'advanced');
+  assert.equal(judge(record, late, limits, 60_000).kind, 'reported');
   assert.equal(judge(record, null, limits, 60_000).kind, 'silent');
   assert.equal(judge({ ...record, kind: 'running' }, late, limits, 60_000).kind, 'silent');
 });
 
-test('a finished command replayed after a restart hands Pi the report it ended with', async (t) => {
+test('a finished command replayed after a restart answers with the report it ended with', async (t) => {
   const identity = newIdentity();
 
   const env = {
@@ -210,7 +149,6 @@ test('a finished command replayed after a restart hands Pi the report it ended w
     output: 'the last line\n',
     outputBytes: 70_000,
     outputNewlines: 3_000,
-    droppedEndsWithNewline: true,
     exitCode: 0,
     termination: 'exit',
   });
@@ -219,14 +157,13 @@ test('a finished command replayed after a restart hands Pi the report it ended w
     record: {
       kind: 'running',
       identity,
-      cancelRequested: false,
+      stoppedBy: null,
       heartbeat: 1,
       lastSeenAt: Date.now(),
       output: '',
       outputBytes: 0,
     },
-    nativeTaskId: 1,
-    toolCallId: 'call',
+    call: { entryId: 1, callId: 'call' },
     messageOperationId: crypto.randomUUID(),
     runId: crypto.randomUUID(),
     intent: '{}',
@@ -241,7 +178,7 @@ test('a finished command replayed after a restart hands Pi the report it ended w
   const first = await poll(started);
   assert.deepEqual(first.progress, ended);
 
-  // The exit is saved and Pi never got it. The replay reads the server's own copy: the sandbox may have lost the file.
+  // The exit is saved, and the call never answered. The replay reads the server's own copy: the sandbox may have lost the file.
   t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
   const replayed = await poll(first.operation);
   assert.deepEqual(replayed.progress, ended);

@@ -98,7 +98,7 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
         /// Only when nothing else on screen says that the model is working.
         case thinking
         case stopping
-        /// Pi is waiting out a provider failure.
+        /// The server is waiting out a provider failure.
         case retrying(Open<RunFailureCode>, at: Date)
         case compacting
         /// An unknown command outcome is being checked.

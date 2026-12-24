@@ -84,7 +84,7 @@ test('two clients stay in sync on messages, queued input, tools and renames', as
   await both('the queued message running', inTranscript('queued prompt'), 15_000);
   await rig.settled(session.id);
 
-  // A rename changes state outside Pi, so only the server can announce it.
+  // A rename changes nothing in the transcript, so it is announced by itself.
   await rig.update(session.id, { title: 'Renamed' });
   await both('the rename', (snapshot) => snapshot.session.title === 'Renamed');
 

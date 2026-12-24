@@ -2,16 +2,24 @@ import { randomBytes } from 'node:crypto';
 
 import type { z } from 'zod';
 
-import { SessionStore, StoredSession } from '../../src/core/session-store.ts';
 import { StateDb } from '../../src/db/state.ts';
+import { SessionStore, StoredSession } from '../../src/harness/session-store.ts';
+import { Transcript } from '../../src/harness/store.ts';
 
 export const memoryDb = () => new StateDb(':memory:', randomBytes(32).toString('hex'));
+export const MODEL = { provider: 'anthropic', id: 'claude-sonnet-5-6', effort: 'medium' } as const;
+
+/** The session's transcript. `secrets` are the values the server knows that search must never show. */
+export const transcriptOf = ({ db, id }: SessionStore, secrets: string[] = []) => new Transcript(db, id, () => secrets);
+
+/** One registered repository, the base. */
+export const baseRepo = (url: string, path: string) => ({ baseUrl: url, repos: [{ url, path }] });
 
 /** A stored session in the environment `dev`. */
 export function fakeSession(overrides: Partial<z.input<typeof StoredSession>> = {}) {
   return StoredSession.parse({
     id: crypto.randomUUID(),
-    runtime: { conversationId: '1' },
+    conversationId: 1,
     workspace: { id: crypto.randomUUID() },
     environment: 'dev',
     title: null,
@@ -22,10 +30,12 @@ export function fakeSession(overrides: Partial<z.input<typeof StoredSession>> = 
   });
 }
 
-/** A session's rows, in a database of their own unless one is given. */
+/** A session's rows with an empty conversation, in a database of their own unless one is given. */
 export function storedSession(session = fakeSession(), db = memoryDb()) {
   const store = new SessionStore(db, session.id);
-  store.createSession(session, []);
+  store.createSession(session, { baseUrl: null, repos: [] });
+  const conversationId = transcriptOf(store).createConversation(MODEL);
+  store.saveSession({ ...session, conversationId });
 
   return store;
 }

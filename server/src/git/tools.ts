@@ -1,72 +1,79 @@
 import { BranchName, defaultRepoPath, RepoPath, RepoUrl } from '@cloud-swe/protocol/git';
-import { defineTool, type ToolRegistration } from '@earendil-works/pi-durable';
-import { obj, opt, str } from '@earendil-works/pi-schema';
+import { z } from 'zod';
 
 import { readCommand } from '../commands/records.ts';
-import { executeCommand } from '../commands/run.ts';
+import { runCommand } from '../commands/run.ts';
 import { ShellInput } from '../commands/supervisor.ts';
-import { type ToolHost, toolWorkspace } from '../core/tool-host.ts';
 import { decode } from '../db/state.ts';
 import { otherAccountNote } from '../environments/sync.ts';
+import { callKey, type Diagnostic } from '../harness/entries.ts';
+import { keepLines } from '../harness/output.ts';
+import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
+import { defineTool, type Tool } from '../harness/tools.ts';
 import { text } from '../lib/tool-result.ts';
 import { creditsCoAuthor, prepareClone } from './clone.ts';
 import { registerRepo, setBaseRepo, settleRepo } from './repos.ts';
 
 const CLONE_TIMEOUT_SECONDS = 600;
 
-const cloneSchema = obj({
-  url: str({ description: 'https URL of the repository, e.g. https://github.com/owner/repo' }),
-  branch: opt(str({ description: 'Branch to check out; the default branch if omitted' })),
-  path: opt(str({ description: 'Directory to clone into; defaults to the repository name' })),
+const cloneSchema = z.object({
+  url: z.string().describe('https URL of the repository, e.g. https://github.com/owner/repo'),
+  branch: z.string().optional().describe('Branch to check out; the default branch if omitted'),
+  path: z.string().optional().describe('Directory to clone into; defaults to the repository name'),
 });
 
-export function repoTools(host: ToolHost): ToolRegistration[] {
+/** What to clone and where, or what is wrong with the arguments. */
+function cloneTarget(args: z.output<typeof cloneSchema>): { url: string; branch?: string; path: string } | string {
+  const url = RepoUrl.safeParse(args.url);
+
+  if (!url.success) return 'Invalid repository URL: use a plain https URL without credentials';
+  const branch = BranchName.optional().safeParse(args.branch);
+
+  if (!branch.success) return 'Invalid branch name';
+  const path = RepoPath.safeParse(args.path ?? defaultRepoPath(url.data));
+
+  if (!path.success) return 'Invalid path: use a relative path of letters, digits, dot, dash and underscore';
+
+  return { url: url.data, branch: branch.data, path: path.data };
+}
+
+export function repoTools(host: ToolHost): Tool[] {
   const clone = defineTool({
     name: 'git_clone',
     description:
       'Clone a public or private GitHub repository, or any public https repository, into the sandbox and register it for this session. ' +
       "GitHub access is already set up, so do not configure credentials. Private repositories work only for the account the session acts for, the base repository's owner.",
     parameters: cloneSchema,
-    // The clone is idempotent: an existing checkout is skipped, and the command reattaches by task.
+    // The clone is idempotent: an existing checkout is skipped, and a call that runs again finds its command.
     replay: 'safe',
-    async execute(args, api, context) {
-      const url = RepoUrl.safeParse(args.url);
-      const branch = args.branch === undefined ? undefined : BranchName.safeParse(args.branch);
+    async execute(args, call) {
+      const target = cloneTarget(args);
 
-      const path = RepoPath.safeParse(args.path ?? (url.success ? defaultRepoPath(url.data) : ''));
-
-      if (!url.success) return text('Invalid repository URL: use a plain https URL without credentials', true);
-
-      if (branch && !branch.success) return text('Invalid branch name', true);
-
-      if (!path.success)
-        return text('Invalid path: use a relative path of letters, digits, dot, dash and underscore', true);
-
-      const sandbox = await toolWorkspace(host, context.abortSignal);
+      if (typeof target === 'string') return text(target, true);
+      const { url, path } = target;
+      const sandbox = await toolWorkspace(host, call.signal);
 
       try {
-        registerRepo(host.store, url.data, path.data, api.taskId);
+        registerRepo(host.store, url, path, callKey(call.ref));
       } catch (error) {
         return text(error instanceof Error ? error.message : 'Cannot register repository', true);
       }
 
       /** Ends this call's claim on the repository; a clone known not to have happened takes its registration back. */
-      const settle = (cloned: boolean) => settleRepo(host.store, url.data, api.taskId, cloned);
+      const settle = (cloned: boolean) => settleRepo(host.store, url, callKey(call.ref), cloned);
 
       // A replay reattaches to the command it saved, with that command's own script and directory: it prepares nothing
       // again, so an outage now can't take back a clone that already ran, and a co-author who has since changed can't
       // change the script.
-      const saved = readCommand(host.store, api.taskId);
+      const saved = readCommand(host.store, call.ref);
 
       const planned = async () => {
-        if (saved) {
-          const { command: script, cwd: root } = decode(ShellInput, saved.intent);
-
-          return { script, root };
-        }
+        if (saved) return decode(ShellInput, saved.intent);
 
         try {
-          return await prepareClone(host, sandbox, { url: url.data, path: path.data, branch: branch?.data });
+          const { script, root } = await prepareClone(host, sandbox, target);
+
+          return { command: script, cwd: root, timeoutSeconds: CLONE_TIMEOUT_SECONDS };
         } catch (error) {
           settle(false);
           throw error;
@@ -74,44 +81,38 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
       };
 
       const clone = await planned();
+      const show = (output: string) => keepLines(output, 'tail', { bytes: 4000, lines: 100 }).text;
 
-      let output = '';
+      const diagnostics: Diagnostic[] = [];
 
-      const result = await executeCommand(
-        host,
-        sandbox,
-        api,
-        clone.script,
-        {
-          cwd: clone.root,
-          timeout: CLONE_TIMEOUT_SECONDS,
-          onOutput: (chunk) => {
-            output = (output + chunk).slice(-4000);
-          },
-        },
-        context,
-      );
+      const { progress, failure } = await runCommand(host, sandbox, clone, call, {
+        warn: (diagnostic) => diagnostics.push(diagnostic),
+        onProgress: (seen) => call.progress({ output: show(seen.output) }),
+      });
 
+      const output = show(progress?.output ?? '');
+      const isCloned = failure === undefined && progress.termination === 'exit' && progress.exitCode === 0;
       // An unresolved outcome may still be a clone that finishes, so only a definite failure takes back the registration
       // this call made. A call refused before it saved a command, as when another command is unresolved, ran nothing.
-      const failed = result.ok
-        ? result.value.exitCode !== 0
-        : result.error.code !== 'unknown' || !readCommand(host.store, api.taskId);
+      const failed = !isCloned && (failure === undefined || !readCommand(host.store, call.ref));
 
       settle(!failed);
 
-      if (!result.ok || result.value.exitCode !== 0) {
-        const why = failed ? otherAccountNote(host.store, url.data) : undefined;
+      if (!isCloned) {
+        const why = failed ? otherAccountNote(host.store, url) : undefined;
+        const ended = progress?.kind === 'exited' && progress.termination !== 'exit' ? progress.termination : undefined;
+        const reason = failure ?? (ended && `Remote command ${ended}`);
 
-        return text(
-          `Clone failed${result.ok ? '' : ': ' + result.error.message}\n${output}\n${why ?? ''}`.trim(),
-          true,
-        );
+        return {
+          output: `Clone failed${reason ? `: ${reason}` : ''}\n${output}\n${why ?? ''}`.trim(),
+          isError: true,
+          diagnostics,
+        };
       }
 
-      const note = creditsCoAuthor(clone.script) ? '' : ' Nobody has signed in yet, so commits have no co-author.';
+      const note = creditsCoAuthor(clone.command) ? '' : ' Nobody has signed in yet, so commits have no co-author.';
 
-      return text(`Cloned ${url.data} into ${path.data}.${note}\n${output}`.trim());
+      return { output: `Cloned ${url} into ${path}.${note}\n${output}`.trim(), diagnostics };
     },
   });
 
@@ -119,9 +120,9 @@ export function repoTools(host: ToolHost): ToolRegistration[] {
     name: 'git_set_base_repo',
     description:
       "Choose which registered repository is the session's base: the default one for context, and the one whose owner git and gh act for, so private repositories of another owner stop being reachable.",
-    parameters: obj({ url: str({ description: 'URL of an already cloned repository' }) }),
+    parameters: z.object({ url: z.string().describe('URL of an already cloned repository') }),
     replay: 'safe',
-    async execute(args) {
+    execute(args) {
       const url = RepoUrl.safeParse(args.url);
 
       if (!url.success) return text('Invalid repository URL', true);

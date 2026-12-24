@@ -25,7 +25,7 @@ function isPrivateKey(pem: string): boolean {
 }
 
 const Env = z.object({
-  // Where state.db, the sessions' own databases and the image attachments are kept.
+  // Where state.db and the image attachments are kept.
   DATA_DIR: required,
   // Encrypts every stored key and secret (db/vault.ts). Losing it means entering them all again.
   MASTER_KEY: MasterKey,
@@ -80,21 +80,17 @@ const Env = z.object({
   SSE_HEARTBEAT_MS: positive(15_000),
   // How long a session waits for a model's title before it keeps the provisional one.
   TITLE_TIMEOUT_MS: positive(30_000),
-  // How long a code-mode script may compute in all; waiting on its tools doesn't count.
-  SCRIPT_COMPUTE_MS: positive(30_000),
   // Where traces go (telemetry.ts); none are made without it. OpenTelemetry reads it from the environment itself, as it
   // does OTEL_EXPORTER_OTLP_HEADERS, which holds the service's key.
   OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
   OTEL_SERVICE_NAME: z.string().default('cloud-swe-server'),
   // Names the agent loop in every trace, so runs of two of them can be compared.
-  OTEL_HARNESS_TAG: z.string().default('pi-durable'),
+  OTEL_HARNESS_TAG: z.string().default('custom-v1'),
   // Whether traces hold messages, answers and tool output, with secrets taken out, or only numbers.
   OTEL_CAPTURE_CONTENT: z.stringbool().default(true),
   // The benchmark task a server runs, and the idea it tries (scripts/eval.ts).
   EVAL_TASK_ID: optional,
   EVAL_VARIANT: optional,
-  // Whether the agent has the `codemode` tool, to measure what it is worth.
-  EVAL_CODEMODE: z.stringbool().default(true),
 });
 
 export type Env = z.output<typeof Env>;

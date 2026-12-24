@@ -14,7 +14,7 @@ export const ATTACHMENT_LIMITS = {
   perMessage: 5,
 } as const;
 
-// What the model takes (Pi's INLINE_IMAGE_TYPES). Open in responses: a newer server may serve more.
+// What the model takes (pi-ai's INLINE_IMAGE_TYPES). Open in responses: a newer server may serve more.
 export const ImageMediaType = z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 /**

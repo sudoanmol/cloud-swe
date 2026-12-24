@@ -4,7 +4,7 @@ import { setTimeout } from 'node:timers/promises';
 
 import { branchSuffix } from '../../src/git/repos.ts';
 import { sandboxTtls } from '../../src/sandboxes/settings.ts';
-import { NOTICE_KIND } from '../../src/sessions/notice.ts';
+import { baseRepo } from '../support/fakes.ts';
 import { commandStarted, hold, lifecycleRig } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
 import { model, waitFor } from '../support/rig.ts';
@@ -140,7 +140,7 @@ test('a deleted sandbox is replaced once, the model gets one notice that clients
   const session = await rig.create();
   const oldId = session.workspace.id;
   const url = 'https://github.com/octo/one';
-  rig.store(session.id).saveRepos([{ url, path: 'one', base: true }]);
+  rig.store(session.id).saveRepos(baseRepo(url, 'one'));
 
   await rig.expire(oldId);
   assert.equal(await rig.boxState(oldId), 'deleted');
@@ -177,7 +177,7 @@ test('a deleted sandbox is replaced once, the model gets one notice that clients
   }
 
   const entries = (await rig.history(session.id)).entries;
-  assert.equal(entries.filter((e) => e.kind === 'native' && e.nativeKind === NOTICE_KIND).length, 1);
+  assert.equal(entries.filter((e) => e.kind === 'notice').length, 1);
   const users = entries.flatMap((e) => (e.kind === 'message' && e.role === 'user' ? [e.content] : []));
   assert.deepEqual(users, [[{ kind: 'text', text: 'continue' }]], 'the user message is exactly what was sent');
 
@@ -191,10 +191,7 @@ test('a deleted sandbox is replaced once, the model gets one notice that clients
     (s) => s.run.kind === 'completed' && rig.bodies.length > bodies,
   );
   assert.equal(rig.creates().length, 2);
-  assert.equal(
-    (await rig.history(session.id)).entries.filter((e) => e.kind === 'native' && e.nativeKind === NOTICE_KIND).length,
-    1,
-  );
+  assert.equal((await rig.history(session.id)).entries.filter((e) => e.kind === 'notice').length, 1);
 });
 
 test('an orphaned command is stopped by the reconcile job after a restart, with no client request', async () => {

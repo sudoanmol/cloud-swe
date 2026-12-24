@@ -32,7 +32,7 @@ for (const { killAt, title, runs, output } of [
     killAt: 'before',
     title: 'before the sandbox gets a command never sends it again',
     runs: undefined,
-    output: /stopped reporting/,
+    output: /start couldn't be confirmed/,
   },
   { killAt: 'after', title: 'after the sandbox gets a command never sends it again', runs: 'x', output: /ran-x/ },
   {
@@ -78,7 +78,7 @@ for (const { killAt, title, runs, output } of [
       const snapshot = Snapshot.parse(await (await callApi(running.base, `${path}/conversations/1/snapshot`)).json());
       const entries = JSON.stringify(snapshot.history.entries);
       assert.match(entries, output);
-      // Pi's words for a tool it gave up on. The read runs again instead.
+      // Said of a call that was given up on. The read runs again instead.
       assert.doesNotMatch(entries, /was interrupted/);
     } finally {
       running.child.kill('SIGKILL');

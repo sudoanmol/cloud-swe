@@ -1,9 +1,9 @@
 import Foundation
 
-/// What a step's arguments, details and output hold: Pi's `read`/`edit`/`grep`/`find`/`ls`, the web tools' structured
+/// What a step's arguments, details and output hold: `read`/`edit`/`grep`/`find`/`ls`, the web tools' structured
 /// output (`server/src/tools/web/web-tools.ts`), and the Git and environment tools' arguments.
 nonisolated enum ToolReading {
-    /// The lines a ranged read returned. Pi's `read` takes a 1-based `offset` and a line `limit`.
+    /// The lines a ranged read returned. `read` takes a 1-based `offset` and a line `limit`.
     static func lines(_ tool: ToolActivity, text: String?) -> ClosedRange<Int>? {
         let offset = tool.arguments?["offset"]?.whole
         let limit = tool.arguments?["limit"]?.whole
@@ -18,7 +18,7 @@ nonisolated enum ToolReading {
 
     /// A diff from the edit's own `edits` (`oldText`, `newText`), when the entry has no patch, such as an edit that
     /// failed or is still running. Each edit is one hunk; its line numbers count within the edits, not the file. The
-    /// file headers are Pi's (`--- path`), since `a/` and `b/` prefixes read as a rename to the diff viewer.
+    /// file headers are the server's (`--- path`), since `a/` and `b/` prefixes read as a rename to the diff viewer.
     static func builtPatch(path: String, tool: ToolActivity) -> String? {
         var patch = ""
         var oldStart = 1

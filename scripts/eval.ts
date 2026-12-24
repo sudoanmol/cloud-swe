@@ -43,7 +43,7 @@ const { values: flags, positionals } = parseArgs({
     model: { type: 'string', default: 'claude-sonnet-5-6' },
     effort: { type: 'string' },
     repeat: { type: 'string', default: '1' },
-    'harness-tag': { type: 'string', default: 'pi-durable' },
+    'harness-tag': { type: 'string', default: 'custom-v1' },
     variant: { type: 'string', default: 'default' },
     // Seconds; the task's own limit without it.
     timeout: { type: 'string' },

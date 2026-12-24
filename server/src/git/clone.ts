@@ -2,9 +2,9 @@ import { defaultRepoPath, type InitialRepo } from '@cloud-swe/protocol/git';
 import type { z } from 'zod';
 
 import type { GitIdentity } from '../account/github.ts';
-import type { StoredRepo } from '../core/session-store.ts';
-import type { ToolHost } from '../core/tool-host.ts';
 import { syncSandbox } from '../environments/sync.ts';
+import type { StoredRepos } from '../harness/session-store.ts';
+import type { ToolHost } from '../harness/tool-host.ts';
 import { quote } from '../lib/text.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 
@@ -85,12 +85,12 @@ function directory(repo: Repo): string {
  * The inventory of a session created with a repository. It is the agent's context, not an authorization, and is written
  * with the session, so the session never exists without its repository.
  */
-export const initialRepos = (repo: Repo | undefined): StoredRepo[] =>
-  repo ? [{ url: repo.url, path: directory(repo), base: true }] : [];
+export const initialRepos = (repo: Repo | undefined): StoredRepos =>
+  repo ? { baseUrl: repo.url, repos: [{ url: repo.url, path: directory(repo) }] } : { baseUrl: null, repos: [] };
 
 /**
  * The clone in a chat's new sandbox, started before any tool gets that sandbox. It is a detached, unreconciled command,
- * because no Pi task runs it: if it does not finish, the agent's git_clone is idempotent and completes it.
+ * because no tool call waits for it: if it does not finish, the agent's git_clone is idempotent and completes it.
  */
 export async function startInitialClone(host: ToolHost, sandbox: Sandbox, repo: Repo): Promise<void> {
   try {

@@ -1,7 +1,6 @@
 import { Buffer } from 'node:buffer';
 
 import type { Session } from '@cloud-swe/protocol';
-import { FileError } from '@earendil-works/pi-durable/env';
 import { z } from 'zod';
 
 import type { Env } from '../env.ts';
@@ -32,6 +31,17 @@ export type ListedSandbox = { sandboxId: string; installationId: string | undefi
  * exact, or `*.` and a domain for every name under it; an exact one wins.
  */
 export type HostHeaders = Record<string, Record<string, string>>;
+
+/** Why a sandbox's file could not be read or written. */
+export class FileError extends Error {
+  override readonly name = 'FileError';
+  readonly code: 'not_found' | 'invalid' | 'unknown';
+
+  constructor(code: FileError['code'], message: string) {
+    super(message);
+    this.code = code;
+  }
+}
 
 /** What the server does inside one sandbox. */
 export interface SandboxApi {

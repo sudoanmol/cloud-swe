@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import { readEnv } from '../src/env.ts';
 import { putEnvironment, setNetworkSecret, setVariable } from '../src/environments/environments.ts';
-import { imageRef } from '../src/images/image-refs.ts';
+import { imageRef } from '../src/harness/entries.ts';
 import { redactForTrace, startTelemetry, stopTelemetry } from '../src/telemetry.ts';
 import { realPng, upload } from './support/images.ts';
 import { lifecycleRig } from './support/lifecycle-rig.ts';
@@ -120,7 +120,7 @@ test('a run is one trace of its wake, model requests and tools, with no secret o
     const print = `echo '${JSON.stringify([MODEL_KEY, VARIABLE, NETWORK])}'; printf '${picture.toString('base64')}'`;
 
     const answers = [
-      () => modelAnswer(model.id, [rig.bash(print), call('codemode', { code: `await tools.read({ path: 'none' })` })]),
+      () => modelAnswer(model.id, [rig.bash(print), call('read', { path: 'none' })]),
       () => modelAnswer(model.id, [call('set_environment_variable', { name: 'NEW', value: NEW_VARIABLE })]),
       () => providerError(400, 'invalid_request_error', PROVIDER_DETAIL),
     ];
@@ -147,14 +147,12 @@ test('a run is one trace of its wake, model requests and tools, with no secret o
   assert.ok(last?.status.message, 'a refused request is marked as failed');
 
   assert.equal(named('tool.bash')[0]?.parentSpanId, run.spanId);
-  const [script] = named('tool.codemode');
-  assert.ok(script);
-  assert.equal(named('tool.read')[0]?.parentSpanId, script.spanId, 'a nested call is under its script');
+  assert.equal(named('tool.read')[0]?.parentSpanId, run.spanId);
   assert.ok(spans.some(({ name, attributes }) => name === 'sandbox.wake' && attributes['cloud_swe.wake'] === 'create'));
 
   assert.equal(run.attributes['cloud_swe.turns'], 2);
   assert.equal(run.attributes['cloud_swe.variant'], 'idea-1');
-  assert.deepEqual(run.attributes['langfuse.trace.tags'], ['pi-durable', 'anthropic', model.id, 'task-7']);
+  assert.deepEqual(run.attributes['langfuse.trace.tags'], ['custom-v1', 'anthropic', model.id, 'task-7']);
 
   // The planted values were in what the spans show, and only they are gone.
   assert.equal(run.attributes['langfuse.observation.input'], 'Use [redacted]');

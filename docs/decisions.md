@@ -7,7 +7,7 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 ## What it is
 
 - **Parallel cloud agents, one sandbox per chat, made by the server** (2026-10-29). A client never picks or sees a sandbox.
-- **Chats run Pi only** (2026-11-01). Anthropic's terms bar developers from storing or passing on subscription tokens, and code in a sandbox could read one. So no Claude credential goes near it.
+- **Chats run on API keys, with a harness of our own** (2026-11-01, 2026-12-23). Anthropic's terms bar developers from storing or passing on subscription tokens, and code in a sandbox could read one. So no Claude credential goes near it.
 - **No cap on a chat** (2026-10-30). No limit on tokens, turns or time, and `bash` has no default timeout. `MAX_SANDBOXES` is the only enforced limit.
 - **A chat may have no repository, or several** (2026-10-29). The base repository is context, not the only checkout allowed.
 - **A native SwiftUI iPhone app** (2026-11-03). One user on one platform, so cross-platform buys nothing.
@@ -15,13 +15,14 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 
 ## Where it runs
 
-- **One Bun process on the owner's VPS, over SQLite and local files** (2026-12-21, the owner's choice). It is also the simplest "one authority per session": the port is bound before any chat's work starts, so a second server stops before it touches one. The cost: when that machine is down so is the server, and backups are ours to make. Rejected: replacing Pi Durable with a loop of our own, which would mean rebuilding its recovery, compaction and queueing.
+- **One Bun process on the owner's VPS, over SQLite and local files** (2026-12-21, the owner's choice). It is also the simplest "one authority per session": the port is bound before any chat's work starts, so a second server stops before it touches one. The cost: when that machine is down so is the server, and backups are ours to make.
 - **Reachable from the tailnet only** (2026-12-21, the owner chose "Leave it out" for a public address). Nothing outside calls it.
-- **Two kinds of database** (2026-12-21): `state.db` for the server, and one file per chat for Pi, whose schema can then change with its releases. No transaction spans both: each hand-over is an ID that can be looked up again.
-- **Every commit is flushed to disk, `synchronous = FULL`** (2026-12-21). SQLite's usual setting can lose the newest commits when the power goes. A command's record could then vanish after the command was sent, and Pi would run it again (`specs/Commands.CommitLost.cfg`). A commit takes about 1 ms instead of 0.02.
+- **The agent's loop is our own, over pi-ai** (2026-12-23, the owner's choice; it was Pi Durable). What a request costs is decided inside the loop: what goes into it, when it is cached, and when a summary is made. pi-ai stays for talking to the providers, their prices and which errors are temporary. The cost: recovery, compaction and queueing are ours to get right, which `specs/` and the harness tests check.
+- **One database, `state.db`** (2026-12-23). A message, its place in the transcript and the state of its run change in one transaction, so none can be there without the others, and a backup is one consistent copy.
+- **Every commit is flushed to disk, `synchronous = FULL`** (2026-12-21). SQLite's usual setting can lose the newest commits when the power goes. A command's record could then vanish after the command was sent, and it would run again (`specs/Commands.CommitLost.cfg`). A commit takes about 1 ms instead of 0.02.
 - **After a restart only chats with work left are opened, and one hourly sweep deletes what outlived its keep** (2026-12-21). No timer is stored, because whatever it watched is.
 - **Bun runs everything; Node runs only the Docker sandbox double,** as E2B does (2026-12-19, 2026-12-21).
-- **Exact dependency versions, at least 7 days old, except Pi's** (2026-12-21): "I think we can lapse the seven day rule for all of the major high trust dependencies like Pi". New models reach the app only through a Pi release. Pi's stored chats move one way, so a bad deploy after an upgrade is fixed forward.
+- **Exact dependency versions, at least 7 days old, except pi-ai's** (2026-12-21): "I think we can lapse the seven day rule for all of the major high trust dependencies like Pi". New models reach the app only through a pi-ai release.
 
 ## Sandboxes and commands
 
@@ -69,15 +70,15 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 - **`ask_user_question` returns at once** (2026-10-31). A person can take days, and a waiting tool would keep the sandbox awake. The answer arrives later as a message.
 - **An answer is delivered until the chat admits it, and survives a cancel** (2026-11-02). A client can't tell that an answer it saw saved never arrived.
 - **Web search and fetch use Firecrawl, from the server** (2026-10-30). Its key never enters a sandbox, and a long result is saved whole there.
-- **Scripts run in the server's process, a worker thread each, behind QuickJS** (2026-12-21). Accepted: a script that broke out of QuickJS and then Bun's WebAssembly engine would reach the master key. A process per script would need our own transport for Pi's sandbox. Known gap: Bun can't stop a thread inside one long built-in call; it holds one of 8 places until it returns.
+- **No scripts for now** (2026-12-23). They ran in the server's process, where a break-out would have reached the master key. A smaller version comes back with the tools it is for: MCP servers and subagents.
 
 ## The conversation
 
-- **Going back is a rewind, final for the app, and never touches files** (2026-11-17). Pi's transcript only grows, so the server forks above the cut. The old part stays stored but no route lists it, because the owner won't undo a rewind.
+- **Going back is a rewind, final for the app, and never touches files** (2026-11-17). The transcript only grows, so the server forks above the cut. The old part stays stored but no route lists it, because the owner won't undo a rewind.
 - **Archiving is the only way to remove a chat** (2026-11-28), and an archived one is deleted 30 days later. A new message brings it back.
-- **A stop hands queued text back to the person** (2026-10-29), as Pi's Escape does. Nothing is silently dropped.
+- **A stop hands queued text back to the person** (2026-10-29). Nothing is silently dropped.
 - **A user message says how it reached the agent, `sent`** (2026-12-12), so the app matches a waiting bubble by ID, never by text.
-- **Once nothing runs, the run shown is that of the message Pi placed last** (2026-12-12), and a failed run with messages queued behind it reads `failed` (2026-12-14).
+- **Once nothing runs, the run shown is that of the message placed last** (2026-12-12), and a failed run with messages queued behind it reads `failed` (2026-12-14).
 
 ## The contract with the app
 
@@ -91,7 +92,7 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 
 ## The code
 
-- **Effect only for caches, locks, polls and deadlines** (2026-12-21). It made `Result` returns, storage transactions and the protocol longer, or couldn't keep their guarantees.
+- **Effect wherever it makes code shorter or safer** (2026-12-23): "use Effect wherever its features help reduce complexity and LOC and help you write better code [...] use your own independant judgement". That is waiting, stopping work that is going on, work side by side, streams, caches and locks. Database code stays plain and synchronous, because a transaction must not wait, and the protocol stays zod.
 - **Agent rules live beside the code they are about** (2026-12-21): "global AGENTS.md only has global rules". The Boundaries stay in the root file, because a rule that loads only sometimes protects nothing.
 - **No blank lines inside a list of one-line statements** (2026-12-22): "make this style a lint rule instead of telling agents to enforce it". The rule fixes itself at commit (`scripts/lint-lists.mjs`). Other spacing is left to the writer.
 - **No backward compatibility** until the owner turns it back on (2026-12-01). The database is the exception: a deployed migration is never edited.

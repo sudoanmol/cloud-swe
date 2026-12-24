@@ -1,6 +1,6 @@
 import { RunFailureCode } from '@cloud-swe/protocol';
 
-// Pi decides retries and overflow compaction by reading this text, so each one must keep its category's classification.
+// pi-ai decides retries and overflow compaction by reading this text, so each one must keep its category's classification.
 const FAILURE_MESSAGES = {
   rate_limited: 'Model provider rate limit reached',
   overloaded: 'Model provider is overloaded',

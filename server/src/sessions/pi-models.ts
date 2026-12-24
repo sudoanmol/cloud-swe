@@ -1,11 +1,4 @@
-import {
-  type ModelChoice,
-  ModelProvider,
-  type RunFailureCode,
-  type SessionUsage,
-  ThinkingEffort,
-} from '@cloud-swe/protocol';
-import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
+import { type ModelChoice, ModelProvider, type RunFailureCode } from '@cloud-swe/protocol';
 import type {
   Api,
   AssistantMessage,
@@ -15,29 +8,28 @@ import type {
   Model,
   StreamOptions,
   TranscriptContext,
+  Usage,
 } from '@earendil-works/pi-ai';
 import { createModels, type Provider } from '@earendil-works/pi-ai/models';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream';
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow';
 import { isRetryableAssistantError } from '@earendil-works/pi-ai/utils/retry';
-import type { Conversation } from '@earendil-works/pi-durable';
 
 import type { Credentials } from '../account/credentials.ts';
 import { nearestEffort, PROVIDERS } from '../account/models.ts';
-import type { LocalPiHarness } from '../core/pi-harness.ts';
-import type { ToolHost } from '../core/tool-host.ts';
+import { failureMessage } from '../harness/failures.ts';
+import { noUsage, type RunModel } from '../harness/store.ts';
+import type { ToolHost } from '../harness/tool-host.ts';
 import type { ModelImage } from '../images/attachments.ts';
 import { withImages } from '../images/image-refs.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
-import type { SessionCreation } from '../sandboxes/store.ts';
 import type { SessionTrace } from '../telemetry.ts';
-import { failureMessage } from './failures.ts';
 
-// How each provider says it declined a request, as Pi words it: Anthropic, then Google, then OpenAI.
+// How each provider says it declined a request, as pi-ai words it: Anthropic, then Google, then OpenAI.
 const REFUSED =
   /usage policy|refused to complete|stopped with: (?:sensitive|safety|prohibited_content|blocklist|spii|recitation)|prompt (?:was )?blocked|content_filter|content.?policy/i;
 
-/** Only Pi's verdicts decide retry and overflow; the patterns just name the category for the client. */
+/** Only pi-ai's verdicts decide retry and overflow; the patterns just name the category for the client. */
 export function classifyProviderError(message: AssistantMessage): RunFailureCode {
   const text = message.errorMessage ?? '';
 
@@ -58,18 +50,9 @@ export function classifyProviderError(message: AssistantMessage): RunFailureCode
     : 'unknown';
 }
 
-const noUsage = (): SessionUsage => ({
-  input: 0,
-  output: 0,
-  cacheRead: 0,
-  cacheWrite: 0,
-  totalTokens: 0,
-  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-});
-
 /**
- * A model's answer as Pi may keep it: a provider's own error text never reaches Pi's stored errors, and a fixed message
- * that Pi classifies the same takes its place.
+ * A model's answer as the transcript may keep it: a provider's own error text never gets that far, and a fixed message
+ * that pi-ai classifies the same takes its place.
  */
 function sanitizedStream(
   model: Model<Api>,
@@ -95,7 +78,7 @@ function sanitizedStream(
     usage,
   });
 
-  const failed = (aborted: boolean, raw: string, usage?: SessionUsage) =>
+  const failed = (aborted: boolean, raw: string, usage?: Usage) =>
     aborted
       ? message(true, 'Model request cancelled', usage)
       : message(false, failureMessage(classifyProviderError(message(false, raw))), usage);
@@ -133,7 +116,7 @@ const TEXT_BYTES = 4 * 1024 * 1024;
 // For a model whose catalog entry names no request limit; the smallest any of the providers has.
 const REQUEST_BYTES = 20 * 1024 * 1024;
 
-/** What Pi's options tell of a request: only a title has no Pi session, and only a summary is never cached. */
+/** What the options tell of a request: only a title has no session, and only a summary is never cached. */
 function purposeOf(options: StreamOptions | undefined) {
   if (options?.sessionId === undefined) return 'title';
 
@@ -190,36 +173,22 @@ export function sessionModels(
   return models;
 }
 
-/** Points a conversation at a model and effort, which Pi reads before every model request. */
-export const configureModel = (
-  conversation: Pick<Conversation, 'configure'>,
-  { provider, id, effort }: SessionCreation['model'],
-) => conversation.configure({ model: { provider, modelId: id }, thinkingLevel: effort }, BG);
-
-/** The effort a conversation runs at. Every conversation gets one when it is made, so any other level is corruption. */
-export const effortOf = (thinkingLevel: string): ThinkingEffort => ThinkingEffort.parse(thinkingLevel);
-
 /**
- * Points the active conversation at another model or effort. Pi reads both before every model request, so a run in
- * progress continues with them; a fork and a rewind's new conversation copy them. A left-out effort keeps the current
- * one, or the nearest the model takes.
+ * Points the active conversation at another model or effort. The next model request reads both, so a run in progress goes
+ * on with them. A left-out effort keeps the current one, or the nearest the model takes.
  */
-export async function changeModel({ store, harness }: ToolHost, choice: ModelChoice): Promise<void> {
-  const conversation = await harness.requireConversation(store.requireSession().runtime.conversationId);
-  const effort = choice.effort ?? nearestEffort(choice, effortOf((await conversation.agent(BG)).thinkingLevel));
-  await configureModel(conversation, { ...choice, effort });
+export function changeModel({ store, transcript }: Pick<ToolHost, 'store' | 'transcript'>, choice: ModelChoice) {
+  const { conversationId } = store.requireSession();
+  const { model } = transcript.requireConversation(conversationId);
+  transcript.setModel(conversationId, { ...choice, effort: choice.effort ?? nearestEffort(choice, model.effort) });
 }
 
-/** The provider of the conversation's model, or why it can't run: Pi no longer has the model, or there is no key. */
+/** The provider of a conversation's model, or why it can't run: the model is no longer offered, or there is no key. */
 export async function readyProvider(
   models: ReturnType<typeof sessionModels>,
-  conversation: Conversation,
+  { provider, id }: RunModel,
 ): Promise<Result<ModelProvider>> {
-  const { model } = await conversation.agent(BG);
-
-  if (!model || !models.getModel(model.provider, model.modelId)) return failure('unknown_model');
-  const provider = ModelProvider.parse(model.provider);
-
+  if (!models.getModel(provider, id)) return failure('unknown_model');
   if (!(await models.checkAuth(provider))) return failure('model_unavailable', { provider: PROVIDERS[provider].name });
 
   return success(provider);
@@ -246,23 +215,4 @@ function keyStore(keys: ModelKeys): CredentialStore {
     modify: readOnly,
     delete: readOnly,
   };
-}
-
-/**
- * The session's spend: Pi's ledger summed over every conversation, model and tool. Pi keeps one small ledger per
- * conversation, so this reads one record per conversation, not the transcript.
- */
-export async function sessionUsage(harness: LocalPiHarness): Promise<SessionUsage> {
-  const ledger = await (await harness.pi()).usage(BG);
-  const total = noUsage();
-
-  for (const usage of [...Object.values(ledger.models), ...Object.values(ledger.tools)]) {
-    for (const count of ['input', 'output', 'cacheRead', 'cacheWrite', 'totalTokens'] as const)
-      total[count] += usage[count];
-
-    for (const part of ['input', 'output', 'cacheRead', 'cacheWrite', 'total'] as const)
-      total.cost[part] += usage.cost[part];
-  }
-
-  return total;
 }

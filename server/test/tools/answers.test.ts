@@ -16,7 +16,7 @@ const multi = {
 
 const items = QuestionItems.parse([cacheQuestion, multi]);
 
-test('questions follow the Pi package limits and reserved labels', () => {
+test('questions have limits and reserved labels', () => {
   assert.equal(items[0]?.multiSelect, false);
 
   for (const bad of [
@@ -51,7 +51,7 @@ test('answers are all or nothing', () => {
     assert.equal(resolveAnswers(items, bad), undefined, JSON.stringify(bad));
 });
 
-test('validation reports the Pi package messages, and labels are case-sensitive', () => {
+test('validation says what is wrong, and labels are case-sensitive', () => {
   const issue = (value: z.input<typeof QuestionItems>) => QuestionItems.safeParse(value).error?.issues[0]?.message;
 
   assert.equal(issue([cacheQuestion, cacheQuestion]), 'Error: Question text must be unique within an invocation');

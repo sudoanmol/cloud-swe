@@ -23,10 +23,10 @@ import { SearchSessionsQuery, SearchSessionsResponse } from '@cloud-swe/protocol
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 
-import type { SessionStore } from '../core/session-store.ts';
 import { listDirectory, readFileText, searchFiles } from '../files/browse.ts';
 import { readChanges, readRefs } from '../files/changes.ts';
 import { inRepo } from '../files/sandbox-reads.ts';
+import type { SessionStore } from '../harness/session-store.ts';
 import { apiError, parse, parseBody, respond, type Result } from '../lib/errors.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import type { Services } from '../services.ts';
@@ -91,7 +91,7 @@ export function sessionRoutes(app: Hono, services: Services): void {
   // Before the session routes, which would take `search` as a session ID. Every session, archived ones too.
   app.get('/v1/sessions/search', (c) => {
     const { query, cursor, limit } = parse(SearchSessionsQuery, c.req.query());
-    const { results, next } = searchSessions(db, query, readCursor('activity', cursor), limit);
+    const { results, next } = searchSessions(services, query, readCursor('activity', cursor), limit);
 
     return c.json(SearchSessionsResponse.parse({ results, nextCursor: cursorOf('activity', next) }));
   });

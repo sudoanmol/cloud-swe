@@ -1,73 +1,73 @@
-import { join } from 'node:path';
-
-import type { Harness } from '@earendil-works/pi-durable';
-
 import type { Credentials } from '../account/credentials.ts';
 import { commandReconciler } from '../commands/interrupt.ts';
-import { environment } from '../commands/pi-environment.ts';
-import { LocalPiHarness } from '../core/pi-harness.ts';
-import { SessionStore } from '../core/session-store.ts';
-import type { ToolHost } from '../core/tool-host.ts';
 import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { secretValues } from '../environments/environments.ts';
+import { Inputs } from '../harness/inputs.ts';
+import { Live } from '../harness/live.ts';
+import { Runner } from '../harness/runner.ts';
+import { SessionStore } from '../harness/session-store.ts';
+import { Transcript } from '../harness/store.ts';
+import type { ToolHost } from '../harness/tool-host.ts';
 import { Attachments } from '../images/attachments.ts';
-import { imageStore } from '../images/capture.ts';
+import { keepImages } from '../images/capture.ts';
+import { systemPrompt } from '../prompts/index.ts';
 import type { Workspaces } from '../sandboxes/lifecycle.ts';
 import { SessionTrace } from '../telemetry.ts';
-import { toolRegistry } from '../tools/registry.ts';
-import type { MessageHost } from './messages.ts';
+import { toolsOf } from '../tools/registry.ts';
 import { sessionModels } from './pi-models.ts';
 
 /** What a session shares with the rest of the server. */
 export type SessionDeps = { env: Env; db: StateDb; credentials: Credentials; workspaces: Workspaces };
 
-export type SessionHost = ToolHost & MessageHost & { models: ReturnType<typeof sessionModels>; trace: SessionTrace };
+/** One session: what is stored of it, what is going on in it, and what runs it. */
+export type SessionHost = ToolHost & {
+  inputs: Inputs;
+  live: Live;
+  runner: Runner;
+  attachments: Attachments;
+  models: ReturnType<typeof sessionModels>;
+  trace: SessionTrace;
+  /** Every value the server knows that nothing it shows or sends of the session may hold. */
+  secrets: () => string[];
+};
 
-/** The folder under DATA_DIR that holds every session's Pi file. */
-export const sessionsRoot = (dataDir: string) => join(dataDir, 'sessions');
+/** What knows the account's secrets and the environments'. */
+export type SecretsHost = { db: StateDb; credentials: Pick<Credentials, 'secrets'> };
 
-export const piFile = (dataDir: string, id: string) => join(sessionsRoot(dataDir), `${id}.db`);
+/** Every value the server knows that belongs in no trace and no search result of a session in this environment. */
+export const knownSecrets = ({ db, credentials }: SecretsHost, environment?: string | null) => [
+  ...credentials.secrets(),
+  ...(environment ? secretValues(db, environment) : []),
+];
 
-/** `changed` tells clients about a change Pi doesn't publish; `opened` runs each time Pi opens. */
-export function sessionHost(
-  { env, db, credentials, workspaces }: SessionDeps,
-  id: string,
-  { changed, opened }: { changed: () => void; opened: (pi: Harness) => void },
-): SessionHost {
-  const attachments = new Attachments(db, env.DATA_DIR, id);
+/** `changed` runs whenever something a client sees may have changed. */
+export function sessionHost(deps: SessionDeps, id: string, changed: () => void): SessionHost {
+  const { env, db, credentials, workspaces } = deps;
   const store = new SessionStore(db, id);
+  const secrets = () => knownSecrets(deps, store.session()?.environment);
+  const transcript = new Transcript(db, id, secrets);
+  const inputs = new Inputs(db, id, transcript);
+  const attachments = new Attachments(db, env.DATA_DIR, id);
+  const live = new Live();
+  const trace = new SessionTrace(id, secrets);
+  const models = sessionModels(credentials, (attachment) => attachments.modelImage(attachment), trace);
+  const reconciler = commandReconciler(env, () => tools, changed);
+  const tools: ToolHost = { env, store, transcript, workspaces, credentials, reconciler };
+  const own = toolsOf(tools);
 
-  const trace = new SessionTrace(id, () => {
-    const environment = store.session()?.environment;
-
-    return [...credentials.secrets(), ...(environment ? secretValues(db, environment) : [])];
+  const runner = new Runner({
+    store,
+    transcript,
+    inputs,
+    live,
+    models,
+    tools: () => own,
+    systemPrompt: () => systemPrompt(store),
+    keepImages: keepImages(attachments),
+    trace,
+    changed,
   });
 
-  const models = sessionModels(credentials, (attachment) => attachments.modelImage(attachment), trace);
-
-  const harness = new LocalPiHarness(
-    piFile(env.DATA_DIR, id),
-    () => ({
-      models,
-      registry: toolRegistry(host, imageStore(attachments), trace),
-      env: () => environment(host),
-      settings: { steeringMode: 'all', followUpMode: 'one-at-a-time' },
-    }),
-    opened,
-  );
-
-  const host: SessionHost = {
-    env,
-    store,
-    attachments,
-    workspaces,
-    credentials,
-    models,
-    trace,
-    harness,
-    reconciler: commandReconciler(env, () => host, changed),
-  };
-
-  return host;
+  return { ...tools, inputs, live, runner, attachments, models, trace, secrets };
 }

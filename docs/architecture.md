@@ -9,36 +9,34 @@ iPhone app, browser, scripts
 Bun process on 127.0.0.1:8787, run by systemd
   sign-in, routes, body limits                    app.ts, account/
   one controller per chat                         sessions/controller.ts
-    Pi Durable: the model loop and transcript     core/pi-harness.ts --> Anthropic, Google, OpenAI
+    the harness: model loop and transcript        harness/  --> Anthropic, Google, OpenAI
     tools and commands                            tools/, commands/  --> E2B sandbox, one per chat
   hourly sweep                                    services.ts
       |
       v
-DATA_DIR: state.db, sessions/<id>.db, attachments/
+DATA_DIR: state.db, attachments/
 ```
 
 ## What is stored where
 
-| Path under `DATA_DIR`                           | Holds                                                                                                                                    |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `state.db`                                      | Everything the server records itself, with keys and environments sealed. The tables and what they are for: `server/src/db/migrations.ts` |
-| `sessions/<id>.db`                              | One chat's Pi transcript, runs and tool tasks. Only Pi writes it                                                                         |
-| `attachments/<session>/<id>.model`, `.original` | Images                                                                                                                                   |
+| Path under `DATA_DIR`                           | Holds                                                                                                                                                    |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `state.db`                                      | Everything but images: chats, their transcripts and runs, and sealed keys, environments. The tables and what they are for: `server/src/db/migrations.ts` |
+| `attachments/<session>/<id>.model`, `.original` | Images                                                                                                                                                   |
 
 The sandbox owns the files, processes and Docker data of its chat. Which sandbox a chat has, its state and the cap are in `state.db`.
 
 ## Starting and stopping
 
-- **Start:** the port is bound first, so a second server stops before it opens a chat. Files of chats with no row are removed. If `state.db` is missing beside existing chats, the server refuses to start, because it would remove them all. Then every chat with work left goes on: Pi resumes its run, open commands are looked up by ID, owed answers are sent, and sandboxes that were being made are finished.
+- **Start:** the port is bound first, so a second server stops before it opens a chat. Images of chats with no row are removed. If `state.db` is missing beside images, the server refuses to start, because it would remove them all. Then every chat with work left goes on: its run continues, open commands are looked up by ID, owed answers are sent, and sandboxes that were being made are finished.
 - **Stop:** streams end, and the chats and the sweep get up to 10 seconds. A command that was running is found again at the next start.
 - **Crash or power loss:** the same without the goodbye. Every commit is flushed, so the server knows about each command it sent.
-- **An idle chat** closes its Pi file after 10 minutes and opens again when asked for.
 
 ## Requests
 
 - A client makes an operation ID once and repeats it on every retry. The server saves the intent before it acts, so a repeat finds the first result and never acts twice.
-- Requests that change a chat go through one lock per chat. SQLite answers synchronously, so a read, a decision and a write in one transaction can't be interleaved with anything.
-- Listing and searching read `state.db` and open no chat.
+- SQLite answers synchronously, so a read, a decision and a write in one transaction can't be interleaved with anything. A request waits for the outside world first, then decides in one such transaction.
+- Listing and searching open no chat.
 - A message is refused before it wakes a sandbox when its provider has no key.
 
 ## Commands
@@ -71,12 +69,24 @@ created -> running <-> paused -> deleted
 - **The cap:** `MAX_SANDBOXES` running at once. A slot is taken in the same transaction as the check. When the cap looks full, the stored states are first corrected against E2B. `specs/SandboxCap.tla` checks this. Known limit: E2B resumes a paused sandbox on any file or command call, so one that pauses just before such a call can pass the cap by one.
 - **Orphans:** each installation stamps its sandboxes with an ID of its own, and the sweep deletes only those, when no row points to them.
 
+## The harness
+
+`server/src/harness/` runs the agent. Its loop (`runner.ts`) keeps nothing in mind: before every step it reads from `state.db` what to do next, so a restart, a stop and a new message all go on the same way.
+
+- **The transcript only grows.** An entry is a message, an answer, a tool's result, a summary or a notice. A rewind starts a new conversation that shares the entries above the cut.
+- **A tool's result names its call** by the answer's entry and the call's ID, because a call ID alone can come again.
+- **The calls of one answer run side by side,** and each result is saved as its call ends. After a restart, a call that is safe to repeat runs again; for any other the model is told that it was cut off. `bash` is safe because it finds its command by ID.
+- **An overloaded model** is asked again up to 30 times over about 26 minutes. The count and the next try are saved, so a restart goes on with them. Any answer sets the count back. A billing error fails at once.
+- **A long conversation** is summarized before the request that would not fit, or after the provider refuses one as too long. The newest 20,000 tokens or so stay as they are.
+- **What is still being written or run** is only in memory (`live.ts`). The app sees it beside the transcript.
+
 ## Messages
 
-- Pi decides when a waiting message is placed: a steer at the next step of the run, a follow-up after it ends.
+- A steer joins the run at its next step. A follow-up starts a run of its own after the last one ends, one at a time.
+- Taking a message in is one write: it is saved whole or refused, and from then on the harness sees to it.
 - A cancel names one message. If it still waits, only it is withdrawn. If it runs, the run and everything waiting stop, and the texts go back to the client.
 - Answers to the agent's questions and secret requests are saved first, then sent as a message. One that can't be sent is tried again every 15 seconds. If a cancel withdraws it, the agent reads it with the next message instead.
-- A message whose delivery was cut off is finished by the chat's next message request. `specs/Inputs.tla` checks these steps.
+- `specs/Inputs.tla` checks these steps.
 
 ## GitHub
 
@@ -106,7 +116,7 @@ With an OpenTelemetry address in its settings, the server sends a trace of every
 agent.run                 from the message to the end of the run
   sandbox.wake            creating or resuming the sandbox
   gen_ai.chat             one request to a model: tokens, cost, time to the first token
-  tool.<name>             one tool call; what a script calls is under the script
+  tool.<name>             one tool call
   agent.compaction        a summary, with its own gen_ai.chat
 ```
 
@@ -116,6 +126,6 @@ Before anything is sent, `lib/redact.ts` takes out every value the server knows 
 
 ## Models
 
-Model calls run in the server. Pi gets a read-only view of the keys, which are opened for each request, so a new or deleted key counts from the next one. Without a key set by a client, the one in the server's settings is used; deleting a key turns that off too. A provider's error text is replaced before Pi can store it.
+Model calls run in the server. pi-ai gets a read-only view of the keys, which are opened for each request, so a new or deleted key counts from the next one. Without a key set by a client, the one in the server's settings is used; deleting a key turns that off too. A provider's error text is replaced before it can be stored.
 
-The prompts are in `server/src/prompts/`. A tool's description is next to the tool, except Pi's own four in `prompts/tools/`.
+The prompts are in `server/src/prompts/`. A tool's description is next to the tool, except those of the four file and shell tools in `prompts/tools/`.

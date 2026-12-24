@@ -1,6 +1,6 @@
 import Foundation
 
-/// Why a run failed, or why Pi is waiting to retry it.
+/// Why a run failed, or why the server is waiting to retry it.
 nonisolated enum RunFailureCode: String, Hashable, Sendable, Codable {
     case rateLimited = "rate_limited"
     case overloaded
@@ -21,7 +21,7 @@ nonisolated enum RunState: Hashable, Sendable, Codable {
     case cancelling(RunID)
     case completed(RunID)
     case cancelled(RunID)
-    /// Pi is waiting out a transient provider failure and will try again by itself.
+    /// The server is waiting out a transient provider failure and will try again by itself.
     case retrying(Retrying)
     case failed(Failure)
     case uncertain(Uncertain)
@@ -95,7 +95,7 @@ nonisolated enum RunState: Hashable, Sendable, Codable {
 nonisolated enum MessageMode: String, Hashable, Sendable, Codable {
     /// Refused with `session_busy` while a run is going (the server's default).
     case reject
-    /// Delivered at Pi's next boundary, or starts a run when idle. A tap on Send during a run sends this way.
+    /// Delivered at the agent's next step, or starts a run when idle. A tap on Send during a run sends this way.
     case steer
     /// Runs as its own turn after the current one ends. The send button's hold menu sends it.
     case followUp

@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict';
 import test, { afterEach } from 'node:test';
 
-import type { JsonValue } from '@earendil-works/chord/json';
-
 import { rejectUrl } from '../../src/tools/web/firecrawl.ts';
 import { runFetch, runSearch, withFullOutput } from '../../src/tools/web/web-tools.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
+import type { Json } from '../support/rig.ts';
 import { answerFetch, realFetch } from '../support/server.ts';
 
 const KEY = 'fc-secret-key';
 const raw = 'raw-upstream-text-never-echo';
 
-type Call = { url: string; auth: string | null; body: Record<string, JsonValue> };
+type Call = { url: string; auth: string | null; body: Record<string, Json> };
 
 afterEach(() => {
   globalThis.fetch = realFetch;

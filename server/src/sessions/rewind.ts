@@ -1,19 +1,16 @@
 import { RewindReceipt, type RewindRequest, type Session } from '@cloud-swe/protocol';
-import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
-import type { Conversation, EntryId } from '@earendil-works/pi-durable';
 
-import { requestsWorking } from '../core/follow-ups.ts';
-import { everyItem, nativeId } from '../core/pi-harness.ts';
-import { RewindOperation } from '../core/session-store.ts';
 import { secretRequests } from '../environments/secret-requests.ts';
+import { isResult } from '../harness/entries.ts';
+import { requestsWorking } from '../harness/follow-ups.ts';
+import { RewindOperation } from '../harness/session-store.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
 import { questions } from '../tools/questions.ts';
-import type { MessageHost } from './messages.ts';
-import { writeNotice } from './notice.ts';
-import { forgetMessages } from './search.ts';
+import { pendingMessages, runState } from './run-state.ts';
+import type { SessionHost } from './session-host.ts';
 
-// Tools that can change files or Git in the sandbox; codemode's scripts call the others.
-const FILE_TOOLS = new Set(['bash', 'bash_background', 'write', 'edit', 'git_clone', 'codemode']);
+// Tools that can change files or Git in the sandbox.
+const FILE_TOOLS = new Set(['bash', 'bash_background', 'write', 'edit', 'git_clone']);
 
 const FILES_KEPT_NOTICE =
   'The user went back to this point in the conversation. Files and Git in the sandbox were not reverted and may ' +
@@ -21,121 +18,66 @@ const FILES_KEPT_NOTICE =
 
 const IDLE_RUNS: ReadonlySet<Session['run']['kind']> = new Set(['idle', 'completed', 'cancelled', 'failed']);
 
-/** Pi's ID of the entry the client named, when the conversation shows one by it. */
-async function visibleEntry(conversation: Conversation, before: string): Promise<EntryId | undefined> {
-  const native = nativeId(before);
+/** Whether nothing is under way. A request that only waits on the person is not work. */
+const isIdle = (host: SessionHost, conversation: number) =>
+  IDLE_RUNS.has(runState(host, conversation).kind) &&
+  pendingMessages(host, conversation).length === 0 &&
+  !host.inputs.compaction(conversation) &&
+  !requestsWorking(host.store);
 
-  if (native === undefined) return undefined;
-
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- any positive safe integer is a well-formed ID; the scan says whether it is visible.
-  const id = native as EntryId;
-  const page = await conversation.entries({ minEntryId: id, maxEntryId: id }, 1, undefined, BG);
-
-  return page.items[0]?.id;
-}
-
-/** Whether the entries from `from` on hold a result of a tool that can change files. */
-async function cutChangedFiles(conversation: Conversation, from: EntryId): Promise<boolean> {
-  for await (const { model = [] } of everyItem((after) =>
-    conversation.entries({ minEntryId: from, order: 'ascending' }, 100, after, BG),
-  ))
-    if (model.some((message) => message.role === 'toolResult' && FILE_TOOLS.has(message.toolName))) return true;
-
-  return false;
-}
-
-/** A conversation holding the entries above `cut`: a fork at the one just above it, or an empty one. */
-async function forkAbove({ harness }: MessageHost, conversation: Conversation, cut: EntryId): Promise<Conversation> {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only an upper bound for the scan; it need not name an entry.
-  const below = (cut - 1) as EntryId;
-  const above = await conversation.entries({ maxEntryId: below, order: 'descending' }, 1, undefined, BG);
-  const at = above.items[0]?.id;
-
-  if (at !== undefined) return conversation.fork(at, { ownership: { kind: 'ownerless' } }, BG);
-
-  // Nothing above the cut to fork at. A fork carries the whole agent configuration; a new conversation gets the model
-  // and effort, the things a session configures (`configureModel`). Copy more here if a session ever sets more.
-  const { model, thinkingLevel } = await conversation.agent(BG);
-
-  if (!model) throw new Error('Missing Pi binding');
-  const agent = { model: { provider: model.provider, modelId: model.modelId }, thinkingLevel };
-
-  return (await harness.pi()).createConversation({ ownership: { kind: 'ownerless' }, agent }, BG);
-}
-
-/** Called under the session's admission lock, with the session as it is now. */
-export async function rewind(
-  host: MessageHost,
-  session: Session,
-  conversationId: string,
-  request: RewindRequest,
-): Promise<Result<RewindReceipt>> {
-  const { store, harness } = host;
+/** Moves the session to a new conversation that holds what the old one has above an entry, as one write. */
+export function rewind(host: SessionHost, conversation: number, request: RewindRequest): Result<RewindReceipt> {
+  const { store, transcript, inputs } = host;
   const { operationId, before } = request;
-  const taken = store.operationKind(operationId);
 
-  if (taken && taken !== 'rewind') return failure('operation_conflict');
+  return store.transaction((): Result<RewindReceipt> => {
+    // Before every check below: a retry gets its receipt though the conversation it named is no longer active.
+    const saved = store.rewind(operationId);
 
-  // Before every check below: a retry gets its receipt though the conversation it named is no longer active.
-  const saved = store.rewind(operationId);
+    if (saved) {
+      const isSame = saved.request.conversationId === String(conversation) && saved.request.before === before;
 
-  if (saved) {
-    const same = saved.request.conversationId === conversationId && saved.request.before === before;
+      return isSame ? success(RewindReceipt.parse(saved.receipt)) : failure('operation_conflict');
+    }
 
-    return same ? success(RewindReceipt.parse(saved.receipt)) : failure('operation_conflict');
-  }
+    if (store.operationKind(operationId) || inputs.find(operationId)) return failure('operation_conflict');
+    const session = store.requireSession();
 
-  if (conversationId !== session.activeConversationId) return failure('conversation_not_active');
+    if (session.conversationId !== conversation) return failure('conversation_not_active');
+    if (!isIdle(host, conversation)) return failure('session_not_idle');
+    const cut = Number(before);
 
-  // Idle means nothing is under way: no run or queued message, no compaction, no request being decided or delivered,
-  // and nothing Pi itself still counts as running. A request that only waits on the user is not work.
-  const idle =
-    IDLE_RUNS.has(session.run.kind) &&
-    session.pending.length === 0 &&
-    session.compaction === null &&
-    !requestsWorking(store) &&
-    !(await harness.busy(conversationId));
+    if (!Number.isSafeInteger(cut) || !transcript.entry(conversation, cut)) return failure('entry_not_found');
+    const [above] = transcript.entries(conversation, { before: cut, limit: 1, newestFirst: true });
+    const { model } = transcript.requireConversation(conversation);
+    const next = transcript.createConversation(model, above && { conversation, upto: above.id });
 
-  if (!idle) return failure('session_not_idle');
-  const conversation = await harness.requireConversation(conversationId);
-  const cut = await visibleEntry(conversation, before);
+    const changedFiles = transcript
+      .entries(conversation, { after: cut - 1 })
+      .some((entry) => isResult(entry) && FILE_TOOLS.has(entry.result.toolName));
 
-  if (cut === undefined) return failure('entry_not_found');
+    if (changedFiles)
+      transcript.append(next, { kind: 'notice', notice: { text: FILES_KEPT_NOTICE, source: 'rewind' } });
 
-  // A crash from here to the transaction leaves a fork nothing points at, and a retry makes another. Nothing lists
-  // conversations, so it is unreachable. If something ever does, write the operation ID inside the fork's commit and
-  // look it up before forking.
-  const fork = await forkAbove(host, conversation, cut);
-  const forkId = String(fork.id);
-
-  if (await cutChangedFiles(conversation, cut))
-    await writeNotice(harness, forkId, `rewind:${operationId}`, FILES_KEPT_NOTICE);
-
-  const operation = RewindOperation.parse({
-    request: { operationId, conversationId, before },
-    receipt: {
-      operationId,
-      sessionId: session.id,
-      conversationId: forkId,
-      action: 'rewind_conversation',
-      status: 'accepted',
-      acceptedAt: new Date().toISOString(),
-    },
-  });
-
-  store.transaction(() => {
-    store.saveRewind(operation);
-    store.saveSession({
-      ...store.requireSession(),
-      runtime: { conversationId: forkId, rewoundAt: operation.receipt.acceptedAt },
+    const operation = RewindOperation.parse({
+      request: { operationId, conversationId: String(conversation), before },
+      receipt: {
+        operationId,
+        sessionId: store.id,
+        conversationId: String(next),
+        action: 'rewind_conversation',
+        status: 'accepted',
+        acceptedAt: new Date().toISOString(),
+      },
     });
 
-    // A request filed when the conversation's newest entry was the cut one or a later one was asked in the part that is
-    // gone.
-    questions.dropCut(store, Number(before));
-    secretRequests.dropCut(store, Number(before));
-    forgetMessages(store, Number(before));
-  });
+    store.saveRewind(conversation, operation);
+    store.saveSession({ ...session, conversationId: next, rewoundAt: operation.receipt.acceptedAt });
+    // What was asked in the part that is gone is gone with it, and so is what was said there from search.
+    questions.dropCut(store, cut);
+    secretRequests.dropCut(store, cut);
+    transcript.forget(cut);
 
-  return success(RewindReceipt.parse(operation.receipt));
+    return success(RewindReceipt.parse(operation.receipt));
+  });
 }

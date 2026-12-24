@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import test from 'node:test';
 
 import { StateDb } from '../../src/db/state.ts';
@@ -93,15 +93,14 @@ test('a missing or malformed setting stops the server by name, without its value
     assert.throws(() => readEnv({ ...good, [name]: value }), { message: `Missing or malformed settings: ${name}` });
 });
 
-test('a server without its main database never starts an empty one beside chats that are there', () =>
+test('a server without its main database never starts an empty one beside images of chats', () =>
   withFolder(async (folder) => {
     const env = readEnv({ ...settings, DATA_DIR: folder });
-    const chat = join(folder, 'sessions', `${crypto.randomUUID()}.db`);
-    await mkdir(join(folder, 'sessions'));
+    const images = join(folder, 'attachments', crypto.randomUUID());
     // An empty folder is a first start, or one whose last chat is gone.
     await new Services(env).close();
     await rm(join(folder, 'state.db'));
-    await writeFile(chat, 'a chat');
+    await mkdir(images, { recursive: true });
     assert.throws(() => new Services(env), /state\.db is missing/);
-    assert.equal(await readFile(chat, 'utf8'), 'a chat');
+    assert.deepEqual(await readdir(join(folder, 'attachments')), [basename(images)]);
   }));

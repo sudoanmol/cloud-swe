@@ -14,8 +14,9 @@
 
   Code it stands for:
     server/src/commands/run.ts         prepare, dispatch and the tool call's poll
-    server/src/commands/records.ts     the record, readProgress, judge, look, reconcileCommand
-    server/src/commands/interrupt.ts   interruptCommands, for a cancel, the reconciler or a script's end
+    server/src/commands/state.ts       the record, transition, judge
+    server/src/commands/records.ts     readProgress, look, reconcileCommand, moveCommand
+    server/src/commands/interrupt.ts   interruptCommands, for a cancel or the reconciler
     server/src/commands/supervisor.ts  the supervisor that runs inside the sandbox
     server/src/commands/background.ts  startBackground and refreshBackground (see below)
 
@@ -25,30 +26,28 @@
 
   What one step is. The server is one process, and SQLite answers it synchronously, so its code
   between two sandbox calls is one step. Every sandbox call is two: the sandbox acts, then the
-  server hears. The supervisor is a
-  separate process, and each of its file operations is a step.
+  server hears. The supervisor is a separate process, and each of its file operations is a step.
 
   Time is left out, in the hardest direction: a poll may call a command silent whenever it sees
   no exit, as if every deadline had already passed. A paused sandbox is a supervisor that takes
   no step, which every order here already includes.
 
-  Assumed, not checked: Pi never runs one tool call twice at the same moment. A second run only
+  Assumed, not checked: the runner never runs one tool call twice at the same moment. A second run only
   follows a restart of the server, which Crash models. A bash call's identity is random per run, so two
   runs at once would dispatch two commands.
 
-  A saved record is on the disk before the server acts on it (`synchronous = FULL` in db/state.ts, and
-  for Pi's file in core/pi-harness.ts). CommitLost brings back `synchronous = NORMAL`,
-  SQLite's usual setting in this mode, under which a power cut may take the newest commit: the record of a dispatched command
-  went, Pi replayed the call, found no record and ran the command again.
+  A saved record is on the disk before the server acts on it (`synchronous = FULL` in db/state.ts).
+  CommitLost brings back `synchronous = NORMAL`, SQLite's usual setting in this mode, under which a
+  power cut may take the newest commit: the record of a dispatched command went, the runner replayed
+  the call, found no record and ran the command again.
 
   Each switch has a .cfg that sets it alone and must fail. Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-22. A silent verdict on a command nobody asked to stop
+  Last confirmed against the code on 2026-12-23. A silent verdict on a command nobody asked to stop
   is confirmed by watching for one more heartbeat: that is one more ToolRead before ToolSilent, and
   time is left out, so it has no step of its own. A call aborted after its record is saved leaves the
   record as it is, so stopping the server is the same step as a crash. A cancel's check and the
-  reconciler share one read, of the open records and then of their owners. A script that returned
-  stops the commands it left open the way a cancel does, which Interrupt allows at any time.
+  reconciler share one read, of the open records and then of their calls' results.
 *)
 EXTENDS Naturals
 
@@ -61,8 +60,8 @@ CONSTANTS
 
 VARIABLES
   rec,        \* the durable record: none, prepared, running, uncertain, exited, lost
-  cancelReq,  \* record.cancelRequested
-  live,       \* Pi still counts the tool call as running, so the command is not an orphan
+  cancelReq,  \* record.stoppedBy is set
+  live,       \* the tool call has no result yet, so the command is not an orphan
   tool,       \* the tool call's own run: none, preparing, polling, marking, marked, returned
   tseen,      \* what the tool's poll last read: none, missing, running, exited
   intr,       \* an interruption: idle, marking, polling, remarking, marked
@@ -82,7 +81,7 @@ Procs == 1..Deliveries
 Open == {"prepared", "running", "uncertain"}
 Ended == {"exited", "lost"}
 
-\* updateOpen(): only an open record changes.
+\* transition(): only an open record changes.
 Update(next) == IF rec \in Open THEN next ELSE rec
 
 \* readProgress(): a deleted sandbox answers like a missing file.
@@ -97,7 +96,7 @@ Init ==
   /\ lock = FALSE /\ file = "missing" /\ marker = FALSE
   /\ child = "never" /\ spawns = 0 /\ gone = FALSE
 
----- \* The tool call: prepare() and executeCommand()
+---- \* The tool call: runCommand()
 
 \* A run of the tool call begins: the first, or a replay after a restart. A saved record means replay.
 Begin ==
@@ -167,7 +166,7 @@ ToolMarkerLands ==
   /\ tool' = "marked"
   /\ UNCHANGED <<rec, cancelReq, live, tseen, intr, iseen, flying, sup, lock, file, child, spawns, gone>>
 
-\* markLost()
+\* moveCommand() with sandbox_deleted
 ToolMarksLost ==
   /\ tool = "marked"
   /\ rec' = Update("lost")
@@ -183,7 +182,7 @@ ToolReturns ==
   /\ tseen' = "none"
   /\ UNCHANGED <<rec, cancelReq, intr, iseen, flying, sup, lock, file, marker, child, spawns, gone>>
 
-\* The poll throws (a deadline, an outage): markUncertain(), and the tool call ends.
+\* The poll throws (a deadline, an outage): moveCommand() with unresolved, and the tool call ends.
 ToolFails ==
   /\ tool \in {"polling", "marking", "marked"}
   /\ rec' = Update("uncertain")
@@ -200,7 +199,7 @@ ToolAborted ==
   /\ tseen' = "none"
   /\ UNCHANGED <<rec, cancelReq, intr, iseen, flying, sup, lock, file, marker, child, spawns, gone>>
 
-\* The server restarts, after a crash or because it was told to stop. What was in memory is gone; Pi will run the
+\* The server restarts, after a crash or because it was told to stop. What was in memory is gone; the runner will run the
 \* tool call again.
 Crash ==
   /\ tool \in {"preparing", "polling", "marking", "marked"} \/ intr # "idle"
@@ -225,7 +224,7 @@ PowerCut ==
 
 ---- \* interruptCommand(): a user's cancel at any time, or the reconciler for an orphan
 
-\* requestInterruption()
+\* moveCommand() with stop_asked
 Interrupt ==
   /\ intr = "idle"
   /\ rec \in Open
@@ -279,7 +278,7 @@ IntrDone ==
   /\ iseen' = "none"
   /\ UNCHANGED <<rec, cancelReq, live, tool, tseen, flying, sup, lock, file, marker, child, spawns, gone>>
 
-\* It could not be confirmed in time: markUncertain(). The reconciler tries again later.
+\* It could not be confirmed in time: moveCommand() with unresolved. The reconciler tries again later.
 IntrFails ==
   /\ intr # "idle"
   /\ rec' = Update("uncertain")

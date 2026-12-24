@@ -43,7 +43,7 @@ struct OutboxTests {
     @Test("No-answer and unconfirmed 503 retry with 1, 2, 4, 8, 15, 15 s backoff and byte-identical bodies")
     func retriesWithGrowingBackoffAndIdenticalBody() async throws {
         let failures: [ServiceError] = [
-            .noAnswer, .refusal(.messageUnconfirmed), .noAnswer, .badAnswer(status: 504), .noAnswer, .noAnswer,
+            .noAnswer, .refusal(.sandboxCreationUnconfirmed), .noAnswer, .badAnswer(status: 504), .noAnswer, .noAnswer,
         ]
         let sleeper = TestSleeper()
         let service = OutboxTestService(onSubmit: { request, conversation, attempt in

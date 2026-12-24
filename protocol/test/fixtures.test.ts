@@ -60,7 +60,7 @@ const runStates = {
 };
 
 const toolOutcomes = {
-  unavailable: { kind: 'unavailable', reason: 'Native tool ended without a readable result' },
+  unavailable: { kind: 'unavailable', reason: 'The call ended without a readable result' },
   pending: { kind: 'pending' },
   running: { kind: 'running', output: 'Running 12 tests' },
   succeeded: { kind: 'succeeded', output: '12 passed' },
@@ -72,7 +72,6 @@ const toolOutcomes = {
 const tool = {
   toolCallId: 'toolu_01',
   parentToolCallId: null,
-  taskId: '7',
   name: 'bash',
   arguments: { command: 'pnpm test' },
   outcome: toolOutcomes.succeeded,
@@ -81,7 +80,8 @@ const tool = {
 };
 
 const entries = {
-  native: { id: '3', createdAt: at, kind: 'native', nativeKind: 'pi.compaction', payload: { summary: 'Earlier work' } },
+  notice: { id: '2', createdAt: at, kind: 'notice' },
+  compaction: { id: '3', createdAt: at, kind: 'compaction' },
   message: {
     id: '4',
     createdAt: at,
@@ -163,7 +163,7 @@ const backgroundCommands = {
   lost: {
     ...background,
     state: 'lost',
-    reason: 'The sandbox was deleted, which ended this command; it was not restarted',
+    reason: 'The sandbox was deleted, which ended this command; it may have partially run and was not retried',
     endedAt: later,
   },
 };
@@ -293,7 +293,10 @@ const changes = {
   truncated: false,
 };
 
-const history = { entries: Object.values(entries), nextCursor: 'eyJzZXNzaW9uSWQiOiIuLi4ifQ' };
+const history = {
+  entries: [entries.compaction, entries.message, entries.tool],
+  nextCursor: 'eyJzZXNzaW9uSWQiOiIuLi4ifQ',
+};
 const snapshot = { conversationId: '1', session, history, live };
 const receipt = { operationId, sessionId, conversationId: '1', runId, status: 'accepted', acceptedAt: at };
 

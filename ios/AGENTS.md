@@ -2,7 +2,7 @@
 
 For `ios/`. The root [`AGENTS.md`](../AGENTS.md) applies too. Paths are from the repository root.
 
-`ios/` is the native SwiftUI iPhone app (`ios/CloudSWE.xcodeproj`). It reaches the server only through `protocol/`, and its tests decode every sample in `protocol/fixtures/`.
+`ios/` is the native SwiftUI iPhone app (`ios/CloudSWE.xcodeproj`). It reaches the server only through `protocol/`, and its tests decode every sample in `protocol/fixtures/`, but not those in `without-app/`.
 
 **Where things are:** `Features/<screen>/` holds a screen with its model and gallery entries. `Features/Chat/Transcript/` is the list of messages inside a chat. `App/` is the shell around them (tabs, routes, sheets), `Stores/` what several screens share, `Protocol/` the server's types, `Networking/` the calls, `Preview/` the sample data, and `CloudSWETests/` mirrors them all.
 
