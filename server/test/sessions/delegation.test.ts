@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { thread } from '../../src/harness/threads.ts';
+import { type CreateSessionRequest, OperationId } from '@cloud-swe/protocol';
+
+import { closeTask, send, thread } from '../../src/harness/threads.ts';
+import { sessionCreation } from '../../src/sandboxes/store.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { modelAnswer, providerError } from '../support/model-answer.ts';
 import { toolResults } from '../support/provider-request.ts';
@@ -15,7 +18,11 @@ const isSubagents = (body: string) => !body.includes('"name":"delegate_task"');
  * A chat whose agent gives a task to a subagent when it is told to, and answers with a count of what it was asked. The
  * subagent's answers are held until `gate` lets them go.
  */
-async function delegating({ wait = false, settings = {} }: { wait?: boolean; settings?: Settings } = {}) {
+async function delegating({
+  wait = false,
+  settings = {},
+  repo,
+}: { wait?: boolean; settings?: Settings; repo?: CreateSessionRequest['repo'] } = {}) {
   const rig = await lifecycleRig(settings);
   const asked = { parent: [] as string[], child: [] as string[] };
   const gate = Promise.withResolvers<void>();
@@ -35,7 +42,7 @@ async function delegating({ wait = false, settings = {} }: { wait?: boolean; set
     return modelAnswer(model.id, isFirst ? [task] : [], { text: `Answer ${asked.parent.length}` });
   });
 
-  const { id } = await rig.create();
+  const { id } = await rig.create(undefined, repo);
   await rig.accepted(await rig.submit(id, { text: 'Ask a subagent' }));
   await waitFor(() => asked.child[0]);
   const { sessions } = await rig.list();
@@ -49,6 +56,16 @@ async function delegating({ wait = false, settings = {} }: { wait?: boolean; set
     asked,
     letGo: () => gate.resolve(),
     owes: () => thread(rig.services().db, child)?.owesReport,
+    /** The chat's run once it has ended and its subagent is still at work. */
+    waiting: async () => {
+      const { run } = await waitFor(
+        () => rig.session(id),
+        (session) => session.run.kind === 'waiting',
+      );
+      assert.ok(run.kind === 'waiting');
+
+      return run;
+    },
     /** What is still on its way, and what isn't. */
     deliveries: () =>
       rig
@@ -75,7 +92,7 @@ test("a subagent works beside its parent, and its report starts the parent's nex
   const { id, child, asked } = rig;
 
   // The parent has ended its turn while the subagent is still at work.
-  await rig.settled(id);
+  await rig.waiting();
   assert.equal(rig.owes(), true);
   assert.match(toolResults(asked.parent[1] ?? '')[0]?.output ?? '', new RegExp(`Subagent ${child}.*working on it`));
 
@@ -133,10 +150,100 @@ test('stopping a chat stops its subagents, and nothing of theirs starts it again
   assert.deepEqual(rig.deliveries(), ['task delivered']);
 });
 
+test('a report that is written when its chat is stopped does not start the chat again', async () => {
+  await using rig = await delegating({ wait: true });
+  const { id, child, asked } = rig;
+  const { run } = await rig.session(id);
+  assert.ok('runId' in run);
+  rig.letGo();
+  // The call looks for it every half second, so it is still on its way.
+  await waitFor(() => rig.deliveries().includes('report pending'), Boolean);
+  await rig.cancelled(await rig.cancel(id, run.runId));
+  assert.equal((await quiet(rig, id)).run.kind, 'cancelled');
+  assert.deepEqual(rig.deliveries(), ['task delivered', 'report dropped']);
+
+  // The agent learns why it never got one.
+  rig.setAnswer((body) => (asked.parent.push(body), modelAnswer(model.id)));
+  await rig.run(id, 'Go on');
+  assert.match(asked.parent.at(-1) ?? '', new RegExp(`stopped[^"]*${child}`));
+});
+
+test('a chat that only waits for its subagents says so, and can be stopped with them', async () => {
+  await using rig = await delegating();
+  const { id, child, asked } = rig;
+  await rig.waiting();
+  assert.equal((await rig.row(id))?.run.kind, 'waiting');
+  // It is free for a message all the same.
+  await rig.accepted(await rig.submit(id, { text: 'What are you waiting for?' }));
+  await waitFor(() => asked.parent[2]);
+  const { runId } = await rig.waiting();
+
+  await rig.cancelled(await rig.cancel(id, runId));
+  assert.equal((await rig.settled(child)).run.kind, 'cancelled');
+  rig.letGo();
+  assert.equal((await quiet(rig, id)).run.kind, 'completed');
+  assert.equal(rig.owes(), false);
+});
+
+test('archiving a chat stops its subagents, and it stays archived', async () => {
+  await using rig = await delegating();
+  const { id, child } = rig;
+  await rig.waiting();
+  await rig.archive(id);
+  assert.equal((await rig.settled(child)).run.kind, 'cancelled');
+  rig.letGo();
+  assert.notEqual((await quiet(rig, id)).archivedAt, null);
+  assert.deepEqual([rig.asked.parent.length, rig.owes()], [2, false]);
+});
+
+test('a call that runs again finds its subagent, also when the model of its chat has changed', async () => {
+  await using rig = await delegating({ wait: true });
+  const { id, asked } = rig;
+  await rig.update(id, { model: { ...model, effort: 'low' } });
+  await rig.restart();
+  await waitFor(() => asked.child[1]);
+  rig.letGo();
+  assert.match(toolResults(await waitFor(() => asked.parent[1]))[0]?.output ?? '', /The answer is 42/);
+  assert.equal((await rig.list()).sessions.length, 2);
+});
+
+test('a subagent starts from the branch its chat was started on', async () => {
+  await using rig = await delegating({ repo: { url: 'https://github.com/octo/hello', branch: 'next' } });
+  assert.deepEqual(sessionCreation(rig.services().db, rig.child)?.request.repo, {
+    url: 'https://github.com/octo/hello',
+    branch: 'next',
+  });
+});
+
+test("stopping a subagent takes back only what is between it and its parent, and frees its parent's call", async () => {
+  await using rig = await delegating({ wait: true });
+  const { id, child, asked } = rig;
+  const { db } = rig.services();
+  const other = await rig.create();
+  const message = { to: child, mode: 'followUp', text: 'Hello', call: null } as const;
+  // Written past the server, so that nothing takes them in yet.
+  for (const from of [other.id, id])
+    send(db, { ...message, kind: 'message', from, operationId: OperationId.parse(crypto.randomUUID()) });
+
+  const task = thread(db, child);
+  assert.ok(task);
+  closeTask(db, task);
+  assert.deepEqual(rig.deliveries(), ['task delivered', 'message pending', 'message dropped']);
+  const [result] = toolResults(await waitFor(() => asked.parent[1]));
+  assert.match(result?.output ?? '', /stopped before it reported/);
+
+  // A later task's report is a message: the call is over.
+  send(db, { ...message, kind: 'task', from: id, operationId: OperationId.parse(crypto.randomUUID()) });
+  rig.services().sessions.arrived(child);
+  rig.letGo();
+  await waitFor(() => rig.deliveries().at(-1) === 'report delivered', Boolean);
+  await waitFor(rig.reports, (count) => count === 1);
+});
+
 test('a parent hears of a subagent that the person stopped, and of one that failed', async () => {
   await using rig = await delegating();
   const { id, child, asked } = rig;
-  await rig.settled(id);
+  await rig.waiting();
   const { run } = await rig.session(child);
   assert.ok('runId' in run);
   await rig.cancelled(await rig.cancel(child, run.runId));
@@ -159,7 +266,7 @@ test('a parent hears of a subagent that the person stopped, and of one that fail
 test('a rewind stops the subagents made in the part it cuts', async () => {
   await using rig = await delegating();
   const { id, child } = rig;
-  await rig.settled(id);
+  await rig.waiting();
   await rig.rewind(id, userMessage((await rig.history(id)).entries, 'Ask a subagent').id);
   assert.equal((await waitFor(() => rig.session(child), runEnded)).run.kind, 'cancelled');
   rig.letGo();

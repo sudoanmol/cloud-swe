@@ -34,7 +34,7 @@ import type { Sandbox } from '../sandboxes/index.ts';
 import type { WorkspaceState } from '../sandboxes/provider.ts';
 import { releaseSession, type SessionCreation, sessionCreation } from '../sandboxes/store.ts';
 import { answerQuestion, questions } from '../tools/questions.ts';
-import { admitCancellation, executeCancellation, stopSubagents } from './cancellation.ts';
+import { admitCancellation, dismissSubagents, executeCancellation } from './cancellation.ts';
 import { setUpSession } from './create.ts';
 import { events } from './events.ts';
 import { keepAlive } from './keep-alive.ts';
@@ -408,7 +408,7 @@ export class SessionController {
     const { conversationId } = store.requireSession();
     const [first] = inputs.running(conversationId);
 
-    if (!first) return stopSubagents(host);
+    if (!first) return dismissSubagents(host);
 
     const admitted = admitCancellation(host, conversationId, {
       operationId: OperationId.parse(crypto.randomUUID()),
@@ -445,6 +445,8 @@ export class SessionController {
 
       this.store.transaction(() => {
         this.store.changeSession({ title, archived });
+        // Their reports would take it out of the archive.
+        if (archived) dismissSubagents(this.host);
         if (model) changeModel(this.host, model);
       });
 

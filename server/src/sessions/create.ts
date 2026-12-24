@@ -109,21 +109,28 @@ export async function createSubagent(
   { operationId, title, role, model, text, call }: NewTask,
 ): Promise<Result<string>> {
   const above = new SessionStore(db, parent);
+  const made = readCreation(db, operationId);
+
+  // The call runs again. What the subagent was made with may have changed since.
+  if (made) return made.deleted ? failure('session_not_found') : launch(sessions, made.creation);
 
   const admitted = await workspaces.admit(() =>
     db.transaction(() => {
       const { environment } = above.requireSession();
       const url = above.repos().baseUrl;
+      const from = sessionCreation(db, parent)?.request;
+      // The branch is the one the person picked, and says nothing about another repository.
+      const repo = from?.repo?.url === url ? from?.repo : url && { url };
 
       const created = admitCreation(db, env, {
         operationId,
         template: sessionCreation(db, parent)?.template,
         ...(environment && { environment }),
-        ...(url && { repo: { url } }),
-        model: ModelChoice.parse(model),
+        ...(repo && { repo }),
+        model: ModelChoice.parse(model()),
       });
 
-      if (!created.ok || created.value.replay) return created;
+      if (!created.ok) return created;
       const why = silenced({ store: above, inputs: new Inputs(db, parent, new Transcript(db, parent, () => [])) });
 
       // Undoes the creation too.
@@ -138,8 +145,11 @@ export async function createSubagent(
     }),
   );
 
-  if (!admitted.ok) return admitted;
-  const { creation } = admitted.value;
+  return admitted.ok ? launch(sessions, admitted.value.creation) : admitted;
+}
+
+/** Sees to it that a subagent has its sandbox and its task. */
+async function launch(sessions: Services['sessions'], creation: SessionCreation): Promise<Result<string>> {
   const started = await sessions.initialize(creation);
   sessions.arrived(creation.sessionId);
 

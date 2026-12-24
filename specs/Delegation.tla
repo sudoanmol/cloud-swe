@@ -38,11 +38,13 @@
   call has it, before its result is saved. ReportApart writes the report
   after the run's end, in a write of its own. ReportsTooSoon doesn't look at what is still on its way.
   ResumeForgets starts only the chats with a run after a restart. StopApart stops the subagents after their
-  parent, in a write of its own. HopsRestart counts a report as a new beginning.
+  parent, in a write of its own. StopLeavesReports ends only the tasks that have no report yet. HopsRestart counts
+  a report as a new beginning.
 
-  Left out: a run that fails, which reports like any other end; rewind, which closes the tasks given in the
-  part it cuts as a stop does; messages between two chats of a person, which are like C's to P without
-  a report; and the sandbox cap. A subagent's sandbox is admitted like any other chat's (SandboxCap.tla).
+  Left out: a run that fails, which reports like any other end; rewind and archiving, which close tasks as a
+  stop does; a subagent the person stops, which reports that, and one its parent stops, which is a stop of C's
+  family alone; messages between two chats of a person, which are like C's to P without a report, and which a
+  stop doesn't take back; and the sandbox cap. A subagent's sandbox is admitted like any other chat's (SandboxCap.tla).
 
   Run it: bun run verify
 
@@ -55,11 +57,11 @@ CONSTANTS
   Cap,             \* the most steps from a person's message at which an agent may still send
   MaxSent,         \* more rows than agents can write before the cap ends it
   MaxCrashes,
-  MarkedApart, JobTakesAwaited, MarkedEarly, ReportApart, ReportsTooSoon, ResumeForgets, StopApart, HopsRestart
+  MarkedApart, JobTakesAwaited, MarkedEarly, ReportApart, ReportsTooSoon, ResumeForgets, StopApart,
+  StopLeavesReports, HopsRestart
 
 Chats == {"P", "C", "G"}
 Parent == [c \in Chats |-> CASE c = "C" -> "P" [] c = "G" -> "C" [] OTHER -> "none"]
-Family(c) == CASE c = "P" -> Chats [] c = "C" -> {"C", "G"} [] OTHER -> {"G"}
 Max(a, b) == IF a > b THEN a ELSE b
 
 VARIABLES
@@ -190,28 +192,34 @@ ReportLater(c) ==
 
 ---- \* The person
 
-\* One write: P's run is cancelled, its subagents owe nothing and their runs are cancelled too, and nothing on its way
-\* within the family arrives.
-Close(chats) ==
-  /\ sent' = [i \in Rows |->
-       IF sent[i].state = "pending" /\ admits[i] = 0 /\ (sent[i].to \in chats \/ sent[i].from \in chats)
-         THEN [sent[i] EXCEPT !.state = "dropped"] ELSE sent[i]]
-  /\ stopping' = stopping \cup (busy \cap chats)
-  /\ owes' = owes \ chats
+\* The subagents a stop of P ends: those at work on a task, and those of them.
+AtWork == IF "C" \in owes THEN {"C"} \cup ({"G"} \cap owes) ELSE {}
 
+\* closeTask() for each: they owe nothing, their runs are cancelled, and nothing between one and its parent arrives.
+\* A subagent that has reported goes on, if the person talks to it, but its report is taken back when it is not read.
+Close(ends) ==
+  LET closed == IF StopLeavesReports THEN AtWork ELSE AtWork \cup {"C"}
+      Between(i) == {sent[i].from, sent[i].to} \in {{c, Parent[c]} : c \in closed}
+  IN
+  /\ sent' = [i \in Rows |->
+       IF sent[i].state = "pending" /\ admits[i] = 0 /\ Between(i) THEN [sent[i] EXCEPT !.state = "dropped"] ELSE sent[i]]
+  /\ stopping' = stopping \cup (busy \cap (ends \cup AtWork))
+  /\ owes' = owes \ AtWork
+
+\* While P has a run, or only waits for a subagent. One write with the end of its tasks.
 Stop ==
-  /\ person = "watching" /\ "P" \in busy
+  /\ person = "watching" /\ ("P" \in busy \/ "C" \in owes)
   /\ person' = "stopped"
   /\ halted' = StopApart
   /\ IF StopApart
-       THEN stopping' = stopping \cup {"P"} /\ UNCHANGED <<sent, owes>>
-       ELSE Close(Family("P"))
+       THEN stopping' = stopping \cup (busy \cap {"P"}) /\ UNCHANGED <<sent, owes>>
+       ELSE Close({"P"})
   /\ UNCHANGED <<admits, seen, made, busy, spoke, level, unwritten, call, armed, crashes>>
 
 StopLater ==
   /\ halted
   /\ halted' = FALSE
-  /\ Close(Family("P") \ {"P"})
+  /\ Close({})
   /\ UNCHANGED <<admits, seen, made, busy, spoke, level, unwritten, call, armed, person, crashes>>
 
 \* The runner ends a run that a saved cancellation covers, also after a restart.

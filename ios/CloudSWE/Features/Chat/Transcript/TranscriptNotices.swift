@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The line under a turn that is still going: thinking, stopping, retrying, summarising or checking.
+/// The line under a turn that is still going: thinking, stopping, retrying, summarising, checking or waiting.
 struct StatusLineView: View {
     let line: TranscriptRow.StatusLine
     let clock: () -> Date
@@ -13,6 +13,8 @@ struct StatusLineView: View {
             live("Stopping…")
         case .checking:
             live("Checking the sandbox…")
+        case .waiting(let reason):
+            live(reason.known == .subagents ? "Waiting for its subagents" : "Waiting")
         case .compacting:
             live("Summarising earlier messages to make room")
         case .retrying(let code, let at):

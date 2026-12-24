@@ -103,6 +103,8 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
         /// The server is waiting out a provider failure.
         case retrying(Open<RunFailureCode>, at: Date)
         case compacting
+        /// The run has ended, and the next starts by itself.
+        case waiting(Open<WaitReason>)
         /// An unknown command outcome is being checked.
         case checking
     }

@@ -50,7 +50,8 @@ export type NewTask = {
   title: string;
   role: string;
   text: string;
-  model: RunModel;
+  /** Asked only for a new one. Throws when the call may not have it. */
+  model: () => RunModel;
   /** The call that waits for the report. Without one the report comes as a message. */
   call: CallRef | null;
 };
@@ -81,23 +82,15 @@ export function thread(db: StateDb, id: string): Thread | undefined {
   return row ? threadOf(row) : undefined;
 }
 
-/** A chat's own subagents, oldest first. */
-export const subagents = (db: StateDb, id: string): Thread[] =>
+/** A chat's own subagents, or those it made since a time, oldest first. */
+export const subagents = (db: StateDb, id: string, since = ''): Thread[] =>
   db.sql
-    .query<ThreadRow, [string]>(
-      `SELECT ${COLUMNS} FROM sessions WHERE parent_session_id = ? ORDER BY record ->> 'createdAt', id`,
+    .query<ThreadRow, [string, string]>(
+      `SELECT ${COLUMNS} FROM sessions WHERE parent_session_id = ? AND record ->> 'createdAt' >= ?
+       ORDER BY record ->> 'createdAt', id`,
     )
-    .all(id)
+    .all(id, since)
     .map(threadOf);
-
-/** The subagents at work that an agent made since a time. */
-export const madeSince = (db: StateDb, id: string, time: string): string[] =>
-  db.sql
-    .query<{ id: string }, [string, string]>(
-      "SELECT id FROM sessions WHERE parent_session_id = ? AND owes_report = 1 AND record ->> 'createdAt' >= ?",
-    )
-    .all(id, time)
-    .map((made) => made.id);
 
 /**
  * The chats an agent may see: its parent, its subagents and theirs, and every chat on the repository its person picked.
@@ -330,13 +323,28 @@ export function adopt(db: StateDb, id: string, parent: string, role: string) {
     .run(id, parent, role);
 }
 
-/** A subagent that is stopped with its parent, or by it, owes nothing, and nothing between the two arrives any more. */
-export function closeTask(db: StateDb, { id, parent }: Thread) {
-  db.sql.query('UPDATE sessions SET owes_report = 0 WHERE id = ?').run(id);
-  db.sql
-    .query(
-      `UPDATE thread_deliveries SET status = 'dropped' WHERE status = 'pending'
-         AND (to_session_id = ?1 OR (from_session_id = ?1 AND to_session_id = ?2))`,
-    )
-    .run(id, parent);
+/**
+ * Ends what is between a subagent and its parent: it owes nothing, and nothing on its way from one to the other arrives.
+ * A call that waited has its answer with that, so the report of a later task is a message. Returns whether there was
+ * something to end.
+ */
+export function closeTask(db: StateDb, { id, parent }: Thread): boolean {
+  return db.transaction(() => {
+    const owed = db.sql.query('UPDATE sessions SET owes_report = 0 WHERE id = ? AND owes_report = 1').run(id);
+
+    const dropped = db.sql
+      .query(
+        `UPDATE thread_deliveries SET status = 'dropped' WHERE status = 'pending'
+           AND ((from_session_id = ?2 AND to_session_id = ?1) OR (from_session_id = ?1 AND to_session_id = ?2))`,
+      )
+      .run(id, parent);
+
+    db.sql
+      .query(
+        "UPDATE thread_deliveries SET call_entry_id = NULL, call_id = NULL WHERE to_session_id = ? AND kind = 'task'",
+      )
+      .run(id);
+
+    return owed.changes + dropped.changes > 0;
+  });
 }

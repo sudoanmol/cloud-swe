@@ -65,6 +65,7 @@ struct FixtureDecodingTests {
         "RunState.retrying": RunState.self,
         "RunState.running": RunState.self,
         "RunState.uncertain": RunState.self,
+        "RunState.waiting": RunState.self,
         "SearchSessionsResponse": SearchSessionsResponse.self,
         "SecretRequest": SecretRequest.self,
         "SecretRequest.saved": SecretRequest.self,

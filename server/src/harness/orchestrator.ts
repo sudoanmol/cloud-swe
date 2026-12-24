@@ -104,7 +104,7 @@ async function awaitReport(host: ToolHost, child: string, signal: AbortSignal): 
 const delegateTool = (host: ToolHost) =>
   defineTool({
     name: 'delegate_task',
-    description: `Give a task to a subagent: an agent like you, in a session and a sandbox of its own, that starts from a fresh clone of your base repository. Use one for a piece of work that stands on its own and takes many steps, or for several at once. Do small things yourself: a subagent costs a whole conversation, and knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report.
+    description: `Give a task to a subagent: an agent like you, in a session and a sandbox of its own, that starts from a fresh clone of your base repository, not from your files. Use one for a piece of work that stands on its own and takes many steps, or for several at once. Do small things yourself: a subagent costs a whole conversation, and knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report.
 
 It works beside you and its report comes to you as a message, also after you ended your turn, so don't wait or ask for it. With \`wait\` this call returns the report instead. Read its state with \`task_status\`, and take its commits with \`pull_subagent_commits\`.`,
     parameters: z.object({
@@ -117,14 +117,13 @@ It works beside you and its report comes to you as a message, also after you end
     replay: 'safe',
     async execute({ title, task, wait, ...asked }, { ref, signal }) {
       const operationId = operationOf('task', ref);
-      const model = modelFor(host, asked);
       const call = wait ? ref : null;
       const made = await host.threads.delegate(host.store.id, {
         operationId,
         title,
         role: 'worker',
         text: task,
-        model,
+        model: () => modelFor(host, asked),
         call,
       });
 

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 
 import {
   CancelRunResponse,
+  type CreateSessionRequest,
   CreateSessionResponse,
   HistoryResponse,
   ListSessionsResponse,
@@ -209,18 +210,24 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     results: () => toolResults(bodies.at(-1) ?? ''),
     lastResult: () => rig.results().at(-1),
     lastOutput: () => rig.lastResult()?.output ?? '',
-    createResponse: (operationId = crypto.randomUUID(), environment?: string) =>
-      api('/v1/sessions', { operationId, template: 'base', model, ...(environment && { environment }) }),
+    createResponse: (operationId = crypto.randomUUID(), environment?: string, repo?: CreateSessionRequest['repo']) =>
+      api('/v1/sessions', {
+        operationId,
+        template: 'base',
+        model,
+        ...(environment && { environment }),
+        ...(repo && { repo }),
+      }),
     /** A new chat, as the app gets it: its sandbox is still being made. */
-    begin: async (environment?: string) => {
-      const response = await rig.createResponse(undefined, environment);
+    begin: async (environment?: string, repo?: CreateSessionRequest['repo']) => {
+      const response = await rig.createResponse(undefined, environment, repo);
       assert.equal(response.status, 201, await response.clone().text());
 
       return CreateSessionResponse.parse(await response.json()).session;
     },
     /** A new chat whose sandbox is ready. */
-    create: async (environment?: string) => {
-      const { id } = await rig.begin(environment);
+    create: async (environment?: string, repo?: CreateSessionRequest['repo']) => {
+      const { id } = await rig.begin(environment, repo);
 
       return waitFor(() => session(id), sandboxSettled);
     },

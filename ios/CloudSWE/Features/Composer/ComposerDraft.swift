@@ -128,6 +128,8 @@ nonisolated struct ComposerContext: Equatable, Sendable {
     var isStopping = false
     /// The server is still checking what a stopped command did (`uncertain`), and takes no message until it knows.
     var isSettling = false
+    /// The run has ended and only waits, so a message starts the next one instead of steering it.
+    var isWaiting = false
     /// The messages waiting for the model (`Session.pending`).
     var pending: [PendingInput] = []
 
@@ -157,6 +159,9 @@ nonisolated extension ComposerContext {
         case .cancelling(let run):
             activeRun = run
             isStopping = true
+        case .waiting(let waiting):
+            activeRun = waiting.runId
+            isWaiting = true
         case .uncertain: isSettling = true
         default: break
         }

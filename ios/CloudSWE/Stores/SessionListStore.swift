@@ -263,7 +263,7 @@ nonisolated extension SessionSummary {
     /// The agent is working: running, stopping or waiting out a retry.
     var isRunning: Bool {
         switch run {
-        case .running, .cancelling, .retrying: true
+        case .running, .cancelling, .retrying, .waiting: true
         default: false
         }
     }

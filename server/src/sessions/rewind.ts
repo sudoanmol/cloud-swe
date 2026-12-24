@@ -4,9 +4,9 @@ import { secretRequests } from '../environments/secret-requests.ts';
 import { isResult } from '../harness/entries.ts';
 import { requestsWorking } from '../harness/follow-ups.ts';
 import { RewindOperation } from '../harness/session-store.ts';
-import { madeSince } from '../harness/threads.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
 import { questions } from '../tools/questions.ts';
+import { stopSubagents } from './cancellation.ts';
 import { pendingMessages, runState } from './run-state.ts';
 import type { SessionHost } from './session-host.ts';
 
@@ -17,7 +17,7 @@ const FILES_KEPT_NOTICE =
   'The user went back to this point in the conversation. Files and Git in the sandbox were not reverted and may ' +
   'contain changes made after it. Check the current state before relying on memory.';
 
-const IDLE_RUNS: ReadonlySet<Session['run']['kind']> = new Set(['idle', 'completed', 'cancelled', 'failed']);
+const IDLE_RUNS: ReadonlySet<Session['run']['kind']> = new Set(['idle', 'waiting', 'completed', 'cancelled', 'failed']);
 
 /** Whether nothing is under way. A request that only waits on the person is not work. */
 const isIdle = (host: SessionHost, conversation: number) =>
@@ -81,7 +81,7 @@ export function rewind(host: SessionHost, conversation: number, request: RewindR
     secretRequests.dropCut(store, cut);
     transcript.forget(cut);
     // The agent no longer knows of the subagents it made there.
-    for (const id of madeSince(store.db, store.id, first.createdAt)) host.threads.stop(id);
+    stopSubagents(host, first.createdAt);
 
     return success(RewindReceipt.parse(operation.receipt));
   });

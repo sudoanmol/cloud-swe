@@ -11,7 +11,7 @@ Every route except sign-in needs `Authorization: Bearer <token>`. JSON bodies ar
 - **A receipt means the message was accepted, not that the agent is done.** While it can't be confirmed, the answer is 503, never an invented success.
 - **`mode`:** `reject` (the default) refuses while a run is going. `steer` joins the run at its next step. `followUp` waits for its end, one at a time. On an idle chat all three start a run. At most 100 can wait, and `Session.pending` lists them.
 - **`sent` on a user's message** names the request that sent it, so match a waiting bubble by ID, never by text. `steered` is true only when the run that was going read it after a tool call. Messages the agent or the server wrote have no `sent`.
-- **A cancel names one message.** One that waits is withdrawn alone. One that runs takes the waiting ones with it. Their texts come back in `restoredMessages`, for the composer. `cancelling` is not `cancelled` yet.
+- **A cancel names one message.** One that waits is withdrawn alone. One that runs takes the waiting ones with it. Their texts come back in `restoredMessages`, for the composer. `cancelling` is not `cancelled` yet. A `waiting` run has ended and can still be cancelled, which stops what the chat waits for.
 - **Rewind** removes an entry and everything after it, on an idle chat only (409 `session_not_idle`). The chat goes on in a new conversation, `activeConversationId`; the old one can be read but takes nothing. Editing a message is a rewind before it, then a message. Files are never put back.
 - **An answer to a question or a secret request counts once.** The first wins and a repeat returns it. The server delivers it by itself, also after a restart.
 

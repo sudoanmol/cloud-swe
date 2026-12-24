@@ -67,6 +67,10 @@ extension GalleryCatalog {
             GalleryEntry("chat", state: "retrying") {
                 GalleryChat(S.retrySession(run: retrying), S.retryEntries())
             },
+            GalleryEntry("chat", state: "waiting-subagents") {
+                GalleryChat(
+                    S.darkSession(run: .waiting(.init(runId: "run-dark", for: Open(.subagents)))), S.darkEntries())
+            },
             GalleryEntry("chat", state: "compacting") {
                 GalleryChat(S.retrySession(compaction: CompactionState()), S.retryEntries())
             },

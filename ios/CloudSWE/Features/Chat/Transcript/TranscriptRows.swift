@@ -97,7 +97,8 @@ nonisolated final class TranscriptRows {
             // "Thinking" only when the bottom of the chat shows nothing at work: a steer waiting under a running call
             // still gets it.
             let line = TranscriptLayout.statusLine(session: session, live: live)
-            if isActive || session.compaction != nil, line != .thinking || rows.last?.isLive != true {
+            let isWaiting = if case .waiting = line { true } else { false }
+            if isActive || isWaiting || session.compaction != nil, line != .thinking || rows.last?.isLive != true {
                 rows.append(TranscriptRow(id: "status", content: .status(line), entry: nil))
             }
             if case .failed(let failure) = session.run {
@@ -206,6 +207,7 @@ nonisolated enum TranscriptLayout {
         case .retrying(let retrying): return .retrying(retrying.code, at: retrying.nextAttemptAt)
         case .uncertain: return .checking
         case .cancelling: return .stopping
+        case .waiting(let waiting): return .waiting(waiting.for)
         default: break
         }
         if live.tools.contains(where: { if case .uncertain = $0.outcome { true } else { false } }) { return .checking }

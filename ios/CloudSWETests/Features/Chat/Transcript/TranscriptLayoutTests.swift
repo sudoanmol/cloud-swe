@@ -368,6 +368,11 @@ struct TranscriptLayoutTests {
 
         #expect(rows(S.retrySession(compaction: CompactionState()), S.retryEntries()).last == .status(.compacting))
 
+        let waiting = RunState.waiting(.init(runId: "run-dark", for: Open(.subagents)))
+        let waitingRows = rows(S.darkSession(run: waiting), S.darkEntries())
+        #expect(waitingRows.last == .status(.waiting(Open(.subagents))))
+        #expect(waitingRows.contains(worked(372)))
+
         let next = Sample.now.addingTimeInterval(24)
         let retrying = RunState.retrying(.init(runId: "run-retry", code: Open(.rateLimited), message: "", nextAttemptAt: next))
         #expect(rows(S.retrySession(run: retrying), S.retryEntries()).last == .status(.retrying(Open(.rateLimited), at: next)))

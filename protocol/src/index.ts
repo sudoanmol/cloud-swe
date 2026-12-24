@@ -143,6 +143,9 @@ export const RunState = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('cancelling'), runId: RunId }),
   z.strictObject({ kind: z.literal('completed'), runId: RunId }),
   z.strictObject({ kind: z.literal('cancelled'), runId: RunId }),
+  // The last run has ended, and another starts by itself when what it left behind is done. The chat takes a message
+  // meanwhile, and cancelling this run stops what it waits for.
+  z.strictObject({ kind: z.literal('waiting'), runId: RunId, for: z.enum(['subagents']) }),
   // Waiting out a transient provider failure; the next attempt starts by itself.
   z.strictObject({
     kind: z.literal('retrying'),

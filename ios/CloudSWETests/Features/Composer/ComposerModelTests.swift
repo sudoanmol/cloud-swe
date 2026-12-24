@@ -123,6 +123,14 @@ struct ComposerButtonTests {
         #expect(ComposerContext(session: SampleState.retryChat.changing { $0.run = .completed("x") }).activeRun == nil)
     }
 
+    @Test func aWaitingChatCanBeStoppedAndTakesAMessage() {
+        let context = ComposerContext(
+            session: SampleState.retryChat.changing { $0.run = .waiting(.init(runId: "run-w", for: Open(.subagents))) })
+        #expect(context.activeRun == "run-w")
+        #expect(context.isWaiting)
+        #expect(ComposerRig().model.trailingAction(in: context) == .stop)
+    }
+
     @Test func stoppingKeepsTheDraftAndCancelsTheRun() async throws {
         let rig = ComposerRig()
         let context = try await rig.context()
