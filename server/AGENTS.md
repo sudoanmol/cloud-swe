@@ -4,7 +4,7 @@ For `server/` and its models in `specs/`. The root [`AGENTS.md`](../AGENTS.md) a
 
 ## Where things go
 
-One folder per feature in `server/src/`, and a folder imports only from the ones above it in this list (`scripts/check-folders.mjs`, run by `bun run lint`). The four loose files wire them together.
+One folder per feature in `server/src/`, and a folder imports only from the ones above it in this list (`scripts/check-folders.mjs`, run by `bun run lint`). The loose files wire them together, and `telemetry.ts` traces what they do; any folder may import it.
 
 | Folder          | Holds                                                                        |
 | --------------- | ---------------------------------------------------------------------------- |

@@ -1,11 +1,13 @@
 import { createApp } from './app.ts';
 import { readEnv } from './env.ts';
 import { Services } from './services.ts';
+import { startTelemetry, stopTelemetry } from './telemetry.ts';
 
 // Everything the server writes is for its own user only: databases, their logs, and images.
 process.umask(0o077);
 
 const env = readEnv(process.env);
+startTelemetry(env);
 const services = new Services(env);
 const app = createApp(services);
 
@@ -24,6 +26,7 @@ async function stop() {
   // Takes no new connection, then closes the sessions, which ends their event streams, then whatever is still open.
   void server.stop();
   await services.close();
+  await stopTelemetry();
   await server.stop(true);
   // A script stuck in a long built-in keeps its thread, which would keep the process (tools/scripts.ts).
   process.exit();

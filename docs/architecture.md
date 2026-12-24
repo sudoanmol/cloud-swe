@@ -96,6 +96,22 @@ created -> running <-> paused -> deleted
 
 What this defends against, most likely first: accidents, an agent working around a block, a malicious dependency, a web page that gives the agent orders, and a secret ending up in a log or transcript. Keeping a value out of the sandbox stops theft, not use: a process in the sandbox can still spend a key on its allowed hosts.
 
+## Traces
+
+With an OpenTelemetry address in its settings, the server sends a trace of every run ([`.env.example`](../.env.example)). Without one it makes none and opens no connection.
+
+```text
+agent.run                 from the message to the end of the run
+  sandbox.wake            creating or resuming the sandbox
+  gen_ai.chat             one request to a model: tokens, cost, time to the first token
+  tool.<name>             one tool call; what a script calls is under the script
+  agent.compaction        a summary, with its own gen_ai.chat
+```
+
+What happens outside a run, such as a new chat's sandbox, is a trace of its own. A run that a restart cut goes on in a second trace with the same session ID.
+
+Before anything is sent, `lib/redact.ts` takes out every value the server knows to be secret, keys of well-known formats and whatever follows a word like `password=`. An image is sent as its attachment ID, and long text is cut. Sending happens in the background: a service that is down loses traces, never a run.
+
 ## Models
 
 Model calls run in the server. Pi gets a read-only view of the keys, which are opened for each request, so a new or deleted key counts from the next one. Without a key set by a client, the one in the server's settings is used; deleting a key turns that off too. A provider's error text is replaced before Pi can store it.
