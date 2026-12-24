@@ -4,7 +4,7 @@ mod serve;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cswe-exec serve [--unix <path>]";
+const USAGE: &str = "usage: cswe-exec serve [--unix <path>] | freeze";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -13,6 +13,7 @@ fn main() -> ExitCode {
     let result = match args[..] {
         ["serve"] => serve::run(None),
         ["serve", "--unix", path] => serve::run(Some(path)),
+        ["freeze"] => serve::freeze::hold(),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

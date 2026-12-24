@@ -2,7 +2,8 @@
 Description=Files and commands of this sandbox, for its host
 # Without the default dependencies it doesn't wait for the rest of the boot. It needs only its files, and an orderly end.
 DefaultDependencies=no
-After=local-fs.target
+Requires=cswe-copy.service
+After=local-fs.target cswe-copy.service
 Conflicts=shutdown.target
 Before=shutdown.target
 # Never give up: without the helper the sandbox can't be reached.

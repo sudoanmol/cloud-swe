@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// The protocol of the helper inside the VM is described in ../guest/src/serve.rs: one call per connection, one line of
+// The protocol of the helper inside the VM is described in ../guest/src/serve/mod.rs: one call per connection, one line of
 // JSON each way, and raw bytes after it for files and ports.
 const guestPort = 1024
 
@@ -33,8 +33,6 @@ type guestAnswer struct {
 	Error   string `json:"error"`
 	Message string `json:"message"`
 
-	RealtimeNs string `json:"realtimeNs"`
-
 	Length int64 `json:"length"`
 
 	Name    string `json:"name"`
@@ -47,8 +45,11 @@ type guestAnswer struct {
 	Stdout   string `json:"stdout"`
 
 	Ended bool `json:"ended"`
+	// Whether the disk was still frozen when it was thawed.
+	Held bool `json:"held"`
 
-	// Memory in use before and after a reclaim, in bytes.
+	// Memory in use, and before and after a reclaim, in bytes.
+	Use    int64  `json:"use,string"`
 	Before string `json:"before"`
 	After  string `json:"after"`
 }
@@ -164,7 +165,8 @@ func guestError(answer guestAnswer) error {
 	case "too_large":
 		return errTooLarge
 	}
-	return errors.Join(errFailed, errors.New(answer.Message))
+	// Not its message: a program in the VM can say anything, and this is logged.
+	return errFailed
 }
 
 // setClock gives the VM the host's time, which it doesn't have after a boot or a sleep.

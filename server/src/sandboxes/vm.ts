@@ -2,10 +2,12 @@
 
 import { Buffer } from 'node:buffer';
 import { hkdfSync } from 'node:crypto';
+import { setTimeout } from 'node:timers/promises';
 
 import { WorkspaceId } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
+import { quote } from '../lib/text.ts';
 import { WorkspaceError } from './errors.ts';
 import {
   checkFileSize,
@@ -34,7 +36,7 @@ const query = (values: Record<string, string>) => new URLSearchParams(values).to
 type Method = 'GET' | 'PUT' | 'POST' | 'DELETE';
 
 type Json =
-  | { installationId: string }
+  | { installationId: string; id?: string }
   | { workingSeconds: number }
   | { idleSeconds: number }
   | { path: string }
@@ -78,9 +80,13 @@ async function call(env: ProviderKeys, method: Method, path: string, signal: Abo
 }
 
 /** Why the server didn't do it. Every answer of its own that isn't a success means that nothing was made. */
-const refusal = ({ status }: Response) =>
+function refusal({ status }: Response) {
+  if (status === 401) return new WorkspaceError('configuration');
   // 503 and 507 are no room in memory or on the disk.
-  new WorkspaceError((status >= 400 && status < 500) || status === 503 || status === 507 ? 'refused' : 'unavailable');
+  const refused = (status >= 400 && status < 500) || status === 503 || status === 507;
+
+  return new WorkspaceError(refused ? 'refused' : 'unavailable');
+}
 
 const isGone = ({ status }: Response) => status === 404 || status === 410;
 
@@ -214,3 +220,56 @@ export const vm: Provider = {
   },
   open,
 };
+
+/**
+ * Leaves a repository at its last commit, whatever Git was in the middle of. Files that Git ignores stay: installed
+ * packages are what makes a copy worth having.
+ */
+const resetRepository = [
+  'cd -- "$repository" && git_dir=$(git rev-parse --absolute-git-dir) || exit 1',
+  // In a linked worktree the branches are in the folder of the main one.
+  'find "$git_dir" "$(git rev-parse --path-format=absolute --git-common-dir)" -name "*.lock" -type f -delete',
+  '[ ! -d "$git_dir/rebase-merge" ] || git rebase --abort || git rebase --quit || exit 1',
+  '[ ! -d "$git_dir/rebase-apply" ] || git rebase --abort || git am --abort || exit 1',
+  'git cherry-pick --quit; git revert --quit',
+  '[ ! -e "$git_dir/BISECT_START" ] || { git reset -q --hard && git bisect reset; } || exit 1',
+  'git reset -q --hard && git clean -fdq',
+].join('\n');
+
+/**
+ * Makes a sandbox with the files of another one, which must be awake, and with nothing of what runs there. Uncommitted
+ * work in the repositories, given by path, stays behind. One that can't be made whole is deleted.
+ */
+export async function copySandbox(
+  env: ProviderKeys,
+  {
+    from,
+    to,
+    installationId,
+    repositories,
+  }: { from: string; to: string; installationId: string; repositories: string[] },
+  signal: AbortSignal,
+) {
+  try {
+    let copied = await state(env, 'POST', from, signal, '/copies', { id: to, installationId });
+
+    if (copied === 'deleted') throw new WorkspaceError('expired');
+
+    while (copied === 'starting') {
+      await setTimeout(500, undefined, { signal });
+      copied = await state(env, 'GET', to, signal);
+    }
+
+    if (copied !== 'running') throw new WorkspaceError('unavailable');
+
+    for (const repository of repositories) {
+      const { exitCode } = await open(env, to).exec(`repository=${quote(repository)}\n${resetRepository}`, 60_000);
+
+      if (exitCode !== 0) throw new WorkspaceError('unavailable');
+    }
+  } catch (error) {
+    // Also when no answer came: it may have been made.
+    await vm.delete(env, to, AbortSignal.timeout(30_000));
+    throw error;
+  }
+}

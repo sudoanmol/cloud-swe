@@ -18,7 +18,7 @@ import (
 const (
 	// The app server gives up on a create after 30 seconds, so by then it must have an answer.
 	answerWithin = 20 * time.Second
-	startWithin  = 2 * time.Minute
+	startWithin  = 3 * time.Minute
 	// A new sandbox counts as working for this long: the app server first marks it at its first keep-alive.
 	workingAfterCreate = 6 * time.Minute
 	// How long a sandbox stays awake after its work, until the app server says otherwise.
@@ -42,8 +42,12 @@ type host struct {
 	deciding sync.Mutex
 	// When caches were last cleared for want of memory. Guarded by deciding.
 	cleared time.Time
-	// This server shuts down.
+	// This process ends soon.
 	closing atomic.Bool
+	// The images being written now.
+	saving atomic.Int64
+	// Holds a token for each idle sandbox that is falling asleep.
+	idling chan struct{}
 }
 
 type box struct {
@@ -89,6 +93,7 @@ func openHost(c config) (*host, error) {
 	}
 	h := &host{
 		config: c, store: store, book: newRuleBook(saved), boxes: map[string]*box{}, kernel: strings.TrimSpace(string(kernel)),
+		idling: make(chan struct{}, idleSleeps),
 	}
 	if err := h.startProxy(); err != nil {
 		return nil, err
@@ -121,11 +126,20 @@ func (h *host) startProxy() error {
 	return nil
 }
 
+// lost ends this process when the database can't be told what happened. A new one looks at everything again.
+func (h *host) lost(id string, err error) {
+	slog.Error("the database is lost", "sandbox", id, "error", err)
+	os.Exit(1)
+}
+
 func (h *host) logged(what, id string, err error) {
-	if err != nil {
-		slog.Error(what+" failed", "sandbox", id, "error", err)
-	} else {
+	switch {
+	case err == nil:
 		slog.Info(what+" done", "sandbox", id)
+	case errors.Is(err, errNoMemory) || errors.Is(err, errBusy):
+		slog.Info(what+" can't be done now", "sandbox", id, "why", err)
+	default:
+		slog.Error(what+" failed", "sandbox", id, "error", err)
 	}
 }
 
@@ -164,43 +178,80 @@ func (h *host) visible(id string) (record, error) {
 	return r, nil
 }
 
+// inspect is the state for callers. One that works and is frozen goes on in a moment: its sleep gives up.
+func (h *host) inspect(id string) (state, error) {
+	b := h.box(id)
+	b.mu.Lock()
+	settling := b.settled != nil
+	b.mu.Unlock()
+	r, err := h.visible(id)
+	if settling && r.state == running && r.working(time.Now()) {
+		return starting, err
+	}
+	return r.state, err
+}
+
+// taken is the answer to a call that could not begin its start, because an earlier one still has the box. When that one
+// waits for room, there is no more for this one.
+func (h *host) taken(id string) (state, error) {
+	now, err := h.inspect(id)
+	if errors.Is(err, errGone) || err == nil && now == stopped {
+		return "", errNoMemory
+	}
+	return now, err
+}
+
 // create makes the sandbox, or finds the one an earlier call with this ID made. It answers when the sandbox is ready,
 // or with `starting` when that takes long.
 func (h *host) create(ctx context.Context, id, installation string) (state, error) {
+	return h.make(ctx, id, installation, nil)
+}
+
+// make is create, from the image or, with a source, from the disk of another sandbox.
+func (h *host) make(ctx context.Context, id, installation string, from *source) (state, error) {
 	b := h.box(id)
 	waiting, cancel := context.WithTimeout(ctx, answerWithin)
 	defer cancel()
 
 	if err := b.acquire(waiting); err != nil {
-		r, err := h.visible(id)
-		return r.state, err
+		return h.taken(id)
 	}
 	if r, err := h.visible(id); !errors.Is(err, errGone) {
 		b.release()
 		return r.state, err
 	}
-	return h.begin(waiting, b, "create "+id, func(o *offer) error {
+	if err := h.checkDisk(0); err != nil {
+		b.release()
+		return "", err
+	}
+	// Held before it waits for room, so that nobody puts the source to sleep to make some.
+	if err := from.hold(waiting); err != nil {
+		b.release()
+		return "", err
+	}
+	return h.begin(waiting, b, "create", id, func(o *offer) error {
+		defer from.release()
 		var r record
 		err := h.admit(o, 0, func() (err error) {
-			r, err = h.store.insert(id, installation, time.Now(), workingAfterCreate, idleTime)
+			r, err = h.store.insert(id, installation, from != nil, time.Now(), workingAfterCreate, idleTime)
 			return err
 		})
 		if err != nil {
 			return err
 		}
-		return h.build(b, r)
+		return h.build(b, r, from)
 	})
 }
 
 // begin runs a start to its end, whoever still waits for it, and then lets go of the box. A caller that leaves before
 // there was room takes the start back.
-func (h *host) begin(waiting context.Context, b *box, what string, run func(*offer) error) (state, error) {
+func (h *host) begin(waiting context.Context, b *box, what, id string, run func(*offer) error) (state, error) {
 	var o offer
 	done := make(chan error, 1)
 	go func() {
 		defer b.release()
 		err := run(&o)
-		h.logged(what, "", err)
+		h.logged(what, id, err)
 		done <- err
 	}()
 	select {
@@ -218,27 +269,33 @@ func (h *host) begin(waiting context.Context, b *box, what string, run func(*off
 }
 
 // build makes the files of a new sandbox and starts it. One that can't be made leaves nothing behind.
-func (h *host) build(b *box, r record) error {
+func (h *host) build(b *box, r record, from *source) error {
 	p := h.config.place(r.slot)
-	err := h.makeFiles(p)
+	err := h.makeFiles(p, from)
+	if err == nil && from != nil {
+		// Whole from here on, and after a crash it boots. The sandbox it was made from may go to sleep.
+		err = h.store.setState(r.id, starting)
+		from.release()
+	}
 	if err == nil {
 		err = h.start(b, r)
 	}
 	if err == nil {
 		return nil
 	}
-	if undo := h.discard(p); undo != nil {
-		// The record stays, so its slot isn't given to another sandbox while something of this one is left.
-		return errors.Join(err, undo, h.store.setState(r.id, deleting))
-	}
-	return errors.Join(err, h.store.remove(r.id))
+	return errors.Join(err, h.undo(p, r))
 }
 
-func (h *host) makeFiles(p place) error {
-	image, err := filepath.EvalSymlinks(filepath.Join(h.config.data, "images", "current"))
-	if err != nil {
-		return err
+// undo takes back a sandbox that nobody was told is ready.
+func (h *host) undo(p place, r record) error {
+	if undo := h.discard(p); undo != nil {
+		// The record stays, so its slot isn't given to another sandbox while something of this one is left.
+		return errors.Join(undo, h.store.setState(r.id, deleting))
 	}
+	return h.store.remove(r.id)
+}
+
+func (h *host) makeFiles(p place, from *source) error {
 	if err := os.RemoveAll(p.dir); err != nil {
 		return err
 	}
@@ -248,11 +305,25 @@ func (h *host) makeFiles(p place) error {
 	if err := os.Chown(p.dir, p.uid, p.uid); err != nil {
 		return err
 	}
-	// The kernel is copied too: a memory image needs the one it was running, also after a new image is installed.
-	return errors.Join(
-		clone(filepath.Join(image, "disk.ext4"), p.disk(), p.uid),
-		clone(filepath.Join(image, "vmlinuz"), p.kernel(), p.uid),
-	)
+	if from != nil {
+		if err := from.clone(p); err != nil {
+			return err
+		}
+	} else {
+		image, err := filepath.EvalSymlinks(filepath.Join(h.config.data, "images", "current"))
+		if err != nil {
+			return err
+		}
+		// The kernel too: the disk holds its modules, and a memory image needs it also after a new image is installed.
+		err = errors.Join(
+			clone(filepath.Join(image, "disk.ext4"), p.disk(), p.uid),
+			clone(filepath.Join(image, "vmlinuz"), p.kernel(), p.uid),
+		)
+		if err != nil {
+			return err
+		}
+	}
+	return errors.Join(flush(p.disk()), flush(p.kernel()), flush(p.dir))
 }
 
 // start continues the sandbox from the image its record says it uses, or else boots it from its disk. The caller holds
@@ -276,7 +347,7 @@ func (h *host) start(b *box, r record) error {
 		if err == nil {
 			at("wake: answered")
 			slog.Info("awake", "sandbox", r.id, "ms", time.Since(began).Milliseconds())
-			return errors.Join(p.tidy(r.usedImage), h.store.setState(r.id, running))
+			return h.started(p, r, r.usedImage)
 		}
 		// Its files are whole. What its programs held in memory is lost.
 		slog.Error("no wake, so it boots", "sandbox", r.id, "error", err)
@@ -291,14 +362,29 @@ func (h *host) start(b *box, r record) error {
 		return err
 	}
 	slog.Info("booted", "sandbox", r.id, "ms", time.Since(began).Milliseconds())
-	return errors.Join(p.tidy(), h.store.setState(r.id, running))
+	return h.started(p, r)
+}
+
+// started records that a VM runs. The VM is fine, so it isn't given up for a disk that is slow or full for a moment.
+func (h *host) started(p place, r record, keep ...int) error {
+	if err := p.tidy(keep...); err != nil {
+		slog.Warn("old images are left", "sandbox", r.id, "error", err)
+	}
+	var err error
+	for range 10 {
+		if err = h.store.setState(r.id, running); err == nil || errors.Is(err, errDeleted) {
+			return err
+		}
+		time.Sleep(time.Second)
+	}
+	return err
 }
 
 func (h *host) boot(ctx context.Context, b *box, p place, r record) error {
 	if err := h.launch(ctx, p); err != nil {
 		return err
 	}
-	if err := p.vmm(ctx, "vm.create", h.config.vmConfig(p)); err != nil {
+	if err := p.vmm(ctx, "vm.create", h.config.vmConfig(p, r.id)); err != nil {
 		return err
 	}
 	if err := p.vmm(ctx, "vm.boot", nil); err != nil {
@@ -341,7 +427,7 @@ func (h *host) discard(p place) error {
 	if err := p.stopUnit(ctx); err != nil {
 		return err
 	}
-	return errors.Join(p.removeTap(ctx), os.RemoveAll(p.dir))
+	return errors.Join(p.removeTap(ctx), remove(p.dir))
 }
 
 // resume makes sure the sandbox runs, and marks it working for a while.
@@ -365,14 +451,13 @@ func (h *host) resume(ctx context.Context, id string, working time.Duration) (st
 		}
 	}
 	if err := b.acquire(waiting); err != nil {
-		r, err := h.visible(id)
-		return r.state, err
+		return h.taken(id)
 	}
 	if r, err = h.visible(id); err != nil || r.state != stopped {
 		b.release()
 		return r.state, err
 	}
-	return h.begin(waiting, b, "start "+id, func(o *offer) error {
+	return h.begin(waiting, b, "start", id, func(o *offer) error {
 		held := r.held
 		if r.nextImage == 0 {
 			held = 0
@@ -407,10 +492,15 @@ func (b *box) settle(ctx context.Context) bool {
 // restart starts a sandbox that has files and is recorded as starting. They are somebody's work, so a start that fails
 // leaves them for another try.
 func (h *host) restart(b *box, r record) error {
-	if err := h.start(b, r); err != nil {
-		return errors.Join(err, h.config.place(r.slot).stopUnit(context.Background()), h.store.setState(r.id, stopped))
+	err := h.start(b, r)
+	if err == nil {
+		return nil
 	}
-	return nil
+	err = errors.Join(err, h.config.place(r.slot).stopUnit(context.Background()))
+	if unknown := h.store.setState(r.id, stopped); unknown != nil && !errors.Is(unknown, errDeleted) {
+		h.lost(r.id, errors.Join(err, unknown))
+	}
+	return err
 }
 
 func (h *host) renew(id string, idle time.Duration) (state, error) {

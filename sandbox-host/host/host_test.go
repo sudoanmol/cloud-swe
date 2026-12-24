@@ -6,10 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,11 +58,39 @@ func TestPlacesNeverOverlap(t *testing.T) {
 	}
 }
 
+// The first call may still wait for room when the next one gives up, and then nothing was made or woken for either.
+func TestAnEarlierCallThatWaitsForRoom(t *testing.T) {
+	h := &host{store: testStore(t), boxes: map[string]*box{}}
+	ended, end := context.WithCancel(context.Background())
+	end()
+	must(t, h.box(first).acquire(context.Background()))
+	if now, err := h.create(ended, first, "installation"); !errors.Is(err, errNoMemory) {
+		t.Errorf("a second create answers %q, %v", now, err)
+	}
+	_, err := h.store.insert(first, "installation", false, time.Now(), time.Minute, time.Hour)
+	must(t, err)
+	if now, err := h.create(ended, first, "installation"); now != starting || err != nil {
+		t.Errorf("while it is made, a second create answers %q, %v", now, err)
+	}
+	must(t, h.store.setState(first, stopped))
+	if now, err := h.resume(ended, first, time.Minute); !errors.Is(err, errNoMemory) {
+		t.Errorf("a second wake answers %q, %v", now, err)
+	}
+}
+
+func TestOnlyASandboxHasASlot(t *testing.T) {
+	for text, slot := range map[string]int{"10.200.0.6": 1, "10.200.1.2": 64, "100.101.0.6": 0, "127.0.0.5": 0, "10.201.0.6": 0} {
+		if got := slotOf(netip.MustParseAddr(text)); got != slot {
+			t.Errorf("%s has slot %d", text, got)
+		}
+	}
+}
+
 func TestStoreKeepsIDsAndSlotsApart(t *testing.T) {
 	s, now := testStore(t), time.Now()
-	one, err := s.insert(first, "installation", now, time.Minute, time.Hour)
+	one, err := s.insert(first, "installation", false, now, time.Minute, time.Hour)
 	must(t, err)
-	two, err := s.insert(second, "installation", now, time.Minute, time.Hour)
+	two, err := s.insert(second, "installation", false, now, time.Minute, time.Hour)
 	must(t, err)
 	if one.slot == two.slot {
 		t.Fatal("two sandboxes share a slot")
@@ -96,7 +126,7 @@ func TestSleepIsRecordedOnlyWhileItsReasonHolds(t *testing.T) {
 		{"being deleted", -time.Minute, 0, asked, true, false},
 	} {
 		s := testStore(t)
-		_, err := s.insert(first, "installation", now, test.work, test.idle)
+		_, err := s.insert(first, "installation", false, now, test.work, test.idle)
 		must(t, err)
 		must(t, s.setState(first, running))
 		if test.deleted {
@@ -114,7 +144,7 @@ func TestSleepIsRecordedOnlyWhileItsReasonHolds(t *testing.T) {
 
 func TestAnImageIsUsedOnce(t *testing.T) {
 	s, now := testStore(t), time.Now()
-	_, err := s.insert(first, "installation", now, 0, 0)
+	_, err := s.insert(first, "installation", false, now, 0, 0)
 	must(t, err)
 	must(t, s.setState(first, running))
 	image, err := s.newImage(first)
@@ -191,7 +221,7 @@ func TestStepsWhenMemoryIsShort(t *testing.T) {
 func TestCallsAndSleepExcludeEachOther(t *testing.T) {
 	c := config{data: t.TempDir()}
 	h := &host{config: c, store: testStore(t), book: newRuleBook(nil), boxes: map[string]*box{}}
-	_, err := h.store.insert(first, "installation", time.Now(), 0, 0)
+	_, err := h.store.insert(first, "installation", false, time.Now(), 0, 0)
 	must(t, err)
 	must(t, h.store.setState(first, running))
 
@@ -212,10 +242,16 @@ func TestCallsAndSleepExcludeEachOther(t *testing.T) {
 	}
 	waiting, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
-	if b.settle(waiting) {
-		t.Error("a resume didn't wait for the sleep to end")
+	// The sleeper holds the sandbox. A resume that can't wait any longer must not say that it runs.
+	must(t, b.acquire(context.Background()))
+	if to, err := h.resume(waiting, first, time.Minute); to != starting || err != nil {
+		t.Errorf("a frozen sandbox is %s: %v", to, err)
 	}
+	b.release()
 	end()
+	if to, err := h.resume(context.Background(), first, time.Minute); to != running || err != nil {
+		t.Errorf("after the sleep it is %s: %v", to, err)
+	}
 	if !b.settle(context.Background()) || b.calls != 0 {
 		t.Error("the sleep never ended")
 	}
@@ -257,7 +293,7 @@ func testServer(t *testing.T) (*server, place) {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	c := config{data: dir}
 	h := &host{config: c, store: testStore(t), book: newRuleBook(map[string]rules{}), boxes: map[string]*box{}}
-	r, err := h.store.insert(first, "installation", time.Now(), time.Minute, time.Hour)
+	r, err := h.store.insert(first, "installation", false, time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	must(t, h.store.setState(first, running))
 	s := newServer(c, testToken)
@@ -276,7 +312,7 @@ func call(s *server, method, path string, body io.Reader) *httptest.ResponseReco
 func TestRefusals(t *testing.T) {
 	s, _ := testServer(t)
 	h := s.host.Load()
-	_, err := h.store.insert(second, "installation", time.Now(), time.Minute, time.Hour)
+	_, err := h.store.insert(second, "installation", false, time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	must(t, h.store.setState(second, stopped))
 	unknown := "00000000-0000-4000-8000-000000000009"
@@ -292,6 +328,11 @@ func TestRefusals(t *testing.T) {
 		{"POST", "/v1/sandboxes/" + second + "/commands", `{"command":"true"}`, 409},
 		{"POST", "/v1/sandboxes/" + second + "/renew", `{"idleSeconds":60}`, 409},
 		{"POST", "/v1/sandboxes/" + first + "/renew", `{"idleSeconds":0}`, 400},
+		// The source of a copy must be awake, and another sandbox.
+		{"POST", "/v1/sandboxes/" + second + "/copies", `{"id":"` + unknown + `","installationId":"installation"}`, 409},
+		{"POST", "/v1/sandboxes/" + first + "/copies", `{"id":"` + first + `","installationId":"installation"}`, 400},
+		{"GET", "/v1/sandboxes/" + second + "/ports/3000/", "", 409},
+		{"GET", "/v1/sandboxes/" + first + "/ports/70000/", "", 400},
 		{"PUT", "/v1/sandboxes/" + first + "/file?path=a&maxBytes=2", "abc", 413},
 		// Deleting what never existed succeeds, and a create that arrives after it makes nothing.
 		{"DELETE", "/v1/sandboxes/" + unknown, "", 200},
@@ -351,6 +392,17 @@ func TestFilesAreBytes(t *testing.T) {
 }
 
 // A command that the helper may have started is never sent again, whatever happens to the answer.
+// The agent is root in its VM, so what answers there may be a program of its own.
+func TestAnAnswerCantBeLongerThanAsked(t *testing.T) {
+	s, p := testServer(t)
+	fakeGuest(t, p, func(_ guestCall, conn net.Conn, _ *bufio.Reader) {
+		fmt.Fprintf(conn, "{\"ok\":true,\"length\":100}\n%s", strings.Repeat("x", 100))
+	})
+	if got := call(s, "GET", "/v1/sandboxes/"+first+"/file?path=a&maxBytes=10", nil); got.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("answered %d with %d bytes", got.Code, got.Body.Len())
+	}
+}
+
 func TestCommandIsSentOnce(t *testing.T) {
 	s, p := testServer(t)
 	calls := make(chan string, 8)
@@ -369,5 +421,84 @@ func TestCommandIsSentOnce(t *testing.T) {
 	}
 	if len(calls) != 2 {
 		t.Errorf("the helper was called %d times for 2 commands", len(calls))
+	}
+}
+
+func TestCleaning(t *testing.T) {
+	now := time.Now()
+	asleep := func(id string, days int, image int) record {
+		return record{id: id, state: stopped, activeAt: now.AddDate(0, 0, -days), nextImage: image}
+	}
+	awake := record{id: "awake", state: running, activeAt: now.AddDate(0, 0, -90)}
+	died := record{id: "died", state: stopped, activeAt: now.Add(-time.Hour), awakeUntil: now.Add(time.Minute)}
+	for _, test := range []struct {
+		what       string
+		records    []record
+		nearlyFull bool
+		id         string
+		drop       leftover
+	}{
+		{"nothing is old", []record{awake, asleep("a", 29, 1)}, false, "", nothing},
+		{"unused for a month", []record{awake, asleep("a", 1, 1), asleep("b", 31, 1)}, false, "b", itself},
+		{"nearly full, so the oldest image goes", []record{awake, asleep("a", 3, 0), asleep("b", 1, 4), asleep("c", 2, 7)}, true, "c", itsImage},
+		{"no image is left, so the oldest sandbox goes", []record{awake, asleep("a", 3, 0), asleep("b", 1, 0)}, true, "a", itself},
+		{"what is awake stays", []record{awake}, true, "", nothing},
+		{"what died in the middle of its work stays", []record{died}, true, "", nothing},
+	} {
+		if r, drop := nextToClean(test.records, now, test.nearlyFull); r.id != test.id || drop != test.drop {
+			t.Errorf("%s: %s of %q", test.what, drop, r.id)
+		}
+	}
+
+	s := testStore(t)
+	r, err := s.insert(first, "installation", false, now, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.setState(first, stopped); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.setWorking(first, now.Add(time.Second), now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if gone, err := s.deleteUnused(first, r.activeAt, now); err != nil || gone {
+		t.Errorf("deleted one that was just used: %v", err)
+	}
+	if gone, err := s.deleteUnused(first, now.Add(time.Second), now); err != nil || !gone {
+		t.Errorf("not deleted: %v", err)
+	}
+}
+
+func TestPorts(t *testing.T) {
+	s, p := testServer(t)
+	seen := make(chan *http.Request, 1)
+	fakeGuest(t, p, func(call guestCall, conn net.Conn, reader *bufio.Reader) {
+		if call.Port != 3000 {
+			fmt.Fprintln(conn, `{"ok":false,"error":"not_found","message":""}`)
+			return
+		}
+		fmt.Fprintln(conn, `{"ok":true}`)
+		request, err := http.ReadRequest(reader)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		seen <- request
+		fmt.Fprint(conn, "HTTP/1.1 201 Created\r\nContent-Length: 5\r\n\r\nhello")
+	})
+
+	got := call(s, "POST", "/v1/sandboxes/"+first+"/ports/3000/a%2Fb//../c?q=1;2", strings.NewReader("body"))
+	if got.Code != http.StatusCreated || got.Body.String() != "hello" {
+		t.Errorf("answered %d %q", got.Code, got.Body)
+	}
+	request := <-seen
+	if request.RequestURI != "/a%2Fb//../c?q=1;2" || request.Host != "localhost:3000" || request.Method != "POST" {
+		t.Errorf("%s %s to %s", request.Method, request.RequestURI, request.Host)
+	}
+	if request.Header.Get("Authorization") != "" {
+		t.Error("the server's token reached the sandbox")
+	}
+	if got := call(s, "GET", "/v1/sandboxes/"+first+"/ports/3001/", nil); got.Code != http.StatusNotFound {
+		t.Errorf("a port nobody listens on answers %d", got.Code)
 	}
 }

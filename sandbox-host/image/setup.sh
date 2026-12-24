@@ -67,6 +67,10 @@ DefaultDependencies=no
 After=local-fs.target
 Before=cswe-exec.service
 CONF
+install -D -m 644 /dev/stdin /etc/systemd/system/docker.service.d/copy.conf <<'CONF'
+[Service]
+ExecStartPre=/usr/local/lib/cswe-containers
+CONF
 
 # Every program that keeps its own list of certificates gets ours: the system's here, Java's by its own package when it
 # is installed, and Chromium's for the user. The rest is in sandbox.sh and the runc wrapper.
@@ -76,9 +80,9 @@ runuser -u user -- bash -c 'mkdir -p ~/.pki/nssdb && certutil -d sql:$HOME/.pki/
   certutil -d sql:$HOME/.pki/nssdb -A -t C,, -n cswe -i /usr/local/share/ca-certificates/cswe.crt'
 
 install -m 755 cswe-exec /usr/local/bin/cswe-exec
-install -m 755 cswe-network /usr/local/lib/cswe-network
-install -m 644 cswe-exec.service cswe-network.service /etc/systemd/system/
-systemctl enable cswe-exec cswe-network
+install -m 755 cswe-network cswe-copy cswe-containers /usr/local/lib/
+install -m 644 cswe-exec.service cswe-network.service cswe-copy.service /etc/systemd/system/
+systemctl enable cswe-exec cswe-network cswe-copy
 # The network is one fixed address, set by cswe-network.
 systemctl mask systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service systemd-resolved.service
 # Without it a VM can't tell that it was asleep, and it isn't loaded by itself.

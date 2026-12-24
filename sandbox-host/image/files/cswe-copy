@@ -1,0 +1,17 @@
+#!/bin/sh
+# A copy of another sandbox has its files, but none of what ran there may go on here. This runs at every boot, before
+# anything else can start, and does something only when the disk last belonged to another sandbox.
+set -eu
+for word in $(cat /proc/cmdline); do
+  case $word in cswe.id=*) id=${word#*=} ;; esac
+done
+known=/var/lib/cswe/id
+mkdir -p /var/lib/cswe
+[ "$(cat $known 2>/dev/null)" = "$id" ] && exit 0
+if [ -e $known ]; then
+  # The records of its commands, its secrets, and its containers. Docker's images and volumes stay.
+  ls /var/lib/docker/containers >>/var/lib/cswe/containers 2>/dev/null || true
+  rm -rf /tmp/cloud-swe-* /home/user/.cloud-swe/env.json /var/lib/docker/containers/*
+fi
+echo "$id" >$known
+sync $known

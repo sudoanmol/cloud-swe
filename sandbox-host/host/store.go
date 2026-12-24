@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"time"
 
@@ -42,6 +43,8 @@ type record struct {
 	// When it was last created or started, and the memory it held when it went to sleep before that.
 	startedAt time.Time
 	held      int64
+	// Made from the disk of another sandbox.
+	copied bool
 }
 
 func (r record) working(now time.Time) bool { return now.Before(r.workingUntil) }
@@ -65,6 +68,7 @@ var migrations = []string{
 		image_kernel TEXT NOT NULL DEFAULT '',
 		started_at INTEGER NOT NULL,
 		held INTEGER NOT NULL DEFAULT 0,
+		copied INTEGER NOT NULL,
 		-- The headers to set, by host. Secret.
 		rules TEXT NOT NULL DEFAULT '{}'
 	) STRICT;
@@ -79,6 +83,14 @@ type store struct{ db *sql.DB }
 
 // openStore opens the database. Every change is on disk before the call that made it returns.
 func openStore(path string) (*store, error) {
+	// It holds secret headers. SQLite gives the files it adds the mode of this one.
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := errors.Join(file.Chmod(0o600), file.Close()); err != nil {
+		return nil, err
+	}
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
@@ -98,13 +110,13 @@ func openStore(path string) (*store, error) {
 }
 
 const columns = `id, installation, slot, state, created_at, active_at, working_until, awake_until, idle_ms, next_image,
-	used_image, image_kernel, started_at, held`
+	used_image, image_kernel, started_at, held, copied`
 
 func scan(row interface{ Scan(...any) error }) (record, error) {
 	var r record
 	var created, active, working, awake, idle, started int64
 	err := row.Scan(&r.id, &r.installation, &r.slot, &r.state, &created, &active, &working, &awake, &idle, &r.nextImage,
-		&r.usedImage, &r.imageKernel, &started, &r.held)
+		&r.usedImage, &r.imageKernel, &started, &r.held, &r.copied)
 	r.createdAt, r.activeAt, r.startedAt = time.UnixMilli(created), time.UnixMilli(active), time.UnixMilli(started)
 	r.workingUntil, r.awakeUntil = time.UnixMilli(working), time.UnixMilli(awake)
 	r.idle = time.Duration(idle) * time.Millisecond
@@ -145,7 +157,7 @@ func (s *store) all() ([]record, error) {
 }
 
 // insert records a new sandbox in the lowest free slot. Creates call it one at a time.
-func (s *store) insert(id, installation string, now time.Time, working, idle time.Duration) (record, error) {
+func (s *store) insert(id, installation string, copied bool, now time.Time, working, idle time.Duration) (record, error) {
 	records, err := s.all()
 	if err != nil {
 		return record{}, err
@@ -159,9 +171,9 @@ func (s *store) insert(id, installation string, now time.Time, working, idle tim
 	}
 	at, until := now.UnixMilli(), now.Add(working)
 	return scan(s.db.QueryRow(`INSERT INTO sandboxes
-		(id, installation, slot, state, created_at, active_at, started_at, working_until, awake_until, idle_ms)
-		VALUES (?, ?, ?, 'creating', ?, ?, ?, ?, ?, ?) RETURNING `+columns,
-		id, installation, slot, at, at, at, until.UnixMilli(), until.Add(idle).UnixMilli(), idle.Milliseconds()))
+		(id, installation, slot, state, created_at, active_at, started_at, working_until, awake_until, idle_ms, copied)
+		VALUES (?, ?, ?, 'creating', ?, ?, ?, ?, ?, ?, ?) RETURNING `+columns,
+		id, installation, slot, at, at, at, until.UnixMilli(), until.Add(idle).UnixMilli(), idle.Milliseconds(), copied))
 }
 
 // setState fails with errDeleted once a delete has begun: nothing undoes one.
@@ -224,6 +236,12 @@ func (s *store) setBooted(id string) error {
 	return err
 }
 
+// dropImage makes the next start of a sleeping sandbox one from its disk.
+func (s *store) dropImage(id string) error {
+	_, err := s.db.Exec("UPDATE sandboxes SET next_image = 0 WHERE id = ? AND state = 'stopped'", id)
+	return err
+}
+
 func (s *store) setRules(id string, to rules) error {
 	content, err := json.Marshal(to)
 	if err != nil {
@@ -264,6 +282,26 @@ func (s *store) atSlot(slot int) (id string, err error) {
 func (s *store) remove(id string) error {
 	_, err := s.db.Exec("DELETE FROM sandboxes WHERE id = ?", id)
 	return err
+}
+
+// deleteUnused begins the delete of a sleeping sandbox that wasn't used since, and says whether it did.
+func (s *store) deleteUnused(id string, since, now time.Time) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec("UPDATE sandboxes SET state = 'deleting' WHERE id = ? AND state = 'stopped' AND active_at = ?", id, since.UnixMilli())
+	if err != nil {
+		return false, err
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+		return false, err
+	}
+	if _, err := tx.Exec("INSERT OR IGNORE INTO deleted (id, deleted_at) VALUES (?, ?)", id, now.UnixMilli()); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 func (s *store) markDeleted(id string, now time.Time) error {

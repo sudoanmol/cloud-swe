@@ -86,14 +86,15 @@ func (h *host) admit(o *offer, held int64, record func() error) error {
 	// Go serves the ones that wait here in turn.
 	h.deciding.Lock()
 	defer h.deciding.Unlock()
-	ok, err := h.makeRoom(o.taken.Load, h.config.clearCaches, func() (int64, int64, error) {
+	over := func() bool { return o.taken.Load() || h.closing.Load() }
+	ok, err := h.makeRoom(over, true, func() (int64, int64, error) {
 		need, err := h.needed(held)
 		return need, need, err
 	})
 	if err != nil {
 		return err
 	}
-	if !ok || !o.take() {
+	if !ok || h.closing.Load() || !o.take() {
 		return errNoMemory
 	}
 	return record()
@@ -105,7 +106,7 @@ func (h *host) relieve() error {
 		return nil
 	}
 	defer h.deciding.Unlock()
-	canClear := h.config.clearCaches && time.Since(h.cleared) > 30*time.Second
+	canClear := time.Since(h.cleared) > 30*time.Second
 	_, err := h.makeRoom(h.closing.Load, canClear, func() (int64, int64, error) { return clearBelow, sleepBelow, nil })
 	return err
 }
@@ -227,9 +228,6 @@ func (p place) uses() int64 {
 	stat := p.memoryStat()
 	return stat["anon"] + stat["shmem"] + stat["swapped"]
 }
-
-// held is all of the VM's memory that is in use, with what it hasn't changed since it woke.
-func (p place) held() int64 { return p.uses() + p.memoryStat()["file_mapped"] }
 
 // setVictim says whether this VM should be the first to die when memory runs out completely.
 func (p place) setVictim(first bool) {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { lookup } from 'node:dns/promises';
-import test, { after, before } from 'node:test';
+import { once } from 'node:events';
+import test, { after, afterEach, before } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { supervisorCommand } from '../../src/commands/supervisor.ts';
@@ -15,6 +16,7 @@ import {
   waitForWorkspace,
 } from '../../src/sandboxes/index.ts';
 import { SessionCreation } from '../../src/sandboxes/store.ts';
+import { copySandbox } from '../../src/sandboxes/vm.ts';
 import { model, waitFor } from '../support/rig.ts';
 import {
   checkDeleteGone,
@@ -25,7 +27,7 @@ import {
   newCommand,
   run,
 } from '../support/sandbox-live.ts';
-import { env, host, live, pause, stateOf } from '../support/vm-live.ts';
+import { env, host, live, pause, stateOf, takeTurns } from '../support/vm-live.ts';
 
 const signal = () => AbortSignal.timeout(20_000);
 
@@ -39,9 +41,10 @@ const newCreation = () =>
     createdAt: new Date().toISOString(),
   });
 
+await takeTurns();
 const made: string[] = [];
 
-/** A running sandbox, deleted when the tests end. */
+/** A running sandbox, deleted when its test ends: the server has room for a few new ones at a time. */
 async function create(installationId: string = crypto.randomUUID()) {
   const creation = newCreation();
   made.push(creation.workspaceId);
@@ -65,9 +68,13 @@ before(async () => {
   if (live) ({ sandbox } = await create());
 });
 
-after(async () => {
-  for (const id of made) await run(deleteWorkspace(env, id));
-});
+/** Deletes all but the first few. */
+async function deleteMade(keep: number) {
+  for (const id of made.splice(keep)) await run(deleteWorkspace(env, id));
+}
+
+afterEach(() => deleteMade(1));
+after(() => deleteMade(0));
 
 test('the VM adapter passes the shared checks', { skip: !live, timeout: 300_000 }, async () => {
   const installationId = crypto.randomUUID();
@@ -159,6 +166,155 @@ test('a sandbox sleeps when its work and its idle time are over', { skip: !live,
   await checkDeletePaused(env, sandboxId);
 });
 
+test('a copy has the files and nothing of what runs', { skip: !live, timeout: 300_000 }, async () => {
+  const { sandboxId: from, sandbox: parent } = await create();
+  const counting = 'for i in $(seq 1000); do echo $i >> ~/count; sleep 0.1; done';
+
+  await sh(
+    parent,
+    `set -e
+    mkdir -p repo/node_modules .cloud-swe && echo '{}' > .cloud-swe/env.json
+    cd repo && git init -q -b main && git config user.name Test && git config user.email test@example.com
+    echo node_modules > .gitignore && echo one > file && echo package > node_modules/package
+    git add . && git commit -qm one
+    git checkout -qb other && echo other > file && git commit -qam other
+    git checkout -q main && echo two > file && git commit -qam two
+    git rebase other || true
+    echo loose > untracked && touch .git/index.lock
+    cd ~ && printf 'FROM alpine:3.22\\nRUN echo built > /built\\n' | docker build -qt kept -
+    docker run -d --restart always -v data:/data kept sh -c 'echo started >> /data/starts; sleep 1000'`,
+    240,
+  );
+  const ticking = newCommand(parent);
+  await parent.dispatch(
+    supervisorCommand(ticking, { command: counting, timeoutSeconds: 200, cwd: '/home/user' }),
+    signal(),
+  );
+  await waitFor(
+    () => parent.exec('ls count', 5000),
+    ({ exitCode }) => exitCode === 0,
+    20_000,
+  );
+
+  const to = newCreation().workspaceId;
+  made.push(to);
+  const request = { from, to, installationId: crypto.randomUUID(), repositories: ['/home/user/repo'] };
+  await copySandbox(env, request, AbortSignal.timeout(60_000));
+  const child = openSandbox(env, { id: to, provider: 'vm', sandboxId: to });
+
+  const count = await sh(child, 'tail -1 count');
+  await delay(1000);
+  assert.equal(await sh(child, 'tail -1 count'), count, 'the command stayed behind');
+  assert.equal(await sh(child, 'find /tmp .cloud-swe -maxdepth 1 -name "cloud-swe-*" -o -name env.json'), '');
+  assert.equal(
+    await sh(child, 'cd repo && git status --porcelain --ignored && git branch --show-current'),
+    '!! node_modules/\nmain',
+  );
+  assert.equal(await sh(child, 'cat repo/file repo/node_modules/package'), 'two\npackage');
+  // The first use starts Docker, which starts the containers it knows again.
+  assert.equal(await sh(child, 'docker ps -aq; sleep 3; docker ps -aq; docker run --rm kept cat /built', 60), 'built');
+  assert.equal(
+    await sh(child, 'docker run --rm -v data:/data kept cat /data/starts', 60),
+    'started',
+    'it never ran here',
+  );
+  assert.equal(
+    await sh(child, `sudo ctr -n moby containers ls -q; sudo ctr -n moby snapshots ls | awk '$3 == "Active"'`),
+    '',
+  );
+
+  // The parent goes on, both have an address of their own, and neither sees a change of the other.
+  assert.ok(Number(await sh(parent, 'tail -1 count')) > Number(count));
+  assert.notEqual(await sh(child, 'hostname -I'), await sh(parent, 'hostname -I'));
+  await sh(child, 'echo child > only-here');
+  await assert.rejects(parent.readText('only-here', signal()), { code: 'not_found' });
+
+  // It stays what it is after a sleep, and a sleeping one can't be copied.
+  await pause(to);
+  await assert.rejects(copySandbox(env, { ...request, from: to, to: crypto.randomUUID() }, signal()), {
+    reason: 'refused',
+  });
+  await run(resumeWorkspace(env, to, 300));
+  assert.equal(await sh(child, 'cat only-here'), 'child');
+});
+
+/** The address of a port in a sandbox, and what a WebSocket to it says. */
+function portOf(sandboxId: string, port: number) {
+  const base = new URL(`/v1/sandboxes/${sandboxId}/ports/${port}/`, env.SANDBOX_HOST_URL);
+  const headers = { Authorization: `Bearer ${env.SANDBOX_HOST_TOKEN}` };
+
+  return {
+    get: (path: string) => fetch(new URL(path, base), { headers }),
+    connect(path: string, protocol?: string) {
+      const url = new URL(path, base);
+      url.protocol = url.protocol.replace('http', 'ws');
+      const socket = new WebSocket(url, { headers, ...(protocol && { protocols: [protocol] }) });
+      const heard: { type?: string; [field: string]: unknown }[] = [];
+      socket.addEventListener('message', ({ data }) => heard.push(JSON.parse(String(data))));
+
+      return {
+        socket,
+        opened: once(socket, 'open', { signal: signal() }),
+        next: (type: string) => waitFor(async () => heard.find((message) => message.type === type), Boolean, 20_000),
+      };
+    },
+  };
+}
+
+test('a development server answers over a port, with live reload', { skip: !live, timeout: 300_000 }, async () => {
+  const { sandboxId, sandbox: own } = await create();
+  await sh(
+    own,
+    `mkdir app && cd app && echo '{"type":"module"}' > package.json && npm install --no-audit --no-fund vite@8 &&
+    echo '<script type="module" src="/main.js"></script>' > index.html && echo 'console.log(1)' > main.js &&
+    (nohup npx vite --host 127.0.0.1 --port 5173 >vite.log 2>&1 &)`,
+    120,
+  );
+  const vite = portOf(sandboxId, 5173);
+  await waitFor(
+    async () => (await vite.get('')).status,
+    (status) => status === 200,
+    30_000,
+  );
+  assert.match(await (await vite.get('main.js')).text(), /^console\.log\(1\)\n/);
+  assert.equal((await portOf(sandboxId, 5174).get('')).status, 404, 'nothing listens there');
+
+  const token = /wsToken = "([^"]+)"/.exec(await (await vite.get('@vite/client')).text())?.[1];
+  const reload = vite.connect(`?token=${token}`, 'vite-hmr');
+  await reload.opened;
+  await reload.next('connected');
+  await sh(own, `echo 'console.log(2)' > app/main.js`);
+  await reload.next('full-reload');
+  reload.socket.close();
+});
+
+test("agent-browser's live stream works both ways over a port", { skip: !live, timeout: 120_000 }, async () => {
+  const { sandboxId, sandbox: own } = await create();
+  const page = `<button style="position:fixed;inset:0;width:100%" onclick="document.title='clicked'">Click</button>`;
+  await own.write('page.html', page, signal());
+  await sh(
+    own,
+    'agent-browser open file:///home/user/page.html && agent-browser stream disable; agent-browser stream enable --port 9223',
+    60,
+  );
+
+  const stream = portOf(sandboxId, 9223).connect('');
+  await stream.opened;
+  const frame = await stream.next('frame');
+  assert.ok(Buffer.from(String(frame?.data), 'base64').byteLength > 1000, 'a picture of the page');
+
+  for (const eventType of ['mousePressed', 'mouseReleased'])
+    stream.socket.send(
+      JSON.stringify({ type: 'input_mouse', eventType, x: 200, y: 200, button: 'left', clickCount: 1 }),
+    );
+  await waitFor(
+    () => sh(own, 'agent-browser get title'),
+    (title) => title === 'clicked',
+    20_000,
+  );
+  stream.socket.close();
+});
+
 test('freed disk space goes back to the server', { skip: !live, timeout: 300_000 }, async () => {
   const free = async () => (await host<{ diskFree: number }>('GET', '/health')).diskFree / 1e6;
 
@@ -194,7 +350,7 @@ test('a sandbox reaches the public internet and nothing else', { skip: !live, ti
   await other.write('/tmp/listen.py', listener, signal());
   await sh(
     other,
-    'nohup python3 /tmp/listen.py > /dev/null & sleep 1; echo > /dev/tcp/127.0.0.1/9000; echo > /dev/udp/127.0.0.1/9000; sleep 1',
+    'nohup python3 /tmp/listen.py > /dev/null & sleep 5; echo > /dev/tcp/127.0.0.1/9000; echo > /dev/udp/127.0.0.1/9000; sleep 1',
   );
   assert.equal(await sh(other, 'grep -c 127.0.0.1 /tmp/heard'), '2', 'the listener hears both kinds from its own VM');
 

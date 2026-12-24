@@ -33,6 +33,8 @@ const (
 	diskReserve = 20 << 30
 	// The first image of a VM that booted takes half a minute, because all of the memory is written.
 	saveWithin = 3 * time.Minute
+	// Idle sandboxes that go to sleep at the same time. More would only wait for the same disk.
+	idleSleeps = 2
 )
 
 func (r record) maySleep(because reason, now time.Time) bool {
@@ -72,26 +74,32 @@ func (h *host) sleep(b *box, id string, because reason) error {
 	if !r.maySleep(because, time.Now()) {
 		return errBusy
 	}
-	disk, err := diskSpace(h.config.data)
-	if err != nil {
+	// All that are being written now may still need theirs.
+	defer h.saving.Add(-1)
+	if err := h.checkDisk(h.saving.Add(1) * h.config.memoryMB << 20); err != nil {
 		return err
-	}
-	if disk.free < h.config.memoryMB<<20+diskReserve {
-		return errNoDisk
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), saveWithin)
 	defer cancel()
 	p, began := h.config.place(r.slot), time.Now()
-	if _, err := p.ask(ctx, 5*time.Second, guestCall{Op: "sync"}, nil); err != nil {
+	// What it holds now it may soon hold again after it wakes. If it can't say, that could be all of its memory.
+	held := h.config.memoryMB << 20
+	if synced, err := p.ask(ctx, 30*time.Second, guestCall{Op: "sync"}, nil); err != nil {
 		slog.Warn("no sync before sleep", "sandbox", id, "error", err)
+		if because == forIdle {
+			// Its image would hold writes that its disk lacks, and be the only one that has them. It can try again later.
+			return err
+		}
+	} else {
+		// The agent is root there, so it can say anything.
+		held = min(max(synced.Use, 0), held)
 	}
 	number, err := h.store.newImage(id)
 	if err != nil {
 		return err
 	}
 	at("sleep: numbered")
-	held := p.held()
 	if err := p.save(ctx, number, r.usedImage == 0); err != nil {
 		return errors.Join(err, h.thaw(p, r))
 	}
@@ -102,9 +110,8 @@ func (h *host) sleep(b *box, id string, because reason) error {
 		// Only the database can say whether it was recorded.
 		now, unknown := h.store.get(id)
 		if unknown != nil {
-			// Going on might continue the same memory twice. A new process looks at everything again.
-			slog.Error("the database is lost", "sandbox", id, "error", errors.Join(err, unknown))
-			os.Exit(1)
+			// Going on might continue the same memory twice.
+			h.lost(id, errors.Join(err, unknown))
 		}
 		asleep = now.state == stopped && now.nextImage == number
 	}
@@ -134,7 +141,7 @@ func (p place) save(ctx context.Context, number int, whole bool) error {
 	if err := os.Mkdir(image, 0o700); err != nil {
 		return err
 	}
-	if err := os.Chown(image, p.uid, p.uid); err != nil {
+	if err := os.Lchown(image, p.uid, p.uid); err != nil {
 		return err
 	}
 	if err := p.vmm(ctx, "vm.pause", nil); err != nil {
@@ -172,7 +179,7 @@ func flush(path string) error {
 
 // prefetch asks for a file to be read into memory that nobody else needs, so the next wake finds it there.
 func prefetch(path string) {
-	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW, 0)
+	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return
 	}
@@ -182,14 +189,18 @@ func prefetch(path string) {
 
 // thaw lets a VM go on that was to sleep. One that can't is ended: then its programs are gone and its files are not.
 func (h *host) thaw(p place, r record) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// Its process answers one call at a time, so this waits behind a save that was given up.
+	ctx, cancel := context.WithTimeout(context.Background(), saveWithin)
 	defer cancel()
 	err := p.goOn(ctx)
-	if err != nil {
-		h.book.drop(r.id, false)
-		return errors.Join(err, p.stopUnit(context.Background()), h.store.setState(r.id, stopped), p.tidy())
+	if err == nil {
+		return p.tidy(r.usedImage)
 	}
-	return p.tidy(r.usedImage)
+	h.book.drop(r.id, false)
+	if stop := p.stopUnit(context.Background()); stop != nil {
+		return errors.Join(err, stop)
+	}
+	return errors.Join(err, h.store.setState(r.id, stopped), p.tidy())
 }
 
 // goOn makes sure that a VM which has memory runs, whoever froze it, and gives it the time.
@@ -204,6 +215,25 @@ func (p place) goOn(ctx context.Context) error {
 			return err
 		}
 	case "Running":
+		// It also says so after a pause that failed halfway because the disk was too slow, with its processors stopped. Only
+		// a pause that succeeds and then a resume start those again.
+		soon, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err := p.waitForGuest(soon)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		for err = p.vmm(ctx, "vm.pause", nil); err != nil; err = p.vmm(ctx, "vm.pause", nil) {
+			slog.Warn("a VM is stuck in a pause", "unit", p.unit(), "error", err)
+			select {
+			case <-ctx.Done():
+				return err
+			case <-time.After(time.Second):
+			}
+		}
+		if err := p.vmm(ctx, "vm.resume", nil); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("the VM is %q", state)
 	}
@@ -216,7 +246,7 @@ func (h *host) wake(ctx context.Context, p place, r record) error {
 	if r.imageKernel != h.kernel {
 		return errors.New("its image is of another kernel of this server")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, startWithin/2)
 	defer cancel()
 	prefetch(p.memory(r.usedImage))
 	if err := h.launch(ctx, p); err != nil {
@@ -241,7 +271,7 @@ func (p place) tidy(keep ...int) error {
 	for _, entry := range entries {
 		path := filepath.Join(p.dir, entry.Name())
 		if strings.HasPrefix(entry.Name(), imagePrefix) && !slices.ContainsFunc(keep, func(n int) bool { return p.image(n) == path }) {
-			err = errors.Join(err, os.RemoveAll(path))
+			err = errors.Join(err, remove(path))
 		}
 	}
 	return err
@@ -273,20 +303,62 @@ func (h *host) sleepNow(id string, because reason) error {
 	return h.sleep(b, id, because)
 }
 
-// sleepAll is for a shutdown of the server.
-func (h *host) sleepAll() {
+// close is for the end of this process. After it no start begins, and those under way have ended: a wake that is cut short
+// has used its image for nothing.
+func (h *host) close() {
 	h.closing.Store(true)
+	// Whoever recorded a start before that has let go of this, and whoever takes it later refuses.
+	h.deciding.Lock()
+	h.deciding.Unlock()
+	records, err := h.store.all()
+	if err != nil {
+		slog.Error("the end", "error", err)
+		return
+	}
+	for _, r := range records {
+		if r.state == creating || r.state == starting {
+			b := h.box(r.id)
+			b.changing <- struct{}{}
+			b.release()
+		}
+	}
+}
+
+// sleepAll is for a shutdown of the server, after close: systemd ends the VMs next.
+func (h *host) sleepAll() {
 	records, err := h.store.all()
 	if err != nil {
 		slog.Error("shutdown", "error", err)
 		return
 	}
 	for _, r := range records {
-		if r.state != running {
-			continue
+		if r.state == running {
+			h.logged("sleep before shutdown", r.id, h.sleepLast(r.id))
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), saveWithin)
-		h.logged("sleep before shutdown", r.id, h.pause(ctx, r.id))
-		cancel()
 	}
+}
+
+func (h *host) sleepLast(id string) error {
+	b := h.box(id)
+	b.changing <- struct{}{}
+	defer b.release()
+	var r record
+	var err error
+	// The calls that were cut off end within moments.
+	for range 60 {
+		var gone error
+		if r, gone = h.visible(id); gone != nil || r.state != running {
+			return nil
+		}
+		if err = h.sleep(b, id, asked); !errors.Is(err, errBusy) {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if err != nil {
+		// Its programs end with the server. What they wrote doesn't have to.
+		_, lost := h.config.place(r.slot).ask(context.Background(), time.Minute, guestCall{Op: "sync"}, nil)
+		return errors.Join(err, lost)
+	}
+	return nil
 }

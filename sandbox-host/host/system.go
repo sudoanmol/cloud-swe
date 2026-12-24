@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -85,8 +86,10 @@ func checkFirewall(ctx context.Context) error {
 }
 
 // clone makes a copy that shares its blocks with the original until either changes, so it takes no time or space.
+// It isn't flushed.
 func clone(from, to string, uid int) error {
-	source, err := os.Open(from)
+	// It may be the folder of a VM, whose process could have put a link there.
+	source, err := os.OpenFile(from, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
@@ -99,7 +102,26 @@ func clone(from, to string, uid int) error {
 	if err := unix.IoctlFileClone(int(target.Fd()), int(source.Fd())); err != nil {
 		return fmt.Errorf("clone %s: %w", from, err)
 	}
-	return errors.Join(target.Chown(uid, uid), target.Sync())
+	return target.Chown(uid, uid)
+}
+
+// remove deletes a file or folder that no VM uses. The disk frees a deleted file later, so the files are emptied first:
+// whoever then asks how much is free hears the truth, and doesn't delete more.
+func remove(path string) error {
+	err := filepath.WalkDir(path, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+		if err != nil {
+			return err
+		}
+		return file.Close()
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	return errors.Join(err, os.RemoveAll(path))
 }
 
 type space struct{ free, total int64 }

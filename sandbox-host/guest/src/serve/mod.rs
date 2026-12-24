@@ -12,11 +12,10 @@
 //!
 //! | `op` | Request | Answer, beside `ok` |
 //! | --- | --- | --- |
-//! | `ping` | | `version`, `bootId`, `realtimeNs`, `monotonicNs` |
 //! | `clock` | `ns` | Sets the wall clock |
-//! | `sync` | | Flushes every file system |
-//! | `trim` | | `bytes` handed back from the free space of `/` |
+//! | `sync` | | Flushes every file system. Then the bytes of memory in `use` |
 //! | `reclaim` | | Gives up memory that holds files: the bytes in use `before` and `after` |
+//! | `freeze` | | Nothing writes to `/` from now on. The next byte, or the end of what is sent, ends that, and so do 5 seconds. A second line then says whether it `held` until the byte came |
 //! | `info` | `path` | `name`, `path`, `kind` (`file`, `directory`, `symlink`), `size`, `mtimeMs` |
 //! | `read` | `path`, `max` | `length`, then that many bytes. Fewer mean that reading failed halfway |
 //! | `write` | `path`, `length`, `max`?, then `length` bytes | Written |
@@ -25,7 +24,7 @@
 //! | `exec` | `command`, `timeoutMs` | `exitCode`, `stdout`, `truncated`, `timedOut` |
 //! | `port` | `port`, then bytes | The bytes of `127.0.0.1:port`, or of `[::1]:port`. Half-closes are passed on |
 //!
-//! - **Nanoseconds and `bytes` are decimal strings:** a JavaScript number can't hold them.
+//! - **Nanoseconds and bytes are decimal strings:** a JavaScript number can't hold them.
 //! - **Paths** start at the home folder of `user` when relative, and `..` is taken out of the text before any link is
 //!   followed. `~` means nothing. New files and folders belong to `user`; an existing file keeps its owner, mode and links.
 //! - **`write`** takes at most 64 MiB, and touches nothing until all bytes are here. A write that fails after that, such as
@@ -38,6 +37,7 @@
 mod account;
 mod commands;
 mod files;
+pub mod freeze;
 mod port;
 mod system;
 
@@ -62,13 +62,12 @@ const MAX_BODY: u64 = 64 * 1024 * 1024;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", rename_all_fields = "camelCase")]
 enum Request {
-    Ping,
     Clock {
         ns: String,
     },
     Sync,
-    Trim,
     Reclaim,
+    Freeze,
     Info {
         path: String,
     },
@@ -253,20 +252,22 @@ fn handle(
     let ok = json!({ "ok": true });
 
     match request {
-        Request::Ping => send(stream, &system::ping()?),
         Request::Clock { ns } => {
             system::set_clock(&ns)?;
             send(stream, &ok);
         }
         Request::Sync => {
             system::sync();
-            send(stream, &ok);
-        }
-        Request::Trim => {
-            let bytes = system::trim()?.to_string();
-            send(stream, &json!({ "ok": true, "bytes": bytes }));
+            let (used, _) = system::memory()?;
+            send(stream, &json!({ "ok": true, "use": used.to_string() }));
         }
         Request::Reclaim => send(stream, &system::reclaim()?),
+        Request::Freeze => {
+            let frozen = freeze::start()?;
+            send(stream, &ok);
+            let _ = input.read(&mut [0]);
+            send(stream, &json!({ "ok": true, "held": frozen.end() }));
+        }
         Request::Info { path } => send(stream, &files::info(&account.path(&path)?)?),
         Request::Read { path, max } => {
             let (file, length) = files::open(&account.path(&path)?, max)?;

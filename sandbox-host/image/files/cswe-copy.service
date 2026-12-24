@@ -1,0 +1,14 @@
+[Unit]
+Description=Leave behind what ran in the sandbox this one was copied from
+DefaultDependencies=no
+After=local-fs.target
+Before=cswe-exec.service docker.socket containerd.service docker.service sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/cswe-copy
+
+[Install]
+WantedBy=sysinit.target

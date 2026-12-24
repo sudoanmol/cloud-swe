@@ -82,13 +82,13 @@ type object = map[string]any
 
 // vmConfig describes the VM. It sets none of shared memory, huge pages, KSM or resizable memory: each would make every
 // sleep write all of the memory.
-func (c config) vmConfig(p place) object {
+func (c config) vmConfig(p place, id string) object {
 	return object{
 		"payload": object{
 			"kernel": p.kernel(),
-			// The image reads its address from here (cswe-network in the image).
+			// The image reads its address from here (cswe-network), and whether it is a copy (cswe-copy).
 			"cmdline": fmt.Sprintf("root=/dev/vda rw console=ttyS0 quiet net.ifnames=0 systemd.mask=serial-getty@ttyS0.service"+
-				" cswe.ip=%s/30 cswe.gw=%s", p.addr, p.host),
+				" cswe.ip=%s/30 cswe.gw=%s cswe.id=%s", p.addr, p.host, id),
 		},
 		"cpus":    object{"boot_vcpus": c.cpus, "max_vcpus": c.cpus},
 		"memory":  object{"size": c.memoryMB << 20},

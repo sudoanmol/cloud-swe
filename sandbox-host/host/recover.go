@@ -16,8 +16,11 @@ func (h *host) recover() error {
 	for _, r := range records {
 		b := h.box(r.id)
 		b.changing <- struct{}{}
+		// Nobody is told that it runs before that is known.
+		end, _ := b.quiet()
 		go func() {
 			defer b.release()
+			defer end()
 			h.logged("recovery", r.id, h.settle(b, r))
 		}()
 	}
@@ -31,8 +34,11 @@ func (h *host) settle(b *box, r record) error {
 	case deleting:
 		return h.erase(r)
 	case creating:
-		// Nobody was told that it was ready, so it starts over.
-		return h.build(b, r)
+		// Nobody was told that it was ready, so it starts over. What a copy was made from may have changed since.
+		if r.copied {
+			return h.undo(p, r)
+		}
+		return h.build(b, r, nil)
 	case stopped:
 		// Frozen when that was recorded, and not ended yet.
 		if err := p.stopUnit(background); err != nil {
@@ -52,9 +58,7 @@ func (h *host) settle(b *box, r record) error {
 		h.watch(r)
 		if err := p.goOn(ctx); err == nil {
 			if r.state == starting {
-				if err := h.store.setState(r.id, running); err != nil {
-					return err
-				}
+				return h.started(p, r, r.usedImage)
 			}
 			return p.tidy(r.usedImage)
 		} else {
@@ -77,6 +81,17 @@ func (h *host) settle(b *box, r record) error {
 
 // tend looks after the sandboxes for as long as this process runs.
 func (h *host) tend() {
+	go func() {
+		for !h.closing.Load() {
+			// Often, because sandboxes can fill the disk fast.
+			wait := 10 * time.Second
+			if err := h.clean(time.Now()); err != nil {
+				slog.Error("cleaning failed", "error", err)
+				wait = time.Minute
+			}
+			time.Sleep(wait)
+		}
+	}()
 	for range time.Tick(2 * time.Second) {
 		if h.closing.Load() {
 			return
@@ -104,19 +119,24 @@ func (h *host) look(now time.Time) error {
 		b.mu.Unlock()
 		// When memory runs out completely, an idle VM dies before one that works.
 		h.config.place(r.slot).setVictim(!working)
-		if stoppedWorking && h.config.clearCaches {
+		if stoppedWorking {
 			go h.clearCache(r)
 		}
-		if r.maySleep(forIdle, now) && !wait {
+		if !r.maySleep(forIdle, now) || wait {
+			continue
+		}
+		select {
+		case h.idling <- struct{}{}:
 			go func() {
-				err := h.sleepNow(r.id, forIdle)
-				if err != nil {
-					slog.Error("no sleep", "sandbox", r.id, "error", err)
+				defer func() { <-h.idling }()
+				if err := h.sleepNow(r.id, forIdle); err != nil {
+					h.logged("sleep", r.id, err)
 					b.mu.Lock()
 					b.noSleepBefore = time.Now().Add(time.Minute)
 					b.mu.Unlock()
 				}
 			}()
+		default:
 		}
 	}
 	return h.relieve()

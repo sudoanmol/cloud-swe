@@ -46,6 +46,7 @@ func newServer(c config, token string) *server {
 	s.opened("POST /v1/sandboxes/{id}/renew", s.renew)
 	s.opened("POST /v1/sandboxes/{id}/pause", s.pause)
 	s.opened("PUT /v1/sandboxes/{id}/headers", s.setHeaders)
+	s.opened("POST /v1/sandboxes/{id}/copies", s.copy)
 
 	s.opened("GET /v1/sandboxes/{id}/file", s.readFile)
 	s.opened("PUT /v1/sandboxes/{id}/file", s.writeFile)
@@ -63,6 +64,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(w, http.StatusUnauthorized, object{"error": "unauthorized"})
 		return
 	}
+	// Past the router, which would redirect a path that holds `//` or `..`.
+	if to := portRoute.FindStringSubmatch(r.URL.EscapedPath()); to != nil {
+		s.ports(w, r, to[1], to[2], to[3])
+		return
+	}
 	s.routes.ServeHTTP(w, r)
 }
 
@@ -70,20 +76,22 @@ type handler func(w http.ResponseWriter, r *http.Request) error
 
 func (s *server) handle(pattern string, run handler) {
 	s.routes.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-		err := run(w, r)
-		if err == nil {
-			return
+		if err := run(w, r); err != nil {
+			refuse(w, pattern, r.PathValue("id"), err)
 		}
-		var known apiError
-		if !errors.As(err, &known) {
-			known = errFailed
-		}
-		// Only our own failures are worth a line. None of these errors repeats a path, a command or a body.
-		if known.status >= 500 {
-			slog.Error("call failed", "call", pattern, "sandbox", r.PathValue("id"), "error", err)
-		}
-		answer(w, known.status, object{"error": known.code})
 	})
+}
+
+func refuse(w http.ResponseWriter, call, id string, err error) {
+	var known apiError
+	if !errors.As(err, &known) {
+		known = errFailed
+	}
+	// Only our own failures are worth a line. None of these errors repeats a path, a command or a body.
+	if known.status >= 500 && known != errNoMemory {
+		slog.Error("call failed", "call", call, "sandbox", id, "error", err)
+	}
+	answer(w, known.status, object{"error": known.code})
 }
 
 var sandboxID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
@@ -166,7 +174,8 @@ func (s *server) health(w http.ResponseWriter, _ *http.Request) error {
 	counts, working := map[state]int{}, 0
 	for _, r := range records {
 		counts[r.state]++
-		if r.state == running && r.working(time.Now()) {
+		// One that is being started is about to work.
+		if r.state == creating || r.state == starting || r.state == running && r.working(time.Now()) {
 			working++
 		}
 	}
@@ -225,12 +234,27 @@ func (s *server) create(h *host, w http.ResponseWriter, r *http.Request) error {
 	return answerState(w, to, err)
 }
 
+func (s *server) copy(h *host, w http.ResponseWriter, r *http.Request) error {
+	request, err := body[struct {
+		ID             string `json:"id"`
+		InstallationID string `json:"installationId"`
+	}](w, r)
+	if err != nil {
+		return err
+	}
+	if request.InstallationID == "" || !sandboxID.MatchString(request.ID) || request.ID == r.PathValue("id") {
+		return errInvalid
+	}
+	to, err := h.copy(r.Context(), r.PathValue("id"), request.ID, request.InstallationID)
+	return answerState(w, to, err)
+}
+
 func (s *server) inspect(h *host, w http.ResponseWriter, r *http.Request) error {
-	found, err := h.visible(r.PathValue("id"))
+	to, err := h.inspect(r.PathValue("id"))
 	if errors.Is(err, errDeleted) {
 		return errGone
 	}
-	return answerState(w, found.state, err)
+	return answerState(w, to, err)
 }
 
 func (s *server) delete(h *host, w http.ResponseWriter, r *http.Request) error {
@@ -331,6 +355,10 @@ func (s *server) readFile(h *host, w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	defer file.Close()
+	// Said by a program in the VM, where the agent is root.
+	if file.answer.Length < 0 || file.answer.Length > limit {
+		return errTooLarge
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.FormatInt(file.answer.Length, 10))
 	// A copy that breaks off leaves the answer shorter than it said, which the caller sees as a failure.
