@@ -162,7 +162,12 @@ test('parallel syncs apply one change once, an unchanged one makes no call, and 
   assert.ok(paths.every((path) => path === `${ROOT}/.cloud-swe/env.json`));
   assert.deepEqual(rig.files, ['{"FOO":"first","GH_TOKEN":"cloudswe_ph_GH_TOKEN","KEY":"ph"}']);
   assert.deepEqual(rig.headers, [
-    { 'github.com': basic('token-1'), '*.github.com': basic('token-1'), ...SECRET_HEADERS },
+    {
+      'github.com': basic('token-1'),
+      'api.github.com': basic('token-1'),
+      'uploads.github.com': basic('token-1'),
+      ...SECRET_HEADERS,
+    },
   ]);
 
   const quiet = rig.calls();

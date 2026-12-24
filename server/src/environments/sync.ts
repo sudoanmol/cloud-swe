@@ -51,14 +51,17 @@ const ownerOf = (url: string) => GITHUB_URL.exec(url)?.[1]?.toLowerCase() ?? nul
 const readSync = (store: SessionStore): SandboxSync | undefined =>
   SandboxSync.safeParse(JSON.parse(store.sandboxSync() ?? 'null')).data;
 
+/** Where `gh` and other programs use GitHub's API: `uploads` takes the files of a release. */
+const GITHUB_API_HOSTS = ['api.github.com', 'uploads.github.com'];
+
 /**
- * Git and the API take the same `Basic` credential, so two entries cover github.com and every host under it, gists and
- * uploads included. A sandbox can have headers for ten hosts, which leaves ENVIRONMENT_LIMITS.hosts.
+ * Git and the API take the same `Basic` credential, each host by its name. A sandbox can have headers for ten hosts,
+ * which leaves ENVIRONMENT_LIMITS.hosts.
  */
 function githubHeaders(token: string, api: boolean): HostHeaders {
   const headers = { Authorization: `Basic ${btoa(`x-access-token:${token}`)}` };
 
-  return api ? { 'github.com': headers, '*.github.com': headers } : { 'github.com': headers };
+  return Object.fromEntries(['github.com', ...(api ? GITHUB_API_HOSTS : [])].map((host) => [host, headers]));
 }
 
 const envFilePath = async (sandbox: Sandbox) => platformPath(await sandbox.root(), 'env.json');

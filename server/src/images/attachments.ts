@@ -72,6 +72,17 @@ export class Attachments {
     );
   }
 
+  /** How much the images take that the chat's model is shown. */
+  bytes(): number {
+    return (
+      this.db.sql
+        .query<{ bytes: number }, [string]>(
+          "SELECT coalesce(sum(record ->> '$.model.bytes'), 0) AS bytes FROM attachments WHERE session_id = ?",
+        )
+        .get(this.sessionId)?.bytes ?? 0
+    );
+  }
+
   /** Writes the row. `unsent` puts it last among the uploads no message has named; without it, a message has. */
   private put(id: string, attachment: StoredAttachment, unsent: boolean) {
     this.db.sql
