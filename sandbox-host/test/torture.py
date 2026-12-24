@@ -304,6 +304,9 @@ def confined(box):
 
 
 def smoke():
+    # It names what systemd would leave out of a boot, because it waits for itself.
+    order = subprocess.run(["systemd-analyze", "verify", "multi-user.target"], capture_output=True, text=True).stderr
+    expect("cswe" not in "".join(line for line in order.splitlines() if "cycle" in line), "the boot order:", order)
     box = Sandbox()
     confined(box)
     boot = box.boot_id()
