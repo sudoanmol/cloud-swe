@@ -907,6 +907,9 @@ def end(how):
     kernel = os.uname().release
     LEFT.write_text(json.dumps({"how": how, "kernel": kernel, "boxes": [
         {"id": box.id, "uid": box.uid, "boot": box.boot_id(), "flushed": box.note()} for box in (idle, busy)]}))
+    # Only this file, not what the sandboxes wrote: a power cut loses what isn't on the disk yet.
+    with LEFT.open() as file:
+        os.fsync(file.fileno())
     # A call that is under way when it ends.
     threading.Thread(target=lambda: busy.sh("sleep 600", 600), daemon=True).start()
     time.sleep(2)
