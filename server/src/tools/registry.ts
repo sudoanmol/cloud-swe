@@ -86,7 +86,8 @@ export function toolRegistry(host: ToolHost, images: ImageStore, trace: SessionT
   registry.install({ name: 'git', tools: repoTools(host) });
   registry.install({ name: 'interaction', tools: [todoTool, questionTool(host.store)] });
   registry.install({ name: 'environment', tools: [environmentTool(host.store), secretRequestTool(host.store)] });
-  registry.install(scriptTool(host, images));
+
+  if (host.env.EVAL_CODEMODE) registry.install(scriptTool(host, images));
 
   // No base64 image reaches Pi's storage: each is stored as an attachment first.
   registry.install(imageHooks(images));

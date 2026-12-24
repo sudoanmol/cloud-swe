@@ -91,6 +91,8 @@ const Env = z.object({
   // The benchmark task a server runs, and the idea it tries (scripts/eval.ts).
   EVAL_TASK_ID: optional,
   EVAL_VARIANT: optional,
+  // Whether the agent has the `codemode` tool, to measure what it is worth.
+  EVAL_CODEMODE: z.stringbool().default(true),
 });
 
 export type Env = z.output<typeof Env>;
