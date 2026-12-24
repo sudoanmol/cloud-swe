@@ -36,6 +36,15 @@ jobs:
       - if: github.event_name == 'pull_request'
         run: bun scripts/verify-drift.mjs HEAD^
 
+  # The sandbox server's two programs. Each script runs its tests in a container of its own.
+  sandbox-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sandbox-host/host/test.sh
+      - run: sandbox-host/guest/test.sh
+
   leaks:
     runs-on: ubuntu-latest
     timeout-minutes: 10

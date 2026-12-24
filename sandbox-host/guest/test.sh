@@ -9,7 +9,7 @@ docker run --rm --init \
   --volume cswe-exec-toolchain:/usr/local \
   --volume cswe-exec-target:/target --env CARGO_TARGET_DIR=/target \
   --tmpfs /small:size=64k,mode=777 \
-  rust:1.100.1-slim sh -euc '
+  rust:1.100.1-slim@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e sh -euc '
     useradd --create-home --shell /bin/bash user
     groupadd --users user extra
     cargo fmt --check
