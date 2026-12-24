@@ -119,6 +119,7 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 - **Agent rules live beside the code they are about** (2026-12-21): "global AGENTS.md only has global rules". The Boundaries stay in the root file, because a rule that loads only sometimes protects nothing.
 - **No blank lines inside a list of one-line statements** (2026-12-22): "make this style a lint rule instead of telling agents to enforce it". The rule fixes itself at commit (`scripts/lint-lists.mjs`). Other spacing is left to the writer.
 - **No backward compatibility** until the owner turns it back on (2026-12-01). The database is the exception: a deployed migration is never edited.
+- **The switch to our own agent loop starts with an empty database** (2026-12-24): "you can wipe all chats and basically start db anew". Nothing carries old chats over. The old data folder is moved aside, not deleted, so there is a way back until the new server has proved itself.
 
 ## Decided, not built
 
