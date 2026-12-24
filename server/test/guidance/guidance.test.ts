@@ -18,7 +18,7 @@ import { waitFor } from '../support/rig.ts';
 
 const REPO = 'https://github.com/octo/app';
 
-type Touch = { tool?: string; offset?: number; fails?: boolean };
+type Touch = { tool?: string; offset?: number; command?: string; fails?: boolean };
 
 const skillFile = (name: string, description: string, more = '') =>
   `---\nname: ${name}\ndescription: ${description}\n${more}---\n\nHow to ${name}.\n`;
@@ -79,14 +79,18 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
     progress: () => {},
   });
 
-  /** Uses a file tool, saves its result and says which instructions came with it: those it showed itself in brackets. */
-  async function touch(path: string, { tool = 'edit', offset, fails = false }: Touch = {}) {
+  /** Uses a tool, saves its result and says which instructions came with it: those it showed itself in brackets. */
+  async function touch(path: string | undefined, { tool = 'edit', offset, command, fails = false }: Touch = {}) {
     const context = call();
 
     const fileTool = defineTool({
       name: tool,
       description: tool,
-      parameters: z.object({ path: z.string(), offset: z.int().optional() }),
+      parameters: z.object({
+        path: z.string().optional(),
+        command: z.string().optional(),
+        offset: z.int().optional(),
+      }),
       execute() {
         if (fails) throw new Error('No such file');
 
@@ -94,7 +98,11 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
       },
     });
 
-    const args = { path, ...(offset !== undefined && { offset }) };
+    const args = {
+      ...(path !== undefined && { path }),
+      ...(command !== undefined && { command }),
+      ...(offset !== undefined && { offset }),
+    };
     const asked = { type: 'toolCall' as const, id: context.ref.callId, name: tool, arguments: args };
     const result = await runCall(guidance.guided(fileTool), asked, context);
     transcript.append(conversationId, { kind: 'tool_result', call: context.ref, result });
@@ -115,7 +123,11 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
     transcript,
     conversationId,
     used: () => used,
-    learn: () => learnRepo(store, sandbox, 'app'),
+    learn: () => {
+      execFileSync('sh', ['-c', 'mkdir -p app && cd app && git init -q && git add -A'], { cwd: root });
+
+      return learnRepo(store, sandbox, 'app');
+    },
     /** What the runner does before each request: adds the notices that are due. Gives the texts of all but the repository's. */
     due: () => add().flatMap(({ source, text }) => (source === 'repository' ? [] : [text])),
     /** The same, and gives the repository's. */
@@ -123,6 +135,7 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
     says: (text: string): Entry =>
       transcript.append(conversationId, { kind: 'user', user: { text, attachments: [], steered: false } }),
     touch,
+    runs: (command: string) => touch(undefined, { tool: 'bash', command }),
     /** What the MCP servers offer from now on. */
     serve: (text: string) => void (catalog = text),
     skill: async (name: string) => {
@@ -220,6 +233,32 @@ test('a file tool brings the instructions of the folders it is in, each only onc
   assert.deepEqual(await rig.touch('app/server/src/db/state.ts'), []);
   rig.summarize(rig.says('Go on').id);
   assert.deepEqual(await rig.touch('app/server/x.ts'), ['app/AGENTS.md', 'app/server/AGENTS.md']);
+});
+
+test('a shell command brings the instructions of the folders it names, each only once', async () => {
+  await using rig = await guidanceRig({
+    'app/AGENTS.md': 'Top.',
+    'app/server/AGENTS.md': 'Server.',
+    'app/server/test/AGENTS.md': 'Tests.',
+    'app/ios/AGENTS.md': 'App.',
+    'app/site/[id]/AGENTS.md': 'Page.',
+    'app/node_modules/dep/AGENTS.md': 'Not in Git.',
+    'app/.gitignore': 'node_modules',
+  });
+  await rig.learn();
+  rig.due();
+
+  assert.deepEqual(await rig.runs('cd app && git status; ls'), []);
+  assert.deepEqual(await rig.runs('cat app/node_modules/dep/index.js app/iOS-notes.md'), []);
+  assert.deepEqual(await rig.runs('cd app/server && sed -n 1,20p "src/x.ts"'), ['app/server/AGENTS.md']);
+  assert.deepEqual(await rig.runs('cd app/server && cat test/x.test.ts; ls ../ios'), [
+    'app/ios/AGENTS.md',
+    'app/server/test/AGENTS.md',
+  ]);
+  assert.deepEqual(await rig.runs(`cat '${rig.root}/app/site/[id]/page.tsx'`), ['app/site/[id]/AGENTS.md']);
+  assert.deepEqual(await rig.runs('cat app/server/test/x.test.ts app/ios/x.swift'), []);
+  rig.summarize(rig.says('Go on').id);
+  assert.deepEqual(await rig.runs('ls app/ios'), ['app/AGENTS.md', 'app/ios/AGENTS.md']);
 });
 
 test('an instruction file the agent reads whole or writes itself is not given to it twice', async () => {
@@ -331,7 +370,7 @@ test('a repository with far too many skills gets the first hundred listed', asyn
 
 test('a repository nobody could look at is looked at by the next tool, whatever it touches', async () => {
   await using rig = await guidanceRig({ 'app/AGENTS.md': 'Be brief.' });
-  await rig.touch('', { tool: 'bash' });
+  await rig.runs('ls');
   await waitFor(rig.due, (told) => told.some((text) => text.includes('Be brief.')));
 });
 
