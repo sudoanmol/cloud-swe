@@ -62,9 +62,9 @@ def blobs(folder):
 
 
 @contextmanager
-def taking_turns(folder):
-    """The commits and the check of the repository never overlap. The lock ends with its process."""
-    with open(folder / "repo.lock", "w") as lock:
+def taking_turns(folder, what):
+    """A program that writes and the check of what it wrote never overlap. The lock ends with its process."""
+    with open(folder / f"{what}.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
@@ -83,7 +83,7 @@ def commits(folder):
     while True:
         n += 1
         (repo / f"file-{n % 30}").write_text(f"{n}\n" * 500)
-        with taking_turns(folder):
+        with taking_turns(folder, "repo"):
             git("add", "-A")
             git("commit", "-qm", str(n))
         time.sleep(0.2)
@@ -96,7 +96,7 @@ def rows(folder):
     n = 0
     while True:
         n += 1
-        with db:
+        with taking_turns(folder, "rows"), db:
             db.execute("INSERT INTO rows VALUES (?, ?)", (n, os.urandom(4000)))
         append(folder / "rows", str(n))
         time.sleep(0.1)
@@ -176,7 +176,7 @@ def inspect(folder, alive):
     done["blobs"] = written
 
     # It lists the objects before it reads the commits, so one made meanwhile would look like damage.
-    with taking_turns(folder):
+    with taking_turns(folder, "repo"):
         fsck = subprocess.run(["git", "-C", folder / "repo", "fsck", "--full", "--no-dangling"], capture_output=True, text=True)
     if fsck.returncode:
         wrong.append(f"git fsck: {(fsck.stdout + fsck.stderr)[:300]}")
@@ -187,10 +187,13 @@ def inspect(folder, alive):
     done["commits"] = len(commits_made)
 
     noted = numbers(folder / "rows", wrong)
-    db = sqlite3.connect(folder / "rows.db", timeout=20)
-    if (answer := db.execute("PRAGMA integrity_check").fetchone()[0]) != "ok":
-        wrong.append(f"sqlite: {answer[:300]}")
-    count, last = db.execute("SELECT count(*), max(n) FROM rows").fetchone()
+    # A busy disk keeps a commit waiting for long, and SQLite only looks now and then whether the lock is free.
+    with taking_turns(folder, "rows"):
+        db = sqlite3.connect(folder / "rows.db")
+        if (answer := db.execute("PRAGMA integrity_check").fetchone()[0]) != "ok":
+            wrong.append(f"sqlite: {answer[:300]}")
+        count, last = db.execute("SELECT count(*), max(n) FROM rows").fetchone()
+        db.close()
     if count != last or count < noted:
         wrong.append(f"sqlite has {count} rows up to {last}, and {noted} were noted")
     done["rows"] = count
