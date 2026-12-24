@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { z } from 'zod';
 
@@ -77,6 +78,8 @@ export function vmDouble() {
     failing: '',
     /** Whether a new sandbox still starts when its create is answered: until `boot`. */
     boots: false,
+    /** How long a sleeping one takes to wake. */
+    wakeMs: 0,
     /** The asks for room, by sandbox, in the order they came. */
     asked: [] as string[],
     /** Puts a sandbox to sleep, as the server does by itself. */
@@ -145,6 +148,7 @@ export function vmDouble() {
         double.asked.push(id);
 
         if (awake() >= double.room) return refuse(503, 'no_memory');
+        await delay(double.wakeMs);
         box.state = 'running';
       }
 

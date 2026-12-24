@@ -1,7 +1,7 @@
 import { backgroundOfDeletedSandbox, endCommandsOfDeletedSandbox } from '../commands/background.ts';
 import { branchSuffix } from '../git/repos.ts';
 import { NOTICE_LIMIT, type StoredSession } from '../harness/session-store.ts';
-import { isScout } from '../harness/threads.ts';
+import { isScout, sandboxOf } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { type ApiFailure, failure } from '../lib/errors.ts';
 
@@ -71,8 +71,15 @@ async function replaceWorkspace(host: ToolHost, session: StoredSession) {
 
 /** Undefined once the session can take a message, its sandbox asleep or not, else the error to answer it with. */
 export async function readyWorkspace(host: ToolHost): Promise<ApiFailure | undefined> {
-  // Its tools say so when its parent's sandbox can't be used, and only its parent may replace that one.
-  if (isScout(host.store)) return undefined;
+  if (isScout(host.store)) {
+    const place = sandboxOf(host.store);
+
+    // Its tools say so when its parent's sandbox can't be used, and only its parent may replace that one.
+    if (place) await host.workspaces.ready(place.sessionId, place.workspaceId);
+
+    return undefined;
+  }
+
   const session = host.store.requireSession();
   const unready = await host.workspaces.ready(session.id, session.workspace.id);
   const refused = unready === 'expired' ? await replaceWorkspace(host, session) : unready;
