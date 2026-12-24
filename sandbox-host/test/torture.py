@@ -751,10 +751,13 @@ def case_order():
     for box in [*idle, busy]:
         # Files to cache.
         box.sh("head -c 3G /dev/urandom > big && cat big > /dev/null", 120)
+    busy.work(1800)
+    rested = time.time()
     for box in idle:
         box.idle()
-    busy.work(1800)
-    time.sleep(3)
+    # Theirs are cleared as soon as they rest. That memory must be back before the rest of it is taken.
+    wait_for("the idle ones' caches to be cleared", lambda: journal(rested).count("caches cleared") >= len(idle), 60)
+    time.sleep(5)
     since = time.time()
     busy.grow(6)
     hogs = [Hog(leave=5 * GB)]
