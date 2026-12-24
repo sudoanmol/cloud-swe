@@ -88,12 +88,17 @@ export const resumeWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: numbe
 export const deleteWorkspace = (env: ProviderKeys, made: Made) =>
   call(made, '30 seconds', (provider, signal) => provider.delete(env, made.sandboxId, signal));
 
-/** Inspects until the state leaves `starting`; after 30 inspections it gives up and reports the last state it saw. */
+/**
+ * Inspects until the state leaves `starting`; after 30 inspections it gives up and reports the last state it saw. An
+ * inspection without an answer says nothing about the sandbox, so only the fifth in a row counts.
+ */
 export async function waitForWorkspace(env: ProviderKeys, made: Made): Promise<WorkspaceState | WorkspaceError> {
-  for (let looks = 1; ; looks++) {
+  for (let looks = 1, unanswered = 0; ; looks++) {
     const state = await inspectWorkspace(env, made);
+    const failed = state instanceof WorkspaceError && state.reason === 'unavailable';
+    unanswered = failed ? unanswered + 1 : 0;
 
-    if (state !== 'starting' || looks === 30) return state;
+    if ((state !== 'starting' && !failed) || looks === 30 || unanswered === 5) return state;
     await Bun.sleep(2_000);
   }
 }

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { CreateSessionResponse } from '@cloud-swe/protocol';
+
 import { setNetworkSecret } from '../../src/environments/environments.ts';
 import { readWorkspace } from '../../src/sandboxes/store.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
-import { refusal, runEnded, waitFor } from '../support/rig.ts';
+import { model, refusal, runEnded, waitFor } from '../support/rig.ts';
 import { sandboxFile } from '../support/sandbox-reader.ts';
 import { vmDouble } from '../support/vm-double.ts';
 
@@ -252,4 +254,51 @@ test('a sandbox that still starts when its create is answered is waited for', as
   vm.boot();
   assert.equal((await rig.settled(id)).run.kind, 'completed');
   assert.equal(await sandboxFile(workspace.id, 'made'), 'ready\n');
+});
+
+/** A chat with a repository whose sandbox still starts, and what of its clone the sandbox was asked to do. */
+async function withRepository({ rig, vm }: Awaited<ReturnType<typeof ownServer>>) {
+  vm.boots = true;
+
+  const created = await rig.api('/v1/sessions', {
+    operationId: crypto.randomUUID(),
+    template: 'base',
+    model,
+    repo: { url: 'https://github.com/octo/app' },
+  });
+
+  assert.equal(created.status, 201, await created.clone().text());
+  const { id, workspace } = CreateSessionResponse.parse(await created.json()).session;
+  await waitFor(() => vm.boxes.get(workspace.id));
+
+  return { id, workspace, clones: () => vm.commands.filter((command) => command.includes('octo/app')).length };
+}
+
+test('a look at a new sandbox that fails is made again, and its repository is still cloned', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  vm.unseen = 1;
+  const { id, clones } = await withRepository(server);
+  await waitFor(() => vm.unseen === 0, Boolean);
+  vm.boot();
+  await rig.run(id, 'go', rig.bash('true'));
+  assert.equal(clones(), 1);
+});
+
+test('a new sandbox that nobody saw running is set up by the next try, which wakes it when it sleeps', async () => {
+  await using server = await ownServer({ SANDBOX_LANDING_MS: '50' });
+  const { rig, vm } = server;
+  const { id, workspace, clones } = await withRepository(server);
+  // The wait for it ends without an answer: here because it is gone for a moment.
+  const box = vm.boxes.get(workspace.id);
+  assert.ok(box);
+  vm.boxes.delete(workspace.id);
+  await rig.services().workspaces.idle();
+  assert.equal(readWorkspace(rig.services().db, workspace.id), undefined);
+
+  vm.boxes.set(workspace.id, { ...box, state: 'stopped' });
+  await rig.run(id, 'go', rig.bash('true'));
+  assert.equal(rig.lastResult()?.isError, false);
+  assert.equal(clones(), 1);
+  assert.equal(vm.boxes.get(workspace.id)?.state, 'running');
 });

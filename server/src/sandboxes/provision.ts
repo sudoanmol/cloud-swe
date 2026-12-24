@@ -6,8 +6,9 @@ import { singleFlight } from '../lib/concurrency.ts';
 import { failure, logEvent, logFault, type Result, success } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
 import { WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
-import { openSandbox, provisionWorkspace, type Sandbox, waitForWorkspace } from './index.ts';
+import { openSandbox, provisionWorkspace, resumeWorkspace, type Sandbox, waitForWorkspace } from './index.ts';
 import type { RoomLine } from './room.ts';
+import { sandboxTtls } from './settings.ts';
 import {
   adoptWorkspace,
   holdProvisioning,
@@ -151,9 +152,6 @@ export class Provisioner {
 
       if (existed) return success(workspace);
 
-      // One at E2B runs once it is made. Our own server may answer while the VM still starts.
-      if (workspace.provider === 'vm' && (await waitForWorkspace(this.env, workspace)) !== 'running')
-        return failure('sandbox_not_ready');
       await this.first.prepare(creation, openSandbox(this.env, workspace));
 
       return success(workspace);
@@ -242,6 +240,17 @@ export class Provisioner {
       return failure(WORKSPACE_API_ERROR[reason]);
     }
 
+    // Our own server may answer while the VM still starts. Until it runs it has no row, so a try that ends here leaves a
+    // sandbox that the next one finds, and still sets up.
+    const failed =
+      provider === 'vm' ? await this.untilItRuns({ provider, sandboxId, id: workspaceId, sessionId }) : undefined;
+
+    if (failed) {
+      this.mayLand(workspaceId);
+
+      return failed;
+    }
+
     const workspace = WorkspaceEntry.parse({
       id: workspaceId,
       sessionId,
@@ -255,6 +264,20 @@ export class Provisioner {
     logEvent('Sandbox made', { ...idsOf(creation), provider, ms: Date.now() - since });
 
     return success({ workspace, existed: false });
+  }
+
+  /** Waits for a new sandbox on our own server, and wakes one that an earlier try made and nobody has used since. */
+  private async untilItRuns(made: Pick<WorkspaceEntry, 'provider' | 'sandboxId' | 'id' | 'sessionId'>) {
+    let state = await waitForWorkspace(this.env, made);
+
+    if (state === 'stopped') {
+      const { active } = sandboxTtls(this.env, made.provider);
+      state = (await resumeWorkspace(this.env, made, active)) ?? (await waitForWorkspace(this.env, made));
+    }
+
+    if (state === 'running') return undefined;
+
+    return failure(state instanceof WorkspaceError ? WORKSPACE_API_ERROR[state.reason] : 'sandbox_not_ready');
   }
 
   /** Gives back the slot of a sandbox that was certainly not made. */
