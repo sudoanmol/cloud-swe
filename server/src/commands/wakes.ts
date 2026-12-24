@@ -5,7 +5,7 @@ import type { CallRef } from '../harness/entries.ts';
 import { Inputs } from '../harness/inputs.ts';
 import { keepLines } from '../harness/output.ts';
 import type { Said } from '../harness/said.ts';
-import { awaitWake, MAX_HOPS, unwake, wake, wakeHops } from '../harness/threads.ts';
+import { awaitWake, timesTold, unwake, wake } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { cutText } from '../lib/text.ts';
 import {
@@ -24,8 +24,11 @@ import { transition } from './state.ts';
 // message from another chat (harness/threads.ts), so it joins the run that is going on or starts one, and holds back a
 // subagent's report. `specs/Wakes.tla` checks the order of the steps.
 
-type Clock = { env: Pick<ToolHost['env'], 'COMMAND_REMIND_MS'>; store: ToolHost['store'] };
-type Host = Clock & Pick<ToolHost, 'threads'>;
+type Clock = { env: Pick<ToolHost['env'], 'COMMAND_REMIND_MS'> };
+type Host = Clock & Pick<ToolHost, 'store' | 'threads'>;
+
+// How often the agent is told that a command still runs. One that hangs would otherwise wake it for ever.
+export const MAX_REMINDERS = 20;
 
 // How much of a command and of its output a message about it shows. `bash_output` has the rest.
 const COMMAND_CHARS = 300;
@@ -42,9 +45,8 @@ export const awaitSteer = ({ store, transcript }: Pick<ToolHost, 'store' | 'tran
     Effect.andThen(Effect.sleep(STEER_GRACE)),
   );
 
-/** When the agent is next told that a command still runs. Null when agents have gone on for too long without a person. */
-export const nextWake = ({ env, store }: Clock, hops = wakeHops(store.db, store.id)): string | null =>
-  hops < MAX_HOPS ? new Date(Date.now() + env.COMMAND_REMIND_MS).toISOString() : null;
+/** When the agent is next told that a command still runs. */
+export const nextWake = ({ env }: Clock): string => new Date(Date.now() + env.COMMAND_REMIND_MS).toISOString();
 
 /** The words that wake the agent for a command: the end of its output, with what the agent has to know around it. */
 function wakeWords({ env }: Host, row: Row, view: BackgroundCommand): Omit<Said, 'from'> {
@@ -73,10 +75,10 @@ export function withWake(host: Host, row: Row): Row {
   const isOpen = isOpenRow(row);
 
   if (row.wakeAt === null || (isOpen && Date.now() < Date.parse(row.wakeAt))) return row;
-  const hops = wakeHops(store.db, store.id, isOpen ? row.id : undefined);
-  const next = { ...row, wakeAt: isOpen ? nextWake(host, hops) : null };
+  const isRemindedAgain = isOpen && timesTold(store.db, store.id, row.id) + 1 < MAX_REMINDERS;
+  const next = { ...row, wakeAt: isRemindedAgain ? nextWake(host) : null };
   const view = backgroundCommandView(next);
-  wake(store.db, store.id, view, { words: wakeWords(host, next, view), hops, call: row.reader });
+  wake(store.db, store.id, view, { words: wakeWords(host, next, view), call: row.reader });
   threads.arrived(store.id);
 
   return next;
@@ -103,7 +105,7 @@ export function readBy({ store }: Pick<ToolHost, 'store'>, id: string, reader: C
 }
 
 /** A call's answer shows how a command stands, so no message has to say the same. */
-export function heard(host: Clock, shown: Row) {
+export function heard(host: Clock & Pick<ToolHost, 'store'>, shown: Row) {
   const { store } = host;
 
   store.transaction(() => {
@@ -112,8 +114,7 @@ export function heard(host: Clock, shown: Row) {
     // It has ended since: the message on its way says something new.
     if (isOpenRow(shown) && !(row && isOpenRow(row))) return;
     unwake(store.db, store.id, shown.id);
-    // What it was promised holds, also at the last step.
-    if (row && row.wakeAt !== null) saveBackground(store, { ...row, wakeAt: nextWake(host) ?? row.wakeAt });
+    if (row && row.wakeAt !== null) saveBackground(store, { ...row, wakeAt: nextWake(host) });
   });
 }
 

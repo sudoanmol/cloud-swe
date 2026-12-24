@@ -68,7 +68,7 @@ test('a run that has ended can still be cancelled while a command of it may be g
       runId: ended.runId,
       startedAt: new Date().toISOString(),
       intent: '{}',
-      handedOver: null,
+      handedOver: false,
     }),
   );
 

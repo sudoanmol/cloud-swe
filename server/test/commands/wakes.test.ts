@@ -16,10 +16,10 @@ import {
 } from '../../src/commands/background-store.ts';
 import { endCommandsOfDeletedSandbox } from '../../src/commands/background.ts';
 import { prepared, transition } from '../../src/commands/state.ts';
-import { dismissCommands, heard, nextWake, readBy, withWake } from '../../src/commands/wakes.ts';
+import { dismissCommands, heard, MAX_REMINDERS, nextWake, readBy, withWake } from '../../src/commands/wakes.ts';
 import { Inputs } from '../../src/harness/inputs.ts';
 import type { Sender } from '../../src/harness/said.ts';
-import { arriving, MAX_HOPS, take, waitsFor, wakeHops } from '../../src/harness/threads.ts';
+import { arriving, take, waitsFor } from '../../src/harness/threads.ts';
 import type { ToolHost } from '../../src/harness/tool-host.ts';
 import { noThreads, storedSession, transcriptOf } from '../support/fakes.ts';
 
@@ -111,18 +111,20 @@ function chat() {
   };
 }
 
-test("the end of an agent's own command is no step away from a person, however often it comes", () => {
+test('what an agent is told of its own command is no step away from a person, however often it comes', () => {
   const rig = chat();
   rig.hears(3);
 
-  for (let count = 0; count < MAX_HOPS + 5; count++) {
-    rig.ends(rig.starts());
-    assert.equal(rig.arrived()[0]?.hops, 3);
-    rig.deliver();
-    rig.step();
-  }
+  for (let count = 0; count < 5; count++) {
+    const id = rig.starts();
 
-  assert.equal(wakeHops(rig.store.db, rig.store.id), 3);
+    for (const tell of [() => rig.reminds(id), () => rig.ends(id)]) {
+      tell();
+      assert.equal(rig.arrived()[0]?.hops, 3);
+      rig.deliver();
+      rig.step();
+    }
+  }
 
   // Nor is it a new beginning: written before another chat's message, and read after it.
   const other = chat();
@@ -130,7 +132,8 @@ test("the end of an agent's own command is no step away from a person, however o
   other.hears(7);
   other.deliver();
   other.step();
-  assert.equal(wakeHops(other.store.db, other.store.id), 7);
+  other.ends(other.starts());
+  assert.equal(other.arrived()[0]?.hops, 7);
 });
 
 test('a command that hangs reminds the agent 20 times at most, also while nothing can be delivered', () => {
@@ -141,7 +144,7 @@ test('a command that hangs reminds the agent 20 times at most, also while nothin
 
     while (rig.reminds(id)) {
       reminders++;
-      assert.ok(reminders <= MAX_HOPS);
+      assert.ok(reminders <= MAX_REMINDERS);
       assert.equal(rig.arrived().length, 1);
 
       if (!isDelivered) continue;
@@ -149,19 +152,10 @@ test('a command that hangs reminds the agent 20 times at most, also while nothin
       rig.step();
     }
 
-    assert.equal(reminders, MAX_HOPS);
+    assert.equal(reminders, MAX_REMINDERS);
+    // Each command has its own.
+    assert.equal(rig.reminds(rig.starts()), true);
   }
-});
-
-test('a wake that was promised is kept when the agent reads the command at the last step', () => {
-  const rig = chat();
-  const id = rig.starts();
-  rig.hears(MAX_HOPS);
-  assert.equal(nextWake(rig.host), null);
-  heard(rig.host, rig.read(id));
-  assert.notEqual(rig.read(id).wakeAt, null);
-  rig.ends(id);
-  assert.equal(rig.arrived().length, 1);
 });
 
 test('an end that a call has read is told by no message, whether that is on its way or waits in the queue', () => {

@@ -64,13 +64,8 @@ export function backgroundTools(host: ToolHost) {
       const command = backgroundCommandView(started);
       const { output } = started.record;
 
-      const told =
-        started.wakeAt === null
-          ? '\nYou are not woken for it: you have gone on for too long without the user.'
-          : '\nYou are woken when it ends.';
-
       return {
-        output: `Background command ${command.id}: ${describe(command)}.${output ? `\nOutput so far:\n${output}` : ''}\nRead it with bash_output and stop it with bash_stop.${args.wake && isOpenRow(started) ? told : ''}`,
+        output: `Background command ${command.id}: ${describe(command)}.${output ? `\nOutput so far:\n${output}` : ''}\nRead it with bash_output and stop it with bash_stop.${args.wake && isOpenRow(started) ? '\nYou are woken when it ends.' : ''}`,
         diagnostics,
       };
     },

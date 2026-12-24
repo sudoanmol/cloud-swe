@@ -49,20 +49,16 @@ const detailsOf = ({ identity, kind, outputBytes }: ShellProgress) => ({
 const error = (message: string, code?: string): Diagnostic => ({ severity: 'error', ...(code && { code }), message });
 
 /** What the model is told of a command that goes on without its call. */
-const goesOn = (id: string, wakes: boolean): Diagnostic => ({
+const goesOn = (id: string): Diagnostic => ({
   severity: 'info',
   code: 'still_running',
-  message: `The command is still running, and goes on as background command ${id}. Don't start it again. ${
-    wakes
-      ? 'You are woken when it ends, so go on with something else, or end your turn if there is nothing else to do.'
-      : 'You are not woken when it ends: you have gone on for too long without the user. Tell them where things stand.'
-  }`,
+  message: `The command is still running, and goes on as background command ${id}. Don't start it again. You are woken when it ends, so go on with something else, or end your turn if there is nothing else to do.`,
 });
 
 /** Why the result is an error, or undefined for a command that did what it was asked. */
 function problem({ progress, handedOver, failure }: CommandEnd, timeout: number | undefined) {
   if (failure !== undefined) return error(failure);
-  if (handedOver) return undefined;
+  if (handedOver !== undefined) return undefined;
 
   switch (progress.termination) {
     case 'timeout':
@@ -113,7 +109,7 @@ export const bashTool = (host: ToolHost) =>
         diagnostics: [
           ...warnings,
           ...diagnostics,
-          ...(handedOver ? [goesOn(handedOver.id, handedOver.wakes)] : []),
+          ...(handedOver !== undefined ? [goesOn(handedOver)] : []),
           ...(wrong ? [wrong] : []),
         ],
       };

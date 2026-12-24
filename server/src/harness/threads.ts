@@ -17,9 +17,9 @@ import type { RunModel, Transcript } from './store.ts';
 
 /**
  * How many steps from a person's message agents may still send on their own. After it a person has to write. What a
- * chat is told of its own command is no step, however often it comes, but a reminder that one still runs is.
+ * chat is told of its own command is no step, however often it comes.
  */
-export const MAX_HOPS = 20;
+export const MAX_HOPS = 100;
 
 /** One chat among the others. */
 export type Thread = {
@@ -396,31 +396,20 @@ export function waitsFor(db: StateDb, id: string): 'subagents' | 'command' | und
   return row.kind === 'report' ? 'subagents' : 'command';
 }
 
-/**
- * How far from a person's message a chat is told of a command: as far as the chat itself, or a step further for a
- * reminder. One that couldn't be delivered yet counts as well, or a chat without a model would be reminded for ever.
- */
-export function wakeHops(db: StateDb, id: string, command?: string): number {
-  const hops = hopsOf(db, id);
-
-  if (command === undefined) return hops;
-
-  const undelivered = db.sql
-    .query<{ hops: number }, [string, string]>(
-      `SELECT hop_count AS hops FROM thread_deliveries
-       WHERE to_session_id = ? AND command_id = ? AND status = 'pending'`,
+/** How often a chat was told of a command, also when that never arrived. */
+export const timesTold = (db: StateDb, id: string, command: string): number =>
+  db.sql
+    .query<{ times: number }, [string, string]>(
+      'SELECT count(*) AS times FROM thread_deliveries WHERE to_session_id = ? AND command_id = ?',
     )
-    .get(id, command);
-
-  return Math.max(hops, undelivered?.hops ?? 0) + 1;
-}
+    .get(id, command)?.times ?? 0;
 
 /** Has a chat told of a command, in place of what is on its way about it. A call that reads the command comes first. */
 export function wake(
   db: StateDb,
   id: string,
   command: BackgroundCommand,
-  { words, hops, call }: { words: Omit<Said, 'from'>; hops: number; call: CallRef | null },
+  { words, call }: { words: Omit<Said, 'from'>; call: CallRef | null },
 ) {
   db.transaction(() => {
     unwake(db, id, command.id);
@@ -432,7 +421,7 @@ export function wake(
       mode: 'steer',
       said: { from: { kind: 'command', command }, ...words },
       call,
-      hops,
+      hops: hopsOf(db, id),
     });
   });
 }

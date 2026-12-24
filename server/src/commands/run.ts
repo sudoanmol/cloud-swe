@@ -23,8 +23,8 @@ import { awaitSteer } from './wakes.ts';
 
 /** How a command ended: what its supervisor last reported, or why nobody knows. `progress` is the last report seen. */
 export type CommandEnd =
-  /** It takes long, and goes on as the background command `id`. */
-  | { progress: ShellProgress | undefined; handedOver: { id: string; wakes: boolean }; failure?: undefined }
+  /** It takes long, and goes on as the background command of this ID. */
+  | { progress: ShellProgress | undefined; handedOver: string; failure?: undefined }
   | { progress: Extract<ShellProgress, { kind: 'exited' }>; handedOver?: undefined; failure?: undefined }
   | { progress: ShellProgress | undefined; handedOver?: undefined; failure: string };
 
@@ -52,7 +52,7 @@ async function prepare(
     runId: call.runId,
     startedAt: new Date().toISOString(),
     intent,
-    handedOver: null,
+    handedOver: false,
   });
 
   saveCommand(host.store, operation);
@@ -67,7 +67,7 @@ function endOf(host: ToolHost, operation: CommandOperation, last?: ShellProgress
   const { record, handedOver } = operation;
   const report = lastReport(host, operation);
 
-  if (handedOver) return { progress: report, handedOver: { ...handedOver, id: record.identity.operationId } };
+  if (handedOver) return { progress: report, handedOver: record.identity.operationId };
   if (report?.kind === 'exited') return { progress: report };
 
   return { progress: last, failure: record.kind === 'lost' ? lostReason(record) : UNRESOLVED };

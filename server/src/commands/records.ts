@@ -30,8 +30,8 @@ export const CommandOperation = z.strictObject({
   runId: RunId,
   startedAt: Timestamp,
   intent: z.string().max(100_000),
-  /** Set once it goes on as a background command. `wakes`: the agent was told that it is woken when it ends. */
-  handedOver: z.strictObject({ wakes: z.boolean() }).nullable(),
+  /** Whether it goes on as a background command. */
+  handedOver: z.boolean(),
 });
 
 export type CommandOperation = z.infer<typeof CommandOperation>;
@@ -42,7 +42,7 @@ export type OpenCommandOperation = CommandOperation & { record: OpenRecord };
 const READ_BACKOFF = Schedule.min([Schedule.exponential('200 millis'), Schedule.spaced('5 seconds')]);
 
 export function isOpen(operation: CommandOperation): operation is OpenCommandOperation {
-  return operation.handedOver === null && isOpenRecord(operation.record);
+  return !operation.handedOver && isOpenRecord(operation.record);
 }
 
 const CALL = 'session_id = ? AND assistant_entry_id = ? AND tool_call_id = ?';

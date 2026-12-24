@@ -70,7 +70,7 @@ VARIABLES
   record,    \* the call's own record of it: none, open, handed, ended
   back,      \* the background command: none, open, ended
   owed,      \* the agent is to be woken
-  promised,  \* it was told so. Not at the cap on steps without a person
+  promised,  \* it was told so
   message,   \* the message on its way: none, still (it runs after half an hour), end
   untold,    \* EndApart: the end is marked and its message not written, in memory
   busy,      \* the chat has a run
@@ -139,7 +139,7 @@ HandOver ==
   /\ Awake /\ call = "bash" /\ record = "open" /\ back = "none"
   /\ record' = IF HandoverForgets THEN "none" ELSE IF HandoverApart THEN "open" ELSE "handed"
   /\ back' = "open"
-  /\ \E granted \in BOOLEAN : owed' = granted /\ promised' = granted /\ job' = granted
+  /\ owed' = TRUE /\ promised' = TRUE /\ job' = TRUE
   /\ call' = IF HandoverForgets THEN "handed" ELSE call
   /\ UNCHANGED <<proc, starts, message, untold, busy, heard, dropped, stopping, person, report, early, reminded,
                  crashes, steer, hangs, asked, sending>>

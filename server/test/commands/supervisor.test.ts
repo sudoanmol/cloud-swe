@@ -198,7 +198,7 @@ test('a command whose end is heard is read at once, and a replay after a restart
     runId: crypto.randomUUID(),
     startedAt: new Date().toISOString(),
     intent: '{}',
-    handedOver: null,
+    handedOver: false,
   });
 
   // SAFETY: the poll uses only the env and store members above.

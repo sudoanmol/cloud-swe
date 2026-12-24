@@ -315,7 +315,6 @@ export function handOver(
     if (!current) throw new Error('Missing command');
     if (!isOpen(current)) return current;
     const { command, cwd } = decode(ShellInput, current.intent);
-    const wakeAt = nextWake(host);
 
     const row = StoredBackgroundCommand.parse({
       id: current.record.identity.operationId,
@@ -327,12 +326,12 @@ export function handOver(
       checkedAt: iso(current.record.lastSeenAt),
       endedAt: null,
       handedOver: true,
-      wakeAt,
+      wakeAt: nextWake(host),
       reader: ref,
     });
 
     saveBackground(store, row);
-    const next = { ...current, handedOver: { wakes: wakeAt !== null } };
+    const next = { ...current, handedOver: true };
     saveCommand(store, next, last);
     host.reconciler.watch();
 

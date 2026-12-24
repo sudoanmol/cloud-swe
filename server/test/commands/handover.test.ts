@@ -8,7 +8,6 @@ import { setTimeout } from 'node:timers/promises';
 
 import type { Session } from '@cloud-swe/protocol';
 
-import { MAX_HOPS } from '../../src/harness/threads.ts';
 import { background, commands, FAST_COMMANDS, script } from '../support/background-rig.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { modelAnswer, providerError } from '../support/model-answer.ts';
@@ -402,24 +401,6 @@ test("a subagent's report waits for the command it is to be woken for", async ()
   const report = await waitFor(() => asked('parent')[2]);
   assert.match(report, /Report of your subagent[^]*Child's answer 3/);
   assert.doesNotMatch(report, /Child's answer 2/);
-});
-
-test('at the last step without a person no wake is promised, and the sandbox may sleep', async () => {
-  await using rig = await lifecycleRig(SETTINGS);
-  const session = await rig.create();
-  const { id } = session;
-
-  rig.setAnswer(() => {
-    if (rig.bodies.length > 1) return modelAnswer(model.id);
-    rig.store(id).db.sql.query('UPDATE inputs SET hop_count = ? WHERE session_id = ?').run(MAX_HOPS, id);
-
-    return modelAnswer(model.id, [slow('go')]);
-  });
-  await rig.accepted(await rig.send(id, 'go'));
-  assert.equal((await rig.settled(id)).run.kind, 'completed');
-  assert.match(rig.lastOutput(), /still running[^]*You are not woken/);
-  await letEnd(session, 'go');
-  await quiet(rig, id);
 });
 
 test('a chat that waits for a command is archived only once it is stopped', async () => {
