@@ -10,6 +10,10 @@ import type { SessionCreation, WorkspaceEntry } from './store.ts';
 
 const PROVIDERS = { docker, e2b } satisfies Record<ProviderEnv['WORKSPACE_BACKEND'], Provider>;
 
+/** Whether the server has what it needs to ask its provider for a sandbox, so a chat that could never have one is refused. */
+export const providerConfigured = (env: ProviderEnv): boolean =>
+  Boolean(env.WORKSPACE_BACKEND === 'e2b' ? env.E2B_API_KEY : env.DOCKER_SANDBOX_URL && env.DOCKER_SANDBOX_TOKEN);
+
 /** One call to the configured provider: its answer, or why there is none within `timeout`. */
 const call = <A>(
   env: ProviderEnv,
@@ -72,9 +76,20 @@ export async function waitForWorkspace(env: ProviderEnv, sandboxId: string): Pro
 /** A session's sandbox, by its workspace ID, and what the server can do in it. */
 export type Sandbox = SandboxApi & {
   id: string;
-  /** The absolute directory every command starts in. */
+  /** The absolute directory every command starts in, asked for once per sandbox. */
   root(): Promise<string>;
 };
+
+// Each sandbox's home folder by workspace ID. It never changes, and a replacement sandbox has an ID of its own.
+const roots = new Map<string, Promise<string>>();
+
+async function findRoot(api: SandboxApi): Promise<string> {
+  const { path } = await api.info('.', AbortSignal.timeout(5000));
+
+  if (!path.startsWith('/')) throw new Error('Sandbox did not return an absolute working directory');
+
+  return path.replace(/(.)\/$/, '$1');
+}
 
 /** Reaches the sandbox a stored entry names, whose provider may not be the one configured now. */
 export function openSandbox(
@@ -86,12 +101,20 @@ export function openSandbox(
   return {
     ...api,
     id,
-    async root() {
-      const { path } = await api.info('.', AbortSignal.timeout(5000));
+    root() {
+      const known = roots.get(id);
 
-      if (!path.startsWith('/')) throw new Error('Sandbox did not return an absolute working directory');
+      if (known) return known;
 
-      return path.replace(/(.)\/$/, '$1');
+      // A lookup that failed is made again by the next caller.
+      const found = findRoot(api).catch((error) => {
+        roots.delete(id);
+        throw error;
+      });
+
+      roots.set(id, found);
+
+      return found;
     },
   };
 }

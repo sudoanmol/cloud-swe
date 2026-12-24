@@ -4,7 +4,7 @@ import test from 'node:test';
 import { ApiError, CreateSessionRequest, CreateSessionResponse, type Session } from '@cloud-swe/protocol';
 
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
-import { headers, model, refusal } from '../support/rig.ts';
+import { headers, model, refusal, sandboxSettled, waitFor } from '../support/rig.ts';
 
 test('sessions are created once each, and survive a restart', async (t) => {
   await using rig = await lifecycleRig({ MODEL_ID: model.id });
@@ -49,13 +49,14 @@ test('sessions are created once each, and survive a restart', async (t) => {
     assert.equal(response.status, 201, await response.clone().text());
     const body = CreateSessionResponse.parse(await response.json());
     assert.equal(body.operationId, intent.operationId);
-    session = body.session;
-    assert.deepEqual(session.model, { ...model, effort: 'high' });
-    assert.equal(session.title, null);
-    assert.equal(session.workspace.state, 'running');
+    const created = body.session;
+    assert.deepEqual(created.model, { ...model, effort: 'high' });
+    assert.equal(created.title, null);
+    assert.equal(created.workspace.state, 'starting', 'the answer does not wait for the sandbox');
+    session = await waitFor(() => rig.session(created.id), sandboxSettled);
+    assert.deepEqual(session, { ...created, workspace: { ...created.workspace, state: 'running' } });
     assert.equal(await rig.boxState(session.workspace.id), 'running');
     assert.equal(provisions(session.workspace.id), 1);
-    assert.deepEqual(await rig.session(session.id), session);
   });
 
   await t.test('lost receipt and concurrent retries return one session; changed intent conflicts', async () => {
@@ -81,6 +82,7 @@ test('sessions are created once each, and survive a restart', async (t) => {
     assert.notEqual(first.id, session.id);
     assert.notEqual(first.workspace.id, session.workspace.id, 'each session gets its own sandbox');
     assert.equal(second.workspace.id, first.workspace.id);
+    await waitFor(() => rig.session(first.id), sandboxSettled);
     assert.equal(provisions(session.workspace.id), 1, 'retries never provision a second sandbox');
     assert.equal(provisions(first.workspace.id), 1);
 

@@ -68,6 +68,8 @@ const Env = z.object({
   KEEPALIVE_INTERVAL_SECONDS: positive(120),
   // Timings only tests change, to avoid waiting on real clocks.
   SANDBOX_STATE_CACHE_MS: positive(15_000),
+  // How long a sandbox may take to turn up at the provider when its create got no clear answer (sandboxes/provision.ts).
+  SANDBOX_LANDING_MS: positive(5_000),
   COMMAND_SILENCE_MS: positive(15_000),
   COMMAND_STOP_MS: positive(5_000),
   COMMAND_RECONCILE_MS: positive(5_000),

@@ -85,6 +85,9 @@ export function userMessage(entries: readonly Entry[], text: string) {
   return found;
 }
 
+/** Whether a session's sandbox is there, or could not be made. A new chat is created before it is. */
+export const sandboxSettled = ({ workspace }: Session) => workspace.state !== 'starting';
+
 /** Whether a session's run has reached an end state. */
 export const runEnded = (session: Session) => ['completed', 'cancelled', 'failed'].includes(session.run.kind);
 

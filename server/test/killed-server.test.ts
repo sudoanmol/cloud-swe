@@ -27,11 +27,22 @@ async function serve(dataDir: string, killAt = '') {
   return { child, base: new TextDecoder().decode(value).split('\n')[0] ?? '' };
 }
 
-for (const { killAt, runs, output } of [
-  { killAt: 'before', runs: undefined, output: /stopped reporting/ },
-  { killAt: 'after', runs: 'x', output: /ran-x/ },
+for (const { killAt, title, runs, output } of [
+  {
+    killAt: 'before',
+    title: 'before the sandbox gets a command never sends it again',
+    runs: undefined,
+    output: /stopped reporting/,
+  },
+  { killAt: 'after', title: 'after the sandbox gets a command never sends it again', runs: 'x', output: /ran-x/ },
+  {
+    killAt: 'making',
+    title: 'while a sandbox is being made goes on with it by itself, and the waiting command runs once',
+    runs: 'x',
+    output: /ran-x/,
+  },
 ])
-  test(`a server killed ${killAt} the sandbox gets a command never sends it again`, async () => {
+  test(`a server killed ${title}`, async () => {
     const dataDir = await mkdtemp(join(tmpdir(), 'cloud-swe-killed-'));
     await using sandboxes = sandboxLedger();
     const db = new StateDb(join(dataDir, 'state.db'), settings.MASTER_KEY);
@@ -65,7 +76,10 @@ for (const { killAt, runs, output } of [
       assert.equal(settled.run.kind, 'completed');
       assert.equal(await sandboxFile(workspace.id, 'runs.txt'), runs);
       const snapshot = Snapshot.parse(await (await callApi(running.base, `${path}/conversations/1/snapshot`)).json());
-      assert.match(JSON.stringify(snapshot.history.entries), output);
+      const entries = JSON.stringify(snapshot.history.entries);
+      assert.match(entries, output);
+      // Pi's words for a tool it gave up on. The read runs again instead.
+      assert.doesNotMatch(entries, /was interrupted/);
     } finally {
       running.child.kill('SIGKILL');
       await running.child.exited;

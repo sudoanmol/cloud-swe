@@ -57,11 +57,11 @@ export function backgroundTools(host: ToolHost) {
     // The command's ID derives from this call, so a replay finds it and never starts it again.
     replay: 'safe',
     async execute(args, api, context) {
-      const sandbox = await toolWorkspace(host);
+      const sandbox = await toolWorkspace(host, context.abortSignal);
 
       const input = ShellInput.safeParse({
         command: args.command,
-        cwd: api.env?.cwd ?? (await sandbox.root()),
+        cwd: await sandbox.root(),
         timeoutSeconds: args.timeout,
       });
 
@@ -94,10 +94,10 @@ export function backgroundTools(host: ToolHost) {
       offset: opt(int({ minimum: 0, description: 'Read from this byte of the output' })),
     }),
     replay: 'safe',
-    async execute(args) {
+    async execute(args, _api, { abortSignal }) {
       if (args.id === undefined) {
         // The sandbox runs during a tool call, so the list is current; a failed refresh lists what was last seen.
-        await refreshOpenBackground(host, await toolWorkspace(host));
+        await refreshOpenBackground(host, await toolWorkspace(host, abortSignal));
         const rows = listBackground(host.store);
 
         return text(
@@ -108,7 +108,10 @@ export function backgroundTools(host: ToolHost) {
       }
 
       const id = BackgroundCommandId.safeParse(args.id);
-      const read = id.success ? await backgroundOutput(host, await toolWorkspace(host), id.data) : undefined;
+
+      const read = id.success
+        ? await backgroundOutput(host, await toolWorkspace(host, abortSignal), id.data)
+        : undefined;
 
       if (!read) return text(`No background command has the ID ${args.id}.`, true);
       const slice = outputSlice(read.window, read.outputBytes, args.offset, READ);
@@ -130,9 +133,12 @@ export function backgroundTools(host: ToolHost) {
     description: stop(stopWaitMs(host.env)),
     parameters: obj({ id: idParameter }),
     replay: 'safe',
-    async execute(args) {
+    async execute(args, _api, { abortSignal }) {
       const id = BackgroundCommandId.safeParse(args.id);
-      const row = id.success ? await stopBackground(host, await toolWorkspace(host), id.data, 'agent') : undefined;
+
+      const row = id.success
+        ? await stopBackground(host, await toolWorkspace(host, abortSignal), id.data, 'agent')
+        : undefined;
 
       if (!row) return text(`No background command has the ID ${args.id}.`, true);
 

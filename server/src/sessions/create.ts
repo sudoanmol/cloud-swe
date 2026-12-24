@@ -6,8 +6,9 @@ import type { ToolHost } from '../core/tool-host.ts';
 import { type StateDb, sameRequest } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { hasEnvironment } from '../environments/environments.ts';
-import { initialRepos, startInitialClone } from '../git/clone.ts';
+import { initialRepos } from '../git/clone.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
+import { providerConfigured } from '../sandboxes/index.ts';
 import { atCapacity, newCreation } from '../sandboxes/provision.ts';
 import { readCreation, SessionCreation, writeCreation } from '../sandboxes/store.ts';
 import type { Services } from '../services.ts';
@@ -46,6 +47,8 @@ function admitCreation(db: StateDb, env: Env, request: CreateSessionRequest): Re
     // The only product limit. Workspaces.admit corrected the stored count against the provider first if it looked full.
     if (atCapacity(db, env)) return failure('sandbox_limit_reached', { limit: env.MAX_SANDBOXES });
 
+    if (!providerConfigured(env)) return failure('sandbox_not_configured');
+
     const creation = newCreation({ request, template, model: { ...model, effort } }, crypto.randomUUID());
 
     writeCreation(db, creation);
@@ -54,7 +57,7 @@ function admitCreation(db: StateDb, env: Env, request: CreateSessionRequest): Re
   });
 }
 
-/** Creates the session, or returns the one this operation ID already created. */
+/** Creates the session, or returns the one this operation ID already created. Its sandbox is made in the background. */
 export async function createSession(
   { db, env, workspaces, sessions }: Services,
   request: CreateSessionRequest,
@@ -63,9 +66,6 @@ export async function createSession(
 
   if (!admitted.ok) return admitted;
   const { creation, replay } = admitted.value;
-  const made = await workspaces.ensure(creation);
-
-  if (!made.ok) return made;
   const created = await sessions.initialize(creation);
 
   return created.ok ? success({ session: created.value, replay }) : created;
@@ -90,6 +90,4 @@ export async function setUpSession(host: ToolHost, creation: SessionCreation): P
     },
     initialRepos(repo),
   );
-
-  if (repo) await startInitialClone(host, repo);
 }

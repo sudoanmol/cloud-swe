@@ -31,7 +31,8 @@ export async function keepAlive(host: ToolHost, active: boolean, changed: () => 
   // Only a finished run reads `stopped` here, since an active one resumes the sandbox; either way nothing is left to
   // keep alive. A deleted sandbox took any command with it.
   if (state === 'deleted' && endCommandsOfDeletedSandbox(host)) changed();
-
+  // Its first sandbox is still being made, or could not be: a run going on may need it kept alive later.
+  if (state === 'starting') return active;
   if (state !== 'running') return false;
 
   // On the final step too: the sandbox then runs at most IDLE_TTL_SECONDS, less than the token's margin, so its GitHub token

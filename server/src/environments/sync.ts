@@ -18,7 +18,6 @@ const Hash = z.string().regex(/^[0-9a-f]{64}$/);
 // whose installation token the headers carry, never the token: null when the App is installed nowhere.
 const SandboxSync = z.strictObject({
   workspaceId: z.uuid(),
-  root: z.string(),
   envFile: Hash,
   secrets: Hash,
   github: z
@@ -59,6 +58,8 @@ function githubHeaders(token: string, api: boolean): HostHeaders {
 
   return api ? { 'github.com': headers, '*.github.com': headers } : { 'github.com': headers };
 }
+
+const envFilePath = async (sandbox: Sandbox) => platformPath(await sandbox.root(), 'env.json');
 
 async function writeEnvFile(sandbox: Sandbox, path: string, content: string) {
   // The content goes through the files API, which E2B doesn't log; the command's text holds only paths.
@@ -139,21 +140,20 @@ async function apply(
   const ownToken = 'GH_TOKEN' in variables || 'GITHUB_TOKEN' in variables;
   const values = { ...(!ownToken && { GH_TOKEN: GITHUB_PLACEHOLDER }), ...variables, ...placeholders };
   const content = JSON.stringify(Object.fromEntries(Object.entries(values).toSorted(([a], [b]) => a.localeCompare(b))));
-  const root = known?.root ?? (await sandbox.root());
   const envFile = sha256(content);
   const secrets = sha256(JSON.stringify({ revision, ownToken }));
   const change = { environment, ownToken, secretsChanged: secrets !== known?.secrets };
 
+  // Before the headers are on their way: nothing would catch their failure while this waits.
+  const path = envFile === known?.envFile ? undefined : await envFilePath(sandbox);
   const headers = syncHeaders(host, sandbox, change, known?.github, api);
-
-  const file =
-    envFile === known?.envFile ? Promise.resolve() : writeEnvFile(sandbox, platformPath(root, 'env.json'), content);
+  const file = path === undefined ? Promise.resolve() : writeEnvFile(sandbox, path, content);
 
   // Both end before the next sync starts, also when one fails: a slow one could otherwise put an older key back.
   await Promise.allSettled([headers, file]);
   await file;
 
-  return { workspaceId: sandbox.id, root, envFile, secrets, github: await headers };
+  return { workspaceId: sandbox.id, envFile, secrets, github: await headers };
 }
 
 async function syncOnce(host: ToolHost, sandbox: Sandbox, api: ToolExecutionApi | undefined) {
@@ -174,7 +174,7 @@ async function syncOnce(host: ToolHost, sandbox: Sandbox, api: ToolExecutionApi 
     });
   }
 
-  return applied && platformPath(applied.root, 'env.json');
+  return applied && envFilePath(sandbox);
 }
 
 // Parallel commands in one session apply one change once: each waits for the one before, then finds it applied.

@@ -23,9 +23,11 @@ import { reconcileCommands } from '../commands/interrupt.ts';
 import type { FollowUpHost } from '../core/follow-ups.ts';
 import { answerSecretRequest, secretRequests } from '../environments/secret-requests.ts';
 import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
+import { startInitialClone } from '../git/clone.ts';
 import { oneAtATime, waitAtMost } from '../lib/concurrency.ts';
 import { type ApiFailure, failure, type Result, success } from '../lib/errors.ts';
 import { Job } from '../lib/job.ts';
+import type { Sandbox } from '../sandboxes/index.ts';
 import type { WorkspaceState } from '../sandboxes/provider.ts';
 import { releaseSession, type SessionCreation, sessionCreation } from '../sandboxes/store.ts';
 import { answerQuestion, questions } from '../tools/questions.ts';
@@ -213,7 +215,7 @@ export class SessionController {
   }
 
   /** Sends every connected client a frame for a change Pi doesn't publish, and updates the list row. */
-  private publish() {
+  publish() {
     for (const listener of this.streams) listener();
     this.activity.watch();
   }
@@ -258,9 +260,16 @@ export class SessionController {
       if (!sessionCreation(this.store.db, creation.sessionId)) return failure('session_not_found');
 
       if (!this.store.session()) await setUpSession(this.host, creation);
+      // In the background: the chat starts without its sandbox, and only what needs it waits.
+      await this.host.workspaces.start(creation);
 
       return success(await this.view());
     });
+  }
+
+  /** Sets up the session's new sandbox before anything else uses it: the clone of its repository is under way. */
+  async prepareSandbox({ request: { repo } }: SessionCreation, sandbox: Sandbox): Promise<void> {
+    if (repo) await startInitialClone(this.host, sandbox, repo);
   }
 
   session(): Promise<Result<Session>> {

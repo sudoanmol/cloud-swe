@@ -42,7 +42,12 @@ export class Services {
     this.env = env;
     this.db = openState(env);
     this.credentials = new Credentials(this.db, env);
-    this.workspaces = new Workspaces(this.db, env);
+
+    this.workspaces = new Workspaces(this.db, env, {
+      prepare: (creation, sandbox) => this.sessions.prepareSandbox(creation, sandbox),
+      settled: (sessionId) => this.sessions.sandboxSettled(sessionId),
+    });
+
     this.sessions = new Sessions(this);
 
     this.sweeper = new Job({
@@ -71,9 +76,11 @@ export class Services {
 
   /** Waits for work in progress, then closes the database. */
   async close(): Promise<void> {
-    // Together, so a sweep waiting on the sandboxes' provider can't use up the time the chats have to close. One cut
-    // short is finished by the next.
-    await Promise.all([this.sessions.close(), waitAtMost(10_000, () => this.sweeper.stop())]);
+    const provider = () => Promise.all([this.sweeper.stop(), this.workspaces.idle()]);
+
+    // Together, so a wait on the sandboxes' provider can't use up the time the chats have to close. A sweep cut short is
+    // finished by the next, and a sandbox still being made by the next start.
+    await Promise.all([this.sessions.close(), waitAtMost(10_000, provider)]);
     this.db.close();
   }
 }

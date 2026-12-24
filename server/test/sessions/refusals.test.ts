@@ -121,12 +121,16 @@ test('a key in the environment of the process is never used in place of a missin
   }
 });
 
-test('a creation is 503 sandbox_creation_unconfirmed when E2B may hold more than one sandbox for it', async (t) => {
+test('a chat for which E2B may hold more than one sandbox gets no other one', async (t) => {
   await using rig = await lifecycleRig({ WORKSPACE_BACKEND: 'e2b', E2B_API_KEY: 'e2b_test_transport_only' });
   const nextItems = async () => [{ sandboxId: 'one' }, { sandboxId: 'two' }];
   t.mock.method(Sandbox, 'list', () => ({ hasNext: false, nextItems }));
 
-  assert.deepEqual(await refusal(await rig.createResponse()), { status: 503, code: 'sandbox_creation_unconfirmed' });
+  const create = t.mock.method(Sandbox, 'create', () => assert.fail('another sandbox was made'));
+
+  const log = await printed(async () => assert.equal((await rig.create()).workspace.state, 'unreachable'));
+  assert.match(log, /sandbox_creation_unconfirmed/);
+  assert.equal(create.mock.callCount(), 0);
 });
 
 test('a read works while the sandbox takes none of the keys it is due', { timeout: 60_000 }, async () => {

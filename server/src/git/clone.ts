@@ -3,7 +3,7 @@ import type { z } from 'zod';
 
 import type { GitIdentity } from '../account/github.ts';
 import type { StoredRepo } from '../core/session-store.ts';
-import { type ToolHost, toolWorkspace } from '../core/tool-host.ts';
+import type { ToolHost } from '../core/tool-host.ts';
 import { syncSandbox } from '../environments/sync.ts';
 import { quote } from '../lib/text.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
@@ -89,12 +89,11 @@ export const initialRepos = (repo: Repo | undefined): StoredRepo[] =>
   repo ? [{ url: repo.url, path: directory(repo), base: true }] : [];
 
 /**
- * The clone is a detached, unreconciled command, because no Pi task exists yet: if it does not finish, the
- * agent's git_clone is idempotent and completes it.
+ * The clone in a chat's new sandbox, started before any tool gets that sandbox. It is a detached, unreconciled command,
+ * because no Pi task runs it: if it does not finish, the agent's git_clone is idempotent and completes it.
  */
-export async function startInitialClone(host: ToolHost, repo: Repo): Promise<void> {
+export async function startInitialClone(host: ToolHost, sandbox: Sandbox, repo: Repo): Promise<void> {
   try {
-    const sandbox = await toolWorkspace(host);
     const clone = await prepareClone(host, sandbox, { url: repo.url, path: directory(repo), branch: repo.branch });
     // A private repository needs the GitHub App's token in place first.
     await syncSandbox(host, sandbox);

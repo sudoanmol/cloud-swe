@@ -19,9 +19,15 @@ export type ToolHost = {
   reconciler: Job;
 };
 
-/** The session's sandbox, resumed if it was stopped. Throws the reason when it can't run. */
-export function toolWorkspace({ store, workspaces }: Pick<ToolHost, 'store' | 'workspaces'>): Promise<Sandbox> {
-  return workspaces.binding(store.id, store.requireSession().workspace.id);
+/**
+ * The session's sandbox, waited for while it is being made, and resumed if it was stopped. Throws the reason when it
+ * can't run. A tool passes its abort signal, so a stopped run doesn't wait.
+ */
+export function toolWorkspace(
+  { store, workspaces }: Pick<ToolHost, 'store' | 'workspaces'>,
+  signal?: AbortSignal,
+): Promise<Sandbox> {
+  return workspaces.binding(store.id, store.requireSession().workspace.id, signal);
 }
 
 /** The tool tasks still running in any of the session's conversations: a command one of them owns is not an orphan. */

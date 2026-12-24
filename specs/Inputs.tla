@@ -59,7 +59,9 @@
   Run it: bun run verify
 
   Last confirmed against the code on 2026-12-22. The gate is `admission` in controller.ts, one lock per
-  session; a cancel executes outside it, and stops the open commands of the messages it froze.
+  session; a cancel executes outside it, and stops the open commands of the messages it froze. A message is
+  admitted while the chat's first sandbox is still being made, by the same steps under the same lock, and a
+  cancel ends a tool that waits for that sandbox through Pi's abort, as it ends any tool.
 *)
 EXTENDS Naturals, FiniteSets
 

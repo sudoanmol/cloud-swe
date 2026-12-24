@@ -13,21 +13,9 @@ import {
 } from '@earendil-works/pi-durable/env';
 
 import { type ToolHost, toolWorkspace } from '../core/tool-host.ts';
+import type { Sandbox } from '../sandboxes/index.ts';
 import { MAX_FILE_BYTES } from '../sandboxes/provider.ts';
 import { tempPath } from './supervisor.ts';
-
-async function request<T>(context: Context, body: (signal: AbortSignal) => Promise<T>): Promise<Result<T, FileError>> {
-  const timeout = AbortSignal.timeout(5_000);
-  const signal = context.abortSignal ? AbortSignal.any([context.abortSignal, timeout]) : timeout;
-
-  try {
-    if (signal.aborted) return err(new FileError('aborted', 'File operation aborted'));
-
-    return ok(await body(signal));
-  } catch (error) {
-    return err(error instanceof FileError ? error : new FileError('unknown', 'Sandbox file operation failed'));
-  }
-}
 
 const unsupported = async (): Promise<Result<never, FileError>> =>
   err(new FileError('not_supported', 'Unsupported sandbox filesystem operation'));
@@ -35,24 +23,63 @@ const unsupported = async (): Promise<Result<never, FileError>> =>
 const noShell: Shell['exec'] = async () =>
   err(new ExecutionError('spawn_error', 'Shell requires a native tool invocation'));
 
-/** The session's sandbox as Pi's own tools see it. Only a tool call that may run commands passes `exec`. */
-export async function environment(host: ToolHost, exec: Shell['exec'] = noShell): Promise<ExecutionEnv> {
-  const sandbox = await toolWorkspace(host);
-  const cwd = await sandbox.root();
+/**
+ * The session's sandbox as Pi's own tools see it. Pi asks for one before every model request and tool call, so it is made
+ * without the sandbox: each operation waits for one that is still being made. Only a tool call that may run commands
+ * passes `exec`, and `cwd`, where they run: Pi's bash tool alone reads it, and it can't wait, so whoever wraps that tool
+ * looks the home folder up first.
+ */
+export function environment(host: ToolHost, cwd = '.', exec: Shell['exec'] = noShell): ExecutionEnv {
+  /** The sandbox and its home folder, or why it has none. */
+  async function open({ abortSignal }: Context): Promise<Result<{ sandbox: Sandbox; root: string }, FileError>> {
+    try {
+      const sandbox = await toolWorkspace(host, abortSignal);
+
+      return ok({ sandbox, root: await sandbox.root() });
+    } catch (error) {
+      if (abortSignal?.aborted) return err(new FileError('aborted', 'File operation aborted'));
+
+      return err(new FileError('unknown', error instanceof Error ? error.message : 'The sandbox could not be reached'));
+    }
+  }
+
+  async function request<T>(
+    context: Context,
+    body: (sandbox: Sandbox, signal: AbortSignal) => Promise<T>,
+  ): Promise<Result<T, FileError>> {
+    const opened = await open(context);
+
+    if (!opened.ok) return opened;
+    // Only for the operation itself: a sandbox may take longer than this to start.
+    const timeout = AbortSignal.timeout(5_000);
+    const signal = context.abortSignal ? AbortSignal.any([context.abortSignal, timeout]) : timeout;
+
+    try {
+      if (signal.aborted) return err(new FileError('aborted', 'File operation aborted'));
+
+      return ok(await body(opened.value.sandbox, signal));
+    } catch (error) {
+      return err(error instanceof FileError ? error : new FileError('unknown', 'Sandbox file operation failed'));
+    }
+  }
 
   const fileInfo: ExecutionEnv['fileInfo'] = (path, context) =>
-    request(context, (signal) => sandbox.info(path, signal));
+    request(context, (sandbox, signal) => sandbox.info(path, signal));
 
   const readBinaryFile: ExecutionEnv['readBinaryFile'] = (path, context) =>
-    request(context, (signal) => sandbox.readBytes(path, signal));
+    request(context, (sandbox, signal) => sandbox.readBytes(path, signal));
 
   return {
-    id: sandbox.id,
+    id: host.store.requireSession().workspace.id,
     cwd,
     exec,
     fileInfo,
     readBinaryFile,
-    absolutePath: async (path) => ok(posix.resolve(cwd, path)),
+    async absolutePath(path, context) {
+      const opened = await open(context);
+
+      return opened.ok ? ok(posix.resolve(opened.value.root, path)) : opened;
+    },
     joinPath: async (parts) => ok(posix.join(...parts)),
     async exists(path, context) {
       const result = await fileInfo(path, context);
@@ -96,17 +123,15 @@ export async function environment(host: ToolHost, exec: Shell['exec'] = noShell)
     writeFile: (path, content, context) =>
       content instanceof Uint8Array
         ? unsupported()
-        : request(context, (signal) => sandbox.write(path, content, signal)),
-    createDir: (path, _options, context) => request(context, (signal) => sandbox.mkdir(path, signal)),
-    createTempDir(prefix, context) {
-      const path = tempPath(sandbox.id, (prefix ?? 'tmp-') + crypto.randomUUID());
-
-      return request(context, async (signal) => {
+        : request(context, (sandbox, signal) => sandbox.write(path, content, signal)),
+    createDir: (path, _options, context) => request(context, (sandbox, signal) => sandbox.mkdir(path, signal)),
+    createTempDir: (prefix, context) =>
+      request(context, async (sandbox, signal) => {
+        const path = tempPath(sandbox.id, (prefix ?? 'tmp-') + crypto.randomUUID());
         await sandbox.mkdir(path, signal);
 
         return path;
-      });
-    },
+      }),
     canonicalPath: unsupported,
     openTextLineReader: unsupported,
     readTextLines: unsupported,

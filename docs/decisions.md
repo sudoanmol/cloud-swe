@@ -26,6 +26,7 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 ## Sandboxes and commands
 
 - **E2B is the only provider** (2026-11-02). Docker stands in for it in tests and keeps processes through a pause, as E2B does.
+- **A new chat doesn't wait for its sandbox or its clone** (2026-12-22). Waiting for them made the first word take 4 to 5 s on the server, and about twice that with a repository. The cost: a sandbox that can't be made shows only after the message was accepted, as a failed tool call the agent explains. Rejected: creating the chat and sending its first message in one request, which saves one more round trip but changes the protocol and the app; and warm spare sandboxes, which cost money while nobody waits.
 - **A deleted sandbox is replaced, not fatal** (2026-10-30). The next message gets a new empty one, with a note the model sees once.
 - **No automatic snapshots** (2026-10-29). A sandbox is deleted after 7 days without activity.
 - **Every command reaches an end state** (2026-10-30). One that can't be resolved ends as `lost` instead of blocking the chat.
