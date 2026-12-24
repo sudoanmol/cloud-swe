@@ -5,14 +5,13 @@
 
   The cast: one chat, which is a subagent and owes its parent a report, one command, and the person. The agent runs
   the command, and may then read its output, stop it, or end its turn. The person may send a message into the run,
-  may stop the chat, also while it only waits, may archive it while it works, and may write to it once more. The
+  may stop the chat, also while it only waits, and may write to it once more. The
   command may hang.
 
   Promises:
     StartsOnce   the command is started once, whatever restarts
     HeardOnce    the agent hears of the end once: as the result of the call that ran it or read it, or as a message
     StopHolds    a chat the person stopped does not run again until they write to it
-    ArchiveHolds a chat that was archived while it worked ends its run, and leaves nothing that starts another
     StopsIt      a command that is to stop does stop, also one that hangs
     ReportKnows  the report to the parent is written after the agent heard of the end it was promised
     SteerRead    a message sent into the run is read, also while a call waits for a command that hangs
@@ -27,8 +26,7 @@
     server/src/commands/reconciler.ts    the job that looks at commands that owe a wake
     server/src/harness/runner.ts         the writes that end a run
     server/src/harness/threads.ts        arriving, take, unwake, taskEnded
-    server/src/sessions/cancellation.ts  a stop, and what archiving dismisses
-    server/src/sessions/session-host.ts  runEnded, which dismisses it again when an archived chat's run ends
+    server/src/sessions/cancellation.ts  a stop
     server/src/sessions/registry.ts      start: which chats go on after a restart
 
   What one step is. The server is one process and SQLite answers it synchronously, so each write transaction is one
@@ -48,8 +46,7 @@
   ReportsTooSoon doesn't look at the wake. ResumeForgets starts the job only for a chat with a run after a restart.
   WaitIgnoresSteer lets a call wait on after a message from the person. GiveUpForgets ends a run whose model gives no
   answer without a look at the report. ReadDropsWake takes a promised wake back when a call reads that the command
-  still runs. ArchiveForgetsRun dismisses only what there is when the chat is archived. ResumeForgetsStop leaves a
-  command alone after a restart that was to stop before it.
+  still runs. ResumeForgetsStop leaves a command alone after a restart that was to stop before it.
 
   Left out: silence and a deleted sandbox, which are ends like any other; how a command is stopped (Commands.tla); a
   rewind, which takes the wake back as a stop does; `bash_background`, whose command begins where a handed over one is
@@ -65,7 +62,7 @@ EXTENDS Naturals
 CONSTANTS
   MaxCrashes,
   HandoverApart, HandoverForgets, EndApart, ReadLeavesMessage, TellsWhileRead, StopLeavesWake, ReportsTooSoon,
-  ResumeForgets, WaitIgnoresSteer, GiveUpForgets, ReadDropsWake, ArchiveForgetsRun, ResumeForgetsStop
+  ResumeForgets, WaitIgnoresSteer, GiveUpForgets, ReadDropsWake, ResumeForgetsStop
 
 VARIABLES
   proc,      \* the process: never, running, done
@@ -82,7 +79,7 @@ VARIABLES
   heard,     \* how many times the agent heard of the end
   dropped,   \* somebody stopped the command, so no end is due
   stopping,  \* a saved cancellation covers the run
-  person,    \* watching, stopped, archived, wrote
+  person,    \* watching, stopped, wrote
   report,    \* owed, written
   early,     \* the report was written while the agent was still to hear
   reminded, crashes,
@@ -238,7 +235,7 @@ Writes(told) ==
   /\ early' = (~told /\ promised /\ ~dropped /\ heard = 0)
 
 End ==
-  /\ Awake /\ call = "none" /\ steer # "sent" /\ person # "archived"
+  /\ Awake /\ call = "none" /\ steer # "sent"
   /\ busy' = FALSE
   /\ \/ /\ report = "owed" /\ (ReportsTooSoon \/ (message = "none" /\ ~owed /\ ~untold))
         /\ Writes(FALSE)
@@ -247,36 +244,18 @@ End ==
   /\ UNCHANGED <<proc, starts, record, back, owed, promised, message, untold, call, job, heard, dropped, stopping,
                  person, reminded, crashes, steer, hangs, asked, sending>>
 
-\* What a stop and archiving take back: every wake, and what was handed over is to stop. A stop also cuts off a call that
-\* was about to tell of the end.
-Dismiss(all) ==
-  /\ owed' = FALSE /\ message' = "none" /\ untold' = FALSE
-  /\ dropped' = (all \/ dropped \/ owed \/ message # "none" \/ untold \/ back = "open")
+\* What a stop takes back: every wake, and what was handed over is to stop. It also cuts off a call that was about to
+\* tell of the end.
+Dismiss ==
+  /\ owed' = FALSE /\ message' = "none" /\ untold' = FALSE /\ dropped' = TRUE
   /\ AskStop(back = "open" /\ proc = "running")
-
-\* The run goes on when its chat is archived ...
-Archive ==
-  /\ person = "watching" /\ Awake
-  /\ person' = "archived"
-  /\ Dismiss(FALSE)
-  /\ UNCHANGED <<proc, starts, record, back, promised, busy, call, job, heard, stopping, report, early, reminded,
-                 crashes, steer, hangs>>
-
-\* ... and what it started meanwhile is dismissed in the write that ends it.
-EndArchived ==
-  /\ person = "archived" /\ busy /\ call = "none" /\ steer # "sent"
-  /\ busy' = FALSE
-  /\ IF ArchiveForgetsRun THEN UNCHANGED <<owed, message, untold, dropped, asked, sending>> ELSE Dismiss(FALSE)
-  /\ IF report = "written" THEN UNCHANGED <<report, early>> ELSE Writes(TRUE)
-  /\ UNCHANGED <<proc, starts, record, back, promised, call, job, heard, stopping, person, reminded, crashes, steer,
-                 hangs>>
 
 \* One write: the run is cancelled, no wake comes, and what was handed over is to stop. With no run there is none
 \* whose end would write the report.
 Stop ==
   /\ person = "watching" /\ (busy \/ owed \/ message # "none")
   /\ person' = "stopped" /\ stopping' = busy
-  /\ IF StopLeavesWake THEN UNCHANGED <<owed, message, untold, dropped, asked, sending>> ELSE Dismiss(TRUE)
+  /\ IF StopLeavesWake THEN UNCHANGED <<owed, message, untold, dropped, asked, sending>> ELSE Dismiss
   /\ IF busy \/ report = "written" THEN UNCHANGED <<report, early>> ELSE Writes(TRUE)
   /\ steer' = "none" \* It goes back to where it was written.
   /\ UNCHANGED <<proc, starts, record, back, promised, busy, call, job, heard, reminded, crashes, hangs>>
@@ -303,7 +282,7 @@ ReadSteer ==
                  person, report, early, reminded, crashes, hangs, asked, sending>>
 
 Write ==
-  /\ person \in {"stopped", "archived"} /\ ~busy
+  /\ person = "stopped" /\ ~busy
   /\ person' = "wrote" /\ busy' = TRUE
   /\ UNCHANGED <<proc, starts, record, back, owed, promised, message, untold, call, job, heard, dropped, stopping,
                  report, early, reminded, crashes, steer, hangs, asked, sending>>
@@ -323,14 +302,14 @@ Crash ==
 
 Work ==
   \/ ProcEnds \/ CallSeesEnd \/ HandOverLater \/ CallReturns \/ Look \/ Tell \/ ReadsEnd \/ ReadReturns
-  \/ Admit \/ End \/ EndArchived \/ EndStopped \/ SendStop
+  \/ Admit \/ End \/ EndStopped \/ SendStop
   \* A call that a restart cut off runs again.
   \/ (call = "bash" /\ Run)
   \* A call that waits for the command returns early for a message.
   \/ (steer = "sent" /\ ~WaitIgnoresSteer /\ (HandOver \/ ReadsOn))
   \/ ReadSteer
 
-Next == Work \/ Run \/ HandOver \/ Remind \/ Read \/ ReadsOn \/ AgentStops \/ Stop \/ Archive \/ Steer \/ Write \/ Crash
+Next == Work \/ Run \/ HandOver \/ Remind \/ Read \/ ReadsOn \/ AgentStops \/ Stop \/ Steer \/ Write \/ Crash
 
 \* Work goes on while there is any. What the agent and the person choose need not happen.
 Fairness == WF_vars(Work)
@@ -340,13 +319,12 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 TypeOK ==
   /\ proc \in {"never", "running", "done"} /\ record \in {"none", "open", "handed", "ended"}
   /\ back \in {"none", "open", "ended"} /\ message \in {"none", "still", "end"}
-  /\ call \in {"none", "bash", "handed", "read", "ended"} /\ person \in {"watching", "stopped", "archived", "wrote"}
+  /\ call \in {"none", "bash", "handed", "read", "ended"} /\ person \in {"watching", "stopped", "wrote"}
 
 StartsOnce == starts <= 1
 HeardOnce == heard <= 1
 StopHolds == person = "stopped" => (~busy \/ stopping)
 ReportKnows == ~early
-ArchiveHolds == person = "archived" => (busy \/ (~owed /\ message = "none" /\ ~untold))
 
 Settles == <>[](hangs \/ (~busy /\ message = "none" /\ report = "written" /\ (promised /\ ~dropped => heard = 1)))
 

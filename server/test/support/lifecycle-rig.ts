@@ -18,7 +18,18 @@ import { changeWorkspace } from '../../src/sandboxes/store.ts';
 import { sessionEvents } from './event-stream.ts';
 import { modelAnswer, titleAnswer, titledMessage } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
-import { type Call, call, callApi, headers, type Json, model, runEnded, sandboxSettled, waitFor } from './rig.ts';
+import {
+  type Call,
+  call,
+  callApi,
+  headers,
+  type Json,
+  model,
+  refusal,
+  runEnded,
+  sandboxSettled,
+  waitFor,
+} from './rig.ts';
 import { commandIdentity, commandProgress, sandboxFetch, sandboxLedger } from './sandbox-reader.ts';
 import { DOCKER, realFetch, type Settings, testServer } from './server.ts';
 
@@ -166,6 +177,7 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     update: async (id: string, change: Json) => changed(await api(`/v1/sessions/${id}`, change, 'PATCH')),
     archive: async (id: string, action: 'archive' | 'unarchive' = 'archive') =>
       changed(await api(`/v1/sessions/${id}/${action}`, {})),
+    archiveRefusal: async (id: string) => refusal(await api(`/v1/sessions/${id}/archive`, {})),
     /** Archives the session as if its retention had passed since. */
     retire: async (id: string, archivedAt = new Date(0)) => {
       await rig.archive(id);

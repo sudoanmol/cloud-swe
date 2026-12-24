@@ -64,6 +64,15 @@ nonisolated enum RunState: Hashable, Sendable, Codable {
         let reason: String
     }
 
+    /// Something goes on, or starts by itself. The server archives such a chat only once it is stopped.
+    var isWorking: Bool {
+        switch self {
+        case .running, .cancelling, .retrying, .waiting: true
+        case .failed(let failure): failure.for != nil
+        default: false
+        }
+    }
+
     private enum CodingKeys: CodingKey { case kind, runId }
 
     init(from decoder: any Decoder) throws {

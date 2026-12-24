@@ -196,18 +196,21 @@ test('a chat that only waits for its subagents says so, and can be stopped with 
   assert.equal(rig.owes(), false);
 });
 
-test('archiving a chat stops its subagents, and it stays archived', async () => {
+test('a chat that waits for a subagent is archived only once it is stopped, and the subagent likewise', async () => {
   await using rig = await delegating();
   const { id, child } = rig;
-  await rig.waiting();
-  await rig.archive(id);
+  const { runId } = await rig.waiting();
+  for (const one of [id, child])
+    assert.deepEqual(await rig.archiveRefusal(one), { status: 409, code: 'session_not_idle' });
+
+  await rig.cancelled(await rig.cancel(id, runId));
   assert.equal((await rig.settled(child)).run.kind, 'cancelled');
+  for (const one of [id, child]) await rig.archive(one);
   rig.letGo();
   assert.notEqual((await quiet(rig, id)).archivedAt, null);
-  assert.deepEqual([rig.asked.parent.length, rig.owes()], [2, false]);
 });
 
-test('archiving a chat drops what agents have on its way to it, and a parent hears that nothing comes', async () => {
+test('archiving a chat drops the messages that other agents have on their way to it', async () => {
   await using rig = await delegating();
   const { id, child } = rig;
   rig.letGo();
@@ -216,31 +219,18 @@ test('archiving a chat drops what agents have on its way to it, and a parent hea
   const { db, sessions } = rig.services();
 
   // On its way, and not looked at yet.
-  const write = (from: string, to: string) =>
-    send(db, {
-      operationId: OperationId.parse(crypto.randomUUID()),
-      from,
-      to,
-      mode: 'followUp',
-      said: fromAgent(db, from, 'One more thing'),
-      call: null,
-    });
-
-  write(id, child);
-  await rig.archive(child);
-  sessions.arrived(child);
-  await waitFor(rig.reports, (count) => count === 2);
-  await rig.settled(id);
-
-  write(child, id);
+  send(db, {
+    operationId: OperationId.parse(crypto.randomUUID()),
+    from: child,
+    to: id,
+    mode: 'followUp',
+    said: fromAgent(db, child, 'One more thing'),
+    call: null,
+  });
   await rig.archive(id);
   sessions.arrived(id);
   assert.notEqual((await quiet(rig, id)).archivedAt, null);
-  assert.notEqual((await rig.session(child)).archivedAt, null);
-  assert.deepEqual(
-    rig.deliveries().filter((one) => one.startsWith('message')),
-    ['message dropped', 'message dropped'],
-  );
+  assert.equal(rig.deliveries().at(-1), 'message dropped');
 });
 
 test('a call that runs again finds its subagent, also when the model of its chat has changed', async () => {

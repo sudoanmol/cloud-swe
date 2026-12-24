@@ -85,23 +85,21 @@ test('archiving moves a session to the archived list, newest archived first, and
   );
 });
 
-test('archiving a session does not stop its run', { timeout: 60_000 }, async () => {
+test('a chat that works is archived only once it is done', { timeout: 60_000 }, async () => {
   await using rig = await lifecycleRig();
   const answer = Promise.withResolvers<Response>();
   rig.setAnswer(() => answer.promise);
 
   try {
     const { id } = await rig.create();
-    const { runId } = await rig.accepted(await rig.send(id, 'Take your time'));
+    await rig.accepted(await rig.send(id, 'Take your time'));
     await waitFor(() => rig.bodies.length, Boolean);
-    await rig.archive(id);
-    answer.resolve(modelAnswer(model.id, [], { text: 'Finished anyway' }));
-    assert.deepEqual((await rig.settled(id)).run, { kind: 'completed', runId });
-    const listed = await waitFor(
-      () => rig.list('?archived=true'),
-      ({ sessions }) => sessions[0]?.run.kind === 'completed',
-    );
-    assert.equal(listed.sessions[0]?.preview, 'Finished anyway');
+    assert.deepEqual(await rig.archiveRefusal(id), { status: 409, code: 'session_not_idle' });
+    assert.equal((await rig.session(id)).archivedAt, null);
+
+    answer.resolve(modelAnswer(model.id));
+    assert.equal((await rig.settled(id)).run.kind, 'completed');
+    assert.ok((await rig.archive(id)).archivedAt);
   } finally {
     answer.resolve(modelAnswer(model.id));
   }

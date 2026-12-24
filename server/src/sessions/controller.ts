@@ -45,6 +45,7 @@ import { admitMessage, messageReceipt, repeatedMessage } from './messages.ts';
 import { changeModel, readyProvider } from './pi-models.ts';
 import { saveActivity, sessionProjection } from './projection.ts';
 import { rewind } from './rewind.ts';
+import { isWorking } from './run-state.ts';
 import { type SessionDeps, type SessionHost, sessionHost } from './session-host.ts';
 import { writeTitle } from './title.ts';
 import { conversationState, history, TranscriptWindow } from './transcript.ts';
@@ -481,17 +482,19 @@ export class SessionController {
   update({ title, model, archived }: UpdateSessionRequest & { archived?: boolean }): Promise<Result<Session>> {
     return this.use(async () => {
       if (model && !fitsModel(model)) return failure('invalid_request');
+      const { store, host } = this;
 
-      this.store.transaction(() => {
-        this.store.changeSession({ title, archived });
-        // What it waits for would start it again, and a message take it out of the archive. A run goes on, and ends what it
-        // still starts itself (session-host.ts).
-        if (archived) dismissWork(this.host, dropMessages(this.store.db, this.store.id));
-        if (model) changeModel(this.host, model);
+      const isChanged = store.transaction(() => {
+        if (archived && isWorking(host, store.requireSession().conversationId)) return false;
+        store.changeSession({ title, archived });
+        // A message from another agent would take it out of the archive.
+        if (archived) dropMessages(store.db, store.id);
+        if (model) changeModel(host, model);
+
+        return true;
       });
 
-      if (archived) void this.carryOutStops();
-
+      if (!isChanged) return failure('session_not_idle');
       this.publish();
 
       return success(await this.view());

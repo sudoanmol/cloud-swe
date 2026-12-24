@@ -422,35 +422,17 @@ test('at the last step without a person no wake is promised, and the sandbox may
   await quiet(rig, id);
 });
 
-test('a chat that is archived is not woken, and its command stops', async () => {
-  await using rig = await lifecycleRig(SETTINGS);
-  const session = await rig.create();
-  await handOver(rig, session, [slow('go')]);
-  await rig.archive(session.id);
-  assert.notEqual((await rig.session(session.id)).run.kind, 'waiting');
-  await letEnd(session, 'go').catch(() => undefined);
-  assert.notEqual((await quiet(rig, session.id)).archivedAt, null);
-});
-
-test('a chat that is archived while it works ends its run, and stays archived with what that left behind', async () => {
+test('a chat that waits for a command is archived only once it is stopped', async () => {
   await using rig = await lifecycleRig(SETTINGS);
   const session = await rig.create();
   const { id } = session;
-  script(rig, [slow('go', 3)], [slow('news')], [slow('last', 3)]);
-  await rig.accepted(await rig.send(id, 'go'));
-  await waitFor(() => rig.dispatches()[0]);
+  await handOver(rig, session, [slow('go')]);
+  assert.deepEqual(await rig.archiveRefusal(id), { status: 409, code: 'session_not_idle' });
+
+  const { run } = await rig.session(id);
+  assert.ok(run.kind === 'waiting');
+  await rig.cancelled(await rig.cancel(id, run.runId));
   await rig.archive(id);
-
-  // News that joins the run is no reason to take it out of the archive.
-  await waitFor(() => rig.dispatches()[2]);
-  await letEnd(session, 'go');
-  await waitFor(() => told(rig, ENDED) === 1, Boolean);
-  assert.equal((await rig.settled(id)).run.kind, 'completed');
-
-  await waitFor(
-    () => commands(rig, id),
-    (all) => all.length === 3 && all.every(({ state }) => state === 'exited'),
-  );
+  await letEnd(session, 'go').catch(() => undefined);
   assert.notEqual((await quiet(rig, id)).archivedAt, null);
-  assert.equal((await rig.run(id, 'Hello again')).archivedAt, null);
 });

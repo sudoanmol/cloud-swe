@@ -1,5 +1,4 @@
 import type { Credentials } from '../account/credentials.ts';
-import { carryOutStops } from '../commands/background-requests.ts';
 import { commandReconciler } from '../commands/reconciler.ts';
 import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
@@ -23,7 +22,6 @@ import { SessionTrace } from '../telemetry.ts';
 import { scriptTool } from '../tools/codemode.ts';
 import { toolsOf } from '../tools/registry.ts';
 import { besideFirecrawl } from '../tools/web/web-tools.ts';
-import { dismissWork } from './cancellation.ts';
 import { sessionModels } from './pi-models.ts';
 
 /** What a session shares with the rest of the server. */
@@ -99,14 +97,6 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
     keepImages: keepImages(attachments),
     trace,
     runEnded: () => {
-      const { conversationId, archivedAt } = store.requireSession();
-
-      // What the run leaves behind would start an archived chat again.
-      if (archivedAt !== null && inputs.running(conversationId).length === 0) {
-        dismissWork({ store, inputs, transcript, threads });
-        queueMicrotask(() => void carryOutStops(tools, changed));
-      }
-
       const parent = taskEnded({ store, inputs, transcript });
       if (parent) threads.arrived(parent);
     },

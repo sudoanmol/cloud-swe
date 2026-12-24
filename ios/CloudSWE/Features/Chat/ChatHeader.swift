@@ -136,6 +136,7 @@ struct ChatMenu: View {
                 navigator.leave(chat: session.id)
                 Task { await actions.archive(session.id) }
             }
+            .disabled(session.run.isWorking)
         } else {
             Button("Unarchive", systemImage: "square.and.arrow.up") {
                 Task { await actions.unarchive(session.id) }
