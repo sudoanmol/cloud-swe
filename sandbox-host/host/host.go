@@ -14,8 +14,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"golang.org/x/time/rate"
 )
 
 const (
@@ -73,9 +71,6 @@ type box struct {
 	// What tend saw last, and when it may try again after a sleep that failed.
 	working       bool
 	noSleepBefore time.Time
-
-	// How many lines what runs in the sandbox may still cause in the log, which all of them share.
-	lines *rate.Limiter
 }
 
 func openHost(c config) (*host, error) {
@@ -136,7 +131,6 @@ func (h *host) startProxy() error {
 		authority: authority,
 		sandbox:   func(from netip.Addr) (string, error) { return h.store.atSlot(slotOf(from)) },
 		target:    originalTarget,
-		mayLog:    h.mayLog,
 		allowed:   public,
 	}
 	x.connect = x.dial
@@ -165,13 +159,10 @@ func (h *host) box(id string) *box {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.boxes[id] == nil {
-		lines := rate.NewLimiter(1, 100)
-		h.boxes[id] = &box{changing: make(chan struct{}, 1), console: &console{sandbox: id, lines: lines}, lines: lines}
+		h.boxes[id] = &box{changing: make(chan struct{}, 1), console: &console{sandbox: id}}
 	}
 	return h.boxes[id]
 }
-
-func (h *host) mayLog(id string) bool { return h.box(id).lines.Allow() }
 
 func (b *box) acquire(ctx context.Context) error {
 	select {
@@ -199,15 +190,19 @@ func (h *host) visible(id string) (record, error) {
 	return r, nil
 }
 
-// inspect is the state for callers. One that works and is frozen goes on in a moment: its sleep gives up.
+// inspect is the state for callers. A sandbox that falls asleep takes no calls, so it is stopped already, and the resume
+// that a caller answers with ends the sleep. One that works is starting: its sleep gives up by itself in a moment.
 func (h *host) inspect(id string) (state, error) {
 	b := h.box(id)
 	b.mu.Lock()
 	settling := b.settled != nil
 	b.mu.Unlock()
 	r, err := h.visible(id)
-	if settling && r.state == running && r.working(time.Now()) {
-		return starting, err
+	if settling && r.state == running {
+		if r.working(time.Now()) {
+			return starting, err
+		}
+		return stopped, err
 	}
 	return r.state, err
 }
@@ -215,11 +210,14 @@ func (h *host) inspect(id string) (state, error) {
 // taken is the answer to a call that could not begin its start, because an earlier one still has the box. When that one
 // waits for room, there is no more for this one.
 func (h *host) taken(id string) (state, error) {
-	now, err := h.inspect(id)
-	if errors.Is(err, errGone) || err == nil && now == stopped {
+	r, err := h.visible(id)
+	if errors.Is(err, errGone) || err == nil && r.state == stopped {
 		return "", errNoMemory
 	}
-	return now, err
+	if err != nil {
+		return "", err
+	}
+	return h.inspect(id)
 }
 
 // create makes the sandbox, or finds the one an earlier call with this ID made. It answers when the sandbox is ready,
@@ -424,9 +422,14 @@ func (h *host) boot(ctx context.Context, b *box, p place, r record, vm json.RawM
 	return nil
 }
 
+// mayStart says what is wrong with this server as a whole, so that no sandbox may start.
+func (h *host) mayStart(ctx context.Context) error {
+	return errors.Join(h.config.checkKernel(), checkFirewall(ctx))
+}
+
 // launch starts an empty VM process on a place where none is left.
 func (h *host) launch(ctx context.Context, p place) error {
-	if err := errors.Join(h.config.checkKernel(), checkFirewall(ctx)); err != nil {
+	if err := h.mayStart(ctx); err != nil {
 		return err
 	}
 	if err := p.stopUnit(ctx); err != nil {

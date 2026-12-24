@@ -17,31 +17,39 @@ const SILENT =
 
 export const UNFINISHED: Failure = { code: 'unfinished', message: failureMessage('unfinished') };
 
+const isNotice = (entry: Entry) => entry.kind === 'notice' && entry.notice.source === SOURCE;
+
 /** What to tell the model of an answer that can't be its last word. Undefined for any other. */
 function gap(message: AssistantMessage): string | undefined {
-  if (toolCalls(message).length > 0) return undefined;
   if (message.stopReason === 'length') return CUT;
 
-  return isSilent(message) ? SILENT : undefined;
+  return toolCalls(message).length === 0 && isSilent(message) ? SILENT : undefined;
 }
 
-/** How often in a row the model was asked to go on, and sent nothing better since. */
+/** Whether an answer was cut off with calls in it. None of them ran, and their results tell the model why. */
+const isCutCall = (message: AssistantMessage) => message.stopReason === 'length' && toolCalls(message).length > 0;
+
+/** How often in a row the model was asked to go on, by a notice or by such results, and sent nothing better since. */
 function asked(entries: readonly Entry[]): number {
   const whole = entries.findLastIndex(
     (entry) => entry.kind === 'user' || (isAssistant(entry) && gap(entry.message) === undefined),
   );
 
-  return entries.slice(whole + 1).filter((entry) => entry.kind === 'notice' && entry.notice.source === SOURCE).length;
+  return entries.slice(whole + 1).filter((entry) => (isAssistant(entry) ? isCutCall(entry.message) : isNotice(entry)))
+    .length;
 }
 
 /**
  * How the run goes on after an answer: with a notice that asks the model for more, or not at all, because it was asked
- * often enough. Undefined for an answer that is whole. `entries` are the run's until then.
+ * often enough. Undefined when it needs no notice: the answer is whole, or the results of its calls say what is wrong.
+ * `entries` are the run's until then.
  */
 export function goOn(message: AssistantMessage, entries: () => readonly Entry[]): Notice | 'give up' | undefined {
   const text = gap(message);
 
   if (text === undefined) return undefined;
 
-  return asked(entries()) < MOST ? { text, source: SOURCE } : 'give up';
+  if (asked(entries()) >= MOST) return 'give up';
+
+  return isCutCall(message) ? undefined : { text, source: SOURCE };
 }

@@ -172,6 +172,33 @@ func TestAnImageIsUsedOnce(t *testing.T) {
 	}
 }
 
+// Without the firewall's rules nothing starts. That is no fault of a sandbox, so it keeps its memory for a later try.
+func TestAServerThatMayStartNoneUsesNoImage(t *testing.T) {
+	t.Setenv("PATH", "") // There is no nft.
+	h := &host{config: config{data: t.TempDir(), anyKernel: true}, store: testStore(t), boxes: map[string]*box{}}
+	now := time.Now()
+	_, err := h.store.insert(first, owner{"installation", "chat"}, false, now, 0, 0)
+	must(t, err)
+	must(t, h.store.setState(first, running))
+	image, err := h.store.newImage(first)
+	must(t, err)
+	if asleep, err := h.store.setAsleep(first, image, h.kernel, 1, asked, now); !asleep || err != nil {
+		t.Fatalf("not asleep: %v", err)
+	}
+	if to, err := h.resume(context.Background(), first, time.Minute); err == nil {
+		t.Errorf("it is %s", to)
+	}
+	if r, err := h.store.get(first); err != nil || r.state != stopped || r.nextImage != image {
+		t.Errorf("it is %s with image %d, not %d: %v", r.state, r.nextImage, image, err)
+	}
+	if _, err := h.create(context.Background(), second, owner{"installation", "chat"}); err == nil {
+		t.Error("made a sandbox")
+	}
+	if _, err := h.store.get(second); !errors.Is(err, errGone) {
+		t.Errorf("a sandbox that could not start is recorded: %v", err)
+	}
+}
+
 func TestNeededMemory(t *testing.T) {
 	const gb = 1 << 30
 	for _, test := range []struct {
@@ -242,10 +269,16 @@ func TestCallsAndSleepExcludeEachOther(t *testing.T) {
 	if _, _, err := h.use(first); !errors.Is(err, errPaused) {
 		t.Errorf("a call began during a sleep: %v", err)
 	}
+	if to, err := h.inspect(first); to != stopped || err != nil {
+		t.Errorf("a sandbox that falls asleep, and refuses calls, is %s: %v", to, err)
+	}
 	waiting, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 	// The sleeper holds the sandbox. A resume that can't wait any longer must not say that it runs.
 	must(t, b.acquire(context.Background()))
+	if to, err := h.create(waiting, first, owner{"installation", "chat"}); to != stopped || err != nil {
+		t.Errorf("made again while it falls asleep, it is %s: %v", to, err)
+	}
 	if to, err := h.resume(waiting, first, time.Minute); to != starting || err != nil {
 		t.Errorf("a frozen sandbox is %s: %v", to, err)
 	}

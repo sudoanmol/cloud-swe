@@ -84,6 +84,6 @@ func (s *source) cloneFrozen(ctx context.Context, to place) (bool, error) {
 	if _, err := frozen.Write([]byte{0}); err != nil {
 		return false, err
 	}
-	end, err := frozen.readAnswer()
+	end, err := frozen.readAnswer(maxAnswer)
 	return end.Held, err
 }

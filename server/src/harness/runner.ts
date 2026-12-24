@@ -7,7 +7,7 @@ import { Cause, Clock, Effect, Fiber } from 'effect';
 import { settled } from '../lib/concurrency.ts';
 import { logEvent, logFault } from '../lib/errors.ts';
 import type { SessionTrace } from '../telemetry.ts';
-import { cachedSummaryRequest, SUMMARY_TOKENS, summaryOf, summaryRequest } from './compactor.ts';
+import { cachedSummaryRequest, isSummary, SUMMARY_TOKENS, summaryOf, summaryRequest } from './compactor.ts';
 import { contextTokens, density, modelMessages, RESERVE_TOKENS, selectCut } from './context.ts';
 import { type CallRef, type Entry, isAssistant, isResult, type Notice, toolCalls, type ToolResult } from './entries.ts';
 import { failureFromDetail } from './failures.ts';
@@ -484,7 +484,7 @@ export class Runner {
     const isCut = message.stopReason === 'length';
     const isLast = calls.length === 0 || !(isCut || message.stopReason === 'toolUse');
     const next = goOn(message, () => transcript.entries(conversation, { after: first.placedEntryId ?? 0 }));
-    const isFinal = isLast && (next === undefined || next === 'give up');
+    const isFinal = next === 'give up' || (isLast && next === undefined);
 
     store.transaction(() => {
       if (first.retry.count > 0) inputs.setRetry(owner, 0);
@@ -502,6 +502,8 @@ export class Runner {
               call: { entryId, callId: id },
               result: cutOffResult(name),
             });
+      } else {
+        transcript.addUsage(message.usage);
       }
 
       if (next === 'give up') return inputs.settle(inputs.running(conversation), 'failed', UNFINISHED);
@@ -591,9 +593,7 @@ export class Runner {
         if (cached) {
           const message = await send(cached, { maxTokens: SUMMARY_TOKENS });
 
-          const isWhole = message.stopReason === 'stop' && summaryOf(message) !== undefined;
-
-          if (signal.aborted || isWhole || isRetryableAssistantError(message)) return message;
+          if (signal.aborted || isSummary(message) || isRetryableAssistantError(message)) return message;
           // It went on with the work, wrote too much or nothing, or was refused as too long, which costs nothing.
           transcript.addUsage(message.usage);
         }
