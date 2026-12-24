@@ -26,7 +26,7 @@ function isPrivateKey(pem: string): boolean {
 
 // Ideas for fewer turns and tokens, each tried on its own with the benchmark (scripts/eval.ts). One that helps becomes the
 // default and leaves this list; one that doesn't is deleted.
-const Idea = z.enum(['fold', 'scripts', 'warm']);
+const Idea = z.enum(['scripts']);
 
 const Env = z.object({
   // Where state.db, the image attachments and the owner's skills are kept.
@@ -104,7 +104,7 @@ const Env = z.object({
   OTEL_HARNESS_TAG: z.string().default('custom-v1'),
   // Whether traces hold messages, answers and tool output, with secrets taken out, or only numbers.
   OTEL_CAPTURE_CONTENT: z.stringbool().default(true),
-  // The benchmark task a server runs, and the idea it tries (scripts/eval.ts).
+  // The benchmark task a server runs, the name of what is being compared, and the ideas it tries (scripts/eval.ts).
   EVAL_TASK_ID: optional,
   EVAL_VARIANT: optional,
   HARNESS_TRY: z

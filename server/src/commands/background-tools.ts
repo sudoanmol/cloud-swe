@@ -76,16 +76,13 @@ export function backgroundTools(host: ToolHost) {
     },
   });
 
-  // Waiting longer would let the prompt cache run out, unless something keeps it warm.
-  const longest = host.env.HARNESS_TRY.includes('warm') ? MAX_WAIT_SECONDS : 240;
-
   const output = defineTool({
     name: 'bash_output',
     description: OUTPUT,
     parameters: z.object({
       id: idParameter.optional(),
       offset: z.int().min(0).optional().describe('Read from this byte of the output'),
-      wait: z.int().min(1).max(longest).optional().describe('Seconds to wait for the end'),
+      wait: z.int().min(1).max(MAX_WAIT_SECONDS).optional().describe('Seconds to wait for the end'),
     }),
     replay: 'safe',
     async execute(args, { ref, signal }) {
