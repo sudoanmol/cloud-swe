@@ -31,6 +31,12 @@ Two files on the server, owned by root with mode 600. systemd reads them; the se
 
 `MASTER_KEY` and `RESTIC_PASSWORD` are in no backup, so keep a copy of both in a password manager. After a change, restart: `ssh my-server sudo systemctl restart cloud-swe`. The GitHub App needs `<APP_URL>/v1/auth/callback/github` on its list of callback URLs.
 
+## Your own skills
+
+`deploy/skills.sh my-server` copies the skills in `~/.agents/skills` to the server, where every chat can use them. Run it again after a change: it also removes what you removed. `--exclude <name>` leaves one out. A skill is a folder with a `SKILL.md`; anything else there is skipped.
+
+Agents can read these files, so keep no secret in them.
+
 ## Backups
 
 `cloud-swe-backup.timer` runs `backup.py` every hour. It copies the database while the server runs, and sends the copy and the images to an encrypted restic repository. It keeps 48 hourly, 30 daily and 12 weekly backups, so a deleted chat is gone from the last of them after 12 weeks.
@@ -54,6 +60,8 @@ mv /root/restored/var/lib/cloud-swe/attachments /var/lib/cloud-swe/
 chown -R cloud-swe:cloud-swe /var/lib/cloud-swe
 systemctl start cloud-swe cloud-swe-backup.timer
 ```
+
+Your own skills aren't in the backup: run `deploy/skills.sh` again.
 
 With another `MASTER_KEY` than the one the backup was made under, the chats are all there, but every model key and environment has to be entered again.
 

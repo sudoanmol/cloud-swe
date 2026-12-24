@@ -6,6 +6,7 @@ import { runCommand } from '../commands/run.ts';
 import { ShellInput } from '../commands/supervisor.ts';
 import { decode } from '../db/state.ts';
 import { otherAccountNote } from '../environments/sync.ts';
+import { learnRepo } from '../guidance/repo-files.ts';
 import { callKey, type Diagnostic } from '../harness/entries.ts';
 import { keepLines } from '../harness/output.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
@@ -110,6 +111,8 @@ export function repoTools(host: ToolHost): Tool[] {
         };
       }
 
+      // Before the next answer, so the model starts on the repository with its instructions. Without them it goes on.
+      await learnRepo(host.store, sandbox, path).catch(() => undefined);
       const note = creditsCoAuthor(clone.command) ? '' : ' Nobody has signed in yet, so commits have no co-author.';
 
       return { output: `Cloned ${url} into ${path}.${note}\n${output}`.trim(), diagnostics };

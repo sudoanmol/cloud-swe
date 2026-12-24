@@ -8,7 +8,7 @@ import { logFault } from '../lib/errors.ts';
 import type { SessionTrace } from '../telemetry.ts';
 import { summaryOf, summaryRequest } from './compactor.ts';
 import { contextTokens, modelMessages, RESERVE_TOKENS, selectCut } from './context.ts';
-import { type CallRef, type Entry, isAssistant, isResult, toolCalls, type ToolResult } from './entries.ts';
+import { type CallRef, type Entry, isAssistant, isResult, type Notice, toolCalls, type ToolResult } from './entries.ts';
 import { failureFromDetail } from './failures.ts';
 import type { Compaction, Failure, Input, Inputs, RetryOwner } from './inputs.ts';
 import type { Live } from './live.ts';
@@ -35,6 +35,8 @@ export type RunnerHost = {
   models: Pick<Models, 'getModel' | 'streamSimple'>;
   tools: () => readonly Tool[];
   systemPrompt: () => string;
+  /** What the model should know before its next answer and isn't told yet, given what it has. */
+  notices: (conversation: number, context: readonly Entry[]) => Notice[];
   /** Moves the images in a result out of it, leaving a reference to each. */
   keepImages: (result: ToolResult) => Promise<ToolResult>;
   trace: SessionTrace;
@@ -331,14 +333,18 @@ export class Runner {
     return true;
   }
 
-  /** What the next answer is asked over, with the steers that are due. */
+  /** What the next answer is asked over, with the steers and the notices that are due. */
   #context(conversation: number): Entry[] {
-    const { store, inputs, transcript } = this.#host;
+    const { store, inputs, transcript, notices } = this.#host;
 
     return store.transaction(() => {
       inputs.placeSteers(conversation);
+      const context = transcript.context(conversation);
+      const added = notices(conversation, context).map((notice) =>
+        transcript.append(conversation, { kind: 'notice', notice }),
+      );
 
-      return transcript.context(conversation);
+      return [...context, ...added];
     });
   }
 

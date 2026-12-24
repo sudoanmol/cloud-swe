@@ -61,6 +61,8 @@ nonisolated struct ToolSummary: Hashable, Sendable {
             self.init(.webRead, "globe", "Read", "Reading", tool.firstURL)
         case "codemode":
             self.init(.script, "curlybraces", "Ran a script", "Running a script")
+        case "skill":
+            self.init(.other, "book", "Used the skill", "Loading the skill", tool.argument("name"))
         case "git":
             self.init(.other, "arrow.triangle.branch", "Used Git", "Using Git")
         case "environment", "set_environment_variable", "request_network_secret":

@@ -25,7 +25,7 @@ function isPrivateKey(pem: string): boolean {
 }
 
 const Env = z.object({
-  // Where state.db and the image attachments are kept.
+  // Where state.db, the image attachments and the owner's skills are kept.
   DATA_DIR: required,
   // Encrypts every stored key and secret (db/vault.ts). Losing it means entering them all again.
   MASTER_KEY: MasterKey,

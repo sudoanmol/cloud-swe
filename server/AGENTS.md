@@ -15,6 +15,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 | `harness/`      | The agent's loop, its transcript and queue, and what every tool shares       |
 | `environments/` | Variables, network secrets, and putting both into a sandbox                  |
 | `commands/`     | Running a command, reading it, stopping it, background commands              |
+| `guidance/`     | `AGENTS.md` files and skills: what the agent is told as it goes              |
 | `git/`          | Cloning, a chat's repositories                                               |
 | `files/`        | The app's file and changes views                                             |
 | `images/`       | Uploads, tool images, what the model gets                                    |

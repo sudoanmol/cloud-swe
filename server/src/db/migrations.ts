@@ -34,7 +34,7 @@ export const MIGRATIONS = [
   ) STRICT, WITHOUT ROWID;
 
   -- activity is what the chat list shows, kept here so that listing reads one row a chat. usage_json is what the chat has
-  -- spent. home_repo is the repository picked when the chat was made.
+  -- spent. guidance is what its repositories tell the agent. home_repo is the repository picked when the chat was made.
   -- awake is set while the harness may have work, so a restart goes on with it. pending_notice is server-written context
   -- the next message carries to the model. sandbox_sync is what was last applied to the chat's sandbox. The parent, role,
   -- depth and push_allowed are for a chat another made.
@@ -46,6 +46,7 @@ export const MIGRATIONS = [
     push_allowed INTEGER NOT NULL DEFAULT 1,
     record TEXT NOT NULL,
     repos TEXT NOT NULL,
+    guidance TEXT,
     home_repo TEXT,
     activity TEXT NOT NULL,
     usage_json TEXT NOT NULL,

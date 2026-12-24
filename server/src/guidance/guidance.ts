@@ -1,0 +1,308 @@
+import { posix } from 'node:path';
+
+import { type Entry, type Instructions, isAssistant, isResult, type Notice, toolCalls } from '../harness/entries.ts';
+import type { Skill, StoredRepo } from '../harness/session-store.ts';
+import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
+import type { Tool } from '../harness/tools.ts';
+import { sandboxPath } from '../sandboxes/index.ts';
+import { OwnSkills } from './own-skills.ts';
+import { learnRepo, readInstructions, readRepoSkill, repoSkillFolder } from './repo-files.ts';
+
+// The nested `AGENTS.md` files one call may bring along.
+const CALL_BYTES = 64 * 1024;
+
+// The list of skills, all of it.
+const LIST_BYTES = 12 * 1024;
+
+/** The most the model gets of one `SKILL.md`. */
+export const SKILL_BYTES = 64 * 1024;
+
+const LIST_INTRO =
+  'Skills are instructions for a kind of task. When a task fits one, load it with the `skill` tool before you start.';
+
+type Host = Pick<ToolHost, 'env' | 'store' | 'transcript' | 'workspaces'>;
+export type FoundSkill = { name: string } & ({ text: string } | { repo: string });
+
+const lineOf = ({ name, description }: Skill) => `- ${name}: ${description}`;
+const sizeOf = (lines: readonly string[]) => Buffer.byteLength(lines.join('\n'));
+
+/** The list within `room`: the longest descriptions are cut first, all to one length. */
+function skillLines(skills: readonly Skill[], room: number): string[] {
+  const whole = skills.map(lineOf);
+
+  if (sizeOf(whole) <= room) return whole;
+  const cut = (length: number) =>
+    skills.map((skill) =>
+      lineOf(
+        skill.description.length <= length
+          ? skill
+          : { ...skill, description: `${skill.description.slice(0, length)}…` },
+      ),
+    );
+
+  let length = Math.max(...skills.map(({ description }) => description.length));
+  while (length > 0 && sizeOf(cut(length)) > room) length -= 10;
+
+  return [...cut(Math.max(0, length)), 'Some descriptions are cut short here.'];
+}
+
+const instructionsIn = (entry: Entry): Instructions => {
+  if (entry.kind === 'notice') return entry.notice.instructions ?? [];
+
+  return isResult(entry) ? (entry.result.instructions ?? []) : [];
+};
+
+/**
+ * What a chat's agent is told beyond its system prompt: the `AGENTS.md` files of its repositories, and which skills
+ * there are. It goes at the end of the transcript, never into the system prompt, so the model's cache holds. What the agent has
+ * already is read from the transcript itself, so after a summary or a rewind it gets again what it lost.
+ */
+export class Guidance {
+  readonly #host: Host;
+  readonly #own: OwnSkills;
+  // The files the agent has or is about to get, or that aren't there, in this conversation since its last summary.
+  #known = { since: '', files: new Set<string>() };
+
+  constructor(host: Host) {
+    this.#host = host;
+    this.#own = new OwnSkills(host.env.DATA_DIR);
+  }
+
+  #filesKnown(conversation: number, context?: readonly Entry[]): Set<string> {
+    const { transcript } = this.#host;
+    const since = `${conversation}:${transcript.newest(conversation, 'compaction')?.id ?? 0}`;
+
+    if (since !== this.#known.since) {
+      const entries = context ?? transcript.context(conversation);
+      this.#known = { since, files: new Set(entries.flatMap(instructionsIn).map(({ path }) => path)) };
+    }
+
+    return this.#known.files;
+  }
+
+  /** Every skill the chat has. One of the owner's hides a repository's of the same name. */
+  #skills(): Skill[] {
+    const own = this.#own.list();
+    const { repos } = this.#host.store.repos();
+    const guidance = this.#host.store.guidance();
+    const found = [...own, ...repos.flatMap(({ path }) => guidance[path]?.skills ?? [])];
+
+    return found.filter(({ name }, index) => found.findIndex((other) => other.name === name) === index);
+  }
+
+  /** What the agent lacks before its next answer, given what it has. */
+  due(conversation: number, context: readonly Entry[]): Notice[] {
+    return [...this.#instructionsDue(conversation, context), ...this.#skillsDue(conversation, context)];
+  }
+
+  #instructionsDue(conversation: number, context: readonly Entry[]): Notice[] {
+    const { store } = this.#host;
+    const { baseUrl, repos } = store.repos();
+    const base = repos.find(({ url }) => url === baseUrl);
+    const text = base && store.guidance()[base.path]?.instructions;
+
+    if (!text) return [];
+    const path = posix.join(base.path, 'AGENTS.md');
+    const known = this.#filesKnown(conversation, context);
+
+    if (known.has(path)) return [];
+    known.add(path);
+
+    return [{ source: 'instructions', text: '', instructions: [{ path, text }] }];
+  }
+
+  #skillsDue(conversation: number, context: readonly Entry[]): Notice[] {
+    const shown = context.flatMap((entry) => (entry.kind === 'notice' && entry.notice.skills ? [entry.notice] : []));
+    const names = new Set(shown.flatMap(({ skills }) => skills));
+    const missing = this.#skills().filter(({ name, listed }) => listed && !names.has(name));
+
+    if (missing.length === 0) return [];
+    const isAfterSummary = context[0]?.kind === 'compaction';
+    const loaded = isAfterSummary ? this.#loaded(conversation).filter((name) => !names.has(name)) : [];
+
+    const lines = [
+      LIST_INTRO,
+      ...skillLines(missing, LIST_BYTES - sizeOf(shown.map(({ text }) => text)) - 500),
+      ...(loaded.length > 0
+        ? [`Loaded before the summary, so load again what you still need: ${loaded.join(', ')}.`]
+        : []),
+    ];
+
+    return [
+      {
+        source: 'skills',
+        text: `<skills>\n${lines.join('\n')}\n</skills>`,
+        skills: missing.map(({ name }) => name),
+      },
+    ];
+  }
+
+  /** The skills the agent has loaded in this conversation. */
+  #loaded(conversation: number): string[] {
+    const names = this.#host.transcript
+      .entries(conversation)
+      .filter(isAssistant)
+      .flatMap(({ message }) => toolCalls(message))
+      .flatMap(({ name, arguments: args }) => (name === 'skill' && typeof args.name === 'string' ? [args.name] : []));
+
+    return [...new Set(names)];
+  }
+
+  /**
+   * The skill a name stands for. One that isn't listed is found only when a message of the person's starts with `/` and
+   * its name. A repository nobody has looked at yet is looked at first.
+   */
+  async skill(name: string, conversation: number, signal: AbortSignal): Promise<FoundSkill | undefined> {
+    const { store, transcript } = this.#host;
+    const text = this.#own.text(name);
+
+    if (text === undefined)
+      for (const { path } of this.#unknownRepos())
+        await learnRepo(store, await toolWorkspace(this.#host, signal), path).catch(() => undefined);
+
+    const known = this.#skills().find((skill) => skill.name === name);
+
+    const isAsked = () =>
+      transcript
+        .entries(conversation)
+        .some((entry) => entry.kind === 'user' && entry.user.text.trimStart().split(/\s/, 1)[0] === `/${name}`);
+
+    if (!known || !(known.listed || isAsked())) return undefined;
+    if (text !== undefined) return { name, text };
+    const guidance = store.guidance();
+    const repo = store.repos().repos.find(({ path }) => guidance[path]?.skills.some((skill) => skill.name === name));
+
+    return repo && { name, repo: repo.path };
+  }
+
+  names(): string[] {
+    return this.#skills()
+      .filter(({ listed }) => listed)
+      .map(({ name }) => name);
+  }
+
+  /** A skill's text, and where its other files are in the sandbox. One that is only text needs no sandbox. */
+  async load(skill: FoundSkill, signal: AbortSignal): Promise<{ text: string; folder?: string } | undefined> {
+    const { name } = skill;
+
+    if ('text' in skill) {
+      const { text } = skill;
+      if (!this.#own.hasFiles(name)) return { text };
+
+      return { text, folder: await this.#own.copy(name, await toolWorkspace(this.#host, signal), signal) };
+    }
+
+    const text = await readRepoSkill(await toolWorkspace(this.#host, signal), skill.repo, name, SKILL_BYTES);
+
+    return text === undefined ? undefined : { text, folder: repoSkillFolder(skill.repo, name) };
+  }
+
+  /** Repositories whose clone has ended, or was never a tool call's, and that weren't looked at yet. */
+  #unknownRepos(): StoredRepo[] {
+    const { store } = this.#host;
+    const guidance = store.guidance();
+
+    return store.repos().repos.filter(({ path, cloning }) => cloning === undefined && !guidance[path]);
+  }
+
+  /**
+   * `tool`, whose result also brings the `AGENTS.md` files that apply to the file it touches and are new to the agent. One
+   * that touches no file only has a repository looked at that nobody has looked at yet.
+   */
+  guided(tool: Tool): Tool {
+    return {
+      ...tool,
+      run: async (asked, call) => {
+        const { path, offset, limit } = asked.arguments;
+        const isWhole = tool.name === 'write' || (tool.name === 'read' && offset === undefined && limit === undefined);
+        const claim = this.#claim(typeof path === 'string' ? path : '', isWhole, call.conversationId, call.signal);
+
+        try {
+          const output = await tool.run(asked, call);
+          const instructions = await claim.found;
+
+          return instructions.length > 0 ? { ...output, instructions } : output;
+        } catch (error) {
+          await claim.found;
+          claim.release();
+          throw error;
+        }
+      },
+    };
+  }
+
+  /**
+   * Looks for the files that apply to `target` and the agent doesn't have. They are taken as known at once, so that two
+   * calls side by side don't both bring them, until `release` says that the agent won't get them.
+   */
+  #claim(target: string, isWhole: boolean, conversation: number, signal: AbortSignal) {
+    const claimed: string[] = [];
+    const known = this.#filesKnown(conversation);
+
+    const release = (paths: readonly string[] = claimed) => {
+      for (const path of paths) known.delete(path);
+    };
+
+    const find = async (): Promise<Instructions> => {
+      const { store } = this.#host;
+      const { repos } = store.repos();
+
+      if (repos.length === 0) return [];
+      const sandbox = await toolWorkspace(this.#host, signal);
+
+      // The server stopped before it could look at the first clone.
+      for (const { path } of this.#unknownRepos()) void learnRepo(store, sandbox, path).catch(() => undefined);
+      const root = await sandbox.root();
+      const file = posix.relative(root, sandboxPath(root, target));
+
+      const repo = repos
+        .filter(({ path }) => file.startsWith(`${path}/`))
+        .toSorted((a, b) => b.path.length - a.path.length)[0];
+
+      if (!repo) return [];
+      const isOwn = isWhole && posix.basename(file) === 'AGENTS.md' && !known.has(file);
+
+      if (isOwn) {
+        known.add(file);
+        claimed.push(file);
+      }
+
+      const folders: string[] = [];
+
+      for (let folder = posix.dirname(file); ; folder = posix.dirname(folder)) {
+        if (!known.has(posix.join(folder, 'AGENTS.md'))) folders.push(folder);
+        if (folder === repo.path) break;
+      }
+
+      const files = folders.map((folder) => posix.join(folder, 'AGENTS.md'));
+
+      for (const path of files) known.add(path);
+      claimed.push(...files);
+      const own = isOwn ? [{ path: file }] : [];
+
+      if (files.length === 0) return own;
+
+      const found = await readInstructions(
+        sandbox,
+        repo.path,
+        folders.map((folder) => posix.relative(repo.path, folder)),
+      );
+
+      // The nearest first, while they fit. The others come with a later call.
+      let room = CALL_BYTES;
+      const fits = found.map(({ file: path, text }) => ({ path: posix.join(repo.path, path), text }));
+      const taken = fits.filter(({ text }) => (room -= Buffer.byteLength(text)) >= 0);
+      release(fits.filter((each) => !taken.includes(each)).map(({ path }) => path));
+
+      return [...own, ...taken.toReversed()];
+    };
+
+    const found = find().catch((): Instructions => {
+      release();
+
+      return [];
+    });
+
+    return { found, release };
+  }
+}

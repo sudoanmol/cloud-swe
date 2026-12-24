@@ -14,7 +14,7 @@ Bun process on 127.0.0.1:8787, run by systemd
   hourly sweep                                    services.ts
       |
       v
-DATA_DIR: state.db, attachments/
+DATA_DIR: state.db, attachments/, skills/
 ```
 
 ## What is stored where
@@ -79,6 +79,16 @@ created -> running <-> paused -> deleted
 - **An overloaded model** is asked again up to 30 times over about 26 minutes. The count and the next try are saved, so a restart goes on with them. Any answer sets the count back. A billing error fails at once.
 - **A long conversation** is summarized before the request that would not fit, or after the provider refuses one as too long. The newest 20,000 tokens or so stay as they are.
 - **What is still being written or run** is only in memory (`live.ts`). The app sees it beside the transcript.
+
+## What the agent is told
+
+The system prompt is the same all through a chat, so the model's cache holds. What the agent learns on the way is added at the end of the transcript, as a `notice` or with a tool's result (`server/src/guidance/`):
+
+- **`AGENTS.md`:** the one at the top of the base repository once its clone is there, and those of deeper folders with the first file tool that touches a file under them. At most 32 KB of each. The first answer never waits for them.
+- **Skills:** a list of names and when to use each, at most 12 KB. The `skill` tool loads the text of one. They come from `.agents/skills` of the chat's repositories, and from the owner's own, which [`deploy/skills.sh`](../deploy/skills.sh) copies to `<DATA_DIR>/skills`. The owner's wins a name. One that is only text needs no sandbox; the other files of one are copied into the sandbox, and only there do its scripts run.
+- **`/name`** at the start of a message loads that skill. It is the only way to one with `disable-model-invocation: true`, which isn't listed.
+
+What the agent has already is read from the transcript, so after a summary or a rewind it is given again what it lost.
 
 ## Messages
 

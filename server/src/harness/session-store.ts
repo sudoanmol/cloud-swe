@@ -45,6 +45,19 @@ const StoredRepos = z.object({ baseUrl: z.string().nullable(), repos: z.array(St
 
 export type StoredRepos = z.infer<typeof StoredRepos>;
 
+/** A skill as the model's list shows it. An unlisted one is loaded only when the person asks for it by name. */
+const Skill = z.object({ name: z.string(), description: z.string(), listed: z.boolean() });
+
+export type Skill = z.infer<typeof Skill>;
+
+/** What a repository tells the agent: the `AGENTS.md` at its top, and its skills. */
+const RepoGuidance = z.object({ instructions: z.string().optional(), skills: z.array(Skill) });
+
+export type RepoGuidance = z.infer<typeof RepoGuidance>;
+
+// By the repository's path.
+const Guidance = z.record(z.string(), RepoGuidance);
+
 // What the list shows of a session beyond its own record: the state of its run, how many requests wait on the user, the
 // start of its newest message and the time of its last activity. `run` is a `Session['run']`.
 export const StoredActivity = z.object({
@@ -96,7 +109,7 @@ export const RewindOperation = z.object({
 
 export type RewindOperation = z.infer<typeof RewindOperation>;
 type OperationKind = 'cancel' | 'rewind';
-type Column = 'record' | 'repos' | 'activity' | 'sandbox_sync' | 'pending_notice';
+type Column = 'record' | 'repos' | 'guidance' | 'activity' | 'sandbox_sync' | 'pending_notice';
 
 /** The session archived, keeping the first time on a repeat, or unarchived. */
 const withArchive = (session: StoredSession, archived: boolean): StoredSession => ({
@@ -203,6 +216,15 @@ export class SessionStore {
 
   saveRepos(repos: StoredRepos) {
     this.setColumn('repos', encode(StoredRepos, repos));
+  }
+
+  /** What each cloned repository tells the agent, by its path. One that wasn't looked at yet is missing. */
+  guidance(): Record<string, RepoGuidance> {
+    return decode(Guidance, this.column('guidance') ?? '{}');
+  }
+
+  saveGuidance(repo: string, guidance: RepoGuidance) {
+    this.transaction(() => this.setColumn('guidance', encode(Guidance, { ...this.guidance(), [repo]: guidance })));
   }
 
   /** What the list row shows, as sessions/projection.ts last saved it. */

@@ -201,7 +201,7 @@ export class SessionController {
 
   /** Sets up the session's new sandbox before anything else uses it: the clone of its repository is under way. */
   async prepareSandbox({ request: { repo } }: SessionCreation, sandbox: Sandbox): Promise<void> {
-    if (repo) await startInitialClone(this.host, sandbox, repo);
+    if (repo) await startInitialClone(this.host, sandbox, repo, this.closing.signal);
   }
 
   session(): Promise<Result<Session>> {

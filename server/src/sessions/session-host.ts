@@ -3,6 +3,7 @@ import { commandReconciler } from '../commands/interrupt.ts';
 import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { secretValues } from '../environments/environments.ts';
+import { Guidance } from '../guidance/guidance.ts';
 import { Inputs } from '../harness/inputs.ts';
 import { Live } from '../harness/live.ts';
 import { Runner } from '../harness/runner.ts';
@@ -54,7 +55,8 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void):
   const models = sessionModels(credentials, (attachment) => attachments.modelImage(attachment), trace);
   const reconciler = commandReconciler(env, () => tools, changed);
   const tools: ToolHost = { env, store, transcript, workspaces, credentials, reconciler };
-  const own = toolsOf(tools);
+  const guidance = new Guidance(tools);
+  const own = toolsOf(tools, guidance);
 
   const runner = new Runner({
     store,
@@ -64,6 +66,7 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void):
     models,
     tools: () => own,
     systemPrompt: () => systemPrompt(store),
+    notices: (conversation, context) => guidance.due(conversation, context),
     keepImages: keepImages(attachments),
     trace,
     changed,

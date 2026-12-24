@@ -12,6 +12,7 @@ const FOLDERS = [
   'harness',
   'environments',
   'commands',
+  'guidance',
   'git',
   'files',
   'images',

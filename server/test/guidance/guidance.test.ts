@@ -1,0 +1,317 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+
+import { z } from 'zod';
+
+import { Guidance } from '../../src/guidance/guidance.ts';
+import { learnRepo } from '../../src/guidance/repo-files.ts';
+import { type Entry, modelMessage } from '../../src/harness/entries.ts';
+import { defineTool, runCall, type ToolCallContext } from '../../src/harness/tools.ts';
+import type { Sandbox } from '../../src/sandboxes/index.ts';
+import { skillTool } from '../../src/tools/skill.ts';
+import { baseRepo, storedSession, transcriptOf } from '../support/fakes.ts';
+import { waitFor } from '../support/rig.ts';
+
+const REPO = 'https://github.com/octo/app';
+
+type Touch = { tool?: string; offset?: number; fails?: boolean };
+
+const skillFile = (name: string, description: string, more = '') =>
+  `---\nname: ${name}\ndescription: ${description}\n${more}---\n\nHow to ${name}.\n`;
+
+const write = async (root: string, files: Record<string, string>) => {
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), content);
+  }
+};
+
+/** A chat's guidance over folders of this machine: `sandbox` and `own` are the files there and the owner's skills. */
+async function guidanceRig(files: Record<string, string>, own: Record<string, string> = {}) {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'guidance-')));
+  const [root, data] = [join(home, 'sandbox'), join(home, 'data')];
+  await mkdir(root);
+  await write(root, files);
+  await write(join(data, 'skills'), own);
+  const store = storedSession();
+  store.saveRepos(baseRepo(REPO, 'app'));
+  const transcript = transcriptOf(store);
+  const { conversationId } = store.requireSession();
+  // How often the sandbox was needed.
+  let used = 0;
+
+  const sandbox = {
+    root: async () => root,
+    exec: async (command: string) => {
+      used++;
+
+      try {
+        return { exitCode: 0, stdout: execFileSync('bash', ['-c', command], { cwd: root, encoding: 'utf8' }) };
+      } catch {
+        return { exitCode: 1, stdout: '' };
+      }
+    },
+    mkdir: (path: string) => mkdir(path, { recursive: true }),
+    write: (path: string, content: string) => writeFile(path, content),
+  } as unknown as Sandbox;
+
+  const host = {
+    env: { DATA_DIR: data },
+    store,
+    transcript,
+    workspaces: { binding: async () => sandbox },
+  } as unknown as ConstructorParameters<typeof Guidance>[0];
+
+  let guidance = new Guidance(host);
+
+  const call = (): ToolCallContext => ({
+    ref: { entryId: 1, callId: crypto.randomUUID() },
+    conversationId,
+    runId: 'run',
+    operationId: 'operation',
+    signal: new AbortController().signal,
+    progress: () => {},
+  });
+
+  /** Uses a file tool, saves its result and says which instructions came with it: those it showed itself in brackets. */
+  async function touch(path: string, { tool = 'edit', offset, fails = false }: Touch = {}) {
+    const context = call();
+
+    const fileTool = defineTool({
+      name: tool,
+      description: tool,
+      parameters: z.object({ path: z.string(), offset: z.int().optional() }),
+      execute() {
+        if (fails) throw new Error('No such file');
+
+        return { output: 'done' };
+      },
+    });
+
+    const args = { path, ...(offset !== undefined && { offset }) };
+    const asked = { type: 'toolCall' as const, id: context.ref.callId, name: tool, arguments: args };
+    const result = await runCall(guidance.guided(fileTool), asked, context);
+    transcript.append(conversationId, { kind: 'tool_result', call: context.ref, result });
+
+    return (result.instructions ?? []).map(({ path: file, text }) => (text === undefined ? `(${file})` : file));
+  }
+
+  return {
+    root,
+    store,
+    transcript,
+    conversationId,
+    used: () => used,
+    learn: () => learnRepo(store, sandbox, 'app'),
+    /** What the runner does before each request: adds the notices that are due, and gives their texts. */
+    due: () =>
+      guidance.due(conversationId, transcript.context(conversationId)).map((notice) => {
+        const entry = transcript.append(conversationId, { kind: 'notice', notice });
+
+        return String(modelMessage(entry)?.content);
+      }),
+    says: (text: string): Entry =>
+      transcript.append(conversationId, { kind: 'user', user: { text, attachments: [], steered: false } }),
+    touch,
+    skill: async (name: string) => {
+      const context = call();
+      const asked = { type: 'toolCall' as const, id: context.ref.callId, name: 'skill', arguments: { name } };
+      const { content, isError } = await runCall(skillTool(guidance), asked, context);
+
+      return { isError, text: content.map((block) => (block.type === 'text' ? block.text : '')).join('') };
+    },
+    summarize: (firstKept: number) =>
+      transcript.append(conversationId, {
+        kind: 'compaction',
+        compaction: { summary: 'Earlier work.', firstKept, reason: 'manual' },
+        usage: {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+      }),
+    /** Another server takes over. */
+    restart: () => void (guidance = new Guidance(host)),
+    async [Symbol.asyncDispose]() {
+      store.db.close();
+      await rm(home, { recursive: true, force: true });
+    },
+  };
+}
+
+test("a repository's AGENTS.md reaches the agent once, and again after a summary", async () => {
+  await using rig = await guidanceRig({ 'app/AGENTS.md': 'Use tabs.' });
+  assert.deepEqual(rig.due(), [], 'nothing is due before the clone');
+  await rig.learn();
+  assert.deepEqual(rig.due(), ['<project_instructions path="app/AGENTS.md">\nUse tabs.\n</project_instructions>']);
+  assert.deepEqual(rig.due(), []);
+  rig.restart();
+  assert.deepEqual(rig.due(), []);
+  rig.summarize(rig.says('Go on').id);
+  assert.match(rig.due().join('\n'), /Use tabs/);
+});
+
+test('a file tool brings the instructions of the folders it is in, each only once', async () => {
+  await using rig = await guidanceRig({
+    'app/AGENTS.md': 'Top.',
+    'app/server/AGENTS.md': 'Server.',
+    'app/server/src/db/AGENTS.md': 'Database.',
+    'app/server/src/db/state.ts': '',
+    'other/AGENTS.md': 'No repository of this chat.',
+  });
+  await rig.learn();
+  rig.due();
+
+  assert.deepEqual(await rig.touch('other/file.ts'), []);
+  assert.deepEqual(await rig.touch('app/README'), []);
+  assert.deepEqual(await rig.touch('app/server/src/db/state.ts', { fails: true }), []);
+  // Side by side, one of them brings a file. The one that failed before took nothing.
+  const both = await Promise.all([
+    rig.touch('app/server/src/db/state.ts'),
+    rig.touch(join(rig.root, 'app/server/x.ts')),
+  ]);
+  assert.deepEqual(both.flat().sort(), ['app/server/AGENTS.md', 'app/server/src/db/AGENTS.md']);
+  const before = rig.used();
+  assert.deepEqual(await rig.touch('app/server/src/db/other.ts'), []);
+  assert.equal(rig.used(), before, 'folders that were looked at cost nothing');
+
+  rig.restart();
+  assert.deepEqual(await rig.touch('app/server/src/db/state.ts'), []);
+  rig.summarize(rig.says('Go on').id);
+  assert.deepEqual(await rig.touch('app/server/x.ts'), ['app/AGENTS.md', 'app/server/AGENTS.md']);
+});
+
+test('an instruction file the agent reads whole or writes itself is not given to it twice', async () => {
+  await using rig = await guidanceRig({ 'app/a/AGENTS.md': 'A.', 'app/b/AGENTS.md': 'B.' });
+
+  assert.deepEqual(await rig.touch('app/a/AGENTS.md', { tool: 'read' }), ['(app/a/AGENTS.md)']);
+  assert.deepEqual(await rig.touch('app/a/x.ts'), []);
+  assert.deepEqual(await rig.touch('app/b/AGENTS.md', { tool: 'read', offset: 5 }), ['app/b/AGENTS.md']);
+  assert.deepEqual(await rig.touch('app/c/AGENTS.md', { tool: 'write' }), ['(app/c/AGENTS.md)']);
+});
+
+test('instructions stay inside their repository and within their size', async () => {
+  await using rig = await guidanceRig({
+    'secret.md': 'Outside.',
+    'app/big/AGENTS.md': `${'x'.repeat(40_000)}`,
+    'app/linked/x': '',
+    'app/inside/x': '',
+  });
+  await symlink('../../secret.md', join(rig.root, 'app/linked/AGENTS.md'));
+  await symlink('../big/AGENTS.md', join(rig.root, 'app/inside/AGENTS.md'));
+
+  assert.deepEqual(await rig.touch('app/linked/x'), []);
+  assert.deepEqual(await rig.touch('app/inside/x'), ['app/inside/AGENTS.md']);
+  const last = rig.transcript.newest(rig.conversationId, 'tool_result');
+  const [given] = last?.kind === 'tool_result' ? (last.result.instructions ?? []) : [];
+  assert.match(given?.text ?? '', /^x{32768}\n\[Cut at 32 KB/);
+});
+
+test('the list has the skills of the owner and the repository, and the owner wins a name', async () => {
+  await using rig = await guidanceRig(
+    {
+      'app/.agents/skills/deploy/SKILL.md': skillFile('deploy', 'Ship it: carefully'),
+      'app/.agents/skills/review/SKILL.md': skillFile('review', 'The one of the repository'),
+      'app/.agents/skills/no-head/SKILL.md': 'Only text',
+    },
+    {
+      'review/SKILL.md': skillFile('review', "The owner's: always"),
+      'hidden/SKILL.md': skillFile('hidden', 'Never listed', 'disable-model-invocation: true\n'),
+    },
+  );
+
+  const [first = ''] = rig.due();
+  assert.match(first, /- review: The owner's: always/);
+  assert.doesNotMatch(first, /hidden|deploy/);
+  await rig.learn();
+  const [second = ''] = rig.due();
+  assert.match(second, /- deploy: Ship it: carefully/);
+  assert.doesNotMatch(second, /review|no-head/);
+  assert.deepEqual(rig.due(), []);
+});
+
+test('a skill that is only text needs no sandbox, and its text is never cut like other output', async () => {
+  const long = `${skillFile('long', 'Long')}${'line\n'.repeat(11_000)}THE END`;
+  await using rig = await guidanceRig({}, { 'long/SKILL.md': long });
+  const { text, isError } = await rig.skill('long');
+  assert.equal(isError, false);
+  assert.match(text, /THE END\n<\/skill>$/);
+  assert.equal(rig.used(), 0);
+});
+
+test('the other files of a skill are put in the sandbox, outside the repositories', async () => {
+  await using rig = await guidanceRig(
+    { 'app/.agents/skills/local/SKILL.md': skillFile('local', 'In the repository') },
+    { 'chart/SKILL.md': skillFile('chart', 'Draws'), 'chart/scripts/draw.sh': 'echo drawn' },
+  );
+
+  // Again with an older copy there.
+  for (let times = 0; times < 2; times++) {
+    const { text } = await rig.skill('chart');
+    const folder = /folder="([^"]+)"/.exec(text)?.[1] ?? '';
+    assert.equal(folder, join(rig.root, '.cloud-swe/skills/chart'));
+    assert.equal(execFileSync('sh', [join(folder, 'scripts/draw.sh')], { encoding: 'utf8' }), 'drawn\n');
+  }
+
+  // Asked for before anyone looked at the repository.
+  const { text } = await rig.skill('local');
+  assert.match(text, /folder="app\/\.agents\/skills\/local"/);
+  assert.match(text, /How to local/);
+});
+
+test('an unlisted skill is loaded only when the person asks for it, and no name leaves the folder', async () => {
+  await using rig = await guidanceRig(
+    {},
+    { 'hidden/SKILL.md': skillFile('hidden', 'Never listed', 'disable-model-invocation: true\n'), 'SKILL.md': 'x' },
+  );
+
+  assert.equal((await rig.skill('hidden')).isError, true);
+  assert.equal((await rig.skill('..')).isError, true);
+  assert.equal((await rig.skill('hidden/../hidden')).isError, true);
+  rig.says('Use hidden or /hidden');
+  assert.equal((await rig.skill('hidden')).isError, true);
+  rig.says('/hidden the thing');
+  assert.match((await rig.skill('hidden')).text, /How to hidden/);
+});
+
+test('a repository with far too many skills gets the first hundred listed', async () => {
+  const name = (index: number) => `skill-${String(index).padStart(3, '0')}`;
+  const files = Array.from({ length: 150 }, (_, index) => [
+    `app/.agents/skills/${name(index)}/SKILL.md`,
+    skillFile(name(index), 'long '.repeat(50)),
+  ]);
+  await using rig = await guidanceRig(Object.fromEntries(files));
+  await rig.learn();
+  const [list = ''] = rig.due();
+
+  assert.ok(Buffer.byteLength(list) <= 12 * 1024, String(Buffer.byteLength(list)));
+  assert.ok(list.includes(name(99)) && !list.includes(name(100)));
+});
+
+test('a repository nobody could look at is looked at by the next tool, whatever it touches', async () => {
+  await using rig = await guidanceRig({ 'app/AGENTS.md': 'Be brief.' });
+  await rig.touch('', { tool: 'bash' });
+  await waitFor(rig.due, (told) => told.some((text) => text.includes('Be brief.')));
+});
+
+test('a list that is too long keeps every name and says that it was cut', async () => {
+  const names = Array.from({ length: 40 }, (_, index) => `skill-${index}`);
+  const own = names.map((name, index) => [
+    `${name}/SKILL.md`,
+    skillFile(name, index === 0 ? 'Short' : 'long '.repeat(150)),
+  ]);
+  await using rig = await guidanceRig({}, Object.fromEntries(own));
+  const [list = ''] = rig.due();
+
+  assert.ok(Buffer.byteLength(list) <= 12 * 1024, String(Buffer.byteLength(list)));
+  for (const name of names) assert.ok(list.includes(`- ${name}: `));
+  assert.match(list, /- skill-0: Short\n/);
+  assert.match(list, /cut short/);
+});

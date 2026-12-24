@@ -8,6 +8,7 @@ export const TOOL_NAMES = [
   'bash_stop',
   'git_clone',
   'git_set_base_repo',
+  'skill',
   'todo',
   'ask_user_question',
   'set_environment_variable',

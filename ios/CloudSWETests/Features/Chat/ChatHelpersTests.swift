@@ -129,6 +129,7 @@ struct ToolSummaryTests {
         ("ls", ["path": "src"], "Listed src"),
         ("web_search", ["query": "github rate limits"], "Searched the web for github rate limits"),
         ("codemode", [:], "Ran a script"),
+        ("skill", ["name": "review"], "Used the skill review"),
         ("git", [:], "Used Git"),
         ("environment", [:], "Updated the environment"),
         ("set_environment_variable", [:], "Updated the environment"),
