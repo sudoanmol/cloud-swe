@@ -7,7 +7,7 @@ import { sameRequest } from '../db/state.ts';
 import type { Input } from '../harness/inputs.ts';
 import { asRead, isPersons } from '../harness/said.ts';
 import { CancelOperation } from '../harness/session-store.ts';
-import { closeTask, subagents, taskEnded } from '../harness/threads.ts';
+import { closeTask, subagents, takeFrom, taskEnded, worktreeOf } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { failure, logFault, type Result, success } from '../lib/errors.ts';
 import { type RunHost, runState } from './run-state.ts';
@@ -126,7 +126,9 @@ export function dismissWork(host: Dismissing) {
 
   const lost = [
     ...(stopped.length > 0
-      ? [`No report comes from the subagents ${stopped.join(', ')}: \`thread_read\` shows how far they got.`]
+      ? [
+          `No report comes from the subagents ${stopped.join(', ')}: \`thread_read\` shows how far they got.${stopped.map((id) => takeFrom(worktreeOf(store.db, id))).join('')}`,
+        ]
       : []),
     ...(commands.length > 0
       ? [`You are not woken for the background commands ${commands.join(', ')}: \`bash_output\` shows how they stand.`]

@@ -57,14 +57,14 @@ export function setBaseRepo(store: SessionStore, url: string): void {
 }
 
 /** The branch a subagent works on, in its own clone and in its parent's. */
-export function subagentBranch(title: string, sessionId: string): string {
+export function subagentBranch(title: string, id: string): string {
   const slug = title
     .toLowerCase()
     .replaceAll(/[^a-z0-9]+/g, '-')
     .slice(0, 40)
     .replaceAll(/^-|-$/g, '');
 
-  return `subagent/${slug ? `${slug}-` : ''}${branchSuffix(sessionId)}`;
+  return `subagent/${slug ? `${slug}-` : ''}${branchSuffix(id)}`;
 }
 
 /** The end of the branch name the prompt suggests: `cloud-swe/<slug>-<id>`, with the slug chosen by the agent. */

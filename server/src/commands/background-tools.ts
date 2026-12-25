@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Diagnostic } from '../harness/entries.ts';
 import { SessionStore } from '../harness/session-store.ts';
 import { sharing } from '../harness/threads.ts';
-import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
+import { startOf, type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import { defineTool } from '../harness/tools.ts';
 import { text } from '../lib/tool-result.ts';
 import { backgroundCommandView, describe, isOpenRow, listBackground, readBackground } from './background-store.ts';
@@ -61,7 +61,7 @@ export function backgroundTools(host: ToolHost) {
     replay: 'safe',
     async execute(args, call) {
       const sandbox = await toolWorkspace(host, call.signal);
-      const input = shellInput(args, await sandbox.root());
+      const input = async () => shellInput(args, (await startOf(host, sandbox)).from);
       const diagnostics: Diagnostic[] = [];
       const started = await startBackground(host, sandbox, input, call, {
         wakes: args.wake,

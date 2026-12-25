@@ -136,6 +136,12 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
     says: (text: string, sender: Sender = PERSON): Entry =>
       transcript.append(conversationId, { kind: 'user', user: { ...userSaid(text), ...sender } }),
     touch,
+    /** The chat is a subagent with this worktree, which was looked at when it was made. */
+    async worksIn(path: string) {
+      const worktree = { path, clone: 'app', branch: 'subagent/fix', hasSnapshot: true };
+      store.saveSession({ ...store.requireSession(), worktree });
+      await learnRepo(store, sandbox, path);
+    },
     runs: (command: string) => touch(undefined, { tool: 'bash', command }),
     /** What the MCP servers offer from now on. */
     serve: (text: string) => void (catalog = text),
@@ -260,6 +266,38 @@ test('a shell command brings the instructions of the folders it names, each only
   assert.deepEqual(await rig.runs('cat app/server/test/x.test.ts app/ios/x.swift'), []);
   rig.summarize(rig.says('Go on').id);
   assert.deepEqual(await rig.runs('ls app/ios'), ['app/AGENTS.md', 'app/ios/AGENTS.md']);
+});
+
+test('a subagent with a worktree to work in gets the instructions and skills there, and not those of its clone', async () => {
+  await using rig = await guidanceRig({
+    'app/AGENTS.md': 'Top.',
+    'app/server/AGENTS.md': 'Server.',
+    'app/ios/AGENTS.md': 'App.',
+    'app/.agents/skills/deploy/SKILL.md': skillFile('deploy', 'As in the clone'),
+  });
+  await rig.learn();
+  await write(rig.root, {
+    'beside/AGENTS.md': 'Top, changed.',
+    'beside/server/AGENTS.md': 'Server, changed.',
+    'beside/ios/AGENTS.md': 'App.',
+    'beside/.agents/skills/deploy/SKILL.md': skillFile('deploy', 'As in the worktree'),
+  });
+
+  execFileSync('sh', ['-c', 'cd beside && git init -q && git add -A'], { cwd: rig.root });
+  await rig.worksIn('beside');
+  assert.match(rig.repository().join(), /^You work in `~\/beside`.*Leave that checkout alone.*never push/);
+  rig.summarize(rig.says('Go on').id);
+  const due = rig.due().join('\n');
+  assert.match(due, /path="~\/beside\/AGENTS.md">\nTop, changed\./);
+  assert.match(due, /deploy: As in the worktree/);
+  assert.doesNotMatch(due, /Top\.|As in the clone/);
+  assert.match((await rig.skill('deploy')).text, /folder="~\/beside\/\.agents\/skills\/deploy"/);
+
+  assert.deepEqual(await rig.touch('server/new/x.ts', { tool: 'write' }), ['~/beside/server/AGENTS.md']);
+  const last = rig.transcript.newest(rig.conversationId, 'tool_result');
+  assert.equal(last?.kind === 'tool_result' && last.result.instructions?.[0]?.text, 'Server, changed.');
+  assert.deepEqual(await rig.runs('git status'), []);
+  assert.deepEqual(await rig.runs('ls ios'), ['~/beside/ios/AGENTS.md']);
 });
 
 test('an instruction file the agent reads whole or writes itself is not given to it twice', async () => {

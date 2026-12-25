@@ -165,8 +165,12 @@ export function openSandbox(
   };
 }
 
-/** Where a path the model wrote is in a sandbox. Its home folder is the one that commands start in. */
-export const sandboxPath = (root: string, path: string) => posix.resolve(root, path.replace(/^~(?=\/|$)/, '.'));
+/** A sandbox's home folder, and the folder that an agent's commands and relative paths start in. */
+export type Start = { home: string; from: string };
+
+/** Where a path the model wrote is in a sandbox. */
+export const sandboxPath = ({ home, from }: Start, path: string) =>
+  /^~(\/|$)/.test(path) ? posix.join(home, path.slice(1)) : posix.resolve(from, path);
 
 /** Where the server keeps a file of its own in a sandbox. */
 export const platformPath = (root: string, name: string) => posix.join(root, '.cloud-swe', name);

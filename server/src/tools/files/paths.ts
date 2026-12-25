@@ -1,4 +1,4 @@
-import { type Sandbox, sandboxPath } from '../../sandboxes/index.ts';
+import { type Sandbox, sandboxPath, type Start } from '../../sandboxes/index.ts';
 import { FileError, statusError } from '../../sandboxes/provider.ts';
 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
@@ -24,20 +24,17 @@ const spellings = (path: string) => [
 /** A limit for one file operation, which starts when the sandbox is there: starting one may take longer. */
 export const brief = (signal: AbortSignal) => AbortSignal.any([signal, AbortSignal.timeout(5_000)]);
 
-/** Where a path the model wrote is in the sandbox. */
-export const placed = async (sandbox: Sandbox, path: string) => sandboxPath(await sandbox.root(), path);
-
 export type FoundFile = { path: string; absolute: string; info: Awaited<ReturnType<Sandbox['info']>> };
 
 /**
  * The file a path names: as it is written, or else in another spelling that exists. Throws why the first can't be used
  * when none does.
  */
-export async function findFile(sandbox: Sandbox, given: string, signal: AbortSignal): Promise<FoundFile> {
+export async function findFile(sandbox: Sandbox, start: Start, given: string, signal: AbortSignal): Promise<FoundFile> {
   let missing: unknown;
 
   for (const path of spellings(given)) {
-    const absolute = await placed(sandbox, path);
+    const absolute = sandboxPath(start, path);
 
     try {
       return { path, absolute, info: await sandbox.info(absolute, brief(signal)) };

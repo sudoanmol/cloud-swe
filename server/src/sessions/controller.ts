@@ -24,11 +24,13 @@ import { pushKeys, syncSandbox } from '../environments/sync.ts';
 import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
 import { startInitialClone } from '../git/clone.ts';
 import { type Base, packBase } from '../git/handover.ts';
+import { dropWorktree, makeWorktree } from '../git/worktree.ts';
 import { worthCompacting } from '../harness/context.ts';
 import type { FollowUpHost } from '../harness/follow-ups.ts';
 import { asRead, isPersons, PERSON, type Sender } from '../harness/said.ts';
+import type { Worktree } from '../harness/session-store.ts';
 import type { RunModel } from '../harness/store.ts';
-import { arriving, closeTask, type Delivery, dropMessages, expired, thread } from '../harness/threads.ts';
+import { arriving, closeTask, type Delivery, dropMessages, expired, thread, type NewTask } from '../harness/threads.ts';
 import { sandboxState } from '../harness/tool-host.ts';
 import { waitAtMost } from '../lib/concurrency.ts';
 import { failure, logFault, type Result, success } from '../lib/errors.ts';
@@ -232,6 +234,15 @@ export class SessionController {
   /** What a subagent of this session with a sandbox of its own starts from. */
   packBase(signal: AbortSignal): Promise<Base | undefined> {
     return packBase(this.host, signal);
+  }
+
+  /** Makes the worktree that a subagent of this session works in. */
+  makeWorktree(task: NewTask): Promise<Worktree> {
+    return makeWorktree(this.host, task);
+  }
+
+  dropWorktree(worktree: Worktree): Promise<void> {
+    return dropWorktree(this.host, worktree);
   }
 
   session(): Promise<Result<Session>> {

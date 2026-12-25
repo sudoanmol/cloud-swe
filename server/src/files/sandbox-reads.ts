@@ -13,8 +13,8 @@ export async function inRepo<T>(
   path: string | undefined,
   read: (repo: string) => Promise<Result<T>>,
 ): Promise<Result<T>> {
-  const { baseUrl, repos } = store.repos();
-  const repo = repos.find((each) => (path === undefined ? each.url === baseUrl : each.path === path));
+  const { baseUrl } = store.repos();
+  const repo = store.checkouts().find((each) => (path === undefined ? each.url === baseUrl : each.path === path));
 
   return repo ? read(repo.path) : failure('repo_not_found');
 }

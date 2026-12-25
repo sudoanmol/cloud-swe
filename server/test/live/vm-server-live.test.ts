@@ -444,6 +444,21 @@ test('a chat stopped while a copy is made for it leaves no sandbox', { skip: !li
 });
 
 test(
+  'a subagent with a worktree works in a copy of the whole checkout, also after a sleep',
+  { skip: !live, timeout: 300_000 },
+  async () => {
+    await using it = await withRepo();
+    const child = await it.delegate('Fix it', 'worktree');
+    assert.equal(child.workspace.id, it.sandboxId);
+    const use = async (command: string) => (await it.use('bash', { command }, child.id)).output;
+    assert.equal(await use('cat node_modules/package untracked; git status --short'), 'installed\ndraft\n');
+    await pause(it.sandboxId);
+    assert.equal(await use('echo changed > untracked; git branch --show-current | cut -d- -f1'), 'subagent/fix\n');
+    assert.equal(await it.sh('cat untracked; git status --short'), 'draft\n?? untracked');
+  },
+);
+
+test(
   "a subagent works in its parent's sandbox, wakes it, and makes none",
   { skip: !live, timeout: 300_000 },
   async () => {

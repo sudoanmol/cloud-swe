@@ -130,6 +130,7 @@ test('a list row takes its repository name from the base repository', () => {
     id,
     conversationId: 1,
     workspace: { id },
+    worktree: null,
     environment: null,
     title: null,
     titleFrom: null,

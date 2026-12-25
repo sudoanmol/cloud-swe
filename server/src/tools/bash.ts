@@ -1,11 +1,13 @@
 import { z } from 'zod';
 
+import { readCommand } from '../commands/records.ts';
 import { type CommandEnd, runCommand } from '../commands/run.ts';
 import { commandParameters, MAX_WAIT_SECONDS, shellInput } from '../commands/shell-input.ts';
-import { commandPrefix, type ShellProgress } from '../commands/supervisor.ts';
+import { commandPrefix, ShellInput, type ShellProgress } from '../commands/supervisor.ts';
+import { decode } from '../db/state.ts';
 import type { Diagnostic } from '../harness/entries.ts';
 import { keepLines, OUTPUT_LIMITS, truncated } from '../harness/output.ts';
-import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
+import { startOf, type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import { defineTool } from '../harness/tools.ts';
 import { toolDescriptions } from '../prompts/index.ts';
 
@@ -79,7 +81,8 @@ export const bashTool = (host: ToolHost) =>
     replay: 'safe',
     async execute(args, call) {
       const sandbox = await toolWorkspace(host, call.signal);
-      const input = shellInput(args, await sandbox.root());
+      const saved = readCommand(host.store, call.ref);
+      const input = saved ? decode(ShellInput, saved.intent) : shellInput(args, (await startOf(host, sandbox)).from);
       const warnings: Diagnostic[] = [];
 
       const end = await runCommand(host, sandbox, input, call, {

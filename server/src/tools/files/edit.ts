@@ -1,7 +1,7 @@
 import { createTwoFilesPatch, FILE_HEADERS_ONLY } from 'diff';
 import { z } from 'zod';
 
-import { type ToolHost, toolWorkspace } from '../../harness/tool-host.ts';
+import { startOf, type ToolHost, toolWorkspace } from '../../harness/tool-host.ts';
 import { defineTool } from '../../harness/tools.ts';
 import { toolDescriptions } from '../../prompts/index.ts';
 import { MAX_FILE_BYTES } from '../../sandboxes/provider.ts';
@@ -65,11 +65,13 @@ export const editTool = (host: ToolHost) =>
       assertCommandsResolved(host);
       const sandbox = await toolWorkspace(host, signal);
 
+      const start = await startOf(host, sandbox);
+
       const refused = (path: string) => (error: unknown) => {
         throw new Error(reasonOf(error, path), { cause: error });
       };
 
-      const { path, absolute, info } = await findFile(sandbox, given, signal).catch(refused(given));
+      const { path, absolute, info } = await findFile(sandbox, start, given, signal).catch(refused(given));
       if (info.kind === 'directory') throw new Error(`Could not edit file: ${path}. Path is not a file.`);
       if (info.size > MAX_FILE_BYTES)
         throw new Error(`Could not edit file: ${path}. It is over 5 MiB; change it with bash.`);

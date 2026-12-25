@@ -41,6 +41,7 @@ export function fakeSession(overrides: Partial<z.input<typeof StoredSession>> = 
     id: crypto.randomUUID(),
     conversationId: 1,
     workspace: { id: crypto.randomUUID() },
+    worktree: null,
     environment: 'dev',
     title: null,
     titleFrom: null,

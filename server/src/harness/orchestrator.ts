@@ -18,7 +18,7 @@ import {
   firstReport,
   isSent,
   isSubagent,
-  leftRunning,
+  leftBehind,
   sees,
   send,
   silenced,
@@ -90,7 +90,7 @@ const delegateTool = (host: ToolHost) =>
     name: 'delegate_task',
     description: `Give a task to a subagent: an agent like you, with a session of its own, that works in your sandbox with your tools. It finds your files as they are now, committed or not, and what it changes there is there for you at once. Use one for a piece of work that stands on its own and takes many steps, such as a search through much code, a review or a change, or for several at once. Do small things yourself: a subagent costs a whole conversation, and knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report. When it should change nothing, as in a search or a review, say so.
 
-When several change files at once, give each a Git worktree: make it with \`git worktree add\`, name its folder in the task, and merge its branch once it is done. Otherwise your own folder will do. Pushing stays with you, unless the task says otherwise.
+With \`isolation\` \`worktree\` it works in a Git worktree of its own, a full copy of your base repository's checkout as it is now, with uncommitted and ignored files. Use it when several change files at once. Its report names the branch and how to take the work from it. Pushing stays with you, unless the task says otherwise.
 
 With \`isolation\` \`sandbox\` it gets a sandbox of its own instead, for work that needs a machine to itself. That one starts from your last commit in your base repository, without the changes you haven't committed. Take its commits with \`pull_subagent_commits\`: it can't push.
 
@@ -99,23 +99,26 @@ It works beside you and its report comes to you as a message, also after you end
       title: SessionTitle.describe('A few words that name the task'),
       task: z.string().trim().min(1).max(50_000),
       isolation: z
-        .enum(['shared', 'sandbox'])
+        .enum(['shared', 'worktree', 'sandbox'])
         .default('shared')
-        .describe('Whether it works in your sandbox or in one of its own'),
+        .describe('Whether it works on your files, in a copy of them in your sandbox, or in a sandbox of its own'),
       wait: z.boolean().default(false).describe('Return only when it is done, with its report'),
       model: z.string().optional().describe('Model ID, when the user asked for another than yours'),
       effort: ThinkingEffort.optional(),
     }),
     replay: 'safe',
-    async execute({ title, task, isolation, wait, ...asked }, { ref, signal }) {
+    async execute({ title, task, isolation, wait, ...asked }, asking) {
+      const { ref, signal } = asking;
+
       const made = await host.threads.delegate(host.store.id, {
         operationId: operationOf('task', ref),
         title,
         hasOwnSandbox: isolation === 'sandbox',
+        hasWorktree: isolation === 'worktree',
         text: task,
         model: () => modelFor(host, asked),
         call: wait ? ref : null,
-        signal,
+        asking,
       });
 
       if (!made.ok) return text(renderMessage(made.code, made.params), true);
@@ -180,7 +183,7 @@ const taskTools = (host: ToolHost) => [
       const child = ownSubagent(host, session);
       host.store.transaction(() => host.threads.stop(child.id));
 
-      return text(`Subagent ${child.id} is stopped.${leftRunning(host.store.db, child)}`);
+      return text(`Subagent ${child.id} is stopped.${leftBehind(host.store.db, child)}`);
     },
   }),
 ];

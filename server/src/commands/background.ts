@@ -112,12 +112,12 @@ function move(
 /**
  * Starts `input` once for this tool call. The ID comes from the call, so a replay finds the saved record and never
  * dispatches again; a start whose receipt was lost is resolved by a later refresh, never by running it twice.
- * `blocked` when a tool call's command is unresolved, which refuses new commands; `limit` when enough run already.
+ * `input` is asked for only by the first. `blocked` when a tool call's command is unresolved, which refuses new commands; `limit` when enough run already.
  */
 export async function startBackground(
   host: ToolHost,
   sandbox: Sandbox,
-  input: ShellInput,
+  asked: () => Promise<ShellInput>,
   call: ToolCallContext,
   { wakes, warn }: { wakes: boolean; warn: (diagnostic: Diagnostic) => void },
 ): Promise<Row | 'blocked' | 'limit'> {
@@ -135,6 +135,7 @@ export async function startBackground(
   }
 
   if (hasUnresolvedCommands(host)) return 'blocked';
+  const input = await asked();
 
   // Synced before the record exists, so a slow sync never counts as the command's silence.
   const envPath = await syncSandbox(host, sandbox, warn);

@@ -16,6 +16,24 @@ import { decode, encode, type StateDb } from '../db/state.ts';
 import type { Place } from '../sandboxes/room.ts';
 import { noUsage } from './store.ts';
 
+/** Where a repository keeps the last commit that a subagent's parent took of its branch, or first the one it began at. */
+export const TAKEN = 'refs/cloud-swe/taken/';
+
+/**
+ * The Git worktree a subagent works in, made for it from its parent's clone. The paths are from the home folder. With a
+ * snapshot, the first commit of its branch is what its parent had not committed. `isGone` is set when a call found the
+ * folder missing, until the agent has read so.
+ */
+const Worktree = z.object({
+  path: z.string(),
+  clone: z.string(),
+  branch: z.string(),
+  hasSnapshot: z.boolean(),
+  isGone: z.boolean().optional(),
+});
+
+export type Worktree = z.infer<typeof Worktree>;
+
 export const StoredSession = z.object({
   id: SessionId,
   // The conversation messages go to, `Session.activeConversationId`: a rewind makes another.
@@ -24,6 +42,8 @@ export const StoredSession = z.object({
   rewoundAt: Timestamp.optional(),
   // `after` is the newest entry when this sandbox replaced a deleted one: none up to there knew its files.
   workspace: z.object({ id: WorkspaceId, after: z.int().default(0) }),
+  // Null for one that works in the home folder.
+  worktree: Worktree.nullable(),
   environment: EnvironmentName.nullable(),
   title: z.string().nullable(),
   // Set with the provisional title, the first user message's first line: that message's operation ID, whose text a
@@ -258,6 +278,15 @@ export class SessionStore {
     return decode(StoredRepos, this.column('repos') ?? '{"baseUrl":null,"repos":[]}');
   }
 
+  /** Where the files of the chat's repositories are. A subagent's own worktree stands for the clone it was made from. */
+  checkouts(): StoredRepo[] {
+    const { worktree } = this.requireSession();
+
+    return this.repos().repos.map((repo) =>
+      repo.path === worktree?.clone ? { url: repo.url, path: worktree.path } : repo,
+    );
+  }
+
   saveRepos(repos: StoredRepos) {
     this.setColumn('repos', encode(StoredRepos, repos));
   }
@@ -292,6 +321,11 @@ export class SessionStore {
 
   saveSandboxSync(json: string) {
     this.setColumn('sandbox_sync', json);
+  }
+
+  /** A path from the home folder as the session's agent can use it. */
+  fromHome(path: string): string {
+    return this.requireSession().worktree ? `~/${path}` : path;
   }
 
   /** Takes the notice for the model's next request, set when the session's sandbox is replaced. */

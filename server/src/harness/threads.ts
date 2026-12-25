@@ -8,8 +8,9 @@ import { cutText } from '../lib/text.ts';
 import { answers, type CallRef, messageText } from './entries.ts';
 import type { Input, Inputs } from './inputs.ts';
 import { type Delivered, type Ending, quoted, reportOf, type Said, Sender } from './said.ts';
-import { type SessionStore, SUBAGENT, WORKER } from './session-store.ts';
+import { SessionStore, SUBAGENT, TAKEN, WORKER, type Worktree } from './session-store.ts';
 import type { RunModel, Transcript } from './store.ts';
+import type { ToolCallContext } from './tools.ts';
 
 // Chats that work together: an agent gives a task to a subagent, which is a chat of its own, and gets a report when it
 // is done; and chats send each other messages. All of it is rows in one database, so what is sent, what is owed and the
@@ -58,13 +59,15 @@ export type NewTask = {
   title: string;
   /** Whether it gets a sandbox of its own, rather than its parent's. */
   hasOwnSandbox: boolean;
+  /** Whether it gets a Git worktree of its own in its parent's sandbox. */
+  hasWorktree: boolean;
   text: string;
   /** Asked only for a new one. Throws when the call may not have it. */
   model: () => RunModel;
   /** The call that waits for the report. Without one the report comes as a message. */
   call: CallRef | null;
-  /** Aborted when nobody waits for the subagent to be made any more. */
-  signal: AbortSignal;
+  /** The call that makes it. Its signal is aborted when nobody waits for the subagent any more. */
+  asking: ToolCallContext;
 };
 
 /** A subagent, and whether its parent has changes it doesn't get, because they aren't committed. */
@@ -348,7 +351,7 @@ function awaitingCall(db: StateDb, child: string): CallRef | null {
  * Names the commands a subagent leaves running in its parent's sandbox, for the parent, who can read and stop them.
  * Empty when there are none.
  */
-export function leftRunning(db: StateDb, { id, role }: Thread): string {
+function leftRunning(db: StateDb, { id, role }: Thread): string {
   if (role !== SUBAGENT) return '';
 
   const commands = db.sql
@@ -365,6 +368,26 @@ export function leftRunning(db: StateDb, { id, role }: Thread): string {
     ? `\n\nIt may have left these running in your sandbox. Read them with \`bash_output\`, and stop what nobody needs with \`bash_stop\`:\n${quoted(commands.join('\n'))}`
     : '';
 }
+
+/** The worktree a subagent works in. */
+export const worktreeOf = (db: StateDb, id: string) => new SessionStore(db, id).requireSession().worktree;
+
+/** How the work in a subagent's worktree gets into its parent's checkout, also what came since the last time. */
+export function takeFrom(worktree: Worktree | null): string {
+  if (!worktree) return '';
+  const { path, clone, branch, hasSnapshot } = worktree;
+  const taken = TAKEN + branch;
+  const diff = `cd ~/${clone} && set -o pipefail && new=$(git rev-parse ${branch}) && git diff --binary ${taken} $new | git apply --allow-empty && git update-ref ${taken} $new`;
+
+  const how = hasSnapshot
+    ? `The first commit there is what you had not committed, so don't merge or push the branch. This puts the rest into your files, uncommitted: \`${diff}\``
+    : `This takes them: \`cd ~/${clone} && git merge ${branch}\``;
+
+  return `\n\nIts commits are on the branch \`${branch}\`, from its worktree \`~/${path}\`. ${how}. What it didn't commit is only in that folder. When you no longer need the subagent, remove both: \`cd ~/${clone} && git worktree remove ~/${path} && git branch -D ${branch} && git update-ref -d ${taken}\`. Git refuses while something there isn't committed: look at it first.`;
+}
+
+/** What a subagent that stopped leaves its parent to take over. */
+export const leftBehind = (db: StateDb, child: Thread) => takeFrom(worktreeOf(db, child.id)) + leftRunning(db, child);
 
 /** How a subagent's last run ended. */
 function endingOf(run: Input | undefined): Ending {
@@ -400,7 +423,7 @@ export function taskEnded(host: Host, ending?: Ending): string | undefined {
     from: id,
     to: child.parent,
     mode: 'steer',
-    said: reportOf(db, id, ending ?? endingOf(inputs.lastPlaced(conversationId)), answer, leftRunning(db, child)),
+    said: reportOf(db, id, ending ?? endingOf(inputs.lastPlaced(conversationId)), answer, leftBehind(db, child)),
     call: awaitingCall(db, id),
   });
   db.sql.query('UPDATE sessions SET owes_report = 0 WHERE id = ?').run(id);

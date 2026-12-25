@@ -119,7 +119,7 @@ export function repoTools(host: ToolHost): Tool[] {
       await learnRepo(host.store, sandbox, path).catch(() => undefined);
       const note = creditsCoAuthor(clone.command) ? '' : ' Nobody has signed in yet, so commits have no co-author.';
 
-      return { output: `Cloned ${url} into ${path}.${note}\n${output}`.trim(), diagnostics };
+      return { output: `Cloned ${url} into ${host.store.fromHome(path)}.${note}\n${output}`.trim(), diagnostics };
     },
   });
 

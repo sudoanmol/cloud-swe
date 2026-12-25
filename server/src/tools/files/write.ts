@@ -2,11 +2,12 @@ import { z } from 'zod';
 
 import { hasUnresolvedCommands } from '../../commands/interrupt.ts';
 import { UNRESOLVED } from '../../commands/state.ts';
-import { type ToolHost, toolWorkspace } from '../../harness/tool-host.ts';
+import { startOf, type ToolHost, toolWorkspace } from '../../harness/tool-host.ts';
 import { defineTool } from '../../harness/tools.ts';
 import { oneAtATime } from '../../lib/concurrency.ts';
 import { toolDescriptions } from '../../prompts/index.ts';
-import { brief, placed, reasonOf } from './paths.ts';
+import { sandboxPath } from '../../sandboxes/index.ts';
+import { brief, reasonOf } from './paths.ts';
 
 /**
  * The changes to a sandbox's files happen one after the other, so two calls side by side can't lose each other's, also
@@ -30,7 +31,7 @@ export const writeTool = (host: ToolHost) =>
     async execute({ path, content }, { signal }) {
       assertCommandsResolved(host);
       const sandbox = await toolWorkspace(host, signal);
-      const absolute = await placed(sandbox, path);
+      const absolute = sandboxPath(await startOf(host, sandbox), path);
 
       return inFileTurn(sandbox.id, async () => {
         signal.throwIfAborted();

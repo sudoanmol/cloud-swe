@@ -6,8 +6,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { z } from 'zod';
 
-import { deleteNetworkSecret, putEnvironment, setNetworkSecret } from '../../src/environments/environments.ts';
+import {
+  deleteNetworkSecret,
+  putEnvironment,
+  setNetworkSecret,
+  setVariable,
+} from '../../src/environments/environments.ts';
 import { background, commands, FAST_COMMANDS } from '../support/background-rig.ts';
+import { baseRepo } from '../support/fakes.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
 import { isSubagents, toolResults } from '../support/provider-request.ts';
@@ -121,6 +127,76 @@ test("a subagent works in its parent's sandbox, with its tools and its files as 
     assert.equal(await rig.sh(chat, 'cat repo/draft 2>/dev/null || echo nothing'), 'nothing\n');
     assert.notEqual((await rig.session(chat)).workspace.id, workspace.id);
   }
+});
+
+test('a subagent with a worktree works in a copy of the checkout, and its report says how to take the work', async () => {
+  await using rig = await family();
+  const { id, workspace } = rig;
+  const apart = (title: string) =>
+    rig.use(id, 'delegate_task', { title, task: 'Fix', isolation: 'worktree', wait: true });
+  assert.match(await apart('Too early'), /needs a base repository/);
+  await assert.rejects(titled(rig, 'Too early'));
+
+  putEnvironment(rig.services().db, 'dev');
+  setVariable(rig.services().db, 'dev', 'PLAIN', 'first', { kind: 'client' });
+  const parent = rig.store(id);
+  parent.saveSession({ ...parent.requireSession(), environment: 'dev' });
+  parent.saveRepos(baseRepo('https://github.com/octo/app', 'app'));
+  const identity = 'git config user.name t && git config user.email t@t';
+  await rig.sh(
+    id,
+    `git init -q app && cd app && ${identity} && echo Rule > AGENTS.md && git add -A && git commit -qm A`,
+  );
+  await rig.sh(id, 'cd app && echo local > .git/info/exclude && echo ignored > local && echo Draft >> AGENTS.md');
+  const before = await rig.sh(id, 'cd app && git status --porcelain && sha256sum .git/index');
+
+  const report = await apart('Fix it');
+  const child = await titled(rig, 'Fix it');
+  const { path = '', branch } = rig.store(child).requireSession().worktree ?? {};
+  assert.match(path, /^app-fix-it-[0-9a-f]{8}$/);
+  const first = rig.bodies.find((body) => body.includes(`You work in \`~/${path}\``)) ?? '';
+  assert.match(first, /Rule\\nDraft/);
+  assert.match(first, /in a Git worktree of your own/);
+
+  await rig.use(child, 'write', { path: 'new.txt', content: 'by the subagent\n' });
+  await rig.use(child, 'edit', { path: 'AGENTS.md', edits: [{ oldText: 'Draft', newText: 'Final' }] });
+  assert.equal(await rig.use(child, 'read', { path: '~/app/AGENTS.md' }), 'Rule\nDraft\n');
+  assert.equal(
+    await rig.sh(child, 'git status --short --branch; cat local; echo $PLAIN'),
+    `## ${branch}\n M AGENTS.md\n?? new.txt\nignored\nfirst\n`,
+  );
+  assert.equal(await rig.sh(id, 'cd app && git status --porcelain && sha256sum .git/index'), before);
+  // The app shows the subagent's files, and its parent's for the parent.
+  assert.deepEqual((await rig.session(child)).repos, [{ url: 'https://github.com/octo/app', path, base: true }]);
+  assert.match(await (await rig.api(`/v1/sessions/${child}/changes?scope=uncommitted`)).text(), /new\.txt/);
+  assert.doesNotMatch(await (await rig.api(`/v1/sessions/${id}/changes?scope=uncommitted`)).text(), /new\.txt/);
+  assert.ok((await rig.use(id, 'task_cancel', { session: child })).includes(`\`${branch}\``));
+
+  // Also after a restart, with the sandbox asleep, and in the background. It sees a variable as it is now.
+  await rig.restart();
+  await rig.sandbox(workspace.id, '/stop', '{}');
+  setVariable(rig.services().db, 'dev', 'PLAIN', 'second', { kind: 'client' });
+  assert.equal(await rig.sh(child, 'basename $PWD; echo $PLAIN'), `${path}\nsecond\n`);
+  await rig.use(child, 'bash_background', { command: 'pwd > where', wake: true });
+  await waitFor(() => sandboxFile(workspace.id, `${path}/where`));
+  await rig.sh(child, 'rm where && git add -A && git commit -qm Work');
+
+  const take = /into your files, uncommitted: `([^`]+)`/.exec(report)?.[1] ?? '';
+  await rig.sh(id, take);
+  assert.equal(
+    await rig.sh(id, 'cd app && cat AGENTS.md new.txt; git log --format=%s'),
+    'Rule\nFinal\nby the subagent\nA\n',
+  );
+
+  // With the worktree gone, nothing that is meant for it reaches another folder. Then it starts where its parent does.
+  await rig.sh(id, /remove both: `([^`]+)`/.exec(report)?.[1] ?? '');
+  // So it is for every call of one answer.
+  const lost = () => call('write', { path: 'lost.txt', content: 'lost' });
+  await rig.run(child, 'Go', [lost(), lost()]);
+  const refusals = toolResults(rig.bodies.at(-1) ?? '').slice(-2);
+  assert.ok(refusals.length === 2 && refusals.every(({ output }) => output.includes('is gone, so nothing was done')));
+  assert.equal(await rig.sh(id, 'ls -d app-* lost.txt app/lost.txt 2>/dev/null || true'), '');
+  assert.equal(await rig.sh(child, 'pwd'), await rig.sh(id, 'pwd'));
 });
 
 test('agents that run commands at once each get the result of their own', async () => {

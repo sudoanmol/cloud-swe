@@ -68,7 +68,13 @@ export class Sessions implements Threads {
   }
 
   delegate(parent: string, task: NewTask): Promise<Result<Delegated>> {
-    return createSubagent(this.deps, parent, task, () => this.controller(parent).packBase(task.signal));
+    const above = this.controller(parent);
+
+    return createSubagent(this.deps, parent, task, {
+      packBase: () => above.packBase(task.asking.signal),
+      makeWorktree: () => above.makeWorktree(task),
+      dropWorktree: (worktree) => above.dropWorktree(worktree),
+    });
   }
 
   arrived(id: string) {

@@ -16,7 +16,7 @@ import { type Base, saveBundle, startInCopy } from '../git/handover.ts';
 import { subagentBranch } from '../git/repos.ts';
 import { Inputs } from '../harness/inputs.ts';
 import { taskFrom } from '../harness/said.ts';
-import { SessionStore, type StoredRepos, SUBAGENT, WORKER } from '../harness/session-store.ts';
+import { SessionStore, type StoredRepos, SUBAGENT, WORKER, type Worktree } from '../harness/session-store.ts';
 import { Transcript } from '../harness/store.ts';
 import { adopt, allowSubagent, type Delegated, type NewTask, send, silenced } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
@@ -108,7 +108,11 @@ export async function createSession(
 export function setUpSession(
   { store, transcript }: Pick<ToolHost, 'store' | 'transcript'>,
   creation: SessionCreation,
-  { title = null, repos }: { title?: string | null; repos?: StoredRepos } = {},
+  {
+    title = null,
+    repos,
+    worktree = null,
+  }: { title?: string | null; repos?: StoredRepos; worktree?: Worktree | null } = {},
 ) {
   const { repo, environment } = creation.request;
 
@@ -117,6 +121,7 @@ export function setUpSession(
     // Until the conversation exists, which needs the session's row first.
     conversationId: 0,
     workspace: { id: creation.workspaceId },
+    worktree,
     environment: environment ?? null,
     title,
     titleFrom: null,
@@ -130,8 +135,18 @@ export function setUpSession(
   });
 }
 
-/** What a new subagent finds: the commit it starts from, and its sandbox when that is a copy of its parent's. */
-type Ground = { base?: Base; copy?: WorkspaceEntry };
+/**
+ * What a new subagent finds: the worktree it works in, or the commit it starts from, and its sandbox when that is a copy
+ * of its parent's.
+ */
+type Ground = { worktree?: Worktree; base?: Base; copy?: WorkspaceEntry };
+
+/** What only a new subagent needs, from its parent's sandbox. */
+type Prepare = {
+  packBase: () => Promise<Base | undefined>;
+  makeWorktree: () => Promise<Worktree>;
+  dropWorktree: (worktree: Worktree) => Promise<void>;
+};
 
 /** The IDs a subagent has when its sandbox is made before its row, the same when the call runs again. */
 const idsOf = (parent: string, operationId: string) => ({
@@ -146,7 +161,7 @@ const idsOf = (parent: string, operationId: string) => ({
 async function copyFor(
   workspaces: Services['workspaces'],
   above: SessionStore,
-  { operationId, title, signal }: NewTask,
+  { operationId, title, asking: { signal } }: NewTask,
   base: Base,
 ): Promise<Result<WorkspaceEntry> | undefined> {
   const from = { sessionId: above.id, workspaceId: above.requireSession().workspace.id };
@@ -213,7 +228,7 @@ function groundRepos(above: SessionStore, { request, sessionId }: SessionCreatio
 /** Writes a subagent as one write: its creation, its row under its parent, what it starts from and its task. */
 function writeSubagent({ db, env }: Services, above: SessionStore, task: NewTask, ground: Ground): Result<Admitted> {
   const { operationId, title, hasOwnSandbox, call } = task;
-  const { base, copy } = ground;
+  const { worktree, base, copy } = ground;
   const parent = above.id;
 
   const created = admitCreation(db, env, requestFor(above, task), {
@@ -228,7 +243,7 @@ function writeSubagent({ db, env }: Services, above: SessionStore, task: NewTask
   const id = creation.sessionId;
   const store = new SessionStore(db, id);
   const repos = hasOwnSandbox ? groundRepos(above, creation, title, ground) : initialRepos(undefined);
-  setUpSession({ store, transcript: new Transcript(db, id, () => []) }, creation, { title, repos });
+  setUpSession({ store, transcript: new Transcript(db, id, () => []) }, creation, { title, repos, worktree });
 
   if (copy) {
     for (const [path, known] of Object.entries(above.guidance())) store.saveGuidance(path, known);
@@ -252,7 +267,7 @@ export async function createSubagent(
   services: Services,
   parent: string,
   task: NewTask,
-  packBase: () => Promise<Base | undefined>,
+  { packBase, makeWorktree, dropWorktree }: Prepare,
 ): Promise<Result<Delegated>> {
   const { db, env, workspaces, sessions } = services;
   const above = new SessionStore(db, parent);
@@ -261,7 +276,7 @@ export async function createSubagent(
   // The call runs again. What the subagent was made with may have changed since.
   if (made) return made.deleted ? failure('session_not_found') : launch(db, sessions, made.creation);
   allow(above, task);
-  const ground: Ground = {};
+  const ground: Ground = task.hasWorktree ? { worktree: await makeWorktree() } : {};
 
   if (task.hasOwnSandbox) {
     const provider = workspaces.copiesAt(above.requireSession().workspace.id) ?? env.WORKSPACE_BACKEND;
@@ -276,7 +291,7 @@ export async function createSubagent(
     ground.copy = copied?.value;
   }
 
-  const { copy } = ground;
+  const { copy, worktree } = ground;
   let admitted: Result<Admitted> | undefined;
 
   try {
@@ -284,6 +299,7 @@ export async function createSubagent(
   } finally {
     // It has no row, so nothing will use it.
     if (copy && !admitted?.ok) await workspaces.discard(copy);
+    if (worktree && !admitted?.ok) await dropWorktree(worktree);
   }
 
   return admitted.ok ? launch(db, sessions, admitted.value.creation) : admitted;
