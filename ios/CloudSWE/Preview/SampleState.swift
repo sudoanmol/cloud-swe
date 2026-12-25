@@ -97,8 +97,8 @@ nonisolated extension ServiceError {
             switch code {
             case .sandboxLimitReached:
                 "You've reached your limit of 3 running sandboxes. Wait for one to stop, then try again."
-            case .sandboxNoRoom:
-                "The sandbox server has no memory left. Wait for other chats to finish, then try again."
+            case .sandboxNoStarts:
+                "Too few sandbox starts are left for now, and the last ones are kept for new messages. Try again later."
             case .sandboxDeleted:
                 "This session's sandbox was deleted after a long time asleep. Send a message to start a new one."
             case .sandboxUnreachable: "We couldn't reach the sandbox service. Try again in a moment."

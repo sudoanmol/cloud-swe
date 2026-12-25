@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 
+import { commandPrefix, supervisorCommand } from '../../src/commands/supervisor.ts';
 import {
   deleteWorkspace,
   inspectWorkspace,
@@ -113,17 +114,9 @@ test(
     assert.equal(await run(inspectWorkspace(env, made)), 'stopped');
     await assert.rejects(sandbox.info('.', signal()), 'reading it neither works nor wakes it');
 
-    // Boat refuses until the sandbox is saved.
+    // Boat refuses until the sandbox is saved, and the wake asks again by itself.
     since = performance.now();
-
-    for (;;) {
-      const answer = await resumeWorkspace(env, made, 600);
-
-      if (!(answer instanceof Error)) break;
-      assert.equal(answer.reason, 'no_room');
-      await Bun.sleep(1000);
-    }
-
+    await run(resumeWorkspace(env, made, 600));
     took('wake asked');
     assert.equal(await run(waitForWorkspace(env, made)), 'running');
     took('open');
@@ -132,6 +125,15 @@ test(
     assert.match(await sh(sandbox, asked), /made-up-value/);
     await sandbox.setHeaders({});
     assert.doesNotMatch(await sh(sandbox, asked), /made-up-value/);
+
+    // It needs all the memory and the swap. The command itself ends well: only the kernel knows what became of its child.
+    const identity = { workspaceId: creation.workspaceId, operationId: creation.request.operationId };
+    const eats = { command: 'tail /dev/zero; echo went on', cwd: '/home/user', timeoutSeconds: 200 };
+    since = performance.now();
+    await sh(sandbox, supervisorCommand(sandbox, identity, eats), 220);
+    took('out of memory');
+    const said = await sh(sandbox, `cat ${commandPrefix(sandbox, identity)}.log`);
+    assert.match(said, /went on\n[^]*ran out of memory/);
 
     await run(deleteWorkspace(env, made));
     await checkDeleteGone(env, made);

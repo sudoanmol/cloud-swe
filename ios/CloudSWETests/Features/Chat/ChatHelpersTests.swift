@@ -84,12 +84,35 @@ struct ChatHeaderStatusTests {
         #expect(word(.running("run-1"), tool: true) == "Checking")
         #expect(word(retrying) == "Retrying")
         #expect(word(.running("run-1"), workspace: .starting) == "Starting")
-        #expect(word(.running("run-1"), workspace: .waiting) == "Waiting for room")
+        #expect(word(.running("run-1"), workspace: .waiting) == "Waiting")
         #expect(word(.running("run-1")) == "Running")
         #expect(word(.cancelling("run-1")) == "Stopping")
         #expect(word(.waiting(.init(runId: "run-1", for: Open(.subagents)))) == "Waiting")
         #expect(word(.cancelled("run-1")) == "Stopped")
         #expect(word(.completed("run-1")) == "Done")
+    }
+}
+
+struct SandboxWaitTextTests {
+    @Test func saysWhatIsMissingSinceWhenAndWhenTheServerAsksAgain() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+        let since = Date(timeIntervalSince1970: 1_784_037_900)  // 2026-07-14 14:05
+        func wait(_ shortage: Workspace.Wait.Shortage, next minutes: Double? = nil) -> Workspace.Wait {
+            .init(for: Open(shortage), since: since, nextTryAt: minutes.map { since.addingTimeInterval($0 * 60) })
+        }
+        func sentence(_ wait: Workspace.Wait) -> String {
+            SandboxWaitText.sentence(wait, calendar: calendar, locale: Locale(identifier: "en_GB"))
+        }
+        #expect(sentence(wait(.memory)) == "The sandbox server has no memory left. Waiting since 14:05.")
+        #expect(sentence(wait(.machine)) == "Boat can’t start sandboxes right now. Waiting since 14:05.")
+        #expect(
+            sentence(wait(.starts, next: 15))
+                == "Boat’s start limit is reached. Waiting since 14:05, next try 14:20.")
+        #expect(sentence(wait(.starts, next: 720)).hasSuffix("next try Wed 02:05."))
+        #expect([wait(.memory), wait(.machine), wait(.starts)].map(SandboxWaitText.word) == [
+            "Waiting for room", "Waiting for a machine", "Start limit reached",
+        ])
     }
 }
 

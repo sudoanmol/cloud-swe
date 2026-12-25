@@ -30,7 +30,7 @@ const idsOf = ({ sessionId, workspaceId }: SessionCreation) => ({ chat: sessionI
 
 /**
  * Whether one more sandbox at `provider` would be over MAX_SANDBOXES, by stored state only, so it costs no provider call.
- * Our own server decides by its memory, when it is asked.
+ * Our own server and Boat decide by themselves, when they are asked.
  */
 export const atCapacity = (
   db: StateDb,
@@ -246,7 +246,7 @@ export class Provisioner {
       return failure(WORKSPACE_API_ERROR[reason]);
     }
 
-    // Our own server may answer while the VM still starts. Until it runs it has no row, so a try that ends here leaves a
+    // Our own server and Boat answer while the VM still starts. Until it runs it has no row, so a try that ends here leaves a
     // sandbox that the next one finds, and still sets up.
     const failed = hasOwnLimits(provider)
       ? await this.untilItRuns({ provider, sandboxId, id: workspaceId, sessionId })
@@ -273,7 +273,7 @@ export class Provisioner {
     return success({ workspace, existed: false });
   }
 
-  /** Waits for a new sandbox on our own server, and wakes one that an earlier try made and nobody has used since. */
+  /** Waits for a new sandbox that still starts, and wakes one that an earlier try made and nobody has used since. */
   private async untilItRuns(made: Pick<WorkspaceEntry, 'provider' | 'sandboxId' | 'id' | 'sessionId'>) {
     let state = await waitForWorkspace(this.env, made);
 

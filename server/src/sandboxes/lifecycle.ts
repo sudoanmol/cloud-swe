@@ -349,8 +349,8 @@ export class Workspaces {
     if (this.provisioner.isMaking(workspaceId)) return 'starting';
     if (entry) return this.stateOf(entry, fresh);
 
-    // Its first sandbox could not be made, and the next message, tool call or read tries again. At our own server that
-    // is what waking a sleeping one is like, since a lack of room is what stops one there.
+    // Its first sandbox could not be made, and the next message, tool call or read tries again. At our own server
+    // and at Boat that is what waking a sleeping one is like, since a lack of room is what stops one there.
     return hasOwnLimits(this.env.WORKSPACE_BACKEND) && !heldProvisioning(this.db, workspaceId)
       ? 'stopped'
       : 'unreachable';
@@ -397,7 +397,7 @@ export class Workspaces {
     // One that is being woken already reads `running`, and isn't usable yet.
     if (entry.state === 'stopped' || this.waking.has(entry.id) || this.sleeping.has(entry.id)) return true;
 
-    // E2B wakes one by itself on any call. Our own server refuses the call, and it may have put the sandbox to sleep
+    // E2B wakes one by itself on any call. The others refuse the call, and may have put the sandbox to sleep
     // since anybody here looked: a command sent to it then would end as lost.
     if (!hasOwnLimits(entry.provider)) return false;
     const live = await this.inspect(entry);

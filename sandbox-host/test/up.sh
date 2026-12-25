@@ -57,6 +57,7 @@ print(json.loads(s.makefile().readline())["stdout"], end="")
 PY
 }
 check "a command's place" '0::/user.slice/cswe user 0' "$(call 'echo $(cat /proc/self/cgroup) $(id -un) $(cat /proc/self/oom_score_adj)')"
+check 'open files' 1048576 "$(call 'ulimit -n')"
 check 'a command reaches a host with a key' 'tunnel 61101' "$(call "curl -sk --resolve key.test:443:192.0.2.1 https://key.test/name")"
 check 'the sockets' 'root:root 600 root:user 660' "$(stat -c '%U:%G %a' /run/cswe/control /run/cswe/exec | xargs)"
 if [[ -e /sys/fs/cgroup/user.slice/memory.swap.max ]]; then
@@ -67,6 +68,10 @@ up 61102 '"key.test"'
 check 'a new tunnel' 'tunnel 61102' "$(in_slice "$agents" "${key[@]}")"
 up 61102 ''
 check 'a host that lost its key' '' "$(in_slice "$agents" "${key[@]}")"
+
+pkill -KILL -x -f 'cswe-exec serve --unix /run/cswe/exec'
+up 61102 ''
+check 'a call after only the helper ended' yes "$(call 'echo yes')"
 
 pkill -KILL -x -f 'cswe-exec keep'
 sleep 0.2

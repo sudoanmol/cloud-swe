@@ -4,6 +4,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 )
 
 // The SSH library holds what a sandbox sends until it is read here, also when nothing ever reads it. Its limit is
@@ -23,10 +24,12 @@ type unread struct {
 type incoming struct {
 	net.Conn
 	unread *unread
+	// Whether it was cut for what it held.
+	tooMuch atomic.Bool
 }
 
 func (u *unread) from(conn net.Conn) *incoming {
-	in := &incoming{conn, u}
+	in := &incoming{Conn: conn, unread: u}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.by[in] = 0
@@ -59,6 +62,7 @@ func (u *unread) add(in *incoming, n int) {
 	}
 	u.all -= u.by[worst]
 	delete(u.by, worst)
+	worst.tooMuch.Store(true)
 	worst.Close()
 }
 
@@ -66,6 +70,16 @@ func (in *incoming) Read(p []byte) (int, error) {
 	n, err := in.Conn.Read(p)
 	in.unread.add(in, n)
 	return n, err
+}
+
+// Write never fails, and ends the connection instead, which the library then learns by reading. Told by a write, it gives
+// up a channel that it is just accepting, whose requests nobody can read then. They would hold it for ever, with all that
+// is unread.
+func (in *incoming) Write(p []byte) (int, error) {
+	if _, err := in.Conn.Write(p); err != nil {
+		in.Conn.Close()
+	}
+	return len(p), nil
 }
 
 // reader reads a channel of this connection.

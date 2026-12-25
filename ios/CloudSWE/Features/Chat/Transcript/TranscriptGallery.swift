@@ -109,9 +109,9 @@ extension GalleryCatalog {
                     S.retrySession(workspace: .starting), [Sample.user(id: "1", at: S.retryStart)],
                     live: Sample.live("Running the proxy tests now."))
             },
-            GalleryEntry("chat", state: "waiting-for-room") {
+            GalleryEntry("chat", state: "waiting-for-starts") {
                 GalleryChat(
-                    S.retrySession(workspace: .waiting), [Sample.user(id: "1", at: S.retryStart)],
+                    S.retrySession(workspace: .waiting, wait: Sample.waitForStarts), [Sample.user(id: "1", at: S.retryStart)],
                     live: Sample.live("Running the proxy tests now."))
             },
             GalleryEntry("chat", state: "loading") {

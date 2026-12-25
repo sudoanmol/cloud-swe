@@ -104,8 +104,10 @@ for (const logins of [true, undefined])
     assert.equal(double.of(first.workspace.id), undefined);
 
     double.logins = false;
-    const { id, workspace } = await rig.create();
-    await rig.run(id, 'go', rig.bash('true'));
+    // The next tool call gets it another one, under the same key.
+    const { id, workspace } = first;
+    await rig.run(id, 'go', rig.bash('echo here'));
+    assert.match(rig.lastOutput(), /here/);
     const sent = double.commands.length;
     double.sleep(workspace.id);
     double.logins = logins;
@@ -297,6 +299,24 @@ test('a tunnel that is gone is opened again with its headers, and the command th
   await rig.run(id, 'once more', rig.bash('true'));
   assert.match(headers(), /the-key/);
   assert.equal(double.starts.length, 1);
+});
+
+test("a caller in a hurry ends nobody else's wait for a tunnel, nor the search for a new address", async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { workspace } = await rig.create();
+  const box = double.of(workspace.id);
+  assert.ok(box);
+  const sandbox = boat.open({ ...double.settings, ...NO_KEYS }, box.id);
+  double.tunnels.clear();
+  double.address = '192.0.2.77';
+  double.connectMs = 400;
+
+  const hurried = assert.rejects(sandbox.info('.', AbortSignal.timeout(200)));
+  const patient = sandbox.info('.', AbortSignal.timeout(10_000));
+  await hurried;
+  assert.equal((await patient).kind, 'directory');
+  assert.deepEqual(box.inboundAllow, ['192.0.2.77']);
 });
 
 test('a key deleted in Settings reaches a sandbox that sleeps when it wakes', async () => {

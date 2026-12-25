@@ -16,14 +16,33 @@ nonisolated enum SessionLimits {
 nonisolated struct Workspace: Hashable, Sendable, Decodable {
     enum State: String, Hashable, Sendable, Decodable {
         case starting, running, stopped, unreachable
-        /// The sandbox server has no memory for it yet, and the run waits in line.
+        /// It can't start yet, and the run waits in line for it. `wait` says why.
         case waiting
         /// Gone for good; a message makes a new one.
         case deleted
     }
 
+    /// Why the sandbox can't start yet.
+    struct Wait: Hashable, Sendable, Decodable {
+        enum Shortage: String, Hashable, Sendable, Decodable {
+            /// Our own sandbox server has no memory left.
+            case memory
+            /// Boat has no machine.
+            case machine
+            /// Boat allows no more starts for now.
+            case starts
+        }
+
+        let `for`: Open<Shortage>
+        let since: Date
+        /// When the server asks again, if it knows.
+        var nextTryAt: Date?
+    }
+
     let id: WorkspaceID
     let state: Open<State>
+    /// Only while it is `waiting`.
+    var wait: Wait?
 
     /// What works in the sandbox can't have begun.
     var isOnItsWay: Bool { state.known == .starting || state.known == .waiting }

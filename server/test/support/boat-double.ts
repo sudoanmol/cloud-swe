@@ -87,6 +87,8 @@ export function boatDouble() {
     loses: false,
     /** Whether a start takes until `boot`. */
     boots: false,
+    /** How long it takes to connect to a sandbox, or to give up. */
+    connectMs: 0,
     /** How many sandboxes a page of the list holds. */
     pageSize: 200,
     /** The starts that were asked for: the call, its key and its body. */
@@ -129,13 +131,13 @@ export function boatDouble() {
         const earlier = made.get(once ?? '');
         double.starts.push({ call: 'create', once, body: wanted });
 
-        if (earlier) {
-          const box = boxes.get(earlier.id);
+        const known = earlier && boxes.get(earlier.id);
 
-          return earlier.body === body && box
-            ? Response.json({ sandbox: shown(box) }, { status: 202 })
+        // Boat takes a key anew once its sandbox is deleted (seen 2026-12-25).
+        if (known)
+          return earlier.body === body
+            ? Response.json({ sandbox: shown(known) }, { status: 202 })
             : refuse(409, 'idempotency_key_reused');
-        }
 
         const workspaceId = wanted.labels['cloud-swe-workspace'] ?? '';
 
@@ -239,6 +241,7 @@ export function boatDouble() {
 
     if (method === 'PUT' && !route) {
       const wanted = Opened.parse(JSON.parse(body));
+      await Bun.sleep(double.connectMs);
       const reached = box?.state === 'ready' && box.sshKey && wanted.hostKey === `ssh-ed25519 of-${id}`;
 
       if (!reached || !box.inboundAllow.includes(double.address)) return no(502, 'unreachable');
