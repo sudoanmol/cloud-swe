@@ -6,6 +6,7 @@ import {
   type CodemodeOutcome,
   type CodemodeResult,
   findToolNamed,
+  MAX_STORE_TOTAL_CHARS,
   pendingNamespaceOf,
 } from '@earendil-works/pi-codemode';
 import { discover } from '@earendil-works/pi-codemode/discovery';
@@ -348,11 +349,17 @@ async function run(host: ScriptHost, code: string, call: ToolCallContext): Promi
   call.signal.throwIfAborted();
   const isStopped = await stopCommands(host, ref);
 
+  let isKept = true;
+
   if (result.ok && Object.keys(result.storeWrites.set).length + result.storeWrites.delete.length > 0) {
     // Read again: another script may have ended meanwhile.
-    const kept = Object.entries({ ...state(), ...result.storeWrites.set });
-    const left = kept.filter(([key]) => !result.storeWrites.delete.includes(key));
-    transcript.saveScriptState(conversationId, encode(Values, Values.parse(Object.fromEntries(left))));
+    const all = Object.entries({ ...state(), ...result.storeWrites.set });
+    const left = all.filter(([key]) => !result.storeWrites.delete.includes(key));
+    // Each script is held to this by itself, as the library counts it.
+    isKept =
+      left.reduce((chars, [key, value]) => chars + key.length + JSON.stringify(value).length, 0) <=
+      MAX_STORE_TOTAL_CHARS;
+    if (isKept) transcript.saveScriptState(conversationId, encode(Values, Values.parse(Object.fromEntries(left))));
   }
 
   const output = printed(result);
@@ -361,8 +368,9 @@ async function run(host: ScriptHost, code: string, call: ToolCallContext): Promi
 
   return {
     output: output.length > 0 ? output : '(the script returned nothing)',
-    isError: !result.ok,
+    isError: !result.ok || !isKept,
     diagnostics: [
+      ...(isKept ? [] : [NOT_KEPT]),
       ...[...notes].map((message): Diagnostic => ({ severity: 'warn', message })),
       ...(isStopped ? [] : [UNCONFIRMED]),
       ...(result.ok ? [] : [{ severity: 'error' as const, message: result.error.stack ?? result.error.message }]),
@@ -370,6 +378,12 @@ async function run(host: ScriptHost, code: string, call: ToolCallContext): Promi
     ...(instructions.size > 0 && { instructions: [...instructions.values()] }),
   };
 }
+
+const NOT_KEPT: Diagnostic = {
+  severity: 'error',
+  message:
+    'What this script stored was not kept: with what another script stored meanwhile, it would be more than 1 MB. The rest of the script was done.',
+};
 
 const UNCONFIRMED: Diagnostic = {
   severity: 'error',
