@@ -105,6 +105,9 @@ func (s *server) opened(pattern string, run func(h *host, w http.ResponseWriter,
 		}
 		if id := r.PathValue("id"); strings.Contains(pattern, "{id}") && !sandboxID.MatchString(id) {
 			return errInvalid
+		} else if _, err := h.store.get(id); errors.Is(err, errDeleted) && r.Method != http.MethodDelete {
+			// Here, so that no call keeps anything for it again.
+			return errDeleted
 		}
 		return run(h, w, r)
 	})

@@ -38,7 +38,7 @@ func (h *host) clean(now time.Time) error {
 }
 
 func (c config) nearlyFull(disk space) bool {
-	return disk.free < max(int64(keepFree*float64(disk.total)), c.memoryMB<<20+diskReserve)
+	return disk.free < max(int64(keepFree*float64(disk.total)), 2*c.memoryMB<<20+diskReserve)
 }
 
 // checkDisk says whether there is room for this much, beside what the sandboxes that are awake may still write. A disk that

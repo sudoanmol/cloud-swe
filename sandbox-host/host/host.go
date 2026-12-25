@@ -630,9 +630,12 @@ func (h *host) erase(b *box, r record) error {
 	return nil
 }
 
-// forget lets go of the box and the chat of an ID that was deleted and has no record. Whoever still waits for that box, or gets a new
-// one, finds the ID deleted.
+// forget lets go of the box of an ID that was deleted and has no record. Whoever still waits for that box, or gets a new
+// one, finds the ID deleted. Any other ID may be made again, by somebody who waits for this box already.
 func (h *host) forget(id string) {
+	if _, err := h.store.get(id); !errors.Is(err, errDeleted) {
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.boxes, id)

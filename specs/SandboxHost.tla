@@ -39,6 +39,7 @@
     - A shutdown of the server. No start begins any more, those under way end, and then each sandbox sleeps as it
       always does. Where that fails, it is a PowerLoss.
     - A new host kernel and a full disk, which drop images. DropImage stands for both.
+    - A VM that can't be ended after a failed start. Its image stays then, until the next start or a restart.
 
   Each switch takes one guard away and has a .cfg that sets it alone, which `bun run verify` expects to fail.
 
