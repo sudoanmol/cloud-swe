@@ -34,7 +34,7 @@ const USAGE = `bun scripts/eval.ts <command>
   oracle <task …|chosen>        each task's own solution instead of a model: must score 1
   isolation <host:port …>       proves a task can't reach these, nor this machine (Linux)
   run <task …|chosen>           a model through the server; needs --max-cost-usd and the provider's key
-  report <results.jsonl …>      the table, one column per tag, variant, model and commit
+  report <results.jsonl …>      the table, one column per variant, model and commit
   clean                         removes what runs left, images too, and lists the rest`;
 
 const { values: flags, positionals } = parseArgs({
@@ -43,7 +43,6 @@ const { values: flags, positionals } = parseArgs({
     model: { type: 'string', default: 'claude-sonnet-5-6' },
     effort: { type: 'string' },
     repeat: { type: 'string', default: '1' },
-    'harness-tag': { type: 'string', default: 'custom-v1' },
     variant: { type: 'string', default: 'default' },
     // Seconds; the task's own limit without it.
     timeout: { type: 'string' },
@@ -221,7 +220,6 @@ const RunFlags = z.object({
   repeat: z.coerce.number().int().positive(),
   timeout: z.coerce.number().positive().optional(),
   'max-cost-usd': z.coerce.number({ error: '--max-cost-usd is required' }).positive(),
-  'harness-tag': z.string().min(1),
   variant: z.string().min(1),
 });
 
@@ -258,7 +256,6 @@ function runSettings() {
   const env = {
     ...Object.fromEntries([...tracing, ...experiment]),
     [KEY[provider]]: key,
-    OTEL_HARNESS_TAG: checked.data['harness-tag'],
     EVAL_VARIANT: checked.data.variant,
   };
 
@@ -269,6 +266,8 @@ type Settings = ReturnType<typeof runSettings>;
 
 // The provider refused the key or the account, which says nothing of the harness: not scored, and nothing runs after it.
 const REFUSED = /^failed: (?:auth|billing)/;
+// Nor does a provider that was down for longer than a run asks it again. The next task may find it back.
+const WAS_DOWN = /^failed: (?:overloaded|rate_limited|internal)/;
 
 async function runTask(task: Task, repeat: number, settings: Settings, commit: string): Promise<Result> {
   const folder = await resultsFolder(`${task.id}-${repeat}`);
@@ -303,7 +302,7 @@ async function runTask(task: Task, repeat: number, settings: Settings, commit: s
     // Before the tests: it would otherwise let the sandbox pause under them.
     await server.stop();
     servers.delete(server);
-    if (!REFUSED.test(ended)) tests = await score(box, task, join(folder, 'tests.log'));
+    if (!REFUSED.test(ended) && !WAS_DOWN.test(ended)) tests = await score(box, task, join(folder, 'tests.log'));
   } catch (error) {
     ended = `error: ${error instanceof Error ? error.message : 'unknown'}`;
   } finally {
@@ -320,7 +319,6 @@ async function runTask(task: Task, repeat: number, settings: Settings, commit: s
     model: settings.model.id,
     effort: chat?.session.model.effort ?? settings.model.effort ?? 'high',
     commit,
-    tag: settings['harness-tag'],
     variant: settings.variant,
     settings: flags['server-env'],
     reward: tests.reward,

@@ -88,8 +88,6 @@ const Env = z.object({
   OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
   OTEL_EXPORTER_OTLP_HEADERS: optional,
   OTEL_SERVICE_NAME: z.string().default('cloud-swe-server'),
-  // Names the agent loop in every trace, so runs of two of them can be compared.
-  OTEL_HARNESS_TAG: z.string().default('custom-v1'),
   // Whether traces hold messages, answers and tool output, with secrets taken out, or only numbers.
   OTEL_CAPTURE_CONTENT: z.stringbool().default(true),
   // The benchmark task a server runs, and the name of what is being compared (scripts/eval.ts).
