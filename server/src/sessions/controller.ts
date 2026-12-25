@@ -277,8 +277,9 @@ export class SessionController {
     const provider = await readyProvider(host.models, model);
 
     if (!provider.ok) return provider;
-    // From here, so the trace of a run has the wait for its sandbox in it. One already going on keeps its own.
-    const traced = host.trace.beginRun(model, asRead({ ...sender, text: request.text }));
+    // From here, so the trace of a run has the wait for its sandbox in it. One already going on keeps its own. What the
+    // server delivers is tried again until it is taken, and is traced once it runs.
+    const traced = isPersons(sender) && host.trace.beginRun(model, asRead({ ...sender, text: request.text }));
     let admitted = false;
 
     try {
