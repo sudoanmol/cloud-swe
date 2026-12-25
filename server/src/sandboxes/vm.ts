@@ -7,9 +7,9 @@ import { WorkspaceId } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { sandboxDiskKey } from '../db/vault.ts';
-import { logCallFailed } from '../lib/errors.ts';
+import { logCallFailed, logFault } from '../lib/errors.ts';
 import { quote } from '../lib/text.ts';
-import { WorkspaceError } from './errors.ts';
+import { madeNothing, WorkspaceError } from './errors.ts';
 import {
   checkFileSize,
   FileContent,
@@ -254,7 +254,8 @@ const resetRepository = [
 
 /**
  * Makes a sandbox with the files of another one, which must be awake, and with nothing of what runs there. Uncommitted
- * work in the repositories, given by path, stays behind. One that can't be made whole is deleted.
+ * work in the repositories, given by path, stays behind. One that can't be made whole is deleted, which uses up its ID;
+ * after a refusal the same ID can be asked for again.
  */
 export async function copySandbox(
   env: ProviderKeys,
@@ -267,11 +268,22 @@ export async function copySandbox(
   }: { from: string; to: string; installationId: string; chat: string; repositories: string[] },
   signal: AbortSignal,
 ) {
+  const discard = () =>
+    vm
+      .delete(env, to, AbortSignal.timeout(30_000))
+      .catch((error) => logFault('A failed copy was not deleted', error, { chat, sandbox: to }));
+
+  let copied = await state(env, 'POST', from, signal, '/copies', { id: to, installationId, chat }).catch(
+    async (error) => {
+      // Without an answer it may have been made.
+      if (!madeNothing(error)) await discard();
+      throw error;
+    },
+  );
+
+  if (copied === 'deleted') throw new WorkspaceError('expired');
+
   try {
-    let copied = await state(env, 'POST', from, signal, '/copies', { id: to, installationId, chat });
-
-    if (copied === 'deleted') throw new WorkspaceError('expired');
-
     while (copied === 'starting') {
       await setTimeout(500, undefined, { signal });
       copied = await state(env, 'GET', to, signal);
@@ -285,8 +297,7 @@ export async function copySandbox(
       if (exitCode !== 0) throw new WorkspaceError('unavailable');
     }
   } catch (error) {
-    // Also when no answer came: it may have been made.
-    await vm.delete(env, to, AbortSignal.timeout(30_000));
+    await discard();
     throw error;
   }
 }
