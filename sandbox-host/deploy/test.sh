@@ -74,8 +74,9 @@ passed=$(nft -j list counter inet passed questions | jq '[.nftables[].counter.pa
 # The reboot script, on a server of commands that only say what they were asked.
 mkdir -p /etc/cswe /tmp/bin
 echo token >/etc/cswe/token
+# It reads its settings first, as the real one does: whoever writes them would fail otherwise, now and then.
 # shellcheck disable=SC2016
-printf '#!/bin/sh\ncat /tmp/health\n' >/tmp/bin/curl
+printf '#!/bin/sh\ncat >/dev/null\ncat /tmp/health\n' >/tmp/bin/curl
 printf '#!/bin/sh\necho "$@" >>/tmp/asked\n' >/tmp/bin/systemctl
 chmod +x /tmp/bin/*
 reboots() {

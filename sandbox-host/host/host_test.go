@@ -107,6 +107,10 @@ func TestStoreKeepsIDsAndSlotsApart(t *testing.T) {
 	if _, err := s.get(first); !errors.Is(err, errDeleted) {
 		t.Fatalf("a deleted ID is forgotten: %v", err)
 	}
+	// A create may have waited for room since before the delete.
+	if r, err := s.insert(first, owner{"installation", "chat"}, false, now, time.Minute, time.Hour); !errors.Is(err, errDeleted) {
+		t.Fatalf("a deleted ID has a sandbox again: %+v %v", r, err)
+	}
 	if _, err := s.get("never"); !errors.Is(err, errGone) {
 		t.Fatalf("an unknown ID is not gone: %v", err)
 	}
@@ -196,6 +200,107 @@ func TestAServerThatMayStartNoneUsesNoImage(t *testing.T) {
 	}
 	if _, err := h.store.get(second); !errors.Is(err, errGone) {
 		t.Errorf("a sandbox that could not start is recorded: %v", err)
+	}
+}
+
+// fakeSystem stands for the programs of a server whose firewall is there and whose units have the given state. None of them
+// starts. The returned function changes the state.
+func fakeSystem(t *testing.T, state string) func(state string) {
+	dir := t.TempDir()
+	set := func(state string) { must(t, os.WriteFile(filepath.Join(dir, "state"), []byte(state), 0o600)) }
+	set(state)
+	systemctl := fmt.Sprintf("#!/bin/sh\ncase $1 in show) cat %s/state;; start) exit 1;; esac\n", dir)
+	for name, script := range map[string]string{"systemctl": systemctl, "nft": "#!/bin/sh\n", "ip": "#!/bin/sh\n"} {
+		must(t, os.WriteFile(filepath.Join(dir, name), []byte(script), 0o700))
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	return set
+}
+
+// The memory it woke from is up to 8 GB, and no later wake may use it.
+func TestAStartThatFailsLeavesNoOldImage(t *testing.T) {
+	fakeSystem(t, "inactive")
+	for what, end := range map[string]func(*host, *box, record) error{
+		"a start that fails": func(h *host, b *box, r record) error {
+			must(t, h.store.setState(r.id, starting))
+			if err := h.restart(b, r); err == nil {
+				t.Error("it started")
+			}
+			return nil
+		},
+		"a VM that ends by itself": func(h *host, b *box, r record) error {
+			return h.ended(b, r, func() bool { return false })
+		},
+	} {
+		s, p := testServer(t)
+		h := s.host.Load()
+		h.config.anyKernel = true
+		must(t, os.MkdirAll(p.image(1), 0o700))
+		r, err := h.store.get(first)
+		must(t, err)
+		r.usedImage = 1
+		must(t, end(h, h.box(first), r))
+		if now, err := h.store.get(first); err != nil || now.state != stopped {
+			t.Errorf("after %s it is %s: %v", what, now.state, err)
+		}
+		if _, err := os.Stat(p.image(1)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s leaves its image: %v", what, err)
+		}
+	}
+}
+
+func TestNothingIsKeptOfASandboxThatIsGone(t *testing.T) {
+	fakeSystem(t, "inactive")
+	for what, end := range map[string]func(*host, *box, record) error{
+		"a delete":                 func(h *host, _ *box, r record) error { return h.delete(context.Background(), r.id) },
+		"a create that was undone": func(h *host, b *box, r record) error { return h.undo(b, r) },
+	} {
+		s, _ := testServer(t)
+		h := s.host.Load()
+		must(t, h.setRules(first, rules{"api.test": {"Authorization": planted}}))
+		b := h.box(first)
+		_, _ = b.console.Write([]byte("its console"))
+		r, err := h.store.get(first)
+		must(t, err)
+		must(t, end(h, b, r))
+		if h.book.find(first, "api.test") != nil {
+			t.Errorf("%s leaves the rules", what)
+		}
+		if text := b.console.tail(1000); text != "" {
+			t.Errorf("%s leaves the console: %q", what, text)
+		}
+		// An ID that was never told to be deleted may be made again, by a caller that waits for this box already.
+		if _, kept := h.boxes[first]; kept != (what != "a delete") {
+			t.Errorf("after %s the box is kept: %v", what, kept)
+		}
+	}
+}
+
+// A deleted sandbox's slot is given away at once, and the next VM there is somebody else's.
+func TestAConsoleShowsOnlyItsOwnSandbox(t *testing.T) {
+	system := fakeSystem(t, "active")
+	s, p := testServer(t)
+	h := s.host.Load()
+	old, err := h.store.get(first)
+	must(t, err)
+	b := h.box(first)
+	// It finds nobody at the serial port, and looks again a second later.
+	h.watch(old)
+	time.Sleep(200 * time.Millisecond)
+
+	system("inactive")
+	must(t, h.delete(context.Background(), first))
+	next, err := h.store.insert(second, owner{"installation", "chat"}, false, time.Now(), time.Minute, time.Hour)
+	must(t, err)
+	if next.slot != old.slot {
+		t.Fatalf("slot %d is not given again, but %d", old.slot, next.slot)
+	}
+	must(t, h.store.setState(second, running))
+	system("active")
+	listenAs(t, p, p.serial(), func(conn net.Conn) { _, _ = io.WriteString(conn, "of the next one") })
+	time.Sleep(1500 * time.Millisecond)
+	if text := b.console.tail(1000); text != "" {
+		t.Errorf("it holds %q", text)
 	}
 }
 
@@ -513,6 +618,23 @@ func TestCleaning(t *testing.T) {
 		}
 	}
 
+	const gb = 1 << 30
+	c := config{memoryMB: 8192}
+	for _, test := range []struct {
+		disk space
+		want bool
+	}{
+		{space{160 * gb, 1000 * gb}, false},
+		{space{140 * gb, 1000 * gb}, true},
+		// Here a sandbox can't sleep any more long before 15% are left.
+		{space{29 * gb, 100 * gb}, false},
+		{space{27 * gb, 100 * gb}, true},
+	} {
+		if got := c.nearlyFull(test.disk); got != test.want {
+			t.Errorf("%d of %d GB free: nearly full is %v", test.disk.free/gb, test.disk.total/gb, got)
+		}
+	}
+
 	s := testStore(t)
 	r, err := s.insert(first, owner{"installation", "chat"}, false, now, 0, 0)
 	if err != nil {
@@ -536,7 +658,7 @@ func TestPorts(t *testing.T) {
 	s, p := testServer(t)
 	seen := make(chan *http.Request, 1)
 	fakeGuest(t, p, func(call guestCall, conn net.Conn, reader *bufio.Reader) {
-		if call.Port != 3000 {
+		if call.Port != 3000 && call.Port != 3002 {
 			fmt.Fprintln(conn, `{"ok":false,"error":"not_found","message":""}`)
 			return
 		}
@@ -544,6 +666,10 @@ func TestPorts(t *testing.T) {
 		request, err := http.ReadRequest(reader)
 		if err != nil {
 			t.Error(err)
+			return
+		}
+		if call.Port == 3002 {
+			fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nX-Large: %s\r\nContent-Length: 0\r\n\r\n", strings.Repeat("x", 2*maxHeaders))
 			return
 		}
 		seen <- request
@@ -570,6 +696,9 @@ func TestPorts(t *testing.T) {
 	}
 	if got := call(s, "GET", "/v1/sandboxes/"+first+"/ports/3001/", nil); got.Code != http.StatusNotFound {
 		t.Errorf("a port nobody listens on answers %d", got.Code)
+	}
+	if got := call(s, "GET", "/v1/sandboxes/"+first+"/ports/3002/", nil); got.Code != http.StatusBadGateway {
+		t.Errorf("headers without an end are answered with %d", got.Code)
 	}
 }
 

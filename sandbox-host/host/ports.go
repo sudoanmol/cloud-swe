@@ -51,6 +51,8 @@ func (s *server) port(w http.ResponseWriter, r *http.Request, id, to, path strin
 		Transport: &http.Transport{
 			DisableKeepAlives:  true,
 			DisableCompression: true,
+			// The program there decides how much it sends, and all sandboxes share this memory.
+			MaxResponseHeaderBytes: maxHeaders,
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return p.dialPort(ctx, int(port))
 			},
