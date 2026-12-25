@@ -126,9 +126,7 @@ export class Runner {
 
     try {
       const { conversationId } = store.requireSession();
-      const compaction = inputs.compaction(conversationId);
-      if (compaction) inputs.endCompaction(compaction, 'failed', FAULT);
-      this.#fail(conversationId, FAULT);
+      this.#fail(conversationId, FAULT, inputs.compaction(conversationId));
     } catch (error) {
       logFault('A broken run could not be ended', error, store.id);
     }
@@ -140,10 +138,14 @@ export class Runner {
     const conversation = transcript.requireConversation(store.requireSession().conversationId);
     // A restart may have come between the cancellation and the end of its run.
     this.#endIfCancelled(conversation.id);
+    const [first] = inputs.running(conversation.id);
+    // Also before a summary, which would cut between a call and its result.
+    const calls = first ? this.#openCalls(conversation.id, first) : [];
+
+    if (first && calls.length > 0) return this.#runCalls(conversation, first, calls);
     const compaction = inputs.compaction(conversation.id);
 
     if (compaction) return this.#compact(conversation, compaction);
-    const [first] = inputs.running(conversation.id);
 
     if (!first) {
       this.#host.live.clear();
@@ -151,10 +153,6 @@ export class Runner {
 
       return undefined;
     }
-
-    const calls = this.#openCalls(conversation.id, first);
-
-    if (calls.length > 0) return this.#runCalls(conversation, first, calls);
 
     return this.#ask(conversation, first);
   }
@@ -179,7 +177,9 @@ export class Runner {
         });
 
       if (live.message && live.message.content.length > 0) {
-        const message: AssistantMessage = { ...live.message, stopReason: 'aborted' };
+        // A request that failed as it was stopped leaves the provider's own words here.
+        const { errorMessage: _errorMessage, ...written } = live.message;
+        const message: AssistantMessage = { ...written, stopReason: 'aborted' };
         transcript.append(conversation, { kind: 'assistant', message }, new Date(message.timestamp).toISOString());
       }
 
@@ -196,8 +196,8 @@ export class Runner {
     this.#host.changed();
   }
 
-  /** The run ends without an answer. Messages waiting behind it stay, until the next one starts a run. */
-  #fail(conversation: number, failure: Failure) {
+  /** The run ends without an answer, and so does `compaction`. Messages behind it stay, until the next one starts a run. */
+  #fail(conversation: number, failure: Failure, compaction?: Compaction) {
     const { store, inputs, transcript, live } = this.#host;
     const running = inputs.running(conversation);
     const [first] = running;
@@ -206,6 +206,7 @@ export class Runner {
       // Only a fault leaves calls behind, and one without a result would wait for ever.
       for (const { ref, asked } of first ? this.#openCalls(conversation, first) : [])
         transcript.append(conversation, { kind: 'tool_result', call: ref, result: interruptedResult(asked.name) });
+      if (compaction) inputs.endCompaction(compaction, 'failed', failure);
       inputs.settle(running, 'failed', failure);
     });
 
@@ -505,10 +506,13 @@ export class Runner {
     return changed();
   }
 
-  /** Whether a summary can still help a request the model refused as too long: not when the last one was for the same. */
+  /**
+   * Whether a summary can still help a request the model refused as too long: not when the last one was for the same, and
+   * nothing came after it.
+   */
   #mayShorten(conversation: number): boolean {
     const { transcript } = this.#host;
-    const last = transcript.newest(conversation, 'assistant', 'compaction');
+    const last = transcript.newest(conversation, 'user', 'assistant', 'compaction');
     const isRepeat = last?.kind === 'compaction' && last.compaction.reason === 'overflow';
 
     return !isRepeat && selectCut(transcript.context(conversation)) !== undefined;
@@ -548,9 +552,9 @@ export class Runner {
     const model = models.getModel(conversation.model.provider, conversation.model.id);
 
     const fail = (failure: Failure) => {
+      if (compaction.reason !== 'manual') return this.#fail(conversation.id, failure, compaction);
       inputs.endCompaction(compaction, 'failed', failure);
-      if (compaction.reason === 'manual') changed();
-      else this.#fail(conversation.id, failure);
+      changed();
     };
 
     if (firstKept === undefined || !model) {

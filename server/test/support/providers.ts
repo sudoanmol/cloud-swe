@@ -30,7 +30,8 @@ const TOO_LONG: Record<ModelProvider, string> = {
 
 // What Google documents for a call that none of its models made.
 const NOT_SIGNED = 'skip_thought_signature_validator';
-const CALL_ID = /^[a-zA-Z0-9_-]{1,64}$/;
+// What a call's ID and a tool's name may be.
+const NAME = /^[a-zA-Z0-9_-]{1,64}$/;
 
 /** What a model signs its thinking with. No other one accepts it. */
 const signature = (model: string) => Buffer.from(`signed by ${model}`.padEnd(33)).toString('base64');
@@ -50,7 +51,7 @@ const AnthropicBlock = z.discriminatedUnion('type', [
   z.looseObject({ type: z.literal('text'), text: z.string().min(1) }),
   z.looseObject({ type: z.literal('image') }),
   z.looseObject({ type: z.literal('thinking'), signature: z.string() }),
-  z.looseObject({ type: z.literal('tool_use'), id: z.string().regex(CALL_ID) }),
+  z.looseObject({ type: z.literal('tool_use'), id: z.string().regex(NAME), name: z.string().regex(NAME) }),
   z.looseObject({
     type: z.literal('tool_result'),
     tool_use_id: z.string(),
@@ -98,10 +99,11 @@ function checkAnthropic(body: unknown, model: string): Checked {
 const GooglePart = z.looseObject({
   text: z.string().optional(),
   thoughtSignature: z.string().optional(),
-  functionCall: z.looseObject({ id: z.string().regex(CALL_ID) }).optional(),
+  functionCall: z.looseObject({ id: z.string().regex(NAME), name: z.string().regex(NAME) }).optional(),
   functionResponse: z
     .looseObject({
       id: z.string(),
+      name: z.string().regex(NAME),
       response: z.looseObject({ output: z.string().optional(), error: z.string().optional() }),
       parts: z.array(z.unknown()).optional(),
     })
@@ -152,7 +154,8 @@ function checkGoogle(body: unknown, model: string): Checked {
 const OpenAiItem = z.looseObject({
   type: z.string().optional(),
   id: z.string().optional(),
-  call_id: z.string().regex(CALL_ID).optional(),
+  call_id: z.string().regex(NAME).optional(),
+  name: z.string().regex(NAME).optional(),
   encrypted_content: z.string().optional(),
   output: z.union([z.string(), z.array(z.looseObject({ type: z.string(), text: z.string().optional() }))]).optional(),
 });

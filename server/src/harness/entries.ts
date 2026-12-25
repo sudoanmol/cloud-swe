@@ -227,6 +227,19 @@ const instructionsText = (instructions: Instructions = []): string[] =>
     text === undefined ? [] : [`<project_instructions path="${path}">\n${text}\n</project_instructions>`],
   );
 
+/**
+ * A tool's name as every provider takes it. A model may call one by a name with other characters, which only fails that
+ * call, but the call stays in the chat, and another provider would refuse every request that holds it.
+ */
+const sendable = (name: string) => name.replaceAll(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || '_';
+
+const withSendableCalls = (message: AssistantMessage): AssistantMessage => ({
+  ...message,
+  content: message.content.map((block) =>
+    block.type === 'toolCall' ? { ...block, name: sendable(block.name) } : block,
+  ),
+});
+
 /** A tool's result as the model reads it: its content, then what the harness has to say about it. */
 export function resultMessage(entry: Pick<ResultEntry, 'call' | 'result' | 'createdAt' | 'folded'>): ToolResultMessage {
   const { toolName, content, isError, diagnostics, instructions } = entry.result;
@@ -236,7 +249,7 @@ export function resultMessage(entry: Pick<ResultEntry, 'call' | 'result' | 'crea
   return {
     role: 'toolResult',
     toolCallId: entry.call.callId,
-    toolName,
+    toolName: sendable(toolName),
     content: [
       ...(entry.folded === undefined ? content : [{ type: 'text' as const, text: entry.folded }]),
       ...added.map((text) => ({ type: 'text' as const, text })),
@@ -260,7 +273,7 @@ export function modelMessage(entry: Entry): Message | undefined {
     case 'assistant':
       return entry.message.stopReason === 'aborted' || entry.message.stopReason === 'error' || isSilent(entry.message)
         ? undefined
-        : entry.message;
+        : withSendableCalls(entry.message);
     case 'tool_result':
       return resultMessage(entry);
     case 'compaction':

@@ -51,13 +51,15 @@ export async function runnerRig(tools: Tool[] = [], { models }: { models?: Runne
   const scripted = createModels();
   scripted.setProvider(faux.provider);
 
+  const live = new Live();
+
   const start = () =>
     new Runner(
       {
         store,
         transcript,
         inputs,
-        live: new Live(),
+        live,
         models: models ?? scripted,
         tools: () => tools,
         systemPrompt: 'Be brief.',
@@ -71,11 +73,24 @@ export async function runnerRig(tools: Tool[] = [], { models }: { models?: Runne
 
   let runner = start();
 
+  const add = (mode: 'steer' | 'followUp', text: string, notice: string | null = null) =>
+    inputs.add(conversationId, {
+      operationId: OperationId.parse(crypto.randomUUID()),
+      runId: RunId.parse(crypto.randomUUID()),
+      mode,
+      system: false,
+      text,
+      attachments: [],
+      notice,
+    });
+
   const rig = {
     store,
     transcript,
     inputs,
     conversationId,
+    /** Whether an answer is being written. */
+    isWriting: () => live.message !== undefined,
     /** How often the model has been asked. */
     asked: () => faux.state.callCount,
     answer: (...steps: FauxResponseStep[]) => faux.setResponses(steps),
@@ -84,21 +99,15 @@ export async function runnerRig(tools: Tool[] = [], { models }: { models?: Runne
     pass: (ms: number) => Effect.runPromise(clock.adjust(ms)),
     wake: () => runner.wake(),
     send: (text = 'Go', notice: string | null = null) => {
-      const input = inputs.add(conversationId, {
-        operationId: OperationId.parse(crypto.randomUUID()),
-        runId: RunId.parse(crypto.randomUUID()),
-        mode: 'followUp',
-        system: false,
-        text,
-        attachments: [],
-        notice,
-      });
+      const input = add('followUp', text, notice);
 
       if (inputs.running(conversationId).length === 0) inputs.placeNext(conversationId);
       runner.wake();
 
       return input;
     },
+    /** Sends a message into the run that is going on. */
+    steer: (text: string) => void add('steer', text),
     /** The input as it is stored now. */
     input: (operationId: string) => inputs.find(operationId),
     /** Waits until the runner has nothing left to do. */
