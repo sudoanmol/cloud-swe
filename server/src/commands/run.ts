@@ -128,13 +128,16 @@ export async function runCommand(
 
   if (!isOpen(operation)) return endOf(host, operation);
   let last: ShellProgress | undefined;
+  const { timeoutSeconds } = decode(ShellInput, operation.intent);
 
-  const watched = (sandbox ? Effect.succeed(sandbox) : sandboxOf(host, operation)).pipe(
+  const settling = (sandbox ? Effect.succeed(sandbox) : sandboxOf(host, operation)).pipe(
     Effect.andThen((reached) =>
       reached
         ? pollCommand(host, reached, operation, {
             every: '500 millis',
             ended,
+            // Counted from when its sandbox is reached. A command without a timeout runs until it exits or its heartbeat stops.
+            deadline: timeoutSeconds === undefined ? undefined : timeoutSeconds * 1000 + 15_000,
             onProgress(seen) {
               last = seen;
               onProgress(seen);
@@ -143,11 +146,6 @@ export async function runCommand(
         : Effect.sync(() => moveCommand(host, call.ref, { kind: 'sandbox_deleted' })),
     ),
   );
-
-  // A command without a timeout runs until it exits or its heartbeat stops.
-  const { timeoutSeconds } = decode(ShellInput, operation.intent);
-  const settling =
-    timeoutSeconds === undefined ? watched : watched.pipe(Effect.timeout(timeoutSeconds * 1000 + 15_000));
 
   const waited =
     waitMs === undefined

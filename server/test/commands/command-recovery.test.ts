@@ -244,7 +244,7 @@ test('after a restart, commands that still run are waited for while their sandbo
   const cutOff = async (action: '/stop' | '') => {
     const sent = rig.dispatches().length;
     const calls = [
-      rig.bash('printf x >> runs.txt; sleep 2; cat runs.txt'),
+      call('bash', { command: 'printf x >> runs.txt; sleep 2; cat runs.txt', timeout: 4 }),
       call('git_clone', { url: 'https://github.com/octo/hello' }),
       call('bash_background', { command: 'printf y >> background.txt; sleep 60' }),
     ];
@@ -267,10 +267,9 @@ test('after a restart, commands that still run are waited for while their sandbo
 
   const sent = await cutOff('/stop');
   const asked = rig.bodies.length;
-  await waitFor(
-    () => rig.requests('POST', /\/resume$/).length,
-    (count) => count >= 2,
-  );
+  // For longer than the first command may take, whose time begins once its sandbox is reached.
+  await Bun.sleep(20_000);
+  assert.ok(rig.requests('POST', /\/resume$/).length >= 2);
   assert.equal((await rig.session(id)).run.kind, 'running');
   assert.equal(rig.bodies.length, asked, 'the agent is told nothing yet');
   isOut = false;
@@ -278,11 +277,13 @@ test('after a restart, commands that still run are waited for while their sandbo
   assert.deepEqual(
     rig.results().map(({ output, isError }) => [output.split(/[\n:]/)[0]?.replace(/ [0-9a-f-]{36}/, ''), isError]),
     [
-      ['x', false],
+      ['x', true],
       ['Cloned https', false],
       ['Background command', false],
     ],
   );
+  // How it really ended. Unlike a virtual machine's, the clock here goes on while the sandbox sleeps.
+  assert.match(rig.results()[0]?.output ?? '', /timed out after 4 seconds/);
   assert.equal(rig.dispatches().length, sent, 'nothing is sent again');
   assert.equal(await sandboxFile(box, 'background.txt'), 'y');
 
