@@ -50,7 +50,7 @@ SystemCallFilter=@system-service
 SystemCallFilter=~@privileged
 SystemCallErrorNumber=EPERM
 DevicePolicy=closed
-# What it holds for sandboxes has a total of 1.6 GB (sandbox-host/host/tunnels.go). Near the end it cleans up more often.
+# What it holds for sandboxes has a total of 1.7 GB (sandbox-host/host/tunnels.go). Near the end it cleans up more often.
 MemoryMax=2G
 Environment=GOMEMLIMIT=1800MiB
 LimitNOFILE=65536

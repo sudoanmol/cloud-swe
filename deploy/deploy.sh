@@ -25,7 +25,7 @@ git cat-file -e "$release:sandbox-host/image/boat.sh" 2>/dev/null && boat=yes ||
 git archive "$release" "${files[@]}" ${boat:+sandbox-host/image} | tar -xf - -C "$staging"
 
 # For sandboxes at Boat, two programs of the same commit: one for the server and one for the sandboxes.
-if [[ $boat ]] && ssh -n "$host" "sudo grep -qsE '^BOAT_API_KEY=.*[^\"]' /etc/cloud-swe.env"; then
+if [[ $boat ]] && ssh -n "$host" "sudo grep -qsE '^BOAT_API_KEY=.*[[:alnum:]]' /etc/cloud-swe.env"; then
   machine=$(ssh -n "$host" uname -m)
   source=$staging/source
   mkdir "$source" "$staging/bin"
