@@ -92,6 +92,12 @@ def service():
     return run("systemctl", "show", "--property=MainPID", "--value", "cswe-host")
 
 
+def events(since, name):
+    """What the server's log says happened, by the name of the event."""
+    lines = [json.loads(line) for line in journal(since).splitlines() if line.startswith("{")]
+    return [line for line in lines if line["event"] == name]
+
+
 def expect(true, *what):
     if not true:
         raise AssertionError(" ".join(map(str, what)))
@@ -115,7 +121,7 @@ class Sandbox:
         until = time.time() + 600
         while True:
             try:
-                if api(*made[:2], {**made[2], "installationId": "torture"})["state"] == "running":
+                if api(*made[:2], {**made[2], "installationId": "torture", "chat": self.id})["state"] == "running":
                     break
             except Refused as refused:
                 if refused.code != "no_memory" or time.time() > until:
@@ -438,7 +444,13 @@ def secrets():
                "chromium --headless --no-sandbox --disable-gpu --dump-dom https://example.com >/dev/null 2>&1")
     # A request that fails must not say what it held.
     box.sh("curl -sS https://example.com --resolve example.com:443:192.0.2.1 --max-time 5", code=None)
+    # What the agent works with isn't a secret here, but it is nobody's business in a log.
+    word = f"word-{uuid.uuid4().hex}"
+    for host in ("example.com", "postman-echo.com", "nowhere.invalid"):
+        box.sh(f"curl -sS --max-time 5 -H 'X-Word: {word}' -d {word} 'https://{host}/{word}?q={word}'", code=None)
+    box.sh(f"mkdir {word}; echo {word} > {word}/{word}; cat {word}/none; exec -a {word} true", code=None)
     box.pause()
+    expect("journal" not in found_in(box.folder, word, since), "the log has the agent's work in it")
     control = found_in(box.folder, known, since)
     say("the known value is in", control)
     expect({"disk.ext4", "memory-ranges", "journal", "host.db"} <= control, "the search misses a place")
@@ -871,10 +883,10 @@ def case_disk():
     disk = Filler(leave=max(int(total * 0.15), 36 * GB) - (50 << 20))
     since = time.time()
     try:
-        wait_for("the cleaner", lambda: "cleaning: drop image" in journal(since), 90)
+        wait_for("the cleaner", lambda: events(since, "Cleaning: drop image done"), 90)
         time.sleep(15)
-        expect("cleaning: drop sandbox" not in journal(since), "a sandbox was deleted, and an image was enough")
-        dropped = journal(since).count("cleaning: drop image")
+        expect(not events(since, "Cleaning: drop sandbox done"), "a sandbox was deleted, and an image was enough")
+        dropped = len(events(since, "Cleaning: drop image done"))
         expect(dropped == 1, dropped, "images were dropped")
         awake.check()
     finally:
@@ -888,7 +900,7 @@ def case_disk():
 
     disk = Filler(leave=15 * GB)
     try:
-        api("PUT", f"/sandboxes/{uuid.uuid4()}", {"installationId": "torture"})
+        api("PUT", f"/sandboxes/{uuid.uuid4()}", {"installationId": "torture", "chat": str(uuid.uuid4())})
         raise AssertionError("one more was made on a full disk")
     except Refused as refused:
         expect(refused.code == "no_disk", refused)
@@ -961,19 +973,19 @@ def case_order():
     for box in idle:
         box.idle()
     # Theirs are cleared as soon as they rest. That memory must be back before the rest of it is taken.
-    wait_for("the idle ones' caches to be cleared", lambda: journal(rested).count("caches cleared") >= len(idle), 60)
+    wait_for("the idle ones' caches to be cleared", lambda: len(events(rested, "Caches cleared")) >= len(idle), 60)
     time.sleep(5)
     since = time.time()
     busy.grow(6)
     hogs = [Hog(leave=7 * GB)]
     try:
-        wait_for("caches to be cleared", lambda: "caches cleared" in journal(since), 60)
+        wait_for("caches to be cleared", lambda: events(since, "Caches cleared"), 60)
         time.sleep(5)
         expect("stopped" not in [box.state() for box in idle], "one sleeps though clearing was enough")
         hogs.append(Hog(leave=2 * GB))
         wait_for("an idle one to sleep", lambda: "stopped" in [box.state() for box in idle], 300)
         expect(busy.state() == "running", "the working one sleeps")
-        steps = [json_step(line) for line in journal(since).splitlines() if "memory is short" in line]
+        steps = [line["step"] for line in events(since, "Memory is short")]
         say("steps:", steps)
         expect(steps[0] == "clear", "nothing was cleared first")
     finally:
@@ -984,10 +996,6 @@ def case_order():
         box.work()
         box.check()
         box.delete()
-
-
-def json_step(line):
-    return next(word.removeprefix("step=") for word in line.split() if word.startswith("step="))
 
 
 CASES = {name.removeprefix("case_"): value for name, value in list(globals().items()) if name.startswith("case_")}

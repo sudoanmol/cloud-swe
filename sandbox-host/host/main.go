@@ -34,6 +34,7 @@ type config struct {
 }
 
 func main() {
+	slog.SetDefault(newLogger())
 	var c config
 	listen := flag.String("listen", "127.0.0.1:7070", "address of the API: loopback, with tailscale serve in front")
 	tokenFile := flag.String("token-file", "/etc/cswe/token", "file with the API's bearer token")
@@ -45,7 +46,6 @@ func main() {
 	flag.BoolVar(&c.anyKernel, "any-kernel", false, "run sandboxes on any kernel, for tests")
 	onlyCheck := flag.Bool("check-kernel", false, "only say whether sandboxes may run on this kernel")
 	flag.Parse()
-	slog.SetDefault(slog.New(newSparing(slog.NewTextHandler(os.Stderr, nil))))
 
 	if *onlyCheck {
 		if err := c.checkKernel(); err != nil {

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { logCallFailed } from '../../lib/errors.ts';
+
 export type SearchBody = {
   query: string;
   limit: number;
@@ -103,13 +105,20 @@ async function post<T extends z.ZodType>(
 
     if (refusal.success) return { ok: false, message: scrapeMessage(refusal.data.code) };
 
-    if (!response.ok) return { ok: false, message: statusMessage(response.status) };
+    if (!response.ok) {
+      logCallFailed('firecrawl', { status: response.status });
+
+      return { ok: false, message: statusMessage(response.status) };
+    }
+
     const parsed = schema.safeParse(payload);
 
     return parsed.success
       ? { ok: true, value: parsed.data }
       : { ok: false, message: 'Web access failed: Firecrawl returned an unexpected response' };
   } catch {
+    if (!signal?.aborted) logCallFailed('firecrawl', { status: 0 });
+
     return { ok: false, message: 'Web access failed: the Firecrawl request did not complete' };
   }
 }

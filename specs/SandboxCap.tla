@@ -2,7 +2,8 @@
 (*
   A model of the MAX_SANDBOXES cap.
 
-  Promise: the provider never runs more than Max of this server's sandboxes at once.
+  Promise: E2B never runs more than Max of this server's sandboxes at once. Our own sandbox server decides by its
+  memory: its sandboxes are never counted (runningCount), so none of them is a box here.
 
   Code it stands for:
     server/src/sessions/create.ts      the admission of a session's sandbox
@@ -40,9 +41,9 @@
   SandboxCap.cfg takes about half a minute with two boxes (12 million states). Three boxes with
   Max = 2 take far longer; run them by hand.
 
-  Last confirmed against the code on 2026-12-24. A message only looks at its sandbox (InspectRead); the
+  Last confirmed against the code on 2026-12-25. A message only looks at its sandbox (InspectRead); the
   first tool that needs it is what resumes it. A keep-alive tick of a run resumes a box stored stopped only
-  while a command is open, which is fewer steps than here. ResumeApply checks the cap for a resume that read the
+  while a tool call waits for a command in it, which is fewer steps than here. ResumeApply checks the cap for a resume that read the
   box stopped only when its entry is stored stopped, as takeSlot() does. RenewSend also covers a
   run's final keep-alive tick, which can still find the box paused since it looked.
   Provisioning is Provisioner.provision(): the intent and its marker are written in the admission's
@@ -50,7 +51,7 @@
   is made in the background. A message, a tool call, an app read, a repeated creation or the server's next
   start tries again, which is Admit after a refusal and RetryLost after a lost answer, both through
   holdSlot(). While the row is absent a message takes no other slot and a keep-alive tick does nothing.
-  Which provider a row names changes no step.
+  A stored `deleting` is `deleted` here: neither counts, and neither comes back.
 *)
 EXTENDS Naturals, FiniteSets
 
@@ -68,7 +69,7 @@ CONSTANTS
 
 VARIABLES
   live,    \* the provider's truth: none, running, stopped (paused), deleted
-  stored,  \* the sandbox's row: absent, running, stopped, deleted
+  stored,  \* the sandbox's row: absent, running, stopped, deleted (or deleting)
   marker,  \* the provisioning marker: none, held, expired (the key is there but no longer counts)
   create,  \* where a creation is: idle, calling, landed, lost, done
   resume,  \* where a resume is: idle, inspect, read, room, roomRunning, await, failInspect, failRead
@@ -407,7 +408,7 @@ RenewLands(b) ==
   /\ renew' = [renew EXCEPT ![b] = "idle"]
   /\ UNCHANGED <<stored, marker, create, resume, rsnap, rseen, req, keep, probe, psnap, pseen, sweep>>
 
----- \* sweepSandboxes(): claims the entry as deleted, then deletes at the provider
+---- \* sweepSandboxes(): claims the entry as deleting, then deletes at the provider
 
 \* A sandbox idle past the limit has long since paused, and nothing has marked it active lately.
 SweepClaim(b) ==
@@ -429,7 +430,7 @@ SweepLands(b) ==
 ---- \* The server restarts
 
 \* Every call in flight is forgotten, and every row stays. A creation under way kept its marker, so its
-\* retry is RetryLost. A claimed delete is saved as pending, so the next sweep does it: SweepLands. A
+\* retry is RetryLost. A claimed delete is stored as `deleting`, so the next sweep does it: SweepLands. A
 \* resume had its entry written as running before the call went out, so it is counted either way.
 Restart ==
   /\ create' = [b \in Boxes |-> IF create[b] \in {"calling", "landed"} THEN "lost" ELSE create[b]]

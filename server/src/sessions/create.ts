@@ -7,7 +7,7 @@ import { hasEnvironment } from '../environments/environments.ts';
 import { initialRepos } from '../git/clone.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
-import { providerConfigured } from '../sandboxes/index.ts';
+import { configuredProviders } from '../sandboxes/index.ts';
 import { atCapacity, newCreation } from '../sandboxes/provision.ts';
 import { readCreation, SessionCreation, writeCreation } from '../sandboxes/store.ts';
 import type { Services } from '../services.ts';
@@ -43,13 +43,15 @@ function admitCreation(db: StateDb, env: Env, request: CreateSessionRequest): Re
     const effort = model.effort ?? nearestEffort(model, DEFAULT_EFFORT);
 
     // The only product limit. Workspaces.admit corrected the stored count against the provider first if it looked full.
-    if (atCapacity(db, env)) return failure('sandbox_limit_reached', { limit: env.MAX_SANDBOXES });
+    if (atCapacity(db, env, env.WORKSPACE_BACKEND))
+      return failure('sandbox_limit_reached', { limit: env.MAX_SANDBOXES });
 
-    if (!providerConfigured(env)) return failure('sandbox_not_configured');
+    // One that could never have a sandbox is refused.
+    if (!configuredProviders(env).includes(env.WORKSPACE_BACKEND)) return failure('sandbox_not_configured');
 
     const creation = newCreation({ request, template, model: { ...model, effort } }, crypto.randomUUID());
 
-    writeCreation(db, creation);
+    writeCreation(db, creation, env.WORKSPACE_BACKEND);
 
     return success({ creation, replay: false });
   });

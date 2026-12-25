@@ -17,8 +17,8 @@ type source struct {
 }
 
 // copy makes a new sandbox with the files of another one, and none of what runs there.
-func (h *host) copy(ctx context.Context, from, id, installation string) (state, error) {
-	return h.make(ctx, id, installation, &source{host: h, id: from})
+func (h *host) copy(ctx context.Context, from, id string, of owner) (state, error) {
+	return h.make(ctx, id, of, &source{host: h, id: from})
 }
 
 func (s *source) hold(ctx context.Context) error {

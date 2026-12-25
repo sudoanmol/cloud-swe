@@ -48,7 +48,7 @@ async function create(env: ProviderKeys, creation: SessionCreation, installation
     const { sandboxId } = await Sandbox.create(creation.template, {
       apiKey: apiKey(env),
       signal,
-      timeoutMs: IDLE_TTL_SECONDS * 1000,
+      timeoutMs: IDLE_TTL_SECONDS.e2b * 1000,
       metadata: { [WORKSPACE_METADATA]: creation.workspaceId, [INSTALLATION_METADATA]: installationId },
       lifecycle: { onTimeout: 'pause', autoResume: false },
     });

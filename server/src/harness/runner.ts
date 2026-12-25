@@ -5,7 +5,7 @@ import { isRetryableAssistantError, retryDelayMs } from '@earendil-works/pi-ai/u
 import { Cause, Clock, Effect, Fiber } from 'effect';
 
 import { settled } from '../lib/concurrency.ts';
-import { logFault } from '../lib/errors.ts';
+import { logEvent, logFault } from '../lib/errors.ts';
 import type { SessionTrace } from '../telemetry.ts';
 import { cachedSummaryRequest, isSummary, SUMMARY_TOKENS, summaryOf, summaryRequest } from './compactor.ts';
 import { contextTokens, density, modelMessages, RESERVE_TOKENS, selectCut } from './context.ts';
@@ -121,14 +121,14 @@ export class Runner {
   #broke(cause: Cause.Cause<unknown>) {
     const { store, inputs } = this.#host;
     if (Cause.hasInterruptsOnly(cause) || !store.session()) return;
-    logFault('A run failed', Cause.squash(cause), store.id);
+    logFault('A run failed', Cause.squash(cause), { chat: store.id });
     this.#loop = undefined;
 
     try {
       const { conversationId } = store.requireSession();
       this.#fail(conversationId, FAULT, inputs.compaction(conversationId));
     } catch (error) {
-      logFault('A broken run could not be ended', error, store.id);
+      logFault('A broken run could not be ended', error, { chat: store.id });
     }
   }
 
@@ -188,11 +188,24 @@ export class Runner {
     });
 
     live.clear();
-    this.#ended('aborted');
+    this.#ended('aborted', first);
   }
 
-  #ended(outcome: string) {
+  #ended(outcome: 'answer' | 'aborted' | 'model_error', first: Input | undefined, failure?: Failure) {
     this.#host.trace.endRun(outcome);
+
+    if (first)
+      logEvent(
+        'Run ended',
+        {
+          chat: this.#host.store.id,
+          run: first.runId,
+          outcome,
+          reason: failure?.code,
+          ms: Date.now() - Date.parse(first.createdAt),
+        },
+        failure ? 'warn' : 'info',
+      );
     this.#host.changed();
   }
 
@@ -211,7 +224,7 @@ export class Runner {
     });
 
     live.clear();
-    this.#ended('model_error');
+    this.#ended('model_error', first, failure);
   }
 
   /** The calls of the run's newest answer that have no result yet. */
@@ -503,7 +516,8 @@ export class Runner {
       inputs.placeNext(conversation);
     });
 
-    if (isFinal) return this.#ended(next === 'give up' ? 'model_error' : 'answer');
+    if (isFinal && next === 'give up') return this.#ended('model_error', first, UNFINISHED);
+    if (isFinal) return this.#ended('answer', first);
 
     return changed();
   }

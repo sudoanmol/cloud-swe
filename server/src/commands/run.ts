@@ -7,7 +7,7 @@ import type { ToolHost } from '../harness/tool-host.ts';
 import type { ToolCallContext } from '../harness/tools.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import { hasUnresolvedCommands } from './interrupt.ts';
-import { CommandOperation, moveCommand, pollCommand, readCommand, saveCommand } from './records.ts';
+import { CommandOperation, logCommand, moveCommand, pollCommand, readCommand, saveCommand } from './records.ts';
 import { lostReason, prepared, UNRESOLVED } from './state.ts';
 import { ShellInput, type ShellProgress, supervisorCommand } from './supervisor.ts';
 
@@ -38,10 +38,12 @@ async function prepare(
     call: call.ref,
     messageOperationId: call.operationId,
     runId: call.runId,
+    startedAt: new Date().toISOString(),
     intent,
   });
 
   saveCommand(host.store, operation);
+  logCommand({ ...operation, chat: host.store.id, run: call.runId, kind: 'call' });
   host.reconciler.watch();
 
   return { operation, envPath };
@@ -64,17 +66,24 @@ export async function runCommand(
 
   if (operation && operation.intent !== intent) throw new Error('Command intent changed');
 
+  const connection = new AbortController();
+  let ended: Promise<void> | undefined;
+
   if (!operation) {
     const saved = await prepare(host, sandbox, call, intent, warn);
 
     if (!saved) return { progress: undefined, failure: UNRESOLVED };
     operation = saved.operation;
+    const heard = Promise.withResolvers<void>();
+    ended = heard.promise;
 
     try {
       const command = supervisorCommand(operation.record.identity, input, saved.envPath);
-      await sandbox.dispatch(command, AbortSignal.timeout(5000));
+      const listener = { ended: heard.resolve, signal: connection.signal };
+      await sandbox.dispatch(command, AbortSignal.timeout(5000), listener);
     } catch {
       // A failed receipt does not mean dispatch failed. Inspect this UUID; never resend the shell command.
+      heard.resolve();
     }
   }
 
@@ -84,6 +93,7 @@ export async function runCommand(
     const { operation: settled, progress } = await Effect.runPromise(
       pollCommand(host, sandbox, operation, {
         every: '500 millis',
+        ended,
         // A command without a timeout runs until it exits or its heartbeat stops.
         deadline: input.timeoutSeconds === undefined ? undefined : input.timeoutSeconds * 1000 + 15_000,
         onProgress(seen) {
@@ -104,5 +114,7 @@ export async function runCommand(
     moveCommand(host, call.ref, { kind: 'unresolved' });
 
     return { progress: last, failure: UNRESOLVED };
+  } finally {
+    connection.abort();
   }
 }

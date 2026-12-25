@@ -6,11 +6,16 @@ import type { Diagnostic } from '../harness/entries.ts';
 import type { SessionStore } from '../harness/session-store.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import { oneAtATime } from '../lib/concurrency.ts';
+import { logFault } from '../lib/errors.ts';
 import { sha256 } from '../lib/ids.ts';
 import { quote } from '../lib/text.ts';
-import { platformPath, type Sandbox } from '../sandboxes/index.ts';
+import { inspectWorkspace, openSandbox, platformPath, type Sandbox } from '../sandboxes/index.ts';
 import type { HostHeaders } from '../sandboxes/provider.ts';
+import { isGone, readWorkspace } from '../sandboxes/store.ts';
 import { networkHeaders, sandboxView } from './environments.ts';
+
+/** What the keys of a session's sandbox come from. */
+type KeysHost = Pick<ToolHost, 'env' | 'store' | 'credentials'>;
 
 type Warn = (diagnostic: Diagnostic) => void;
 
@@ -66,19 +71,21 @@ function githubHeaders(token: string, api: boolean): HostHeaders {
 
 const envFilePath = async (sandbox: Sandbox) => platformPath(await sandbox.root(), 'env.json');
 
-async function writeEnvFile(sandbox: Sandbox, path: string, content: string) {
-  // The content goes through the files API, which E2B doesn't log; the command's text holds only paths.
+async function writeEnvFile(sandbox: Sandbox, path: string, content: string, first: boolean) {
+  // The content goes through the files API, which E2B doesn't log; the command's text holds only paths. Until a sync
+  // succeeded no command is told of the file, so nothing can read the first one half written.
+  if (first) return sandbox.write(path, content, AbortSignal.timeout(10_000));
   await sandbox.write(path + '.next', content, AbortSignal.timeout(10_000));
   const [next, current] = [quote(path + '.next'), quote(path)];
 
-  const { exitCode } = await sandbox.exec(`chmod 600 ${next} && mv -f ${next} ${current}`, 30_000);
+  const { exitCode } = await sandbox.exec(`mv -f ${next} ${current}`, 30_000);
 
   if (exitCode !== 0) throw new Error('The env file could not be put in place');
 }
 
 /** Whom the sandbox acts for on GitHub from now on, and the headers for it. Undefined when GitHub couldn't be asked. */
 async function askGitHub(
-  host: ToolHost,
+  host: KeysHost,
   baseOwner: string | null,
   ownToken: boolean,
   warn: Warn | undefined,
@@ -108,7 +115,7 @@ const sameToken = (a: GitHubState, b: GitHubState | undefined) =>
 
 /** The headers' part of a sync, when a secret changed or the GitHub token is due. Returns whose token they now carry. */
 async function syncHeaders(
-  host: ToolHost,
+  host: KeysHost,
   sandbox: Sandbox,
   { environment, ownToken, secretsChanged }: { environment: string | null; ownToken: boolean; secretsChanged: boolean },
   github: GitHubState | undefined,
@@ -129,30 +136,36 @@ async function syncHeaders(
   return asked?.github;
 }
 
-async function apply(
-  host: ToolHost,
-  sandbox: Sandbox,
-  known: SandboxSync | undefined,
-  warn: Warn | undefined,
-): Promise<SandboxSync> {
-  const { environment } = host.store.requireSession();
+/** What the sandbox is to have now: its env file's content, and a hash of what the headers with keys come from. */
+function wanted({ store }: Pick<ToolHost, 'store'>) {
+  const { environment } = store.requireSession();
 
   const { variables, placeholders, revision } = environment
-    ? sandboxView(host.store.db, environment)
+    ? sandboxView(store.db, environment)
     : { variables: {}, placeholders: {}, revision: '' };
 
   // A GitHub token of the user's own wins. A header would replace it, so the API hosts then get none.
   const ownToken = 'GH_TOKEN' in variables || 'GITHUB_TOKEN' in variables;
   const values = { ...(!ownToken && { GH_TOKEN: GITHUB_PLACEHOLDER }), ...variables, ...placeholders };
   const content = JSON.stringify(Object.fromEntries(Object.entries(values).toSorted(([a], [b]) => a.localeCompare(b))));
+
+  return { environment, ownToken, content, secrets: sha256(JSON.stringify({ revision, ownToken })) };
+}
+
+async function apply(
+  host: ToolHost,
+  sandbox: Sandbox,
+  known: SandboxSync | undefined,
+  warn: Warn | undefined,
+): Promise<SandboxSync> {
+  const { environment, ownToken, content, secrets } = wanted(host);
   const envFile = sha256(content);
-  const secrets = sha256(JSON.stringify({ revision, ownToken }));
   const change = { environment, ownToken, secretsChanged: secrets !== known?.secrets };
 
   // Before the headers are on their way: nothing would catch their failure while this waits.
   const path = envFile === known?.envFile ? undefined : await envFilePath(sandbox);
   const headers = syncHeaders(host, sandbox, change, known?.github, warn);
-  const file = path === undefined ? Promise.resolve() : writeEnvFile(sandbox, path, content);
+  const file = path === undefined ? Promise.resolve() : writeEnvFile(sandbox, path, content, known === undefined);
 
   // Both end before the next sync starts, also when one fails: a slow one could otherwise put an older key back.
   await Promise.allSettled([headers, file]);
@@ -208,6 +221,44 @@ export async function resyncSandbox(host: ToolHost): Promise<void> {
     await syncSandbox(host, await toolWorkspace(host));
   } catch {
     // A stopped sandbox has no binding; the next tick or command tries again.
+  }
+}
+
+/** Gives the sandbox the keys that changed since, and nothing else: the next command brings the env file. */
+async function pushOnce(host: KeysHost, sandbox: Sandbox) {
+  const applied = readSync(host.store);
+  const { environment, ownToken, secrets } = wanted(host);
+
+  const known = applied?.workspaceId === sandbox.id ? applied : undefined;
+
+  if (known?.secrets === secrets) return;
+  const change = { environment, ownToken, secretsChanged: true };
+  const github = await syncHeaders(host, sandbox, change, known?.github, undefined);
+
+  // Without a sync before, the headers may be there although its env file failed. The next command still has all to do.
+  if (known) host.store.saveSandboxSync(encode(SandboxSync, { ...known, secrets, github }));
+}
+
+/**
+ * After a key was changed or deleted: gives it to the sandbox at once, asleep or not, so that a program that runs in it,
+ * or goes on when it wakes, no longer sends the old one. Only our own server sets the headers of a sandbox that sleeps.
+ * Returns whether to try again.
+ */
+export async function pushKeys(host: KeysHost): Promise<boolean> {
+  const { id } = host.store.requireSession().workspace;
+  const workspace = readWorkspace(host.store.db, id);
+
+  if (workspace?.provider !== 'vm' || isGone(workspace)) return false;
+
+  try {
+    await syncInTurn(host.store, () => pushOnce(host, openSandbox(host.env, workspace)));
+
+    return false;
+  } catch (error) {
+    if ((await inspectWorkspace(host.env, workspace)) === 'deleted') return false;
+    logFault('Keys not pushed', error, { chat: host.store.id });
+
+    return true;
   }
 }
 

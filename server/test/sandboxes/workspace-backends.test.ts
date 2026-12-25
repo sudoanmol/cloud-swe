@@ -13,13 +13,14 @@ import {
 } from 'e2b';
 
 import { inspectWorkspace, listSandboxes, openSandbox, provisionWorkspace } from '../../src/sandboxes/index.ts';
-import { FileError, MAX_TRANSFER_BYTES, type ProviderEnv } from '../../src/sandboxes/provider.ts';
+import { FileError, MAX_TRANSFER_BYTES, type ProviderKeys } from '../../src/sandboxes/provider.ts';
 import { SessionCreation } from '../../src/sandboxes/store.ts';
+import { copySandbox } from '../../src/sandboxes/vm.ts';
 import { waitFor } from '../support/rig.ts';
 import { run } from '../support/sandbox-live.ts';
 
 const id = 'fa879d6e-bd71-48df-a621-f070c8df45da';
-const e2bEnv = { E2B_API_KEY: 'e2b_test_transport_only', WORKSPACE_BACKEND: 'e2b' } as const;
+const e2bEnv = { E2B_API_KEY: 'e2b_test_transport_only' };
 const sandbox = openSandbox(e2bEnv, { id: WorkspaceId.parse(id), provider: 'e2b', sandboxId: 'sandbox-1' });
 
 const creation = SessionCreation.parse({
@@ -32,9 +33,9 @@ const creation = SessionCreation.parse({
 });
 
 const installation = '0b6f2a8e-3c1d-4e5f-9a7b-8c6d5e4f3a2b';
-const provision = (env: ProviderEnv = e2bEnv) => run(provisionWorkspace(env, creation, installation));
-const inspect = () => run(inspectWorkspace(e2bEnv, 'sandbox-1'));
-const list = () => run(listSandboxes(e2bEnv, installation));
+const provision = (env: ProviderKeys = e2bEnv) => run(provisionWorkspace(env, 'e2b', creation, installation));
+const inspect = () => run(inspectWorkspace(e2bEnv, { provider: 'e2b', sandboxId: 'sandbox-1' }));
+const list = () => run(listSandboxes(e2bEnv, 'e2b', installation));
 
 // The SDK keeps the fetch it loaded with, so these replace its entry points. E2B's real statuses are in e2b-live.test.ts.
 type Calls = Record<string, (...args: never[]) => Promise<object | void>>;
@@ -214,9 +215,102 @@ test('an E2B create is refused only when E2B said so, because anything else may 
   failure = new Error('connection dropped');
   await assert.rejects(provision(), { reason: 'unavailable' });
 
-  await assert.rejects(provision({ WORKSPACE_BACKEND: 'e2b' }), {
+  await assert.rejects(provision({}), {
     reason: 'configuration',
   });
+});
+
+/** Our own server, or what is in front of it, with an answer for each call. Returns the calls it got. */
+function ownServer(t: TestContext, answer: (call: string) => Response) {
+  const calls: string[] = [];
+
+  t.mock.method(globalThis, 'fetch', async (url: URL, { method }: RequestInit) => {
+    calls.push(`${method} ${url.pathname.replace('/v1/sandboxes/', '')}`);
+
+    return answer(calls.at(-1) ?? '');
+  });
+
+  return calls;
+}
+
+const ownEnv = { SANDBOX_HOST_URL: 'https://sandbox-server.test:7070', SANDBOX_HOST_TOKEN: 'test' };
+const refuses = (status: number, error: string) => Response.json({ error }, { status });
+
+test('our own server has refused only when it says so itself, because a proxy in front of it knows nothing', async (t) => {
+  let answer = refuses(503, 'no_memory');
+  ownServer(t, () => answer);
+  const make = () => run(provisionWorkspace(ownEnv, 'vm', creation, installation));
+
+  await assert.rejects(make(), { reason: 'no_room' });
+
+  for (const [status, error] of [
+    [409, 'busy'],
+    [507, 'no_disk'],
+  ] as const) {
+    answer = refuses(status, error);
+    await assert.rejects(make(), { reason: 'refused' });
+  }
+
+  for (const status of [408, 409, 429, 502, 503, 507]) {
+    answer = new Response('from a proxy', { status });
+    await assert.rejects(make(), { reason: 'unavailable' }, String(status));
+  }
+
+  answer = refuses(500, 'failed');
+  await assert.rejects(make(), { reason: 'unavailable' });
+
+  // A chat gives up a sandbox that is gone, with the files in it.
+  const look = () => run(inspectWorkspace(ownEnv, { provider: 'vm', sandboxId: id }));
+
+  for (const status of [404, 410]) {
+    answer = refuses(status, 'deleted');
+    assert.equal(await look(), 'deleted');
+    answer = new Response('from a proxy', { status });
+    await assert.rejects(look(), { reason: 'unavailable' }, String(status));
+    await assert.rejects(make(), { reason: 'unavailable' }, String(status));
+  }
+});
+
+test('a proxy that knows nothing is not believed right after an unlock either', async (t) => {
+  let locked = true;
+  const calls = ownServer(t, (call) => {
+    if (call === 'POST /v1/unlock') {
+      locked = false;
+
+      return Response.json({});
+    }
+
+    return locked ? refuses(423, 'locked') : new Response('from a proxy', { status: 404 });
+  });
+
+  const env = { ...ownEnv, SANDBOX_HOST_DISK_KEY: 'key' };
+  await assert.rejects(run(inspectWorkspace(env, { provider: 'vm', sandboxId: id })), { reason: 'unavailable' });
+  assert.deepEqual(calls, [`GET ${id}`, 'POST /v1/unlock', `GET ${id}`]);
+});
+
+test('a copy that was refused can be asked for again, and the first failure is the one that is told', async (t) => {
+  let answers: Record<string, () => Response> = {};
+  const calls = ownServer(t, (call) => answers[call]?.() ?? refuses(500, 'failed'));
+  const request = { from: 'fa879d6e-bd71-48df-a621-f070c8df45db', to: id, installationId: installation, chat: id };
+  const copy = () => copySandbox(ownEnv, { ...request, repositories: [] }, AbortSignal.timeout(5000));
+  const asked = `POST ${request.from}/copies`;
+
+  answers = { [asked]: () => refuses(503, 'no_memory') };
+  await assert.rejects(copy(), { reason: 'no_room' });
+  answers = { [asked]: () => refuses(410, 'deleted') };
+  await assert.rejects(copy(), { reason: 'expired' });
+  assert.deepEqual(calls, [asked, asked], 'a delete would use up the ID');
+
+  // It may have been made, and the delete fails as well.
+  calls.length = 0;
+  answers = { [asked]: () => new Response('from a proxy', { status: 504 }) };
+  await assert.rejects(copy(), { reason: 'unavailable', status: 504 });
+  answers = {
+    [asked]: () => Response.json({ state: 'starting' }),
+    [`GET ${id}`]: () => refuses(502, 'unreachable'),
+  };
+  await assert.rejects(copy(), { reason: 'unavailable', status: 502 });
+  assert.deepEqual(calls, [asked, `DELETE ${id}`, asked, `GET ${id}`, `DELETE ${id}`]);
 });
 
 test('E2B recovery never guesses between sandboxes, or treats a failed lookup as absence', async (t) => {

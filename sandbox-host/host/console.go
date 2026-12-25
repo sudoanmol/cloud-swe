@@ -1,24 +1,43 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"sync"
 	"time"
 )
 
 const consoleBytes = 64 << 10
 
-// A console keeps the end of what a VM wrote to its serial port, to say why one didn't start.
+// A console keeps the end of what a VM wrote to its serial port, to say why one didn't start, and reports what the VM's
+// kernel killed.
 type console struct {
+	sandbox string
+
 	mu   sync.Mutex
 	text []byte
+	// The line that isn't whole yet.
+	line []byte
 }
 
 func (c *console) Write(p []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.text = append(c.text, p...)
+	c.line = append(c.line, p...)
+	for {
+		line, rest, whole := bytes.Cut(c.line, []byte("\n"))
+		if !whole {
+			break
+		}
+		logKills(c.sandbox, string(line))
+		c.line = rest
+	}
+	if len(c.line) > 4096 {
+		c.line = nil
+	}
 	if extra := len(c.text) - consoleBytes; extra > 0 {
 		c.text = append([]byte(nil), c.text[extra:]...)
 	}
@@ -28,7 +47,7 @@ func (c *console) Write(p []byte) (int, error) {
 func (c *console) clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.text = nil
+	c.text, c.line = nil, nil
 }
 
 func (c *console) tail(n int) string {
@@ -83,6 +102,8 @@ func (h *host) ended(b *box, r record, replaced func() bool) error {
 	if ended, err := p.unitEnded(context.Background()); err != nil || !ended {
 		return err
 	}
+	why, _ := command(context.Background(), "systemctl", "show", "--property=Result", "--value", p.unit())
+	slog.Warn("a VM ended by itself", "sandbox", r.id, "reason", why)
 	h.book.drop(r.id, false)
 	if err := h.store.setState(r.id, stopped); err != nil {
 		return err

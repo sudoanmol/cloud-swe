@@ -1,4 +1,4 @@
-import { OperationId, RunId, ToolCallId } from '@cloud-swe/protocol';
+import { OperationId, RunId, Timestamp, ToolCallId } from '@cloud-swe/protocol';
 import { type Duration, Effect, Schedule } from 'effect';
 import { z } from 'zod';
 
@@ -6,6 +6,7 @@ import { decode, encode } from '../db/state.ts';
 import type { CallRef } from '../harness/entries.ts';
 import type { SessionStore } from '../harness/session-store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
+import { logEvent } from '../lib/errors.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import { FileError } from '../sandboxes/provider.ts';
 import {
@@ -27,6 +28,7 @@ export const CommandOperation = z.strictObject({
   call: z.strictObject({ entryId: z.int().positive(), callId: ToolCallId }),
   messageOperationId: OperationId,
   runId: RunId,
+  startedAt: Timestamp,
   intent: z.string().max(100_000),
 });
 
@@ -36,9 +38,6 @@ export type OpenCommandOperation = CommandOperation & { record: OpenRecord };
 
 // Provider outages are retried until the caller's deadline; they never prove a command is gone.
 const READ_BACKOFF = Schedule.min([Schedule.exponential('200 millis'), Schedule.spaced('5 seconds')]);
-
-/** Most commands end within half a second, so the first looks are close together and then up to `every` apart. */
-const looks = (every: Duration.Input) => Schedule.min([Schedule.exponential('50 millis', 1.5), Schedule.spaced(every)]);
 
 export function isOpen(operation: CommandOperation): operation is OpenCommandOperation {
   return isOpenRecord(operation.record);
@@ -80,6 +79,28 @@ export function openCommands(store: SessionStore): OpenCommandOperation[] {
     .filter(isOpen);
 }
 
+type LoggedCommand = {
+  chat: string;
+  run?: string;
+  record: CommandRecord;
+  startedAt: string;
+  kind: 'call' | 'background';
+};
+
+/** Logs a command's start, and its end once its record says one: never its text or what it wrote. */
+export function logCommand({ chat, run, record, startedAt, kind }: LoggedCommand) {
+  const { identity, stoppedBy } = record;
+  const about = { chat, run, command: identity.operationId, sandbox: identity.workspaceId, kind };
+
+  if (isOpenRecord(record)) return logEvent('Command started', about);
+  const how =
+    record.kind === 'exited'
+      ? { exitCode: record.exitCode, outcome: record.termination }
+      : { outcome: 'lost', reason: record.cause };
+  const ended = { ...about, ...how, stoppedBy, ms: Date.now() - Date.parse(startedAt) };
+  logEvent('Command ended', ended, record.kind === 'lost' ? 'warn' : 'info');
+}
+
 /** Moves a call's command on, as one write. `ended` is the supervisor's last report of one that exited. */
 export function moveCommand(
   { store }: Pick<ToolHost, 'store'>,
@@ -96,6 +117,7 @@ export function moveCommand(
     if (record === current.record) return current;
     const next = { ...current, record };
     saveCommand(store, next, ended);
+    if (!isOpen(next)) logCommand({ ...next, chat: store.id, run: next.runId, kind: 'call' });
 
     return next;
   });
@@ -239,7 +261,10 @@ async function reconcileCommand(
   };
 }
 
-/** Polls the command until it leaves its open states. Fails only when a deadline was given and passes first. */
+/**
+ * Polls the command until it leaves its open states. Fails only when a deadline was given and passes first. With
+ * `ended`, for a command sent just now, it first waits, and looks as soon as that resolves.
+ */
 export function pollCommand(
   host: ToolHost,
   sandbox: Sandbox,
@@ -247,6 +272,7 @@ export function pollCommand(
   options: {
     /** The longest wait between two looks. */
     every: Duration.Input;
+    ended?: Promise<void>;
     deadline?: Duration.Input;
     limits?: ProgressLimits;
     onProgress?: (progress: ShellProgress) => void;
@@ -255,8 +281,32 @@ export function pollCommand(
   let operation = initial;
   // When this poll last reached the sandbox after a failed read, or first tried to.
   let reachedAt: number | undefined;
+  let { ended } = options;
+  let waits = ended !== undefined;
 
-  const poll = Effect.tryPromise(async () => {
+  const pause = Effect.suspend(() => {
+    if (!waits) {
+      waits = true;
+
+      return Effect.void;
+    }
+
+    const spaced = Effect.sleep(options.every);
+    const ending = ended;
+
+    if (!ending) return spaced;
+
+    // Heard once: a command still open after its connection dropped is polled like any other.
+    const heard = Effect.promise(() => ending).pipe(
+      Effect.map(() => {
+        ended = undefined;
+      }),
+    );
+
+    return Effect.raceFirst(spaced, heard);
+  });
+
+  const read = Effect.tryPromise(async () => {
     reachedAt ??= Date.now();
     let result: Awaited<ReturnType<typeof reconcileCommand>>;
 
@@ -272,10 +322,9 @@ export function pollCommand(
     if (result.progress) options.onProgress?.(result.progress);
 
     return result;
-  }).pipe(
-    Effect.retry({ schedule: READ_BACKOFF }),
-    Effect.repeat({ schedule: looks(options.every), while: (result) => isOpen(result.operation) }),
-  );
+  }).pipe(Effect.retry({ schedule: READ_BACKOFF }));
+
+  const poll = pause.pipe(Effect.andThen(read), Effect.repeat({ while: (result) => isOpen(result.operation) }));
 
   return options.deadline === undefined ? poll : poll.pipe(Effect.timeout(options.deadline));
 }
