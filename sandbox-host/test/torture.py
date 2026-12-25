@@ -16,6 +16,7 @@ was lost, damaged or done twice. It deletes the sandboxes it made.
     torture.py measure [sandboxes]      what builds cost in memory and time with the settings in /etc/cswe/host.env
 """
 
+import errno
 import json
 import os
 import random
@@ -114,9 +115,9 @@ class Sandbox:
             except ConnectionError:
                 pass  # The service was killed.
             time.sleep(1)
-        slots = run("python3", "-c", "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute("
-                    "'SELECT slot FROM sandboxes WHERE id = ?', (sys.argv[2],)).fetchone()[0])", str(DATA / "host.db"), self.id)
-        self.uid = 200_000 + int(slots)
+        # Its address says which slot it has (host/place.go).
+        address = self.sh("grep -o 'cswe.ip=[0-9.]*' /proc/cmdline | cut -d= -f2").split(".")
+        self.uid = 200_000 + (int(address[2]) * 256 + int(address[3])) // 4
         self.folder = DATA / "sandboxes" / str(self.uid)
         if source:
             return
@@ -265,6 +266,19 @@ class Filler:
         stat = os.statvfs(DATA)
         self.file = DATA / "filler"
         run("fallocate", "-l", str(stat.f_bavail * stat.f_bsize - leave), str(self.file))
+
+    def fill(self):
+        """Takes the rest, to the last block."""
+        for size in [1 << 20, 4096]:
+            try:
+                with self.file.open("ab", buffering=0) as file:
+                    while True:
+                        file.write(bytes(size))
+                        os.fsync(file)
+            except OSError as error:
+                expect(error.errno == errno.ENOSPC, error)
+        stat = os.statvfs(DATA)
+        say("the disk has", stat.f_bavail * stat.f_bsize, "bytes left")
 
     def end(self):
         self.file.unlink()
@@ -832,6 +846,31 @@ def case_disk():
     finally:
         disk.end()
     awake.delete()
+
+
+def case_full():
+    """Not a byte is left, and nothing sleeps that could be cleaned. A delete still works, also after a crash."""
+    boxes = [Sandbox(checked=False) for _ in range(3)]
+    disk = Filler(leave=64 << 20)
+    # It takes whatever comes free, as one does that filled the disk.
+    boxes[2].begin("while :; do head -c 64M /dev/urandom >>more; sync; done")
+    try:
+        disk.fill()
+        # The app server does this every hour, and it empties the database's log.
+        api("PUT", f"{boxes[0].path}/headers", {"headers": {"example.com": {"X-Test": "1"}}})
+        boxes[0].delete()
+        say("one is deleted, and", os.statvfs(DATA).f_bavail * os.statvfs(DATA).f_bsize >> 20, "MB are free")
+        disk.fill()
+        for _ in range(5):
+            old = service()
+            run("systemctl", "kill", "--kill-whom=main", "--signal=KILL", "cswe-host")
+            wait_for("a new service", lambda: service() not in (old, "0") and api("GET", "/health")["status"] == "ready")
+            api("PUT", f"{boxes[1].path}/headers", {"headers": {"example.com": {"X-Test": "2"}}})
+        boxes[1].delete()
+        say("full again and after 5 crashes, another one is deleted")
+    finally:
+        disk.end()
+    boxes[2].delete()
 
 
 def case_stall():

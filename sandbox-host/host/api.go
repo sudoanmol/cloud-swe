@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -167,7 +168,9 @@ func (s *server) unlock(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		if err := s.openIfMounted(); err != nil {
-			return err
+			// What is half open keeps the database and the proxy's port. A new process begins anew, and finds the disk open.
+			slog.Error("not opened", "error", err)
+			os.Exit(1)
 		}
 		slog.Info("unlocked")
 	}

@@ -1149,6 +1149,138 @@ type zeros struct{}
 
 func (zeros) Read(p []byte) (int, error) { return len(p), nil }
 
+// Everything that frees space begins with a change of the database.
+func TestAFullDiskCanBeEmptied(t *testing.T) {
+	// A small disk of its own (test.sh).
+	dir, err := os.MkdirTemp("/dev/shm", "cswe")
+	must(t, err)
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, "host.db")
+	s, err := openStore(path)
+	must(t, err)
+	defer s.db.Close()
+	now := time.Now()
+	for _, id := range []string{first, second} {
+		_, err = s.insert(id, "installation", now, time.Minute, time.Hour)
+		must(t, err)
+		must(t, s.setState(id, running))
+	}
+	filler, err := os.Create(filepath.Join(dir, "filler"))
+	must(t, err)
+	defer filler.Close()
+	fill := func() {
+		_, err := filler.Seek(0, io.SeekEnd)
+		must(t, err)
+		for size := 1 << 20; size >= 4096; size /= 2 {
+			for err == nil {
+				_, err = filler.Write(make([]byte, size))
+				err = errors.Join(err, filler.Sync())
+			}
+			if !errors.Is(err, syscall.ENOSPC) {
+				t.Fatal(err)
+			}
+			err = nil
+		}
+	}
+	for _, id := range []string{first, second} {
+		fill()
+		must(t, s.markDeleted(id, now))
+		must(t, s.setState(id, deleting))
+		// Its files go, and then its record.
+		end, err := filler.Seek(-1<<20, io.SeekEnd)
+		must(t, errors.Join(err, filler.Truncate(end)))
+		must(t, s.remove(id))
+	}
+	// A change of a rule empties the log, and what still writes would take any space that this gave back.
+	third := "00000000-0000-4000-8000-000000000003"
+	_, err = s.insert(third, "installation", now, time.Minute, time.Hour)
+	must(t, err)
+	fill()
+	for range 3 {
+		must(t, s.setRules(third, rules{"api.test": {"Authorization": "planted"}}))
+		if stat, err := os.Stat(path + "-wal"); err != nil || stat.Sys().(*syscall.Stat_t).Blocks*512 < logBytes {
+			t.Fatalf("the log gave its space back: %v", err)
+		}
+		fill()
+	}
+	must(t, s.markDeleted(third, now))
+}
+
+// After a crash, a full disk has no room for a file that SQLite makes anew at every start.
+func TestTheDatabaseIsItsFileAndItsLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "host.db")
+	for range 2 {
+		s, err := openStore(path)
+		must(t, err)
+		_, err = s.all()
+		must(t, err)
+		if exists(path+"-shm") || !exists(path+"-wal") {
+			t.Error("it has other files")
+		}
+		must(t, s.db.Close())
+	}
+}
+
+// cutOff is a file on a disk that loses power before a sync ends. By then it has what was written further back, and not the
+// beginning.
+type cutOff struct {
+	content []byte
+	writes  func()
+	syncs   int
+}
+
+func (f *cutOff) WriteAt(p []byte, at int64) (int, error) {
+	const late = 64 << 10
+	if from := max(at, late); from < at+int64(len(p)) {
+		copy(f.content[from:], p[from-at:])
+	}
+	f.writes = func() { copy(f.content[at:], p) }
+	return len(p), nil
+}
+
+func (f *cutOff) Sync() error {
+	if f.syncs--; f.syncs < 0 {
+		return errors.New("no power")
+	}
+	f.writes()
+	return nil
+}
+
+func TestAPowerCutWhileTheLogIsEmptiedLosesNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "host.db")
+	s, err := openStore(path)
+	must(t, err)
+	defer s.db.Close()
+	_, err = s.insert(first, "installation", time.Now(), time.Minute, time.Hour)
+	must(t, err)
+	newest := time.UnixMilli(0)
+	for range 40 {
+		newest = newest.Add(time.Minute)
+		_, err = s.setWorking(first, time.Now(), newest)
+		must(t, err)
+	}
+	log, err := os.ReadFile(path + "-wal")
+	must(t, err)
+	must(t, s.forget())
+	content, err := os.ReadFile(path)
+	must(t, err)
+	for syncs := range 3 {
+		file := &cutOff{content: bytes.Clone(log), syncs: syncs}
+		if err := wipe(file, int64(len(log))); (err == nil) != (syncs == 2) {
+			t.Fatalf("after %d syncs: %v", syncs, err)
+		}
+		crashed := filepath.Join(t.TempDir(), "host.db")
+		must(t, os.WriteFile(crashed, content, 0o600))
+		must(t, os.WriteFile(crashed+"-wal", file.content, 0o600))
+		after, err := openStore(crashed)
+		must(t, err)
+		if r, err := after.get(first); err != nil || !r.workingUntil.Equal(newest) {
+			t.Errorf("without power after %d syncs it has %v and not %v: %v", syncs, r.workingUntil, newest, err)
+		}
+		must(t, after.db.Close())
+	}
+}
+
 func TestOldRulesAreGoneFromTheDisk(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "host.db")
 	s, err := openStore(path)
@@ -1172,9 +1304,43 @@ func TestOldRulesAreGoneFromTheDisk(t *testing.T) {
 	if n := written(); n != 0 {
 		t.Errorf("a rule that was removed is there %d times", n)
 	}
+	// The log begins anew after a while, and what was written before stays behind what is written then.
+	must(t, s.setRules(first, rules{"api.test": {"Authorization": "planted"}}))
+	for range 20 {
+		_, err = s.newImage(first)
+		must(t, err)
+	}
+	must(t, s.checkpoint())
+	before, err := os.Stat(path + "-wal")
+	must(t, err)
+	_, err = s.newImage(first)
+	must(t, err)
+	if after, err := os.Stat(path + "-wal"); err != nil || after.Size() != before.Size() || written() < 20 {
+		t.Fatalf("the log didn't begin anew: %v", err)
+	}
+	must(t, s.setRules(first, rules{}))
+	if n := written(); n != 0 {
+		t.Errorf("a rule from before the log began anew is there %d times", n)
+	}
 	must(t, s.setRules(first, rules{"api.test": {"Authorization": "planted"}}))
 	must(t, s.remove(first))
 	if n := written(); n != 0 {
 		t.Errorf("a rule of a deleted sandbox is there %d times", n)
+	}
+
+	// What is written after the log was emptied is found after a crash, which leaves the files as they are.
+	_, err = s.insert(second, "installation", time.Now(), time.Minute, time.Hour)
+	must(t, err)
+	crashed := filepath.Join(t.TempDir(), "host.db")
+	for _, end := range []string{"", "-wal"} {
+		content, err := os.ReadFile(path + end)
+		must(t, err)
+		must(t, os.WriteFile(crashed+end, content, 0o600))
+	}
+	after, err := openStore(crashed)
+	must(t, err)
+	defer after.db.Close()
+	if r, err := after.get(second); err != nil || r.state != creating {
+		t.Errorf("after a crash it is %q: %v", r.state, err)
 	}
 }

@@ -115,7 +115,7 @@ func (h *host) tend() {
 		for !h.closing.Load() {
 			// Often, because sandboxes can fill the disk fast.
 			wait := 10 * time.Second
-			if err := errors.Join(h.settleAgain(), h.clean(time.Now())); err != nil {
+			if err := errors.Join(h.store.checkpoint(), h.settleAgain(), h.clean(time.Now())); err != nil {
 				slog.Error("cleaning failed", "error", err)
 				wait = time.Minute
 			}

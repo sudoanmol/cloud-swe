@@ -1,14 +1,18 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"slices"
 	"time"
 
+	"golang.org/x/sys/unix"
 	_ "modernc.org/sqlite"
 )
 
@@ -78,9 +82,17 @@ var migrations = []string{
 // slots is how many /30 networks fit in 10.200.0.0/16. The first one is never used.
 const slots = 1 << 14
 
-type store struct{ db *sql.DB }
+type store struct {
+	db   *sql.DB
+	path string
+}
 
-// openStore opens the database. Every change is on disk before the call that made it returns.
+// The log of changes keeps this much of the disk, which is about 2,000 changes. A disk that is full takes no other write,
+// and every delete, sleep and wake begins with one. The log begins anew every 10 seconds (tend).
+const logBytes = 8 << 20
+
+// openStore opens the database. Every change is on disk before the call that made it returns. Nobody else can open it: then
+// SQLite keeps its index of the log in memory, and not in a file that it makes anew at every start, also on a full disk.
 func openStore(path string) (*store, error) {
 	// It holds secret headers. SQLite gives the files it adds the mode of this one.
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
@@ -90,7 +102,8 @@ func openStore(path string) (*store, error) {
 	if err := errors.Join(file.Chmod(0o600), file.Close()); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)&_pragma=secure_delete(ON)")
+	// The driver sorts the pragmas, and sets the journal mode after them: only then is it too late for an index file.
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=locking_mode(EXCLUSIVE)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)&_pragma=secure_delete(ON)&_journal_mode=WAL")
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +118,25 @@ func openStore(path string) (*store, error) {
 			return nil, errors.Join(err, db.Close())
 		}
 	}
-	return &store{db}, nil
+	s := &store{db, path}
+	s.reserve()
+	return s, nil
+}
+
+// reserve takes the space for the log. The log is never cut short, so it keeps it, also after a crash.
+func (s *store) reserve() {
+	log, err := os.OpenFile(s.path+"-wal", os.O_WRONLY, 0)
+	if err == nil {
+		var has unix.Stat_t
+		err = unix.Fstat(int(log.Fd()), &has)
+		if err == nil && has.Blocks*512 < logBytes {
+			err = unix.Fallocate(int(log.Fd()), unix.FALLOC_FL_KEEP_SIZE, 0, logBytes)
+		}
+		err = errors.Join(err, log.Close())
+	}
+	if err != nil {
+		slog.Warn("no space is kept for the database", "error", err)
+	}
 }
 
 const columns = `id, installation, slot, state, created_at, active_at, working_until, awake_until, idle_ms, next_image,
@@ -266,10 +297,58 @@ func (s *store) setRules(id string, to rules) error {
 	return s.forget()
 }
 
-// forget removes what was overwritten or deleted from the log of changes too, where old rules would stay for long.
+// checkpoint moves what is in the log to the database, so that the next change begins the log anew. SQLite does it by itself
+// only after some kinds of changes.
+func (s *store) checkpoint() error {
+	_, err := s.db.Exec("PRAGMA wal_checkpoint(PASSIVE)")
+	return err
+}
+
+// forget removes what was overwritten or deleted from the log of changes too, where old rules would stay for long. It writes
+// zeros over the log and leaves it its space, which a sandbox could take on a full disk before the next change needs it.
 func (s *store) forget() error {
-	var busy, log, moved int
-	return s.db.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &moved)
+	ctx := context.Background()
+	// There is only one connection, so nobody writes to the log meanwhile.
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	// After this everything in the log is in the database too, and the next change begins the log anew.
+	var busy, changes, moved int
+	if err := conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(RESTART)").Scan(&busy, &changes, &moved); err != nil {
+		return err
+	}
+	if busy != 0 || moved != changes {
+		return errors.New("the log of changes is still needed")
+	}
+	log, err := os.OpenFile(s.path+"-wal", os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	size, err := log.Seek(0, io.SeekEnd)
+	if err == nil {
+		err = wipe(log, size)
+	}
+	return errors.Join(err, log.Close())
+}
+
+// wipe writes zeros over the log, its header first. Without that nothing in it counts. After a power cut the disk could
+// otherwise have only the beginning of the log, and SQLite would put these old changes over the newer ones.
+func wipe(log interface {
+	io.WriterAt
+	Sync() error
+}, size int64) error {
+	const header = 32
+	for _, part := range [][2]int64{{0, header}, {header, size}} {
+		if _, err := log.WriteAt(make([]byte, max(0, part[1]-part[0])), part[0]); err != nil {
+			return err
+		}
+		if err := log.Sync(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *store) allRules() (map[string]rules, error) {
