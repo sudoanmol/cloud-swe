@@ -304,6 +304,7 @@ func TestNothingIsKeptOfASandboxThatIsGone(t *testing.T) {
 		b := h.box(first)
 		_, _ = b.console.Write([]byte("its console"))
 		chats.Store(first, "its chat")
+		log := logInto(t)
 		r, err := h.store.get(first)
 		must(t, err)
 		must(t, end(h, b, r))
@@ -319,6 +320,9 @@ func TestNothingIsKeptOfASandboxThatIsGone(t *testing.T) {
 		}
 		if _, kept := chats.Load(first); kept != (what != "a delete") {
 			t.Errorf("after %s the chat is kept: %v", what, kept)
+		}
+		if what == "a delete" && !strings.Contains(log.String(), `chat="its chat"`) {
+			t.Errorf("the line of the delete doesn't name its chat: %s", log)
 		}
 		if what == "a delete" {
 			if got := call(s, "GET", "/v1/sandboxes/"+first, nil); got.Code != http.StatusGone || len(h.boxes) != 0 {

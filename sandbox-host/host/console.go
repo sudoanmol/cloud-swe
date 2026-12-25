@@ -47,7 +47,7 @@ func (c *console) Write(p []byte) (int, error) {
 func (c *console) clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.text = nil
+	c.text, c.line = nil, nil
 }
 
 func (c *console) tail(n int) string {
@@ -102,7 +102,7 @@ func (h *host) ended(b *box, r record, replaced func() bool) error {
 	if ended, err := p.unitEnded(context.Background()); err != nil || !ended {
 		return err
 	}
-	why, _ := command(context.Background(), "systemctl", "show", "--property=Result", "--value", h.config.place(r.slot).unit())
+	why, _ := command(context.Background(), "systemctl", "show", "--property=Result", "--value", p.unit())
 	slog.Warn("a VM ended by itself", "sandbox", r.id, "reason", why)
 	h.book.drop(r.id, false)
 	if err := h.store.setState(r.id, stopped); err != nil {

@@ -153,6 +153,10 @@ func (h *host) logged(what, id string, err error) {
 	default:
 		slog.Error(what+" failed", "sandbox", id, "error", err)
 	}
+	// Not before that line, which names the chat too.
+	if _, err := h.store.get(id); errors.Is(err, errDeleted) {
+		chats.Delete(id)
+	}
 }
 
 func (h *host) box(id string) *box {
@@ -639,7 +643,6 @@ func (h *host) forget(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.boxes, id)
-	chats.Delete(id)
 }
 
 // setRules makes these the sandbox's rules, awake or not. They are on disk before they count.
