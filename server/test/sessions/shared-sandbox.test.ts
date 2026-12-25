@@ -105,6 +105,8 @@ test("a subagent works in its parent's sandbox, with its tools and its files as 
   );
   // One level, and the account the sandbox acts for on GitHub is its parent's to change.
   assert.ok(!own.includes('delegate_task') && !own.includes('git_set_base_repo'));
+  // A variable would reach every chat with the environment.
+  assert.ok(!own.includes('set_environment_variable'));
 
   await rig.use(child, 'write', { path: 'repo/draft', content: 'changed by the subagent\n' });
   assert.equal(await rig.sh(id, 'cat repo/draft'), 'changed by the subagent\n');

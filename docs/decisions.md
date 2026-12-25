@@ -60,7 +60,7 @@ What was decided, and why. [`architecture.md`](architecture.md) says how the res
 
 - **Three tiers** (2026-10-31): platform credentials and network secrets never enter a sandbox; normal secrets do, and the agent can read them.
 - **The user only enters a key; the agent works out where it goes** (2026-12-21), hosts and headers included. The user still allows the hosts, once, because that is what stops an agent that was taken over from sending a key to itself. The agent may only use a header made for keys, since servers echo others.
-- **A variable the agent sets is shared with every chat on that environment** (2026-12-21), because that is easier to use. Accepted risk: an agent taken over by a web page can set one, such as `BASH_ENV`, that runs its code in the other chats. To close it, keep the agent's variables on its own chat.
+- **A variable the agent sets is shared with every chat on that environment** (2026-12-21), because that is easier to use. A subagent can't set one: it often works on its own on what it read, and its parent can do it for it. Accepted risk: an agent taken over by a web page can set one, such as `BASH_ENV`, that runs its code in the other chats. To close it, keep the agent's variables on its own chat.
 - **Variables reach commands through a file, not through E2B's `envs`** (2026-11-03), because E2B logs command text and `envs`.
 - **Stored secrets are sealed with AES-256-GCM under `MASTER_KEY`** (2026-12-21). A copy of `state.db` holds no usable key. Losing the key means entering them again.
 - **Our own sign-in, about 200 lines** (2026-12-21). One provider and one allowed account leave little of a library in use.
