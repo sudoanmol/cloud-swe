@@ -86,6 +86,11 @@ pub fn up() -> io::Result<()> {
         .take(MAX_LINE)
         .read_until(b'\n', &mut line)?;
 
+    // Its tunnel broke, and the next one's is waiting behind it.
+    if !line.ends_with(b"\n") {
+        return Err(io::Error::other("no line came"));
+    }
+
     // One before it may take its time.
     control.set_read_timeout(Some(Duration::from_secs(15)))?;
     control.write_all(&line)?;
@@ -153,6 +158,10 @@ fn take_line(mut stream: &UnixStream, routes: &Routes) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut line = Vec::new();
     BufReader::new(stream.take(MAX_LINE)).read_until(b'\n', &mut line)?;
+    // One whose tunnel broke first has nothing to pass on.
+    if line.is_empty() {
+        return Ok(());
+    }
     let Tunnel { port, hosts } = serde_json::from_slice(&line)?;
     routes.set(port, hosts);
     // It may have ended a moment ago, and whoever asks calls it next.
