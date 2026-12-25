@@ -78,10 +78,15 @@ func (h *host) ended(b *box, r record, replaced func() bool) error {
 	if err != nil || now.state != running {
 		return nil
 	}
-	// It may have been started again since.
-	if ended, err := h.config.place(r.slot).unitEnded(context.Background()); err != nil || !ended {
+	p := h.config.place(r.slot)
+	// Its image may go only when no VM is left that reads it.
+	if ended, err := p.unitEnded(context.Background()); err != nil || !ended {
 		return err
 	}
 	h.book.drop(r.id, false)
-	return h.store.setState(r.id, stopped)
+	if err := h.store.setState(r.id, stopped); err != nil {
+		return err
+	}
+	// The image it woke from is used.
+	return p.tidy()
 }

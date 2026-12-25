@@ -217,6 +217,38 @@ func fakeSystem(t *testing.T, state string) func(state string) {
 	return set
 }
 
+// The memory it woke from is up to 8 GB, and no later wake may use it.
+func TestAStartThatFailsLeavesNoOldImage(t *testing.T) {
+	fakeSystem(t, "inactive")
+	for what, end := range map[string]func(*host, *box, record) error{
+		"a start that fails": func(h *host, b *box, r record) error {
+			must(t, h.store.setState(r.id, starting))
+			if err := h.restart(b, r); err == nil {
+				t.Error("it started")
+			}
+			return nil
+		},
+		"a VM that ends by itself": func(h *host, b *box, r record) error {
+			return h.ended(b, r, func() bool { return false })
+		},
+	} {
+		s, p := testServer(t)
+		h := s.host.Load()
+		h.config.anyKernel = true
+		must(t, os.MkdirAll(p.image(1), 0o700))
+		r, err := h.store.get(first)
+		must(t, err)
+		r.usedImage = 1
+		must(t, end(h, h.box(first), r))
+		if now, err := h.store.get(first); err != nil || now.state != stopped {
+			t.Errorf("after %s it is %s: %v", what, now.state, err)
+		}
+		if _, err := os.Stat(p.image(1)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s leaves its image: %v", what, err)
+		}
+	}
+}
+
 func TestNothingIsKeptOfASandboxThatIsGone(t *testing.T) {
 	fakeSystem(t, "inactive")
 	for what, end := range map[string]func(*host, *box, record) error{
