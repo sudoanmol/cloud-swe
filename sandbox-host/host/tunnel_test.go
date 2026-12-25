@@ -138,6 +138,8 @@ func (m *machine) session(channel ssh.Channel, requests <-chan *ssh.Request) {
 			odd(channel)
 			return
 		}
+		// What a shell prints first is no part of the answer.
+		_, _ = io.WriteString(channel, "hello\n\nready\n")
 		var line told
 		if err := json.NewDecoder(channel).Decode(&line); err != nil {
 			m.t.Error(err)
@@ -502,13 +504,24 @@ func ends(t *testing.T) {
 
 func TestWhatASandboxAnswersWhenItIsTold(t *testing.T) {
 	status := func(payload string) func(ssh.Channel) {
-		return func(channel ssh.Channel) { _, _ = channel.SendRequest("exit-status", false, []byte(payload)) }
+		return func(channel ssh.Channel) {
+			_, _ = io.WriteString(channel, "ready\n")
+			_, _ = channel.SendRequest("exit-status", false, []byte(payload))
+		}
 	}
 	for what, odd := range map[string]func(ssh.Channel){
-		"nothing":        func(ssh.Channel) {},
+		"nothing": func(ssh.Channel) {},
+		"not that it is ready": func(channel ssh.Channel) {
+			if n, _ := channel.Read(make([]byte, 1)); n != 0 {
+				t.Error("it was told before it was ready")
+			}
+		},
 		"that it failed": status("\x00\x00\x00\x01"),
 		"half a status":  status("\x00"),
-		"a signal":       func(channel ssh.Channel) { _, _ = channel.SendRequest("exit-signal", false, nil) },
+		"a signal": func(channel ssh.Channel) {
+			_, _ = io.WriteString(channel, "ready\n")
+			_, _ = channel.SendRequest("exit-signal", false, nil)
+		},
 		"much, and stays": func(channel ssh.Channel) {
 			status("")(channel)
 			for range 100 {
@@ -677,16 +690,101 @@ func TestATunnelComesBack(t *testing.T) {
 	}
 	eventually(t, "a request", func() bool { return said(t, b.from(m, true), "https://api.test/") == "first" })
 
+	// A call that waits for a tunnel that is replaced has not been made, and says so.
+	m.listener.Close()
+	m.cut()
+	eventually(t, "the tunnel is down", func() bool {
+		t := b.tunnels.all["one"]
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		return t.client == nil
+	})
+	waiting := make(chan int, 1)
+	go func() { waiting <- b.ask("GET", "one/file?path=/a", "").Code }()
+	time.Sleep(100 * time.Millisecond)
+
 	// The same sandbox on another machine.
 	next := newMachine(t)
 	if w := b.open("one", next, keyed("moved")); w.Code != http.StatusOK {
 		t.Fatalf("open: %d %s", w.Code, w.Body)
+	}
+	if code := <-waiting; code != http.StatusConflict {
+		t.Errorf("the call that waited: %d", code)
 	}
 	if got := said(t, b.from(next, true), "https://api.test/"); got != "moved" {
 		t.Errorf("got %q", got)
 	}
 	if got := said(t, b.from(m, true), "https://api.test/"); got != "cut" {
 		t.Errorf("the machine before it still gets %q", got)
+	}
+}
+
+// between passes bytes to a machine until it is told to stop, without closing anything.
+func between(t *testing.T, m *machine) (address string, silent *atomic.Bool) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	must(t, err)
+	silent = &atomic.Bool{}
+	ctx, end := context.WithCancel(context.Background())
+	t.Cleanup(func() { end(); listener.Close() })
+	pass := func(to, from net.Conn) {
+		context.AfterFunc(ctx, func() { from.Close() })
+		_, _ = io.Copy(to, readerFunc(func(p []byte) (int, error) {
+			n, err := from.Read(p)
+			if silent.Load() {
+				<-ctx.Done()
+			}
+			return n, err
+		}))
+	}
+	go func() {
+		for {
+			near, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			silent.Store(false)
+			far, err := net.Dial("tcp4", m.address)
+			if err != nil {
+				return
+			}
+			go pass(near, far)
+			go pass(far, near)
+		}
+	}()
+	return listener.Addr().String(), silent
+}
+
+func TestASilentTunnelIsMadeAgain(t *testing.T) {
+	b, m := newTunnelBench(t, repeatsKey), newMachine(t)
+	b.tunnels.asks, b.tunnels.silence = 50*time.Millisecond, 500*time.Millisecond
+	address, silent := between(t, m)
+	if w := b.ask("PUT", "one", object{"address": address, "hostKey": hostKeyOf(m), "headers": keyed("first")}); w.Code != http.StatusOK {
+		t.Fatalf("open: %d %s", w.Code, w.Body)
+	}
+	time.Sleep(time.Second)
+	if _, times := m.lastTold(); times != 1 {
+		t.Fatalf("a tunnel that answers was made %d times", times)
+	}
+	silent.Store(true)
+	eventually(t, "the tunnel is made again", func() bool { _, times := m.lastTold(); return times == 2 })
+	eventually(t, "a request", func() bool { return said(t, b.from(m, true), "https://api.test/") == "first" })
+}
+
+func TestATunnelIsGivenUp(t *testing.T) {
+	b := newTunnelBench(t, repeatsKey)
+	b.tunnels.patience = 300 * time.Millisecond
+	m := b.mustOpen("one", keyed("first"))
+	m.listener.Close()
+	m.cut()
+	ends(t)
+	if w := b.ask("GET", "one/file?path=/a", ""); w.Code != http.StatusConflict {
+		t.Errorf("a call afterwards: %d %s", w.Code, w.Body)
+	}
+	if hosts := b.proxy.book.hosts("one"); len(hosts) != 0 {
+		t.Errorf("rules are left for %v", hosts)
+	}
+	if !strings.Contains(b.log.String(), "given up") {
+		t.Error("the log doesn't say so")
 	}
 }
 
