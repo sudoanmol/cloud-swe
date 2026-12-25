@@ -14,6 +14,9 @@ import type { HostHeaders } from '../sandboxes/provider.ts';
 import { isGone, readWorkspace } from '../sandboxes/store.ts';
 import { networkHeaders, sandboxView } from './environments.ts';
 
+/** What the keys of a session's sandbox come from. */
+type KeysHost = Pick<ToolHost, 'env' | 'store' | 'credentials'>;
+
 type Warn = (diagnostic: Diagnostic) => void;
 
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
@@ -82,7 +85,7 @@ async function writeEnvFile(sandbox: Sandbox, path: string, content: string, fir
 
 /** Whom the sandbox acts for on GitHub from now on, and the headers for it. Undefined when GitHub couldn't be asked. */
 async function askGitHub(
-  host: ToolHost,
+  host: KeysHost,
   baseOwner: string | null,
   ownToken: boolean,
   warn: Warn | undefined,
@@ -112,7 +115,7 @@ const sameToken = (a: GitHubState, b: GitHubState | undefined) =>
 
 /** The headers' part of a sync, when a secret changed or the GitHub token is due. Returns whose token they now carry. */
 async function syncHeaders(
-  host: ToolHost,
+  host: KeysHost,
   sandbox: Sandbox,
   { environment, ownToken, secretsChanged }: { environment: string | null; ownToken: boolean; secretsChanged: boolean },
   github: GitHubState | undefined,
@@ -222,7 +225,7 @@ export async function resyncSandbox(host: ToolHost): Promise<void> {
 }
 
 /** Gives the sandbox the keys that changed since, and nothing else: the next command brings the env file. */
-async function pushOnce(host: ToolHost, sandbox: Sandbox) {
+async function pushOnce(host: KeysHost, sandbox: Sandbox) {
   const applied = readSync(host.store);
   const { environment, ownToken, secrets } = wanted(host);
 
@@ -241,7 +244,7 @@ async function pushOnce(host: ToolHost, sandbox: Sandbox) {
  * or goes on when it wakes, no longer sends the old one. Only our own server sets the headers of a sandbox that sleeps.
  * Returns whether to try again.
  */
-export async function pushKeys(host: ToolHost): Promise<boolean> {
+export async function pushKeys(host: KeysHost): Promise<boolean> {
   const { id } = host.store.requireSession().workspace;
   const workspace = readWorkspace(host.store.db, id);
 

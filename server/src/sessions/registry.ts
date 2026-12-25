@@ -3,6 +3,8 @@ import { join } from 'node:path';
 
 import type { Session } from '@cloud-swe/protocol';
 
+import { pushKeys } from '../environments/sync.ts';
+import { SessionStore } from '../harness/session-store.ts';
 import { attachmentsRoot } from '../images/attachments.ts';
 import { logEvent, logFault, type Result } from '../lib/errors.ts';
 import { Job } from '../lib/job.ts';
@@ -65,14 +67,22 @@ export class Sessions {
 
   /** Gives every sandbox on our own server the keys that changed. Returns whether one couldn't be reached. */
   private async pushKeys(): Promise<boolean> {
-    const chats = this.deps.db.sql
+    const { env, db, credentials } = this.deps;
+
+    const chats = db.sql
       .query<{ id: string }, []>(
         `SELECT DISTINCT session_id AS id FROM workspaces WHERE record ->> 'provider' = 'vm'
-           AND session_id IN (SELECT id FROM sessions)`,
+           AND record ->> 'state' IN ('running', 'stopped') AND session_id IN (SELECT id FROM sessions)`,
       )
       .all();
 
-    const again = await Promise.all(chats.map(({ id }) => this.controller(id).pushKeys()));
+    // A chat that is open takes turns with its own syncs. Any other is not opened for this.
+    const again = await Promise.all(
+      chats.map(
+        ({ id }) =>
+          this.controllers.get(id)?.pushKeys() ?? pushKeys({ env, credentials, store: new SessionStore(db, id) }),
+      ),
+    );
 
     return again.some(Boolean);
   }

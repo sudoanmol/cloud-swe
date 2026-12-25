@@ -187,6 +187,24 @@ test('a key changed or deleted in Settings reaches a sandbox that sleeps, also a
   await waitFor(headers, (sent) => !sent.includes('new-key'));
 });
 
+test('a start gives no key to a sandbox that has them all, and opens no chat for it', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  await rig.api('/v1/environments/dev', {}, 'PUT');
+  const { id, workspace } = await rig.create('dev');
+  await rig.run(id, 'go', rig.bash('true'));
+  const box = vm.boxes.get(workspace.id);
+  assert.ok(box);
+  // The keep-alive's last step after the run would open it again.
+  await waitFor(() => rig.session(id), runEnded);
+
+  await rig.restart();
+  box.headers = 'untouched';
+  await Bun.sleep(300);
+  assert.equal(box.headers, 'untouched');
+  assert.deepEqual([...rig.services().sessions['controllers'].keys()], []);
+});
+
 test('a key deleted before a first sync was finished is taken out too', async () => {
   await using server = await ownServer();
   const { rig, vm } = server;
