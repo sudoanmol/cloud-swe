@@ -600,6 +600,10 @@ func (h *host) delete(ctx context.Context, id string) error {
 	}
 
 	b := h.box(id)
+	// At once, because a sleep or a copy may hold the sandbox for minutes. No rule can be set for it any more.
+	b.rules.Lock()
+	h.book.drop(id, true)
+	b.rules.Unlock()
 	b.mu.Lock()
 	if b.cancelStart != nil {
 		b.cancelStart()
@@ -636,7 +640,6 @@ func (h *host) finishDelete(b *box, r record) error {
 
 // erase removes what a deleted sandbox has, and what this process keeps for it. The caller holds the box.
 func (h *host) erase(b *box, r record) error {
-	h.book.drop(r.id, true)
 	if err := h.takeAway(b, r); err != nil {
 		return err
 	}

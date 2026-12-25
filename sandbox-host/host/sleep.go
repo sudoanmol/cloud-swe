@@ -149,8 +149,12 @@ func (p place) save(ctx context.Context, number int) error {
 	return errors.Join(p.flushImage(number), p.flush(p.disk()), p.flush(p.dir))
 }
 
-// thaw lets a VM go on that was to sleep. One that can't is ended: then its programs are gone and its files are not.
+// thaw lets a VM go on that was to sleep. One that can't is ended: then its programs are gone and its files are not. One
+// that is being deleted stays frozen, for the delete to end.
 func (h *host) thaw(p place, r record) error {
+	if now, err := h.store.get(r.id); err == nil && now.state == deleting {
+		return errDeleted
+	}
 	// Its process answers one call at a time, so this waits behind a save that was given up.
 	ctx, cancel := context.WithTimeout(context.Background(), saveWithin)
 	defer cancel()

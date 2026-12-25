@@ -190,9 +190,10 @@ Record(b) ==
      ELSE Go(b, "thaw") /\ UNCHANGED <<st, next, broken>>
   /\ UNCHANGED <<used, working, light, gone, server, load, parent, room, victim, tried, asked, stops, calls>>
 
+\* One that is being deleted stays frozen, for FinishDelete.
 Thaw(b) ==
   /\ pc[b] = "thaw"
-  /\ IF vm[b] = "frozen" THEN Continue(b) ELSE UNCHANGED <<vm, passed, broken>>
+  /\ IF vm[b] = "frozen" /\ st[b] # "deleting" THEN Continue(b) ELSE UNCHANGED <<vm, passed, broken>>
   /\ Go(b, "tidy")
   /\ UNCHANGED <<db, files, torn, from, last, load, parent, room, victim, tried, asked, stops, calls>>
 

@@ -296,6 +296,44 @@ func TestAnImageStaysWhileItsVMMayRead(t *testing.T) {
 	}
 }
 
+// A sleep or a copy may hold it for minutes. Meanwhile nothing in it may use a key, and its VM may not go on.
+func TestADeleteCountsAtOnce(t *testing.T) {
+	fakeSystem(t, "inactive")
+	s, p := testServer(t)
+	h := s.host.Load()
+	must(t, h.setRules(first, rules{"api.test": {"Authorization": planted}}))
+	ours, theirs := net.Pipe()
+	go func() {
+		time.Sleep(time.Second)
+		theirs.Close()
+	}()
+	h.book.open(first, "api.test", ours)
+	b := h.box(first)
+	must(t, b.acquire(context.Background()))
+	waiting, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := h.delete(waiting, first); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("deleted while somebody holds it: %v", err)
+	}
+	if _, err := ours.Read(make([]byte, 1)); !errors.Is(err, io.ErrClosedPipe) {
+		t.Errorf("its connection goes on: %v", err)
+	}
+	if h.book.find(first, "api.test") != nil {
+		t.Error("its rules still count")
+	}
+	if err := h.setRules(first, rules{}); !errors.Is(err, errDeleted) {
+		t.Errorf("it takes new rules: %v", err)
+	}
+	called := make(chan struct{}, 8)
+	listenAs(t, p, p.api(), func(net.Conn) { called <- struct{}{} })
+	r, err := h.store.get(first)
+	must(t, err)
+	if err := h.thaw(p, r); !errors.Is(err, errDeleted) || len(called) > 0 {
+		t.Errorf("its VM was asked %d times to go on: %v", len(called), err)
+	}
+	b.release()
+}
+
 // What fails once is done later, without a restart of the service.
 func TestWhatWasLeftUndoneIsDoneLater(t *testing.T) {
 	cgroups = t.TempDir()
