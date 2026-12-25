@@ -187,7 +187,9 @@ func (h *host) falling(records []record) <-chan struct{} {
 // idle returns the sandboxes that may sleep to make room, longest idle first.
 func (h *host) idle(records []record, but map[string]bool) []record {
 	now := time.Now()
-	records = slices.DeleteFunc(slices.Clone(records), func(r record) bool { return but[r.id] || !r.maySleep(forRoom, now) })
+	records = slices.DeleteFunc(slices.Clone(records), func(r record) bool {
+		return but[r.id] || !r.maySleep(forRoom, now) || h.box(r.id).sleepsLater(now)
+	})
 	slices.SortFunc(records, func(a, b record) int { return a.activeAt.Compare(b.activeAt) })
 	return records
 }

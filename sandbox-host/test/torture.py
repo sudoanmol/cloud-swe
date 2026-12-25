@@ -167,7 +167,7 @@ class Sandbox:
         until = time.time() + 180
         while True:
             try:
-                return api("POST", f"{self.path}/pause")
+                return api("POST", f"{self.path}/pause", timeout=1800)
             except Refused as refused:
                 if refused.code != "busy" or time.time() > until:
                     raise
@@ -729,8 +729,13 @@ def case_growing():
     # Its image is written while the others leave no memory for it.
     asleep, boot = boxes.pop(), boots.pop()
     began = time.time()
-    asleep.pause()
-    say(f"one of them slept beside the others in {time.time() - began:.0f}s")
+    try:
+        asleep.pause()
+        say(f"one of them slept beside the others in {time.time() - began:.0f}s")
+    except Refused as refused:
+        # A disk that is too slow for this. Then it goes on as it was, which is looked at below.
+        say(f"one of them couldn't sleep beside the others in {time.time() - began:.0f}s:", refused)
+        expect(asleep.state() == "running", "and it stopped")
     for box in boxes:
         box.check()
     for box in boxes:

@@ -399,6 +399,44 @@ func TestWhatWasLeftUndoneIsDoneLater(t *testing.T) {
 	}
 }
 
+func TestASandboxInSwapHasLongerToFallAsleep(t *testing.T) {
+	cgroups = t.TempDir()
+	_, p := testServer(t)
+	must(t, os.MkdirAll(p.cgroup(""), 0o700))
+	for swapped, within := range map[string]time.Duration{"0": 3 * time.Minute, "2147483648": 384 * time.Second, "8589934592": 12 * time.Minute} {
+		must(t, os.WriteFile(p.cgroup("memory.swap.current"), []byte(swapped+"\n"), 0o600))
+		if now := p.saveWithin(); now != within {
+			t.Errorf("%s bytes in swap: %s, not %s", swapped, now, within)
+		}
+	}
+}
+
+// It would be frozen again and again.
+func TestASleepForRoomThatFailedIsNotTriedAgainAtOnce(t *testing.T) {
+	cgroups = t.TempDir()
+	s, _ := testServer(t)
+	h := s.host.Load()
+	_, err := h.store.db.Exec("UPDATE sandboxes SET working_until = 0")
+	must(t, err)
+	may := func() bool {
+		records, err := h.store.all()
+		must(t, err)
+		return len(h.idle(records, nil)) == 1
+	}
+	if !may() {
+		t.Fatal("it may not sleep at first")
+	}
+	h.box(first).calls = 1
+	if err := h.sleepNow(first, forRoom); !errors.Is(err, errBusy) || !may() {
+		t.Errorf("after a call was under way it may sleep: %t, %v", may(), err)
+	}
+	h.box(first).calls = 0
+	h.config.memoryMB = 1 << 40 // Its image has no room on the disk.
+	if err := h.sleepNow(first, forRoom); err == nil || may() {
+		t.Errorf("after it failed it may sleep: %t, %v", may(), err)
+	}
+}
+
 // The kernel says that there is memory while the sandboxes, at their limit, swap. Later, what is still in swap is no
 // reason to refuse one.
 func TestWhatTheSandboxesSwappedCountsWhileTheyWaitForMemory(t *testing.T) {
