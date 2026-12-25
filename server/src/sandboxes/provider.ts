@@ -104,6 +104,9 @@ export type CreateStamp = {
   once: string;
 };
 
+/** Runs a wait that others in line for a sandbox needn't stand behind. */
+export type Aside = <T>(wait: () => Promise<T>) => Promise<T>;
+
 /** The service sandboxes come from. A failure is a `WorkspaceError` where the reason is known. */
 export interface Provider {
   /** The sandbox an earlier try of this creation already made, if its answer was lost; null when it made none. */
@@ -115,8 +118,11 @@ export interface Provider {
   inspect(env: ProviderKeys, sandboxId: string, signal: AbortSignal): Promise<WorkspaceState>;
   /** Sets the auto-stop deadline to now + ttlSeconds, lower or higher. */
   renew(env: ProviderKeys, sandboxId: string, ttlSeconds: number, signal: AbortSignal): Promise<void>;
-  /** Continues a stopped sandbox, or raises a running one's deadline. `expired` when it is gone. */
-  resume(env: ProviderKeys, sandboxId: string, ttlSeconds: number, signal: AbortSignal): Promise<void>;
+  /**
+   * Continues a stopped sandbox, or raises a running one's deadline. `expired` when it is gone. What it has to wait for
+   * because of this sandbox alone, it waits for in `aside`.
+   */
+  resume(env: ProviderKeys, sandboxId: string, ttlSeconds: number, signal: AbortSignal, aside: Aside): Promise<void>;
   /** Stops a running sandbox now, with its files and programs, as its deadline would. */
   sleep(env: ProviderKeys, sandboxId: string, signal: AbortSignal): Promise<void>;
   /** Irreversible. An already-gone sandbox is a success. */

@@ -35,6 +35,8 @@ nonisolated struct Workspace: Hashable, Sendable, Decodable {
             case limit
             /// The sandboxes’ provider gives no answer.
             case answer
+            /// This one got starts and didn’t come up.
+            case sandbox
         }
 
         let `for`: Open<Shortage>

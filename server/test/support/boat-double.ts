@@ -66,9 +66,12 @@ export function boatDouble() {
   const start = (box: Box, body: string) => {
     if (box.state === 'archiving') return refuse(409, 'sandbox_stopping');
 
+    const alone = double.refusesOne.get(box.workspaceId);
+    if (alone) return refuse(alone.status, alone.code, double.retryAfter);
+
     if (double.refuses) return refuse(double.status, double.refuses, double.retryAfter);
     box.ttlSeconds = Ttl.parse(JSON.parse(body)).ttlSeconds;
-    box.state = double.boots ? 'provisioning' : double.fails ? 'error' : 'ready';
+    box.state = double.boots ? 'provisioning' : [true, box.workspaceId].includes(double.fails) ? 'error' : 'ready';
     box.holdsCreatorLogins = double.logins;
     tunnels.delete(box.id);
 
@@ -87,6 +90,8 @@ export function boatDouble() {
     /** The code that every start is refused with, and the status with it. */
     refuses: '',
     status: 503,
+    /** What it refuses only the sandboxes of these workspaces with. */
+    refusesOne: new Map<string, { status: number; code: string }>(),
     /** Whether nothing gets an answer that says anything. */
     away: false,
     /** The seconds it then says to wait. */
@@ -101,8 +106,8 @@ export function boatDouble() {
     keyMs: 120_000,
     /** Whether a start takes until `boot`. */
     boots: false,
-    /** Whether what starts fails while Boat sets it up. */
-    fails: false,
+    /** Whether what starts fails while Boat sets it up, or for which workspace only. */
+    fails: false as boolean | string,
     /** How long it takes to connect to a sandbox, or to give up. */
     connectMs: 0,
     /** How many sandboxes a page of the list holds. */

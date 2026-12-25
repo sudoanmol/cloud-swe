@@ -137,6 +137,8 @@ export class Workspaces {
         silentMs: provider === 'boat' ? env.BOAT_SILENT_MS : env.ROOM_SILENT_MS,
         // Our own server never says when it has memory again: that may be at any moment.
         pauses: provider === 'boat',
+        // Only Boat counts its starts.
+        restMs: provider === 'boat' ? env.BOAT_REST_MS : 0,
         changed: first.changed,
         outage: () => void this.keepAwake(provider),
       });
@@ -332,7 +334,9 @@ export class Workspaces {
     flight.moves++;
 
     try {
-      return await resumeWorkspace(this.env, entry, this.ttls(entry.provider).active);
+      return await resumeWorkspace(this.env, entry, this.ttls(entry.provider).active, (wait) =>
+        this.rooms[entry.provider].aside(entry.id, wait),
+      );
     } finally {
       flight.open--;
       flight.moves++;
@@ -348,6 +352,7 @@ export class Workspaces {
     // `stopped` then would give the running sandbox's slot away.
     if (live === 'stopped' && (flight.open > 0 || flight.moves !== moves)) return live;
 
+    if (live === 'running' || live === 'stopped') this.rooms[entry.provider].saw(entry.id, live);
     this.checked.set(entry.id, { state: live, at: Date.now() });
 
     const believed = live === 'starting' ? 'running' : live;
@@ -553,7 +558,10 @@ export class Workspaces {
   }
 
   private async wake(entry: WorkspaceEntry, live: State, isSpare: boolean): Promise<Refusal | undefined> {
+    const room = this.rooms[entry.provider];
+
     if (live === 'stopped') {
+      if (room.rests(entry.id)) return 'not_ready';
       const blocked = this.blocked(entry, isSpare);
 
       if (blocked) return blocked;
@@ -564,7 +572,7 @@ export class Workspaces {
 
       if (refused) return refused;
       const failed = await this.resumeAtProvider(entry);
-      this.rooms[entry.provider].heard(entry.id, failed ?? undefined);
+      room.heard(entry.id, failed ?? undefined);
 
       if (failed?.reason === 'expired') {
         this.found(entry, 'deleted');
@@ -581,7 +589,7 @@ export class Workspaces {
       return 'unavailable';
     }
 
-    const answer = await this.rooms[entry.provider].aside(entry.id, () => waitForWorkspace(this.env, entry));
+    const answer = await room.untilUp(entry.id, () => waitForWorkspace(this.env, entry));
     const after = stateOr(answer);
 
     this.checked.set(entry.id, { state: after, at: Date.now() });
@@ -748,8 +756,17 @@ export class Workspaces {
     };
 
     // At our own server and at Boat a wake may find no room, which is for the line to know.
-    const isAsleep = async () =>
-      entry.state === 'stopped' || (hasOwnLimits(entry.provider) && (await this.inspect(entry)) === 'stopped');
+    const isAsleep = async () => {
+      if (entry.state === 'stopped') return true;
+
+      if (!hasOwnLimits(entry.provider)) return false;
+      const live = await this.inspect(entry);
+
+      // Going on would wake one that sleeps past the line.
+      if (live === 'unreachable') throw new Error('Keep-alive failed');
+
+      return live === 'stopped';
+    };
 
     if (active && (await isAsleep())) return wakeInLine();
 

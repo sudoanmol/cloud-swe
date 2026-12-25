@@ -8,6 +8,7 @@ import { docker } from './docker.ts';
 import { e2b } from './e2b.ts';
 import { isShortage, WorkspaceError } from './errors.ts';
 import type {
+  Aside,
   CopyRequest,
   CreateStamp,
   ListedSandbox,
@@ -109,10 +110,10 @@ export const inspectWorkspace = (env: ProviderKeys, made: Made): Promise<Workspa
 export const renewWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number) =>
   call(made, '10 seconds', (provider, signal) => provider.renew(env, made.sandboxId, ttlSeconds, signal));
 
-/** Boat wakes a sandbox only once it is saved, which takes as long as its files need. */
-export const resumeWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number) =>
+/** Boat wakes a sandbox only once it is saved, which takes as long as its files need. That is waited for in `aside`. */
+export const resumeWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number, aside: Aside = (wait) => wait()) =>
   call(made, made.provider === 'boat' ? '10 minutes' : '30 seconds', (provider, signal) =>
-    provider.resume(env, made.sandboxId, ttlSeconds, signal),
+    provider.resume(env, made.sandboxId, ttlSeconds, signal, aside),
   );
 
 export const sleepWorkspace = (env: ProviderKeys, made: Made) =>

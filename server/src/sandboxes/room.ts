@@ -4,7 +4,8 @@ import type { WorkspaceWait } from '@cloud-swe/protocol';
 
 import { logEvent } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
-import { isShortage, type Shortage, type WorkspaceError } from './errors.ts';
+import { isOwnTrouble, isShortage, type Shortage, WorkspaceError } from './errors.ts';
+import type { WorkspaceState } from './provider.ts';
 
 /** A sandbox and the chat it belongs to. */
 export type Place = { sessionId: string; workspaceId: string };
@@ -25,8 +26,13 @@ type Settings = {
   waitMs: number;
   /** How long a chat goes on asking when nobody answers. */
   silentMs: number;
-  /** Whether the pause between two asks grows, for a provider that wants to be left alone. */
+  /**
+   * Whether the pause between two asks grows, for a provider that wants to be left alone. A sandbox that is refused again
+   * and again then pauses alone, or it would hold up the others for long.
+   */
   pauses: boolean;
+  /** How long a sandbox is left alone after `MOST_STARTS` that came to nothing, and longer after each further one. */
+  restMs: number;
   /** Tells a chat's clients that it began or ended to wait, or waits for something else. */
   changed: (sessionId: string) => void;
   /** Called once when an outage begins (`isOutage`). */
@@ -44,6 +50,18 @@ type Ask = Place & {
   isApart: boolean;
 };
 
+/** What went wrong with one sandbox since it was last up. */
+type Trouble = {
+  starts: number;
+  /** Whether nobody knows yet what came of its last start. */
+  isNew: boolean;
+  /** How often in a row it was refused though that may be because of it alone. */
+  refused: number;
+  /** Until when it is left alone, and what the provider said. That is missing when its starts came to nothing. */
+  until: number;
+  why?: Blocked;
+};
+
 type Answered<T> = { answer: T; why?: TurnedAway; isOver: boolean };
 
 const WAITS_FOR = {
@@ -59,13 +77,20 @@ const WAITS_FOR = {
 const LONGEST_PAUSE = 20;
 // What nobody has heard of for this long says nothing about the present.
 const STALE_MS = 10 * 60_000;
-// A start costs one of the provider's, so a sandbox that never comes up gets no more than these.
+// A start costs one of the provider's, so a sandbox that never comes up gets no more than these from one call.
 const MOST_STARTS = 2;
+// After further ones it rests for twice as long each time, up to this many times `restMs`, which is an hour.
+const LONGEST_REST = 12;
+// A sandbox that was refused so often in a row pauses alone from then on, and nobody waits for it.
+const MOST_REFUSALS = 6;
+
+/** Whether an answer may be about one sandbox only, which nobody can tell from it. The others are about the account. */
+const mayBeAlone = (why: Blocked) => why === 'no_machine' || why === 'unavailable';
 
 /**
  * The chats that wait until one provider can start their sandbox, first come, first served. Only the first one asks, and
- * what it hears holds for all. Nothing was made or woken for them, so asking again is safe. Nothing is stored: after a
- * restart, the runs that go on ask again.
+ * what it hears holds for all, until it has heard too often what may be about its own sandbox only. Nothing was made or
+ * woken for them, so asking again is safe. Nothing is stored: after a restart, the runs that go on ask again.
  */
 export class RoomLine {
   /** Every ask under way, also the first of a chat, which isn't in line yet. */
@@ -75,8 +100,10 @@ export class RoomLine {
   private why: Blocked = 'unavailable';
   /** How often in a row the provider turned somebody away, and until when nobody asks it again. */
   private pause = { times: 0, until: 0 };
-  /** The first and the last time that it had no machine, since it last started one. */
-  private noMachine: { since: number; last: number } | undefined;
+  /** By workspace ID, the first and the last time that the provider had no machine for it, since it last started any. */
+  private readonly noMachine = new Map<string, { since: number; last: number }>();
+  /** By workspace ID. */
+  private readonly troubles = new Map<string, Trouble>();
   private readonly settings: Settings;
 
   constructor(settings: Settings) {
@@ -88,31 +115,60 @@ export class RoomLine {
     const ask = this.line.find((one) => one.workspaceId === workspaceId);
 
     if (!ask) return undefined;
-    const { until } = this.pause;
+    const { starts, isNew, ...own } = this.troubleOf(workspaceId);
+    const isLeftAlone = this.isLeftAlone(workspaceId);
+    const until = Math.max(own.until, this.pause.until);
+    const why = (isLeftAlone && own.why) || this.why;
+    const cameToNothing = this.settings.restMs > 0 && starts >= MOST_STARTS && !isNew && own.refused === 0;
+    // Also in the moment between its rest and its next start.
+    const isFailed = cameToNothing && (this.rests(workspaceId) || !this.blocked(workspaceId));
 
     return {
-      for: WAITS_FOR[ask.isApart ? 'uncertain' : this.why],
+      for: isFailed ? 'sandbox' : WAITS_FOR[ask.isApart ? 'uncertain' : why],
       since: new Date(ask.since).toISOString(),
       ...(until > Date.now() && { nextTryAt: new Date(until).toISOString() }),
     };
   }
 
+  private troubleOf(workspaceId: string): Trouble {
+    return this.troubles.get(workspaceId) ?? { starts: 0, isNew: false, refused: 0, until: 0 };
+  }
+
+  private isLeftAlone(workspaceId: string): boolean {
+    return Date.now() < this.troubleOf(workspaceId).until;
+  }
+
   /** Why this sandbox, or a new one, may not be asked for now: another is ahead, or the provider wants to be left alone. */
   blocked(workspaceId?: string): Blocked | undefined {
-    const first = this.line.find(({ isApart }) => !isApart);
+    if (workspaceId && this.isLeftAlone(workspaceId)) {
+      const { why } = this.troubleOf(workspaceId);
+
+      if (why) return why;
+    }
+
+    // One that asks by its own clock holds up nobody while it asks either: an answer may take half a minute.
+    const isInTurn = ({ workspaceId: one, isApart }: Ask) =>
+      !isApart && !this.isLeftAlone(one) && (one === workspaceId || this.troubleOf(one).refused < MOST_REFUSALS);
+    const first = this.line.find(isInTurn);
     const isBehind = first !== undefined && first.workspaceId !== workspaceId;
 
     return isBehind || Date.now() < this.pause.until ? this.why : undefined;
   }
 
-  /** Whether the provider has had no machine for longer than a moment, as far as anybody here knows. */
-  isOutage(): boolean {
-    if (!this.noMachine) return false;
-    const { since, last } = this.noMachine;
+  /** Whether this sandbox gets no start for now, because its last ones came to nothing. */
+  rests(workspaceId: string): boolean {
+    return this.isLeftAlone(workspaceId) && !this.troubleOf(workspaceId).why;
+  }
 
-    return (
-      last - since >= LONGEST_PAUSE * this.settings.retryMs && Date.now() < Math.max(last, this.pause.until) + STALE_MS
-    );
+  /**
+   * Whether the provider has had no machine for longer than a moment, as far as anybody here knows. That must hold for
+   * two sandboxes: it may have none for one because of that one.
+   */
+  isOutage(): boolean {
+    const isLong = ({ since, last }: { since: number; last: number }) =>
+      last - since >= LONGEST_PAUSE * this.settings.retryMs && Date.now() < Math.max(last, this.pause.until) + STALE_MS;
+
+    return [...this.noMachine.values()].filter(isLong).length > 1;
   }
 
   /**
@@ -120,11 +176,13 @@ export class RoomLine {
    * a sandbox that takes long to come up holds up nobody else.
    */
   heard(workspaceId: string, failed: WorkspaceError | undefined) {
-    if (!failed || isShortage(failed.reason)) this.wasAnswered();
+    if (!failed || isShortage(failed.reason)) this.wasAnswered(workspaceId);
 
     if (!failed) {
       this.pause = { times: 0, until: 0 };
-      this.noMachine = undefined;
+      this.noMachine.clear();
+      const { starts } = this.troubleOf(workspaceId);
+      this.troubles.set(workspaceId, { starts: starts + 1, isNew: true, refused: 0, until: 0 });
 
       for (const ask of [...this.asks].filter((one) => one.workspaceId === workspaceId)) {
         ask.starts += 1;
@@ -135,16 +193,43 @@ export class RoomLine {
       const wasOutage = this.isOutage();
 
       if (failed.reason === 'no_machine') {
-        const isNew = !this.noMachine || now >= Math.max(this.noMachine.last, this.pause.until) + STALE_MS;
-        this.noMachine = { since: isNew || !this.noMachine ? now : this.noMachine.since, last: now };
+        const known = this.noMachine.get(workspaceId);
+        const isKnown = known && now < Math.max(known.last, this.pause.until) + STALE_MS;
+        this.noMachine.set(workspaceId, { since: isKnown ? known.since : now, last: now });
       }
 
-      this.turnedAway(failed.reason, failed.retryAfterMs);
+      this.turnedAway(workspaceId, failed.reason, failed.retryAfterMs);
       if (!wasOutage && this.isOutage()) this.settings.outage();
     }
   }
 
-  /** Waits for a sandbox that has its start. Until that is over, its chat holds nobody up. */
+  /** Waits for a sandbox that has its start, and notes whether it came up. Returns the state it has then. */
+  async untilUp(
+    workspaceId: string,
+    wait: () => Promise<WorkspaceState | WorkspaceError>,
+  ): Promise<WorkspaceState | WorkspaceError> {
+    const state = await this.aside(workspaceId, wait);
+    this.saw(workspaceId, state);
+
+    return state;
+  }
+
+  /** What a wait or a look found, which says whether the sandbox's last start came to something. */
+  saw(workspaceId: string, state: WorkspaceState | WorkspaceError) {
+    const trouble = this.troubleOf(workspaceId);
+    // One that nobody could ask about, or log in to, may still come up from this start.
+    const isOver = !(state instanceof WorkspaceError && isOwnTrouble(state));
+
+    if (state === 'running') this.troubles.delete(workspaceId);
+    else if (isOver && trouble.isNew) {
+      const { starts } = trouble;
+      const rest = this.settings.restMs * Math.min(2 ** (starts - MOST_STARTS), LONGEST_REST);
+      const until = starts < MOST_STARTS ? 0 : Date.now() + rest;
+      this.troubles.set(workspaceId, { ...trouble, isNew: false, until });
+    }
+  }
+
+  /** Waits for what only one sandbox needs. Until that is over, its chat holds nobody up. */
   async aside<T>(workspaceId: string, wait: () => Promise<T>): Promise<T> {
     const put = (isApart: boolean) => {
       for (const ask of this.asks) if (ask.workspaceId === workspaceId) ask.isApart = isApart;
@@ -159,26 +244,44 @@ export class RoomLine {
     }
   }
 
-  private wasAnswered() {
-    for (const ask of this.asks) if (!ask.isApart) ask.silentSince = undefined;
+  /** The provider said something about this sandbox, so nobody's silence goes on, but for those it says nothing of. */
+  private wasAnswered(workspaceId: string) {
+    const isMeant = (one: string) => one === workspaceId || this.troubleOf(one).refused < MOST_REFUSALS;
+    for (const ask of this.asks) if (!ask.isApart && isMeant(ask.workspaceId)) ask.silentSince = undefined;
   }
 
-  /** Nobody asks for a while, longer each time. */
-  private turnedAway(why: Blocked, retryAfterMs = 0) {
+  /** Nobody asks for a while, longer each time, or only this one doesn't, when it may be the reason. */
+  private turnedAway(workspaceId: string, why: Blocked, retryAfterMs = 0) {
     const { retryMs, pauses, changed } = this.settings;
     const now = Date.now();
+
+    // Another call for it was turned away in the same moment.
+    if (this.isLeftAlone(workspaceId)) return;
     const { times: before, until } = now < this.pause.until + STALE_MS ? this.pause : { times: 0, until: 0 };
     // Several that asked at once were turned away once.
-    const times = now < until ? before : before + 1;
+    const more = now < until ? 0 : 1;
+    const trouble = this.troubleOf(workspaceId);
+    const refused = pauses && mayBeAlone(why) ? trouble.refused + more : 0;
+    const isAlone = refused >= MOST_REFUSALS;
+    const times = isAlone ? refused : before + more;
     const ms = Math.max(retryAfterMs, retryMs * Math.min(2 ** (times - 1), LONGEST_PAUSE));
-    this.why = why;
-    this.pause = { times, until: pauses ? now + ms : 0 };
+
+    if (isAlone) {
+      this.troubles.set(workspaceId, { ...trouble, refused, until: now + ms, why });
+      // The others needn't pay for what it heard until now. From here on it leaves their pause alone.
+      if (trouble.refused < MOST_REFUSALS) this.pause = { times: 0, until: 0 };
+    } else {
+      this.why = why;
+      this.pause = { times, until: pauses ? now + ms : 0 };
+      if (refused !== trouble.refused) this.troubles.set(workspaceId, { ...trouble, refused });
+    }
+
     for (const { sessionId } of this.line) changed(sessionId);
   }
 
   /** Puts a chat in line. One whose start came to nothing goes back to where it was. */
   private join(ask: Ask, why: TurnedAway) {
-    if (this.line.length === 0) this.why = why === 'uncertain' ? 'unavailable' : why;
+    if (this.line.length === 0 && Date.now() >= this.pause.until) this.why = why === 'uncertain' ? 'unavailable' : why;
     const later = this.line.findIndex(({ since }) => since > ask.since);
     this.line.splice(later < 0 ? this.line.length : later, 0, ask);
     this.settings.changed(ask.sessionId);
@@ -202,12 +305,13 @@ export class RoomLine {
     const wasBlocked = this.blocked(ask.workspaceId) !== undefined;
     const answer = await attempt();
     const why = turnedAway(answer);
-    ask.isApart = why === 'uncertain';
+    const isResting = this.rests(ask.workspaceId);
+    ask.isApart = why === 'uncertain' && !isResting;
 
     // It got a start, and that failed. This says nothing of the provider.
-    if (why && ask.starts > starts) return { answer, why, isOver: ask.starts >= MOST_STARTS };
+    if (why && ask.starts > starts) return { answer, why, isOver: isResting || ask.starts >= MOST_STARTS };
 
-    if (why === 'unavailable' && !wasBlocked) this.turnedAway(why);
+    if (why === 'unavailable' && !wasBlocked) this.turnedAway(ask.workspaceId, why);
     else if (!ask.isApart) return { answer, why, isOver: !why };
     ask.silentSince ??= Date.now();
 
@@ -260,6 +364,7 @@ export class RoomLine {
     const about = { chat: ask.sessionId, sandbox: ask.workspaceId };
     const since = Date.now();
     let outcome = 'stopped';
+    let wasLeftAlone = false;
     this.join(ask, first);
     logEvent('Waiting for room', { ...about, reason: first, ahead: this.line.indexOf(ask) });
 
@@ -275,6 +380,17 @@ export class RoomLine {
         }
 
         const isLast = Date.now() - since >= waitMs;
+
+        const isLeftAlone = this.isLeftAlone(ask.workspaceId);
+        // What it waits for is another thing now.
+        if (wasLeftAlone && !isLeftAlone) this.settings.changed(ask.sessionId);
+        wasLeftAlone = isLeftAlone;
+
+        if (!isLast && isLeftAlone) {
+          // Another call of the chat got the start that came to nothing, which took this one out of the line too.
+          if (!this.line.includes(ask)) this.join(ask, first);
+          continue;
+        }
 
         // One that isn't in line has a sandbox that starts, whoever is first now.
         if (!isLast && !ask.isApart && this.line.includes(ask) && this.blocked(ask.workspaceId)) continue;
