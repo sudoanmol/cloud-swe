@@ -554,14 +554,16 @@ func (h *host) renew(id string, idle time.Duration) (state, error) {
 
 // delete removes a sandbox for good, and remembers its ID. It goes on when the caller goes away.
 func (h *host) delete(ctx context.Context, id string) error {
-	r, err := h.store.get(id)
-	if errors.Is(err, errGone) || errors.Is(err, errDeleted) {
-		return h.store.markDeleted(id, time.Now())
-	}
-	if err != nil {
+	// First, so a create that waits for room is either refused or already has a record here.
+	if err := h.store.markDeleted(id, time.Now()); err != nil {
 		return err
 	}
-	if err := h.store.markDeleted(id, time.Now()); err != nil {
+	r, err := h.store.get(id)
+	if errors.Is(err, errDeleted) {
+		h.forget(id)
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	if err := h.store.setState(id, deleting); err != nil {

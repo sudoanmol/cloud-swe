@@ -158,7 +158,8 @@ func (s *store) all() ([]record, error) {
 	return records, rows.Err()
 }
 
-// insert records a new sandbox in the lowest free slot. Creates call it one at a time.
+// insert records a new sandbox in the lowest free slot. Creates call it one at a time. It fails with errDeleted for an ID
+// that was deleted, also while the create waited for room: that must hold in the same statement.
 func (s *store) insert(id, installation string, copied bool, now time.Time, working, idle time.Duration) (record, error) {
 	records, err := s.all()
 	if err != nil {
@@ -172,10 +173,14 @@ func (s *store) insert(id, installation string, copied bool, now time.Time, work
 		return record{}, errors.New("every address is in use")
 	}
 	at, until := now.UnixMilli(), now.Add(working)
-	return scan(s.db.QueryRow(`INSERT INTO sandboxes
+	r, err := scan(s.db.QueryRow(`INSERT INTO sandboxes
 		(id, installation, slot, state, created_at, active_at, started_at, working_until, awake_until, idle_ms, copied)
-		VALUES (?, ?, ?, 'creating', ?, ?, ?, ?, ?, ?, ?) RETURNING `+columns,
+		SELECT ?1, ?, ?, 'creating', ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM deleted WHERE id = ?1) RETURNING `+columns,
 		id, installation, slot, at, at, at, until.UnixMilli(), until.Add(idle).UnixMilli(), idle.Milliseconds(), copied))
+	if errors.Is(err, sql.ErrNoRows) {
+		err = errDeleted
+	}
+	return r, err
 }
 
 // setState fails with errDeleted once a delete has begun: nothing undoes one.

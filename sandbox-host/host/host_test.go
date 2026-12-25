@@ -107,6 +107,10 @@ func TestStoreKeepsIDsAndSlotsApart(t *testing.T) {
 	if _, err := s.get(first); !errors.Is(err, errDeleted) {
 		t.Fatalf("a deleted ID is forgotten: %v", err)
 	}
+	// A create may have waited for room since before the delete.
+	if r, err := s.insert(first, "installation", false, now, time.Minute, time.Hour); !errors.Is(err, errDeleted) {
+		t.Fatalf("a deleted ID has a sandbox again: %+v %v", r, err)
+	}
 	if _, err := s.get("never"); !errors.Is(err, errGone) {
 		t.Fatalf("an unknown ID is not gone: %v", err)
 	}
