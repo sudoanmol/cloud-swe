@@ -658,7 +658,7 @@ func TestPorts(t *testing.T) {
 	s, p := testServer(t)
 	seen := make(chan *http.Request, 1)
 	fakeGuest(t, p, func(call guestCall, conn net.Conn, reader *bufio.Reader) {
-		if call.Port != 3000 {
+		if call.Port != 3000 && call.Port != 3002 {
 			fmt.Fprintln(conn, `{"ok":false,"error":"not_found","message":""}`)
 			return
 		}
@@ -666,6 +666,10 @@ func TestPorts(t *testing.T) {
 		request, err := http.ReadRequest(reader)
 		if err != nil {
 			t.Error(err)
+			return
+		}
+		if call.Port == 3002 {
+			fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nX-Large: %s\r\nContent-Length: 0\r\n\r\n", strings.Repeat("x", 2*maxHeaders))
 			return
 		}
 		seen <- request
@@ -692,6 +696,9 @@ func TestPorts(t *testing.T) {
 	}
 	if got := call(s, "GET", "/v1/sandboxes/"+first+"/ports/3001/", nil); got.Code != http.StatusNotFound {
 		t.Errorf("a port nobody listens on answers %d", got.Code)
+	}
+	if got := call(s, "GET", "/v1/sandboxes/"+first+"/ports/3002/", nil); got.Code != http.StatusBadGateway {
+		t.Errorf("headers without an end are answered with %d", got.Code)
 	}
 }
 
