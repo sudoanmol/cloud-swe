@@ -16,7 +16,7 @@ import {
 } from './index.ts';
 import type { WorkspaceState as State } from './provider.ts';
 import { admitReplacement, atCapacity, type FirstSandbox, Provisioner } from './provision.ts';
-import { RoomLine } from './room.ts';
+import { RoomLine, type TurnedAway } from './room.ts';
 import { sandboxTtls } from './settings.ts';
 import {
   changeWorkspace,
@@ -48,6 +48,17 @@ function refusalOf(code: ApiErrorCode): Refusal {
   if (code === 'sandbox_limit_reached') return 'limit';
 
   return code === 'sandbox_no_room' ? 'no_room' : 'unavailable';
+}
+
+/** Whether waiting in line for room may still wake a sandbox that was refused, or make one. */
+const notWoken = (refused: Refusal | undefined) =>
+  refused === 'no_room' || refused === 'unavailable' ? refused : undefined;
+
+function notMade(made: Result<WorkspaceEntry>) {
+  if (made.ok) return undefined;
+  if (made.code === 'sandbox_no_room') return 'no_room';
+
+  return made.code === 'sandbox_unreachable' ? 'unavailable' : undefined;
 }
 
 /** An unanswered look says nothing about the sandbox. */
@@ -305,13 +316,10 @@ export class Workspaces {
    * tool says why instead of failing opaquely.
    */
   async binding(sessionId: string, workspaceId: string, signal?: AbortSignal): Promise<Sandbox> {
-    const inLine = <T>(attempt: () => Promise<T>, noRoom: (answer: T) => boolean) =>
-      signal ? this.room.ask({ sessionId, workspaceId }, attempt, noRoom, signal) : attempt();
+    const inLine = <T>(attempt: () => Promise<T>, turnedAway: (answer: T) => TurnedAway | undefined) =>
+      signal ? this.room.ask({ sessionId, workspaceId }, attempt, turnedAway, signal) : attempt();
 
-    const made = await inLine(
-      () => this.made(sessionId, workspaceId, signal),
-      (answer) => !answer.ok && answer.code === 'sandbox_no_room',
-    );
+    const made = await inLine(() => this.made(sessionId, workspaceId, signal), notMade);
 
     if (!made.ok) throw new Error(`The sandbox could not be started. ${renderMessage(made.code, made.params)}`);
     const entry = made.value;
@@ -319,10 +327,7 @@ export class Workspaces {
     if (isGone(entry)) throw new Error(RESUME_REFUSED.expired);
 
     if (await this.needsWaking(entry)) {
-      const refused = await inLine(
-        () => untilAborted(this.resumeEntry(entry), signal),
-        (answer) => answer === 'no_room',
-      );
+      const refused = await inLine(() => untilAborted(this.resumeEntry(entry), signal), notWoken);
 
       if (refused) throw new Error(RESUME_REFUSED[refused]);
     }

@@ -76,6 +76,10 @@ export function vmDouble() {
     room: Infinity,
     /** The one kind of call that fails, such as `headers`. */
     failing: '',
+    /** Whether the server is restarting: nobody answers but what is in front of it. */
+    away: false,
+    /** The one sandbox that can't be woken. */
+    broken: '',
     /** How many of the next looks at a sandbox get no useful answer. */
     unseen: 0,
     /** The commands started in the sandboxes. */
@@ -97,6 +101,7 @@ export function vmDouble() {
     },
     intercept: (async (request): Promise<Response | undefined> => {
       if (request.host !== new URL(URL_OF_IT).hostname) return undefined;
+      if (double.away) return new Response('from a proxy', { status: 502 });
       const { method, path, body } = request;
       const [, , , id = '', route = ''] = path.split('/');
 
@@ -163,6 +168,7 @@ export function vmDouble() {
         double.asked.push(id);
 
         if (awake() >= double.room) return refuse(503, 'no_memory');
+        if (id === double.broken) return refuse(500, 'failed');
         box.state = 'running';
       }
 

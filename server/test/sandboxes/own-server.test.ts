@@ -66,6 +66,54 @@ test('chats wait in line for room, first come first served, and go on once there
   assert.equal((await rig.session(second.id)).workspace.state, 'running');
 });
 
+test('a short restart of our server costs no chat its place in line', async () => {
+  await using server = await ownServer({ SANDBOX_LANDING_MS: '50' });
+  const { rig, vm } = server;
+  // The first in line waits for its first sandbox, the other for one that sleeps, which it looks at before it asks.
+  const slept = await rig.create();
+  vm.sleep(slept.workspace.id);
+  vm.room = 0;
+  const fresh = await rig.begin();
+
+  for (const { id } of [fresh, slept]) {
+    await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo here > made')));
+    await waits(rig, id);
+  }
+
+  vm.away = true;
+  await Bun.sleep(400);
+  vm.away = false;
+  await Bun.sleep(200);
+  for (const { id } of [fresh, slept]) assert.equal((await rig.session(id)).workspace.state, 'waiting');
+
+  vm.room = 2;
+
+  for (const { id, workspace } of [fresh, slept]) {
+    await rig.settled(id);
+    assert.equal(await sandboxFile(workspace.id, 'made'), 'here\n');
+  }
+});
+
+test('a sandbox that cannot start leaves the line, so that the others get the room', async () => {
+  await using server = await ownServer({ ROOM_WAIT_MS: '10000' });
+  const { rig, vm } = server;
+  const [broken, next] = [await rig.create(), await rig.create()];
+  vm.room = 0;
+
+  for (const { id, workspace } of [broken, next]) {
+    vm.sleep(workspace.id);
+    await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo here > made')));
+    await waits(rig, id);
+  }
+
+  vm.broken = broken.workspace.id;
+  vm.room = 2;
+  await rig.settled(next.id);
+  assert.equal(await sandboxFile(next.workspace.id, 'made'), 'here\n');
+  await rig.settled(broken.id);
+  assert.match(JSON.stringify(rig.bodies), /could not be resumed; try again/);
+});
+
 test('a stopped run leaves the line, and nothing is made or woken for it', async () => {
   await using server = await ownServer();
   const { rig, vm } = server;
