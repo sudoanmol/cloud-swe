@@ -1,5 +1,6 @@
 #!/bin/bash
 # Builds the app (Release, development-signed) and installs and opens it on a paired iPhone, by cable or Wi-Fi.
+# NO_OPEN=1 installs it without opening it.
 
 set -euo pipefail
 
@@ -21,4 +22,4 @@ xcodebuild -project "$ios/CloudSWE.xcodeproj" -scheme CloudSWE -configuration Re
 
 xcrun devicectl device install app --device "$udid" "$build/Build/Products/Release-iphoneos/CloudSWE.app"
 # A first install on a phone opens only after Settings > General > VPN & Device Management > Trust.
-xcrun devicectl device process launch --device "$udid" com.anmolhurkat.CloudSWE
+[ -n "${NO_OPEN:-}" ] || xcrun devicectl device process launch --device "$udid" com.anmolhurkat.CloudSWE
