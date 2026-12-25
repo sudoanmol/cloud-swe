@@ -72,7 +72,7 @@ test('a database of an earlier layout is refused and left as it is, however litt
     const path = join(folder, 'state.db');
     const db = new StateDb(path, KEY);
     storedSession(fakeSession(), db);
-    db.sql.run('DROP TABLE handed_over');
+    db.sql.run('DROP TABLE thread_deliveries');
     db.close();
     assert.throws(() => new StateDb(path, KEY), /older server/);
 
@@ -92,16 +92,14 @@ test('a missing or malformed setting stops the server by name, without its value
   );
 
   const good = { ...settings, DATA_DIR: '/data' };
-  assert.equal(readEnv(good).MAX_SANDBOXES, 4);
   assert.equal(readEnv(good).SSE_HEARTBEAT_MS, 15_000);
   assert.equal(readEnv({ ...good, APP_URL: 'http://localhost:8787/' }).APP_URL, 'http://localhost:8787');
 
   for (const [name, value] of Object.entries({
     APP_URL: 'http://cloud-swe.test',
     GITHUB_APP_PRIVATE_KEY: 'not a PEM',
-    WORKSPACE_TEMPLATES: ',',
     MODEL_ID: 'gpt-1',
-    MAX_SANDBOXES: 'four',
+    KEEPALIVE_INTERVAL_SECONDS: 'four',
     ARCHIVE_RETENTION_DAYS: '-1',
     SSE_HEARTBEAT_MS: '0',
   }))

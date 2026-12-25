@@ -29,18 +29,11 @@ export * from './senders.ts';
 
 export * from './transcript.ts';
 
-// A sandbox template from the server's allowlist (an E2B template name); never a sandbox ID or credential.
-export const TemplateName = z
-  .string()
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)
-  .brand<'TemplateName'>();
-
 export const ApiErrorCode = z.enum([
   'unauthorized',
   'request_too_large',
   'invalid_request',
   'invalid_cursor',
-  'unknown_template',
   'unknown_environment',
   'environment_not_found',
   // ENVIRONMENT_LIMITS: too many environments, variables or network secrets.
@@ -98,8 +91,6 @@ export const ApiErrorCode = z.enum([
   // A rewind while the active conversation has a run, a queued message, a cancellation in flight or a compaction.
   'session_not_idle',
   'input_queue_full',
-  // MAX_SANDBOXES sandboxes are already running; a new session or a resume has to wait.
-  'sandbox_limit_reached',
   // The sandbox could not start now, also not for as long as the server waits. Nothing was started. Our own sandbox server
   // has no memory left for it, Boat can start none, allows no more starts for now, or has as many as it allows at once.
   'sandbox_no_memory',
@@ -308,10 +299,9 @@ export const Session = z.strictObject({
 // An archived session, its sandbox, files and state are deleted this many days after `archivedAt`, at the earliest.
 export const ARCHIVE_RETENTION_DAYS = 30;
 
-// Without a template the server uses its first one, without a model its configured one, and DEFAULT_EFFORT.
+// Without a model the server uses its configured one, and DEFAULT_EFFORT.
 export const CreateSessionRequest = z.strictObject({
   operationId: OperationId,
-  template: TemplateName.optional(),
   environment: EnvironmentName.optional(),
   repo: InitialRepo.optional(),
   model: ModelChoice.optional(),

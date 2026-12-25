@@ -5,7 +5,6 @@ import { type Duration, Effect } from 'effect';
 import { logCallFailed } from '../lib/errors.ts';
 import { boat, BOAT_RECORDS } from './boat.ts';
 import { docker } from './docker.ts';
-import { e2b } from './e2b.ts';
 import { isShortage, WorkspaceError } from './errors.ts';
 import type {
   Aside,
@@ -20,12 +19,11 @@ import type {
 import type { SessionCreation, WorkspaceEntry, WorkspaceProvider } from './store.ts';
 import { vm } from './vm.ts';
 
-const PROVIDERS = { boat, docker, e2b, vm } satisfies Record<WorkspaceProvider, Provider>;
+const PROVIDERS = { boat, docker, vm } satisfies Record<WorkspaceProvider, Provider>;
 
 /** The providers the server has what it needs to ask for a sandbox. New ones are made at `WORKSPACE_BACKEND`. */
 export const configuredProviders = (env: ProviderKeys): WorkspaceProvider[] => [
   ...(env.DOCKER_SANDBOX_URL && env.DOCKER_SANDBOX_TOKEN ? (['docker'] as const) : []),
-  ...(env.E2B_API_KEY ? (['e2b'] as const) : []),
   ...(env.SANDBOX_HOST_URL && env.SANDBOX_HOST_TOKEN ? (['vm'] as const) : []),
   ...(env.BOAT_API_KEY ? (['boat'] as const) : []),
 ];
@@ -85,9 +83,6 @@ export const listSandboxes = (
     ),
   );
 
-/** Whether a sandbox at this provider can be made from another one's files. */
-export const canCopy = (provider: WorkspaceProvider) => PROVIDERS[provider].copy !== undefined;
-
 /** Whether the provider has starts left for what no person asked for. */
 export const hasSpareStart = (provider: WorkspaceProvider) => PROVIDERS[provider].hasSpareStart?.() ?? true;
 
@@ -104,11 +99,7 @@ export const copyWorkspace = (
   call(
     { provider: from.provider, id: request.to, sessionId: request.chat },
     from.provider === 'boat' ? '10 minutes' : '2 minutes',
-    (provider, signal) => {
-      if (!provider.copy) throw new WorkspaceError('refused');
-
-      return provider.copy(env, { ...request, from: from.sandboxId }, AbortSignal.any([signal, stopped]));
-    },
+    (provider, signal) => provider.copy(env, { ...request, from: from.sandboxId }, AbortSignal.any([signal, stopped])),
   );
 
 /** Deletes what copies that were cut off left at a provider, besides the sandboxes, which `listSandboxes` has. */
@@ -117,11 +108,7 @@ export const tidyCopies = (env: ProviderKeys, at: WorkspaceProvider, installatio
 
 /** Deletes the copy that was made for a workspace, if there is one. */
 export const deleteCopy = (env: ProviderKeys, copy: Omit<Made, 'sandboxId'> & Pick<WorkspaceEntry, 'id'>) =>
-  call(copy, '30 seconds', (provider, signal) => {
-    if (!provider.deleteCopy) throw new WorkspaceError('refused');
-
-    return provider.deleteCopy(env, copy.id, signal);
-  });
+  call(copy, '30 seconds', (provider, signal) => provider.deleteCopy(env, copy.id, signal));
 
 export const inspectWorkspace = (env: ProviderKeys, made: Made): Promise<WorkspaceState | WorkspaceError> =>
   call(made, '5 seconds', (provider, signal) => provider.inspect(env, made.sandboxId, signal));
@@ -142,8 +129,8 @@ export const deleteWorkspace = (env: ProviderKeys, made: Made) =>
   call(made, '30 seconds', (provider, signal) => provider.delete(env, made.sandboxId, signal));
 
 /**
- * Waits until the sandbox can be used, and returns the state it has then. Boat can take minutes to find a machine. At the
- * others this inspects until the state leaves `starting`; after 30 inspections it gives up and reports the last state it saw. An
+ * Waits until the sandbox can be used, and returns the state it has then. Boat can take minutes to find a machine. At our
+ * own server this inspects until the state leaves `starting`; after 30 inspections it gives up and reports the last state it saw. An
  * inspection without an answer says nothing about the sandbox, so only the fifth in a row counts.
  */
 export async function waitForWorkspace(env: ProviderKeys, made: Made): Promise<WorkspaceState | WorkspaceError> {

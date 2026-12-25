@@ -95,8 +95,6 @@ nonisolated extension ServiceError {
     static func refusal(_ code: ApiErrorCode) -> ServiceError {
         let message =
             switch code {
-            case .sandboxLimitReached:
-                "You've reached your limit of 3 running sandboxes. Wait for one to stop, then try again."
             case .sandboxNoStarts:
                 "The sandbox service has too few starts left for now. Try again later."
             case .sandboxDeleted:

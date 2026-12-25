@@ -29,13 +29,13 @@ const NOTICE = 'Your previous sandbox was deleted after a long period of inactiv
 
 const occurrences = (text: string, part: string) => text.split(part).length - 1;
 
-test('keep-alive renews while a run is active, then shortens the deadline once when it ends so the sandbox stops', async () => {
+test('keep-alive renews while a run is active, then sets the deadline of an idle sandbox once when it ends', async () => {
   await using rig = await lifecycleRig(KEEPALIVE);
 
   const session = await rig.create();
   const id = session.workspace.id;
 
-  // The double pauses a sandbox at its deadline, as E2B does. Only the run's resumes keep this one going past 2 s.
+  // The double pauses a sandbox at its deadline. Only the run's resumes keep this one going past 2 s.
   await rig.sandbox(id, '/ttl', JSON.stringify({ ttlSeconds: 2 }));
   let failed = false;
 
@@ -67,18 +67,10 @@ test('keep-alive renews while a run is active, then shortens the deadline once w
   await setTimeout(1500);
   assert.equal((await ttls(/\/ttl$/)).length, list.length, 'the job stops once the deadline is set');
   assert.equal((await ttls(/\/resume$/)).length, resumes.length, 'and resumes nothing after the run');
-  assert.equal(
-    await waitFor(
-      () => rig.boxState(id),
-      (state) => state === 'stopped',
-    ),
-    'stopped',
-    'idle stops it',
-  );
 });
 
 test('a sandbox paused mid-run keeps its command, which the run resumes; a paused idle sandbox shows stopped and the next tool call resumes it', async () => {
-  // A wake takes 2 s here, and the step after it must still come before the deadline, which is three steps long.
+  // Waking takes the double 1.5 seconds, which the deadline of three intervals must outlast.
   await using rig = await lifecycleRig({ ...KEEPALIVE, KEEPALIVE_INTERVAL_SECONDS: '2' });
 
   const session = await rig.create();

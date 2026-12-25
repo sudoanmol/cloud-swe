@@ -9,10 +9,8 @@ import {
   heldProvisioning,
   installationId,
   readCreation,
-  readReplacement,
   readWorkspace,
   releaseSession,
-  runningCount,
   sessionCreation,
   WorkspaceEntry,
   writeCreation,
@@ -25,8 +23,8 @@ const HOUR = 3_600_000;
 function admitted(db: StateDb) {
   const model = { provider: 'anthropic', id: 'm', effort: 'high' } as const;
   const request = { operationId: crypto.randomUUID() };
-  const creation = newCreation({ request, template: 'base', model }, crypto.randomUUID());
-  writeCreation(db, creation, 'e2b');
+  const creation = newCreation({ request, model }, crypto.randomUUID());
+  writeCreation(db, creation, 'docker');
 
   return creation;
 }
@@ -41,39 +39,26 @@ const entry = ({ workspaceId, sessionId }: ReturnType<typeof admitted>, state: W
     lastActiveAt: new Date().toISOString(),
   });
 
-test('a sandbox being made holds a slot for a day, then neither counts nor excuses a retry from the cap', (t) => {
+test('a create without an answer is remembered for a day, or until the sandbox has its row', (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const db = memoryDb();
   const old = admitted(db);
   t.mock.timers.tick(2 * HOUR);
   const recent = admitted(db);
-  assert.equal(runningCount(db), 2);
 
   t.mock.timers.tick(23 * HOUR);
-  assert.equal(heldProvisioning(db, recent.workspaceId)?.provider, 'e2b');
-  assert.equal(heldProvisioning(db, old.workspaceId), undefined, 'a retry must win a slot again');
-  assert.equal(runningCount(db), 1);
-
-  // The row takes the slot over, and only a running sandbox keeps one.
+  assert.equal(heldProvisioning(db, old.workspaceId), undefined);
+  assert.equal(heldProvisioning(db, recent.workspaceId)?.provider, 'docker');
   adoptWorkspace(db, entry(recent));
   assert.equal(heldProvisioning(db, recent.workspaceId), undefined);
-  assert.equal(runningCount(db), 1);
-  assert.equal(runningCount(db, recent.workspaceId), 0);
-  changeWorkspace(db, recent.workspaceId, (current) => ({ ...current, state: 'stopped' }));
-  assert.equal(runningCount(db), 0);
 });
 
 test("a deleted session's sandboxes go to the sweep, and nothing written late brings one back", () => {
   const db = memoryDb();
   const creation = admitted(db);
   adoptWorkspace(db, entry(creation));
-  const replacement = admitReplacement(
-    db,
-    { MAX_SANDBOXES: 5, WORKSPACE_BACKEND: 'e2b' },
-    creation.sessionId,
-    creation.workspaceId,
-  );
-  assert.ok(typeof replacement !== 'string');
+  const replacement = admitReplacement(db, { WORKSPACE_BACKEND: 'docker' }, creation.sessionId, creation.workspaceId);
+  assert.ok(replacement);
 
   releaseSession(db, creation.sessionId);
   const { operationId } = creation.request;
@@ -91,26 +76,19 @@ test("a deleted session's sandboxes go to the sweep, and nothing written late br
     'deleting',
     'a late read of the provider changes nothing',
   );
-  assert.equal(runningCount(db), 0);
 });
 
-test('retried messages share one replacement, which needs a slot of its own', () => {
+test('retried messages share one replacement', () => {
   const db = memoryDb();
   const creation = admitted(db);
   adoptWorkspace(db, entry(creation, 'deleted'));
-  const other = admitted(db);
+  const replace = () => admitReplacement(db, { WORKSPACE_BACKEND: 'docker' }, creation.sessionId, creation.workspaceId);
 
-  const replace = (max: number) =>
-    admitReplacement(db, { MAX_SANDBOXES: max, WORKSPACE_BACKEND: 'e2b' }, creation.sessionId, creation.workspaceId);
-
-  assert.deepEqual(replace(1), 'limit');
-  assert.equal(readReplacement(db, creation.workspaceId), undefined);
-  const first = replace(2);
-  assert.ok(typeof first !== 'string');
-  assert.deepEqual(replace(1), first, 'a stored one is not counted against itself');
+  const first = replace();
+  assert.ok(first);
+  assert.deepEqual(replace(), first);
   assert.equal(first.sessionId, creation.sessionId);
   assert.notEqual(first.workspaceId, creation.workspaceId);
-  assert.ok(heldProvisioning(db, other.workspaceId));
 });
 
 test('an installation keeps its ID', () => {

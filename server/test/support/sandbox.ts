@@ -44,9 +44,11 @@ async function answer(request: IncomingMessage, response: ServerResponse) {
   const operationId = WorkspaceId.safeParse(operation?.[1]);
 
   if (operation && operationId.success) {
-    // A paused or starting machine serves nothing. Unlike E2B, a call doesn't resume it.
-    if (boxes.stateOf(operationId.data) !== 'running') {
-      response.writeHead(boxes.stateOf(operationId.data) === null ? 404 : 409).end();
+    const known = boxes.stateOf(operationId.data);
+
+    // A paused or starting machine serves nothing but takes its headers, and a call doesn't resume it.
+    if (known === null || (known !== 'running' && operation[2] !== 'headers')) {
+      response.writeHead(known === null ? 404 : 409).end();
 
       return;
     }

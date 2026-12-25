@@ -148,6 +148,8 @@ export function boatDouble() {
     left: '"ip";r=599;t=60, "starts-minute";r=11;t=60',
     /** Whether the answer to the next create gets lost, after it made a sandbox. */
     loses: false,
+    /** Whether the next create makes two sandboxes, as when an old key was forgotten. */
+    twice: false,
     /** Whether the next create makes nothing, and doesn't say so. */
     drops: false,
     /** How long the key of a create that made nothing stays taken. */
@@ -248,6 +250,8 @@ export function boatDouble() {
         await sandboxFetch(workspaceId, '', { method: 'PUT', body: '{}' });
         if (saves.has(wanted.from)) await sandboxRun(workspaceId, `cp -a ${saveAt(wanted.from)}/. .`);
         boxes.set(fresh.id, fresh);
+        const other = `bx_${workspaceId.slice(-8)}`;
+        if (double.twice) boxes.set(other, { ...fresh, id: other });
         if (once) made.set(once, { body, id: fresh.id });
 
         if (!double.loses) return answer;

@@ -26,10 +26,8 @@ function creation(): SessionCreation {
   return SessionCreation.parse({
     request: {
       operationId: crypto.randomUUID(),
-      template: 'base',
       model: { provider: 'anthropic', id: 'configured-model' },
     },
-    template: 'base',
     model: { provider: 'anthropic', id: 'configured-model', effort: 'high' },
     sessionId: crypto.randomUUID(),
     workspaceId: crypto.randomUUID(),
@@ -90,12 +88,11 @@ test('the Docker double provisions idempotently, passes the checks every provide
     reason: 'refused',
   });
 
-  // The same checks E2B passes in e2b-live.test.ts, so the double every Docker test trusts stays at parity.
+  // The same checks the real ones pass in test/live/, so the double every Docker test trusts stays at parity.
   await checkSandboxAdapter(
     openSandbox(config, { id: input.workspaceId, provider: 'docker', sandboxId: input.workspaceId }),
   );
 
-  // `stop` is the double's stand-in for an E2B pause.
   assert.equal((await sandboxFetch(input.workspaceId, '/stop', { method: 'POST', body: '{}' })).status, 200);
   await checkDeletePaused(config, made);
   await checkDeleteGone(config, made);
@@ -104,8 +101,8 @@ test('the Docker double provisions idempotently, passes the checks every provide
 test('the run deadline is three keep-alive intervals, and each provider says how long an idle sandbox stays awake', () => {
   const ttls = (seconds: number, provider: Parameters<typeof sandboxTtls>[1]) =>
     sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: seconds, BOAT_IDLE_MINUTES: 15 }, provider);
-  assert.deepEqual(ttls(1, 'e2b'), { active: 3, idle: 3, spent: 3 });
-  assert.deepEqual(ttls(300, 'e2b'), { active: 900, idle: 600, spent: 60 });
+  assert.deepEqual(ttls(1, 'docker'), { active: 3, idle: 600, spent: 3 });
+  assert.deepEqual(ttls(300, 'docker'), { active: 900, idle: 600, spent: 60 });
   assert.deepEqual(ttls(120, 'vm'), { active: 360, idle: 3600, spent: 60 });
   assert.deepEqual(ttls(120, 'boat'), { active: 900, idle: 900, spent: 60 });
 });

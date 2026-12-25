@@ -1,5 +1,5 @@
-// Runs the test suite in Docker Compose; each flag swaps one double for the real service (--e2b: billed E2B sandboxes,
-// --vm: sandboxes on a server of our own (sandbox-host/), --github: real GitHub on the scratch repository, --anthropic,
+// Runs the test suite in Docker Compose; each flag swaps one double for the real service (--vm: sandboxes
+// on a server of our own (sandbox-host/), --github: real GitHub on the scratch repository, --anthropic,
 // --google, --openai: that provider's billed real models), and flags compose. Given test files, runs only those.
 // Refuses to start while another checkout's run is up.
 
@@ -9,7 +9,6 @@ import { createHash } from 'node:crypto';
 // What each flag needs from the environment, and what it sets. Its variables reach the tests only when it is on, and a
 // provider's live tests run whenever its key does.
 const FLAGS = {
-  '--e2b': { needs: ['E2B_API_KEY'], sets: { WORKSPACE_BACKEND: 'e2b' } },
   '--vm': {
     needs: ['SANDBOX_HOST_URL', 'SANDBOX_HOST_TOKEN', 'SANDBOX_HOST_DISK_KEY'],
     sets: { WORKSPACE_BACKEND: 'vm' },
@@ -26,7 +25,7 @@ const flags = new Set(args.filter((arg) => !files.includes(arg)));
 
 if ([...flags].some((flag) => !Object.hasOwn(FLAGS, flag))) {
   throw new Error(
-    'Usage: bun run test [--e2b] [--vm] [--github] [--anthropic] [--google] [--openai] [server/test/<folder>/<name>.test.ts …]',
+    'Usage: bun run test [--vm] [--github] [--anthropic] [--google] [--openai] [server/test/<folder>/<name>.test.ts …]',
   );
 }
 

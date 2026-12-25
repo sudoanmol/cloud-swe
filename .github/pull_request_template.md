@@ -19,8 +19,7 @@ Plain words and short sentences. Define a technical term the first time it appea
 
 <!--
 What the reviewer must do or decide, as a checklist: new env vars (also in .env.example, and in
-/etc/cloud-swe.env on the server), an E2B template rebuild (`bun run --cwd server e2b:template`), a live test to run
-(`bun run test --e2b`), a decision only they can make. A merge deploys nothing by itself: deploy/ says how.
+/etc/cloud-swe.env on the server), a live test to run (server/AGENTS.md lists them), a decision only they can make. A merge deploys nothing by itself: deploy/ says how.
 -->
 
 - [ ]
@@ -51,7 +50,7 @@ What the reviewer must do or decide, as a checklist: new env vars (also in .env.
 
 ## How it was checked
 
-<!-- Exact commands and what they showed. Say what only Docker covered and what is unverified on E2B, real GitHub or the real model. "Tests pass" alone is not evidence. -->
+<!-- Exact commands and what they showed. Say what only Docker covered and what is unverified on real sandboxes, real GitHub or the real model. "Tests pass" alone is not evidence. -->
 
 ## Known limits
 

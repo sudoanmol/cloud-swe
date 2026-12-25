@@ -23,7 +23,7 @@ import { answerSecretRequest, secretRequests } from '../environments/secret-requ
 import { pushKeys, syncSandbox } from '../environments/sync.ts';
 import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
 import { startInitialClone } from '../git/clone.ts';
-import { type Base, leftOut, packBase } from '../git/handover.ts';
+import { leftOut } from '../git/handover.ts';
 import { dropWorktree, makeWorktree } from '../git/worktree.ts';
 import { worthCompacting } from '../harness/context.ts';
 import type { FollowUpHost } from '../harness/follow-ups.ts';
@@ -221,7 +221,7 @@ export class SessionController {
 
     if (!this.store.session()) setUpSession(this.host, creation);
     // In the background: the chat starts without its sandbox, and only what needs it waits.
-    if (this.store.place()?.sessionId === creation.sessionId) await this.host.workspaces.start(creation);
+    if (this.store.place()?.sessionId === creation.sessionId) this.host.workspaces.start(creation);
 
     return this.session();
   }
@@ -234,11 +234,6 @@ export class SessionController {
     await syncSandbox(this.host, sandbox);
 
     if (repo) await startInitialClone(this.host, sandbox, repo, this.closing.signal);
-  }
-
-  /** What a subagent of this session with a sandbox of its own starts from. */
-  packBase(signal: AbortSignal): Promise<Base | undefined> {
-    return packBase(this.host, signal);
   }
 
   /** Makes the worktree that a subagent of this session works in. */

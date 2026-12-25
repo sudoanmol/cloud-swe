@@ -22,7 +22,7 @@ import { DockerTtl } from '../support/sandbox-tools.ts';
 
 const KEEPALIVE = { ...FAST_COMMANDS, KEEPALIVE_INTERVAL_SECONDS: '1' };
 
-// The deadline a run's final tick sets: never longer than a running sandbox's, so 3 s with this interval.
+// The deadline a run's final tick sets.
 const FINAL_TTL_SECONDS = sandboxTtls(
   {
     KEEPALIVE_INTERVAL_SECONDS: Number(KEEPALIVE.KEEPALIVE_INTERVAL_SECONDS),
@@ -91,10 +91,6 @@ test('a background command outlives its run, is refreshed by every keep-alive ti
   const final = await waitFor(ttls, (list) => list.length > 0);
   const after = () => progressReads(rig, running.id).filter((read) => rig.log.indexOf(read) > (final[0] ?? 0));
   await waitFor(after, (reads) => reads.length > 0);
-
-  // The final tick left a deadline of three intervals. On E2B each live read pushes it to 5 minutes; the double
-  // doesn't, so the test pushes it out itself before reading.
-  await rig.sandbox(id, '/ttl', JSON.stringify({ ttlSeconds: 60 }));
 
   // Live reads: the window holds the newest 64 KB, and offsets slice it exactly.
   const whole = await waitFor(

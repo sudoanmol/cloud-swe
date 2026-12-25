@@ -43,7 +43,6 @@ nonisolated enum ApiErrorCode: String, Hashable, Sendable, Decodable {
     case compactionRunning = "compaction_running"
     case sessionNotIdle = "session_not_idle"
     case inputQueueFull = "input_queue_full"
-    case sandboxLimitReached = "sandbox_limit_reached"
     case sandboxNoMemory = "sandbox_no_memory"
     case sandboxNoMachine = "sandbox_no_machine"
     case sandboxNoStarts = "sandbox_no_starts"

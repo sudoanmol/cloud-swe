@@ -42,5 +42,7 @@ def create_repository() -> None:
 
 copy(DATA / "state.db", STAGE / "state.db")
 create_repository()
-restic("backup", str(STAGE), str(DATA / "attachments"))
+# A server that has just been set up has no images yet, and restic fails on a folder that isn't there.
+images = DATA / "attachments"
+restic("backup", str(STAGE), *([str(images)] if images.is_dir() else []))
 restic("forget", "--prune", "--group-by", "host", "--keep-hourly", "48", "--keep-daily", "30", "--keep-weekly", "12")

@@ -55,7 +55,6 @@ test('a session runs at high effort until a PATCH picks another model or effort,
   // A session created with an explicit effort and repository reports both, while one without has null baseRepo.
   const low = await rig.api('/v1/sessions', {
     operationId: crypto.randomUUID(),
-    template: 'base',
     model: { provider: 'anthropic', id: 'claude-opus-5-6', effort: 'low' },
     repo: { url: 'https://github.com/Octo/Hello.git' },
   });

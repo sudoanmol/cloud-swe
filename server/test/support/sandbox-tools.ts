@@ -21,7 +21,7 @@ export const DockerCommand = z.strictObject({
   heard: z.literal(true).optional(),
 });
 
-// E2B's limits: hosts with headers per sandbox, and a header value's length.
+// An environment's hosts and GitHub's three, and the longest header value.
 const DockerHeaders = z.strictObject({
   headers: z
     .record(z.string(), z.record(z.string(), z.string().max(2048)))
@@ -69,7 +69,7 @@ async function fileBytes(path: string, limit: number) {
   }
 }
 
-/** Any path in the machine, as on E2B, whose file calls run as root and follow links. */
+/** Any path in the machine, as in a real one, whose file calls run as root and follow links. */
 async function filePath(root: string, input: string, writing = false) {
   const path = resolve(root, input);
 
@@ -81,7 +81,7 @@ async function filePath(root: string, input: string, writing = false) {
 // Never the service's own environment, which holds its control-plane token.
 const commandEnv = (id: string, home: string) => ({ PATH: process.env.PATH, HOME: home, ...networkEnv(id) });
 
-/** Runs a short command to its end, like E2B's commands.run. */
+/** Runs a short command to its end. */
 async function exec(id: string, root: string, input: ReturnType<typeof DockerExec.parse>) {
   const child = spawn('bash', ['-lc', input.command], {
     cwd: root,

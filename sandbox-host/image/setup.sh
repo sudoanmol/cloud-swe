@@ -27,7 +27,6 @@ dpkg-query -W -f '${Package}\n' 'linux-image-*' 'linux-modules-*' | xargs apt-ma
 useradd --create-home --shell /bin/bash user
 echo 'user ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/user
 
-# From here on, what e2b-template.ts installs, in its order. Its comments say why.
 apt-get install -y -qq software-properties-common
 # Adds an apt repository, whose packages must be signed with one of these keys. apt trusts every key in the file it is
 # given, so there may be no other in it.
@@ -51,17 +50,20 @@ repository nodesource https://deb.nodesource.com/gpgkey/nodesource.gpg.key \
   6F71F525282841EEDAF851B42F59B5F99B1BE0B4 'https://deb.nodesource.com/node_24.x nodistro main'
 repository docker https://download.docker.com/linux/ubuntu/gpg \
   9DC858229FC7DD38854AE2D88D81803C0EBFCD88 'https://download.docker.com/linux/ubuntu noble stable'
-# Without one of them, Ubuntu's older package would be installed instead.
+# Without one of them, Ubuntu's older package would be installed instead. Git 2.54 has hooks that are set in its config,
+# which keep the co-author line in repositories that use husky.
 apt-get update -qq --error-on=any
 apt-get install -y -qq git curl ca-certificates build-essential python3 python3-pip unzip jq libnss3-tools ripgrep \
   postgresql redis-server gh nodejs docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 npm install --global --no-fund --no-audit pnpm@11.22.0 agent-browser@0.45.1
 
 usermod -aG docker user
+# Diverted, so an upgrade of Docker's package replaces the real runc and never our wrapper.
 dpkg-divert --add --rename --divert /usr/bin/runc.real /usr/bin/runc
 install -m 755 runc /usr/bin/runc
 echo 'ca_certificate = /dev/sandbox-ca.crt' >/etc/sandbox-wgetrc
 
+# A project's own Playwright version adds its browser to the same folder.
 export PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 npx -y playwright@1.66.1 install --with-deps chromium
 chown -R user:user /opt/playwright

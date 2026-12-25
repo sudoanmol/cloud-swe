@@ -3,7 +3,6 @@ import { posix } from 'node:path';
 import { SessionId } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
-import type { StateDb } from '../db/state.ts';
 import { envFilePath, syncSandbox } from '../environments/sync.ts';
 import { Inputs } from '../harness/inputs.ts';
 import { ownSubagent } from '../harness/orchestrator.ts';
@@ -24,6 +23,8 @@ import { atLastCommit, IN_COPY } from './worktree.ts';
 // GitHub's default branch doesn't have. Neither sandbox reaches the other, and a subagent can't push.
 
 const PACK_MS = 60_000;
+// Packing takes this long at most, once for all commits and once for the new ones alone.
+const BUNDLE_SECONDS = 25;
 // Git may read every file.
 const START_MS = 300_000;
 const LISTED_COMMITS = 20;
@@ -51,28 +52,26 @@ const TOO_LARGE = 'too large';
 const within = (signal: AbortSignal | undefined) =>
   AbortSignal.any([AbortSignal.timeout(PACK_MS), ...(signal ? [signal] : [])]);
 
+type Given = Pick<StoredRepo, 'path'> & { start: NonNullable<StoredRepo['start']> };
+
 /**
- * Packs the newest commit of the clone at `path`, or of the branch a subagent began on when that one has nothing new.
+ * Packs the newest commit of a subagent's clone, or of the branch it began on when that one has nothing new.
  * Only what came since it began counts as new, but the bundle has everything that GitHub's default branch doesn't: the
- * other side may have lost the commit it began at, and another branch may be deleted at GitHub at any time. Undefined
- * without a clone or a commit.
+ * other side may have lost the commit it began at, and another branch may be deleted at GitHub at any time. When that is
+ * too large, only what is new goes along. Undefined without a clone or a commit.
  */
-async function pack(
-  sandbox: Sandbox,
-  { path, start, signal }: { path: string; start?: StoredRepo['start']; signal: AbortSignal },
-): Promise<Packed | undefined> {
+async function pack(sandbox: Sandbox, { path, start }: Given, signal: AbortSignal): Promise<Packed | undefined> {
   const root = await sandbox.root();
   const file = platformPath(root, `packed-${crypto.randomUUID()}.bundle`);
-  const refs = ['HEAD', ...(start ? [`refs/heads/${start.branch}`] : [])];
-  const began = start?.commit;
-  const old = start ? `--glob=${quote(COPIED)}` : '';
+  const refs = ['HEAD', `refs/heads/${start.branch}`];
+  const old = `--glob=${quote(COPIED)}`;
 
   const script = [
     `cd -- ${quote(posix.join(root, path))} 2>/dev/null || exit 0`,
     // The agent may be using Git right now, which a lock of ours would stop.
     'export GIT_OPTIONAL_LOCKS=0',
     'set -- $(git rev-parse -q --verify origin/HEAD)',
-    ...(began ? [`began=$(git rev-parse -q --verify ${quote(`${began}^{commit}`)})`] : []),
+    `began=$(git rev-parse -q --verify ${quote(`${start.commit}^{commit}`)})`,
     `for name in ${refs.map(quote).join(' ')}; do`,
     '  found=$(git rev-parse -q --verify "$name^{commit}") || continue',
     `  count=$(git rev-list --count "$found" --not "$@" $began ${old}) || exit 1`,
@@ -80,9 +79,11 @@ async function pack(
     '  [ "$count" = 0 ] || break',
     'done',
     '[ -n "$commit" ] || exit 0',
+    // One that takes long is as good as too large, and must leave time for the smaller one.
+    `fits() { timeout ${BUNDLE_SECONDS} git bundle create -q ${quote(file)} "$ref" --not "$@" || { [ $? = 124 ] || exit 1; return 1; }; [ "$(stat -c %s ${quote(file)})" -le ${MAX_TRANSFER_BYTES} ]; }`,
     'if [ "$count" -gt 0 ]; then',
-    `  mkdir -p ${quote(posix.dirname(file))} && git bundle create -q ${quote(file)} "$ref" --not "$@" || exit 1`,
-    `  [ "$(stat -c %s ${quote(file)})" -le ${MAX_TRANSFER_BYTES} ] || { rm ${quote(file)}; echo ${quote(TOO_LARGE)}; exit 0; }`,
+    `  mkdir -p ${quote(posix.dirname(file))} || exit 1`,
+    `  fits "$@" || { [ -n "$began" ] && fits "$@" "$began"; } || { rm -f ${quote(file)}; echo ${quote(TOO_LARGE)}; exit 0; }`,
     'fi',
     `elsewhere=$(git rev-list --count --branches --not "$commit" "$@" $began ${old}) || exit 1`,
     'echo "$commit $ref $count $elsewhere $(git status --porcelain | wc -l)"',
@@ -97,7 +98,7 @@ async function pack(
 
   if (answer === TOO_LARGE)
     throw new Error(
-      `The commits in ${path} that GitHub's default branch doesn't have take more than ${MAX_TRANSFER_BYTES / 1_048_576} MiB, too much to hand over`,
+      `The new commits in ${path} take more than ${MAX_TRANSFER_BYTES / 1_048_576} MiB, or too long to pack, so they can't be handed over`,
     );
 
   const [, commit, ref, count, elsewhere, changed] = PACKED.exec(answer) ?? [];
@@ -112,24 +113,6 @@ async function pack(
   } finally {
     await sandbox.exec(`rm -f ${quote(file)}`, 5_000).catch(() => undefined);
   }
-}
-
-/** What a subagent begins with: a commit, and the commits up to it that GitHub's default branch doesn't have. */
-export type Base = Pick<Packed, 'commit' | 'bundle'>;
-
-/**
- * What a subagent of this chat starts from where no copy can be made: the last commit in its base repository. Undefined
- * without a clone of it.
- */
-export async function packBase(host: ToolHost, signal: AbortSignal): Promise<Base | undefined> {
-  const { baseUrl, repos } = host.store.repos();
-  const base = repos.find(({ url }) => url === baseUrl);
-
-  if (!base) return undefined;
-  const sandbox = await toolWorkspace(host, signal);
-  await syncSandbox(host, sandbox);
-
-  return pack(sandbox, { path: base.path, signal });
 }
 
 /**
@@ -149,14 +132,11 @@ export async function leftOut(host: ToolHost, stopped: AbortSignal): Promise<str
       'set -eo pipefail',
       // What a login shell's profile printed ends here.
       'echo',
-      // Without a clone the subagent has GitHub's default branch, and nothing is missing. An `exit` would run the login
-      // shell's `.bash_logout`, which can fail.
-      `if cd -- ${quote(posix.join(await sandbox.root(), path))} 2>/dev/null; then`,
+      `cd -- ${quote(posix.join(await sandbox.root(), path))}`,
       'export GIT_OPTIONAL_LOCKS=0 LC_ALL=C',
       // What a copy loses (`atLastCommit`). Unlike `git diff`, `git status` keeps to the setting above.
       `{ git status --porcelain --no-renames -uno --ignore-submodules=all | cut -c4-; git clean -nd | sed -n 's/^Would remove //p'; } |`,
       `  awk 'NR <= ${LISTED_PATHS} { printf "%s%s", (NR > 1 ? ", " : ""), $0 } END { if (NR > ${LISTED_PATHS}) printf ", and %d more", NR - ${LISTED_PATHS} }'`,
-      'fi',
     ];
 
     const { exitCode, stdout } = await untilAborted(sandbox.exec(script.join('\n'), PACK_MS), signal);
@@ -176,12 +156,12 @@ export async function leftOut(host: ToolHost, stopped: AbortSignal): Promise<str
 /**
  * Puts the clone at `path` in a copy of its parent's sandbox on the subagent's own branch, whatever Git was in the middle
  * of there, at the last commit. Ignored files and the other clones stay as they are, and the parent's variables go: they
- * may hold a GitHub token that can push. Returns what the subagent begins with.
+ * may hold a GitHub token that can push. Returns that commit.
  */
 export async function startInCopy(
   sandbox: Sandbox,
   { path, others, branch }: { path: string; others: string[]; branch: string },
-): Promise<Base> {
+): Promise<string> {
   const home = await sandbox.root();
 
   const envFile = await envFilePath(sandbox);
@@ -207,31 +187,15 @@ export async function startInCopy(
     `git fetch -q . ${quote(`+refs/heads/*:${COPIED}/*`)}`,
     `git checkout -q --no-track -B ${quote(branch)}`,
     ...atLastCommit(branch),
+    'git rev-parse HEAD',
   ];
 
-  const { exitCode } = await sandbox.exec(script.join('\n'), START_MS);
+  const { exitCode, stdout } = await sandbox.exec(script.join('\n'), START_MS);
 
   if (exitCode !== 0) throw new Error(`The copy of ${path} could not be put on the branch ${branch}`);
-  const packed = await pack(sandbox, { path, signal: AbortSignal.timeout(PACK_MS) });
 
-  if (!packed) throw new Error(`The copy of ${path} has no commit`);
-
-  return packed;
-}
-
-/** Keeps the commits a subagent starts from for as long as it lives: a sandbox that replaces its first needs them too. */
-export const saveBundle = (db: StateDb, id: string, bundle: Uint8Array) =>
-  db.sql.query('INSERT INTO handed_over (session_id, bundle) VALUES (?, ?)').run(id, bundle);
-
-/** Puts the commits a chat was given into its sandbox, and says where. Undefined when it was given none. */
-export async function placeBundle({ db, id }: SessionStore, sandbox: Sandbox): Promise<string | undefined> {
-  const bundle = db.sql
-    .query<{ bundle: Uint8Array }, [string]>('SELECT bundle FROM handed_over WHERE session_id = ?')
-    .get(id)?.bundle;
-
-  if (!bundle) return undefined;
-
-  return upload(sandbox, 'handed-over.bundle', bundle);
+  // A login shell's profile may have printed something first.
+  return stdout.trim().split('\n').at(-1) ?? '';
 }
 
 async function upload(sandbox: Sandbox, name: string, bundle: Uint8Array, signal?: AbortSignal): Promise<string> {
@@ -253,11 +217,11 @@ function isAtWork({ store: { db } }: ToolHost, id: string): boolean {
 }
 
 /** Packs what a subagent committed since it began, in its own sandbox, which is woken for it. */
-async function packSubagent(host: ToolHost, id: string, { path, start }: StoredRepo, signal: AbortSignal) {
+async function packSubagent(host: ToolHost, id: string, given: Given, signal: AbortSignal) {
   const packed = await host.workspaces.whileActive(
     id,
     workspaceOf(host, id),
-    (sandbox) => pack(sandbox, { path, start, signal }),
+    (sandbox) => pack(sandbox, given, signal),
     { isSpare: false, after: isAtWork(host, id) ? 'idle' : 'spent' },
   );
 
@@ -266,7 +230,6 @@ async function packSubagent(host: ToolHost, id: string, { path, start }: StoredR
   throw new Error(
     {
       expired: `The sandbox of subagent ${id} was deleted, and its commits with it`,
-      limit: renderMessage('sandbox_limit_reached', { limit: host.env.MAX_SANDBOXES }),
       no_memory: renderMessage('sandbox_no_memory'),
       no_machine: renderMessage('sandbox_no_machine'),
       no_starts: renderMessage('sandbox_no_starts'),
@@ -279,7 +242,7 @@ async function packSubagent(host: ToolHost, id: string, { path, start }: StoredR
 }
 
 /** The repository a subagent was given, and where the chat's own clone of it is. */
-function sharedRepo({ store }: ToolHost, id: string) {
+function sharedRepo({ store }: ToolHost, id: string): { given: Given; path: string } {
   const theirs = new SessionStore(store.db, id).repos().repos.find(({ start }) => start !== undefined);
 
   if (!theirs?.start) throw new Error(`Subagent ${id} was not given a repository`);
@@ -287,7 +250,7 @@ function sharedRepo({ store }: ToolHost, id: string) {
 
   if (!ours) throw new Error(`You have no clone of ${theirs.url}`);
 
-  return { theirs, path: ours.path, start: theirs.start };
+  return { given: { path: theirs.path, start: theirs.start }, path: ours.path };
 }
 
 /** What isn't in the commits that came. */
@@ -308,23 +271,23 @@ export const pullTool = (host: ToolHost) =>
       const { id, role, owesReport } = ownSubagent(host, session);
 
       if (role !== WORKER) return text(`Subagent ${id} works in your sandbox, so its commits are there already.`);
-      const { theirs, path, start } = sharedRepo(host, id);
-      const { branch } = start;
+      const { given, path } = sharedRepo(host, id);
+      const { branch } = given.start;
       // First, so that the subagent's sandbox isn't woken for a chat whose own can't be.
       const sandbox = await toolWorkspace(host, signal);
       await syncSandbox(host, sandbox);
-      const packed = await packSubagent(host, id, theirs, signal);
+      const packed = await packSubagent(host, id, given, signal);
       // It has handed its work over, so its sandbox can give its memory back. A later message or pull wakes it.
       if (!owesReport && !isAtWork(host, id)) void host.workspaces.sleep(id, workspaceOf(host, id));
 
-      if (!packed) return text(`Subagent ${id} has no clone at ${theirs.path}, so there is nothing to get.`, true);
+      if (!packed) return text(`Subagent ${id} has no clone at ${given.path}, so there is nothing to get.`, true);
 
       if (!packed.bundle)
-        return text(`Subagent ${id} has committed nothing new in ${theirs.path}. ${notPacked(packed)}`.trim());
+        return text(`Subagent ${id} has committed nothing new in ${given.path}. ${notPacked(packed)}`.trim());
       const file = await upload(sandbox, `${crypto.randomUUID()}.bundle`, packed.bundle, signal);
 
       const script = [
-        `trap 'rm -f ${quote(file)}' EXIT`,
+        `trap ${quote(`rm -f ${quote(file)}`)} EXIT`,
         'exec 2>&1',
         `cd -- ${quote(path)} || exit 1`,
         `load() { git fetch -q --no-tags ${quote(file)} ${quote(`+${packed.ref}:refs/heads/${branch}`)}; }`,

@@ -32,15 +32,7 @@ test('header names are RFC 7230 tokens, and an agent may only name one made for 
 test("a format names the key once, and the whole header is what the platform's provider can carry", () => {
   for (const format of ['{key}', 'Bearer {key}', 'Basic {base64}']) assert.ok(ok(HeaderFormat, format), format);
 
-  for (const format of [
-    '',
-    'Bearer',
-    '{key} {key}',
-    '{key}{base64}',
-    'é {key}',
-    `${'a'.repeat(60)}{key}`,
-    'Bearer {key}${e2b.secrets.}',
-  ])
+  for (const format of ['', 'Bearer', '{key} {key}', '{key}{base64}', 'é {key}', `${'a'.repeat(60)}{key}`])
     assert.equal(ok(HeaderFormat, format), false, format);
 
   const secret = { value: 'user:p$&ss', header: 'Authorization' };
@@ -53,6 +45,5 @@ test("a format names the key once, and the whole header is what the platform's p
   assert.ok(fits('a'.repeat(2048), '{key}'));
   assert.equal(fits('a'.repeat(2048)), false, 'Bearer counts too');
   assert.equal(fits('clé'), false, 'a header is plain text');
-  assert.equal(fits('sk-${e2b.secrets.OTHER}'), false, 'the provider would fill it in');
   assert.ok(fits('user:clé', 'Basic {base64}'));
 });
