@@ -151,6 +151,7 @@ test('a chat is folded when the provider has forgotten it, not while a command k
   assert.equal(foldsAt({ now: 10 * 60_000, warmedAt: 9 * 60_000 }), 0);
   // Another model has a cache of its own.
   assert.equal(foldsAt({ model: { provider: 'faux', id: 'other-model' } }), 12);
+  assert.equal(foldsAt({ model: { provider: 'other', id: 'some-model' } }), 12);
 });
 
 test('a fold keeps what the agent cannot get again, and says where the rest is', () => {
