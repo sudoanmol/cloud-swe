@@ -104,5 +104,5 @@ func (h *host) deleteUnused(r record) error {
 	if gone, err := h.store.deleteUnused(r.id, r.activeAt, time.Now()); err != nil || !gone {
 		return err
 	}
-	return h.erase(r)
+	return h.erase(b, r)
 }

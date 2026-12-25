@@ -53,7 +53,10 @@ func (h *host) watch(r record) {
 	go func() {
 		for !replaced() {
 			if conn, err := p.dial(context.Background(), p.serial()); err == nil {
-				_, _ = io.Copy(b.console, conn)
+				// Asked again, because it may be the VM of the slot's next sandbox that answered.
+				if !replaced() {
+					_, _ = io.Copy(b.console, conn)
+				}
 				conn.Close()
 			}
 			if ended, err := p.unitEnded(context.Background()); err == nil && ended {
@@ -61,13 +64,16 @@ func (h *host) watch(r record) {
 			}
 			time.Sleep(time.Second)
 		}
-		h.logged("check of a VM that ended", r.id, h.ended(b, r))
+		h.logged("check of a VM that ended", r.id, h.ended(b, r, replaced))
 	}()
 }
 
-func (h *host) ended(b *box, r record) error {
+func (h *host) ended(b *box, r record, replaced func() bool) error {
 	b.changing <- struct{}{}
 	defer b.release()
+	if replaced() {
+		return nil
+	}
 	now, err := h.store.get(r.id)
 	if err != nil || now.state != running {
 		return nil
