@@ -190,6 +190,11 @@ test('files that only root may delete, and submodules that Git is set to follow,
   assert.equal(copy.sh('ls', 'app-fix'), 'gone\nlib\none\ntwo\n');
 });
 
+test("a worktree leaves the clone's settings alone, so nobody who writes them meanwhile stops it", async () => {
+  await using copy = await copied(`${START}; git config branch.autoSetupMerge always; touch .git/config.lock`);
+  assert.equal(copy.stdout.trim(), 'made');
+});
+
 test('a worktree that can not be made leaves nothing, and says why', async () => {
   const setup = `${START}; echo work >> one`;
 

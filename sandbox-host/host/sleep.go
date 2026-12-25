@@ -31,9 +31,14 @@ const (
 const (
 	// An image can be as large as the memory. This much disk stays free beside it.
 	diskReserve = 20 << 30
-	// An image can be 8 GB, and others may be writing to the same disk.
-	saveWithin = 3 * time.Minute
 )
+
+// saveWithin is how long writing its image may take. That can be 8 GB, and others may be writing to the same disk. What the
+// server swapped out is read back first, on a slow disk at little more than 10 MB/s.
+func (p place) saveWithin() time.Duration {
+	swapped := time.Duration(p.memoryStat()["swapped"]/(10<<20)) * time.Second
+	return min(3*time.Minute+swapped, 12*time.Minute) // Less than systemd gives this service to end.
+}
 
 func (r record) maySleep(because reason, now time.Time) bool {
 	return r.state == running && (because == asked || !r.working(now) && (because == forRoom || !now.Before(r.awakeUntil)))
@@ -78,9 +83,9 @@ func (h *host) sleep(b *box, id string, because reason) error {
 		return err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), saveWithin)
-	defer cancel()
 	p, began := h.config.place(r.slot), time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), p.saveWithin())
+	defer cancel()
 	// What it holds now it may soon hold again after it wakes. If it can't say, that could be all of its memory.
 	held := h.config.memoryMB << 20
 	var swap int64
@@ -158,7 +163,7 @@ func (h *host) thaw(p place, r record) error {
 		return errDeleted
 	}
 	// Its process answers one call at a time, so this waits behind a save that was given up.
-	ctx, cancel := context.WithTimeout(context.Background(), saveWithin)
+	ctx, cancel := context.WithTimeout(context.Background(), p.saveWithin())
 	defer cancel()
 	err := p.goOn(ctx)
 	if err == nil {
@@ -285,7 +290,21 @@ func (h *host) sleepNow(id string, because reason) error {
 		return errBusy
 	}
 	defer b.release()
-	return h.sleep(b, id, because)
+	began := time.Now()
+	err := h.sleep(b, id, because)
+	if err != nil && !(because == forRoom && errors.Is(err, errBusy)) {
+		// On a slow disk it was frozen for minutes, and would be again.
+		b.mu.Lock()
+		b.noSleepBefore = time.Now().Add(max(time.Minute, 3*time.Since(began)))
+		b.mu.Unlock()
+	}
+	return err
+}
+
+func (b *box) sleepsLater(now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return now.Before(b.noSleepBefore)
 }
 
 // close is for the end of this process. After it no start begins, and those under way have ended: a wake that is cut short

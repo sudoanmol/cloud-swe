@@ -399,6 +399,75 @@ func TestWhatWasLeftUndoneIsDoneLater(t *testing.T) {
 	}
 }
 
+func TestASandboxInSwapHasLongerToFallAsleep(t *testing.T) {
+	cgroups = t.TempDir()
+	_, p := testServer(t)
+	must(t, os.MkdirAll(p.cgroup(""), 0o700))
+	for swapped, within := range map[string]time.Duration{"0": 3 * time.Minute, "2147483648": 384 * time.Second, "8589934592": 12 * time.Minute} {
+		must(t, os.WriteFile(p.cgroup("memory.swap.current"), []byte(swapped+"\n"), 0o600))
+		if now := p.saveWithin(); now != within {
+			t.Errorf("%s bytes in swap: %s, not %s", swapped, now, within)
+		}
+	}
+}
+
+// It would be frozen again and again.
+func TestASleepForRoomThatFailedIsNotTriedAgainAtOnce(t *testing.T) {
+	cgroups = t.TempDir()
+	s, _ := testServer(t)
+	h := s.host.Load()
+	_, err := h.store.db.Exec("UPDATE sandboxes SET working_until = 0")
+	must(t, err)
+	may := func() bool {
+		records, err := h.store.all()
+		must(t, err)
+		return len(h.idle(records, nil)) == 1
+	}
+	if !may() {
+		t.Fatal("it may not sleep at first")
+	}
+	h.box(first).calls = 1
+	if err := h.sleepNow(first, forRoom); !errors.Is(err, errBusy) || !may() {
+		t.Errorf("after a call was under way it may sleep: %t, %v", may(), err)
+	}
+	h.box(first).calls = 0
+	h.config.memoryMB = 1 << 40 // Its image has no room on the disk.
+	if err := h.sleepNow(first, forRoom); err == nil || may() {
+		t.Errorf("after it failed it may sleep: %t, %v", may(), err)
+	}
+}
+
+// The kernel says that there is memory while the sandboxes, at their limit, swap. Later, what is still in swap is no
+// reason to refuse one.
+func TestWhatTheSandboxesSwappedCountsWhileTheyWaitForMemory(t *testing.T) {
+	cgroups = t.TempDir()
+	before, err := availableMemory()
+	must(t, err)
+	stat := func(content, swapped string) {
+		must(t, os.WriteFile(filepath.Join(cgroups, "memory.stat"), []byte(content), 0o600))
+		must(t, os.WriteFile(filepath.Join(cgroups, "memory.swap.current"), []byte(swapped), 0o600))
+	}
+	stat("anon 0\nfile 1099511627776\nshmem 0\nswapcached 0\n", "0\n")
+	if now, err := availableMemory(); err != nil || now < before/2 {
+		t.Errorf("%d MB with files alone, and %d without: %v", now>>20, before>>20, err)
+	}
+	stat("anon 0\nshmem 0\nswapcached 0\n", "1099511627776\n")
+	for _, test := range []struct {
+		pressure string
+		none     bool
+	}{{"some avg10=22.12 avg60=9.00 avg300=2.10 total=1\nfull avg10=14.00 avg60=0.00 avg300=0.00 total=1\n", true},
+		{"some avg10=0.40 avg60=19.00 avg300=12.10 total=1\nfull avg10=0.10 avg60=14.00 avg300=9.00 total=1\n", false}} {
+		must(t, os.WriteFile(filepath.Join(cgroups, "memory.pressure"), []byte(test.pressure), 0o600))
+		if now, err := availableMemory(); err != nil || (now == 0) != test.none || !test.none && now < before/2 {
+			t.Errorf("%d MB of %d with 1 TB in swap and %q: %v", now>>20, before>>20, test.pressure, err)
+		}
+	}
+	stat("anon 5368709120\nshmem 1073741824\nswapcached 2147483648\n", "3221225472\n")
+	if used := uses(memoryStat(cgroups)); used != 7<<30 {
+		t.Errorf("they use %d MB, not 7168", used>>20)
+	}
+}
+
 // Its VM reads an image that the record of a new start wouldn't name any more.
 func TestNoStartBeginsWhileAnOldVMIsLeft(t *testing.T) {
 	cgroups = t.TempDir()
