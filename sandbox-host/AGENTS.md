@@ -30,7 +30,7 @@ The app server's client is `server/src/sandboxes/vm.ts`. [`specs/SandboxHost.tla
 | Command                                                   | Does                                                                                                                                               |
 | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sandbox-host/host/test.sh`, `sandbox-host/guest/test.sh` | The unit tests, in containers                                                                                                                      |
-| `sandbox-host/deploy/test.sh`                             | The firewall's limits, the DNS server's settings and the reboot script, in a container                                                             |
+| `sandbox-host/deploy/test.sh`                             | The firewall's limits, the DNS server's settings, the reboot script and which disk is refused, in a container                                      |
 | `bun run verify`                                          | The model, with the others                                                                                                                         |
 | `bun run test --vm [file]`                                | The app server's side against a test server: `server/test/live/vm-*.test.ts`. Without a file also everything else, and `torture.py quick` over SSH |
 | `sudo python3 torture.py <what>`, on a test server        | Crashes at every step, memory and disk used up, an hour of everything. The crashes need a deploy with `GOFLAGS=-tags=crashpoints`                  |
@@ -50,5 +50,6 @@ After a change to sleep, wake or memory, run the crashes and the memory cases, n
 - `memory.reclaim` in a VM frees as much as it is asked for: when some of the file cache is locked or in use, it swaps out programs for the rest. So `vm.swappiness` is 0 while it runs (`reclaim` in `guest/src/serve/system.rs`).
 - The network restarts for a moment when Ubuntu updates it, and Tailscale then closes its connections.
 - Put no `MemoryMax` on `cswe-host`: the memory images it reads for the next wake count as its own.
+- Never put the data on a loop device: with sandboxes swapping on one, a server with 2.9 GB available and 12.8 GB of swap free stood still for good. The kernel's `kthreadd` waited for a swap write, and a loop device has no thread in reserve to do it (no `WQ_MEM_RECLAIM`), as dm-crypt has.
 - A large download through the proxy is as fast as its window allows: at 100 ms to the far server, 4 MB gave 32 MB/s, as without the proxy, and 256 KB gave 2.6. So the first 16 of a sandbox have 4 MB, and the rest 256 KB.
 - The network card of a VM offers no checksum or segmentation offload, so its packets reach the server finished. Cloud Hypervisor refuses others then.
