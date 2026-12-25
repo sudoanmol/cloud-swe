@@ -30,11 +30,26 @@ jobs:
       - run: bun run typecheck
       - run: bun run fmt:check
       - run: bun run knip
-      # The TLA+ models in specs/.
-      - run: bun run verify
       # Fails a pull request that changes a modelled file and not its model.
       - if: github.event_name == 'pull_request'
         run: bun scripts/verify-drift.mjs HEAD^
+
+  # The TLA+ models in specs/. The largest takes longer than all the others together, so it has a runner to itself.
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      # Each says something the other doesn't.
+      fail-fast: false
+      matrix:
+        which: [SandboxHost.cfg, --except SandboxHost.cfg]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun run verify ${{ matrix.which }}
 
   # The sandbox server's two programs. Each script runs its tests in a container of its own.
   sandbox-host:
