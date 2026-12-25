@@ -54,16 +54,11 @@ struct TodoProgressTests {
 }
 
 struct QuestionAnswersTests {
-    @Test func readsBackTheMessageTheServerWritesAndDeclinesAsEmptyPairs() throws {
-        let text = TranscriptSamples.answerText
-        #expect(Sample.pendingInput(text).isServerWritten)
-        let pairs = try #require(QuestionAnswers.pairs(for: text, in: [TranscriptSamples.answeredQuestion]))
-        #expect(pairs.map(\.answer) == ["node:test mock timers", "No, replace it"])
-        #expect(QuestionAnswers.pairs(for: QuestionAnswers.declinedText, in: []) == [])
-    }
-
-    @Test func leavesOrdinaryMessagesAlone() {
-        #expect(!Sample.pendingInput("Add a test for the manual override.").isServerWritten)
+    @Test func pairsEachQuestionWithItsAnswerAndDeclinesAsEmptyPairs() {
+        let pairs = QuestionAnswers.pairs(of: .question(TranscriptSamples.answeredQuestion))
+        #expect(pairs?.map(\.answer) == ["node:test mock timers", "No, replace it"])
+        #expect(QuestionAnswers.pairs(of: .question(Sample.question(state: .declined))) == [])
+        #expect(QuestionAnswers.pairs(of: .person) == nil)
     }
 }
 
@@ -92,6 +87,7 @@ struct ChatHeaderStatusTests {
         #expect(word(.running("run-1"), workspace: .waiting) == "Waiting for room")
         #expect(word(.running("run-1")) == "Running")
         #expect(word(.cancelling("run-1")) == "Stopping")
+        #expect(word(.waiting(.init(runId: "run-1", for: Open(.subagents)))) == "Waiting")
         #expect(word(.cancelled("run-1")) == "Stopped")
         #expect(word(.completed("run-1")) == "Done")
     }
@@ -129,11 +125,14 @@ struct ToolSummaryTests {
         ("find", ["pattern": "*.ts"], "Looked for *.ts"),
         ("ls", ["path": "src"], "Listed src"),
         ("web_search", ["query": "github rate limits"], "Searched the web for github rate limits"),
-        ("codemode", [:], "Ran a script"),
+        ("execute", [:], "Ran a script"),
         ("skill", ["name": "review"], "Used the skill review"),
         ("mcp_search", ["query": "open issues"], "Searched the MCP tools for open issues"),
         ("mcp_call", ["server": "linear", "tool": "list_issues"], "Used linear list_issues"),
         ("mcp_call", [:], "Used an MCP tool"),
+        ("delegate_task", ["title": "Time the tests"], "Started subagent Time the tests"),
+        ("task_status", [:], "Checked on the subagents"),
+        ("thread_send", [:], "Wrote to a chat"),
         ("git", [:], "Used Git"),
         ("environment", [:], "Updated the environment"),
         ("set_environment_variable", [:], "Updated the environment"),

@@ -1,0 +1,139 @@
+import { posix } from 'node:path';
+
+import { runCommand } from '../commands/run.ts';
+import { learnRepo } from '../guidance/repo-files.ts';
+import type { Worktree } from '../harness/session-store.ts';
+import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
+import type { ToolCallContext } from '../harness/tools.ts';
+import { quote } from '../lib/text.ts';
+import { subagentBranch } from './repos.ts';
+
+const COPY_TIMEOUT_SECONDS = 1800;
+// What a copy leaves free on the disk.
+const SPARE_KB = 512 * 1024;
+const MADE = 'made';
+
+type Paths = { clone: string; path: string; branch: string };
+
+/**
+ * For a script in a copy of a checkout. A variable such as `GIT_WORK_TREE`, which an environment may set, would lead Git
+ * to the original. No hook of the clone's runs, whatever Git calls them for, and submodules stay as they are.
+ */
+export const IN_COPY = `unset $(git rev-parse --local-env-vars)
+git() { command git -c core.hooksPath=/dev/null -c submodule.recurse=false "$@"; }`;
+
+/**
+ * Brings a copy of a checkout, which is on the subagent's `branch`, to that branch's last commit: what is changed, staged,
+ * deleted or untracked is gone. Files that Git ignores stay as they are, unchanged ones keep their times, and another
+ * repository inside is left alone. The script must end at the first error.
+ */
+export const atLastCommit = (branch: string) => [
+  // Nobody but the subagent is ever on it, so this can't reach the checkout of its parent.
+  `[ "$(git branch --show-current)" = ${quote(branch)} ]`,
+  // Finds what is unchanged, so that it isn't written again.
+  'git reset -q',
+  'git reset -q --hard',
+  // A folder may be read-only, as Go's modules are, or belong to a container's user.
+  "git clean -qfd 2>/dev/null || sudo -n git -c safe.directory='*' -c core.hooksPath=/dev/null clean -qfd",
+];
+
+const removal = ({ clone, path, branch }: Paths) =>
+  `rm -rf ${quote(path)}; cd ${quote(clone)}; git worktree prune; git branch -qD ${quote(branch)}`;
+
+/**
+ * Makes a worktree at the clone's last commit, with the files that Git ignores too, such as installed packages. They are
+ * copied with their times, so that builds stay fresh. Git compares only in the copy, so the clone's files, index and
+ * stash are never touched. Says `made`.
+ */
+export const worktreeScript = (paths: Paths) => {
+  const [clone, path, branch] = [quote(paths.clone), quote(paths.path), quote(paths.branch)];
+  // One folder's path can be the start of another's.
+  const moved = `s#${paths.clone.replaceAll(/[^\w/-]/g, '\\$&')}([^A-Za-z0-9._-]|$)#${paths.path}\\1#g`;
+  return [
+    'set -euo pipefail',
+    'exec 2>&1',
+    IN_COPY,
+    `cd -- ${clone}`,
+    "git rev-parse -q --verify HEAD >/dev/null || { echo 'Your clone has no commit yet, which a worktree needs'; exit 1; }",
+    `[ ! -e ${path} ] || { echo 'There is a folder of that name already'; exit 1; }`,
+    // One copy at a time, or several would count on the same free space.
+    'exec 9<.git && flock 9',
+    // `du` fails when a program that still runs takes a file away meanwhile, and has the sum all the same.
+    'needed=$({ du -sk --exclude=./.git . 2>/dev/null || true; } | cut -f1)',
+    `free=$(($(df --output=avail -k . | tail -1) - ${SPARE_KB}))`,
+    '[ "$needed" -le "$free" ] || { echo "The disk has too little room for a copy of your checkout: it takes $((needed / 1024)) MB, and $((free > 0 ? free / 1024 : 0)) MB can be used"; exit 1; }',
+    // Also when the command is stopped. That kills its process group after 2 seconds, so the removal has a group of its own.
+    `trap ${quote(`setsid -w sh -c ${quote(removal(paths))} >/dev/null 2>&1`)} EXIT`,
+    "trap 'exit 143' TERM",
+    // Tracking a branch would write the clone's settings, which fails while somebody else does.
+    `git worktree add -q --no-checkout --no-track -b ${branch} ${path} HEAD`,
+    // Here too a file may be gone. Any other error is one.
+    `{ find . -mindepth 1 -maxdepth 1 ! -name .git -print0 | LC_ALL=C xargs -0r cp -a --reflink=auto -t ${path} 2>&1 || [ $? = 123 ]; } |`,
+    "  { ! grep -v 'No such file or directory'; }",
+    `cd -- ${path}`,
+    // Of a submodule, or of a worktree inside the clone. It would lead Git back to the original.
+    'find . -mindepth 2 -name .git -type f -delete',
+    // The programs of a Python environment name its folder, and would run the original's code.
+    "find . -name pyvenv.cfg -type f -printf '%h\\0' | while IFS= read -r -d '' env; do",
+    `  { grep -rlIZF --exclude=.git -- ${clone} "$env" || true; } | xargs -0r sed -i -E ${quote(moved)}`,
+    'done',
+    ...atLastCommit(paths.branch),
+    'trap - EXIT',
+    `echo ${MADE}`,
+  ].join('\n');
+};
+
+/** The base repository's clone and a worktree of it for this call, by their paths from the home folder. */
+function planned({ store }: ToolHost, title: string, operationId: string): Worktree {
+  const { baseUrl, repos } = store.repos();
+  const clone = repos.find(({ url }) => url === baseUrl)?.path;
+
+  if (!clone) throw new Error('A worktree needs a base repository: clone one with `git_clone` first');
+  const branch = subagentBranch(title, operationId);
+
+  // Beside the clone, so that a path to a folder next to it still works, and nothing that looks through the clone sees it.
+  return { clone, path: `${clone}-${posix.basename(branch)}`, branch };
+}
+
+/**
+ * Makes the worktree a subagent works in, as part of the call `asking`. One that runs again finds the
+ * command it started. Throws what to tell the agent when there can be none, and leaves nothing of it then.
+ */
+export async function makeWorktree(
+  host: ToolHost,
+  { title, operationId, asking }: { title: string; operationId: string; asking: ToolCallContext },
+): Promise<Worktree> {
+  const worktree = planned(host, title, operationId);
+
+  const plan = async () => {
+    const sandbox = await toolWorkspace(host, asking.signal);
+    const cwd = await sandbox.root();
+    const command = worktreeScript(absolute(cwd, worktree));
+
+    return { sandbox, input: { command, cwd, timeoutSeconds: COPY_TIMEOUT_SECONDS } };
+  };
+
+  const { progress, failure } = await runCommand(host, plan, asking, { warn: () => {}, onProgress: () => {} });
+  const output = progress?.output.trim() ?? '';
+
+  if (failure !== undefined || output.split('\n').at(-1) !== MADE)
+    throw new Error(`The worktree could not be made. ${failure ?? output.slice(-1000)}`.trim());
+
+  await toolWorkspace(host, asking.signal)
+    .then((sandbox) => learnRepo(host.store, sandbox, worktree.path))
+    .catch(() => undefined);
+
+  return worktree;
+}
+
+const absolute = (home: string, { clone, path, branch }: Paths) => ({
+  clone: posix.join(home, clone),
+  path: posix.join(home, path),
+  branch,
+});
+
+/** Removes a worktree whose subagent could not be made after all. */
+export async function dropWorktree(host: ToolHost, worktree: Worktree) {
+  const sandbox = await toolWorkspace(host);
+  await sandbox.exec(removal(absolute(await sandbox.root(), worktree)), 60_000);
+}

@@ -1,25 +1,21 @@
 import { type BackgroundCommand, BackgroundOutput } from '@cloud-swe/protocol/background';
 
 import type { ToolHost } from '../harness/tool-host.ts';
-import { failure, type Result, success } from '../lib/errors.ts';
-import {
-  backgroundCommandView,
-  backgroundOutput,
-  endCommandsOfDeletedSandbox,
-  readBackground,
-  requestStop,
-  stopBackground,
-} from './background.ts';
+import { failure, logFault, type Result, success } from '../lib/errors.ts';
+import { backgroundCommandView, listOpenBackground, readBackground } from './background-store.ts';
+import { backgroundOutput, endCommandsOfDeletedSandbox, requestStop, stopBackground } from './background.ts';
 import { outputSlice } from './output-slice.ts';
 
 // The app's background command requests. `changed` tells streams and the list row about a state one moved.
 
 /** The session's sandbox if the provider says it runs right now. A deleted one took its open commands with it. */
 async function running(host: ToolHost, changed: () => void) {
-  const { store, workspaces } = host;
-  const found = await workspaces.running(store.id, store.requireSession().workspace.id);
+  const place = host.store.place();
+  const found = place
+    ? await host.workspaces.running(place.sessionId, place.workspaceId)
+    : { state: 'deleted' as const, sandbox: undefined };
 
-  if (found.state === 'deleted' && endCommandsOfDeletedSandbox(host)) changed();
+  if (found.state === 'deleted' && endCommandsOfDeletedSandbox(host, place?.workspaceId)) changed();
 
   return found;
 }
@@ -83,4 +79,17 @@ export async function stopCommand(
   changed();
 
   return success(backgroundCommandView(stopped ?? row));
+}
+
+/**
+ * Carries out the stops that are asked for: by the end of a run or of its wait, or before a restart. One that can't be is
+ * sent again at the next look, as any stop is.
+ */
+export async function carryOutStops(host: ToolHost, changed: () => void): Promise<void> {
+  const asked = listOpenBackground(host.store).filter(({ record }) => record.stoppedBy);
+
+  for (const { reason } of (await Promise.allSettled(asked.map(({ id }) => stopCommand(host, id, changed)))).filter(
+    (stopped) => stopped.status === 'rejected',
+  ))
+    logFault('A command was not stopped', reason);
 }

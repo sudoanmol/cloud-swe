@@ -3,12 +3,12 @@ import { z } from 'zod';
 
 import { readCommand } from '../commands/records.ts';
 import { runCommand } from '../commands/run.ts';
-import { ShellInput } from '../commands/supervisor.ts';
-import { decode } from '../db/state.ts';
+import type { ShellProgress } from '../commands/supervisor.ts';
 import { otherAccountNote } from '../environments/sync.ts';
 import { learnRepo } from '../guidance/repo-files.ts';
 import { callKey, type Diagnostic } from '../harness/entries.ts';
 import { keepLines } from '../harness/output.ts';
+import { isSubagent } from '../harness/threads.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import { defineTool, type Tool } from '../harness/tools.ts';
 import { text } from '../lib/tool-result.ts';
@@ -38,6 +38,9 @@ function cloneTarget(args: z.output<typeof cloneSchema>): { url: string; branch?
   return { url: url.data, branch: branch.data, path: path.data };
 }
 
+const hasSucceeded = (progress: ShellProgress | undefined) =>
+  progress?.kind === 'exited' && progress.termination === 'exit' && progress.exitCode === 0;
+
 export function repoTools(host: ToolHost): Tool[] {
   const clone = defineTool({
     name: 'git_clone',
@@ -52,7 +55,6 @@ export function repoTools(host: ToolHost): Tool[] {
 
       if (typeof target === 'string') return text(target, true);
       const { url, path } = target;
-      const sandbox = await toolWorkspace(host, call.signal);
 
       try {
         registerRepo(host.store, url, path, callKey(call.ref));
@@ -61,41 +63,36 @@ export function repoTools(host: ToolHost): Tool[] {
       }
 
       /** Ends this call's claim on the repository; a clone known not to have happened takes its registration back. */
-      const settle = (cloned: boolean) => settleRepo(host.store, url, callKey(call.ref), cloned);
+      const settle = (cloned: boolean) => settleRepo(host.store, target, callKey(call.ref), cloned);
 
-      // A replay reattaches to the command it saved, with that command's own script and directory: it prepares nothing
-      // again, so an outage now can't take back a clone that already ran, and a co-author who has since changed can't
-      // change the script.
-      const saved = readCommand(host.store, call.ref);
-
-      const planned = async () => {
-        if (saved) return decode(ShellInput, saved.intent);
-
+      // Only before the command is saved: an outage in a replay can't take back a clone that already ran.
+      const plan = async () => {
         try {
+          const sandbox = await toolWorkspace(host, call.signal);
           const { script, root } = await prepareClone(host, sandbox, target);
 
-          return { command: script, cwd: root, timeoutSeconds: CLONE_TIMEOUT_SECONDS };
+          return { sandbox, input: { command: script, cwd: root, timeoutSeconds: CLONE_TIMEOUT_SECONDS } };
         } catch (error) {
           settle(false);
           throw error;
         }
       };
 
-      const clone = await planned();
       const show = (output: string) => keepLines(output, 'tail', { bytes: 4000, lines: 100 }).text;
 
       const diagnostics: Diagnostic[] = [];
 
-      const { progress, failure } = await runCommand(host, sandbox, clone, call, {
+      const { progress, failure } = await runCommand(host, plan, call, {
         warn: (diagnostic) => diagnostics.push(diagnostic),
         onProgress: (seen) => call.progress({ output: show(seen.output) }),
       });
 
       const output = show(progress?.output ?? '');
-      const isCloned = failure === undefined && progress.termination === 'exit' && progress.exitCode === 0;
+      const isCloned = hasSucceeded(progress);
+      const saved = readCommand(host.store, call.ref);
       // An unresolved outcome may still be a clone that finishes, so only a definite failure takes back the registration
       // this call made. A call refused before it saved a command, as when another command is unresolved, ran nothing.
-      const failed = !isCloned && (failure === undefined || !readCommand(host.store, call.ref));
+      const failed = !isCloned && (failure === undefined || !saved);
 
       settle(!failed);
 
@@ -112,10 +109,14 @@ export function repoTools(host: ToolHost): Tool[] {
       }
 
       // Before the next answer, so the model starts on the repository with its instructions. Without them it goes on.
-      await learnRepo(host.store, sandbox, path).catch(() => undefined);
-      const note = creditsCoAuthor(clone.command) ? '' : ' Nobody has signed in yet, so commits have no co-author.';
+      await toolWorkspace(host, call.signal)
+        .then((sandbox) => learnRepo(host.store, sandbox, path))
+        .catch(() => undefined);
+      // The script says who was signed in when it was sent.
+      const note =
+        saved && creditsCoAuthor(saved.intent) ? '' : ' Nobody has signed in yet, so commits have no co-author.';
 
-      return { output: `Cloned ${url} into ${path}.${note}\n${output}`.trim(), diagnostics };
+      return { output: `Cloned ${url} into ${host.store.fromHome(path)}.${note}\n${output}`.trim(), diagnostics };
     },
   });
 
@@ -140,5 +141,6 @@ export function repoTools(host: ToolHost): Tool[] {
     },
   });
 
-  return [clone, setBase];
+  // The base goes for the whole sandbox, and is what the parent works on.
+  return isSubagent(host.store) ? [clone] : [clone, setBase];
 }

@@ -1,6 +1,9 @@
-# What the sandbox double needs inside a task's image: Node, Git, rg and openssl, in one folder. Each brings its own C
-# library and loader, so they run in any glibc or musl image and nothing of the image is replaced. Also the image the
-# isolation check probes from.
+# What the sandbox double needs inside a task's image, in one folder: cswe-exec, Node, Git, rg and openssl. Each brings its
+# own C library and loader, so they run in any glibc or musl image and nothing of the image is replaced. Also the image
+# the isolation check probes from.
+ARG EXEC_IMAGE
+FROM ${EXEC_IMAGE} AS exec
+
 FROM node:24-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssl patchelf ripgrep \
   && rm -rf /var/lib/apt/lists/*
@@ -23,3 +26,4 @@ RUN set -eu; cd /; to=/opt/cloud-swe-eval; mkdir -p $to/bin $to/lib; \
   printf '#!/bin/sh\nexport GIT_EXEC_PATH=%s/git-core GIT_TEMPLATE_DIR=%s/git-templates\nexec %s/git-core/git "$@"\n' $to $to $to > $to/bin/git; \
   printf '#!/bin/sh\nexport OPENSSL_CONF=%s/lib/openssl.cnf\nexec %s/lib/openssl "$@"\n' $to $to > $to/bin/openssl; \
   chmod +x $to/bin/git $to/bin/openssl
+COPY --from=exec /usr/local/bin/cswe-exec /opt/cloud-swe-eval/bin/

@@ -5,22 +5,25 @@ import type { Session } from '@cloud-swe/protocol';
 
 import { pushKeys } from '../environments/sync.ts';
 import { SessionStore } from '../harness/session-store.ts';
+import { type Delegated, expired, type NewTask, sharing, type Threads } from '../harness/threads.ts';
 import { attachmentsRoot } from '../images/attachments.ts';
-import { logEvent, logFault, type Result } from '../lib/errors.ts';
+import { logEvent, logFault, type Result, success } from '../lib/errors.ts';
 import { Job } from '../lib/job.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import type { SessionCreation } from '../sandboxes/store.ts';
+import type { Services } from '../services.ts';
 import { SessionController } from './controller.ts';
-import type { SessionDeps } from './session-host.ts';
+import { createSubagent } from './create.ts';
+import { knownSecrets } from './session-host.ts';
 
 const KEY_PUSH_RETRY_MS = 30_000;
 
-export class Sessions {
-  private readonly deps: SessionDeps;
+export class Sessions implements Threads {
+  private readonly deps: Services;
   private readonly controllers = new Map<string, SessionController>();
   private readonly keyPush: Job;
 
-  constructor(deps: SessionDeps) {
+  constructor(deps: Services) {
     this.deps = deps;
     this.keyPush = new Job({
       name: 'key-push',
@@ -62,7 +65,33 @@ export class Sessions {
 
   /** What the session's clients see of its sandbox changed: it was made, could not be, or waits for room. */
   sandboxChanged(sessionId: string) {
-    this.controllers.get(sessionId)?.publish();
+    for (const id of sharing(this.deps.db, sessionId)) this.controllers.get(id)?.publish();
+  }
+
+  async delegate(parent: string, task: NewTask): Promise<Result<Delegated>> {
+    const above = this.controller(parent);
+
+    const made = await createSubagent(this.deps, parent, task, {
+      packBase: () => above.packBase(task.asking.signal),
+      makeWorktree: () => above.makeWorktree(task),
+      dropWorktree: (worktree) => above.dropWorktree(worktree),
+    });
+
+    if (!made.ok || !(task.hasOwnSandbox || task.hasWorktree)) return made;
+
+    return success({ ...made.value, leftOut: await above.leftOut(task.asking.signal) });
+  }
+
+  arrived(id: string) {
+    this.get(id)?.arrived();
+  }
+
+  stop(id: string) {
+    this.get(id)?.stopTask();
+  }
+
+  secrets(id: string): string[] {
+    return knownSecrets(this.deps, new SessionStore(this.deps.db, id).session()?.environment);
   }
 
   /** Gives every sandbox on our own server the keys that changed. Returns whether one couldn't be reached. */
@@ -98,7 +127,11 @@ export class Sessions {
         `SELECT id FROM sessions WHERE awake
            OR EXISTS (SELECT 1 FROM compactions WHERE session_id = sessions.id AND status = 'running')
            OR EXISTS (SELECT 1 FROM commands WHERE session_id = sessions.id AND open)
-           OR EXISTS (SELECT 1 FROM follow_ups WHERE session_id = sessions.id AND owed)`,
+           OR EXISTS (SELECT 1 FROM background_commands
+                      WHERE session_id = sessions.id AND (record ->> 'wakeAt' IS NOT NULL
+                        OR (record ->> 'endedAt' IS NULL AND record ->> '$.record.stoppedBy' IS NOT NULL)))
+           OR EXISTS (SELECT 1 FROM follow_ups WHERE session_id = sessions.id AND owed)
+           OR EXISTS (SELECT 1 FROM thread_deliveries WHERE to_session_id = sessions.id AND status = 'pending')`,
       )
       .all();
 
@@ -119,15 +152,14 @@ export class Sessions {
     for (const id of readdirSync(root)) if (!this.exists(id)) rmSync(join(root, id), { recursive: true, force: true });
   }
 
-  /** Deletes every session archived longer ago than the retention. One that fails is tried again by the next sweep. */
+  /**
+   * Deletes every session archived longer ago than the retention, unless a subagent that works in its sandbox was used
+   * since. One that fails is tried again by the next sweep.
+   */
   async deleteExpired(): Promise<void> {
     const cutoff = new Date(Date.now() - this.deps.env.ARCHIVE_RETENTION_DAYS * 86_400_000).toISOString();
 
-    const due = this.deps.db.sql
-      .query<{ id: string }, [string]>('SELECT id FROM sessions WHERE archived_at <= ? ORDER BY archived_at')
-      .all(cutoff);
-
-    for (const { id } of due) {
+    for (const id of expired(this.deps.db, cutoff)) {
       try {
         if (await this.controller(id).remove(cutoff)) this.controllers.delete(id);
       } catch (error) {

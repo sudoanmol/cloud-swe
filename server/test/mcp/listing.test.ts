@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { catalogText, type Offer, ranked, searchText } from '../../src/mcp/listing.ts';
+import { catalogText, matching, type Offer, searchText } from '../../src/mcp/listing.ts';
 import { type McpServer, McpTool } from '../../src/mcp/servers.ts';
 import { ORDERS } from '../support/mcp-tools.ts';
 
@@ -34,13 +34,13 @@ test('search finds a tool by what it does, however its name is written', () => {
     tool('get_time', 'The time now.'),
   ]);
 
-  assert.deepEqual(names(ranked('create issues', tools)), ['create_issue', 'listComments', 'delete_project']);
-  assert.deepEqual(names(ranked('comment', tools)), ['listComments']);
-  assert.equal(names(ranked('tracker get_time', tools))[0], 'get_time');
-  assert.equal(names(ranked('list', tools))[0], 'listComments');
-  assert.deepEqual(ranked('weather', tools), []);
+  assert.deepEqual(names(matching('create issues', tools)), ['create_issue', 'listComments', 'delete_project']);
+  assert.deepEqual(names(matching('comment', tools)), ['listComments']);
+  assert.equal(names(matching('tracker get_time', tools))[0], 'get_time');
+  assert.equal(names(matching('list', tools))[0], 'listComments');
+  assert.deepEqual(matching('weather', tools), []);
   // The exact name wins over a better fit of the words.
-  assert.equal(names(ranked('issue', [...tools, ...offers([tool('issue')])]))[0], 'issue');
+  assert.equal(names(matching('issue', [...tools, ...offers([tool('issue')])]))[0], 'issue');
 });
 
 test('an answer stays within 8 KB: the best whole, the others as lines, the rest as a number', () => {

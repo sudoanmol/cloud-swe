@@ -14,10 +14,11 @@ import { failureMessage } from '../../src/harness/failures.ts';
 import { Inputs } from '../../src/harness/inputs.ts';
 import { Live } from '../../src/harness/live.ts';
 import { Runner, type RunnerHost } from '../../src/harness/runner.ts';
+import { PERSON, type Sender } from '../../src/harness/said.ts';
 import type { Tool } from '../../src/harness/tools.ts';
 import { admitCancellation } from '../../src/sessions/cancellation.ts';
 import { SessionTrace } from '../../src/telemetry.ts';
-import { MODEL, storedSession, transcriptOf } from './fakes.ts';
+import { MODEL, noThreads, storedSession, transcriptOf } from './fakes.ts';
 import { type Call, waitFor } from './rig.ts';
 
 /** An answer of the model's, which ends the run unless it calls a tool. */
@@ -66,6 +67,7 @@ export async function runnerRig(tools: Tool[] = [], { models }: { models?: Runne
         notices: () => [],
         keepImages: async (result) => result,
         trace: new SessionTrace(store.id, () => []),
+        runEnded: () => {},
         changed: () => {},
       },
       (work) => Effect.runFork(Effect.provideService(work, Clock.Clock, clock)),
@@ -73,15 +75,14 @@ export async function runnerRig(tools: Tool[] = [], { models }: { models?: Runne
 
   let runner = start();
 
-  const add = (mode: 'steer' | 'followUp', text: string, notice: string | null = null) =>
+  const add = (mode: 'steer' | 'followUp', text: string, sender: Sender = PERSON) =>
     inputs.add(conversationId, {
       operationId: OperationId.parse(crypto.randomUUID()),
       runId: RunId.parse(crypto.randomUUID()),
       mode,
-      system: false,
+      ...sender,
       text,
       attachments: [],
-      notice,
     });
 
   const rig = {
@@ -98,8 +99,8 @@ export async function runnerRig(tools: Tool[] = [], { models }: { models?: Runne
     /** Moves the clock, which ends the waits that are over by then. */
     pass: (ms: number) => Effect.runPromise(clock.adjust(ms)),
     wake: () => runner.wake(),
-    send: (text = 'Go', notice: string | null = null) => {
-      const input = add('followUp', text, notice);
+    send: (text = 'Go', sender: Sender = PERSON) => {
+      const input = add('followUp', text, sender);
 
       if (inputs.running(conversationId).length === 0) inputs.placeNext(conversationId);
       runner.wake();
@@ -121,7 +122,7 @@ export async function runnerRig(tools: Tool[] = [], { models }: { models?: Runne
       return Date.parse(at) - rig.now();
     },
     stop: async (runId: string) => {
-      const host = { store, transcript, inputs };
+      const host = { store, transcript, inputs, threads: noThreads };
       const operation = admitCancellation(host, conversationId, {
         operationId: OperationId.parse(crypto.randomUUID()),
         runId: RunId.parse(runId),

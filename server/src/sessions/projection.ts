@@ -34,19 +34,19 @@ export function sessionProjection(host: RunHost, workspace: WorkspaceState): Ses
   const { store, transcript } = host;
   const saved = store.requireSession();
   const { conversationId } = saved;
-  const { baseUrl, repos } = store.repos();
+  const { baseUrl } = store.repos();
 
   return Session.parse({
     id: saved.id,
     title: saved.title,
     activeConversationId: String(conversationId),
-    workspace: { id: saved.workspace.id, state: workspace },
+    workspace: { id: store.place()?.workspaceId ?? saved.workspace.id, state: workspace },
     environment: saved.environment,
     archivedAt: saved.archivedAt,
     createdAt: saved.createdAt,
     ...sessionCore(host),
     ...compactionState(host, conversationId),
-    repos: repos.map(({ url, path }) => ({ url, path, base: url === baseUrl })),
+    repos: store.checkouts().map(({ url, path }) => ({ url, path, base: url === baseUrl })),
     todos: readTodos(transcript, conversationId),
     backgroundCommands: backgroundProjection(store),
     usage: transcript.usage(),

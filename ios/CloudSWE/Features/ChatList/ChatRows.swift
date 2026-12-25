@@ -130,5 +130,6 @@ struct ChatRows: View {
         ) {
             Task { if isArchive { await actions.unarchive(chat.id) } else { await actions.archive(chat.id) } }
         }
+        .disabled(!isArchive && chat.run.isWorking)
     }
 }

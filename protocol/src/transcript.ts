@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { ImageMediaType } from './attachments.ts';
 import { AttachmentId, Cursor, EntryId, OperationId, Timestamp, ToolCallId, ToolName } from './primitives.ts';
+import { MessageFrom } from './senders.ts';
 
 export const ContentBlock = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('text'), text: z.string() }),
@@ -61,11 +62,10 @@ export const ToolActivity = z.strictObject({
 
 export type ToolActivity = z.infer<typeof ToolActivity>;
 
-// How a message the person sent reached the agent, on its user message entry. `operationId` is the request's that sent
-// it. `steered` is true when it joined a run that was already going, before that run's next model request; false when it
-// started a run of its own: sent to an idle chat (whatever its mode), queued behind a run (`followUp`), or a steer the
-// run ended before reading. Absent on the agent's messages and on messages the server writes (a question's answer, a
-// secret request's outcome).
+// How a user's message reached the agent. `operationId` is the one it was admitted with, the same as in
+// `Session.pending`: for the person's, their request's. `steered` is true when it joined a run that was already going,
+// before that run's next model request; false when it started a run of its own: sent to an idle chat (whatever its mode),
+// queued behind a run (`followUp`), or a steer the run ended before reading.
 export const SentMessage = z.strictObject({ operationId: OperationId, steered: z.boolean() });
 
 export type SentMessage = z.infer<typeof SentMessage>;
@@ -90,6 +90,8 @@ export const Entry = z.discriminatedUnion('kind', [
     role: z.enum(['user', 'assistant']),
     content: z.array(ContentBlock).min(1),
     status: z.enum(['committed', 'interrupted']),
+    // Both are on every message of the role `user`, and on no other.
+    from: MessageFrom.optional(),
     sent: SentMessage.optional(),
   }),
   z.strictObject({

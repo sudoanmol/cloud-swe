@@ -28,7 +28,16 @@ const NOTABLE =
 // The tools whose answer can be had again without doing anything twice; `read` has a rule of its own below. What any other
 // tool said is only here, such as the number of a ticket that an MCP tool made, so it stays whole unless its output is in
 // a file too. That holds for a long MCP answer as well: the server keeps only a chat's newest ones.
-const ASKED_AGAIN = new Set(['web_search', 'web_fetch', 'mcp_search', 'bash_background', 'bash_output']);
+const ASKED_AGAIN = new Set([
+  'web_search',
+  'web_fetch',
+  'mcp_search',
+  'bash_background',
+  'bash_output',
+  'task_status',
+  'thread_list',
+  'thread_read',
+]);
 
 // Where all of a command's output is (tools/bash.ts, commands/background-tools.ts).
 const Logged = z.object({ log: z.string() });

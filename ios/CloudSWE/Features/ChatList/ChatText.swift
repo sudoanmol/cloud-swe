@@ -25,6 +25,7 @@ nonisolated enum ChatText {
         return switch chat.run {
         case .running: "Running"
         case .cancelling: "Stopping"
+        case .waiting: "Waiting"
         case .retrying: "Retrying"
         case .completed: "Done"
         case .failed: "Failed"

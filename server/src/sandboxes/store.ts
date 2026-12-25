@@ -105,12 +105,15 @@ export function sessionCreation(db: StateDb, sessionId: string): SessionCreation
   );
 }
 
-/** Called inside the admission's transaction, as `writeReplacement` is, so the cap sees a sandbox about to exist. */
-export function writeCreation(db: StateDb, creation: SessionCreation, provider: WorkspaceProvider) {
+/**
+ * Called inside the admission's transaction, as `writeReplacement` is, so the cap sees a sandbox about to exist: at
+ * `provider`, or none.
+ */
+export function writeCreation(db: StateDb, creation: SessionCreation, provider: WorkspaceProvider | null) {
   db.sql
     .query('INSERT INTO creations (operation_id, session_id, record) VALUES (?, ?, ?)')
     .run(creation.request.operationId, creation.sessionId, encode(SessionCreation, creation));
-  holdProvisioning(db, creation.workspaceId, provider);
+  if (provider) holdProvisioning(db, creation.workspaceId, provider);
 }
 
 /**

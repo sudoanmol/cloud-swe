@@ -7,6 +7,7 @@ import type { Context } from '@earendil-works/pi-ai';
 import type { Entry, ToolResult } from '../../src/harness/entries.ts';
 import { foldedText, foldsDue } from '../../src/harness/fold.ts';
 import type { Tool } from '../../src/harness/tools.ts';
+import { userSaid } from '../support/fakes.ts';
 import type { Call } from '../support/rig.ts';
 import { runnerRig, says } from '../support/runner-rig.ts';
 
@@ -166,6 +167,8 @@ test('a fold keeps what the agent cannot get again, and says where the rest is',
         { toolName: 'web_fetch', content: page },
         { toolName: 'bash_output', details: { log: '/tmp/some.log' } },
         { toolName: 'mcp_call', content: said(`Made ticket 12\n${LONG}\nRead them: mcp_call with read: {"id": 7}`) },
+        { toolName: 'delegate_task' },
+        { toolName: 'thread_read' },
         ...Array(6).fill({}),
       ],
       [{}],
@@ -175,7 +178,7 @@ test('a fold keeps what the agent cannot get again, and says where the rest is',
 
   assert.deepEqual(
     folds.slice(0, 3).map(({ id }) => id),
-    [4, 5, 7],
+    [4, 5, 8],
   );
   assert.match(folds[0]?.text ?? '', /\nAnswer: Two plans:\n- Free\n- Pro\n… 398 lines left out …\n/);
   assert.match(folds[1]?.text ?? '', /^\[Old bash_output output, folded\. All of it: \/tmp\/some\.log\]/);
@@ -241,7 +244,7 @@ test('nothing is folded when a summary comes next, which reads the chat from the
 async function countedChat(sizes: number[], counted: number) {
   const rig = await runnerRig([search]);
   const { transcript, conversationId } = rig;
-  transcript.append(conversationId, { kind: 'user', user: { text: 'Go', attachments: [], steered: false } });
+  transcript.append(conversationId, { kind: 'user', user: userSaid('Go') });
 
   for (const [index, size] of sizes.entries()) {
     const message = says('', { id: `call-${index}`, name: 'web_search', arguments: {} });

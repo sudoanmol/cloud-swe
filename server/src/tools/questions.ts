@@ -68,6 +68,7 @@ export const questions = followUps({
   schema: Question,
   outcome: 'question-answer',
   message: answerMessage,
+  from: (question) => ({ kind: 'question', question }),
   notFound: 'question_not_found',
 });
 

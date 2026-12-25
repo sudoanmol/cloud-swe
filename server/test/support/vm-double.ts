@@ -1,9 +1,10 @@
 import { Buffer } from 'node:buffer';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { z } from 'zod';
 
 import type { Intercept, SandboxRequest } from './lifecycle-rig.ts';
-import { sandboxFetch } from './sandbox-reader.ts';
+import { sandboxFetch, sandboxRun } from './sandbox-reader.ts';
 
 const URL_OF_IT = 'https://sandbox-server.test:7070';
 
@@ -25,7 +26,7 @@ function startedThen(ended: Response): Response {
 }
 
 /** A call inside a sandbox, done by the Docker double's workspace of the same ID. */
-async function inside(id: string, route: string, { method, search, body }: SandboxRequest): Promise<Response> {
+async function inside(id: string, route: string, { method, search, body, bytes }: SandboxRequest): Promise<Response> {
   const query = new URLSearchParams(search);
   const post = (to: string, value: object) =>
     sandboxFetch(id, to, { method: 'POST', body: JSON.stringify(value) }).then(async (response) =>
@@ -43,7 +44,7 @@ async function inside(id: string, route: string, { method, search, body }: Sandb
       });
     }
     case 'PUT file':
-      return post('/file', { path: query.get('path'), content: Buffer.from(body).toString('base64'), base64: true });
+      return post('/file', { path: query.get('path'), content: Buffer.from(bytes).toString('base64'), base64: true });
     case 'POST directory':
       return post('/directory', JSON.parse(body));
     case 'POST commands':
@@ -66,6 +67,7 @@ async function inside(id: string, route: string, { method, search, body }: Sandb
  */
 export function vmDouble() {
   const boxes = new Map<string, Box>();
+  const falling = new Set<string>();
   const deleted = new Set<string>();
   const refuse = (status: number, error: string) => Response.json({ error }, { status });
   const awake = () => [...boxes.values()].filter(({ state }) => state !== 'stopped').length;
@@ -88,6 +90,10 @@ export function vmDouble() {
     commands: [] as string[],
     /** Whether a new sandbox still starts when its create is answered: until `boot`. */
     boots: false,
+    /** How long a sleeping one takes to wake. */
+    wakeMs: 0,
+    /** How long one takes to fall asleep when asked. Until then it reads `running`, and refuses calls. */
+    sleepMs: 0,
     /** How many of the next sandboxes are deleted as soon as they were made. */
     fleeting: 0,
     /** The asks for room, by sandbox, in the order they came. */
@@ -107,10 +113,17 @@ export function vmDouble() {
       const { method, path, body } = request;
       const [, , , id = '', route = ''] = path.split('/');
 
-      if (!id)
+      if (!id) {
+        const wanted = new URLSearchParams(request.search).get('installationId');
+
+        if (!wanted) return refuse(400, 'invalid');
+
         return Response.json(
-          [...boxes].map(([sandboxId, { installationId }]) => ({ sandboxId, installationId, startedAt: 0 })),
+          [...boxes].flatMap(([sandboxId, { installationId }]) =>
+            installationId === wanted ? [{ sandboxId, installationId, startedAt: 0 }] : [],
+          ),
         );
+      }
 
       const box = boxes.get(id);
       const state = () => Response.json({ state: boxes.get(id)?.state });
@@ -171,13 +184,40 @@ export function vmDouble() {
 
         if (double.stuck) return new Promise(() => undefined);
         if (awake() >= double.room) return refuse(503, 'no_memory');
+        await delay(double.wakeMs);
         if (id === double.broken) return refuse(500, 'failed');
         box.state = 'running';
       }
 
       if (!route || route === 'resume') return state();
 
-      if (box.state !== 'running') return refuse(409, 'not_running');
+      if (box.state !== 'running' || falling.has(id)) return refuse(409, 'not_running');
+
+      if (route === 'pause') {
+        falling.add(id);
+        await delay(double.sleepMs);
+        falling.delete(id);
+        box.state = 'stopped';
+
+        return state();
+      }
+
+      if (route === 'copies') {
+        const copy = Json.parse(JSON.parse(body));
+        const to = String(copy.id);
+        const made = boxes.get(to);
+
+        if (made) return Response.json({ state: made.state });
+        if (deleted.has(to)) return refuse(410, 'deleted');
+        double.asked.push(to);
+
+        if (awake() >= double.room) return refuse(503, 'no_memory');
+        await sandboxFetch(to, '', { method: 'PUT', body: '{}' });
+        boxes.set(to, { state: 'running', installationId: String(copy.installationId), headers: '' });
+        const { code, output } = await sandboxRun(to, `cp -a ../${id}/. .`);
+
+        return code === 0 ? Response.json({ state: 'running' }) : refuse(500, output);
+      }
 
       return route === 'renew' ? state() : inside(id, route, request);
     }) satisfies Intercept,

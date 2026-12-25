@@ -1,5 +1,5 @@
 import type { Credentials } from '../account/credentials.ts';
-import { commandReconciler } from '../commands/interrupt.ts';
+import { commandReconciler } from '../commands/reconciler.ts';
 import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { secretValues } from '../environments/environments.ts';
@@ -9,6 +9,7 @@ import { Live } from '../harness/live.ts';
 import { Runner } from '../harness/runner.ts';
 import { SessionStore } from '../harness/session-store.ts';
 import { Transcript } from '../harness/store.ts';
+import { taskEnded, type Threads } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { Attachments } from '../images/attachments.ts';
 import { keepImages } from '../images/capture.ts';
@@ -18,12 +19,20 @@ import { mcpTools } from '../mcp/tools.ts';
 import { environmentDue, systemPrompt } from '../prompts/index.ts';
 import type { Workspaces } from '../sandboxes/lifecycle.ts';
 import { SessionTrace } from '../telemetry.ts';
+import { scriptTool } from '../tools/codemode.ts';
 import { toolsOf } from '../tools/registry.ts';
 import { besideFirecrawl } from '../tools/web/web-tools.ts';
 import { sessionModels } from './pi-models.ts';
 
 /** What a session shares with the rest of the server. */
-export type SessionDeps = { env: Env; db: StateDb; credentials: Credentials; mcp: Mcp; workspaces: Workspaces };
+export type SessionDeps = {
+  env: Env;
+  db: StateDb;
+  credentials: Credentials;
+  mcp: Mcp;
+  workspaces: Workspaces;
+  sessions: Threads;
+};
 
 /** One session: what is stored of it, what is going on in it, and what runs it. */
 export type SessionHost = ToolHost & {
@@ -49,7 +58,7 @@ export const knownSecrets = ({ db, credentials }: SecretsHost, environment?: str
 
 /** `changed` runs whenever something a client sees may have changed, `woken` once a tool has woken the sandbox. */
 export function sessionHost(deps: SessionDeps, id: string, changed: () => void, woken: () => void): SessionHost {
-  const { env, db, credentials, mcp, workspaces } = deps;
+  const { env, db, credentials, mcp, workspaces, sessions: threads } = deps;
   const store = new SessionStore(db, id);
   const secrets = () => knownSecrets(deps, store.session()?.environment);
   const transcript = new Transcript(db, id, secrets);
@@ -59,11 +68,20 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
   const trace = new SessionTrace(id, secrets);
   const models = sessionModels(credentials, (attachment) => attachments.modelImage(attachment), trace);
   const reconciler = commandReconciler(env, () => tools, changed);
-  const tools: ToolHost = { env, store, transcript, workspaces, credentials, mcp, reconciler, woken };
+  const tools: ToolHost = { env, store, transcript, workspaces, credentials, mcp, threads, reconciler, woken };
   const guidance = new Guidance(tools);
   const own = toolsOf(tools, guidance);
   const withMcp = [...own, ...mcpTools(tools)];
   const withFirecrawl = besideFirecrawl(withMcp);
+
+  // Read for each request, so a chat that is open gets the tools with the first server that is added.
+  const offered = () => {
+    if (mcp.servers.isEmpty()) return own;
+
+    return mcp.servers.offers('firecrawl_search') ? withFirecrawl : withMcp;
+  };
+
+  const scripts = env.AGENT_SCRIPTS ? [scriptTool({ ...tools, tools: offered, models, trace })] : [];
 
   const runner = new Runner({
     store,
@@ -71,16 +89,23 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
     inputs,
     live,
     models,
-    // Read for each request, so a chat that is open gets the tools with the first server that is added.
-    tools: () => {
-      if (mcp.servers.isEmpty()) return own;
-
-      return mcp.servers.offers('firecrawl_search') ? withFirecrawl : withMcp;
-    },
+    tools: () => [...offered(), ...scripts],
     systemPrompt: systemPrompt(id),
-    notices: (conversation, context) => [...environmentDue(store, context), ...guidance.due(conversation, context)],
+    notices: (conversation, context) => {
+      const waiting = store.takeNotice();
+
+      return [
+        ...(waiting === null ? [] : [{ source: 'server', text: waiting }]),
+        ...environmentDue(store, context),
+        ...guidance.due(conversation, context),
+      ];
+    },
     keepImages: keepImages(attachments),
     trace,
+    runEnded: () => {
+      const parent = taskEnded({ store, inputs, transcript });
+      if (parent) threads.arrived(parent);
+    },
     changed,
   });
 

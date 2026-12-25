@@ -123,14 +123,15 @@ const TEXT_BYTES = 4 * 1024 * 1024;
 // For a model whose catalog entry names no request limit; the smallest any of the providers has.
 const REQUEST_BYTES = 20 * 1024 * 1024;
 
-/** What the options tell of a request: only a title has no session, only a summary is never cached or has its limit, and
- * only warming the cache wants a single token. */
-function purposeOf(options: StreamOptions | undefined) {
-  if (options?.sessionId === undefined) return 'title';
+/**
+ * What the options tell of a request: a title and a script's have no session, a summary and a script's no cache, unless it
+ * has the limit of one asked over the chat, and only keeping the cache warm wants a single token.
+ */
+function purposeOf({ sessionId, cacheRetention, maxTokens }: StreamOptions = {}) {
+  if (sessionId === undefined) return cacheRetention === 'none' ? 'script' : 'title';
+  if (maxTokens === 1) return 'warming';
 
-  if (options.maxTokens === 1) return 'warming';
-
-  return options.cacheRetention === 'none' || options.maxTokens === SUMMARY_TOKENS ? 'compaction' : 'answer';
+  return cacheRetention === 'none' || maxTokens === SUMMARY_TOKENS ? 'compaction' : 'answer';
 }
 
 /** A provider as a session uses it: each request carries the bytes of its images, and no error of its own gets out. */

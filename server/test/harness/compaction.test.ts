@@ -9,6 +9,7 @@ import { worthCompacting } from '../../src/harness/context.ts';
 import type { RunModel } from '../../src/harness/store.ts';
 import { defineTool } from '../../src/harness/tools.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
+import { userSaid } from '../support/fakes.ts';
 import { providers, type Said } from '../support/providers.ts';
 import { call, waitFor } from '../support/rig.ts';
 import { refuses, runnerRig, says, saysCut } from '../support/runner-rig.ts';
@@ -21,7 +22,7 @@ async function longChat() {
   for (const text of ['old', 'new'])
     rig.transcript.append(rig.conversationId, {
       kind: 'user',
-      user: { text: `${text} ${'words '.repeat(15_000)}`, attachments: [], steered: false },
+      user: userSaid(`${text} ${'words '.repeat(15_000)}`),
     });
 
   const compact = () => {
@@ -60,7 +61,7 @@ test('a summary asked for by hand gives up after three more tries', async () => 
 });
 
 test('a chat that is one long message has nothing to summarize', () => {
-  const user = { text: 'words '.repeat(60_000), attachments: [], steered: false };
+  const user = userSaid('words '.repeat(60_000));
   assert.equal(worthCompacting([{ id: 1, createdAt: '', kind: 'user', user }]), false);
 });
 
@@ -207,7 +208,7 @@ test('without that cache, the chat is told as text', async () => {
   await changed[Symbol.asyncDispose]();
 
   await using full = await cachedChat({ answers: [{ text: 'Full' }] });
-  const user = { text: 'words '.repeat(450_000), attachments: [], steered: false };
+  const user = userSaid('words '.repeat(450_000));
   full.transcript.append(full.conversationId, { kind: 'user', user });
   assert.equal(await full.compact(), 'Full');
   assert.deepEqual(full.refused, ['anthropic: prompt is too long']);
@@ -238,7 +239,7 @@ const tooLong = () => fauxAssistantMessage([], { stopReason: 'error', errorMessa
 /** What the person said long ago, of about `chars` characters. */
 const old = (chars: number) => ({
   kind: 'user' as const,
-  user: { text: 'words '.repeat(chars / 6), attachments: [], steered: false },
+  user: userSaid('words '.repeat(chars / 6)),
 });
 
 test('results that the model has not read yet stay whole, also when a message came in beside them', async () => {

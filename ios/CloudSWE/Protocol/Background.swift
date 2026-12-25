@@ -2,8 +2,9 @@ import Foundation
 
 typealias BackgroundCommandID = Identifier<BackgroundCommand>
 
-/// A command the agent started with `bash_background`. The server learns of a change only when something reads the
-/// sandbox, so `checkedAt` says how old the state is; a sleeping sandbox keeps its commands `running`.
+/// A command that runs without a tool call: started with `bash_background`, or still going when its `bash` call returned.
+/// Unless the agent is to be woken for it, the server learns of a change only when something reads the sandbox, so
+/// `checkedAt` says how old the state is; a sleeping sandbox keeps its commands `running`.
 nonisolated struct BackgroundCommand: Hashable, Sendable, Decodable, Identifiable {
     let id: BackgroundCommandID
     let command: String

@@ -80,6 +80,19 @@ jobs:
           openssl rand -hex 32 | PATH="$RUNNER_TEMP/bin:$PATH" sandbox-host/deploy/deploy.sh here "$disk"
       - if: steps.can.outputs.run
         run: sudo python3 sandbox-host/test/torture.py smoke
+      - if: steps.can.outputs.run
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - if: steps.can.outputs.run
+        name: Run chats on it
+        working-directory: server
+        env:
+          WORKSPACE_BACKEND: vm
+          SANDBOX_HOST_URL: http://127.0.0.1:7070
+        run: |
+          bun install --frozen-lockfile
+          SANDBOX_HOST_TOKEN=$(sudo cat /etc/cswe/token) bun test --timeout 120000 ./test/live/vm-server-live.test.ts
       - if: failure() && steps.can.outputs.run
         run: sudo journalctl -u cswe-host -n 100 --no-pager
 

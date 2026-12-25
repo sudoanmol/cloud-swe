@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { Session } from '@cloud-swe/protocol';
+import { OperationId, type Session } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { readEnv } from '../src/env.ts';
 import { putEnvironment, setNetworkSecret, setVariable } from '../src/environments/environments.ts';
 import { imageRef } from '../src/harness/entries.ts';
+import { fromAgent } from '../src/harness/said.ts';
+import { send } from '../src/harness/threads.ts';
 import { redactForTrace, startTelemetry, stopTelemetry } from '../src/telemetry.ts';
 import { realPng, upload } from './support/images.ts';
 import { lifecycleRig } from './support/lifecycle-rig.ts';
@@ -191,6 +193,44 @@ test('a run is one trace of its wake, model requests and tools, with no secret o
   for (const planted of [MODEL_KEY, 'variable-tail', NEW_VARIABLE, NETWORK, PROVIDER_DETAIL])
     assert.ok(!sent.includes(planted), planted);
   assert.ok(!sent.includes(picture.toString('base64').slice(100, 200)), 'image data');
+});
+
+test('a message that the server delivers is traced once it runs, not each time it is refused', async () => {
+  await using collected = collector();
+
+  {
+    await using _ = tracing(collected.url);
+    await using rig = await lifecycleRig({ DELIVERY_INTERVAL_MS: '100', SANDBOX_STATE_CACHE_MS: '50' });
+    const { id, workspace } = await rig.create();
+    const { id: other } = await rig.create();
+    await rig.sandbox(workspace.id, '', undefined, 'DELETE');
+    let refused = 0;
+
+    rig.setIntercept(({ method }) => {
+      if (method !== 'PUT') return undefined;
+      refused++;
+
+      return new Response('no', { status: 400 });
+    });
+
+    const { db, sessions } = rig.services();
+    const said = fromAgent(db, other, 'Hello');
+    const operationId = OperationId.parse(crypto.randomUUID());
+    send(db, { operationId, from: other, to: id, mode: 'followUp', said, call: null });
+    sessions.arrived(id);
+    await waitFor(() => refused > 2, Boolean);
+    rig.setIntercept(() => undefined);
+    await waitFor(
+      () => rig.session(id),
+      ({ run }) => run.kind === 'completed',
+    );
+  }
+
+  const runs = collected.spans().filter(({ name }) => name === 'agent.run');
+  assert.deepEqual(
+    runs.map(({ attributes }) => attributes['cloud_swe.outcome']),
+    ['answer'],
+  );
 });
 
 test('images and long text are replaced by what they are', () => {

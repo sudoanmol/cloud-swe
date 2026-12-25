@@ -30,6 +30,8 @@ export const CommandOperation = z.strictObject({
   runId: RunId,
   startedAt: Timestamp,
   intent: z.string().max(100_000),
+  /** Whether it goes on as a background command. */
+  handedOver: z.boolean(),
 });
 
 export type CommandOperation = z.infer<typeof CommandOperation>;
@@ -40,7 +42,7 @@ export type OpenCommandOperation = CommandOperation & { record: OpenRecord };
 const READ_BACKOFF = Schedule.min([Schedule.exponential('200 millis'), Schedule.spaced('5 seconds')]);
 
 export function isOpen(operation: CommandOperation): operation is OpenCommandOperation {
-  return isOpenRecord(operation.record);
+  return !operation.handedOver && isOpenRecord(operation.record);
 }
 
 const CALL = 'session_id = ? AND assistant_entry_id = ? AND tool_call_id = ?';
@@ -50,7 +52,7 @@ export function readCommand(store: SessionStore, { entryId, callId }: CallRef): 
   return store.db.record(CommandOperation, `SELECT record FROM commands WHERE ${CALL}`, store.id, entryId, callId);
 }
 
-/** `ended` is the supervisor's last report of a command that exited. */
+/** `ended` is the supervisor's last report of a command that exited or was handed over. */
 export function saveCommand(store: SessionStore, operation: CommandOperation, ended?: ShellProgress) {
   store.db.sql
     .query(
@@ -112,6 +114,7 @@ export function moveCommand(
     const current = readCommand(store, call);
 
     if (!current) throw new Error('Missing command');
+    if (!isOpen(current)) return current;
     const record = transition(current.record, event);
 
     if (record === current.record) return current;
@@ -123,15 +126,13 @@ export function moveCommand(
   });
 }
 
-/** The supervisor's last report, kept whole when the command ended, so a call run again answers what the first run did. */
-function completedProgress({ store }: ToolHost, operation: CommandOperation): ShellProgress {
+/** The supervisor's last report, kept whole when the call had its answer, so one run again answers what the first did. */
+export function lastReport({ store }: Pick<ToolHost, 'store'>, { call }: CommandOperation): ShellProgress | undefined {
   const row = store.db.sql
     .query<{ ended: string | null }, [string, number, string]>(`SELECT ended FROM commands WHERE ${CALL}`)
-    .get(store.id, operation.call.entryId, operation.call.callId);
+    .get(store.id, call.entryId, call.callId);
 
-  if (!row?.ended) throw new Error('Command is not terminal');
-
-  return decode(ShellProgress, row.ended);
+  return row?.ended ? decode(ShellProgress, row.ended) : undefined;
 }
 
 export async function writeCancelMarker(sandbox: Sandbox, identity: CommandRecord['identity']) {
@@ -167,8 +168,11 @@ export async function readProgress(sandbox: Sandbox, identity: CommandRecord['id
  * Whether the sandbox is gone, which ends its commands for good. A paused one keeps them, and an unreachable one says
  * nothing.
  */
-const sandboxDeleted = async ({ store, workspaces }: ToolHost, sandbox: Sandbox): Promise<boolean> =>
-  (await workspaces.state(store.id, sandbox.id, true)) === 'deleted';
+export async function sandboxDeleted({ store, workspaces }: ToolHost, workspaceId: string): Promise<boolean> {
+  const place = store.place();
+
+  return !place || (await workspaces.state(place.sessionId, workspaceId, true)) === 'deleted';
+}
 
 /**
  * Reads until the supervisor reports past `from`, or `COMMAND_CONFIRM_MS` pass; undefined if it never does. A silent
@@ -208,12 +212,15 @@ export async function look(
   { reachedAt, prove }: { reachedAt?: number; prove: 'never' | 'silence' | 'always' },
 ): Promise<Look> {
   const { identity } = record;
+
+  // It ran in one that was replaced since, and knows nothing of this one.
+  if (identity.workspaceId !== sandbox.id) return { progress: null, verdict: { kind: 'sandbox_deleted' } };
   let progress: ShellProgress | null;
 
   try {
     progress = await readProgress(sandbox, identity);
   } catch (error) {
-    if (!(await sandboxDeleted(host, sandbox))) throw error;
+    if (!(await sandboxDeleted(host, sandbox.id))) throw error;
 
     return { progress: null, verdict: { kind: 'sandbox_deleted' } };
   }
@@ -226,7 +233,7 @@ export async function look(
   if (moved) return { progress: moved, verdict: { kind: 'reported', progress: moved, at: Date.now() } };
 
   // A deleted sandbox answers a read like a missing file, so ask before calling the command silent.
-  if (await sandboxDeleted(host, sandbox)) return { progress: null, verdict: { kind: 'sandbox_deleted' } };
+  if (await sandboxDeleted(host, sandbox.id)) return { progress: null, verdict: { kind: 'sandbox_deleted' } };
 
   // Before giving up, stop a supervisor that is merely slow or has not started yet.
   await writeCancelMarker(sandbox, identity);
@@ -241,9 +248,7 @@ async function reconcileCommand(
   limits: ProgressLimits,
   reachedAt: number,
 ): Promise<{ operation: CommandOperation; progress: ShellProgress | null }> {
-  if (operation.record.kind === 'exited') return { operation, progress: completedProgress(host, operation) };
-
-  if (!isOpen(operation)) return { operation, progress: null };
+  if (!isOpen(operation)) return { operation, progress: lastReport(host, operation) ?? null };
   const prove = operation.record.stoppedBy ? 'never' : 'silence';
   const seen = await look(host, sandbox, operation.record, limits, { reachedAt, prove });
 
@@ -270,7 +275,6 @@ export function pollCommand(
   sandbox: Sandbox,
   initial: CommandOperation,
   options: {
-    /** The longest wait between two looks. */
     every: Duration.Input;
     ended?: Promise<void>;
     deadline?: Duration.Input;

@@ -9,10 +9,10 @@ import type { SessionStore } from '../../src/harness/session-store.ts';
 import type { Transcript } from '../../src/harness/store.ts';
 import { sessionProjection } from '../../src/sessions/projection.ts';
 import { conversationState, history } from '../../src/sessions/transcript.ts';
-import { MODEL, storedSession, transcriptOf } from '../support/fakes.ts';
+import { MODEL, storedSession, transcriptOf, userSaid } from '../support/fakes.ts';
 
 const say = (transcript: Transcript, conversation: number, text: string) =>
-  transcript.append(conversation, { kind: 'user', user: { text, attachments: [], steered: false } }).id;
+  transcript.append(conversation, { kind: 'user', user: userSaid(text) }).id;
 
 const texts = (transcript: Transcript, conversation: number) =>
   transcript.entries(conversation).map((entry) => (entry.kind === 'user' ? entry.user.text : entry.kind));

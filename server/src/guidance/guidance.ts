@@ -1,10 +1,11 @@
 import { posix } from 'node:path';
 
 import { type Entry, type Instructions, isAssistant, isResult, type Notice, toolCalls } from '../harness/entries.ts';
-import type { Skill, StoredRepo } from '../harness/session-store.ts';
+import { isPersons } from '../harness/said.ts';
+import type { Skill, Worktree } from '../harness/session-store.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import type { Tool } from '../harness/tools.ts';
-import { type Sandbox, sandboxPath } from '../sandboxes/index.ts';
+import { type Sandbox, sandboxPath, type Start } from '../sandboxes/index.ts';
 import { OwnSkills } from './own-skills.ts';
 import { learnRepo, readInstructions, readRepoSkill, repoSkillFolder } from './repo-files.ts';
 
@@ -45,6 +46,15 @@ function skillLines(skills: readonly Skill[], room: number): string[] {
 
   return [...cut(Math.max(0, length)), 'Some descriptions are cut short here.'];
 }
+
+/** What a subagent is told of the worktree it works in. */
+const aboutWorktree = ({ path, clone, branch }: Worktree, url: string | undefined) =>
+  [
+    `You work in \`~/${path}\`, a Git worktree of your own on the branch \`${branch}\`${url ? ` of ${url}` : ''}. Your commands and relative paths start there.`,
+    `It began at the last commit of \`~/${clone}\`, the checkout of the agent that made you, with a copy of ignored files such as installed packages and \`.env\`. What that agent had not committed isn't there. Leave that checkout alone.`,
+    'Commit what you do on this branch: that agent takes it from there. Its stashes are in your `git stash list` too, so commit instead of using `git stash`.',
+    `A copied file that holds an absolute path may still lead to \`~/${clone}\` instead of your files. When a tool seems to run other code than yours, look for that and make the file again.`,
+  ].join(' ');
 
 const words = (text: string) => text.split(/[\s/'"`;&|()<>=:,]+/).filter((word) => word !== '');
 
@@ -97,15 +107,18 @@ export class Guidance {
   /** Every skill the chat has. One of the owner's hides a repository's of the same name. */
   #skills(): Skill[] {
     const own = this.#own.list();
-    const { repos } = this.#host.store.repos();
     const guidance = this.#host.store.guidance();
-    const found = [...own, ...repos.flatMap(({ path }) => guidance[path]?.skills ?? [])];
+    const found = [...own, ...this.#host.store.checkouts().flatMap(({ path }) => guidance[path]?.skills ?? [])];
 
     return found.filter(({ name }, index) => found.findIndex((other) => other.name === name) === index);
   }
 
-  /** What the agent lacks before its next answer, given what it has. */
+  /** What the agent lacks before its next answer, given what it has. By now it has read that its worktree is gone. */
   due(conversation: number, context: readonly Entry[]): Notice[] {
+    const { store } = this.#host;
+    const session = store.requireSession();
+    if (session.worktree?.isGone) store.saveSession({ ...session, worktree: null });
+
     return [
       ...this.#repositoryDue(context),
       ...this.#instructionsDue(conversation, context),
@@ -118,14 +131,18 @@ export class Guidance {
   #repositoryDue(context: readonly Entry[]): Notice[] {
     const { baseUrl, repos } = this.#host.store.repos();
     const base = repos.find(({ url }) => url === baseUrl);
+    const { worktree } = this.#host.store.requireSession();
 
     const isKnown = context.some((entry) =>
       entry.kind === 'notice'
         ? entry.notice.source === 'repository'
-        : isResult(entry) && entry.result.toolName === 'git_clone',
+        : !worktree && isResult(entry) && entry.result.toolName === 'git_clone',
     );
 
-    if (!base || isKnown) return [];
+    if (isKnown) return [];
+
+    if (worktree) return [{ source: 'repository', text: aboutWorktree(worktree, base?.url) }];
+    if (!base) return [];
 
     const text =
       `This session's base repository is ${base.url}, cloned into \`${base.path}\` in your home folder. ` +
@@ -145,11 +162,11 @@ export class Guidance {
   #instructionsDue(conversation: number, context: readonly Entry[]): Notice[] {
     const { store } = this.#host;
     const { baseUrl, repos } = store.repos();
-    const base = repos.find(({ url }) => url === baseUrl);
+    const base = store.requireSession().worktree ?? repos.find(({ url }) => url === baseUrl);
     const text = base && store.guidance()[base.path]?.instructions;
 
     if (!text) return [];
-    const path = posix.join(base.path, 'AGENTS.md');
+    const path = store.fromHome(posix.join(base.path, 'AGENTS.md'));
     const known = this.#filesKnown(conversation, context);
 
     if (known.has(path)) return [];
@@ -212,12 +229,19 @@ export class Guidance {
     const isAsked = () =>
       transcript
         .entries(conversation)
-        .some((entry) => entry.kind === 'user' && entry.user.text.trimStart().split(/\s/, 1)[0] === `/${name}`);
+        .some(
+          (entry) =>
+            entry.kind === 'user' &&
+            isPersons(entry.user) &&
+            entry.user.text.trimStart().split(/\s/, 1)[0] === `/${name}`,
+        );
 
     if (!known || !(known.listed || isAsked())) return undefined;
     if (text !== undefined) return { name, text };
     const guidance = store.guidance();
-    const repo = store.repos().repos.find(({ path }) => guidance[path]?.skills.some((skill) => skill.name === name));
+    const repo = this.#host.store
+      .checkouts()
+      .find(({ path }) => guidance[path]?.skills.some((skill) => skill.name === name));
 
     return repo && { name, repo: repo.path };
   }
@@ -241,15 +265,16 @@ export class Guidance {
 
     const text = await readRepoSkill(await toolWorkspace(this.#host, signal), skill.repo, name, SKILL_BYTES);
 
-    return text === undefined ? undefined : { text, folder: repoSkillFolder(skill.repo, name) };
+    return text === undefined
+      ? undefined
+      : { text, folder: this.#host.store.fromHome(repoSkillFolder(skill.repo, name)) };
   }
 
   /** Repositories whose clone has ended, or was never a tool call's, and that weren't looked at yet. */
-  #unknownRepos(): StoredRepo[] {
-    const { store } = this.#host;
-    const guidance = store.guidance();
+  #unknownRepos() {
+    const guidance = this.#host.store.guidance();
 
-    return store.repos().repos.filter(({ path, cloning }) => cloning === undefined && !guidance[path]);
+    return this.#host.store.checkouts().filter(({ path, cloning }) => cloning === undefined && !guidance[path]);
   }
 
   /**
@@ -284,12 +309,14 @@ export class Guidance {
     if (typeof command !== 'string') return [];
     const { store } = this.#host;
     const guidance = store.guidance();
+    const own = store.requireSession().worktree?.path;
 
-    return store
-      .repos()
-      .repos.flatMap(({ path }) => (guidance[path]?.folders ?? []).map((folder) => posix.join(path, folder)))
-      .filter((folder) => names(command, folder))
-      .map((folder) => posix.join(folder, 'AGENTS.md'));
+    return this.#host.store.checkouts().flatMap(({ path }) =>
+      (guidance[path]?.folders ?? [])
+        // Its commands start in its worktree, which they need not name.
+        .filter((folder) => names(command, path === own ? folder : posix.join(path, folder)))
+        .map((folder) => posix.join('~', path, folder, 'AGENTS.md')),
+    );
   }
 
   /**
@@ -307,47 +334,50 @@ export class Guidance {
 
     const find = async (): Promise<Instructions> => {
       const { store } = this.#host;
-      const { repos } = store.repos();
 
-      if (repos.length === 0) return [];
+      if (this.#host.store.checkouts().length === 0) return [];
       const sandbox = await toolWorkspace(this.#host, signal);
 
       // The server stopped before it could look at the first clone.
       for (const { path } of this.#unknownRepos()) void learnRepo(store, sandbox, path).catch(() => undefined);
-      const root = await sandbox.root();
-      const found = await Promise.all(targets.map((target) => findFor(target, sandbox, root)));
+      const home = await sandbox.root();
+      const start = { home, from: posix.join(home, store.requireSession().worktree?.path ?? '') };
+      const found = await Promise.all(targets.map((target) => findFor(target, sandbox, start)));
 
       return found.flat();
     };
 
-    const findFor = async (target: string, sandbox: Sandbox, root: string): Promise<Instructions> => {
-      const { repos } = this.#host.store.repos();
-      const file = posix.relative(root, sandboxPath(root, target));
+    const findFor = async (target: string, sandbox: Sandbox, start: Start): Promise<Instructions> => {
+      const file = posix.relative(start.home, sandboxPath(start, target));
 
-      const repo = repos
+      const repo = this.#host.store
+        .checkouts()
         .filter(({ path }) => file.startsWith(`${path}/`))
         .toSorted((a, b) => b.path.length - a.path.length)[0];
 
       if (!repo) return [];
-      const isOwn = isWhole && posix.basename(file) === 'AGENTS.md' && !known.has(file);
+      const { store } = this.#host;
+      const at = (folder: string) => store.fromHome(posix.join(folder, 'AGENTS.md'));
+      const itself = store.fromHome(file);
+      const isOwn = isWhole && posix.basename(file) === 'AGENTS.md' && !known.has(itself);
 
       if (isOwn) {
-        known.add(file);
-        claimed.push(file);
+        known.add(itself);
+        claimed.push(itself);
       }
 
       const folders: string[] = [];
 
       for (let folder = posix.dirname(file); ; folder = posix.dirname(folder)) {
-        if (!known.has(posix.join(folder, 'AGENTS.md'))) folders.push(folder);
+        if (!known.has(at(folder))) folders.push(folder);
         if (folder === repo.path) break;
       }
 
-      const files = folders.map((folder) => posix.join(folder, 'AGENTS.md'));
+      const files = folders.map(at);
 
       for (const path of files) known.add(path);
       claimed.push(...files);
-      const own = isOwn ? [{ path: file }] : [];
+      const own = isOwn ? [{ path: itself }] : [];
 
       if (files.length === 0) return own;
 
@@ -358,7 +388,7 @@ export class Guidance {
       );
 
       // The nearest first, while they fit. The others come with a later call.
-      const fits = found.map(({ file: path, text }) => ({ path: posix.join(repo.path, path), text }));
+      const fits = found.map(({ file: path, text }) => ({ path: store.fromHome(posix.join(repo.path, path)), text }));
       const taken = fits.filter(({ text }) => (room -= Buffer.byteLength(text)) >= 0);
       release(fits.filter((each) => !taken.includes(each)).map(({ path }) => path));
 

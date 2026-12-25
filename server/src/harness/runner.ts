@@ -14,8 +14,10 @@ import { failureFromDetail } from './failures.ts';
 import { cacheLifetime, foldsDue } from './fold.ts';
 import type { Compaction, Failure, Input, Inputs, RetryOwner } from './inputs.ts';
 import type { Live } from './live.ts';
+import { asRead } from './said.ts';
 import type { SessionStore } from './session-store.ts';
 import type { Conversation, Transcript } from './store.ts';
+import { thread, waitsFor } from './threads.ts';
 import { abortedResult, cutOffResult, interruptedResult, runCall, type Tool, type ToolCallContext } from './tools.ts';
 import { goOn, UNFINISHED } from './unfinished.ts';
 import { keepWarm, type SentRequest } from './warming.ts';
@@ -44,6 +46,8 @@ export type RunnerHost = {
   /** Moves the images in a result out of it, leaving a reference to each. */
   keepImages: (result: ToolResult) => Promise<ToolResult>;
   trace: SessionTrace;
+  /** Called in the write that ends a run. */
+  runEnded: () => void;
   /** The transcript, the run or its messages changed. */
   changed: () => void;
 };
@@ -58,6 +62,8 @@ export class Runner {
   readonly #host: RunnerHost;
   readonly #fork: (work: Effect.Effect<void>) => Fiber.Fiber<void>;
   #loop: Fiber.Fiber<void> | undefined;
+  // Keeps the prompt cache between two runs. It is no work: nothing waits for it, and all it saves is what it cost.
+  #warming: Fiber.Fiber<void> | undefined;
   #closed = false;
   // The answers this process received. A call of any other was cut off by a restart.
   readonly #received = new Set<number>();
@@ -82,6 +88,7 @@ export class Runner {
     this.#loop = this.#fork(
       // It starts a moment later, when it is known here, so nothing it does can start a second one.
       Effect.yieldNow.pipe(
+        Effect.andThen(this.#stopWarming()),
         Effect.andThen(this.#steps()),
         Effect.catchCause((cause) => Effect.sync(() => this.#broke(cause))),
       ),
@@ -101,20 +108,38 @@ export class Runner {
     await this.#stop();
   }
 
+  #stopWarming(): Effect.Effect<void> {
+    return Effect.suspend(() => {
+      const warming = this.#warming;
+      this.#warming = undefined;
+
+      return warming ? Effect.uninterruptible(Fiber.interrupt(warming)) : Effect.void;
+    });
+  }
+
   async #stop() {
     const loop = this.#loop;
-
-    if (!loop) return;
-    await Effect.runPromise(Fiber.interrupt(loop));
+    if (loop) await Effect.runPromise(Fiber.interrupt(loop));
     if (this.#loop === loop) this.#loop = undefined;
+    await Effect.runPromise(this.#stopWarming());
   }
 
   #steps() {
     return Effect.gen({ self: this }, function* () {
       for (let work = this.#next(); work; work = this.#next()) yield* work;
       this.#loop = undefined;
+      this.#warmWhileWaiting();
       this.#host.changed();
     });
+  }
+
+  /** A chat that a command or a subagent is to wake goes on by itself, so its prompt cache is kept until then. */
+  #warmWhileWaiting() {
+    const { store } = this.#host;
+    const { conversationId } = store.requireSession();
+    const isWaiting = () => store.session()?.conversationId === conversationId && !!waitsFor(store.db, store.id);
+
+    if (isWaiting()) this.#warming = this.#fork(this.#keepWarm(conversationId, isWaiting));
   }
 
   /** Something here is broken, or the disk is. The run ends, rather than failing the same way for ever. */
@@ -185,6 +210,7 @@ export class Runner {
 
       if (compaction) inputs.endCompaction(compaction, 'cancelled');
       inputs.settle(running, 'cancelled');
+      this.#host.runEnded();
     });
 
     live.clear();
@@ -221,6 +247,7 @@ export class Runner {
         transcript.append(conversation, { kind: 'tool_result', call: ref, result: interruptedResult(asked.name) });
       if (compaction) inputs.endCompaction(compaction, 'failed', failure);
       inputs.settle(running, 'failed', failure);
+      this.#host.runEnded();
     });
 
     live.clear();
@@ -255,10 +282,10 @@ export class Runner {
 
     const work = calls.map(({ ref, asked }) => {
       const tool = tools.find(({ name }) => name === asked.name);
-      const cutOff = !this.#received.has(ref.entryId) && tool?.replay !== 'safe';
+      const isCutOff = !this.#received.has(ref.entryId) && tool?.replay !== 'safe';
       live.setCall({ ref, name: asked.name, arguments: asked.arguments });
 
-      return settled((signal) => this.#runCall(id, first, { ref, asked }, cutOff ? 'cut off' : tool, signal));
+      return settled((signal) => this.#runCall(id, first, { ref, asked, tool, isCutOff }, signal));
     });
 
     changed();
@@ -266,12 +293,12 @@ export class Runner {
     // Whatever ends the calls ends the warming with them.
     return Effect.raceFirst(
       Effect.all(work, { concurrency: 'unbounded', discard: true }),
-      Effect.andThen(this.#keepWarm(conversation), Effect.never),
+      Effect.andThen(this.#keepWarm(id), Effect.never),
     );
   }
 
-  /** Keeps the conversation's prompt cache alive for the next request, which the calls hold up. */
-  #keepWarm({ id }: Conversation): Effect.Effect<void> {
+  /** Keeps the conversation's prompt cache alive for the next request, for as long as `isWaiting` says that one comes. */
+  #keepWarm(id: number, isWaiting = () => true): Effect.Effect<void> {
     const { models, transcript } = this.#host;
     const request = this.#lastRequest;
 
@@ -286,6 +313,7 @@ export class Runner {
         return answer;
       },
       isCurrent: () => {
+        if (!isWaiting()) return false;
         const { provider, id: model, effort } = transcript.requireConversation(id).model;
 
         return (
@@ -298,8 +326,7 @@ export class Runner {
   async #runCall(
     conversationId: number,
     { operationId, runId }: Input,
-    { ref, asked }: OpenCall,
-    tool: Tool | 'cut off' | undefined,
+    { ref, asked, tool, isCutOff }: OpenCall & { tool: Tool | undefined; isCutOff: boolean },
     signal: AbortSignal,
   ) {
     const { transcript, live, trace, keepImages, changed, store } = this.#host;
@@ -311,10 +338,9 @@ export class Runner {
 
     trace.toolStarted(ref, asked.name, asked.arguments);
 
-    const result =
-      tool === 'cut off'
-        ? interruptedResult(asked.name)
-        : await keepImages(await runCall(tool, asked, { ref, conversationId, runId, operationId, signal, progress }));
+    const result = isCutOff
+      ? interruptedResult(asked.name, await tool?.cutOff?.(ref))
+      : await keepImages(await runCall(tool, asked, { ref, conversationId, runId, operationId, signal, progress }));
 
     trace.toolEnded(ref, result);
 
@@ -434,7 +460,7 @@ export class Runner {
       return Effect.void;
     }
 
-    trace.beginRun(conversation.model, first.text);
+    trace.beginRun(conversation.model, asRead(first));
 
     const context = {
       systemPrompt: this.#host.systemPrompt,
@@ -486,7 +512,10 @@ export class Runner {
     const calls = toolCalls(message);
     const isCut = message.stopReason === 'length';
     const isLast = calls.length === 0 || !(isCut || message.stopReason === 'toolUse');
-    const next = goOn(message, () => transcript.entries(conversation, { after: first.placedEntryId ?? 0 }));
+    const next = goOn(message, {
+      run: () => transcript.entries(conversation, { after: (first.placedEntryId ?? 1) - 1 }),
+      owesReport: thread(store.db, store.id)?.owesReport ?? false,
+    });
     const isFinal = next === 'give up' || (isLast && next === undefined);
 
     store.transaction(() => {
@@ -509,11 +538,16 @@ export class Runner {
         transcript.addUsage(message.usage);
       }
 
-      if (next === 'give up') return inputs.settle(inputs.running(conversation), 'failed', UNFINISHED);
-      if (next) return void transcript.append(conversation, { kind: 'notice', notice: next });
+      if (next && next !== 'give up') transcript.append(conversation, { kind: 'notice', notice: next });
       if (!isFinal) return;
-      inputs.settle(inputs.running(conversation), 'done');
-      inputs.placeNext(conversation);
+
+      if (next === 'give up') inputs.settle(inputs.running(conversation), 'failed', UNFINISHED);
+      else {
+        inputs.settle(inputs.running(conversation), 'done');
+        inputs.placeNext(conversation);
+      }
+
+      this.#host.runEnded();
     });
 
     if (isFinal && next === 'give up') return this.#ended('model_error', first, UNFINISHED);

@@ -9,6 +9,8 @@ import {
 
 import { sameRequest } from '../db/state.ts';
 import type { Input } from '../harness/inputs.ts';
+import { isPersons, type Sender } from '../harness/said.ts';
+import { type Delivery, take } from '../harness/threads.ts';
 import { type ApiFailure, failure, type Result, success } from '../lib/errors.ts';
 import { redactSecrets } from '../lib/redact.ts';
 import { runState } from './run-state.ts';
@@ -65,15 +67,13 @@ function refusal(host: SessionHost, conversation: number, { mode }: SubmitMessag
 
 type Admitted = { receipt: OperationReceipt; replay: boolean };
 
-/**
- * Takes a message in, as one write: it is saved whole or refused, and from then on the runner sees to it. `system` marks
- * one the server wrote rather than the person.
- */
+/** Takes a message in, as one write: it is saved whole or refused, and from then on the runner sees to it. */
 export function admitMessage(
   host: SessionHost,
   conversation: number,
   request: SubmitMessageRequest,
-  system: boolean,
+  sender: Sender,
+  delivery?: Delivery,
 ): Result<Admitted> {
   const { store, inputs, attachments } = host;
 
@@ -89,20 +89,25 @@ export function admitMessage(
     const images = attachments.markSent(request.attachments ?? []);
 
     if (!images) return failure('attachment_not_found');
+    // A stop can have taken it back since it was looked up.
+    if (delivery && !take(store.db, delivery)) return failure('operation_not_found');
     const { operationId, mode, text } = request;
 
     const input = inputs.add(conversation, {
       operationId,
       runId: RunId.parse(crypto.randomUUID()),
       mode,
-      system,
+      ...sender,
       text,
       attachments: images,
-      notice: store.takeNotice(),
+      hops: delivery?.hops,
     });
 
     if (inputs.running(conversation).length === 0) inputs.placeNext(conversation);
-    store.messageAdmitted({ operationId, title: sessionTitle(redactSecrets(text, host.secrets())), system });
+    store.messageAdmitted(
+      operationId,
+      isPersons(sender) ? sessionTitle(redactSecrets(text, host.secrets())) : undefined,
+    );
 
     return success({ receipt: receiptOf(host, input), replay: false });
   });

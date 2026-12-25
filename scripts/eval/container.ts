@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 
 import { quote } from '../../server/src/lib/text.ts';
-import { DNS, LABEL, NETWORK, TOOLS_IMAGE } from './names.ts';
+import { DNS, EXEC_IMAGE, LABEL, NETWORK, TOOLS_IMAGE } from './names.ts';
 import { IS_LINUX, removeFirewall, requireFirewall } from './network.ts';
 import { attempt, ROOT, sh, STATE } from './shell.ts';
 import { type ImageInfo, type Task, unusable } from './tasks.ts';
@@ -22,8 +22,10 @@ const lines = (output: string) => output.split('\n').filter((line) => line !== '
 /** Builds what every task's container is given: the tools, and the double as one file, since images have no packages. */
 export async function buildTools() {
   await mkdir(STATE, { recursive: true });
+  const build = ['docker', 'build', '--quiet', '--label', LABEL];
+  await sh([...build, '--target', 'cswe-exec', '--tag', EXEC_IMAGE, ROOT]);
   const recipe = Bun.file(join(import.meta.dirname, 'tools.Dockerfile')).stream();
-  await sh(['docker', 'build', '--quiet', '--label', LABEL, '--tag', TOOLS_IMAGE, '-'], { stdin: recipe });
+  await sh([...build, '--build-arg', `EXEC_IMAGE=${EXEC_IMAGE}`, '--tag', TOOLS_IMAGE, '-'], { stdin: recipe });
 
   const built = await Bun.build({
     entrypoints: [join(ROOT, 'server/test/support/sandbox.ts')],
@@ -191,8 +193,8 @@ export async function startBox({ task, workspaceId, port, token, scratch }: Star
   const env = [...own.filter((pair) => !pair.startsWith('PATH=')), `PATH=${path}`];
   const box = { name, url: `http://127.0.0.1:${port}`, token, workspaceId, workdir, env };
   await waitUntilHealthy(box);
-  // As the server's commands find them: an image's own Node wins, so it must be one that can run their supervisor.
-  await sh(['docker', 'exec', name, 'bash', '-lc', 'node --input-type=module -e "await 0" && git --version && rg -V']);
+  // As the server's commands find them.
+  await sh(['docker', 'exec', name, 'bash', '-lc', 'command -v cswe-exec && git --version && rg -V']);
 
   return box;
 }

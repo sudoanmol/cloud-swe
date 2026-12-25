@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { decode, type StateDb } from '../db/state.ts';
 import { logEvent } from '../lib/errors.ts';
 import { StoredAttachment } from './entries.ts';
+import { isFromPerson, type Said, Sender } from './said.ts';
 import type { Transcript } from './store.ts';
 
 const Attachments = z.array(StoredAttachment);
@@ -26,12 +27,9 @@ const Input = z.object({
   runId: RunId,
   mode: MessageMode,
   status: InputStatus,
-  // Written by the server, such as a question's answer, so it never goes back to the person's editor.
-  system: z.boolean(),
+  ...Sender.shape,
   text: z.string(),
   attachments: Attachments,
-  // Context the server put with it, an entry of its own just before the message.
-  notice: z.string().nullable(),
   placedEntryId: z.int().nullable(),
   retry: Retry,
   error: Failure.nullable(),
@@ -39,7 +37,11 @@ const Input = z.object({
 });
 
 export type Input = z.infer<typeof Input>;
-export type NewInput = Pick<Input, 'operationId' | 'runId' | 'mode' | 'system' | 'text' | 'attachments' | 'notice'>;
+export type NewInput = Said &
+  Pick<Input, 'operationId' | 'runId' | 'mode' | 'attachments'> & {
+    /** How many steps another chat's message is from a person's. */
+    hops?: number;
+  };
 
 export type Compaction = {
   id: number;
@@ -56,10 +58,9 @@ type InputRow = {
   run_id: string;
   mode: string;
   status: string;
-  system: number;
+  sender_json: string;
   text: string;
   attachments_json: string;
-  notice: string | null;
   placed_entry_id: number | null;
   retry_count: number;
   retry_at: string | null;
@@ -75,10 +76,9 @@ const inputOf = (row: InputRow): Input =>
     runId: row.run_id,
     mode: row.mode,
     status: row.status,
-    system: row.system === 1,
+    ...decode(Sender, row.sender_json),
     text: row.text,
     attachments: decode(Attachments, row.attachments_json),
-    notice: row.notice,
     placedEntryId: row.placed_entry_id,
     retry: { count: row.retry_count, at: row.retry_at },
     error: row.error_json === null ? null : decode(Failure, row.error_json),
@@ -134,6 +134,11 @@ export class Inputs {
     return this.#select("conversation_id = ? AND status = 'queued' ORDER BY id", conversation);
   }
 
+  /** Whether something the person sent waits to join the run. */
+  hasSteer(conversation: number): boolean {
+    return this.queued(conversation).some((input) => input.mode === 'steer' && isFromPerson(input));
+  }
+
   /** The message placed last, which belongs to the newest run. Messages are not always placed in the order sent. */
   lastPlaced(conversation: number): Input | undefined {
     return this.#select(
@@ -146,8 +151,8 @@ export class Inputs {
   add(conversation: number, input: NewInput): Input {
     const { lastInsertRowid } = this.#db.sql
       .query(
-        `INSERT INTO inputs (session_id, conversation_id, operation_id, run_id, mode, status, system, text,
-           attachments_json, notice, created_at)
+        `INSERT INTO inputs (session_id, conversation_id, operation_id, run_id, mode, status, sender_json, text,
+           attachments_json, hop_count, created_at)
          VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
       )
       .run(
@@ -156,10 +161,10 @@ export class Inputs {
         input.operationId,
         input.runId,
         input.mode,
-        input.system,
+        JSON.stringify(Sender.parse(input)),
         input.text,
         JSON.stringify(Attachments.parse(input.attachments)),
-        input.notice,
+        input.hops ?? 0,
         new Date().toISOString(),
       );
 
@@ -171,15 +176,10 @@ export class Inputs {
 
   /** Puts a waiting message into the transcript, as part of the run going on or the first of one. */
   place(input: Input, steered: boolean) {
-    const { conversationId, text, attachments, notice, system, operationId } = input;
-
     this.#db.transaction(() => {
-      if (notice !== null)
-        this.#transcript.append(conversationId, { kind: 'notice', notice: { text: notice, source: 'server' } });
-
-      const { id } = this.#transcript.append(conversationId, {
+      const { id } = this.#transcript.append(input.conversationId, {
         kind: 'user',
-        user: { text, attachments, steered, ...(!system && { operationId }) },
+        user: { ...input, steered },
       });
 
       this.#db.sql.query("UPDATE inputs SET status = 'running', placed_entry_id = ? WHERE id = ?").run(id, input.id);

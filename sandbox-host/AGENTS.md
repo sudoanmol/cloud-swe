@@ -2,13 +2,13 @@
 
 For `sandbox-host/`: a server of our own that runs each sandbox in a VM. The root [`AGENTS.md`](../AGENTS.md) applies too. Setting one up and looking after it: [`deploy/README.md`](deploy/README.md).
 
-| Path      | Holds                                                                                                                                 |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `host/`   | `cswe-host`, in Go: the API, the database, sleep and wake, memory, the proxy that adds secret headers                                 |
-| `guest/`  | `cswe-exec`, in Rust: the program inside each VM that runs commands and moves files. Its protocol is at the top of `src/serve/mod.rs` |
-| `image/`  | What is installed in a sandbox, and the kernel                                                                                        |
-| `deploy/` | The installer, the systemd units, the firewall                                                                                        |
-| `test/`   | `torture.py`, which tries to lose work on a test server, and `checker.py`, which notices                                              |
+| Path      | Holds                                                                                                                                                                                                              |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `host/`   | `cswe-host`, in Go: the API, the database, sleep and wake, memory, the proxy that adds secret headers                                                                                                              |
+| `guest/`  | `cswe-exec`, in Rust: `serve` answers the host inside each VM, `supervise` runs one command of the agent's in any sandbox, also E2B's. Their protocols are at the top of `src/serve/mod.rs` and `src/supervise.rs` |
+| `image/`  | What is installed in a sandbox, and the kernel                                                                                                                                                                     |
+| `deploy/` | The installer, the systemd units, the firewall                                                                                                                                                                     |
+| `test/`   | `torture.py`, which tries to lose work on a test server, and `checker.py`, which notices                                                                                                                           |
 
 The app server's client is `server/src/sandboxes/vm.ts`. [`specs/SandboxHost.tla`](../specs/SandboxHost.tla) models `host.go`, `sleep.go`, `wake`, `recover.go`, `room.go` and `store.go`.
 

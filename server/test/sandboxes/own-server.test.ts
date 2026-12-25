@@ -3,11 +3,13 @@ import test from 'node:test';
 
 import { CreateSessionResponse } from '@cloud-swe/protocol';
 
-import { setNetworkSecret } from '../../src/environments/environments.ts';
+import { putEnvironment, setNetworkSecret, setVariable } from '../../src/environments/environments.ts';
 import { readWorkspace } from '../../src/sandboxes/store.ts';
-import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
-import { model, refusal, runEnded, waitFor } from '../support/rig.ts';
-import { sandboxFile } from '../support/sandbox-reader.ts';
+import { lifecycleRig, type Rig, type SandboxRequest } from '../support/lifecycle-rig.ts';
+import { modelAnswer } from '../support/model-answer.ts';
+import { isSubagents, toolResults } from '../support/provider-request.ts';
+import { call, model, refusal, runEnded, waitFor } from '../support/rig.ts';
+import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
 import { vmDouble } from '../support/vm-double.ts';
 
 const FAST = { ROOM_RETRY_MS: '50', SANDBOX_STATE_CACHE_MS: '50' };
@@ -144,9 +146,11 @@ test('a restart, a second message and a deleted chat leave no place in line stuc
   vm.room = 1;
   const busy = await rig.create();
   const [deleted, waiting] = [await rig.begin(), await rig.begin()];
+  const runs = new Map<string, string>();
 
   for (const { id } of [deleted, waiting]) {
-    await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo once >> made')));
+    const { runId } = await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo once >> made')));
+    runs.set(id, runId);
     await waits(rig, id);
   }
 
@@ -154,7 +158,9 @@ test('a restart, a second message and a deleted chat leave no place in line stuc
   await rig.restart();
   for (const { id } of [deleted, waiting]) await waits(rig, id);
 
-  // The way a chat is deleted: it was archived long enough ago, and the sweep finds it.
+  // The way a chat is deleted: it was stopped, archived long enough ago, and the sweep finds it.
+  await rig.cancelled(await rig.cancel(deleted.id, runs.get(deleted.id)!));
+  await waitFor(() => rig.session(deleted.id), runEnded);
   await rig.retire(deleted.id);
   await rig.services().sweep();
   assert.equal((await rig.api(`/v1/sessions/${deleted.id}`)).status, 404);
@@ -369,6 +375,26 @@ test('a sandbox that fell asleep a moment ago is woken before a command goes to 
   assert.equal((await sandbox.exec('echo here', 5000)).stdout, 'here\n');
 });
 
+test("a subagent wakes its parent's sandbox, also when it was seen awake a moment ago", async () => {
+  await using server = await ownServer({ SANDBOX_STATE_CACHE_MS: '60000' });
+  const { rig, vm } = server;
+  const { id, workspace } = await rig.create();
+  await rig.run(id, 'go', rig.bash('echo "not committed" > draft'));
+  await rig.run(
+    id,
+    'look',
+    call('delegate_task', { title: 'Look around', task: 'Look', isolation: 'shared', wait: true }),
+  );
+  const child = (await rig.list()).sessions.find(({ title }) => title === 'Look around');
+  assert.ok(child);
+
+  vm.wakeMs = 500;
+  vm.sleep(workspace.id);
+  await rig.run(child.id, 'read it', call('read', { path: 'draft' }));
+  assert.match(rig.lastOutput() ?? '', /not committed/);
+  assert.equal((await rig.session(child.id)).workspace.id, workspace.id);
+});
+
 test('a sandbox that still starts when its create is answered is waited for', async () => {
   await using server = await ownServer();
   const { rig, vm } = server;
@@ -382,6 +408,479 @@ test('a sandbox that still starts when its create is answered is waited for', as
   vm.boot();
   assert.equal((await rig.settled(id)).run.kind, 'completed');
   assert.equal(await sandboxFile(workspace.id, 'made'), 'ready\n');
+});
+
+const HELLO = 'https://github.com/octo/hello';
+const delegate = (title: string) => call('delegate_task', { title, task: 'Work', isolation: 'sandbox', wait: true });
+
+/** The newest subagent with this title. */
+const titled = async (rig: Rig, title: string) => {
+  const found = (await rig.list()).sessions.find((one) => one.title === title);
+  assert.ok(found, `no session "${title}"`);
+
+  return rig.session(found.id);
+};
+
+/**
+ * A chat in the middle of a merge, with every kind of file: committed, changed, staged, deleted, untracked and ignored.
+ * It has a stash, a second clone with a change, and a branch of its own beside.
+ */
+async function midMerge(rig: Rig, environment?: string) {
+  const { id, workspace } = await rig.create(environment);
+  const shell = async (sandbox: string, script: string) => {
+    const { code, output } = await sandboxRun(sandbox, `cd hello && ${script}`);
+    assert.equal(code, 0, output);
+
+    return output.trim();
+  };
+
+  await rig.run(
+    id,
+    'Set it up',
+    rig.bash(`set -e
+      git config --global user.name A && git config --global user.email a@example.test
+      git init -q -b main other && (cd other && echo one > file && git add . && git commit -qm other && echo two > file)
+      git init -q -b main hello && cd hello
+      echo node_modules > .gitignore; echo old > changed; echo old > staged; echo old > deleted; echo old > both
+      git add . && git commit -qm first
+      git switch -qc feat/other && echo theirs > both && git commit -qam elsewhere && git switch -q main
+      echo stashed > changed && git stash -q
+      echo ours > both && git commit -qam ours && ! git merge -q feat/other 2>/dev/null
+      mkdir node_modules && echo installed > node_modules/package
+      echo new > changed; echo new > staged && git add staged; rm deleted; echo new > untracked`),
+  );
+  assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
+  const repos = [
+    { url: HELLO, path: 'hello' },
+    { url: 'https://github.com/octo/other', path: 'other' },
+  ];
+  rig.store(id).saveRepos({ baseUrl: HELLO, repos });
+
+  return {
+    id,
+    sandbox: workspace.id,
+    shell,
+    /** Everything Git and the disk have in the chat's own clone. */
+    whole: () =>
+      shell(
+        workspace.id,
+        'sha256sum .git/index; export GIT_OPTIONAL_LOCKS=0; git status --porcelain; git rev-parse HEAD MERGE_HEAD stash@{0}; git ls-files -s; git branch --list main "feat/*"; grep -d skip "" *',
+      ),
+  };
+}
+
+// What a subagent begins with: the last commit, the ignored files, and the other clone with its change.
+const BEGINS = 'git status --porcelain; cat changed staged deleted both node_modules/package; ls; cat ../other/file';
+const BEGUN = 'old\nold\nold\nours\ninstalled\nboth\nchanged\ndeleted\nnode_modules\nstaged\ntwo';
+const LEFT_OUT = /these changes of yours aren't there: both, changed, deleted, staged, untracked\.$/;
+
+test("a subagent on our own server gets a copy at its parent's last commit, whose own files stay as they are", async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { db } = rig.services();
+  putEnvironment(db, 'dev');
+  setVariable(db, 'dev', 'GH_TOKEN', 'planted-token-that-can-push', { kind: 'client' });
+  const { id, sandbox, shell, whole } = await midMerge(rig, 'dev');
+  await shell(sandbox, 'touch -d 2020-01-01 .gitignore && touch .git/index.lock ../other/.git/index.lock');
+  const before = await whole();
+  await rig.run(id, 'Go', delegate('Fix it'));
+  assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
+  assert.match(rig.lastOutput(), LEFT_OUT);
+  assert.doesNotMatch(rig.lastOutput(), /worktree/);
+  assert.equal(await whole(), before);
+  await shell(sandbox, 'rm .git/index.lock ../other/.git/index.lock');
+
+  const child = await titled(rig, 'Fix it');
+  const copy = child.workspace.id;
+  assert.deepEqual([...vm.boxes.keys()].sort(), [sandbox, copy].sort());
+  assert.ok(rig.bodies.some((body) => body.includes("what it had not committed isn't there")));
+  // It has run no command yet, which would bring it variables of its own.
+  assert.match(await shell(sandbox, 'cat ../.cloud-swe/env.json'), /planted-token/);
+  assert.equal(await shell(copy, 'grep -rl planted-token ../.cloud-swe || true'), '');
+  assert.equal(await shell(copy, BEGINS), BEGUN);
+  assert.match(await shell(copy, 'git branch --show-current'), /^subagent\/fix-it-/);
+  assert.equal(
+    await shell(copy, 'git log --format=%s; ls .git ../other/.git | grep -E "MERGE|lock" || true'),
+    'ours\nfirst',
+    'no merge goes on',
+  );
+
+  const pull = async () => {
+    await rig.run(id, 'Go', call('pull_subagent_commits', { session: child.id }));
+    assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
+
+    return rig.lastOutput();
+  };
+
+  // Not even the branch that is checked out counts as its work.
+  assert.match(await pull(), /has committed nothing new/);
+  await rig.run(child.id, 'Go', rig.bash('cd hello && echo fixed >> deleted && git commit -qam fixed'));
+  const first = await pull();
+  assert.match(first, / fixed\n/);
+  assert.doesNotMatch(first, /other branches/);
+  await waitFor(() => vm.boxes.get(copy)?.state === 'stopped', Boolean);
+  assert.equal(await whole(), before);
+
+  await shell(sandbox, 'git checkout -q HEAD deleted && git add -A && git commit -qm mine');
+  await shell(sandbox, 'git merge -q --no-edit $(git branch --list "subagent/*" --format="%(refname:short)")');
+  assert.equal(await shell(sandbox, 'cat changed deleted untracked'), 'new\nold\nfixed\nnew');
+});
+
+test('a subagent starts also when nobody can say what it lacks, and a changed submodule stops nothing', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id, sandbox, shell } = await midMerge(rig);
+  await shell(
+    sandbox,
+    `git add -A && git commit -qm mine && git -c protocol.file.allow=always submodule --quiet add "$PWD/../other" sub
+      git commit -qm sub && cd sub && git commit -q --allow-empty -m newer && echo x > x`,
+  );
+  rig.setIntercept((request) =>
+    request.body.includes('git clean -nd') ? new Response('from a proxy', { status: 502 }) : vm.intercept(request),
+  );
+  await rig.run(id, 'Go', delegate('Fix it'));
+  assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
+  assert.match(rig.lastOutput(), /could not be checked\.$/);
+  assert.doesNotMatch(rig.lastOutput(), /worktree/);
+  const child = await titled(rig, 'Fix it');
+  await rig.run(child.id, 'Go', rig.bash('cd hello && git commit -q --allow-empty -m fixed'));
+  await rig.run(id, 'Go', call('pull_subagent_commits', { session: child.id }));
+  assert.match(rig.lastOutput(), / fixed$/m);
+
+  // Its files are in the copy, so they aren't missing there.
+  rig.setIntercept(vm.intercept);
+  await rig.run(id, 'Go', delegate('Again'));
+  assert.doesNotMatch(rig.lastOutput(), /last commit/);
+});
+
+test('a copy begins on its own branch at the last commit, whatever Git was in the middle of', async () => {
+  await using server = await ownServer();
+  const { rig } = server;
+  const { id, sandbox, shell } = await midMerge(rig);
+  await shell(sandbox, 'git add -A && git commit -qm mine && git format-patch -1 --stdout feat/other > ../patch');
+
+  for (const [start, end] of [
+    ['! git rebase -q feat/other', 'git rebase --abort'],
+    ['! git rebase -q --apply feat/other', 'git rebase --abort'],
+    ['! git am -q ../patch', 'git am --abort'],
+    ['! git cherry-pick feat/other', 'git cherry-pick --abort'],
+    ['! git revert --no-edit HEAD^1', 'git revert --abort'],
+    ['git bisect start HEAD HEAD^1^', 'git bisect reset'],
+  ] as const) {
+    await shell(sandbox, `${start} >/dev/null 2>&1`);
+    const [status, commit] = [await shell(sandbox, 'git status'), await shell(sandbox, 'git rev-parse HEAD')];
+    await rig.run(id, 'Go', delegate(start));
+    assert.doesNotMatch(rig.lastOutput(), /worktree/, start);
+    const copy = (await titled(rig, start)).workspace.id;
+    assert.equal(await shell(copy, 'git rev-parse HEAD'), commit, start);
+    assert.match(
+      await shell(copy, 'git status'),
+      /^On branch subagent\/\S+\nnothing to commit, working tree clean$/,
+      start,
+    );
+    assert.equal(await shell(sandbox, 'git status'), status, start);
+    await shell(sandbox, `${end} 2>&1`);
+  }
+});
+
+test('a copy is found again when the server died before its chat was written', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id, sandbox } = await midMerge(rig);
+  let isDying = true;
+  let isPacked = false;
+
+  rig.setIntercept((request) => {
+    const isBundle = decodeURIComponent(request.search).includes('packed-');
+    if (!isDying || (!isBundle && request.method !== 'DELETE')) return vm.intercept(request);
+    isPacked ||= isBundle;
+
+    // Nothing tidies up after a server that is killed.
+    return isBundle ? new Promise(() => {}) : new Response('from a proxy', { status: 502 });
+  });
+  await rig.accepted(await rig.send(id, 'Go', undefined, delegate('Fix it')));
+  await waitFor(() => isPacked, Boolean);
+
+  await rig.restart(async () => {
+    isDying = false;
+  });
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
+  assert.match(rig.lastOutput(), LEFT_OUT);
+  const child = await titled(rig, 'Fix it');
+  assert.deepEqual([...vm.boxes.keys()].sort(), [sandbox, child.workspace.id].sort());
+
+  await rig.run(child.id, 'Go', rig.bash('cd hello && echo fixed >> changed && git commit -qam fixed'));
+  await rig.run(id, 'Go', call('pull_subagent_commits', { session: child.id }));
+  assert.match(rig.lastOutput(), / fixed\n 1 file changed/);
+});
+
+test("a subagent's sandbox sleeps once its work was taken, never while it works, and wakes in the middle of it", async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id, sandbox } = await midMerge(rig);
+  const renewed: string[] = [];
+
+  rig.setIntercept((request) => {
+    if (request.path.endsWith('/renew') && !request.path.includes(sandbox)) renewed.push(request.body);
+
+    return vm.intercept(request);
+  });
+  await rig.run(id, 'Go', delegate('Fix it'));
+  await waitFor(() => renewed.at(-1)?.includes('"idleSeconds":60'), Boolean);
+  const child = await titled(rig, 'Fix it');
+  const pull = call('pull_subagent_commits', { session: child.id });
+
+  await rig.accepted(await rig.send(child.id, 'Go', undefined, rig.bash('sleep 2; echo slept')));
+  await waitFor(() => vm.commands.some((command) => command.includes('sleep 2')), Boolean);
+  await rig.run(id, 'Go', pull);
+  assert.equal(vm.boxes.get(child.workspace.id)?.state, 'running');
+  assert.equal((await rig.settled(child.id)).run.kind, 'completed');
+
+  vm.sleepMs = 1000;
+  await rig.run(id, 'Go', pull);
+  assert.equal(vm.boxes.get(child.workspace.id)?.state, 'running', 'it still falls asleep');
+  await rig.run(child.id, 'Go', rig.bash('echo awake'));
+  assert.equal(rig.lastOutput(), 'awake\n');
+});
+
+test('a sandbox of its own needs a base repository', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id } = await rig.create();
+  await rig.run(id, 'Go', delegate('Nothing to take'));
+  assert.equal(rig.lastResult()?.isError, true);
+  assert.match(rig.lastOutput(), /needs a base repository/);
+  assert.deepEqual([vm.boxes.size, (await rig.list()).sessions.length], [1, 1]);
+});
+
+/** Every way in which there certainly is no sandbox for a subagent. */
+const NONE = {
+  'there is no memory for one': [
+    /because no sandbox of its own could be started: the sandbox server has no memory for one now\./,
+    ({ vm }) => void (vm.room = 1),
+  ],
+  'the copy is refused': [
+    /because no sandbox of its own could be started: a copy of yours could not be made\./,
+    ({ rig, vm }) =>
+      rig.setIntercept((request) =>
+        request.path.endsWith('/copies')
+          ? Response.json({ error: 'disk_full' }, { status: 507 })
+          : vm.intercept(request),
+      ),
+  ],
+  'the answer is lost and the copy is deleted': [
+    /because no sandbox of its own could be started: a copy of yours could not be made\./,
+    ({ rig, vm }) =>
+      rig.setIntercept(async (request) => {
+        const answer = await vm.intercept(request);
+
+        return request.path.endsWith('/copies') ? new Response('from a proxy', { status: 504 }) : answer;
+      }),
+  ],
+  'the copy cannot be set up': [
+    /because no sandbox of its own could be started: The copy of hello could not be put on the branch/,
+    // A file where Git wants to put the copied branches.
+    ({ shell, sandbox }) =>
+      shell(sandbox, 'mkdir -p .git/refs/cloud-swe && touch .git/refs/cloud-swe/copied').then(() => undefined),
+  ],
+  'what GitHub does not have is too large': [
+    /because no sandbox of its own could be started: The commits in hello [^]* too much to hand over\./,
+    ({ shell, sandbox }) =>
+      shell(sandbox, 'head -c 68000000 /dev/urandom > large && git add -A && git commit -qm large').then(
+        () => undefined,
+      ),
+  ],
+} satisfies Record<
+  string,
+  [
+    RegExp,
+    (it: Awaited<ReturnType<typeof ownServer>> & Awaited<ReturnType<typeof midMerge>>) => void | Promise<undefined>,
+  ]
+>;
+
+for (const [cause, [told, arrange]] of Object.entries(NONE)) {
+  test(`a subagent works in a worktree in its parent's sandbox when ${cause}`, async () => {
+    await using server = await ownServer({ ROOM_WAIT_MS: '60000' });
+    const { rig, vm } = server;
+    const own = await midMerge(rig);
+    const { id, sandbox, shell, whole } = own;
+    await arrange({ ...server, ...own });
+    const before = await whole();
+    await rig.run(id, 'Go', delegate('Fix it'));
+    assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
+    assert.match(rig.lastOutput(), told);
+    assert.match(rig.lastOutput(), /from its worktree `~\/hello-fix-it-/);
+    assert.deepEqual([...vm.boxes.keys()], [sandbox]);
+    assert.equal(vm.asked.filter((one) => one !== sandbox).length <= 1, true, 'it is asked for once');
+
+    const child = await titled(rig, 'Fix it');
+    assert.equal(child.workspace.id, sandbox);
+    assert.equal((await rig.list()).sessions.length, 2);
+    const { path } = rig.store(child.id).requireSession().worktree ?? {};
+    const isLarge = cause.includes('large');
+    if (!isLarge) assert.match(rig.lastOutput(), LEFT_OUT);
+    const begins = `cd ../${path} && ${isLarge ? 'git status --porcelain; cat node_modules/package' : BEGINS}`;
+    assert.equal(await shell(sandbox, begins), isLarge ? 'installed' : BEGUN);
+    assert.equal(await whole(), before);
+  });
+}
+
+test('when nobody knows whether a copy was made, nothing is started, and the agent is told', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id, sandbox, shell } = await midMerge(rig);
+
+  rig.setIntercept(async (request) => {
+    if (request.method === 'DELETE') return new Response('from a proxy', { status: 502 });
+    const answer = await vm.intercept(request);
+
+    return request.path.endsWith('/copies') ? new Response('from a proxy', { status: 504 }) : answer;
+  });
+  await rig.run(id, 'Go', delegate('Lost'));
+  assert.equal(rig.lastResult()?.isError, true);
+  assert.match(rig.lastOutput(), /Nobody knows whether the subagent's sandbox was made/);
+  assert.equal((await rig.list()).sessions.length, 1);
+  assert.equal(await shell(sandbox, 'ls -d ../hello-* 2>/dev/null || true'), '');
+});
+
+test('a subagent that can work nowhere is refused with both reasons, and leaves nothing', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id, sandbox, shell } = await midMerge(rig);
+  vm.room = 1;
+  await shell(sandbox, 'mv .git ../git && git init -q');
+  await rig.run(id, 'Go', delegate('Nowhere'));
+  assert.equal(rig.lastResult()?.isError, true);
+  assert.match(rig.lastOutput(), /no memory for one now\. Nor can it work in yours\.[^]*has no commit yet/);
+  assert.deepEqual([vm.boxes.size, (await rig.list()).sessions.length], [1, 1]);
+});
+
+test('a subagent whose worktree was being copied when the server stopped gets that one, though there is room now', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id, sandbox, shell } = await midMerge(rig);
+  vm.room = 1;
+  // The copy waits for this lock.
+  await rig.run(
+    id,
+    'Hold it',
+    rig.bash('cd hello && (exec 9<.git; flock 9; touch ../held; sleep 6) >/dev/null 2>&1 &'),
+  );
+  await waitFor(() => sandboxFile(sandbox, 'held').then((held) => held !== undefined), Boolean);
+  await rig.accepted(await rig.send(id, 'Go', undefined, delegate('Fix it')));
+  await waitFor(() => vm.commands.some((command) => command.includes('worktree')), Boolean);
+  await rig.restart();
+  vm.room = Infinity;
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
+  assert.match(rig.lastOutput(), /works in a worktree in your sandbox/);
+  assert.deepEqual([...vm.boxes.keys()], [sandbox]);
+  assert.equal(await shell(sandbox, 'ls -d ../hello-* | wc -l'), '1');
+  assert.equal((await rig.list()).sessions.length, 2);
+});
+
+test('a restart while a subagent works in a worktree instead does not hide that from its parent', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id } = await midMerge(rig);
+  vm.room = 1;
+  let isDone = false;
+  rig.setAnswer((body) =>
+    modelAnswer(
+      model.id,
+      isSubagents(body) && !isDone
+        ? [rig.bash('sleep 1')]
+        : toolResults(body).length > 1 || isSubagents(body)
+          ? []
+          : [delegate('Fix it')],
+    ),
+  );
+  await rig.accepted(await rig.submit(id, { text: 'Go' }));
+  await waitFor(async () => (await rig.list()).sessions.length === 2, Boolean);
+  await rig.restart();
+  isDone = true;
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
+  assert.match(
+    rig.lastOutput(),
+    /It works in a worktree in your sandbox, because no sandbox of its own could be started\.\n/,
+  );
+});
+
+test('at most 4 subagents work in worktrees, also when they were to have sandboxes of their own', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id } = await midMerge(rig);
+  vm.room = 1;
+  // They go on for long.
+  rig.setAnswer((body) => {
+    if (isSubagents(body)) return modelAnswer(model.id, [rig.bash('sleep 60')]);
+    const made = toolResults(body).filter(({ output }) => output.includes('is working on it')).length;
+    const isRefused = toolResults(body).some(({ output }) => output.includes('subagents are at work'));
+
+    return modelAnswer(
+      model.id,
+      isRefused ? [] : [call('delegate_task', { title: `Number ${made}`, task: 'Work', isolation: 'sandbox' })],
+    );
+  });
+  await rig.accepted(await rig.submit(id, { text: 'Go' }));
+  const body = await waitFor(() => rig.bodies.find((one) => one.includes('subagents are at work')));
+  assert.match(
+    toolResults(body).at(-1)?.output ?? '',
+    /no memory for one now\. Nor can it work in yours\. 4 subagents/,
+  );
+  assert.equal((await rig.list()).sessions.length, 5);
+});
+
+for (const [when, isIt] of [
+  ['made', ({ path }: SandboxRequest) => path.endsWith('/copies')],
+  ['set up', ({ body }: SandboxRequest) => body.includes('--no-track -B')],
+] as const) {
+  test(`stopping a chat while a copy is ${when} for it leaves no chat and no sandbox`, async () => {
+    await using server = await ownServer();
+    const { rig, vm } = server;
+    const { id, sandbox } = await midMerge(rig);
+    const [done, heard] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+
+    // The sandbox server has done it, and the app server hasn't heard.
+    rig.setIntercept(async (request) => {
+      const answer = await vm.intercept(request);
+
+      if (isIt(request)) {
+        done.resolve();
+        await heard.promise;
+      }
+
+      return answer;
+    });
+
+    const { runId } = await rig.accepted(await rig.send(id, 'Go', undefined, delegate('Stopped')));
+    await done.promise;
+    assert.equal(vm.boxes.size, 2);
+    await rig.cancelled(await rig.cancel(id, runId));
+    assert.equal((await rig.settled(id)).run.kind, 'cancelled');
+    heard.resolve();
+    await waitFor(() => vm.boxes.size === 1, Boolean);
+    assert.deepEqual([...vm.boxes.keys()], [sandbox]);
+    assert.equal((await rig.list()).sessions.length, 1);
+  });
+}
+
+test('a copy whose chat can no longer be made is deleted', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  await rig.api('/v1/environments/dev', {}, 'PUT');
+  const { id, sandbox } = await midMerge(rig, 'dev');
+
+  rig.setIntercept((request) => {
+    if (request.body.includes('--no-track -B'))
+      rig.services().db.sql.query("DELETE FROM environments WHERE name = 'dev'").run();
+
+    return vm.intercept(request);
+  });
+  await rig.run(id, 'Go', delegate('Too late'));
+  assert.equal(rig.lastResult()?.isError, true);
+  assert.equal(vm.asked.length, 2, "the chat's own, and the copy");
+  assert.deepEqual([...vm.boxes.keys()], [sandbox]);
+  assert.equal((await rig.list()).sessions.length, 1);
 });
 
 test('a new sandbox that our server deleted before anybody used it is replaced, and so is its replacement', async () => {

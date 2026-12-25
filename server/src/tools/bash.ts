@@ -1,11 +1,25 @@
-import { runCommand } from '../commands/run.ts';
-import { bashParameters, shellInput } from '../commands/shell-input.ts';
+import { z } from 'zod';
+
+import { type CommandEnd, runCommand } from '../commands/run.ts';
+import { commandParameters, MAX_WAIT_SECONDS, shellPlan } from '../commands/shell-input.ts';
 import { commandPrefix, type ShellProgress } from '../commands/supervisor.ts';
 import type { Diagnostic } from '../harness/entries.ts';
 import { keepLines, OUTPUT_LIMITS, truncated } from '../harness/output.ts';
-import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
+import type { ToolHost } from '../harness/tool-host.ts';
 import { defineTool } from '../harness/tools.ts';
 import { toolDescriptions } from '../prompts/index.ts';
+
+// How long a call waits for its command, unless it says otherwise.
+const WAIT_SECONDS = 120;
+
+const bashParameters = commandParameters.extend({
+  wait: z
+    .int()
+    .min(1)
+    .max(MAX_WAIT_SECONDS)
+    .default(WAIT_SECONDS)
+    .describe('Seconds to wait before the command goes on in the background, for one you know is slow'),
+});
 
 /** The end of a command's output, and what the model is told of the rest, which is in a file in the sandbox. */
 function shown({ identity, output, outputBytes, outputNewlines }: ShellProgress) {
@@ -34,8 +48,18 @@ const detailsOf = ({ identity, kind, outputBytes }: ShellProgress) => ({
 
 const error = (message: string, code?: string): Diagnostic => ({ severity: 'error', ...(code && { code }), message });
 
+/** What the model is told of a command that goes on without its call. */
+const goesOn = (id: string): Diagnostic => ({
+  severity: 'info',
+  code: 'still_running',
+  message: `The command is still running, and goes on as background command ${id}. Don't start it again. You are woken when it ends, so go on with something else, or end your turn if there is nothing else to do.`,
+});
+
 /** Why the result is an error, or undefined for a command that did what it was asked. */
-function problem(progress: Extract<ShellProgress, { kind: 'exited' }>, timeout: number | undefined) {
+function problem({ progress, handedOver, failure }: CommandEnd, timeout: number | undefined) {
+  if (failure !== undefined) return error(failure);
+  if (handedOver !== undefined) return undefined;
+
   switch (progress.termination) {
     case 'timeout':
       return error(`Command timed out after ${timeout} seconds`);
@@ -54,17 +78,19 @@ export const bashTool = (host: ToolHost) =>
     // The call that runs again finds the job it started; it never sends the command a second time.
     replay: 'safe',
     async execute(args, call) {
-      const sandbox = await toolWorkspace(host, call.signal);
-      const input = shellInput(args, await sandbox.root());
       const warnings: Diagnostic[] = [];
 
-      const { progress, failure } = await runCommand(host, sandbox, input, call, {
+      const end = await runCommand(host, () => shellPlan(host, args, call), call, {
+        // A script gets the end: what it leaves behind is stopped with it.
+        ...(!call.inScript && { waitMs: args.wait * 1000 }),
         warn: (diagnostic) => warnings.push(diagnostic),
         onProgress: (seen) => call.progress({ output: keepLines(seen.output, 'tail').text, details: detailsOf(seen) }),
       });
 
+      const { progress, handedOver } = end;
+
       const { text, path, diagnostics } = progress ? shown(progress) : { text: '', diagnostics: [] };
-      const wrong = failure === undefined ? problem(progress, args.timeout) : error(failure);
+      const wrong = problem(end, args.timeout);
 
       return {
         output: text,
@@ -78,7 +104,12 @@ export const bashTool = (host: ToolHost) =>
             exitCode: progress.exitCode,
           },
         }),
-        diagnostics: [...warnings, ...diagnostics, ...(wrong ? [wrong] : [])],
+        diagnostics: [
+          ...warnings,
+          ...diagnostics,
+          ...(handedOver !== undefined ? [goesOn(handedOver)] : []),
+          ...(wrong ? [wrong] : []),
+        ],
       };
     },
   });

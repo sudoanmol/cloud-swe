@@ -37,3 +37,6 @@ export function toolResults(body: string) {
     );
   });
 }
+
+/** Whether a request to the model is a subagent's: its task tells it so. */
+export const isSubagents = (body: string) => body.includes('You are a subagent: you work for the agent that made you');

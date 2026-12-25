@@ -4,8 +4,10 @@ import test from 'node:test';
 import type { ModelProvider } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
+import { threadTools } from '../../src/harness/orchestrator.ts';
 import { defineTool } from '../../src/harness/tools.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
+import { noThreads } from '../support/fakes.ts';
 import { realPng } from '../support/images.ts';
 import { providers, type Said } from '../support/providers.ts';
 import { call } from '../support/rig.ts';
@@ -53,7 +55,9 @@ async function chat(script: Said[], keys: readonly ModelProvider[] = ['anthropic
     Promise.reject(new Error('This chat has no attachments')),
   );
 
-  const runner = await runnerRig([look], { models });
+  const tools = [look];
+  const runner = await runnerRig(tools, { models });
+  tools.push(...threadTools({ ...runner, threads: noThreads }));
 
   const rig = {
     ...runner,
@@ -75,6 +79,7 @@ async function chat(script: Said[], keys: readonly ModelProvider[] = ['anthropic
   return rig;
 }
 
+const lookUp = (search: string) => call('thread_read', { search });
 const look = (at: string, more: { next?: ModelProvider; notes?: string } = {}) => call('look', { at, ...more });
 
 test('a chat moves between Claude, Gemini and GPT and keeps its calls, results, pictures and summary', async () => {
@@ -88,8 +93,10 @@ test('a chat moves between Claude, Gemini and GPT and keeps its calls, results, 
     { thinking: 'Claude thinks again', calls: [look('five')] },
     { text: 'Claude is done again' },
     { text: 'The summary' },
-    { calls: [look('six')] },
+    { calls: [look('six'), lookUp('saw three')] },
     { text: 'All done' },
+    { calls: [lookUp('saw two')] },
+    { text: 'Found it' },
   ]);
 
   assert.equal((await rig.ask(`First ${words(40_000)}`))?.status, 'done');
@@ -119,7 +126,14 @@ test('a chat moves between Claude, Gemini and GPT and keeps its calls, results, 
   rig.inputs.startCompaction(rig.conversationId, 'manual');
   assert.equal((await rig.ask('After the summary'))?.status, 'done', rig.refused.join());
   assert.match(rig.asked.at(-1)?.body ?? '', /The summary/);
-  assert.equal(rig.asked.at(-1)?.results.at(-1), 'saw six');
+  const [six, three] = rig.asked.at(-1)?.results.slice(-2) ?? [];
+  assert.equal(six, 'saw six');
+  // What one model's summary left out, and another model's call said, is still there to look up.
+  assert.match(three ?? '', /result of look: saw three/);
+
+  rig.switchTo('anthropic');
+  assert.equal((await rig.ask('And before that?'))?.status, 'done', rig.refused.join());
+  assert.match(rig.asked.at(-1)?.results.at(-1) ?? '', /result of look: saw two/);
   assert.deepEqual(rig.refused, []);
 });
 

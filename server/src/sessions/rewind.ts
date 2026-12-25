@@ -1,22 +1,35 @@
 import { RewindReceipt, type RewindRequest, type Session } from '@cloud-swe/protocol';
 
+import { dismissCommands } from '../commands/wakes.ts';
 import { secretRequests } from '../environments/secret-requests.ts';
 import { isResult } from '../harness/entries.ts';
 import { requestsWorking } from '../harness/follow-ups.ts';
 import { RewindOperation } from '../harness/session-store.ts';
+import { taskEnded } from '../harness/threads.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
 import { questions } from '../tools/questions.ts';
+import { stopSubagents } from './cancellation.ts';
 import { pendingMessages, runState } from './run-state.ts';
 import type { SessionHost } from './session-host.ts';
 
-// Tools that can change files or Git in the sandbox.
-const FILE_TOOLS = new Set(['bash', 'bash_background', 'write', 'edit', 'git_clone']);
+// Tools that can change files or Git in the sandbox. A script can call the others, and a subagent has them too, which a
+// message can start again.
+const FILE_TOOLS = new Set([
+  'bash',
+  'bash_background',
+  'write',
+  'edit',
+  'git_clone',
+  'execute',
+  'delegate_task',
+  'thread_send',
+]);
 
 const FILES_KEPT_NOTICE =
   'The user went back to this point in the conversation. Files and Git in the sandbox were not reverted and may ' +
   'contain changes made after it. Check the current state before relying on memory.';
 
-const IDLE_RUNS: ReadonlySet<Session['run']['kind']> = new Set(['idle', 'completed', 'cancelled', 'failed']);
+const IDLE_RUNS: ReadonlySet<Session['run']['kind']> = new Set(['idle', 'waiting', 'completed', 'cancelled', 'failed']);
 
 /** Whether nothing is under way. A request that only waits on the person is not work. */
 const isIdle = (host: SessionHost, conversation: number) =>
@@ -47,7 +60,9 @@ export function rewind(host: SessionHost, conversation: number, request: RewindR
     if (!isIdle(host, conversation)) return failure('session_not_idle');
     const cut = Number(before);
 
-    if (!Number.isSafeInteger(cut) || !transcript.entry(conversation, cut)) return failure('entry_not_found');
+    const first = Number.isSafeInteger(cut) ? transcript.entry(conversation, cut) : undefined;
+
+    if (!first) return failure('entry_not_found');
     const [above] = transcript.entries(conversation, { before: cut, limit: 1, newestFirst: true });
     const { model } = transcript.requireConversation(conversation);
     const next = transcript.createConversation(model, above && { conversation, upto: above.id });
@@ -77,6 +92,11 @@ export function rewind(host: SessionHost, conversation: number, request: RewindR
     questions.dropCut(store, cut);
     secretRequests.dropCut(store, cut);
     transcript.forget(cut);
+    // The agent no longer knows of the tasks it gave subagents there, nor of the commands it was to be woken for.
+    stopSubagents(host, first.createdAt);
+    dismissCommands(host, { since: first.createdAt, stops: false });
+    const parent = taskEnded(host, { state: 'cancelled' });
+    if (parent) host.threads.arrived(parent);
 
     return success(RewindReceipt.parse(operation.receipt));
   });

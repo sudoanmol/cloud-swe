@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 
 import {
   CancelRunResponse,
+  type CreateSessionRequest,
   CreateSessionResponse,
   HistoryResponse,
   ListSessionsResponse,
@@ -17,7 +18,18 @@ import { changeWorkspace } from '../../src/sandboxes/store.ts';
 import { sessionEvents } from './event-stream.ts';
 import { modelAnswer, titleAnswer, titledMessage } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
-import { type Call, call, callApi, headers, type Json, model, runEnded, sandboxSettled, waitFor } from './rig.ts';
+import {
+  type Call,
+  call,
+  callApi,
+  headers,
+  type Json,
+  model,
+  refusal,
+  runEnded,
+  sandboxSettled,
+  waitFor,
+} from './rig.ts';
 import { commandIdentity, commandProgress, sandboxFetch, sandboxLedger } from './sandbox-reader.ts';
 import { DOCKER, realFetch, type Settings, testServer } from './server.ts';
 
@@ -27,6 +39,8 @@ export type SandboxRequest = {
   path: string;
   search: string;
   body: string;
+  /** The body when it isn't text, such as a file's. */
+  bytes: Uint8Array<ArrayBuffer>;
   host: string;
   authorization: string | null;
 };
@@ -79,13 +93,15 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     const url = new URL(request.url);
 
     if (url.hostname === 'api.anthropic.com') return answerModel(request);
-    const body = request.method === 'GET' ? '' : await request.text();
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    const body = new TextDecoder().decode(bytes);
 
     const entry = {
       method: request.method,
       path: url.pathname,
       search: url.search,
       body,
+      bytes,
       host: url.hostname,
       authorization: request.headers.get('authorization'),
     };
@@ -97,7 +113,7 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
       realFetch(request.url, {
         method: request.method,
         headers: request.headers,
-        body: body || undefined,
+        body: body ? bytes : undefined,
         signal: request.signal,
       });
 
@@ -161,6 +177,7 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     update: async (id: string, change: Json) => changed(await api(`/v1/sessions/${id}`, change, 'PATCH')),
     archive: async (id: string, action: 'archive' | 'unarchive' = 'archive') =>
       changed(await api(`/v1/sessions/${id}/${action}`, {})),
+    archiveRefusal: async (id: string) => refusal(await api(`/v1/sessions/${id}/archive`, {})),
     /** Archives the session as if its retention had passed since. */
     retire: async (id: string, archivedAt = new Date(0)) => {
       await rig.archive(id);
@@ -209,18 +226,24 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     results: () => toolResults(bodies.at(-1) ?? ''),
     lastResult: () => rig.results().at(-1),
     lastOutput: () => rig.lastResult()?.output ?? '',
-    createResponse: (operationId = crypto.randomUUID(), environment?: string) =>
-      api('/v1/sessions', { operationId, template: 'base', model, ...(environment && { environment }) }),
+    createResponse: (operationId = crypto.randomUUID(), environment?: string, repo?: CreateSessionRequest['repo']) =>
+      api('/v1/sessions', {
+        operationId,
+        template: 'base',
+        model,
+        ...(environment && { environment }),
+        ...(repo && { repo }),
+      }),
     /** A new chat, as the app gets it: its sandbox is still being made. */
-    begin: async (environment?: string) => {
-      const response = await rig.createResponse(undefined, environment);
+    begin: async (environment?: string, repo?: CreateSessionRequest['repo']) => {
+      const response = await rig.createResponse(undefined, environment, repo);
       assert.equal(response.status, 201, await response.clone().text());
 
       return CreateSessionResponse.parse(await response.json()).session;
     },
     /** A new chat whose sandbox is ready. */
-    create: async (environment?: string) => {
-      const { id } = await rig.begin(environment);
+    create: async (environment?: string, repo?: CreateSessionRequest['repo']) => {
+      const { id } = await rig.begin(environment, repo);
 
       return waitFor(() => session(id), sandboxSettled);
     },

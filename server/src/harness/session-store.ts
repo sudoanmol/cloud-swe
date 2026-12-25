@@ -13,7 +13,21 @@ import { EnvironmentName } from '@cloud-swe/protocol/environments';
 import { z } from 'zod';
 
 import { decode, encode, type StateDb } from '../db/state.ts';
+import type { Place } from '../sandboxes/room.ts';
 import { noUsage } from './store.ts';
+
+/**
+ * The Git worktree a subagent works in, made for it from its parent's clone. The paths are from the home folder.
+ * `isGone` is set when a call found the folder missing, until the agent has read so.
+ */
+const Worktree = z.object({
+  path: z.string(),
+  clone: z.string(),
+  branch: z.string(),
+  isGone: z.boolean().optional(),
+});
+
+export type Worktree = z.infer<typeof Worktree>;
 
 export const StoredSession = z.object({
   id: SessionId,
@@ -23,6 +37,8 @@ export const StoredSession = z.object({
   rewoundAt: Timestamp.optional(),
   // `after` is the newest entry when this sandbox replaced a deleted one: none up to there knew its files.
   workspace: z.object({ id: WorkspaceId, after: z.int().default(0) }),
+  // Null for one that works in the home folder.
+  worktree: Worktree.nullable(),
   environment: EnvironmentName.nullable(),
   title: z.string().nullable(),
   // Set with the provisional title, the first user message's first line: that message's operation ID, whose text a
@@ -36,8 +52,14 @@ export const StoredSession = z.object({
 export type StoredSession = z.infer<typeof StoredSession>;
 
 // `cloning` names the git_clone call that registered it, until that call ends: when it runs again it then knows the
-// registration is its own.
-export const StoredRepo = z.object({ url: z.string(), path: z.string(), cloning: z.string().optional() });
+// registration is its own. `start` is for a subagent with a sandbox of its own: the branch its clone is on, and the commit
+// of its parent's it begins at.
+export const StoredRepo = z.object({
+  url: z.string(),
+  path: z.string(),
+  cloning: z.string().optional(),
+  start: z.object({ branch: z.string(), commit: z.string().optional() }).optional(),
+});
 
 export type StoredRepo = z.infer<typeof StoredRepo>;
 
@@ -116,6 +138,19 @@ export type RewindOperation = z.infer<typeof RewindOperation>;
 type OperationKind = 'cancel' | 'rewind';
 type Column = 'record' | 'repos' | 'guidance' | 'activity' | 'sandbox_sync' | 'pending_notice';
 
+/** The role of a chat that another made, and that works in the sandbox of that one, its parent. */
+export const SUBAGENT = 'subagent';
+
+/** The role of a chat that another made, with a sandbox of its own. */
+export const WORKER = 'worker';
+
+/** The chat a sandbox was made for, given one that works in it. */
+const OWNER = `(SELECT iif(role = '${SUBAGENT}', parent_session_id, id) FROM sessions WHERE id = ?)`;
+
+// What is known of a sandbox is kept once, with the chat it was made for.
+const OF_SANDBOX = new Set<Column>(['repos', 'guidance', 'sandbox_sync']);
+const rowOf = (name: Column) => (OF_SANDBOX.has(name) ? OWNER : '?');
+
 /** The session archived, keeping the first time on a repeat, or unarchived. */
 const withArchive = (session: StoredSession, archived: boolean): StoredSession => ({
   ...session,
@@ -141,13 +176,13 @@ export class SessionStore {
 
   private column(name: Column): string | null | undefined {
     return this.db.sql
-      .query<{ value: string | null }, [string]>(`SELECT ${name} AS value FROM sessions WHERE id = ?`)
+      .query<{ value: string | null }, [string]>(`SELECT ${name} AS value FROM sessions WHERE id = ${rowOf(name)}`)
       .get(this.id)?.value;
   }
 
-  /** Writes to the session's row. One whose session was deleted meanwhile writes nothing. */
+  /** Writes to the session's row, or to that of its sandbox. One whose session was deleted meanwhile writes nothing. */
   private setColumn(name: Column, value: string | null) {
-    this.db.sql.query(`UPDATE sessions SET ${name} = ? WHERE id = ?`).run(value, this.id);
+    this.db.sql.query(`UPDATE sessions SET ${name} = ? WHERE id = ${rowOf(name)}`).run(value, this.id);
   }
 
   /** Undefined for a session that was never set up, or has been deleted. */
@@ -163,6 +198,25 @@ export class SessionStore {
     if (!session) throw new Error('The session does not exist');
 
     return session;
+  }
+
+  /**
+   * Whether its sandbox may change anything on GitHub. That of a subagent's own may not: its commits go to the chat that
+   * made it.
+   */
+  mayPush(): boolean {
+    return this.db.sql.query(`SELECT 1 FROM sessions WHERE id = ${OWNER} AND push_allowed = 1`).get(this.id) !== null;
+  }
+
+  /** The sandbox the session works in. Undefined for one that worked in its parent's, once that chat is gone. */
+  place(): Place | undefined {
+    return (
+      this.db.sql
+        .query<Place, [string]>(
+          `SELECT id AS sessionId, record ->> '$.workspace.id' AS workspaceId FROM sessions WHERE id = ${OWNER}`,
+        )
+        .get(this.id) ?? undefined
+    );
   }
 
   /** The session's first write: from here on it exists, is listed, and has the repository it was created with. */
@@ -219,6 +273,15 @@ export class SessionStore {
     return decode(StoredRepos, this.column('repos') ?? '{"baseUrl":null,"repos":[]}');
   }
 
+  /** Where the files of the chat's repositories are. A subagent's own worktree stands for the clone it was made from. */
+  checkouts(): StoredRepo[] {
+    const { worktree } = this.requireSession();
+
+    return this.repos().repos.map((repo) =>
+      repo.path === worktree?.clone ? { url: repo.url, path: worktree.path } : repo,
+    );
+  }
+
   saveRepos(repos: StoredRepos) {
     this.setColumn('repos', encode(StoredRepos, repos));
   }
@@ -255,7 +318,12 @@ export class SessionStore {
     this.setColumn('sandbox_sync', json);
   }
 
-  /** Takes the notice for the next message, set when the session's sandbox is replaced. */
+  /** A path from the home folder as the session's agent can use it. */
+  fromHome(path: string): string {
+    return this.requireSession().worktree ? `~/${path}` : path;
+  }
+
+  /** Takes the notice for the model's next request, set when the session's sandbox is replaced. */
   takeNotice(): string | null {
     const notice = this.column('pending_notice') ?? null;
     if (notice !== null) this.setColumn('pending_notice', null);
@@ -264,12 +332,12 @@ export class SessionStore {
   }
 
   /**
-   * What a new message does to the session: it wakes it and takes it out of the archive. The person's first one also gives
-   * it `title` for now, and is the one a model titles.
+   * What a new message does to the session: it wakes it and takes it out of the archive. The person's first one also
+   * gives it `title` for now, and is the one a model titles. Only a message of the person's comes with a title.
    */
-  messageAdmitted({ operationId, title, system }: { operationId: string; title: string; system: boolean }) {
+  messageAdmitted(operationId: string, title?: string) {
     const session = withArchive(this.requireSession(), false);
-    const isFirst = !system && session.title === null;
+    const isFirst = title !== undefined && session.title === null;
     const titled = { title: title || null, titleFrom: OperationId.parse(operationId) };
     this.saveSession(isFirst ? { ...session, ...titled } : session);
     this.setAwake(true);
@@ -283,8 +351,6 @@ export class SessionStore {
     this.transaction(() => {
       const session = this.requireSession();
 
-      // A concurrent message may have bound it already, and its notice may be delivered by now. Bind once.
-      if (session.workspace.id === workspaceId) return;
       const { sql } = this.db;
       const newest = sql.query<{ id: number }, [string]>('SELECT max(id) AS id FROM entries WHERE session_id = ?');
       const after = newest.get(this.id)?.id ?? 0;

@@ -59,7 +59,7 @@ nonisolated struct ToolSummary: Hashable, Sendable {
                 isTargetCode: false)
         case "web_fetch":
             self.init(.webRead, "globe", "Read", "Reading", tool.firstURL)
-        case "codemode":
+        case "execute":
             self.init(.script, "curlybraces", "Ran a script", "Running a script")
         case "skill":
             self.init(.other, "book", "Used the skill", "Loading the skill", tool.argument("name"))
@@ -72,6 +72,20 @@ nonisolated struct ToolSummary: Hashable, Sendable {
             self.init(
                 .other, "powerplug", "Used", "Using", called.isEmpty ? "an MCP tool" : called,
                 isTargetCode: !called.isEmpty)
+        case "delegate_task":
+            self.init(
+                .other, "person.2", "Started subagent", "Waiting for subagent", tool.argument("title"),
+                isTargetCode: false)
+        case "task_status":
+            self.init(.other, "person.2", "Checked on the subagents", "Checking on the subagents")
+        case "task_cancel":
+            self.init(.other, "person.2", "Stopped a subagent", "Stopping a subagent")
+        case "thread_list":
+            self.init(.other, "bubble.left.and.bubble.right", "Listed the chats", "Listing the chats")
+        case "thread_read":
+            self.init(.other, "bubble.left.and.bubble.right", "Read a chat", "Reading a chat")
+        case "thread_send":
+            self.init(.other, "bubble.left.and.bubble.right", "Wrote to a chat", "Writing to a chat")
         case "git":
             self.init(.other, "arrow.triangle.branch", "Used Git", "Using Git")
         case "environment", "set_environment_variable", "request_network_secret":

@@ -194,10 +194,10 @@ function finishRun(sessionId: string, outcome: string) {
   endSpan(run.span, outcome === 'answer' ? undefined : outcome);
 }
 
-/** Traces a sandbox being created, woken or waited for. `work` answers with why it failed, or undefined. */
+/** Traces a sandbox being created, copied, woken or waited for. `work` answers with why it failed, or undefined. */
 export async function tracedWake<T>(
   sessionId: string,
-  how: 'create' | 'resume' | 'wait',
+  how: 'create' | 'copy' | 'resume' | 'wait',
   work: () => Promise<T>,
   refusalOf: (result: T) => string | undefined,
 ): Promise<T> {
@@ -216,8 +216,8 @@ export async function tracedWake<T>(
   }
 }
 
-/** What a request to the model is for: the agent's next step, a summary of the chat, or the chat's title. */
-type ChatPurpose = 'answer' | 'compaction' | 'title' | 'warming';
+/** What a request to the model is for: the agent's next step, a summary, the title, a script's question or the cache. */
+type ChatPurpose = 'answer' | 'compaction' | 'title' | 'script' | 'warming';
 
 /** Traces one chat. Every part of a run is a child of its `agent.run`. */
 export class SessionTrace {

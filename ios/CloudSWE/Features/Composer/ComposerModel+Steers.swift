@@ -57,7 +57,7 @@ extension ComposerModel {
         let mine = steerLog.steers.filter { $0.conversation == conversation }
         let known = Set(mine.map(\.operationId))
         let listed = context.pending.filter { input in
-            input.mode.known == .steer && !known.contains(input.operationId) && !input.isServerWritten
+            input.mode.known == .steer && !known.contains(input.operationId) && input.from == .person
         }.map { input in
             SteerLog.Steer(
                 operationId: input.operationId, conversation: conversation, text: input.text,

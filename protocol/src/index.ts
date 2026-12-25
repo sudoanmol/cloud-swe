@@ -3,7 +3,7 @@
 import { z } from 'zod';
 
 import { MessageAttachments } from './attachments.ts';
-import { BACKGROUND_LIMITS, BackgroundCommand } from './background.ts';
+import { BackgroundCommand } from './background.ts';
 import { EnvironmentName, SecretRequest } from './environments.ts';
 import { InitialRepo, Repo } from './git.ts';
 import { Question, Todo, TODO_LIMITS } from './interaction.ts';
@@ -18,11 +18,14 @@ import {
   Timestamp,
   WorkspaceId,
 } from './primitives.ts';
+import { MessageFrom } from './senders.ts';
 import { CompactionReason, Entry, HISTORY_PAGE_LIMIT, HistoryResponse, LiveState } from './transcript.ts';
 
 export * from './models.ts';
 
 export * from './primitives.ts';
+
+export * from './senders.ts';
 
 export * from './transcript.ts';
 
@@ -142,12 +145,18 @@ export const RunFailureCode = z.enum([
 
 export type RunFailureCode = z.infer<typeof RunFailureCode>;
 
+// What starts a chat's next run by itself.
+const WaitsFor = z.enum(['subagents', 'command']);
+
 export const RunState = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('idle') }),
   z.strictObject({ kind: z.literal('running'), runId: RunId }),
   z.strictObject({ kind: z.literal('cancelling'), runId: RunId }),
   z.strictObject({ kind: z.literal('completed'), runId: RunId }),
   z.strictObject({ kind: z.literal('cancelled'), runId: RunId }),
+  // The last run has ended, and another starts by itself when what it left behind is done. The chat takes a message
+  // meanwhile, and cancelling this run stops what it waits for.
+  z.strictObject({ kind: z.literal('waiting'), runId: RunId, for: WaitsFor }),
   // Waiting out a transient provider failure; the next attempt starts by itself.
   z.strictObject({
     kind: z.literal('retrying'),
@@ -156,7 +165,14 @@ export const RunState = z.discriminatedUnion('kind', [
     message: z.string().min(1),
     nextAttemptAt: Timestamp,
   }),
-  z.strictObject({ kind: z.literal('failed'), runId: RunId, code: RunFailureCode, message: z.string().min(1) }),
+  // With `for`, what the run left behind starts another one, as when the chat is `waiting`: cancelling this run stops it.
+  z.strictObject({
+    kind: z.literal('failed'),
+    runId: RunId,
+    code: RunFailureCode,
+    message: z.string().min(1),
+    for: WaitsFor.optional(),
+  }),
   z.strictObject({
     kind: z.literal('uncertain'),
     runId: RunId,
@@ -244,8 +260,10 @@ export const Session = z.strictObject({
         runId: RunId,
         mode: MessageMode,
         status: z.enum(['queued', 'running']),
-        // What was sent, so every client can show a message before it enters the transcript.
-        text: MessageText,
+        from: MessageFrom,
+        // What was said, so every client can show a message before it enters the transcript. Only the server's own can be
+        // empty: see `MessageFrom`.
+        text: z.string().max(64_000),
         attachments: MessageAttachments,
       }),
     )
@@ -258,17 +276,19 @@ export const Session = z.strictObject({
   secretRequests: z.array(SecretRequest).max(FOLLOW_UP_LIMIT),
   // The agent's task list, as of the conversation's current point.
   todos: z.array(Todo).max(TODO_LIMITS.tasks),
-  // The agent's running background commands plus the most recent ended ones, newest first.
-  backgroundCommands: z.array(BackgroundCommand).max(BACKGROUND_LIMITS.running + BACKGROUND_LIMITS.ended),
+  // The agent's running background commands plus the most recent ended ones, newest first. A command that a tool call
+  // handed over counts towards no limit.
+  backgroundCommands: z.array(BackgroundCommand),
   usage: SessionUsage,
-  // Set while the session is archived: it leaves the main list, and is deleted for good ARCHIVE_RETENTION_DAYS later.
+  // Set while the session is archived: it leaves the main list, and is deleted for good ARCHIVE_RETENTION_DAYS later,
+  // or later still while a subagent that works in its sandbox is in use.
   // Sending it a message unarchives it.
   archivedAt: Timestamp.nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
 
-// An archived session, its sandbox, files and state are deleted this many days after `archivedAt`.
+// An archived session, its sandbox, files and state are deleted this many days after `archivedAt`, at the earliest.
 export const ARCHIVE_RETENTION_DAYS = 30;
 
 // Without a template the server uses its first one, without a model its configured one, and DEFAULT_EFFORT.

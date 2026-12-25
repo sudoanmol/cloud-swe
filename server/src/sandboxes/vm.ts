@@ -7,14 +7,14 @@ import { WorkspaceId } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { sandboxDiskKey } from '../db/vault.ts';
-import { logCallFailed, logFault } from '../lib/errors.ts';
-import { quote } from '../lib/text.ts';
-import { madeNothing, WorkspaceError } from './errors.ts';
+import { logCallFailed } from '../lib/errors.ts';
+import { WorkspaceError } from './errors.ts';
 import {
   checkFileSize,
   FileContent,
   FileError,
   fileLimit,
+  type CopyRequest,
   type HostHeaders,
   type Provider,
   type ProviderKeys,
@@ -241,75 +241,35 @@ export const vm: Provider = {
     if ((await state(env, 'POST', sandboxId, signal, '/resume', { workingSeconds: ttlSeconds })) === 'deleted')
       throw new WorkspaceError('expired');
   },
+  async sleep(env, sandboxId, signal) {
+    await state(env, 'POST', sandboxId, signal, '/pause');
+  },
   async delete(env, sandboxId, signal) {
     const response = await call(env, 'DELETE', `/sandboxes/${sandboxId}`, signal);
 
     if (!response.ok && !isGone(response)) throw await refusal(response);
   },
   open,
+  copy: copySandbox,
 };
 
 /**
- * Leaves a repository at its last commit, whatever Git was in the middle of. Files that Git ignores stay: installed
- * packages are what makes a copy worth having.
+ * Makes a sandbox with every file of another one, which must be awake, and with nothing of what runs there. After a
+ * refusal the same ID can be asked for again, and deleting it uses it up.
  */
-const resetRepository = [
-  'cd -- "$repository" && git_dir=$(git rev-parse --absolute-git-dir) || exit 1',
-  // In a linked worktree the branches are in the folder of the main one.
-  'find "$git_dir" "$(git rev-parse --path-format=absolute --git-common-dir)" -name "*.lock" -type f -delete',
-  '[ ! -d "$git_dir/rebase-merge" ] || git rebase --abort || git rebase --quit || exit 1',
-  '[ ! -d "$git_dir/rebase-apply" ] || git rebase --abort || git am --abort || exit 1',
-  'git cherry-pick --quit; git revert --quit',
-  '[ ! -e "$git_dir/BISECT_START" ] || { git reset -q --hard && git bisect reset; } || exit 1',
-  'git reset -q --hard && git clean -fdq',
-].join('\n');
-
-/**
- * Makes a sandbox with the files of another one, which must be awake, and with nothing of what runs there. Uncommitted
- * work in the repositories, given by path, stays behind. One that can't be made whole is deleted, which uses up its ID;
- * after a refusal the same ID can be asked for again.
- */
-export async function copySandbox(
-  env: ProviderKeys,
-  {
-    from,
-    to,
-    installationId,
-    chat,
-    repositories,
-  }: { from: string; to: string; installationId: string; chat: string; repositories: string[] },
-  signal: AbortSignal,
-) {
-  const discard = () =>
-    vm
-      .delete(env, to, AbortSignal.timeout(30_000))
-      .catch((error) => logFault('A failed copy was not deleted', error, { chat, sandbox: to }));
-
-  let copied = await state(env, 'POST', from, signal, '/copies', { id: to, installationId, chat }).catch(
-    async (error) => {
-      // Without an answer it may have been made.
-      if (!madeNothing(error)) await discard();
-      throw error;
-    },
-  );
+async function copySandbox(env: ProviderKeys, { from, to, installationId, chat }: CopyRequest, signal: AbortSignal) {
+  let copied = await state(env, 'POST', from, signal, '/copies', { id: to, installationId, chat });
 
   if (copied === 'deleted') throw new WorkspaceError('expired');
 
-  try {
-    while (copied === 'starting') {
-      await setTimeout(500, undefined, { signal });
-      copied = await state(env, 'GET', to, signal);
-    }
+  while (copied === 'starting') {
+    await setTimeout(500, undefined, { signal });
 
-    if (copied !== 'running') throw new WorkspaceError('unavailable');
-
-    for (const repository of repositories) {
-      const { exitCode } = await open(env, to).exec(`repository=${quote(repository)}\n${resetRepository}`, 60_000);
-
-      if (exitCode !== 0) throw new WorkspaceError('unavailable');
-    }
-  } catch (error) {
-    await discard();
-    throw error;
+    copied = await state(env, 'GET', to, signal).catch((error: unknown) => {
+      // It is being made, so no answer to this one means that there is none.
+      throw new WorkspaceError('unavailable', error instanceof WorkspaceError ? error.status : undefined);
+    });
   }
+
+  if (copied !== 'running') throw new WorkspaceError('unavailable');
 }

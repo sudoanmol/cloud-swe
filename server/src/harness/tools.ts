@@ -27,6 +27,8 @@ export type ToolCallContext = {
   /** The run the call belongs to, and its first message. */
   runId: string;
   operationId: string;
+  /** Whether a script makes the call. What it starts ends with the script. */
+  inScript?: boolean;
   /** Aborted when the run is stopped, or the server. */
   signal: AbortSignal;
   /** Shows what the call has done so far. */
@@ -41,6 +43,8 @@ export type Tool = {
   parameters: JsonObject;
   /** Whether a call that a restart cut off may run again. Without it the model is told that it was cut off. */
   replay?: 'safe';
+  /** For a call that may not: ends what is left of it after a restart, and says how far it came. Never throws. */
+  cutOff?: (ref: CallRef) => Promise<string>;
   run: (args: ToolCall, call: ToolCallContext) => Promise<ToolOutput>;
 };
 
@@ -66,7 +70,7 @@ export function defineTool<S extends z.ZodType>({
   prepare = (args) => args,
   execute,
   ...tool
-}: Pick<Tool, 'name' | 'description' | 'replay'> & {
+}: Pick<Tool, 'name' | 'description' | 'replay' | 'cutOff'> & {
   parameters: S;
   prepare?: (args: JsonObject) => JsonObject;
   execute: (args: z.output<S>, call: ToolCallContext) => ToolOutput | Promise<ToolOutput>;
@@ -100,9 +104,9 @@ const failed = (toolName: string, message: string, code?: string, output = ''): 
 export const abortedResult = (name: string, output?: string) =>
   failed(name, `Tool ${name} was aborted`, 'aborted', output);
 
-/** The result of a call that a restart cut off. */
-export const interruptedResult = (name: string) =>
-  failed(name, `Tool ${name} was interrupted and may have partially run`, 'interrupted');
+/** The result of a call that a restart cut off, with what is known of how far it came. */
+export const interruptedResult = (name: string, output?: string) =>
+  failed(name, `Tool ${name} was interrupted and may have partially run`, 'interrupted', output);
 
 /** The result of a call in an answer that reached the model's output limit. */
 export const cutOffResult = (name: string) =>

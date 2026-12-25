@@ -200,7 +200,8 @@ async function* events(server: Server, path: string, signal: AbortSignal): Async
 type Clock = { model: number; tool: number; waiting: number };
 
 const phaseOf = (session: Session, live: LiveState): keyof Clock => {
-  if (live.tools.some(({ outcome }) => outcome.kind === 'running')) return 'tool';
+  // A chat that waits for its subagents has no request open either.
+  if (session.run.kind === 'waiting' || live.tools.some(({ outcome }) => outcome.kind === 'running')) return 'tool';
 
   return session.run.kind === 'retrying' ? 'waiting' : 'model';
 };
@@ -266,7 +267,7 @@ export async function runChat(server: Server, created: Session, text: string, ti
   const path = `/v1/sessions/${created.id}/conversations/${created.activeConversationId}`;
   const startedAt = Date.now();
   const message = { operationId: crypto.randomUUID(), text };
-  const { runId } = await answered(OperationReceipt, await server.send('POST', `${path}/messages`, message));
+  await answered(OperationReceipt, await server.send('POST', `${path}/messages`, message));
   const clock = { model: 0, tool: 0, waiting: 0 };
 
   const isDone = ({ run, pending }: Session) =>
@@ -276,7 +277,12 @@ export async function runChat(server: Server, created: Session, text: string, ti
   const wallMs = Date.now() - startedAt;
 
   if (!finished) {
-    await server.send('POST', `${path}/cancel`, { operationId: crypto.randomUUID(), runId });
+    // The newest run: a report may have started another since.
+    const { run } = await answered(Session, await server.send('GET', `/v1/sessions/${created.id}`));
+
+    if ('runId' in run)
+      await server.send('POST', `${path}/cancel`, { operationId: crypto.randomUUID(), runId: run.runId });
+
     await follow(server, path, 60_000, { model: 0, tool: 0, waiting: 0 }, isDone);
   }
 

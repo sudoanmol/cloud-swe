@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -64,6 +65,20 @@ test('the database keeps its rows when reopened, undoes a failed change, and ref
     db.sql.run('PRAGMA user_version = 1000');
     db.close();
     assert.throws(() => new StateDb(path, KEY), /newer server/);
+  }));
+
+test('a database of an earlier layout is refused and left as it is, however little it lacks', () =>
+  withFolder((folder) => {
+    const path = join(folder, 'state.db');
+    const db = new StateDb(path, KEY);
+    storedSession(fakeSession(), db);
+    db.sql.run('DROP TABLE handed_over');
+    db.close();
+    assert.throws(() => new StateDb(path, KEY), /older server/);
+
+    const old = new Database(path);
+    assert.equal(old.query('SELECT id FROM sessions').all().length, 1);
+    old.close();
   }));
 
 test('a missing or malformed setting stops the server by name, without its value', () => {
