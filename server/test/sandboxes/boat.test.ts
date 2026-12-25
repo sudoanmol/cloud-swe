@@ -447,6 +447,41 @@ test('a start that takes long holds up nobody behind it', async () => {
   for (const { id } of [first, second]) assert.equal((await rig.settled(id)).run.kind, 'completed');
 });
 
+test('a sandbox that has its start and that nobody can log in to holds up no other chat', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const asleep = await rig.create();
+  double.sleep(asleep.workspace.id);
+  // As when Boat has reached a limit of its own, and when it says nothing of use.
+  const answers = [
+    () => Response.json({ code: 'limit_reached' }, { status: 429 }),
+    () => new Response('from a proxy', { status: 502 }),
+  ];
+  const stuck = [await rig.begin(), asleep];
+  let isStuck = true;
+
+  rig.setIntercept((request) => {
+    const at = stuck.findIndex(({ workspace }) => request.path.includes(`/${double.of(workspace.id)?.id}/`));
+
+    return isStuck && request.path.endsWith('/sshkey') && answers[at] ? answers[at]() : double.intercept(request);
+  });
+
+  for (const { id } of stuck) {
+    await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo done > made')));
+    assert.equal((await waits(rig, id)).workspace.wait?.for, 'answer');
+  }
+
+  // Each has been found again without a start, and still can't be used.
+  await Bun.sleep(1000);
+  const starts = double.starts.length;
+  const { id } = await rig.create();
+  await rig.run(id, 'go', rig.bash('true'));
+  assert.equal(double.starts.length, starts + 1);
+  isStuck = false;
+  for (const one of stuck) assert.equal((await rig.settled(one.id)).run.kind, 'completed');
+  assert.equal(double.starts.length, starts + 1, 'and they needed no other start');
+});
+
 test('a second call for a sandbox that got its start waits for no other chat', async () => {
   await using server = await atBoat();
   const { rig, double } = server;

@@ -273,6 +273,7 @@ async function packSubagent(host: ToolHost, id: string, { path, start }: StoredR
       too_many: renderMessage('sandbox_too_many'),
       refused: `The sandbox service refused to wake the sandbox of subagent ${id}`,
       unavailable: `The sandbox of subagent ${id} could not be woken; try again`,
+      not_ready: `The sandbox of subagent ${id} is not ready yet; try again`,
     }[packed.refused],
   );
 }
