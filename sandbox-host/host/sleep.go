@@ -119,15 +119,13 @@ func (h *host) sleep(b *box, id string, because reason) error {
 	at("sleep: recorded")
 	slog.Info("asleep", "sandbox", id, "reason", because, "ms", time.Since(began).Milliseconds(), "heldMB", held>>20, "swapMB", swap>>20)
 	h.book.drop(id, false)
-	if h.closing.Load() {
-		// systemd ends the VM next, and waits for us: asking it to would never return.
-		return nil
-	}
 	if err := p.stopUnit(context.Background()); err != nil {
 		return err
 	}
 	at("sleep: ended")
-	p.prefetch(number)
+	if !h.closing.Load() {
+		p.prefetch(number)
+	}
 	return p.tidy(number)
 }
 
@@ -299,7 +297,8 @@ func (h *host) close() {
 	}
 }
 
-// sleepAll is for a shutdown of the server, after close: systemd ends the VMs next.
+// sleepAll is for a shutdown of the server, after close. It leaves no VM running: one that began during the shutdown is
+// none of those that systemd ends before it takes the disk away.
 func (h *host) sleepAll() {
 	records, err := h.store.all()
 	if err != nil {
@@ -332,8 +331,9 @@ func (h *host) sleepLast(id string) error {
 	}
 	if err != nil {
 		// Its programs end with the server. What they wrote doesn't have to.
-		_, lost := h.config.place(r.slot).ask(context.Background(), time.Minute, guestCall{Op: "sync"}, nil)
-		return errors.Join(err, lost)
+		p := h.config.place(r.slot)
+		_, lost := p.ask(context.Background(), time.Minute, guestCall{Op: "sync"}, nil)
+		return errors.Join(err, lost, p.stopUnit(context.Background()))
 	}
 	return nil
 }

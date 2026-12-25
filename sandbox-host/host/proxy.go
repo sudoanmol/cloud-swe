@@ -85,7 +85,8 @@ func (x *proxy) route(conn *net.TCPConn) {
 		return
 	}
 	host, whole := peek(conn)
-	s := &sandboxConn{Conn: whole, tcp: conn, book: x.book, id: id, host: host}
+	open, end := context.WithCancel(context.Background())
+	s := &sandboxConn{Conn: whole, tcp: conn, book: x.book, id: id, host: host, open: open, end: end}
 	if x.book.open(id, host, s) {
 		x.ruled <- s
 		return
@@ -124,9 +125,17 @@ type sandboxConn struct {
 	tcp      *net.TCPConn
 	book     *ruleBook
 	id, host string
+	// Done when it closes. Its connections to the host end with it, and so do its requests: one that waits until the host
+	// reads more notices nothing else.
+	open context.Context
+	end  context.CancelFunc
+	// How its requests reach the host. No other connection's are on these: requests of one HTTP/2 connection share how much
+	// may be under way, so uploads that the host doesn't read hold up all of them.
+	small, large *http.Transport
 }
 
 func (s *sandboxConn) Close() error {
+	s.end()
 	// Not under the book's lock, which the book holds when it closes one itself.
 	go s.book.closed(s.id, s)
 	return s.Conn.Close()
@@ -152,11 +161,28 @@ func (x *proxy) dial(ctx context.Context, _, address string) (net.Conn, error) {
 	return dialer.DialContext(ctx, "tcp4", address)
 }
 
-// transport makes the requests to hosts that have a rule. Of an answer over HTTP/2 that the sandbox doesn't read, it holds
-// as much as window says: by default 4 MB, which a fast download over a long distance needs.
-func (x *proxy) transport(roots *x509.CertPool, window int) *http.Transport {
+// A farConn is a connection to a host that has a rule.
+type farConn struct {
+	net.Conn
+	forget func() bool
+}
+
+func (f farConn) Close() error {
+	f.forget()
+	return f.Conn.Close()
+}
+
+// transport makes a connection's requests to a host that has a rule. Of an answer over HTTP/2 that the sandbox doesn't
+// read, it holds as much as window says: by default 4 MB, which a fast download over a long distance needs.
+func (x *proxy) transport(s *sandboxConn, roots *x509.CertPool, window int) *http.Transport {
 	return &http.Transport{
-		DialContext:         x.connect,
+		DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
+			far, err := x.connect(s.open, network, address)
+			if err != nil {
+				return nil, err
+			}
+			return farConn{far, context.AfterFunc(s.open, func() { far.Close() })}, nil
+		},
 		TLSClientConfig:     &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
 		TLSHandshakeTimeout: 10 * time.Second,
 		ForceAttemptHTTP2:   true,
@@ -164,20 +190,21 @@ func (x *proxy) transport(roots *x509.CertPool, window int) *http.Transport {
 		// Go's own limit is 10 MB.
 		MaxResponseHeaderBytes: maxHeaders,
 		// The answer goes on as it came.
-		DisableCompression:  true,
-		MaxIdleConnsPerHost: 16,
+		DisableCompression: true,
+		// Nothing counts these. To a host without HTTP/2, every request at once has a connection of its own.
+		MaxIdleConnsPerHost: 1,
 		IdleConnTimeout:     90 * time.Second,
 	}
 }
 
 // bySize sends a request with the transport it was counted for (ruleBook.ask).
-type bySize struct{ small, large http.RoundTripper }
+type bySize struct{}
 
-func (t bySize) RoundTrip(r *http.Request) (*http.Response, error) {
+func (bySize) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Context().Value(grantKey{}).(grant).large {
-		return t.large.RoundTrip(r)
+		return connOf(r).large.RoundTrip(r)
 	}
-	return t.small.RoundTrip(r)
+	return connOf(r).small.RoundTrip(r)
 }
 
 // server answers for hosts that have a rule.
@@ -186,7 +213,7 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 	forward := &httputil.ReverseProxy{
 		ErrorLog:      silent,
 		FlushInterval: -1,
-		Transport:     bySize{small: x.transport(roots, 256<<10), large: x.transport(roots, 0)},
+		Transport:     bySize{},
 		Rewrite: func(p *httputil.ProxyRequest) {
 			conn := connOf(p.In)
 			p.Out.URL = &url.URL{Scheme: "https", Host: conn.host, Path: p.In.URL.Path, RawPath: p.In.URL.RawPath, RawQuery: p.In.URL.RawQuery}
@@ -240,7 +267,9 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 			},
 		},
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
-			return context.WithValue(ctx, connKey{}, conn.(*tls.Conn).NetConn())
+			s := conn.(*tls.Conn).NetConn().(*sandboxConn)
+			s.small, s.large = x.transport(s, roots, 256<<10), x.transport(s, roots, 0)
+			return context.WithValue(ctx, connKey{}, s)
 		},
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			conn := connOf(r)
