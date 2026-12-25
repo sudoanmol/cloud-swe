@@ -38,14 +38,14 @@ func (r record) maySleep(because reason, now time.Time) bool {
 }
 
 // quiet keeps calls out of the sandbox until the function it returns has run. It says false when one is under way.
-func (b *box) quiet() (func(), bool) {
+func (b *box) quiet(because reason) (func(), bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.calls > 0 {
 		return nil, false
 	}
 	settled := make(chan struct{})
-	b.settled = settled
+	b.settled, b.because = settled, because
 	return func() {
 		b.mu.Lock()
 		b.settled = nil
@@ -57,7 +57,7 @@ func (b *box) quiet() (func(), bool) {
 // sleep saves the memory of a running sandbox and ends its VM. When it fails, the sandbox is awake as before. The caller
 // holds the box.
 func (h *host) sleep(b *box, id string, because reason) error {
-	end, ok := b.quiet()
+	end, ok := b.quiet(because)
 	if !ok {
 		return errBusy
 	}

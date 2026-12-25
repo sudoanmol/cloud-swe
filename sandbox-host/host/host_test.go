@@ -112,6 +112,9 @@ func TestStoreKeepsIDsAndSlotsApart(t *testing.T) {
 	if r, err := s.insert(first, "installation", now, time.Minute, time.Hour); !errors.Is(err, errDeleted) {
 		t.Fatalf("a deleted ID has a sandbox again: %+v %v", r, err)
 	}
+	if _, err := s.setWorking(first, now, now); !errors.Is(err, errDeleted) {
+		t.Fatalf("a resume that comes too late: %v", err)
+	}
 	if _, err := s.get("never"); !errors.Is(err, errGone) {
 		t.Fatalf("an unknown ID is not gone: %v", err)
 	}
@@ -584,12 +587,12 @@ func TestCallsAndSleepExcludeEachOther(t *testing.T) {
 	_, done, err := h.use(first)
 	must(t, err)
 	b := h.box(first)
-	if _, ok := b.quiet(); ok {
+	if _, ok := b.quiet(forIdle); ok {
 		t.Error("a sleep began during a call")
 	}
 	done()
 	done()
-	end, ok := b.quiet()
+	end, ok := b.quiet(forIdle)
 	if !ok {
 		t.Fatal("a call that ended still holds the sandbox")
 	}
@@ -608,6 +611,12 @@ func TestCallsAndSleepExcludeEachOther(t *testing.T) {
 	}
 	if to, err := h.resume(waiting, first, time.Minute); to != starting || err != nil {
 		t.Errorf("a frozen sandbox is %s: %v", to, err)
+	}
+	end()
+	// One that was asked for doesn't give up, so a resume that hears "starting" would wait for nothing.
+	end, _ = b.quiet(asked)
+	if to, err := h.resume(waiting, first, time.Minute); to != stopped || err != nil {
+		t.Errorf("one that was told to sleep is %s: %v", to, err)
 	}
 	b.release()
 	end()

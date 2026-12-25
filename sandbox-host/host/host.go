@@ -68,6 +68,8 @@ type box struct {
 	calls int
 	// Closed when the sleep that is under way has ended, either way. Nil without one.
 	settled chan struct{}
+	// Why it began.
+	because reason
 	// What tend saw last, and when it may try again after a sleep that failed.
 	working       bool
 	noSleepBefore time.Time
@@ -193,15 +195,16 @@ func (h *host) visible(id string) (record, error) {
 }
 
 // inspect is the state for callers. A sandbox that falls asleep takes no calls, so it is stopped already, and the resume
-// that a caller answers with ends the sleep. One that works is starting: its sleep gives up by itself in a moment.
+// that a caller answers with ends the sleep. One that works is starting: its sleep gives up by itself in a moment, unless
+// somebody asked for it.
 func (h *host) inspect(id string) (state, error) {
 	b := h.box(id)
 	b.mu.Lock()
-	settling := b.settled != nil
+	settling, because := b.settled != nil, b.because
 	b.mu.Unlock()
 	r, err := h.visible(id)
 	if settling && r.state == running {
-		if r.working(time.Now()) {
+		if r.working(time.Now()) && because != asked {
 			return starting, err
 		}
 		return stopped, err

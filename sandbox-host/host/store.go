@@ -194,8 +194,12 @@ func (s *store) setState(id string, to state) error {
 
 // setWorking marks a sandbox as working, and returns it as it was at that moment. Its idle time starts after the work.
 func (s *store) setWorking(id string, now, until time.Time) (record, error) {
-	return scan(s.db.QueryRow(`UPDATE sandboxes SET active_at = ?, working_until = ?2, awake_until = ?2 + idle_ms WHERE id = ?3
+	r, err := scan(s.db.QueryRow(`UPDATE sandboxes SET active_at = ?, working_until = ?2, awake_until = ?2 + idle_ms WHERE id = ?3
 		RETURNING `+columns, now.UnixMilli(), until.UnixMilli(), id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return s.get(id)
+	}
+	return r, err
 }
 
 func (s *store) setIdle(id string, now time.Time, idle time.Duration) error {
