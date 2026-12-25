@@ -56,8 +56,10 @@ jobs:
           fetch-depth: 2
       - id: can
         run: |
-          if git diff --quiet HEAD^ -- sandbox-host server/scripts/e2b-template .github/workflows/ci.yml .github/sandbox-image.sh; then
-            echo 'Nothing of the sandbox server changed.'
+          # Of server/, its client for the sandbox server, and the test and helpers that only this job runs.
+          if git diff --quiet HEAD^ -- sandbox-host server/scripts/e2b-template server/src/sandboxes/vm.ts \
+            server/test/live/vm-server-live.test.ts server/test/support/vm-live.ts .github/workflows/ci.yml .github/sandbox-image.sh; then
+            echo 'Nothing that this job tests changed.'
           elif [[ ! -e /dev/kvm ]]; then
             echo '::warning title=No VM was tested::This runner has no /dev/kvm. Run sandbox-host/test/torture.py on a test server.'
           else
