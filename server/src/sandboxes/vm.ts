@@ -78,16 +78,19 @@ async function call(env: ProviderKeys, method: Method, path: string, signal: Abo
   return send(env, method, path, signal, body);
 }
 
-/** Why the server didn't do it. Every answer of its own that isn't a success means that nothing was made. */
+/**
+ * Why the server didn't do it. An answer of its own names its error, and a refusal among them means that nothing was
+ * made. One without a name comes from what is in front of the server, which doesn't know what the server did.
+ */
 async function refusal(response: Response) {
   const { status } = response;
 
   if (status === 401) return new WorkspaceError('configuration', status);
-  if (status === 503 && Refused.safeParse(await response.json().catch(() => null)).data?.error === 'no_memory')
-    return new WorkspaceError('no_room');
+  const name = Refused.safeParse(await response.json().catch(() => null)).data?.error;
 
+  if (name === 'no_memory') return new WorkspaceError('no_room');
   // 507 is no room on the disk.
-  const refused = (status >= 400 && status < 500) || status === 503 || status === 507;
+  const refused = name !== undefined && ((status >= 400 && status < 500) || status === 507);
 
   return new WorkspaceError(refused ? 'refused' : 'unavailable', status);
 }

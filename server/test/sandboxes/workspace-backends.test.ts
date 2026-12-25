@@ -219,6 +219,46 @@ test('an E2B create is refused only when E2B said so, because anything else may 
   });
 });
 
+/** Our own server, or what is in front of it, with an answer for each call. Returns the calls it got. */
+function ownServer(t: TestContext, answer: (call: string) => Response) {
+  const calls: string[] = [];
+
+  t.mock.method(globalThis, 'fetch', async (url: URL, { method }: RequestInit) => {
+    calls.push(`${method} ${url.pathname.replace('/v1/sandboxes/', '')}`);
+
+    return answer(calls.at(-1) ?? '');
+  });
+
+  return calls;
+}
+
+const ownEnv = { SANDBOX_HOST_URL: 'https://sandbox-server.test:7070', SANDBOX_HOST_TOKEN: 'test' };
+const refuses = (status: number, error: string) => Response.json({ error }, { status });
+
+test('our own server has refused only when it says so itself, because a proxy in front of it knows nothing', async (t) => {
+  let answer = refuses(503, 'no_memory');
+  ownServer(t, () => answer);
+  const make = () => run(provisionWorkspace(ownEnv, 'vm', creation, installation));
+
+  await assert.rejects(make(), { reason: 'no_room' });
+
+  for (const [status, error] of [
+    [409, 'busy'],
+    [507, 'no_disk'],
+  ] as const) {
+    answer = refuses(status, error);
+    await assert.rejects(make(), { reason: 'refused' });
+  }
+
+  for (const status of [408, 409, 429, 502, 503, 507]) {
+    answer = new Response('from a proxy', { status });
+    await assert.rejects(make(), { reason: 'unavailable' }, String(status));
+  }
+
+  answer = refuses(500, 'failed');
+  await assert.rejects(make(), { reason: 'unavailable' });
+});
+
 test('E2B recovery never guesses between sandboxes, or treats a failed lookup as absence', async (t) => {
   let found: { sandboxId: string }[] | Error = [{ sandboxId: 'sandbox-1' }];
   let hasNext = false;
