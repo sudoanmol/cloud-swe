@@ -260,6 +260,7 @@ func TestNothingIsKeptOfASandboxThatIsGone(t *testing.T) {
 		must(t, h.setRules(first, rules{"api.test": {"Authorization": planted}}))
 		b := h.box(first)
 		_, _ = b.console.Write([]byte("its console"))
+		chats.Store(first, "its chat")
 		r, err := h.store.get(first)
 		must(t, err)
 		must(t, end(h, b, r))
@@ -272,6 +273,9 @@ func TestNothingIsKeptOfASandboxThatIsGone(t *testing.T) {
 		// An ID that was never told to be deleted may be made again, by a caller that waits for this box already.
 		if _, kept := h.boxes[first]; kept != (what != "a delete") {
 			t.Errorf("after %s the box is kept: %v", what, kept)
+		}
+		if _, kept := chats.Load(first); kept != (what != "a delete") {
+			t.Errorf("after %s the chat is kept: %v", what, kept)
 		}
 	}
 }

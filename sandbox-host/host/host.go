@@ -630,12 +630,13 @@ func (h *host) erase(b *box, r record) error {
 	return nil
 }
 
-// forget lets go of the box of an ID that was deleted and has no record. Whoever still waits for that box, or gets a new
+// forget lets go of the box and the chat of an ID that was deleted and has no record. Whoever still waits for that box, or gets a new
 // one, finds the ID deleted.
 func (h *host) forget(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.boxes, id)
+	chats.Delete(id)
 }
 
 // setRules makes these the sandbox's rules, awake or not. They are on disk before they count.
