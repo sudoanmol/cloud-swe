@@ -102,14 +102,13 @@ export function thread(db: StateDb, id: string): Thread | undefined {
   return row ? threadOf(row) : undefined;
 }
 
-/** A chat's own subagents, or those it made since a time, oldest first. */
-export const subagents = (db: StateDb, id: string, since = ''): Thread[] =>
+/** A chat's own subagents, oldest first. */
+export const subagents = (db: StateDb, id: string): Thread[] =>
   db.sql
-    .query<ThreadRow, [string, string]>(
-      `SELECT ${COLUMNS} FROM sessions WHERE parent_session_id = ? AND record ->> 'createdAt' >= ?
-       ORDER BY record ->> 'createdAt', id`,
+    .query<ThreadRow, [string]>(
+      `SELECT ${COLUMNS} FROM sessions WHERE parent_session_id = ? ORDER BY record ->> 'createdAt', id`,
     )
-    .all(id, since)
+    .all(id)
     .map(threadOf);
 
 /** The chats that work in the sandbox made for `id`: that one and the subagents that share it. */
@@ -310,6 +309,22 @@ export function arriving(db: StateDb, to: string): Delivery[] {
       }));
   });
 }
+
+/**
+ * Whether what a subagent was last given to do came from its parent at `since` or later: the first message after the last
+ * report that its parent has read.
+ */
+export const isTaskedSince = (db: StateDb, { id, parent }: Thread, since: string): boolean =>
+  db.sql
+    .query(
+      `SELECT 1 WHERE (
+         SELECT min(created_at) FROM thread_deliveries WHERE from_session_id = ?1 AND to_session_id = ?2 AND id > (
+           SELECT coalesce(max(id), 0) FROM thread_deliveries WHERE from_session_id = ?2 AND to_session_id = ?1
+             AND kind = 'report' AND (status <> 'pending' OR ${HANDED_OVER})
+         )
+       ) >= ?3`,
+    )
+    .get(parent, id, since) !== null;
 
 /** Drops the messages on their way to a chat that is being archived. */
 export const dropMessages = (db: StateDb, id: string) =>

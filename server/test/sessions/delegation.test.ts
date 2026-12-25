@@ -339,3 +339,35 @@ test('a rewind stops the subagents made in the part it cuts', async () => {
   await quiet(rig, id);
   assert.deepEqual([rig.asked.parent.length, rig.owes()], [2, false]);
 });
+
+test('a rewind stops an older subagent at work on a task it cuts, and none at work on an earlier one', async () => {
+  await using rig = await delegating();
+  const { id, child, asked } = rig;
+  rig.letGo();
+  await waitFor(rig.reports, (count) => count === 1);
+  await rig.settled(id);
+
+  // It asks the same subagent again, whose answer is held this time.
+  const again = Promise.withResolvers<void>();
+  const calls = [call('thread_send', { session: child, message: 'Look again' })];
+  rig.setAnswer(async (body) => {
+    if (isSubagents(body)) await again.promise;
+    else asked.parent.push(body);
+
+    return modelAnswer(model.id, isSubagents(body) ? [] : calls.splice(0));
+  });
+  await rig.accepted(await rig.submit(id, { text: 'Ask it again' }));
+  await rig.waiting();
+  await rig.accepted(await rig.submit(id, { text: 'Never mind' }));
+  await waitFor(() => asked.parent.at(-1)?.includes('Never mind'), Boolean);
+  await rig.waiting();
+
+  const { conversationId } = await rig.rewind(id, userMessage((await rig.history(id)).entries, 'Never mind').id);
+  assert.equal(rig.owes(), true);
+  const { entries } = await rig.history(id, conversationId);
+  await rig.rewind(id, userMessage(entries, 'Ask it again').id, undefined, conversationId);
+  assert.equal(rig.owes(), false);
+  assert.equal((await waitFor(() => rig.session(child), runEnded)).run.kind, 'cancelled');
+  again.resolve();
+  await quiet(rig, id);
+});

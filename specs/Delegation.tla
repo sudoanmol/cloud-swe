@@ -41,7 +41,7 @@
   parent, in a write of its own. StopLeavesReports ends only the tasks that have no report yet. HopsRestart
   counts a report as a new beginning.
 
-  Left out: a run that fails, which reports like any other end; a rewind, which closes tasks as a
+  Left out: a run that fails, which reports like any other end; a rewind, which closes the tasks it cuts as a
   stop does; a subagent its parent stops, which is a stop of P that leaves P's run; a command that a chat is
   to be woken for, which puts off its report (Wakes.tla); messages between two chats of a person, which are
   like C's to P without a report, and which a stop doesn't take back; the sandbox cap, since a subagent's sandbox is admitted like any other chat's
