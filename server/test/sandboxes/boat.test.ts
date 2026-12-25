@@ -134,6 +134,26 @@ for (const logins of [true, undefined])
     assert.doesNotMatch(rig.lastOutput(), /ran/);
   });
 
+test('a new sandbox that Boat lets nobody log in to is kept, and used once it does', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  let isRefused = true;
+  const tried = () => rig.requests('POST', /sshkey$/).length;
+
+  rig.setIntercept((request) =>
+    isRefused && request.path.endsWith('/sshkey')
+      ? Response.json({ code: 'forbidden' }, { status: 403 })
+      : double.intercept(request),
+  );
+  const { id, workspace } = await rig.begin();
+  await waitFor(tried, (times) => times >= 2);
+  await Bun.sleep(300);
+  isRefused = false;
+  await rig.run(id, 'go', rig.bash('echo mine > kept'));
+  assert.equal(await sandboxFile(workspace.id, 'kept'), 'mine\n');
+  assert.equal(double.starts.length, 1);
+});
+
 test('a first sandbox that Boat failed to start is replaced, and never one whose files it has saved', async () => {
   await using server = await atBoat();
   const { rig, double } = server;
@@ -169,7 +189,7 @@ test('a sandbox that Boat lost goes on from its last save, and the log says so',
     await rig.run(id, 'go', rig.bash('cat kept'));
   });
   assert.match(rig.lastOutput(), /mine/);
-  assert.match(lines, /Sandbox goes back to its last save/);
+  assert.match(lines, /Sandbox went back to its last save/);
 });
 
 test('a start goes on while Boat does not answer for some seconds', async () => {

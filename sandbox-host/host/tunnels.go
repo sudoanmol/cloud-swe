@@ -27,6 +27,10 @@ var (
 
 const mostUnread = 512 << 20
 
+// How many channels of one tunnel may be in use, those to its helper included. One that this side has closed counts until
+// the sandbox closes it too.
+const mostChannels = 500
+
 // The tunnels to all sandboxes on somebody else's machines, on the app server. It remembers nothing: after a restart the
 // app server opens each one again.
 type tunnels struct {
@@ -99,7 +103,7 @@ func newTunnels(x *proxy, key ssh.Signer, certificate string) *tunnels {
 	x.book.most, x.book.mostAll = tunnelMost, tunnelMostAll
 	// A sandbox is some way off. At 25 ms, 256 KB gave a sixth of the speed.
 	x.window = 1 << 20
-	s := &tunnels{proxy: x, unread: &unread{most: mostUnread, by: map[*incoming]*held{}}, key: key, certificate: certificate, routes: http.NewServeMux(), all: map[string]*tunnel{}, asks: 5 * time.Second, silence: 10 * time.Second, patience: 3 * time.Minute}
+	s := &tunnels{proxy: x, unread: &unread{most: mostUnread, uses: 3 * mostChannels, by: map[*incoming]*held{}}, key: key, certificate: certificate, routes: http.NewServeMux(), all: map[string]*tunnel{}, asks: 5 * time.Second, silence: 10 * time.Second, patience: 3 * time.Minute}
 	handle(s.routes, "GET /v1/identity", s.identity)
 	s.handle("PUT /v1/sandboxes/{id}/early", s.early)
 	s.handle("PUT /v1/sandboxes/{id}", s.open)

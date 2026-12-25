@@ -31,7 +31,7 @@ const CALL_MS = 20_000;
 const TUNNEL_MS = 90_000;
 
 // How a sandbox is found again. The installation is this server's own ID, as at every provider.
-const WORKSPACE_LABEL = 'cloud-swe-workspace';
+export const WORKSPACE_LABEL = 'cloud-swe-workspace';
 const INSTALLATION_LABEL = 'cloud-swe-installation';
 
 function within(signal: AbortSignal, ms: number) {
@@ -81,12 +81,14 @@ class BoatError extends WorkspaceError {
 }
 
 /** Boat did nothing, and asking again later may work. */
-const NO_STARTS = ['rate_limited', 'IP_RATE_LIMIT_EXCEEDED', 'limit_reached', 'member_limit_reached'];
-const NO_MACHINE = [
-  'no_ready_machine',
-  'service_unavailable',
+const NO_MACHINE = ['no_ready_machine', 'service_unavailable'];
+const NO_STARTS = [
+  'rate_limited',
+  'IP_RATE_LIMIT_EXCEEDED',
+  'limit_reached',
+  'member_limit_reached',
   // For two minutes after a create that came to nothing, Boat takes a repeated one for the same. If it did make a
-  // sandbox, the next try finds it by its label.
+  // sandbox, the next try finds it by its label. That is no sign of an outage.
   'idempotency_in_progress',
   'idempotency_key_reused',
 ];
@@ -304,7 +306,7 @@ async function openTunnel(env: ProviderKeys, sandboxId: string, chat: string | u
 
 /**
  * Waits for a sandbox that Boat starts. `reachable` is called with its address once it has a machine, before it is ready.
- * One that may hold logins of the account is stopped, and this throws `refused`.
+ * One that may hold logins of the account is stopped, and this throws `has_logins`.
  */
 export async function untilReady(
   env: BoatKey,
@@ -339,9 +341,9 @@ export async function untilReady(
     // one of those, so a sandbox that isn't certainly without them is not used, whatever the reason. It may hold a
     // chat's work, so only a caller that knows better deletes it.
     if (box.holdsCreatorLogins !== false) {
-      logEvent('Sandbox with logins stopped', { sandbox: sandboxId, provider: 'boat' }, 'error');
+      logEvent('Sandbox has logins', { sandbox: sandboxId, provider: 'boat' }, 'error');
       await ask(env, 'POST', `${pathOf(sandboxId)}/stop`, within(signal, CALL_MS), {});
-      throw new WorkspaceError('refused');
+      throw new WorkspaceError('has_logins');
     }
 
     return state;
@@ -531,15 +533,13 @@ export const boat: Provider = {
     // Without `keepFiles` Boat removes what looks like a login of the agent's own, such as one in ~/.npmrc.
     const wanted = { ...START, keepFiles: true, ttlSeconds };
 
-    const about = { sandbox: sandboxId, provider: 'boat', saved: box.snapshotCompletedAt ?? undefined };
-    if (box.state === 'error') logEvent('Sandbox goes back to its last save', about, 'warn');
-
     for (;;) {
       try {
-        return void (await ask(env, 'POST', `${pathOf(sandboxId)}/resume`, within(signal, CALL_MS), wanted));
+        await ask(env, 'POST', `${pathOf(sandboxId)}/resume`, within(signal, CALL_MS), wanted);
+        break;
       } catch (error) {
         // An earlier try did it, and only its answer was lost.
-        if (error instanceof BoatError && error.code === 'sandbox_resuming') return;
+        if (error instanceof BoatError && error.code === 'sandbox_resuming') break;
 
         if (!(error instanceof BoatError && error.code === 'sandbox_stopping')) throw error;
         // It is still being saved, which ends by itself and is no reason to wait in line.
@@ -547,6 +547,9 @@ export const boat: Provider = {
         while ((await look(env, sandboxId, signal)).state === 'archiving');
       }
     }
+
+    const about = { sandbox: sandboxId, provider: 'boat', saved: box.snapshotCompletedAt ?? undefined };
+    if (box.state === 'error') logEvent('Sandbox went back to its last save', about, 'warn');
   },
   async sleep(env, sandboxId, signal) {
     await ask(env, 'POST', `${pathOf(sandboxId)}/stop`, signal, {});

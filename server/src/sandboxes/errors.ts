@@ -8,7 +8,16 @@ const SHORTAGES = ['no_memory', 'no_machine', 'no_starts'] as const;
 
 export type Shortage = (typeof SHORTAGES)[number];
 
-type Reason = 'configuration' | 'unavailable' | 'invalid_response' | 'uncertain' | 'expired' | 'refused' | Shortage;
+type Reason =
+  | 'configuration'
+  | 'unavailable'
+  | 'invalid_response'
+  | 'uncertain'
+  | 'expired'
+  | 'refused'
+  /** The sandbox may hold logins of the account's owner, so it is not used. */
+  | 'has_logins'
+  | Shortage;
 
 /** Why a call to the sandboxes' provider failed. */
 export class WorkspaceError extends Error {
@@ -46,6 +55,7 @@ export const WORKSPACE_API_ERROR = {
   uncertain: 'sandbox_creation_unconfirmed',
   expired: 'sandbox_creation_unconfirmed',
   refused: 'sandbox_refused',
+  has_logins: 'sandbox_refused',
   no_memory: 'sandbox_no_memory',
   no_machine: 'sandbox_no_machine',
   no_starts: 'sandbox_no_starts',
