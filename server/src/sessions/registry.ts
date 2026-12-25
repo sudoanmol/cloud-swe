@@ -7,7 +7,7 @@ import { pushKeys } from '../environments/sync.ts';
 import { SessionStore } from '../harness/session-store.ts';
 import { type Delegated, expired, type NewTask, sharing, type Threads } from '../harness/threads.ts';
 import { attachmentsRoot } from '../images/attachments.ts';
-import { logEvent, logFault, type Result } from '../lib/errors.ts';
+import { logEvent, logFault, type Result, success } from '../lib/errors.ts';
 import { Job } from '../lib/job.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import type { SessionCreation } from '../sandboxes/store.ts';
@@ -68,14 +68,18 @@ export class Sessions implements Threads {
     for (const id of sharing(this.deps.db, sessionId)) this.controllers.get(id)?.publish();
   }
 
-  delegate(parent: string, task: NewTask): Promise<Result<Delegated>> {
+  async delegate(parent: string, task: NewTask): Promise<Result<Delegated>> {
     const above = this.controller(parent);
 
-    return createSubagent(this.deps, parent, task, {
+    const made = await createSubagent(this.deps, parent, task, {
       packBase: () => above.packBase(task.asking.signal),
       makeWorktree: () => above.makeWorktree(task),
       dropWorktree: (worktree) => above.dropWorktree(worktree),
     });
+
+    if (!made.ok || !(task.hasOwnSandbox || task.hasWorktree)) return made;
+
+    return success({ ...made.value, leftOut: await above.leftOut(task.asking.signal) });
   }
 
   arrived(id: string) {

@@ -694,7 +694,6 @@ func TestATunnelWithTooManyChannelsIsCut(t *testing.T) {
 		ctx, stop := context.WithTimeout(context.Background(), 20*time.Millisecond)
 		b.tunnels.routes.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "POST", "/v1/sandboxes/one/directory", strings.NewReader(`{"path":"/a"}`)))
 		stop()
-		_, _ = m.dial()
 	}
 	eventually(t, "the tunnel is cut and comes back", func() bool { _, times := m.lastTold(); return times == 2 })
 }

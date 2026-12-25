@@ -9,7 +9,6 @@ import {
   deleteWorkspace,
   inspectWorkspace,
   openSandbox,
-  provisionWorkspace,
   renewWorkspace,
   resumeWorkspace,
   type Sandbox,
@@ -25,6 +24,7 @@ import {
   checkSandboxListing,
   commandExited,
   newCommand,
+  provisionWorkspace,
   run,
 } from '../support/sandbox-live.ts';
 import { env, host, live, pause, stateOf, takeTurns } from '../support/vm-live.ts';

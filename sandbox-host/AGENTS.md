@@ -14,7 +14,7 @@ The app server's client is `server/src/sandboxes/vm.ts`. [`specs/SandboxHost.tla
 
 ## Rules
 
-- **A memory image continues once.** Its use is recorded before the VM starts. Continuing it again would do the agent's work twice, on a disk that has moved on.
+- **A memory image continues once.** Its use is recorded before the VM starts. Continuing it again would do the agent's work twice, on a disk that has moved on. The VM reads it for as long as it lives, so end the VM before the record forgets the image.
 - **One VM per disk.** Prove that the old process is gone before every start.
 - **Only a sandbox that isn't working sleeps to make room,** and nobody waits for a sandbox while holding `deciding`.
 - **Nothing a VM says is trusted, nor its process,** which runs as a user of its own. That user owns its folder, so anything in there may be a link, or become one meanwhile. Reach its sockets with `dial` and its files with `open` or `os.OpenRoot` (`host/system.go`). Give each answer a longest size, and an error of our own when it can't be read. The log cuts long values and drops the lines of a sandbox that causes too many (`host/log.go`), so write to it only with `slog` and name the `sandbox`. An image is started as what the database says, never as its own `config.json` says.
@@ -38,6 +38,8 @@ The app server's client is `server/src/sandboxes/vm.ts`. [`specs/SandboxHost.tla
 | `sudo python3 torture.py <what>`, on a test server        | Crashes at every step, memory and disk used up, an hour of everything. The crashes need a deploy with `GOFLAGS=-tags=crashpoints`                  |
 
 After a change to sleep, wake or memory, run the crashes and the memory cases, not only the unit tests.
+
+`cswe-exec` comes from the image, and a sandbox keeps the one it was made with. So before you change what `cswe-host` and `cswe-exec` say to each other, first build a way to bring the new one into sandboxes that exist. Otherwise the next deploy cuts off every chat's sandbox.
 
 ## Lessons
 

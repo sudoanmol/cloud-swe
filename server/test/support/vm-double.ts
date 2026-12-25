@@ -72,6 +72,7 @@ export async function inside(
 export function vmDouble() {
   const boxes = new Map<string, Box>();
   const falling = new Set<string>();
+  const deleted = new Set<string>();
   const refuse = (status: number, error: string) => Response.json({ error }, { status });
   const awake = () => [...boxes.values()].filter(({ state }) => state !== 'stopped').length;
 
@@ -81,6 +82,12 @@ export function vmDouble() {
     room: Infinity,
     /** The one kind of call that fails, such as `headers`. */
     failing: '',
+    /** Whether the server is restarting: nobody answers but what is in front of it. */
+    away: false,
+    /** Whether an ask to wake a sandbox gets no answer at all. */
+    stuck: false,
+    /** The one sandbox that can't be woken. */
+    broken: '',
     /** How many of the next looks at a sandbox get no useful answer. */
     unseen: 0,
     /** The commands started in the sandboxes. */
@@ -91,6 +98,8 @@ export function vmDouble() {
     wakeMs: 0,
     /** How long one takes to fall asleep when asked. Until then it reads `running`, and refuses calls. */
     sleepMs: 0,
+    /** How many of the next sandboxes are deleted as soon as they were made. */
+    fleeting: 0,
     /** The asks for room, by sandbox, in the order they came. */
     asked: [] as string[],
     /** Puts a sandbox to sleep, as the server does by itself. */
@@ -104,6 +113,7 @@ export function vmDouble() {
     },
     intercept: (async (request): Promise<Response | undefined> => {
       if (request.host !== new URL(URL_OF_IT).hostname) return undefined;
+      if (double.away) return new Response('from a proxy', { status: 502 });
       const { method, path, body } = request;
       const [, , , id = '', route = ''] = path.split('/');
 
@@ -124,6 +134,7 @@ export function vmDouble() {
 
       if (method === 'PUT' && !route) {
         if (box) return state();
+        if (deleted.has(id)) return refuse(410, 'deleted');
         double.asked.push(id);
 
         if (awake() >= double.room) return refuse(503, 'no_memory');
@@ -135,13 +146,22 @@ export function vmDouble() {
           headers: '',
         });
 
-        return state();
+        const made = state();
+
+        if (double.fleeting > 0) {
+          double.fleeting--;
+          boxes.delete(id);
+          deleted.add(id);
+        }
+
+        return made;
       }
 
-      if (!box) return refuse(404, 'not_found');
+      if (!box) return deleted.has(id) ? refuse(410, 'deleted') : refuse(404, 'not_found');
 
       if (method === 'DELETE') {
         boxes.delete(id);
+        deleted.add(id);
         await sandboxFetch(id, '', { method: 'DELETE' });
 
         return Response.json({});
@@ -166,8 +186,10 @@ export function vmDouble() {
       if (route === 'resume' && box.state === 'stopped') {
         double.asked.push(id);
 
+        if (double.stuck) return new Promise(() => undefined);
         if (awake() >= double.room) return refuse(503, 'no_memory');
         await delay(double.wakeMs);
+        if (id === double.broken) return refuse(500, 'failed');
         box.state = 'running';
       }
 
@@ -190,6 +212,7 @@ export function vmDouble() {
         const made = boxes.get(to);
 
         if (made) return Response.json({ state: made.state });
+        if (deleted.has(to)) return refuse(410, 'deleted');
         double.asked.push(to);
 
         if (awake() >= double.room) return refuse(503, 'no_memory');

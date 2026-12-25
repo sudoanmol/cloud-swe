@@ -31,8 +31,11 @@ func (s *server) port(w http.ResponseWriter, r *http.Request, id, to, path strin
 	if h == nil {
 		return errLocked
 	}
+	if err := h.mayCall(id); err != nil {
+		return err
+	}
 	port, err := strconv.ParseUint(to, 10, 16)
-	if err != nil || port == 0 || !sandboxID.MatchString(id) {
+	if err != nil || port == 0 {
 		return errInvalid
 	}
 	unescaped, err := url.PathUnescape(path)
@@ -47,6 +50,8 @@ func (s *server) port(w http.ResponseWriter, r *http.Request, id, to, path strin
 
 	var failed error
 	passing := httputil.ReverseProxy{
+		// It would repeat what the program there answered.
+		ErrorLog:      silent,
 		FlushInterval: -1,
 		Transport: &http.Transport{
 			DisableKeepAlives:  true,

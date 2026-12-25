@@ -4,9 +4,11 @@ import test from 'node:test';
 import { fauxAssistantMessage, fauxThinking, fauxToolCall } from '@earendil-works/pi-ai/providers/faux';
 
 import { Inputs } from '../../src/harness/inputs.ts';
+import { Live } from '../../src/harness/live.ts';
 import type { SessionStore } from '../../src/harness/session-store.ts';
 import type { Transcript } from '../../src/harness/store.ts';
-import { history } from '../../src/sessions/transcript.ts';
+import { sessionProjection } from '../../src/sessions/projection.ts';
+import { conversationState, history } from '../../src/sessions/transcript.ts';
 import { MODEL, storedSession, transcriptOf, userSaid } from '../support/fakes.ts';
 
 const say = (transcript: Transcript, conversation: number, text: string) =>
@@ -101,5 +103,27 @@ test('nothing a model writes can keep a chat from being shown', () => {
     ['Before ', 'read'],
   );
   assert.equal(others.length, 2);
+
+  // Nor while the calls still run.
+  const live = new Live();
+  for (const [callId, name] of [
+    ['1', ''],
+    ['2', 'x'.repeat(257)],
+    ['x'.repeat(1025), 'read'],
+    [`call|${'x'.repeat(400)}`, 'read'],
+  ] as const)
+    live.setCall({ ref: { entryId: 1, callId }, name, arguments: {} });
+  const host = {
+    store,
+    transcript,
+    inputs: new Inputs(store.db, store.id, transcript),
+    live,
+    workspaces: { waitOf: () => undefined },
+  };
+  const { tools } = conversationState(host, sessionProjection(host, 'running'), conversationId, []).snapshot().live;
+  assert.deepEqual(
+    tools.map(({ name, toolCallId }) => [name, toolCallId.length]),
+    [['read', 405]],
+  );
   store.db.close();
 });

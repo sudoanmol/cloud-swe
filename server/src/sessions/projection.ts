@@ -4,8 +4,8 @@ import type { z } from 'zod';
 import { backgroundProjection } from '../commands/background.ts';
 import { secretRequests } from '../environments/secret-requests.ts';
 import type { StoredActivity } from '../harness/session-store.ts';
-import type { ToolHost } from '../harness/tool-host.ts';
 import { cutText } from '../lib/text.ts';
+import type { Workspaces } from '../sandboxes/lifecycle.ts';
 import type { WorkspaceState } from '../sandboxes/provider.ts';
 import { questionProjection } from '../tools/questions.ts';
 import { readTodos } from '../tools/todo.ts';
@@ -31,7 +31,10 @@ function sessionCore(host: RunHost) {
 }
 
 /** The session as clients see it. `workspace` is looked up before, since that may ask the sandbox's provider. */
-export function sessionProjection(host: RunHost & Pick<ToolHost, 'workspaces'>, workspace: WorkspaceState): Session {
+export function sessionProjection(
+  host: RunHost & { workspaces: Pick<Workspaces, 'waitOf'> },
+  workspace: WorkspaceState,
+): Session {
   const { store, transcript } = host;
   const saved = store.requireSession();
   const { conversationId } = saved;

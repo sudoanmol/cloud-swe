@@ -110,8 +110,11 @@ struct SandboxWaitTextTests {
             sentence(wait(.starts, next: 15))
                 == "Boat’s start limit is reached. Waiting since 14:05, next try 14:20.")
         #expect(sentence(wait(.starts, next: 720)).hasSuffix("next try Wed 02:05."))
-        #expect([wait(.memory), wait(.machine), wait(.starts)].map(SandboxWaitText.word) == [
-            "Waiting for room", "Waiting for a machine", "Start limit reached",
+        #expect(sentence(wait(.limit)) == "Boat allows no more sandboxes at once. Waiting since 14:05.")
+        #expect(sentence(wait(.answer)) == "The sandbox service doesn’t answer. Waiting since 14:05.")
+        #expect([wait(.memory), wait(.machine), wait(.starts), wait(.limit), wait(.answer)].map(SandboxWaitText.word) == [
+            "Waiting for room", "Waiting for a machine", "Start limit reached", "Sandbox limit reached",
+            "Waiting for an answer",
         ])
     }
 }

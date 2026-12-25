@@ -67,7 +67,7 @@ const Env = z.object({
   // after its last use.
   BOAT_API_KEY: optional,
   BOAT_SNAPSHOT: z.string().default('cloud-swe'),
-  // Opening a file sets the time anew, also during a run, which asks for 6 minutes each time (sandboxes/settings.ts).
+  // Never shorter than what a run asks for each time (sandboxes/settings.ts).
   BOAT_IDLE_MINUTES: positive(15).refine((minutes) => minutes >= 6, 'must be 6 or more'),
   // Where the service answers that holds the tunnels to sandboxes at Boat (deploy/cloud-swe-tunnels.service).
   TUNNELS_SOCKET: z.string().default('/run/cloud-swe-tunnels/api.sock'),
@@ -85,10 +85,13 @@ const Env = z.object({
   // How long a sandbox may take to turn up at the provider when its create got no clear answer (sandboxes/provision.ts).
   SANDBOX_LANDING_MS: positive(5_000),
   // How often the first chat in line asks for a sandbox again, unless the provider says when, and how long any waits: for
-  // memory on our own server, and for Boat (sandboxes/room.ts), whose key of a create is good for 24 hours.
+  // memory on our own server, and for Boat (sandboxes/room.ts), whose key of a create is good for 24 hours. A provider
+  // that doesn't answer is asked for the shorter time (`SILENT`).
   ROOM_RETRY_MS: positive(3_000),
   ROOM_WAIT_MS: positive(600_000),
+  ROOM_SILENT_MS: positive(60_000),
   BOAT_WAIT_MS: positive(23 * 3_600_000),
+  BOAT_SILENT_MS: positive(600_000),
   COMMAND_SILENCE_MS: positive(15_000),
   COMMAND_STOP_MS: positive(5_000),
   COMMAND_RECONCILE_MS: positive(5_000),
@@ -113,8 +116,6 @@ const Env = z.object({
   OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
   OTEL_EXPORTER_OTLP_HEADERS: optional,
   OTEL_SERVICE_NAME: z.string().default('cloud-swe-server'),
-  // Names the agent loop in every trace, so runs of two of them can be compared.
-  OTEL_HARNESS_TAG: z.string().default('custom-v1'),
   // Whether traces hold messages, answers and tool output, with secrets taken out, or only numbers.
   OTEL_CAPTURE_CONTENT: z.stringbool().default(true),
   // The benchmark task a server runs, and the name of what is being compared (scripts/eval.ts).

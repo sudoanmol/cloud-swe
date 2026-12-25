@@ -68,7 +68,8 @@ nonisolated enum SandboxFailure {
     init(_ error: ServiceError) {
         switch error.code {
         case .sandboxDeleted: self = .deleted
-        case .sandboxLimitReached, .sandboxNoMemory, .sandboxNoMachine, .sandboxNoStarts: self = .limit
+        case .sandboxLimitReached, .sandboxNoMemory, .sandboxNoMachine, .sandboxNoStarts, .sandboxTooMany:
+            self = .limit
         case .sandboxUnreachable: self = .unreachable
         case .pathNotFound, .repoNotFound, .refNotFound: self = .notFound
         default: self = .other

@@ -12,12 +12,12 @@ import {
   SandboxNotFoundError,
 } from 'e2b';
 
-import { inspectWorkspace, listSandboxes, openSandbox, provisionWorkspace } from '../../src/sandboxes/index.ts';
+import { inspectWorkspace, listSandboxes, openSandbox } from '../../src/sandboxes/index.ts';
 import { FileError, MAX_TRANSFER_BYTES, type ProviderKeys } from '../../src/sandboxes/provider.ts';
 import { SessionCreation } from '../../src/sandboxes/store.ts';
 import { vm } from '../../src/sandboxes/vm.ts';
 import { waitFor } from '../support/rig.ts';
-import { run } from '../support/sandbox-live.ts';
+import { provisionWorkspace, run } from '../support/sandbox-live.ts';
 
 const id = 'fa879d6e-bd71-48df-a621-f070c8df45da';
 const e2bEnv = { E2B_API_KEY: 'e2b_test_transport_only' };
@@ -270,6 +270,23 @@ test('our own server has refused only when it says so itself, because a proxy in
     await assert.rejects(look(), { reason: 'unavailable' }, String(status));
     await assert.rejects(make(), { reason: 'unavailable' }, String(status));
   }
+});
+
+test('a proxy that knows nothing is not believed right after an unlock either', async (t) => {
+  let locked = true;
+  const calls = ownServer(t, (call) => {
+    if (call === 'POST /v1/unlock') {
+      locked = false;
+
+      return Response.json({});
+    }
+
+    return locked ? refuses(423, 'locked') : new Response('from a proxy', { status: 404 });
+  });
+
+  const env = { ...ownEnv, SANDBOX_HOST_DISK_KEY: 'key' };
+  await assert.rejects(run(inspectWorkspace(env, { provider: 'vm', sandboxId: id })), { reason: 'unavailable' });
+  assert.deepEqual(calls, [`GET ${id}`, 'POST /v1/unlock', `GET ${id}`]);
 });
 
 test('a copy that was refused can be asked for again, and the first failure is the one that is told', async (t) => {

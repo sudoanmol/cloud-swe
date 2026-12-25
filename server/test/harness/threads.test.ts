@@ -7,7 +7,17 @@ import { Inputs } from '../../src/harness/inputs.ts';
 import { threadTools } from '../../src/harness/orchestrator.ts';
 import { asRead, fromAgent, PERSON, reportOf } from '../../src/harness/said.ts';
 import { SessionStore } from '../../src/harness/session-store.ts';
-import { adopt, arriving, MAX_HOPS, sees, silenced } from '../../src/harness/threads.ts';
+import {
+  adopt,
+  arriving,
+  closeTask,
+  isTaskedSince,
+  MAX_HOPS,
+  sees,
+  send,
+  silenced,
+  thread,
+} from '../../src/harness/threads.ts';
 import { runCall } from '../../src/harness/tools.ts';
 import { fakeSession, MODEL, memoryDb, noThreads, transcriptOf, userSaid } from '../support/fakes.ts';
 
@@ -192,4 +202,35 @@ test('agents stop sending after a number of steps, until a person writes', async
 
   two.hears(0);
   assert.equal((await two.use('thread_send', { session: one.id, message: 'And back' })).isError, false);
+});
+
+test('a message to a subagent whose task was stopped begins a new one, so a rewind to before it stops that', async () => {
+  const { db, chat } = server();
+  const parent = chat('Parent');
+  const { id } = chat('Child', null, parent);
+  const child = thread(db, id);
+  assert.ok(child);
+
+  const says = (text: string) =>
+    send(db, {
+      operationId: OperationId.parse(crypto.randomUUID()),
+      from: parent.id,
+      to: id,
+      mode: 'followUp',
+      said: fromAgent(db, parent.id, text),
+      call: null,
+    });
+
+  says('Fix the tests');
+  // By then the subagent works on it.
+  db.sql.run("UPDATE thread_deliveries SET status = 'delivered'");
+  await Bun.sleep(5);
+  const between = new Date().toISOString();
+  says('And the docs');
+  assert.equal(isTaskedSince(db, child, between), false, 'it still works on the first');
+
+  assert.equal(closeTask(db, child), true);
+  assert.equal(closeTask(db, child), false, 'nothing is left to end');
+  says('Look at the docs only');
+  assert.equal(isTaskedSince(db, child, between), true);
 });
