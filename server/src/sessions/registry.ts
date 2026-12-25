@@ -93,14 +93,14 @@ export class Sessions implements Threads {
     return knownSecrets(this.deps, new SessionStore(this.deps.db, id).session()?.environment);
   }
 
-  /** Gives every sandbox on our own server the keys that changed. Returns whether one couldn't be reached. */
+  /** Gives every sandbox the keys that changed. Returns whether one couldn't be reached. */
   private async pushKeys(): Promise<boolean> {
     const { env, db, credentials } = this.deps;
 
     const chats = db.sql
       .query<{ id: string }, []>(
-        `SELECT DISTINCT session_id AS id FROM workspaces WHERE record ->> 'provider' IN ('vm', 'boat')
-           AND record ->> 'state' IN ('running', 'stopped') AND session_id IN (SELECT id FROM sessions)`,
+        `SELECT DISTINCT session_id AS id FROM workspaces WHERE record ->> 'state' IN ('running', 'stopped')
+           AND session_id IN (SELECT id FROM sessions)`,
       )
       .all();
 
