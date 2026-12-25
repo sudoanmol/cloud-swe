@@ -1,11 +1,20 @@
-import type { ApiErrorCode, WorkspaceWait } from '@cloud-swe/protocol';
+import type { WorkspaceWait } from '@cloud-swe/protocol';
 
 import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { singleFlight, untilAborted } from '../lib/concurrency.ts';
 import { failure, logEvent, logFault, renderMessage, type Result, success } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
-import { isOwnTrouble, isShortage, type Shortage, shortageOf, WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
+import {
+  isOwnTrouble,
+  isShortage,
+  type Refusal,
+  refusalOf,
+  refusedBy,
+  shortageOf,
+  WORKSPACE_API_ERROR,
+  WorkspaceError,
+} from './errors.ts';
 import {
   canCopy,
   copyWorkspace,
@@ -40,10 +49,6 @@ import {
   writeWorkspace,
 } from './store.ts';
 
-/** Why a sandbox can't run: the cap is full, the provider has no room, it is gone for good, the provider won't start it,
- * nobody answered, or it has its start and can't be used yet. */
-export type Refusal = 'limit' | Shortage | 'expired' | 'refused' | 'unavailable' | 'not_ready';
-
 const RESUME_REFUSED = {
   limit: 'The session workspace is stopped and the sandbox limit is reached; stop another session to resume it',
   expired: 'The session workspace was deleted or its saved disk expired',
@@ -57,15 +62,6 @@ function resumeRefused(refused: Refusal): string {
     return `The session workspace is stopped, and it could not be resumed. ${renderMessage(WORKSPACE_API_ERROR[refused])}`;
 
   return RESUME_REFUSED[refused];
-}
-
-/** Why one that could not be made can't run. */
-function refusalOf(code: ApiErrorCode): Refusal {
-  if (code === 'sandbox_limit_reached') return 'limit';
-  if (code === 'sandbox_refused') return 'refused';
-  if (code === 'sandbox_not_ready') return 'not_ready';
-
-  return shortageOf(code) ?? 'unavailable';
 }
 
 type NewPlace = Pick<SessionCreation, 'sessionId' | 'workspaceId'>;
@@ -84,13 +80,6 @@ function notMade(made: Result<WorkspaceEntry>) {
   if (made.code === 'sandbox_creation_unconfirmed' || made.code === 'sandbox_not_ready') return 'uncertain';
 
   return made.code === 'sandbox_unreachable' ? 'unavailable' : shortageOf(made.code);
-}
-
-/** What a failed call to the provider means for a sandbox that was to run. */
-function refusedBy({ reason }: WorkspaceError): Refusal {
-  if (reason === 'expired' || reason === 'unavailable' || isShortage(reason)) return reason;
-
-  return reason === 'invalid_response' ? 'unavailable' : 'refused';
 }
 
 /** An unanswered look says nothing about the sandbox. */
@@ -133,6 +122,8 @@ export class Workspaces {
         silentMs: provider === 'boat' ? env.BOAT_SILENT_MS : env.ROOM_SILENT_MS,
         // Our own server never says when it has memory again: that may be at any moment.
         pauses: provider === 'boat',
+        // Only Boat counts its starts.
+        restMs: provider === 'boat' ? env.BOAT_REST_MS : 0,
         changed: first.changed,
         outage: () => void this.keepAwake(provider),
       });
@@ -328,7 +319,9 @@ export class Workspaces {
     flight.moves++;
 
     try {
-      return await resumeWorkspace(this.env, entry, this.ttls(entry.provider).active);
+      return await resumeWorkspace(this.env, entry, this.ttls(entry.provider).active, (wait) =>
+        this.rooms[entry.provider].aside(entry.id, wait),
+      );
     } finally {
       flight.open--;
       flight.moves++;
@@ -344,6 +337,7 @@ export class Workspaces {
     // `stopped` then would give the running sandbox's slot away.
     if (live === 'stopped' && (flight.open > 0 || flight.moves !== moves)) return live;
 
+    if (live === 'running' || live === 'stopped') this.rooms[entry.provider].saw(entry.id, live);
     this.checked.set(entry.id, { state: live, at: Date.now() });
 
     const believed = live === 'starting' ? 'running' : live;
@@ -549,7 +543,10 @@ export class Workspaces {
   }
 
   private async wake(entry: WorkspaceEntry, live: State, isSpare: boolean): Promise<Refusal | undefined> {
+    const room = this.rooms[entry.provider];
+
     if (live === 'stopped') {
+      if (room.rests(entry.id)) return 'not_ready';
       const blocked = this.blocked(entry, isSpare);
 
       if (blocked) return blocked;
@@ -560,7 +557,7 @@ export class Workspaces {
 
       if (refused) return refused;
       const failed = await this.resumeAtProvider(entry);
-      this.rooms[entry.provider].heard(entry.id, failed ?? undefined);
+      room.heard(entry.id, failed ?? undefined);
 
       if (failed?.reason === 'expired') {
         this.found(entry, 'deleted');
@@ -577,7 +574,7 @@ export class Workspaces {
       return 'unavailable';
     }
 
-    const answer = await this.rooms[entry.provider].aside(entry.id, () => waitForWorkspace(this.env, entry));
+    const answer = await room.untilUp(entry.id, () => waitForWorkspace(this.env, entry));
     const after = stateOr(answer);
 
     this.checked.set(entry.id, { state: after, at: Date.now() });
@@ -768,8 +765,17 @@ export class Workspaces {
     };
 
     // At our own server and at Boat a wake may find no room, which is for the line to know.
-    const isAsleep = async () =>
-      entry.state === 'stopped' || (hasOwnLimits(entry.provider) && (await this.inspect(entry)) === 'stopped');
+    const isAsleep = async () => {
+      if (entry.state === 'stopped') return true;
+
+      if (!hasOwnLimits(entry.provider)) return false;
+      const live = await this.inspect(entry);
+
+      // Going on would wake one that sleeps past the line.
+      if (live === 'unreachable') throw new Error('Keep-alive failed');
+
+      return live === 'stopped';
+    };
 
     if (active && (await isAsleep())) return wakeInLine();
 

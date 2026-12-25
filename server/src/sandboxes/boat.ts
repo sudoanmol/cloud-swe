@@ -719,7 +719,7 @@ export const boat: Provider = {
   async renew(env, sandboxId, ttlSeconds, signal) {
     await ask(env, 'PATCH', pathOf(sandboxId), signal, { ttlSeconds });
   },
-  async resume(env, sandboxId, ttlSeconds, signal) {
+  async resume(env, sandboxId, ttlSeconds, signal, aside) {
     const next = watch(() => look(env, sandboxId, signal), signal);
     let box = await next();
     const state = stateOf(box);
@@ -742,11 +742,14 @@ export const boat: Provider = {
         if (code === 'sandbox_resuming') break;
         if (!STILL_SAVES.includes(code)) throw error;
 
-        // It is no reason to wait in line. A save that fails shows only now, and the sandbox then has its last one.
-        do {
-          await setTimeout(1000, undefined, { signal });
-          box = await next();
-        } while (box.state === 'archiving');
+        // It is no reason to wait in line, nor for others to. A save that fails shows only now, and the sandbox then has
+        // its last one.
+        await aside(async () => {
+          do {
+            await setTimeout(1000, undefined, { signal });
+            box = await next();
+          } while (box.state === 'archiving');
+        });
       }
     }
 

@@ -129,8 +129,9 @@ export const ApiError = z.strictObject({
 /** What a chat waits for, since when, and when the server asks for a sandbox again, when it knows that. */
 const WorkspaceWait = z.strictObject({
   // `memory` on our own sandbox server, a `machine` at Boat, `starts`, of which Boat allows some an hour and a day, or its
-  // `limit` on what goes on at once. `answer`: the sandboxes' provider gives none.
-  for: z.enum(['memory', 'machine', 'starts', 'limit', 'answer']),
+  // `limit` on what goes on at once. `answer`: the sandboxes' provider gives none. `sandbox`: this one got starts and
+  // didn't come up, so it is left alone for a while.
+  for: z.enum(['memory', 'machine', 'starts', 'limit', 'answer', 'sandbox']),
   since: Timestamp,
   nextTryAt: Timestamp.optional(),
 });

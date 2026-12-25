@@ -86,12 +86,14 @@ const Env = z.object({
   SANDBOX_LANDING_MS: positive(5_000),
   // How often the first chat in line asks for a sandbox again, unless the provider says when, and how long any waits: for
   // memory on our own server, and for Boat (sandboxes/room.ts), whose key of a create is good for 24 hours. A provider
-  // that doesn't answer is asked for the shorter time (`SILENT`).
+  // that doesn't answer is asked for the shorter time (`SILENT`). A sandbox at Boat that got two starts and didn't come
+  // up is left alone for `BOAT_REST_MS`, and for longer after each further start.
   ROOM_RETRY_MS: positive(3_000),
   ROOM_WAIT_MS: positive(600_000),
   ROOM_SILENT_MS: positive(60_000),
   BOAT_WAIT_MS: positive(23 * 3_600_000),
   BOAT_SILENT_MS: positive(600_000),
+  BOAT_REST_MS: positive(300_000),
   COMMAND_SILENCE_MS: positive(15_000),
   COMMAND_STOP_MS: positive(5_000),
   COMMAND_RECONCILE_MS: positive(5_000),
