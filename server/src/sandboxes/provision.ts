@@ -6,7 +6,14 @@ import { singleFlight } from '../lib/concurrency.ts';
 import { failure, logEvent, logFault, type Result, success } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
 import { madeNothing, WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
-import { openSandbox, provisionWorkspace, resumeWorkspace, type Sandbox, waitForWorkspace } from './index.ts';
+import {
+  deleteWorkspace,
+  openSandbox,
+  provisionWorkspace,
+  resumeWorkspace,
+  type Sandbox,
+  waitForWorkspace,
+} from './index.ts';
 import type { RoomLine } from './room.ts';
 import { sandboxTtls } from './settings.ts';
 import {
@@ -277,6 +284,9 @@ export class Provisioner {
     }
 
     if (state === 'running') return undefined;
+
+    // The provider won't have it used. Nobody has worked in it, so the next try makes another one.
+    if (state instanceof WorkspaceError && state.reason === 'refused') await deleteWorkspace(this.env, made);
 
     return failure(state instanceof WorkspaceError ? WORKSPACE_API_ERROR[state.reason] : 'sandbox_not_ready');
   }

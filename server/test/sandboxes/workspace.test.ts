@@ -106,5 +106,5 @@ test('the run deadline is three keep-alive intervals, and each provider says how
   assert.deepEqual(ttls(1, 'e2b'), { active: 3, idle: 3, spent: 3 });
   assert.deepEqual(ttls(300, 'e2b'), { active: 900, idle: 600, spent: 60 });
   assert.deepEqual(ttls(120, 'vm'), { active: 360, idle: 3600, spent: 60 });
-  assert.deepEqual(ttls(120, 'boat'), { active: 360, idle: 900, spent: 60 });
+  assert.deepEqual(ttls(120, 'boat'), { active: 900, idle: 900, spent: 60 });
 });

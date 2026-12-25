@@ -12,13 +12,15 @@ type Box = {
   id: string;
   /** The Docker double's sandbox that does what is asked of this one. */
   workspaceId: string;
-  state: 'provisioning' | 'provisioned' | 'ready' | 'archived' | 'cancelled';
+  state: 'provisioning' | 'provisioned' | 'ready' | 'archiving' | 'archived' | 'error' | 'cancelled';
   labels: Record<string, string>;
   /** Left out of the answer when undefined. */
   holdsCreatorLogins: boolean | undefined;
   /** The only addresses that can log in. */
   inboundAllow: string[];
   sshKey?: string;
+  /** Whether Boat has saved its files. */
+  isSaved?: boolean;
 };
 
 const Headers = z.record(z.string(), z.record(z.string(), z.string()));
@@ -44,19 +46,22 @@ export function boatDouble() {
   const made = new Map<string, { body: string; id: string }>();
   const refuse = (status: number, code: string) => Response.json({ code, error: code }, { status });
 
-  const shown = ({ id, state, labels, holdsCreatorLogins }: Box) => ({
+  const shown = ({ id, state, labels, holdsCreatorLogins, isSaved }: Box) => ({
     id,
     state,
     labels,
     holdsCreatorLogins,
     sshEndpoint: state === 'provisioning' ? null : `203.0.113.7:${22_000 + [...boxes.keys()].indexOf(id)}`,
     createdAt: new Date().toISOString(),
+    snapshotCompletedAt: isSaved ? new Date().toISOString() : null,
   });
 
   /** Starts one, or says why not. */
   const start = (box: Box) => {
+    if (box.state === 'archiving') return refuse(409, 'sandbox_stopping');
+
     if (double.refuses) return refuse(503, double.refuses);
-    box.state = double.boots ? 'provisioning' : 'ready';
+    box.state = double.boots ? 'provisioning' : double.fails ? 'error' : 'ready';
     box.holdsCreatorLogins = double.logins;
     tunnels.delete(box.id);
 
@@ -78,6 +83,8 @@ export function boatDouble() {
     loses: false,
     /** Whether a start takes until `boot`. */
     boots: false,
+    /** Whether what starts fails while Boat sets it up. */
+    fails: false,
     /** How long it takes to connect to a sandbox, or to give up. */
     connectMs: 0,
     /** How many sandboxes a page of the list holds. */
@@ -88,10 +95,11 @@ export function boatDouble() {
     commands: [] as string[],
     /** The sandbox of a chat, by its workspace ID. */
     of: (workspaceId: string) => [...boxes.values()].find((box) => box.workspaceId === workspaceId),
-    sleep(workspaceId: string) {
+    /** Puts one to sleep, or only begins to: Boat saves it first. In `error` its machine is lost. */
+    sleep(workspaceId: string, state: 'archiving' | 'archived' | 'error' = 'archived') {
       const box = double.of(workspaceId);
 
-      if (box) box.state = 'archived';
+      if (box) Object.assign(box, { state, isSaved: true });
     },
     boot(state: 'provisioned' | 'ready' = 'ready') {
       for (const box of boxes.values()) if (box.state.startsWith('provision')) box.state = state;
@@ -173,7 +181,7 @@ export function boatDouble() {
 
           return start(box);
         case 'POST stop':
-          box.state = 'archived';
+          Object.assign(box, { state: 'archived', isSaved: true });
 
           return Response.json({ sandbox: shown(box) }, { status: 202 });
         case 'PUT network':
