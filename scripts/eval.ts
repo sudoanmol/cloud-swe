@@ -34,7 +34,7 @@ const USAGE = `bun scripts/eval.ts <command>
   oracle <task …|chosen>        each task's own solution instead of a model: must score 1
   isolation <host:port …>       proves a task can't reach these, nor this machine (Linux)
   run <task …|chosen>           a model through the server; needs --max-cost-usd and the provider's key
-  report <results.jsonl …>      the table, one column per tag, variant, model and commit
+  report <results.jsonl …>      the table, one column per variant, model and commit
   clean                         removes what runs left, images too, and lists the rest`;
 
 const { values: flags, positionals } = parseArgs({
@@ -43,7 +43,6 @@ const { values: flags, positionals } = parseArgs({
     model: { type: 'string', default: 'claude-sonnet-5-6' },
     effort: { type: 'string' },
     repeat: { type: 'string', default: '1' },
-    'harness-tag': { type: 'string', default: 'custom-v1' },
     variant: { type: 'string', default: 'default' },
     // Seconds; the task's own limit without it.
     timeout: { type: 'string' },
@@ -221,7 +220,6 @@ const RunFlags = z.object({
   repeat: z.coerce.number().int().positive(),
   timeout: z.coerce.number().positive().optional(),
   'max-cost-usd': z.coerce.number({ error: '--max-cost-usd is required' }).positive(),
-  'harness-tag': z.string().min(1),
   variant: z.string().min(1),
 });
 
@@ -258,7 +256,6 @@ function runSettings() {
   const env = {
     ...Object.fromEntries([...tracing, ...experiment]),
     [KEY[provider]]: key,
-    OTEL_HARNESS_TAG: checked.data['harness-tag'],
     EVAL_VARIANT: checked.data.variant,
   };
 
@@ -322,7 +319,6 @@ async function runTask(task: Task, repeat: number, settings: Settings, commit: s
     model: settings.model.id,
     effort: chat?.session.model.effort ?? settings.model.effort ?? 'high',
     commit,
-    tag: settings['harness-tag'],
     variant: settings.variant,
     settings: flags['server-env'],
     reward: tests.reward,
