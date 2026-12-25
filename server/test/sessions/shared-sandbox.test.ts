@@ -43,7 +43,7 @@ async function family(titles: readonly string[] = ['Look around'], settings: Set
   const children: string[] = [];
 
   for (const title of titles) {
-    await rig.run(id, 'Get help', call('delegate_task', { title, task: 'Look', wait: true }));
+    await rig.run(id, 'Get help', call('delegate_task', { title, task: 'Look', isolation: 'shared', wait: true }));
     assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
     children.push(await titled(rig, title));
   }
@@ -117,16 +117,11 @@ test("a subagent works in its parent's sandbox, with its tools and its files as 
   assert.match(await rig.sh(child, 'cat repo/draft'), /changed by/);
   assert.equal(rig.creates().length, 1);
 
-  // Nobody else gets it: neither another chat nor a subagent that was made with one of its own.
+  // No other chat gets it.
   await rig.restart(undefined, { MAX_SANDBOXES: undefined });
   const other = await rig.create();
-  await rig.run(id, 'Go', call('delegate_task', { title: 'Apart', task: 'Look', isolation: 'sandbox', wait: true }));
-  const apart = await titled(rig, 'Apart');
-
-  for (const chat of [other.id, apart]) {
-    assert.equal(await rig.sh(chat, 'cat repo/draft 2>/dev/null || echo nothing'), 'nothing\n');
-    assert.notEqual((await rig.session(chat)).workspace.id, workspace.id);
-  }
+  assert.equal(await rig.sh(other.id, 'cat repo/draft 2>/dev/null || echo nothing'), 'nothing\n');
+  assert.notEqual((await rig.session(other.id)).workspace.id, workspace.id);
 });
 
 test('a subagent with a worktree works in a copy of the checkout, and its report says how to take the work', async () => {
@@ -263,7 +258,7 @@ test('stopping a chat ends the commands that its subagents run for it', async ()
 test('a chat can read and stop what its subagent left running, and no other chat can', async () => {
   await using rig = await lifecycleRig(FAST_COMMANDS);
   const { id } = await rig.create();
-  const task = call('delegate_task', { title: 'Serve', task: 'Start the server', wait: true });
+  const task = call('delegate_task', { title: 'Serve', task: 'Start the server', isolation: 'shared', wait: true });
 
   rig.setAnswer((body) => {
     const isFirst = toolResults(body).length === 0;
@@ -285,7 +280,11 @@ test('a chat can read and stop what its subagent left running, and no other chat
   };
 
   const other = await rig.create();
-  await rig.run(id, 'Get help', call('delegate_task', { title: 'Beside', task: 'Look', wait: true }));
+  await rig.run(
+    id,
+    'Get help',
+    call('delegate_task', { title: 'Beside', task: 'Look', isolation: 'shared', wait: true }),
+  );
   const [child, beside] = [await titled(rig, 'Serve'), await titled(rig, 'Beside')];
   await rig.run(id, 'Go', background('sleep 60'));
   const [parents] = await commands(rig, id);
@@ -329,7 +328,7 @@ test('a subagent whose command its parent stops is told of the end, and still re
   await using rig = await lifecycleRig(FAST_COMMANDS);
   const { id } = await rig.create();
   const heard: string[] = [];
-  let next = [call('delegate_task', { title: 'Build', task: 'Build it' })];
+  let next = [call('delegate_task', { title: 'Build', task: 'Build it', isolation: 'shared' })];
 
   rig.setAnswer((body) => {
     if (!isSubagents(body)) return modelAnswer(model.id, next.splice(0));
@@ -498,7 +497,7 @@ test('only so many subagents work in a sandbox at once, however they are started
   const { id, child } = rig;
   const gate = Promise.withResolvers<void>();
   const results: string[] = [];
-  const make = (title: string) => call('delegate_task', { title, task: 'Look' });
+  const make = (title: string) => call('delegate_task', { title, task: 'Look', isolation: 'shared' });
 
   rig.setAnswer(async (body) => {
     if (isSubagents(body)) {

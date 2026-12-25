@@ -88,20 +88,22 @@ async function awaitReport(host: ToolHost, child: string, signal: AbortSignal): 
 const delegateTool = (host: ToolHost) =>
   defineTool({
     name: 'delegate_task',
-    description: `Give a task to a subagent: an agent like you, with a session of its own, that works in your sandbox with your tools. It finds your files as they are now, committed or not, and what it changes there is there for you at once. Use one for a piece of work that stands on its own and takes many steps, such as a search through much code, a review or a change, or for several at once. Do small things yourself: a subagent costs a whole conversation, and knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report. When it should change nothing, as in a search or a review, say so.
+    description: `Give a task to a subagent: an agent like you, with a session of its own, with your tools. It finds your files as they are now, committed or not, wherever it works. Use one for a piece of work that stands on its own and takes many steps, such as a search through much code, a review or a change, or for several at once. Do small things yourself: a subagent costs a whole conversation, and knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report.
 
-With \`isolation\` \`worktree\` it works in a Git worktree of its own, a full copy of your base repository's checkout as it is now, with uncommitted and ignored files. Use it when several change files at once. Its report names the branch and how to take the work from it. Pushing stays with you, unless the task says otherwise.
+\`isolation\` says where it works:
+- \`shared\`: on your own files, in your sandbox. For one that changes nothing, as in a search or a review: say so in the task.
+- \`sandbox\`: in a sandbox of its own, a copy of yours in which nothing runs yet. For one that changes files. Take its commits with \`pull_subagent_commits\`: it can't push. If no sandbox can be started now, it works in a worktree, and you are told so.
+- \`worktree\`: in your sandbox, in a Git worktree with a full copy of your base repository's checkout. For a small, quick change, because a sandbox takes some seconds to start, or for work that needs something that runs in yours, such as a dev server or a database. Its report names the branch and how to take the work from it. Pushing stays with you, unless the task says otherwise.
 
-With \`isolation\` \`sandbox\` it gets a sandbox of its own instead, for work that needs a machine to itself. That one starts from your last commit in your base repository, without the changes you haven't committed. Take its commits with \`pull_subagent_commits\`: it can't push.
+One that changes files needs a base repository with a commit, from which you take its work. Without one, use \`shared\`.
 
 It works beside you and its report comes to you as a message, also after you ended your turn, so don't wait or ask for it. With \`wait\` this call returns the report instead. Read its state with \`task_status\`.`,
     parameters: z.object({
       title: SessionTitle.describe('A few words that name the task'),
       task: z.string().trim().min(1).max(50_000),
       isolation: z
-        .enum(['shared', 'worktree', 'sandbox'])
-        .default('shared')
-        .describe('Whether it works on your files, in a copy of them in your sandbox, or in a sandbox of its own'),
+        .enum(['shared', 'sandbox', 'worktree'])
+        .describe('`shared` for one that changes nothing, and as a rule `sandbox` for one that changes files'),
       wait: z.boolean().default(false).describe('Return only when it is done, with its report'),
       model: z.string().optional().describe('Model ID, when the user asked for another than yours'),
       effort: ThinkingEffort.optional(),
@@ -122,12 +124,13 @@ It works beside you and its report comes to you as a message, also after you end
       });
 
       if (!made.ok) return text(renderMessage(made.code, made.params), true);
-      const { id, isPartial } = made.value;
+      const { id, isPartial, instead } = made.value;
       const missing = isPartial ? "\n\nIt didn't get your uncommitted changes." : '';
+      const more = instead ? `\n\n${instead}` : missing;
 
-      if (!wait) return text(`Subagent ${id} ("${title}") is working on it. Its report will come to you.${missing}`);
+      if (!wait) return text(`Subagent ${id} ("${title}") is working on it. Its report will come to you.${more}`);
 
-      return text(`${await awaitReport(host, id, signal)}${missing}`);
+      return text(`${await awaitReport(host, id, signal)}${more}`);
     },
   });
 

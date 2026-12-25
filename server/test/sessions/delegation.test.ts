@@ -37,7 +37,12 @@ async function delegating({
 
     asked.parent.push(body);
     const isFirst = asked.parent.length === 1;
-    const task = call('delegate_task', { title: 'Find the answer', task: 'What is the answer?', wait });
+    const task = call('delegate_task', {
+      title: 'Find the answer',
+      task: 'What is the answer?',
+      isolation: 'shared',
+      wait,
+    });
 
     return modelAnswer(model.id, isFirst ? [task] : [], { text: `Answer ${asked.parent.length}` });
   });

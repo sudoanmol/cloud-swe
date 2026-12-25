@@ -2,8 +2,8 @@ import { dueCommands } from '../commands/background-store.ts';
 import { endCommandsOfDeletedSandbox, refreshBackgrounds } from '../commands/background.ts';
 import { openCommands } from '../commands/records.ts';
 import { resyncSandbox } from '../environments/sync.ts';
-import { SessionStore } from '../harness/session-store.ts';
-import { sharing } from '../harness/threads.ts';
+import { SessionStore, WORKER } from '../harness/session-store.ts';
+import { sharing, thread } from '../harness/threads.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 
 /**
@@ -32,7 +32,8 @@ export async function keepAlive(host: ToolHost, active: boolean, changed: () => 
     if (state === 'stopped' || state === 'waiting') return active;
   }
 
-  const state = await host.workspaces.keepAlive(sessionId, workspaceId, active ? 'active' : 'finished');
+  const ended = thread(host.store.db, host.store.id)?.role === WORKER ? 'spent' : 'finished';
+  const state = await host.workspaces.keepAlive(sessionId, workspaceId, active ? 'active' : ended);
 
   // `stopped` or `deleted`: nothing is left to keep alive. A deleted sandbox took any command with it.
   if (state === 'deleted' && endCommandsOfDeletedSandbox(host, workspaceId)) changed();

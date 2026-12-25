@@ -400,8 +400,8 @@ test(
     assert.notEqual(child.workspace.id, it.sandboxId);
     assert.equal(
       await it.sh('cat node_modules/package; ls; git status --short', child.id),
-      'installed\nnode_modules',
-      'its packages came along, and its changes did not',
+      'installed\nnode_modules\nuntracked',
+      'its files came along, and what was not committed is a commit there',
     );
     const branch = await it.sh('git branch --show-current', child.id);
     assert.match(branch, /^subagent\/fix-it-/);
@@ -412,13 +412,13 @@ test(
     assert.match(pulled.output, / fixed$/m);
     assert.equal(await it.sh(`git log -1 --format=%s ${branch}`), 'fixed');
 
-    // A file where Git wants to put the copied branches: this one can't be set up, and gives way to a new sandbox.
+    // A file where Git wants to put the copied branches: this one can't be set up, and gives way to a worktree.
     const before = await it.sandboxes();
     await it.sh('mkdir -p .git/refs/cloud-swe && touch .git/refs/cloud-swe/copied');
     const other = await it.delegate('Another', 'sandbox');
-    assert.deepEqual(await it.sandboxes(), [...before, other.workspace.id].sort());
-    const looked = await it.use('bash', { command: 'ls hello/node_modules' }, other.id);
-    assert.equal(looked.isError, true, 'it is no copy');
+    assert.deepEqual(await it.sandboxes(), before);
+    assert.equal(other.workspace.id, it.sandboxId);
+    assert.equal(await it.sh('cat node_modules/package untracked', other.id), 'installed\ndraft');
   },
 );
 
