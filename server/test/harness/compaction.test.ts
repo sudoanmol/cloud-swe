@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 import { summaryRequest } from '../../src/harness/compactor.ts';
 import { worthCompacting } from '../../src/harness/context.ts';
+import type { RunModel } from '../../src/harness/store.ts';
 import { defineTool } from '../../src/harness/tools.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
 import { userSaid } from '../support/fakes.ts';
@@ -112,8 +113,11 @@ const plain = (sent: unknown): unknown =>
     }),
   );
 
-/** A chat on Claude that the provider has in its cache, and what it is sent. The summary is asked for by hand. */
-async function cachedChat({ effort = 'high', answers }: { effort?: 'high' | 'low'; answers: Said[] }) {
+const CLAUDE = { provider: 'anthropic', id: 'claude-sonnet-5-6', effort: 'high' } as const;
+const GPT = { provider: 'openai', id: 'gpt-6.3-astra', effort: 'high' } as const;
+
+/** A chat that the provider has in its cache, and what it is sent. The summary is asked for by hand. */
+async function cachedChat({ model = CLAUDE, answers }: { model?: RunModel; answers: Said[] }) {
   const world = providers({ text: 'First' }, { text: 'Second' }, ...answers);
   answerFetch(world.outbound);
   const models = sessionModels({ modelKey: () => 'key' }, () => Promise.reject(new Error('It has no attachments')));
@@ -125,7 +129,7 @@ async function cachedChat({ effort = 'high', answers }: { effort?: 'high' | 'low
   });
 
   const rig = await runnerRig([build], { models });
-  rig.transcript.setModel(rig.conversationId, { provider: 'anthropic', id: 'claude-sonnet-5-6', effort });
+  rig.transcript.setModel(rig.conversationId, model);
 
   for (const text of ['old', 'new']) {
     rig.send(`${text} ${'words '.repeat(15_000)}`);
@@ -143,6 +147,8 @@ async function cachedChat({ effort = 'high', answers }: { effort?: 'high' | 'low
       return newest?.kind === 'compaction' ? newest.compaction.summary : undefined;
     },
     refused: world.refused,
+    /** Whether the last request told the chat as text. */
+    isToldAsText: () => world.asked.at(-1)?.body.includes('<conversation>') ?? false,
     sent: () => world.asked.map(({ body }) => Sent.parse(plain(JSON.parse(body)))),
     async [Symbol.asyncDispose]() {
       await rig[Symbol.asyncDispose]();
@@ -175,22 +181,30 @@ test('a request that the provider refused changes nothing about what it has in i
 });
 
 test('without that cache, the chat is told as text', async () => {
-  const isToldAsText = (rig: Awaited<ReturnType<typeof cachedChat>>) =>
-    rig
-      .sent()
-      .at(-1)
-      ?.messages.some(({ content }) => JSON.stringify(content).includes('<conversation>'));
-
   await using late = await cachedChat({ answers: [{ text: 'Late' }] });
   await late.pass(6 * 60_000);
   assert.equal(await late.compact(), 'Late');
-  assert.ok(isToldAsText(late));
+  assert.ok(late.isToldAsText());
   await late[Symbol.asyncDispose]();
+
+  // OpenAI keeps it for half an hour.
+  for (const [minutes, isText] of [
+    [20, false],
+    [31, true],
+  ] as const) {
+    await using gpt = await cachedChat({
+      model: GPT,
+      answers: [{ text: '## Goal\nShip it\n\n## Next Steps\nTest it' }],
+    });
+    await gpt.pass(minutes * 60_000);
+    assert.ok(await gpt.compact());
+    assert.equal(gpt.isToldAsText(), isText, `after ${minutes} minutes`);
+  }
 
   await using changed = await cachedChat({ answers: [{ text: 'Changed' }] });
   changed.store.db.sql.run('DELETE FROM entries WHERE id = (SELECT min(id) FROM entries)');
   await changed.compact();
-  assert.ok(isToldAsText(changed), 'the chat begins another way');
+  assert.ok(changed.isToldAsText(), 'the chat begins another way');
   await changed[Symbol.asyncDispose]();
 
   await using full = await cachedChat({ answers: [{ text: 'Full' }] });
@@ -198,18 +212,18 @@ test('without that cache, the chat is told as text', async () => {
   full.transcript.append(full.conversationId, { kind: 'user', user });
   assert.equal(await full.compact(), 'Full');
   assert.deepEqual(full.refused, ['anthropic: prompt is too long']);
-  assert.ok(isToldAsText(full), 'the chat has no room for the request');
+  assert.ok(full.isToldAsText(), 'the chat has no room for the request');
   await full[Symbol.asyncDispose]();
 
   await using busy = await cachedChat({ answers: [{ calls: [call('build', {})] }, { text: 'Told' }] });
   assert.equal(await busy.compact(), 'Told');
-  assert.ok(isToldAsText(busy), 'the model went on with the work');
+  assert.ok(busy.isToldAsText(), 'the model went on with the work');
   assert.equal(busy.sent().length, 4);
   await busy[Symbol.asyncDispose]();
 
   await using wordy = await cachedChat({ answers: [{ text: 'I will fix the login page now.' }, { text: 'Told' }] });
   assert.equal(await wordy.compact(), 'Told');
-  assert.ok(isToldAsText(wordy), 'the model went on in words');
+  assert.ok(wordy.isToldAsText(), 'the model went on in words');
 });
 
 test('a summary reads a long argument of a call in part, as it does a result', () => {
