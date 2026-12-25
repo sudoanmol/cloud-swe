@@ -78,7 +78,8 @@ test('keep-alive renews while a run is active, then shortens the deadline once w
 });
 
 test('a sandbox paused mid-run keeps its command, which the run resumes; a paused idle sandbox shows stopped and the next tool call resumes it', async () => {
-  await using rig = await lifecycleRig(KEEPALIVE);
+  // A wake takes 2 s here, and the step after it must still come before the deadline, which is three steps long.
+  await using rig = await lifecycleRig({ ...KEEPALIVE, KEEPALIVE_INTERVAL_SECONDS: '2' });
 
   const session = await rig.create();
   const id = session.workspace.id;
