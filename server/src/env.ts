@@ -80,9 +80,26 @@ const Env = z.object({
   TITLE_TIMEOUT_MS: positive(30_000),
   // How long a code-mode script may compute in all; waiting on its tools doesn't count.
   SCRIPT_COMPUTE_MS: positive(30_000),
+  // Where traces go (telemetry.ts); none are made without it. OpenTelemetry reads it from the environment itself, and
+  // the headers, which hold the service's key: `name=value,name=value`, percent-encoded.
+  OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
+  OTEL_EXPORTER_OTLP_HEADERS: optional,
+  OTEL_SERVICE_NAME: z.string().default('cloud-swe-server'),
+  // Names the agent loop in every trace, so runs of two of them can be compared.
+  OTEL_HARNESS_TAG: z.string().default('pi-durable'),
+  // Whether traces hold messages, answers and tool output, with secrets taken out, or only numbers.
+  OTEL_CAPTURE_CONTENT: z.stringbool().default(true),
+  // The benchmark task a server runs, and the idea it tries (scripts/eval.ts).
+  EVAL_TASK_ID: optional,
+  EVAL_VARIANT: optional,
+  // Whether the agent has the `codemode` tool, to measure what it is worth.
+  EVAL_CODEMODE: z.stringbool().default(true),
 });
 
 export type Env = z.output<typeof Env>;
+
+/** Every name the server reads. */
+export const SETTINGS = Object.keys(Env.shape);
 
 /** Reads the settings; a blank one counts as unset. Throws with the names of the bad ones, never their values. */
 export function readEnv(source: Readonly<Record<string, string | undefined>>): Env {

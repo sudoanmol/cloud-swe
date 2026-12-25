@@ -19,9 +19,11 @@ import { environmentTool } from '../environments/variable-tool.ts';
 import { repoTools } from '../git/tools.ts';
 import { imageHooks, type ImageStore } from '../images/capture.ts';
 import { promptSections, toolDescriptions } from '../prompts/index.ts';
+import type { SessionTrace } from '../telemetry.ts';
 import { questionTool } from './questions.ts';
 import { scriptTool } from './scripts.ts';
 import { todoTool } from './todo.ts';
+import { traceHooks } from './trace-hooks.ts';
 import { webTools } from './web/web-tools.ts';
 
 /**
@@ -34,7 +36,7 @@ const unchangedImages: ImageProcessor = {
     ImageMediaType.safeParse(mimeType).success ? { data: Buffer.from(bytes).toString('base64'), mimeType } : undefined,
 };
 
-export function toolRegistry(host: ToolHost, images: ImageStore) {
+export function toolRegistry(host: ToolHost, images: ImageStore, trace: SessionTrace) {
   const registry = createRegistry();
 
   registry.install({
@@ -84,10 +86,14 @@ export function toolRegistry(host: ToolHost, images: ImageStore) {
   registry.install({ name: 'git', tools: repoTools(host) });
   registry.install({ name: 'interaction', tools: [todoTool, questionTool(host.store)] });
   registry.install({ name: 'environment', tools: [environmentTool(host.store), secretRequestTool(host.store)] });
-  registry.install(scriptTool(host, images));
+
+  if (host.env.EVAL_CODEMODE) registry.install(scriptTool(host, images));
 
   // No base64 image reaches Pi's storage: each is stored as an attachment first.
   registry.install(imageHooks(images));
+
+  // After the images, so a trace names each instead of holding it.
+  if (trace.on) registry.install(traceHooks(trace));
 
   return registry;
 }

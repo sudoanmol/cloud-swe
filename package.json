@@ -11,7 +11,7 @@
     "dev": "bun run --cwd server dev",
     "test": "bun scripts/test.mjs",
     "test:inside": "bun test && bun run --cwd server test",
-    "typecheck": "bun run --cwd protocol typecheck && bun run --cwd server typecheck && bun run --cwd ios/web typecheck",
+    "typecheck": "bun run --cwd protocol typecheck && bun run --cwd server typecheck && bun run --cwd ios/web typecheck && bun check --project scripts",
     "fmt": "bun fmt",
     "fmt:check": "bun fmt --check",
     "lint": "bun lint --type-aware && bun scripts/check-folders.mjs",
@@ -22,11 +22,13 @@
     "prepare": "bun x --bun husky"
   },
   "devDependencies": {
+    "@cloud-swe/protocol": "workspace:*",
     "@types/bun": "1.4.5",
     "everystate": "0.4.12",
     "husky": "9.1.7",
     "knip": "6.56.0",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "zod": "4.6.7"
   },
   "trustedDependencies": []
 }

@@ -38,10 +38,10 @@
   SandboxCap.cfg takes about half a minute with two boxes (12 million states). Three boxes with
   Max = 2 take far longer; run them by hand.
 
-  Last confirmed against the code on 2026-12-22. ResumeApply checks the cap for a resume that read the
+  Last confirmed against the code on 2026-12-23. ResumeApply checks the cap for a resume that read the
   box stopped only when its entry is stored stopped, as takeSlot() does. RenewSend also covers a
   run's final keep-alive tick, which renews an entry stored stopped.
-  Provisioning is Workspaces.ensure(): the intent and its marker are written in the admission's
+  Provisioning is Workspaces.create(): the intent and its marker are written in the admission's
   transaction, then come holdSlot(), the provider's create and adoptWorkspace().
 *)
 EXTENDS Naturals, FiniteSets

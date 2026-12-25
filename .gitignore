@@ -12,8 +12,14 @@ dist/
 # The server the phone's build talks to
 ios/.server-url
 
+# An agent's own notes on long work
+.agents/worklogs/
+
 # Pictures of the app's screens, taken by ios/scripts/screens.py
 ios/screens/
 
 # Xcode per-user state
 xcuserdata/
+
+# What scripts/eval.ts downloads and records
+.eval/
