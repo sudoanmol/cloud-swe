@@ -12,21 +12,32 @@ set -euo pipefail
 
 data=/srv/cswe
 
+# install.sh formats the disk and builds the image in one go, leaving no moment in between to put an image there. So
+# restore formats the disk itself, and install.sh then finds it ready. These are install.sh's own commands, and this stops
+# when they no longer are.
+format=(cryptsetup luksFormat --batch-mode --type luks2 --key-file -)
+open=(cryptsetup open --type luks2 --key-file - --allow-discards)
+mkfs=(mkfs.xfs -q -m reflink=1 /dev/mapper/cswe)
+mount=(mount -o 'noatime,uquota' /dev/mapper/cswe)
+for command in "${format[*]}" "${open[*]}" "${mkfs[*]}" "${mount[*]}"; do
+  grep -qF -- "$command" sandbox-host/deploy/install.sh || {
+    echo "install.sh no longer runs \`$command\`: make $0 format the disk the same way." >&2
+    exit 1
+  }
+done
+
 case $1 in
   restore)
     disk=$2
     archive=$3
-    # install.sh formats and builds in one go, leaving no moment in between. So this does its formatting, and install.sh
-    # then finds a disk that is ready, with the image in it. A run without an archive takes install.sh's own path, and any
-    # change to install.sh is such a run.
     sudo apt-get install -y -qq cryptsetup xfsprogs >/dev/null
     key=$(openssl rand -hex 32)
-    printf %s "$key" | sudo cryptsetup luksFormat --batch-mode --type luks2 --key-file - "$disk"
-    printf %s "$key" | sudo cryptsetup open --type luks2 --key-file - --allow-discards "$disk" cswe
-    sudo mkfs.xfs -q -m reflink=1 /dev/mapper/cswe
+    printf %s "$key" | sudo "${format[@]}" "$disk"
+    printf %s "$key" | sudo "${open[@]}" "$disk" cswe
+    sudo "${mkfs[@]}"
     sudo cryptsetup config "$disk" --label cswe-data
     sudo mkdir -p "$data"
-    sudo mount -o noatime,uquota /dev/mapper/cswe "$data"
+    sudo "${mount[@]}" "$data"
     sudo udevadm trigger --settle "$disk"
     zstd -dc "$archive" | sudo tar -C "$data" --sparse -xf -
     ;;
