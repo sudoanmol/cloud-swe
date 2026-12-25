@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -592,27 +593,85 @@ func TestNeededMemory(t *testing.T) {
 
 func TestStepsWhenMemoryIsShort(t *testing.T) {
 	for _, test := range []struct {
-		available, clear, sleep int64
-		canClear, haveIdle      bool
-		want                    step
+		available, clear, sleep     int64
+		canClear, falling, haveIdle bool
+		want                        step
 	}{
 		// A newcomer needs 9.
-		{9, 9, 9, true, true, enough},
-		{8, 9, 9, true, true, clearing},
-		{8, 9, 9, false, true, sleepOne},
-		{8, 9, 9, false, false, full},
+		{9, 9, 9, true, true, true, enough},
+		{8, 9, 9, true, true, true, clearing},
+		{8, 9, 9, false, true, true, waiting},
+		{8, 9, 9, false, true, false, waiting},
+		{8, 9, 9, false, false, true, sleepOne},
+		{8, 9, 9, false, false, false, full},
 		// Sandboxes grow: caches go below 6, and idle ones sleep below 3.
-		{6, 6, 3, true, true, enough},
-		{5, 6, 3, true, true, clearing},
-		{5, 6, 3, false, true, enough},
-		{2, 6, 3, true, true, clearing},
-		{2, 6, 3, false, true, sleepOne},
-		{2, 6, 3, false, false, full},
+		{6, 6, 3, true, true, true, enough},
+		{5, 6, 3, true, true, true, clearing},
+		{5, 6, 3, false, true, true, enough},
+		{2, 6, 3, true, true, true, clearing},
+		{2, 6, 3, false, true, true, waiting},
+		{2, 6, 3, false, false, true, sleepOne},
+		{2, 6, 3, false, false, false, full},
 	} {
-		if got := nextStep(test.available, test.clear, test.sleep, test.canClear, test.haveIdle); got != test.want {
+		if got := nextStep(test.available, test.clear, test.sleep, test.canClear, test.falling, test.haveIdle); got != test.want {
 			t.Errorf("%+v: %s", test, got)
 		}
 	}
+}
+
+// Its memory is free in a moment, so a caller that can wait shouldn't hear that there is none.
+func TestRoomIsMadeByASleepThatIsUnderWay(t *testing.T) {
+	s, _ := testServer(t)
+	h := s.host.Load()
+	b := h.box(first)
+	var over atomic.Bool
+	var need atomic.Int64
+	must(t, b.acquire(context.Background()))
+	end, _ := b.quiet(asked)
+	need.Store(1 << 60)
+	made := make(chan bool)
+	begin := func() {
+		go func() {
+			ok, err := h.makeRoom(over.Load, false, func() (int64, int64, error) { return need.Load(), need.Load(), nil })
+			if err != nil {
+				t.Error(err)
+			}
+			made <- ok
+		}()
+	}
+	begin()
+	select {
+	case ok := <-made:
+		t.Fatalf("it didn't wait for the sleep, and says %v", ok)
+	case <-time.After(200 * time.Millisecond):
+	}
+	// The sleep gives the memory back.
+	need.Store(0)
+	end()
+	if !<-made {
+		t.Error("the sleep ended, and there is no room")
+	}
+	need.Store(1 << 60)
+	end, _ = b.quiet(recovery)
+	begin()
+	select {
+	case ok := <-made:
+		if ok {
+			t.Error("there is no room")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("it waits for a restart to look at a sandbox, which frees nothing")
+	}
+	end()
+	// A caller that goes away doesn't wait for it.
+	end, _ = b.quiet(asked)
+	over.Store(true)
+	begin()
+	if <-made {
+		t.Error("room was made for nobody")
+	}
+	end()
+	b.release()
 }
 
 func TestCallsAndSleepExcludeEachOther(t *testing.T) {

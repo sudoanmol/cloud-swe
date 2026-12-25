@@ -24,6 +24,8 @@ const (
 	forRoom reason = "room"
 	// The app server said so, or this server shuts down.
 	asked reason = "asked"
+	// It doesn't. Calls are kept out while a restart finds out what is left of its VM.
+	recovery reason = "recovery"
 )
 
 const (

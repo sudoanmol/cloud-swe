@@ -18,7 +18,7 @@ func (h *host) recover() error {
 		b := h.box(r.id)
 		b.changing <- struct{}{}
 		// Nobody is told that it runs before that is known.
-		end, _ := b.quiet("")
+		end, _ := b.quiet(recovery)
 		go func() {
 			defer b.release()
 			defer end()

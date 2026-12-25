@@ -312,9 +312,21 @@ Admit(b) ==
 \* The parent of a copy is held, so it is no candidate.
 Candidates == {v \in Boxes \ tried : MaySleep(v) /\ (SleeperWaits \/ ~Held(v))}
 
+Sleeping(v) == pc[v] \in {"freeze", "write", "flush", "record", "end", "tidy", "thaw"}
+
+\* One is falling asleep already, whoever began it. Slept goes on when that has ended.
+Wait(b, v) ==
+  /\ ~SleeperWaits
+  /\ pc[b] = "make" /\ victim = None
+  /\ Cardinality(Taken) >= Cap
+  /\ Sleeping(v)
+  /\ victim' = v
+  /\ UNCHANGED <<db, server, pc, load, parent, room, tried, asked, stops, broken, calls>>
+
 Pick(b, v) ==
   /\ pc[b] = "make" /\ victim = None
   /\ Cardinality(Taken) >= Cap
+  /\ SleeperWaits \/ \A other \in Boxes : ~Sleeping(other)
   /\ st[b] \in {"none", "stopped"}
   /\ v \in Candidates
   /\ victim' = v /\ tried' = tried \cup {v}
@@ -335,14 +347,14 @@ PickHeld(b) ==
 Slept(b) ==
   /\ ~SleeperWaits
   /\ pc[b] = "make" /\ victim # None
-  /\ pc[victim] \notin {"freeze", "write", "flush", "record", "end", "tidy", "thaw"}
+  /\ ~Sleeping(victim)
   /\ victim' = None
   /\ UNCHANGED <<db, server, pc, load, parent, room, tried, asked, stops, broken, calls>>
 
 \* No room, or it was deleted meanwhile.
 Refuse(b) ==
   /\ pc[b] = "make" /\ victim = None
-  /\ \/ Cardinality(Taken) >= Cap /\ Candidates = {}
+  /\ \/ Cardinality(Taken) >= Cap /\ Candidates = {} /\ \A other \in Boxes : ~Sleeping(other)
      \/ ~MayStart(b)
   /\ room' = None
   /\ parent' = [parent EXCEPT ![b] = None]
@@ -538,7 +550,7 @@ Recover(b) ==
 \* What the service does by itself once it can.
 Work(b) ==
   \/ Freeze(b) \/ Write(b) \/ Flush(b) \/ Record(b) \/ Thaw(b) \/ End(b) \/ SettleAgain(b) \/ Tidy(b)
-  \/ Serve(b) \/ Queue(b) \/ Admit(b) \/ PickHeld(b) \/ Slept(b) \/ Refuse(b) \/ (\E v \in Boxes : Pick(b, v))
+  \/ Serve(b) \/ Queue(b) \/ Admit(b) \/ PickHeld(b) \/ Slept(b) \/ Refuse(b) \/ (\E v \in Boxes : Pick(b, v) \/ Wait(b, v))
   \/ Clone(b) \/ GiveUp(b) \/ ForgetImage(b) \/ Launch(b) \/ Load(b) \/ GoOn(b) \/ Boot(b) \/ Tell(b)
   \/ Noticed(b) \/ DeleteLooks(b) \/ FinishDelete(b) \/ Recover(b)
 
