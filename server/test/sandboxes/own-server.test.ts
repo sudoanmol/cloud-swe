@@ -273,6 +273,26 @@ test('a sandbox that still starts when its create is answered is waited for', as
   assert.equal(await sandboxFile(workspace.id, 'made'), 'ready\n');
 });
 
+test('a new sandbox that our server deleted before anybody used it is replaced, and so is its replacement', async () => {
+  await using server = await ownServer({ SANDBOX_LANDING_MS: '50' });
+  const { rig, vm } = server;
+  vm.fleeting = 2;
+  const { id, workspace } = await rig.begin();
+  await rig.services().workspaces.idle();
+  assert.equal(readWorkspace(rig.services().db, workspace.id), undefined);
+
+  await rig.run(id, 'go', rig.bash('true'));
+  assert.match(rig.lastOutput(), /was deleted/);
+  assert.equal(readWorkspace(rig.services().db, workspace.id)?.state, 'deleted');
+
+  // The replacement is deleted as well before the chat gets it.
+  assert.equal((await refusal(await rig.send(id, 'again'))).code, 'sandbox_not_ready');
+  await rig.run(id, 'and again', rig.bash('echo here > made'));
+  const { workspace: now } = await rig.session(id);
+  assert.equal(await sandboxFile(now.id, 'made'), 'here\n');
+  assert.deepEqual([...vm.boxes.keys()], [now.id]);
+});
+
 /** A chat with a repository whose sandbox still starts, and what of its clone the sandbox was asked to do. */
 async function withRepository({ rig, vm }: Awaited<ReturnType<typeof ownServer>>) {
   vm.boots = true;

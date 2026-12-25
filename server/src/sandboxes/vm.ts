@@ -221,7 +221,7 @@ export const vm: Provider = {
   async create(env, { workspaceId, sessionId }, installationId, signal) {
     // An ID is never used twice: one whose sandbox was deleted meanwhile gets no other.
     if ((await state(env, 'PUT', workspaceId, signal, '', { installationId, chat: sessionId })) === 'deleted')
-      throw new WorkspaceError('refused');
+      throw new WorkspaceError('expired');
 
     return workspaceId;
   },

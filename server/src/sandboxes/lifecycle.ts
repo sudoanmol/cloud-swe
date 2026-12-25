@@ -491,6 +491,8 @@ export class Workspaces {
       if (typeof creation === 'string') return creation;
       const made = await this.provisioner.ensure(creation);
 
+      // It was deleted as well, before the chat got it.
+      if (made.ok && isGone(made.value)) return this.replace(sessionId, made.value.id);
       if (made.ok) logEvent('Sandbox replaced', { chat: sessionId, sandbox: made.value.id, replaced: oldWorkspaceId });
 
       return made.ok ? made.value : refusalOf(made.code);

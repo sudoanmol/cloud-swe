@@ -66,6 +66,7 @@ async function inside(id: string, route: string, { method, search, body }: Sandb
  */
 export function vmDouble() {
   const boxes = new Map<string, Box>();
+  const deleted = new Set<string>();
   const refuse = (status: number, error: string) => Response.json({ error }, { status });
   const awake = () => [...boxes.values()].filter(({ state }) => state !== 'stopped').length;
 
@@ -81,6 +82,8 @@ export function vmDouble() {
     commands: [] as string[],
     /** Whether a new sandbox still starts when its create is answered: until `boot`. */
     boots: false,
+    /** How many of the next sandboxes are deleted as soon as they were made. */
+    fleeting: 0,
     /** The asks for room, by sandbox, in the order they came. */
     asked: [] as string[],
     /** Puts a sandbox to sleep, as the server does by itself. */
@@ -107,6 +110,7 @@ export function vmDouble() {
 
       if (method === 'PUT' && !route) {
         if (box) return state();
+        if (deleted.has(id)) return refuse(410, 'deleted');
         double.asked.push(id);
 
         if (awake() >= double.room) return refuse(503, 'no_memory');
@@ -118,13 +122,22 @@ export function vmDouble() {
           headers: '',
         });
 
-        return state();
+        const made = state();
+
+        if (double.fleeting > 0) {
+          double.fleeting--;
+          boxes.delete(id);
+          deleted.add(id);
+        }
+
+        return made;
       }
 
-      if (!box) return refuse(404, 'not_found');
+      if (!box) return deleted.has(id) ? refuse(410, 'deleted') : refuse(404, 'not_found');
 
       if (method === 'DELETE') {
         boxes.delete(id);
+        deleted.add(id);
         await sandboxFetch(id, '', { method: 'DELETE' });
 
         return Response.json({});
