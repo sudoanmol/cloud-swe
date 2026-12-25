@@ -286,7 +286,7 @@ func (t *tunnel) tell(client *line) error {
 		}
 		well <- bytes.Equal(status, make([]byte, 4))
 	}()
-	if _, err := channel.SendRequest("exec", false, ssh.Marshal(struct{ Command string }{upCommand})); err != nil {
+	if started, err := channel.SendRequest("exec", true, ssh.Marshal(struct{ Command string }{upCommand})); err != nil || !started {
 		return errSetup
 	}
 	// The files that its shell reads first may print something too.
