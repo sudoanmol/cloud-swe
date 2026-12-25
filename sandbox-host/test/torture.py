@@ -354,6 +354,11 @@ def smoke():
         say(f"sleep {slept:.1f}s, wake {time.time() - began:.1f}s")
         expect(box.boot_id() == boot, "it booted")
         box.check()
+    # Faster than systemd lets a service start again by default.
+    for _ in range(6):
+        box.pause()
+        box.work()
+    expect(box.boot_id() == boot, "it booted after some quick sleeps")
     box.sh("sudo mount -t tmpfs -o size=64k,mode=777 none /mnt")
     try:
         api("PUT", f"{box.path}/file?path=/mnt/large", b"x" * 100_000)
