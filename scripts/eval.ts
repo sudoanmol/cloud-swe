@@ -12,6 +12,7 @@ import { MODEL_IDS, ModelChoice, ModelProvider } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { SETTINGS } from '../server/src/env.ts';
+import { failureMessage } from '../server/src/harness/failures.ts';
 import { type Chat, createChat, freePort, runChat, startServer } from './eval/chat.ts';
 import {
   askDouble,
@@ -266,8 +267,13 @@ type Settings = ReturnType<typeof runSettings>;
 
 // The provider refused the key or the account, which says nothing of the harness: not scored, and nothing runs after it.
 const REFUSED = /^failed: (?:auth|billing)/;
-// Nor does a provider that was down for longer than a run asks it again. The next task may find it back.
-const WAS_DOWN = /^failed: (?:overloaded|rate_limited|internal)/;
+/**
+ * Whether the provider was down for longer than a run asks it again, which says nothing of the harness either. The next
+ * task may find it back. A fault of the server's own has the code `internal` too, so the words decide.
+ */
+const wasDown = ({ session: { run } }: Chat) =>
+  run.kind === 'failed' &&
+  (['overloaded', 'rate_limited', 'internal'] as const).some((code) => run.message === failureMessage(code));
 
 async function runTask(task: Task, repeat: number, settings: Settings, commit: string): Promise<Result> {
   const folder = await resultsFolder(`${task.id}-${repeat}`);
@@ -302,7 +308,7 @@ async function runTask(task: Task, repeat: number, settings: Settings, commit: s
     // Before the tests: it would otherwise let the sandbox pause under them.
     await server.stop();
     servers.delete(server);
-    if (!REFUSED.test(ended) && !WAS_DOWN.test(ended)) tests = await score(box, task, join(folder, 'tests.log'));
+    if (!REFUSED.test(ended) && !wasDown(chat)) tests = await score(box, task, join(folder, 'tests.log'));
   } catch (error) {
     ended = `error: ${error instanceof Error ? error.message : 'unknown'}`;
   } finally {
