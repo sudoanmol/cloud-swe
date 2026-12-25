@@ -280,7 +280,7 @@ test('a copy that was refused can be asked for again, and the first failure is t
     installationId: installation,
     chat: SessionId.parse(id),
   };
-  const copy = async () => vm.copy?.(ownEnv, { ...request, repositories: [] }, AbortSignal.timeout(5000));
+  const copy = async () => vm.copy?.(ownEnv, request, AbortSignal.timeout(5000));
   const asked = `POST ${request.from}/copies`;
 
   answers = { [asked]: () => refuses(503, 'no_memory') };
@@ -289,16 +289,16 @@ test('a copy that was refused can be asked for again, and the first failure is t
   await assert.rejects(copy(), { reason: 'expired' });
   assert.deepEqual(calls, [asked, asked], 'a delete would use up the ID');
 
-  // It may have been made, and the delete fails as well.
+  // It may have been made, also when a later look at it is refused. Whoever asked for it deletes it.
   calls.length = 0;
   answers = { [asked]: () => new Response('from a proxy', { status: 504 }) };
   await assert.rejects(copy(), { reason: 'unavailable', status: 504 });
   answers = {
     [asked]: () => Response.json({ state: 'starting' }),
-    [`GET ${id}`]: () => refuses(502, 'unreachable'),
+    [`GET ${id}`]: () => refuses(401, 'unauthorized'),
   };
-  await assert.rejects(copy(), { reason: 'unavailable', status: 502 });
-  assert.deepEqual(calls, [asked, `DELETE ${id}`, asked, `GET ${id}`, `DELETE ${id}`]);
+  await assert.rejects(copy(), { reason: 'unavailable', status: 401 });
+  assert.deepEqual(calls, [asked, asked, `GET ${id}`]);
 });
 
 test('E2B recovery never guesses between sandboxes, or treats a failed lookup as absence', async (t) => {

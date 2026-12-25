@@ -36,7 +36,8 @@ const DockerFileWrite = z.strictObject({
 });
 
 const DockerReadLimit = z.coerce.number().int().nonnegative().max(MAX_TRANSFER_BYTES).default(MAX_FILE_BYTES);
-const DockerExec = DockerCommand.extend({ timeoutMs: z.number().int().positive().max(60_000) });
+// As long as our own sandbox server lets one take (`maxExec` in `sandbox-host/host/api.go`).
+const DockerExec = DockerCommand.extend({ timeoutMs: z.number().int().positive().max(600_000) });
 export const DockerTtl = z.strictObject({ ttlSeconds: z.number().int().positive() });
 
 /** The request's JSON; an empty body is an empty object. */

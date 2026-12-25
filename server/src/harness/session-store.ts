@@ -58,12 +58,20 @@ export type StoredSession = z.infer<typeof StoredSession>;
 
 // `cloning` names the git_clone call that registered it, until that call ends: when it runs again it then knows the
 // registration is its own. `start` is for a subagent with a sandbox of its own: the branch its clone is on, the commit of
-// its parent's it begins at, and whether its parent had changes that weren't committed.
+// its parent's it begins at, and whether its parent had changes that weren't committed: `hasSnapshot` when that commit is
+// those changes, `isPartial` when they are missing.
 export const StoredRepo = z.object({
   url: z.string(),
   path: z.string(),
   cloning: z.string().optional(),
-  start: z.object({ branch: z.string(), commit: z.string().optional(), isPartial: z.boolean() }).optional(),
+  start: z
+    .object({
+      branch: z.string(),
+      commit: z.string().optional(),
+      isPartial: z.boolean(),
+      hasSnapshot: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 export type StoredRepo = z.infer<typeof StoredRepo>;

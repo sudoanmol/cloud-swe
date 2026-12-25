@@ -7,6 +7,12 @@ import type { WorkspaceProvider } from './store.ts';
  */
 export const IDLE_TTL_SECONDS = { docker: 600, e2b: 600, vm: 3600 };
 
+/**
+ * The same for the sandbox of a subagent that has reported, from where its parent takes the commits. Our own server first
+ * lets the time end that the run had asked for (`active`).
+ */
+const SPENT_TTL_SECONDS = 60;
+
 /** How long our own server keeps a sandbox nobody uses. It deletes them itself too (`sandbox-host/host/clean.go`). */
 const KEEP_DAYS = 30;
 
@@ -19,7 +25,11 @@ export function sandboxTtls(
   const idle = IDLE_TTL_SECONDS[provider];
 
   // At our own server the two are apart: being idle never ends the time a run asked for.
-  return { active, idle: provider === 'vm' ? idle : Math.min(idle, active) };
+  return {
+    active,
+    idle: provider === 'vm' ? idle : Math.min(idle, active),
+    spent: Math.min(SPENT_TTL_SECONDS, active),
+  };
 }
 
 export const deleteAfterMs = (

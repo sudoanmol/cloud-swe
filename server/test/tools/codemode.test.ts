@@ -226,7 +226,7 @@ test('a report a script asked for and did not wait for comes as a message instea
   const delegate = defineTool({
     name: 'delegate_task',
     description: '',
-    parameters: z.object({ title: z.string(), task: z.string(), wait: z.boolean() }),
+    parameters: z.object({ title: z.string(), task: z.string(), isolation: z.string(), wait: z.boolean() }),
     async execute({ title, task, wait }, { ref, signal }) {
       if (task !== 'Never ends') return { output: `Report of ${title}: ${wait}` };
       const { store } = chat;
@@ -241,13 +241,15 @@ test('a report a script asked for and did not wait for comes as a message instea
   storedSession(child, chat.db);
 
   const said = await chat.returned(
-    `return [await agent('Look at a.ts\\nand b.ts'), await agent('Look', { title: 'Named' })]`,
+    `return [await agent('Look at a.ts\\nand b.ts', { isolation: 'shared' }), await agent('Look', { isolation: 'shared', title: 'Named' })]`,
   );
   assert.deepEqual(said, ['Report of Look at a.ts: true', 'Report of Named: true']);
 
   const waiting = () =>
     chat.db.sql.query<{ call: string | null }, []>('SELECT call_id AS call FROM thread_deliveries').get()?.call;
-  const left = chat.run(`agent('Never ends'); await agent('Look'); return 'done'`);
+  const left = chat.run(
+    `agent('Never ends', { isolation: 'shared' }); await agent('Look', { isolation: 'shared' }); return 'done'`,
+  );
   assert.equal(textOf(await left), 'done');
   assert.equal(waiting(), null);
 });

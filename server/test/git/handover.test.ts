@@ -9,7 +9,7 @@ import { branchSuffix } from '../../src/git/repos.ts';
 import { createSession, getSession, gitServer } from '../support/git-env.ts';
 import { FakeGitHub } from '../support/github-fake.ts';
 import { waitFor } from '../support/rig.ts';
-import { sandboxFetch, sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
+import { sandboxFetch, sandboxFile, sandboxRun, wakeSandbox } from '../support/sandbox-reader.ts';
 
 const REPO = 'https://github.com/octo/hello';
 
@@ -22,7 +22,9 @@ async function onRepository(settings?: Record<string, string>, tokenLifeMs?: num
   const { id, workspace } = await createSession(server.api, REPO);
   await waitFor(() => sandboxFile(workspace.id, 'hello/README'));
 
+  // A subagent's sandbox sleeps once its commits were taken.
   const shellIn = (sandbox: string) => async (script: string) => {
+    await wakeSandbox(sandbox);
     const { code, output } = await sandboxRun(sandbox, `cd hello && ${script}`);
     assert.equal(code, 0, output);
 
@@ -145,7 +147,7 @@ test('only the chat above a subagent gets its commits', async () => {
   assert.match(own.output, /no tool|unknown|not available/i);
 });
 
-test('what cannot be handed over says why', async () => {
+test('commits too large to hand over are refused, and a subagent over the cap works in a worktree', async () => {
   await using rig = await onRepository({ MAX_SANDBOXES: '2' });
   const delegate = (title: string) =>
     rig.server.agent(rig.id, 'delegate_task', { title, task: 'Look', isolation: 'sandbox', wait: true });
@@ -159,8 +161,11 @@ test('what cannot be handed over says why', async () => {
   await rig.shell(`git reset -q --hard ${large}`);
   await rig.delegate('Look');
   const full = await delegate('One too many');
-  assert.equal(full?.isError, true);
-  assert.match(full.output, /2 /);
+  assert.equal(full?.isError, false, full?.output);
+  assert.match(
+    full.output,
+    /works in a worktree in your sandbox, because [^]*: no more than 2 sandboxes may run at once\./,
+  );
 });
 
 test("a pull renews its chat's access to GitHub first, which may have ended while the sandbox slept", async () => {

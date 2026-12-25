@@ -35,8 +35,8 @@ export type Thread = {
 const MAIN = 'main';
 
 /**
- * How many subagents of a chat may be at work at once. They share its sandbox, which has 4 CPUs and 8 GB: a CPU and 2 GB
- * for each, a guess at what a build or a test run needs.
+ * How many subagents of a chat may be at work in its sandbox at once. They share its 4 CPUs and 8 GB, which is enough for
+ * reading and small changes, and not for several heavy builds.
  */
 const MOST_SUBAGENTS = 4;
 
@@ -70,8 +70,11 @@ export type NewTask = {
   asking: ToolCallContext;
 };
 
-/** A subagent, and whether its parent has changes it doesn't get, because they aren't committed. */
-export type Delegated = { id: string; isPartial: boolean };
+/**
+ * A subagent, whether its parent has changes it doesn't get, because they aren't committed, and why it works in a
+ * worktree when it was to have a sandbox of its own.
+ */
+export type Delegated = { id: string; isPartial: boolean; instead?: string };
 
 /** What the rest of the server does for chats that work together (sessions/registry.ts). */
 export type Threads = {
@@ -372,18 +375,25 @@ function leftRunning(db: StateDb, { id, role }: Thread): string {
 /** The worktree a subagent works in. */
 export const worktreeOf = (db: StateDb, id: string) => new SessionStore(db, id).requireSession().worktree;
 
+/**
+ * How a parent takes the work on a branch that begins with what it had not committed, without getting that again. Unlike
+ * `git diff`, `diff-tree` follows no setting for colors or another diff program, which would make the patch useless.
+ */
+export function takeRest(clone: string, branch: string): string {
+  const taken = TAKEN + branch;
+  const diff = `cd ~/${clone} && set -o pipefail && new=$(git rev-parse ${branch}) && git diff-tree -p --binary ${taken} $new | git apply --allow-empty && git update-ref ${taken} $new`;
+
+  return `The first commit there is what you had not committed, so don't merge or push the branch. This puts the rest into your files, uncommitted: \`${diff}\`.`;
+}
+
 /** How the work in a subagent's worktree gets into its parent's checkout, also what came since the last time. */
 export function takeFrom(worktree: Worktree | null): string {
   if (!worktree) return '';
   const { path, clone, branch, hasSnapshot } = worktree;
   const taken = TAKEN + branch;
-  const diff = `cd ~/${clone} && set -o pipefail && new=$(git rev-parse ${branch}) && git diff --binary ${taken} $new | git apply --allow-empty && git update-ref ${taken} $new`;
+  const how = hasSnapshot ? takeRest(clone, branch) : `This takes them: \`cd ~/${clone} && git merge ${branch}\`.`;
 
-  const how = hasSnapshot
-    ? `The first commit there is what you had not committed, so don't merge or push the branch. This puts the rest into your files, uncommitted: \`${diff}\``
-    : `This takes them: \`cd ~/${clone} && git merge ${branch}\``;
-
-  return `\n\nIts commits are on the branch \`${branch}\`, from its worktree \`~/${path}\`. ${how}. What it didn't commit is only in that folder. When you no longer need the subagent, remove both: \`cd ~/${clone} && git worktree remove ~/${path} && git branch -D ${branch} && git update-ref -d ${taken}\`. Git refuses while something there isn't committed: look at it first.`;
+  return `\n\nIts commits are on the branch \`${branch}\`, from its worktree \`~/${path}\`. ${how} What it didn't commit is only in that folder. When you no longer need the subagent, remove both: \`cd ~/${clone} && git worktree remove ~/${path} && git branch -D ${branch} && git update-ref -d ${taken}\`. Git refuses while something there isn't committed: look at it first.`;
 }
 
 /** What a subagent that stopped leaves its parent to take over. */
