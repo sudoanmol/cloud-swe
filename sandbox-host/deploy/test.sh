@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests the firewall, the DNS server's settings and the reboot script, in a container with a network of its own.
+# Tests the firewall, the DNS server's settings, the reboot script and the installer's choice of a disk, in a container with a network of its own.
 set -euo pipefail
 cd "$(dirname "$0")"
 if [[ ${1:-} != inside ]]; then
@@ -84,6 +84,17 @@ kill -CONT $dns
 sleep 0.5
 ip route add local 10.200.0.9 dev cs2 table local src 10.200.0.9
 [[ $(ss -Hltun src 10.200.0.9 | wc -l) == 2 ]] || fail 'a new device got no DNS'
+
+# The installer takes no disk that is a file on another one. This container isn't Ubuntu, so any other disk fails after that.
+mkdir -p /tmp/disks
+printf '#!/bin/sh\n[ "$*" = "-nrso TYPE /dev/some" ] && printf "%%s\\n" part "$KIND"\n' >/tmp/disks/lsblk
+chmod +x /tmp/disks/lsblk
+refuses() { [[ $(KIND=$1 PATH=/tmp/disks:$PATH bash install.sh /dev/some 2>&1) == *'loop device'* ]]; }
+refuses loop || fail 'the installer takes a loop device'
+! refuses disk || fail 'the installer refuses a real disk'
+echo 'LOOP_DISK=yes' >/etc/cswe/host.env
+! refuses loop || fail 'a test gets no loop device'
+rm /etc/cswe/host.env
 
 # The reboot script, on a server of commands that only say what they were asked.
 mkdir -p /etc/cswe /tmp/bin
