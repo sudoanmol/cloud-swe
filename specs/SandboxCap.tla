@@ -42,7 +42,7 @@
   Max = 2 take far longer; run them by hand.
 
   Last confirmed against the code on 2026-12-25. Workspaces.sleep(), after a subagent's commits were taken, is an
-  AutoStop that the server asks for, and then an inspect. A copy is of our own server only, so it is no box. The lines that chats wait in,
+  AutoStop that the server asks for, and then an inspect. A copy is made only at our own server and at Boat, which have limits of their own, so it is no box. The lines that chats wait in,
   and the starts kept at Boat, only make an ask later or not at all. A message only looks at its sandbox (InspectRead); the
   first tool that needs it is what resumes it. A keep-alive tick of a run resumes a box stored stopped only
   while a tool call waits for a command in it, or one is to wake the agent, which is fewer steps than here. ResumeApply checks the cap for a resume that read the

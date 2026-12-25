@@ -291,7 +291,7 @@ function writeSubagent({ db, env }: Services, above: SessionStore, task: NewTask
     from: parent,
     to: id,
     mode: 'followUp',
-    said: taskFrom(db, parent, task),
+    said: taskFrom(db, parent, { ...task, copiedAt: copy?.provider }),
     call,
   });
 
@@ -312,10 +312,17 @@ async function ownGround(
     throw new Error(
       'A sandbox of its own needs a base repository to take its work from: clone one with `git_clone` first',
     );
-  const clone = repos.find((repo) => repo.url === baseUrl && isCloned(repo));
-  const copiesAt = clone && workspaces.copiesAt(above.requireSession().workspace.id);
 
-  if (copiesAt) return copyFor(services, above, task, clone.path);
+  if (workspaces.copiesAt(above.requireSession().workspace.id)) {
+    const clone = repos.find((repo) => repo.url === baseUrl && isCloned(repo));
+
+    if (!clone)
+      throw new Error(
+        `Your clone of ${baseUrl} isn't there yet. Wait for it, or make it with \`git_clone\`, and try again`,
+      );
+
+    return copyFor(services, above, task, clone.path);
+  }
 
   // Before the parent's sandbox is woken for it. The admission looks again.
   if (await workspaces.admit(() => atCapacity(db, env, env.WORKSPACE_BACKEND))) throw noMore(env);

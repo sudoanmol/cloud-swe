@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { SessionId, WorkspaceId } from '@cloud-swe/protocol';
+
 import { setNetworkSecret } from '../../src/environments/environments.ts';
 import { boat } from '../../src/sandboxes/boat.ts';
 import { WorkspaceError } from '../../src/sandboxes/errors.ts';
@@ -9,7 +11,7 @@ import { installationId, readWorkspace, sessionCreation } from '../../src/sandbo
 import { boatDouble } from '../support/boat-double.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { call, printed, refusal, waitFor } from '../support/rig.ts';
-import { sandboxFile } from '../support/sandbox-reader.ts';
+import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
 import { vmDouble } from '../support/vm-double.ts';
 
 const FAST = { ROOM_RETRY_MS: '50', SANDBOX_STATE_CACHE_MS: '50', SANDBOX_LANDING_MS: '100', BOAT_REST_MS: '200' };
@@ -1142,4 +1144,342 @@ test('sandboxes are listed from every page, and one that is gone is replaced', a
   await rig.run(gone.id, 'go', rig.bash('echo new'));
   assert.match(rig.lastOutput(), /new/);
   assert.equal(readWorkspace(rig.services().db, gone.workspace.id)?.state, 'deleted');
+});
+
+const HELLO = 'https://github.com/octo/hello';
+const delegate = call('delegate_task', { title: 'Fix it', task: 'Work', isolation: 'sandbox', wait: true });
+
+/** What a script prints in a sandbox, past the server. */
+async function shell(workspaceId: string, script: string) {
+  const { code, output } = await sandboxRun(workspaceId, script);
+  assert.equal(code, 0, output);
+
+  return output;
+}
+
+/** A chat with a repository, files that aren't in it, and what commands of the server left. */
+async function working({ rig }: Awaited<ReturnType<typeof atBoat>>) {
+  const { id, workspace } = await rig.create();
+  await shell(
+    workspace.id,
+    `set -e
+    git init -q -b main hello && cd hello && git config user.name A && git config user.email a@example.test
+    echo node_modules > .gitignore && echo one > file && git add . && git commit -qm one
+    mkdir node_modules && echo installed > node_modules/package && echo loose > untracked && cd ..
+    echo token > .npmrc; mkdir records && echo output > records/one.log`,
+  );
+  rig.store(id).saveRepos({ baseUrl: HELLO, repos: [{ url: HELLO, path: 'hello' }] });
+
+  return { id, sandbox: workspace.id };
+}
+
+/** The copies that Boat was asked to start. */
+const copiesOf = ({ starts }: ReturnType<typeof boatDouble>) =>
+  starts.filter(({ body }) => JSON.stringify(body).includes('"from":"cloud-swe-copy-'));
+
+test('a subagent at Boat gets what its parent has saved for it, without the records of its commands', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, sandbox } = await working(server);
+  await rig.run(id, 'Go', delegate);
+  assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
+  assert.doesNotMatch(rig.lastOutput(), /worktree/);
+  assert.match(
+    rig.bodies.find((body) => body.includes('You have a sandbox of your own, in which')) ?? '',
+    /`~\/.cache` aren't there/,
+  );
+
+  const [asked] = copiesOf(double);
+  const { network: _network, ...wanted } = Object(asked?.body);
+  const copy = wanted.labels['cloud-swe-workspace'];
+  const installation = installationId(rig.services().db);
+  assert.equal(double.boxes.size, 2);
+  assert.ok(double.of(copy));
+  assert.deepEqual(wanted, {
+    from: double.saved[0],
+    type: 'default',
+    ttlSeconds: 900,
+    labels: { 'cloud-swe-workspace': copy, 'cloud-swe-installation': installation },
+    noEnv: true,
+    keepFiles: true,
+    failFast: true,
+    monitoring: false,
+  });
+  // Boat takes no longer one.
+  const [name = ''] = double.saved;
+  assert.match(name, new RegExp(`^cloud-swe-copy-${installation}-[0-9a-f]{8}$`));
+  assert.ok(name.length <= 63);
+  assert.equal(double.names.size, 0);
+
+  assert.equal(await shell(copy, 'cat .npmrc hello/node_modules/package; ls records'), 'token\ninstalled\n');
+  assert.equal(await shell(sandbox, 'ls records'), 'one.log\n');
+  assert.equal(await shell(copy, 'cd hello && git log --format=%s && ls'), 'one\nfile\nnode_modules\n');
+  assert.match(rig.lastOutput(), /untracked/);
+  await waitFor(() => double.of(copy)?.ttlSeconds === 60, Boolean);
+  assert.equal(double.of(sandbox)?.ttlSeconds, 900);
+});
+
+/**
+ * Docker, for a parent with one container, in `has` or `made`, and a network of the same name. In a copy Boat makes the
+ * container again some moments after the copy is ready, and it runs when `ran` names it.
+ */
+const DOCKER = String.raw`if [ "$(cat parent)" = "$PWD" ]; then
+  case "$*" in 'ps -a '*) cat has ;; events*type=container*=create*) cat made ;; esac
+  exit
+fi
+case "$*" in
+  events*type=container*=create*)
+    [ -e /run/cswe-no-containers ] && touch blocked
+    echo x >> looks
+    if [ "$(wc -l < looks)" -gt 2 ] && [ ! -e never ]; then touch db; echo db; fi ;;
+  events*type=container*=start*) cat ran ;;
+  events*) echo db ;;
+  'ps -aq') if [ -e db ]; then echo 1234; fi ;;
+  'rm -f 1234') rm db; touch removed ;;
+esac
+`;
+
+for (const [what, arrange, isUsed] of [
+  ["is used once a container of its parent's is removed from it", 'echo name=db > has', true],
+  ['is used once a container that was made during the save is removed from it', 'echo name=db > made', true],
+  ["is deleted when a container of its parent's has run in it", 'echo name=db > has; echo db > ran', false],
+  // Each sleep of the script counts as half a minute.
+  [
+    "is deleted when a container of its parent's never comes",
+    "echo name=db > has; touch never; echo 'sleep() { SECONDS=$((SECONDS + 30)); }' > .bash_profile",
+    false,
+  ],
+] as const)
+  test(`a copy ${what}`, async () => {
+    await using server = await atBoat();
+    const { rig, double } = server;
+    const { id, sandbox } = await working(server);
+    await shell(
+      sandbox,
+      `pwd > parent; touch has made ran; ${arrange}
+      cat > docker.sh <<'END'\n${DOCKER}END
+      echo 'docker() { sh docker.sh "$@"; }; echo hello' >> .bash_profile`,
+    );
+    await rig.run(id, 'Go', delegate);
+    assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
+    const [asked] = copiesOf(double);
+    const copy = Object(asked?.body).labels['cloud-swe-workspace'];
+
+    if (isUsed) {
+      assert.doesNotMatch(rig.lastOutput(), /worktree/);
+      assert.equal(
+        await shell(copy, 'ls removed blocked db /run/cswe-no-containers 2>/dev/null; true'),
+        'blocked\nremoved\n',
+      );
+    } else {
+      assert.match(rig.lastOutput(), /a copy of yours could not be made/);
+      assert.equal(double.of(copy), undefined);
+    }
+
+    assert.equal(double.names.size, 0);
+  });
+
+test('a subagent waits for no clone, and gets no sandbox before there is one', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id } = await rig.create();
+  rig.store(id).saveRepos({ baseUrl: HELLO, repos: [] });
+  await rig.run(id, 'Go', delegate);
+  assert.equal(rig.lastResult()?.isError, true);
+  assert.match(rig.lastOutput(), /Your clone of .* isn't there yet/);
+  assert.equal(double.starts.length, 1);
+});
+
+test("a copy whose answer gets lost is asked for again with the same key, and is the subagent's", async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, sandbox } = await working(server);
+  double.loses = true;
+  await rig.run(id, 'Go', delegate);
+  assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
+  assert.doesNotMatch(rig.lastOutput(), /worktree/);
+  const copies = copiesOf(double);
+  assert.equal(copies.length, 2);
+  assert.equal(new Set(copies.map(({ once }) => once)).size, 1);
+  assert.equal(double.boxes.size, 2);
+  assert.ok(double.of(sandbox));
+});
+
+test('nobody can say whether there is a copy while Boat says for minutes that it still makes one', async (t) => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, sandbox } = await working(server);
+
+  rig.setIntercept(async (request) => {
+    if (request.method !== 'POST' || !request.body.includes('"from":"cloud-swe-copy-'))
+      return double.intercept(request);
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 151_000 });
+
+    return Response.json({ code: 'idempotency_in_progress' }, { status: 409 });
+  });
+  const to = { sessionId: SessionId.parse(crypto.randomUUID()), workspaceId: WorkspaceId.parse(crypto.randomUUID()) };
+
+  const copied = rig.services().workspaces.copy({ sessionId: id, workspaceId: sandbox }, to, {
+    prepare: async () => undefined,
+    signal: AbortSignal.timeout(20_000),
+  });
+
+  assert.equal(await copied, 'unknown');
+  t.mock.timers.reset();
+});
+
+test('of two subagents that ask at once, only one gets the last start that is not kept', async () => {
+  await using server = await atBoat({ ROOM_RETRY_MS: '10000' });
+  const { rig, double } = server;
+  const other = await asleep(rig, double);
+  const { id } = await working(server);
+  double.left = '"starts-hour";r=10;t=1';
+  rig.setIntercept(async (request) => {
+    double.boots = request.method === 'POST' && request.body.includes('"from":"cloud-swe-copy-');
+    const response = await double.intercept(request);
+    double.boots = false;
+
+    return response;
+  });
+  const task = { task: 'Work', isolation: 'sandbox', wait: true };
+  const both = ['One', 'Two'].map((title) => call('delegate_task', { title, ...task }));
+  await rig.accepted(await rig.send(id, 'Go', undefined, both));
+  await waitFor(() => copiesOf(double).length === 1, Boolean);
+  await Bun.sleep(300);
+  // This server refused the second one without asking Boat, so nobody has to pause while the first one still starts.
+  const since = Date.now();
+  await rig.run(other.id, 'Go', rig.bash('echo here'));
+  assert.ok(Date.now() - since < 3000, `${Date.now() - since} ms`);
+  double.boot();
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
+  assert.equal(copiesOf(double).length, 1);
+  assert.equal(double.boxes.size, 3);
+  assert.equal((await rig.list()).sessions.length, 4);
+  // The next test may have starts again.
+  await Bun.sleep(1000);
+});
+
+for (const [cause, told, arrange] of [
+  [
+    'Boat has no machine',
+    /the sandbox service can start none now/,
+    (double) => void (double.refuses = 'no_ready_machine'),
+  ],
+  ['the copy may hold logins', /a copy of yours could not be made/, (double) => void (double.logins = undefined)],
+  [
+    'a call after the start is refused',
+    /a copy of yours could not be made/,
+    (double) => void (double.refusesLogins = 'rate_limited'),
+  ],
+  ['the copy never starts', /a copy of yours could not be made/, (double) => void (double.fails = true)],
+  ['its save fails', /a copy of yours could not be made/, (double) => void (double.saves = 'failed')],
+] satisfies [string, RegExp, (double: ReturnType<typeof boatDouble>) => void][])
+  test(`a subagent works in its parent's sandbox at Boat, and no copy is left, when ${cause}`, async () => {
+    await using server = await atBoat();
+    const { rig, double } = server;
+    const { id, sandbox } = await working(server);
+    arrange(double);
+    await rig.run(id, 'Go', delegate);
+    assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
+    assert.match(rig.lastOutput(), told);
+    assert.match(rig.lastOutput(), /from its worktree/);
+    assert.deepEqual(
+      [...double.boxes.values()].map(({ workspaceId }) => workspaceId),
+      [sandbox],
+    );
+    assert.equal(double.names.size, 0);
+    assert.ok(copiesOf(double).length <= 1);
+  });
+
+test('a chat that is stopped while Boat makes a copy for it leaves none', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, sandbox } = await working(server);
+  const [asked, answered] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+
+  rig.setIntercept(async (request) => {
+    if (request.method === 'POST' && request.body.includes('"from":"cloud-swe-copy-')) {
+      asked.resolve();
+      await answered.promise;
+    }
+
+    return double.intercept(request);
+  });
+  const { runId } = await rig.accepted(await rig.send(id, 'Go', undefined, delegate));
+  await asked.promise;
+  await rig.cancelled(await rig.cancel(id, runId));
+  await Bun.sleep(200);
+  answered.resolve();
+  assert.equal((await rig.settled(id)).run.kind, 'cancelled');
+  await waitFor(() => double.starts.length === 2 && double.boxes.size === 1, Boolean);
+  assert.ok(double.of(sandbox));
+  assert.equal((await rig.list()).sessions.length, 1);
+});
+
+test('a chat that is stopped while Boat saves its sandbox gets no copy, and leaves no name', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id } = await working(server);
+  double.saves = 'saving';
+  const { runId } = await rig.accepted(await rig.send(id, 'Go', undefined, delegate));
+  await waitFor(() => double.names.size === 1, Boolean);
+  await rig.cancelled(await rig.cancel(id, runId));
+  // Boat keeps the name until the save is done.
+  assert.equal((await rig.settled(id)).run.kind, 'cancelled');
+  assert.equal(double.names.size, 1);
+  double.saves = 'ready';
+  await waitFor(() => double.names.size === 0, Boolean);
+  assert.equal(copiesOf(double).length, 0);
+  assert.equal(double.boxes.size, 1);
+});
+
+test('what a restart left of a copy goes with the next try, also with one that is refused', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, sandbox } = await working(server);
+  const { workspaces } = rig.services();
+  const to = { sessionId: SessionId.parse(crypto.randomUUID()), workspaceId: WorkspaceId.parse(crypto.randomUUID()) };
+  const from = { sessionId: id, workspaceId: sandbox };
+  const copy = () => workspaces.copy(from, to, { prepare: async () => undefined, signal: AbortSignal.timeout(20_000) });
+  const first = await copy();
+  await shell(sandbox, 'echo later > later');
+  const second = await copy();
+  assert.ok(typeof first !== 'string' && typeof second !== 'string');
+  assert.equal(await shell(to.workspaceId, 'cat later'), 'later\n');
+  assert.equal(double.boxes.size, 2);
+  double.left = '"starts-hour";r=10;t=60';
+  const wake = () => workspaces.binding(id, from.workspaceId, AbortSignal.timeout(20_000));
+  double.sleep(sandbox);
+  await wake();
+  assert.equal(await copy(), 'no_starts');
+  assert.equal(double.boxes.size, 1);
+  // Nothing was asked for, so that is certain also when the delete gets no answer.
+  double.away = true;
+  assert.equal(await copy(), 'no_starts');
+  // The next test has starts again.
+  double.away = false;
+  double.left = '"starts-hour";r=50;t=60';
+  double.sleep(sandbox);
+  await wake();
+});
+
+test('the sweep deletes the names that copies of this installation left, and no others', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id } = await working(server);
+  const mine = [1, 2].map((n) => `cloud-swe-copy-${installationId(rig.services().db)}-0123abc${n}`);
+  const others = ['cloud-swe', `cloud-swe-copy-${crypto.randomUUID()}-0123abcd`];
+  for (const name of [...mine, ...others]) double.names.set(name, 'bx_somebody');
+  await rig.services().sweep();
+  assert.deepEqual([...double.names.keys()], others);
+
+  // One that a copy still needs stays.
+  double.saves = 'saving';
+  await rig.accepted(await rig.send(id, 'Go', undefined, delegate));
+  await waitFor(() => double.names.size === 3, Boolean);
+  await rig.services().sweep();
+  assert.equal(double.names.size, 3);
+  double.saves = 'ready';
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
+  assert.deepEqual([...double.names.keys()], others);
 });

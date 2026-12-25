@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import type { StateDb } from '../db/state.ts';
 import { cutText } from '../lib/text.ts';
+import type { WorkspaceProvider } from '../sandboxes/store.ts';
 
 // A message to the agent as it is kept: who it is from, its words, and what only the agent reads around them. A client
 // gets the sender as data (`MessageFrom`) and the words alone.
@@ -43,6 +44,8 @@ const REPORT_CHARS = 20_000;
 const SUBAGENT = `You are a subagent: you work for the agent that made you, not for the user, who can read along but isn't waiting for you. When you end your turn, your last message goes to that agent as your report, and it sees nothing else of your conversation: say what you did, what you found and what is left. If you can't go on without an answer, ask it with \`thread_send\`.`;
 const SHARED = `It and other subagents may be at work there too: change only what your task needs, leave changes and processes that aren't yours alone, and use another port if one is taken. Before you end your turn, stop what you started in the background, unless your task is to leave it running. Leave pushing and pull requests to that agent, unless your task says otherwise.`;
 const OWN = `You have a sandbox of your own, in which nothing runs yet. The base repository is in it on a branch of your own, at that agent's last commit: what it had not committed isn't there.`;
+// What Boat doesn't save.
+const SAVED = `That agent's \`/tmp\` and \`~/.cache\` aren't there, and services that it enabled with \`systemctl\` do run.`;
 const HAND_OVER = `Commit what the other agent should get, in small commits: it takes your commits from here. You can't push.`;
 
 /** Where a subagent in its parent's sandbox works. */
@@ -73,15 +76,21 @@ export function fromAgent(db: StateDb, sender: string, text: string): Delivered 
 export function taskFrom(
   db: StateDb,
   sender: string,
-  { text, hasOwnSandbox, hasWorktree = false }: { text: string; hasOwnSandbox: boolean; hasWorktree?: boolean },
+  {
+    text,
+    hasOwnSandbox,
+    hasWorktree = false,
+    copiedAt,
+  }: { text: string; hasOwnSandbox: boolean; hasWorktree?: boolean; copiedAt?: WorkspaceProvider },
 ): Delivered {
   const { ref, name } = sessionOf(db, sender);
+  const own = `${copiedAt === 'boat' ? `${OWN} ${SAVED}` : OWN} ${HAND_OVER}`;
 
   return {
     from: { kind: 'task', ...ref },
     before: `[Task from session ${name}]\n\n`,
     text,
-    after: `\n\n${SUBAGENT}\n\n${hasOwnSandbox ? `${OWN} ${HAND_OVER}` : `${placeOf(hasWorktree)} ${SHARED}`}`,
+    after: `\n\n${SUBAGENT}\n\n${hasOwnSandbox ? own : `${placeOf(hasWorktree)} ${SHARED}`}`,
   };
 }
 

@@ -146,20 +146,24 @@ export const vm: Provider = {
   async sleep(env, sandboxId, signal) {
     await state(env, 'POST', sandboxId, signal, '/pause');
   },
-  async delete(env, sandboxId, signal) {
-    const response = await call(env, 'DELETE', `/sandboxes/${sandboxId}`, signal);
-
-    if (!response.ok && !isGone(response)) throw await refusal(response);
-  },
+  delete: remove,
   open,
-  copy: copySandbox,
+  copy,
+  // The server remembers the ID, so a copy that comes late isn't made.
+  deleteCopy: remove,
 };
+
+async function remove(env: ProviderKeys, sandboxId: string, signal: AbortSignal) {
+  const response = await call(env, 'DELETE', `/sandboxes/${sandboxId}`, signal);
+
+  if (!response.ok && !isGone(response)) throw await refusal(response);
+}
 
 /**
  * Makes a sandbox with every file of another one, which must be awake, and with nothing of what runs there. After a
  * refusal the same ID can be asked for again, and deleting it uses it up.
  */
-async function copySandbox(env: ProviderKeys, { from, to, installationId, chat }: CopyRequest, signal: AbortSignal) {
+async function copy(env: ProviderKeys, { from, to, installationId, chat }: CopyRequest, signal: AbortSignal) {
   let copied = await state(env, 'POST', from, signal, '/copies', { id: to, installationId, chat });
 
   if (copied === 'deleted') throw new WorkspaceError('expired');
@@ -174,4 +178,6 @@ async function copySandbox(env: ProviderKeys, { from, to, installationId, chat }
   }
 
   if (copied !== 'running') throw new WorkspaceError('unavailable');
+
+  return to;
 }
