@@ -190,6 +190,16 @@ test('commits too large to hand over are refused', async () => {
   assert.match(tooLarge.output, /more than 64 MiB, too much to hand over/);
 });
 
+test("a subagent's commits come back alone when its parent's own are too large to go along", async () => {
+  await using rig = await onRepository();
+  await rig.shell('head -c 68000000 /dev/urandom > large && git add large && git commit -qm large 2>/dev/null');
+  const { child, shell: inChild } = await rig.delegate('Look');
+  await inChild(commit('fix'));
+  const pulled = await rig.pull(child);
+  assert.equal(pulled?.isError, false, pulled?.output);
+  assert.match(pulled.output, /\n[0-9a-f]+ fix\n 1 file changed/);
+});
+
 test("a pull renews its chat's access to GitHub first, which may have ended while the sandbox slept", async () => {
   await using rig = await onRepository({}, GITHUB_TOKEN_MARGIN_MS + 2000);
   const { github } = rig;

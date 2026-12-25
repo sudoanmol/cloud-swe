@@ -55,8 +55,8 @@ type Given = Pick<StoredRepo, 'path'> & { start: NonNullable<StoredRepo['start']
 /**
  * Packs the newest commit of a subagent's clone, or of the branch it began on when that one has nothing new.
  * Only what came since it began counts as new, but the bundle has everything that GitHub's default branch doesn't: the
- * other side may have lost the commit it began at, and another branch may be deleted at GitHub at any time. Undefined
- * without a clone or a commit.
+ * other side may have lost the commit it began at, and another branch may be deleted at GitHub at any time. When that is
+ * too large, only what is new goes along. Undefined without a clone or a commit.
  */
 async function pack(sandbox: Sandbox, { path, start }: Given, signal: AbortSignal): Promise<Packed | undefined> {
   const root = await sandbox.root();
@@ -77,9 +77,10 @@ async function pack(sandbox: Sandbox, { path, start }: Given, signal: AbortSigna
     '  [ "$count" = 0 ] || break',
     'done',
     '[ -n "$commit" ] || exit 0',
+    `fits() { git bundle create -q ${quote(file)} "$ref" --not "$@" || exit 1; [ "$(stat -c %s ${quote(file)})" -le ${MAX_TRANSFER_BYTES} ]; }`,
     'if [ "$count" -gt 0 ]; then',
-    `  mkdir -p ${quote(posix.dirname(file))} && git bundle create -q ${quote(file)} "$ref" --not "$@" || exit 1`,
-    `  [ "$(stat -c %s ${quote(file)})" -le ${MAX_TRANSFER_BYTES} ] || { rm ${quote(file)}; echo ${quote(TOO_LARGE)}; exit 0; }`,
+    `  mkdir -p ${quote(posix.dirname(file))} || exit 1`,
+    `  fits "$@" || { [ -n "$began" ] && fits "$@" "$began"; } || { rm ${quote(file)}; echo ${quote(TOO_LARGE)}; exit 0; }`,
     'fi',
     `elsewhere=$(git rev-list --count --branches --not "$commit" "$@" $began ${old}) || exit 1`,
     'echo "$commit $ref $count $elsewhere $(git status --porcelain | wc -l)"',
@@ -94,7 +95,7 @@ async function pack(sandbox: Sandbox, { path, start }: Given, signal: AbortSigna
 
   if (answer === TOO_LARGE)
     throw new Error(
-      `The commits in ${path} that GitHub's default branch doesn't have take more than ${MAX_TRANSFER_BYTES / 1_048_576} MiB, too much to hand over`,
+      `The new commits in ${path} take more than ${MAX_TRANSFER_BYTES / 1_048_576} MiB, too much to hand over`,
     );
 
   const [, commit, ref, count, elsewhere, changed] = PACKED.exec(answer) ?? [];
