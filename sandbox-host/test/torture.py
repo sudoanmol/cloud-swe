@@ -309,6 +309,33 @@ def confined(box):
     expect(len(limits) > 3 and int(limits[3]) > 0, "its share of the disk has no limit:", limits)
 
 
+HOLD = b"""import ctypes, mmap, os, time
+with open("locked", "w+b") as file:
+    file.write(os.urandom(300 << 20))
+    file.flush()
+    os.fsync(file.fileno())
+    files = mmap.mmap(file.fileno(), 0)
+assert ctypes.CDLL(None).mlockall(1) == 0
+memory = os.urandom(500 << 20)
+open("held", "w").close()
+time.sleep(3600)
+"""
+
+
+def swapping(box):
+    """The swapfile is on, and a clear leaves the memory of programs alone when files in memory can't be freed."""
+    total = int(box.sh("awk '/SwapTotal/{print $2}' /proc/meminfo"))
+    expect(total > 4_000_000, f"it has {total} kB of swap")
+    api("PUT", f"{box.path}/file?path=hold.py", HOLD)
+    box.begin("exec sudo python3 hold.py")
+    wait_for("a program with locked files", lambda: box.sh("ls held", code=None) == "held")
+    used = "awk '/SwapTotal/{t=$2} /SwapFree/{f=$2} END{print t-f}' /proc/meminfo"
+    before = int(box.sh(used))
+    box.clear(30)
+    after = int(box.sh(used))
+    expect(after - before < 20_000, f"a clear swapped out {after - before} kB")
+
+
 def smoke():
     # It names what systemd would leave out of a boot, because it waits for itself.
     order = subprocess.run(["systemd-analyze", "verify", "multi-user.target"], capture_output=True, text=True).stderr
@@ -327,6 +354,25 @@ def smoke():
         say(f"sleep {slept:.1f}s, wake {time.time() - began:.1f}s")
         expect(box.boot_id() == boot, "it booted")
         box.check()
+    # Faster than systemd lets a service start again by default.
+    for _ in range(6):
+        box.pause()
+        box.work()
+    expect(box.boot_id() == boot, "it booted after some quick sleeps")
+    # As an update does, at any moment. The wake ends first, and nothing makes the other wait.
+    for delay in [0, 0.02, 0.05]:
+        box.pause()
+        waking = threading.Thread(target=box.work)
+        waking.start()
+        time.sleep(delay)
+        began = time.time()
+        run("systemctl", "restart", "cswe-host")
+        took = time.time() - began
+        say(f"restart during a wake {took:.1f}s")
+        expect(took < 30, "the restart waited for a wake")
+        waking.join()
+        box.work()
+    expect(box.boot_id() == boot, "it booted after a restart during a wake")
     box.sh("sudo mount -t tmpfs -o size=64k,mode=777 none /mnt")
     try:
         api("PUT", f"{box.path}/file?path=/mnt/large", b"x" * 100_000)
@@ -339,6 +385,8 @@ def smoke():
     child.check(ended=True)
     box.check()
     child.delete()
+    swapping(box)
+    box.check()
     box.delete()
 
 

@@ -120,6 +120,9 @@ fn spawn(command: &str, account: &Account, stdout: Stdio) -> Result<Child, Failu
         .env("SHELL", "/bin/bash")
         .env("PATH", PATH)
         .env("LANG", "C.UTF-8")
+        // With 8 GB of memory and 4 GB of swap, Node would stop a program at 2.2 GB of heap, which ended a big project's
+        // preview with 2 GB of swap still free. Set before the login shell, so any value a profile or a project sets wins.
+        .env("NODE_OPTIONS", "--max-old-space-size=4096")
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(Stdio::null());

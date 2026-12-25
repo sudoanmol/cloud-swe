@@ -357,7 +357,7 @@ test('a subagent that the person stops while it only waits for a command reports
   await using rig = await lifecycleRig(SETTINGS);
   const { id } = await rig.create();
   const isFirst = (body: string) => !body.includes('"tool_result"');
-  const task = () => call('delegate_task', { title: 'Build it', task: 'Run the build' });
+  const task = () => call('delegate_task', { title: 'Build it', task: 'Run the build', isolation: 'shared' });
 
   rig.setAnswer((body) => modelAnswer(model.id, isFirst(body) ? [isSubagents(body) ? slow('go') : task()] : []));
   await rig.accepted(await rig.send(id, 'go'));
@@ -378,7 +378,7 @@ test("a subagent's report waits for the command it is to be woken for", async ()
 
   rig.setAnswer((body) => {
     if (!isSubagents(body)) {
-      const task = call('delegate_task', { title: 'Build it', task: 'Run the build' });
+      const task = call('delegate_task', { title: 'Build it', task: 'Run the build', isolation: 'shared' });
 
       return modelAnswer(model.id, asked('parent').length === 1 ? [task] : []);
     }

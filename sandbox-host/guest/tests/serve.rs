@@ -360,6 +360,34 @@ fn a_command_runs_as_the_user_with_nothing_of_the_helper() {
 }
 
 #[test]
+fn node_gets_a_larger_heap_unless_something_else_is_set() {
+    let helper = Helper::start();
+    let log = helper.path("log");
+    let show = || {
+        let _ = fs::remove_file(&log);
+        let exec = helper.exec("printenv NODE_OPTIONS");
+        let started = format!("printenv NODE_OPTIONS > {log}");
+        let mut stream = helper.connect(&json!({ "op": "start", "command": started }));
+        read_line(&mut stream);
+        assert_eq!(read_line(&mut stream)["exitCode"], 0);
+        (
+            exec["stdout"].as_str().unwrap().to_owned(),
+            fs::read_to_string(&log).unwrap(),
+        )
+    };
+    let both = |value: &str| (format!("{value}\n"), format!("{value}\n"));
+
+    assert_eq!(show(), both("--max-old-space-size=4096"));
+
+    // Every command's shell reads this file. No other test looks at the variable.
+    let profile = "/etc/profile.d/own-node-options.sh";
+    fs::write(profile, "export NODE_OPTIONS=--profile\n").unwrap();
+    let shown = show();
+    fs::remove_file(profile).unwrap();
+    assert_eq!(shown, both("--profile"));
+}
+
+#[test]
 fn exec_answers_with_exit_code_and_stdout() {
     let helper = Helper::start();
 

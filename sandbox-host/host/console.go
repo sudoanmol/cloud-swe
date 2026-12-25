@@ -47,7 +47,7 @@ func (c *console) Write(p []byte) (int, error) {
 func (c *console) clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.text = nil
+	c.text, c.line = nil, nil
 }
 
 func (c *console) tail(n int) string {
@@ -72,7 +72,10 @@ func (h *host) watch(r record) {
 	go func() {
 		for !replaced() {
 			if conn, err := p.dial(context.Background(), p.serial()); err == nil {
-				_, _ = io.Copy(b.console, conn)
+				// Asked again, because it may be the VM of the slot's next sandbox that answered.
+				if !replaced() {
+					_, _ = io.Copy(b.console, conn)
+				}
 				conn.Close()
 			}
 			if ended, err := p.unitEnded(context.Background()); err == nil && ended {
@@ -80,23 +83,31 @@ func (h *host) watch(r record) {
 			}
 			time.Sleep(time.Second)
 		}
-		h.logged("check of a VM that ended", r.id, h.ended(b, r))
+		h.logged("check of a VM that ended", r.id, h.ended(b, r, replaced))
 	}()
 }
 
-func (h *host) ended(b *box, r record) error {
+func (h *host) ended(b *box, r record, replaced func() bool) error {
 	b.changing <- struct{}{}
 	defer b.release()
+	if replaced() {
+		return nil
+	}
 	now, err := h.store.get(r.id)
 	if err != nil || now.state != running {
 		return nil
 	}
-	// It may have been started again since.
-	if ended, err := h.config.place(r.slot).unitEnded(context.Background()); err != nil || !ended {
+	p := h.config.place(r.slot)
+	// Its image may go only when no VM is left that reads it.
+	if ended, err := p.unitEnded(context.Background()); err != nil || !ended {
 		return err
 	}
-	why, _ := command(context.Background(), "systemctl", "show", "--property=Result", "--value", h.config.place(r.slot).unit())
+	why, _ := command(context.Background(), "systemctl", "show", "--property=Result", "--value", p.unit())
 	slog.Warn("a VM ended by itself", "sandbox", r.id, "reason", why)
 	h.book.drop(r.id, false)
-	return h.store.setState(r.id, stopped)
+	if err := h.store.setState(r.id, stopped); err != nil {
+		return err
+	}
+	// The image it woke from is used.
+	return p.tidy()
 }

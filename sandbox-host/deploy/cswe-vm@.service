@@ -5,6 +5,9 @@ Description=Sandbox VM %i
 # At a shutdown systemd goes the other way: cswe-host ends first, and has put every sandbox to sleep by then.
 Before=cswe-host.service
 After=cswe-firewall.service srv-cswe.mount
+# cswe-host alone decides when a VM starts. With systemd's own limit of 5 starts in 10 seconds, a sandbox that slept and
+# woke a few times in a row was refused.
+StartLimitIntervalSec=0
 
 [Service]
 # Where cswe-host reads how much memory it uses.

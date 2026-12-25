@@ -26,6 +26,7 @@ nft -f firewall.nft
 dnsmasq --test --conf-file=dnsmasq.conf 2>/dev/null || fail 'dnsmasq refuses its settings'
 sed '/^server=/d' dnsmasq.conf >/tmp/dnsmasq.conf
 dnsmasq --keep-in-foreground --user=root --conf-file=/tmp/dnsmasq.conf --address=/known.test/192.0.2.1 &
+dns=$!
 sleep 1
 nft -f - <<'NFT'
 table inet passed {
@@ -71,11 +72,25 @@ ip netns exec sandbox python3 /tmp/ask.py || fail 'the limits on questions'
 passed=$(nft -j list counter inet passed questions | jq '[.nftables[].counter.packets // empty][0]')
 ((passed > 100 && passed < 5000)) || fail "$passed of 20000 questions came through"
 
+# A new device's address is announced a moment before its route is there. Here dnsmasq always tries in between.
+grep '^net.ipv4.ip_nonlocal_bind' install.sh >/tmp/sysctl.conf || fail 'install.sh lets no program use an address so early'
+sysctl -q -p /tmp/sysctl.conf
+kill -STOP $dns
+ip link add cs2 type veth peer name other
+ip address add 10.200.0.9/30 dev cs2
+ip link set cs2 up
+ip route delete local 10.200.0.9 dev cs2 table local
+kill -CONT $dns
+sleep 0.5
+ip route add local 10.200.0.9 dev cs2 table local src 10.200.0.9
+[[ $(ss -Hltun src 10.200.0.9 | wc -l) == 2 ]] || fail 'a new device got no DNS'
+
 # The reboot script, on a server of commands that only say what they were asked.
 mkdir -p /etc/cswe /tmp/bin
 echo token >/etc/cswe/token
+# It reads its settings first, as the real one does: whoever writes them would fail otherwise, now and then.
 # shellcheck disable=SC2016
-printf '#!/bin/sh\ncat /tmp/health\n' >/tmp/bin/curl
+printf '#!/bin/sh\ncat >/dev/null\ncat /tmp/health\n' >/tmp/bin/curl
 printf '#!/bin/sh\necho "$@" >>/tmp/asked\n' >/tmp/bin/systemctl
 chmod +x /tmp/bin/*
 reboots() {

@@ -115,7 +115,7 @@ return 'must not return';`;
 
 test('a script gives tasks to subagents and gets their reports, which come nowhere else', async () => {
   await using rig = await scripting();
-  const code = `const reports = await Promise.all(['one', 'two'].map((part) => agent('Look at part ' + part)));
+  const code = `const reports = await Promise.all(['one', 'two'].map((part) => agent('Look at part ' + part, { isolation: 'shared' })));
 return reports.map((report) => /Part (one|two) is fine/.exec(report)?.[1]);`;
   const asked: string[] = [];
 
