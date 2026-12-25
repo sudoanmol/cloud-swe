@@ -2,6 +2,7 @@ import type { Session } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import type { Env } from '../env.ts';
+import type { WorkspaceError } from './errors.ts';
 import type { SessionCreation } from './store.ts';
 
 export const RemoteFileInfo = z.strictObject({
@@ -94,6 +95,11 @@ export type CopyRequest = {
   to: SessionCreation['workspaceId'];
   chat: SessionCreation['sessionId'];
   installationId: string;
+  /**
+   * Told what Boat answered to the start, as soon as it has. Our own server tells nothing here: the line asks it every
+   * few seconds anyway.
+   */
+  heard?: (failed?: WorkspaceError) => void;
 };
 
 /** What a new sandbox is made with. */

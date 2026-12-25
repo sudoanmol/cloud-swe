@@ -1329,19 +1329,32 @@ test('nobody can say whether there is a copy while Boat says for minutes that it
 });
 
 test('of two subagents that ask at once, only one gets the last start that is not kept', async () => {
-  await using server = await atBoat();
+  await using server = await atBoat({ ROOM_RETRY_MS: '10000' });
   const { rig, double } = server;
+  const other = await asleep(rig, double);
   const { id } = await working(server);
   double.left = '"starts-hour";r=10;t=1';
+  rig.setIntercept(async (request) => {
+    double.boots = request.method === 'POST' && request.body.includes('"from":"cloud-swe-copy-');
+    const response = await double.intercept(request);
+    double.boots = false;
+
+    return response;
+  });
   const task = { task: 'Work', isolation: 'sandbox', wait: true };
-  await rig.run(
-    id,
-    'Go',
-    ['One', 'Two'].map((title) => call('delegate_task', { title, ...task })),
-  );
+  const both = ['One', 'Two'].map((title) => call('delegate_task', { title, ...task }));
+  await rig.accepted(await rig.send(id, 'Go', undefined, both));
+  await waitFor(() => copiesOf(double).length === 1, Boolean);
+  await Bun.sleep(300);
+  // This server refused the second one without asking Boat, so nobody has to pause while the first one still starts.
+  const since = Date.now();
+  await rig.run(other.id, 'Go', rig.bash('echo here'));
+  assert.ok(Date.now() - since < 3000, `${Date.now() - since} ms`);
+  double.boot();
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
   assert.equal(copiesOf(double).length, 1);
-  assert.equal(double.boxes.size, 2);
-  assert.equal((await rig.list()).sessions.length, 3);
+  assert.equal(double.boxes.size, 3);
+  assert.equal((await rig.list()).sessions.length, 4);
   // The next test may have starts again.
   await Bun.sleep(1000);
 });

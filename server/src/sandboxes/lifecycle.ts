@@ -662,7 +662,8 @@ export class Workspaces {
       return blocked;
     }
 
-    const request = { to: workspaceId, chat: sessionId, installationId: installationId(this.db) };
+    const heard = (failed?: WorkspaceError) => this.rooms[provider].heard(workspaceId, failed);
+    const request = { to: workspaceId, chat: sessionId, installationId: installationId(this.db), heard };
     const without = async (why: Refusal) => ((await this.discard(place)) ? why : 'unknown');
     const since = Date.now();
     const lastActiveAt = new Date().toISOString();
@@ -673,8 +674,6 @@ export class Workspaces {
       () => copyWorkspace(this.env, entry, request, signal),
       (result) => (result instanceof WorkspaceError ? result.reason : undefined),
     );
-
-    this.rooms[provider].heard(workspaceId, made instanceof WorkspaceError ? made : undefined);
 
     if (made instanceof WorkspaceError) {
       const why = await without(isShortage(made.reason) ? made.reason : 'unavailable');
