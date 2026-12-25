@@ -89,7 +89,7 @@ func (h *host) settle(b *box, r record) error {
 	// If systemd can't say, its VM may be there.
 	if ended, err := p.unitEnded(background); err != nil || !ended {
 		// Halfway through a sleep or a wake it may be frozen, or busy with its image.
-		ctx, cancel := context.WithTimeout(background, saveWithin)
+		ctx, cancel := context.WithTimeout(background, p.saveWithin())
 		defer cancel()
 		h.watch(r)
 		if err := p.goOn(ctx); err == nil {
@@ -145,14 +145,13 @@ func (h *host) look(now time.Time) error {
 		b.mu.Lock()
 		stoppedWorking := b.working && !working
 		b.working = working
-		wait := now.Before(b.noSleepBefore)
 		b.mu.Unlock()
 		// When memory runs out completely, an idle VM dies before one that works.
 		h.config.place(r.slot).setVictim(!working)
 		if stoppedWorking {
 			go h.clearCache(r)
 		}
-		if !r.maySleep(forIdle, now) || wait {
+		if !r.maySleep(forIdle, now) || b.sleepsLater(now) {
 			continue
 		}
 		select {
@@ -161,9 +160,6 @@ func (h *host) look(now time.Time) error {
 				defer func() { <-h.idling }()
 				if err := h.sleepNow(r.id, forIdle); err != nil {
 					h.logged("sleep", r.id, err)
-					b.mu.Lock()
-					b.noSleepBefore = time.Now().Add(time.Minute)
-					b.mu.Unlock()
 				}
 			}()
 		default:
