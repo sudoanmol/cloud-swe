@@ -1,178 +1,80 @@
-// Boat makes a second sandbox from the last save of the first, which is a minute old or more. This brings the home folder
-// up to date: the new one says what it has, the first one packs what differs, and the new one unpacks it.
+// Boat starts a copy of a sandbox like one that wakes: with its files, and then with its containers. None of the parent's
+// may run in the copy, as they would do its work a second time, on the copied volumes. Boat makes them anew some seconds
+// after the sandbox is ready, starts each at once, and doesn't say when it is done.
 
-import { logCallFailed } from '../lib/errors.ts';
+import { quote } from '../lib/text.ts';
 import { WorkspaceError } from './errors.ts';
 import type { SandboxApi } from './provider.ts';
 
-const STEP_MS = 60_000;
+/** While this file is there, the wrapper of runc starts no container (sandbox-host/image/files/runc). */
+const NO_CONTAINERS = '/run/cswe-no-containers';
 
-/** Each copy that is under way holds one piece in memory, and a chat may ask for many at once. */
-const PIECE_BYTES = 8_388_608;
+/** How long Boat may take to bring back the containers of a sandbox that is ready. Seen: 6 to 11 seconds. */
+const CONTAINERS_SECONDS = 60;
 
-/**
- * Goes through the home folder. What Boat puts there on every machine anew stays out, some 100 MB. Names are bytes, and
- * two are kept apart by a zero byte, so any will do. What comes with a path is how it looks and three times: when it
- * changed, when it or a folder that it is in changed, and when a folder that it is in was put where it is. A folder that
- * is moved takes along files that didn't change, and of itself only the change time is new.
- */
-const WALK = String.raw`
-import os, sys
-OWN = b'.ssh/authorized_keys .ascii .system-config .dbus .Xauthority .config/ibus .cache/ibus .cache/tracker3 .nvm/.cache .pi/agent/npm'.split()
-DISK = os.stat('.').st_dev
+/** Lists what happened to containers from Docker's own memory. Networks and volumes have events of the same names. */
+const pastEvents = (event: string, since: string) =>
+  `docker events --filter type=container --filter event=${event} --since ${since} --until "$(date +%s.%N)"`;
 
-def walk():
-    folders = [(b'', 0, 0)]
-    while folders:
-        folder, around, placed = folders.pop()
-        try:
-            entries = list(os.scandir(folder or b'.'))
-        except (FileNotFoundError, NotADirectoryError):
-            continue
-        for entry in entries:
-            path = os.path.join(folder, entry.name)
-            try:
-                found = entry.stat(follow_symlinks=False)
-            except FileNotFoundError:
-                continue
-            if found.st_dev != DISK or path in OWN or path.startswith((b'.ascii-', b'.xsession-errors')):
-                continue
-            moved = max(around, found.st_ctime)
-            is_folder = entry.is_dir(follow_symlinks=False)
-            if is_folder:
-                is_placed = found.st_ctime_ns > found.st_mtime_ns
-                folders.append((path, moved, max(placed, found.st_ctime) if is_placed else placed))
-            size = (0, 0) if is_folder else (found.st_size, found.st_mtime_ns)
-            looks = b'%o %d %d %d %d' % (found.st_mode, found.st_uid, found.st_gid, *size)
-            yield path, looks, found.st_ctime, moved, placed
-`;
+async function run(sandbox: SandboxApi, seconds: number, script: string) {
+  const { exitCode, stdout } = await sandbox.exec(`set -euo pipefail\n${script}`, seconds * 1000);
 
-const LIST = String.raw`${WALK}
-for path, looks, *_ in walk():
-    sys.stdout.buffer.write(path + b'\0' + looks + b'\0')
-`;
+  if (exitCode !== 0) throw new WorkspaceError('unavailable');
 
-/**
- * Writes what the fork must lose and what it must get. Boat keeps no change times in a save, and has files of its own that
- * differ from machine to machine. So a file is taken when the fork has none, when it changed since three minutes before
- * the save was complete, or when it looks different and changed within the hour before that, should the save have taken so
- * long. What Boat put back itself when the sandbox last woke looks new and isn't, so it only counts when it looks
- * different. The folders of all these go along, for their times. So does all that is in a folder that was moved since, as what
- * it took the place of may look the same.
- */
-const COMPARE = String.raw`${WALK}
-at, saved, restored = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
-fields = open(at + '/had', 'rb').read().split(b'\0')
-had = dict(zip(fields[::2], fields[1::2]))
-now, new, gone = {b'': (os.stat('.').st_ctime, b'')}, set(), []
-
-for path, looks, changed, moved, placed in walk():
-    now[path] = moved, looks
-    if max(changed, placed) > max(saved - 180, restored) or path not in had or (moved > saved - 3600 and had[path] != looks):
-        new.add(path)
-
-kind = lambda looks: int(looks.split()[0], 8) >> 12
-for path, looks in had.items():
-    if path in now:
-        # Another kind of file must make room first.
-        is_gone = path in new and kind(now[path][1]) != kind(looks)
-    else:
-        is_gone = now.get(os.path.dirname(path), (0,))[0] > saved - 3600
-    if is_gone:
-        gone.append(path)
-
-new |= {os.path.dirname(path) for path in [*new, *gone]} & now.keys() - {b''}
-for name, paths in ('new', sorted(new)), ('gone', gone):
-    with open(at + '/' + name, 'wb') as file:
-        file.write(b''.join(path + b'\0' for path in paths))
-`;
-
-const python = (program: string, ...args: string[]) => `sudo python3 -I - ${args.join(' ')} <<'PYTHON'${program}PYTHON`;
-
-const PIECE = /^(had|gone|new)\.[a-z]+$/;
-
-/** Runs a step, and returns the names of the pieces that it made. A login shell's profile may print something too. */
-async function run(sandbox: SandboxApi, step: string, at: string, lines: string[], signal: AbortSignal) {
-  signal.throwIfAborted();
-  const { exitCode, stdout } = await sandbox.exec(['set -euo pipefail', `at=${at}`, ...lines].join('\n'), STEP_MS);
-
-  if (exitCode !== 0) {
-    logCallFailed('boat', { call: `/copy/${step}`, exitCode });
-    throw new WorkspaceError('unavailable');
-  }
-
-  return stdout.split('\n').filter((line) => PIECE.test(line));
-}
-
-/** Brings files over, one after the other. None is larger than what a call can carry. */
-async function carry(
-  [from, there]: [SandboxApi, string],
-  [to, here]: [SandboxApi, string],
-  names: string[],
-  signal: AbortSignal,
-) {
-  for (const name of names) {
-    const bytes = await from.readBytes(`${there}/${name}`, signal, PIECE_BYTES);
-    await to.write(`${here}/${name}`, bytes, signal, PIECE_BYTES);
-  }
+  return stdout;
 }
 
 /**
- * Makes the home folder of `to`, a fork of `from`, the same as that of `from` is now. `saved` is when the save was
- * complete that the fork is made from, or one before it, and `restored` when `from` last had all its files back after it
- * was started, 0 if that isn't known. `id` is for the names of the files that this needs on both.
+ * The names of a sandbox's containers, also of those that don't run. With `forMs`, also of each that was made in that time
+ * and may be gone again. Docker answers only some seconds after a sandbox woke.
  */
-export async function bringHome(
-  from: SandboxApi,
-  to: SandboxApi,
-  { id, saved, restored }: { id: string; saved: number; restored: number },
-  signal: AbortSignal,
-) {
-  const [there, here] = [`/var/tmp/cswe-copy-${id}-from`, `/var/tmp/cswe-copy-${id}-to`];
+export async function containersOf(sandbox: SandboxApi, forMs = 0) {
+  const names = await run(
+    sandbox,
+    20,
+    `command -v docker >/dev/null || exit 0
+    until docker info >/dev/null 2>&1; do [ $SECONDS -lt 15 ]; sleep 0.2; done
+    docker ps -a --format 'name={{.Names}}'
+    ${pastEvents('create', `${Math.ceil(forMs / 1000) + 1}s`)} --format 'name={{.Actor.Attributes.name}}'`,
+  );
 
-  const pieces = (name: string) => `zstd -q -T0 | (cd $at && split -b ${PIECE_BYTES} - ${name}. && ls ${name}.*)`;
-
-  try {
-    await run(from, 'prepare', there, ['rm -rf $at && mkdir $at'], signal);
-    const had = await run(
-      to,
-      'list',
-      here,
-      ['rm -rf $at && mkdir $at', `{ ${python(LIST)}\n} | ${pieces('had')}`],
-      signal,
-    );
-    await carry([to, here], [from, there], had, signal);
-
-    const packed = await run(
-      from,
-      'pack',
-      there,
-      [
-        'cat $at/had.* | zstd -dq > $at/had',
-        python(COMPARE, '$at', String(saved / 1000), String(restored / 1000)),
-        // The format that keeps times exact, for the builds that go by them. 1 says that a file changed while it was read,
-        // as one may that a program writes to.
-        `{ sudo tar -c --format=posix --null --no-recursion --ignore-failed-read -T $at/new || [ $? = 1 ]; } | ${pieces('new')}`,
-        `cat $at/gone | ${pieces('gone')}`,
-      ],
-      signal,
-    );
-
-    await carry([from, there], [to, here], packed, signal);
-
-    await run(
-      to,
-      'unpack',
-      here,
-      [
-        'cat $at/gone.* | zstd -dq | sudo xargs -0r rm -rf --',
-        'cat $at/new.* | zstd -dq | sudo tar -xp --numeric-owner',
-        'rm -rf $at',
-      ],
-      signal,
-    );
-  } finally {
-    // The new one goes with its files when this fails.
-    await from.exec(`rm -rf ${there}`, STEP_MS).catch(() => undefined);
-  }
+  // A login shell's profile may print something too.
+  return names.split('\n').flatMap((line) => (line.startsWith('name=') ? [line.slice('name='.length)] : []));
 }
+
+/** Keeps the containers of a new copy from starting, and removes the variables and `records` of its parent's commands. */
+export const removeTraces = (copy: SandboxApi, records: string) =>
+  run(
+    copy,
+    20,
+    `sudo touch ${NO_CONTAINERS}
+    sudo find ${records} -mindepth 1 -delete
+    sudo rm -f .cloud-swe/env.json*`,
+  );
+
+/**
+ * Waits until Boat has made each of these containers in a copy, removes them, and lets others start from then on. Images
+ * and volumes stay. Fails when one never comes, or one has run: then nobody can say what the copy is like.
+ */
+export const removeContainers = (copy: SandboxApi, names: Set<string>) =>
+  run(
+    copy,
+    CONTAINERS_SECONDS + 20,
+    names.size === 0
+      ? `sudo rm -f ${NO_CONTAINERS}`
+      : `end=$((SECONDS + ${CONTAINERS_SECONDS}))
+    # From Docker's own list of what happened: one made with --rm is gone as soon as it could not be started.
+    made() { ${pastEvents('create', '0')} --format '{{.Actor.Attributes.name}}' 2>/dev/null || true; }
+    for name in ${[...names].map(quote).join(' ')}; do
+      until made | grep -qxF -- "$name"; do [ $SECONDS -lt $end ]; sleep 0.2; done
+    done
+    while :; do
+      ids=$(docker ps -aq)
+      [ -n "$ids" ] || break
+      [ $SECONDS -lt $end ]
+      docker rm -f $ids >/dev/null 2>&1 || sleep 0.2
+    done
+    started=$(${pastEvents('start', '0')})
+    [ -z "$started" ]
+    sudo rm -f ${NO_CONTAINERS}`,
+  );

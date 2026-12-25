@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import { commandPrefix, supervisorCommand } from '../../src/commands/supervisor.ts';
+import { ask } from '../../src/sandboxes/boat.ts';
 import {
   copyWorkspace,
   deleteCopy,
@@ -13,6 +13,7 @@ import {
   resumeWorkspace,
   type Sandbox,
   sleepWorkspace,
+  tidyCopies,
   waitForWorkspace,
 } from '../../src/sandboxes/index.ts';
 import { SessionCreation } from '../../src/sandboxes/store.ts';
@@ -48,6 +49,7 @@ const env = {
 
 const signal = (seconds = 20) => AbortSignal.timeout(seconds * 1000);
 const made: string[] = [];
+const installations: string[] = [];
 const copies: ReturnType<typeof newCreation>['workspaceId'][] = [];
 
 const newCreation = () =>
@@ -63,6 +65,7 @@ after(async () => {
   // By the ID it was made for: one that timed out never said its own.
   for (const id of copies) await run(deleteCopy(env, { provider: 'boat', id }));
   for (const sandboxId of made) await run(deleteWorkspace(env, { provider: 'boat', sandboxId }));
+  for (const id of installations) await run(tidyCopies(env, 'boat', id));
 });
 
 /** What a short command prints. Fails when the command does. */
@@ -167,13 +170,14 @@ test(
   },
 );
 
-/** What the copy has of the files in ~/work that its parent has not, and the other way round. */
+/** What differs between the files in ~/work of a copy and of its parent. A copy may have a new time for some. */
 async function difference(parent: Sandbox, child: Sandbox) {
   const lines = async (sandbox: Sandbox) => {
-    // Without the times of Git's own files: Boat reads a repository now and then, and Git writes its index anew.
-    const files = "find . -name .git -prune -o -printf '%P %y %m %u %s %T@ %l\\n'";
+    // Without Git's own files: Boat reads a repository now and then, and Git writes its index anew.
+    const files = "find . -name .git -prune -o -printf '%P %y %m %u %l\\n'";
+    const sums = 'find . -name .git -prune -o -type f -print0 | sudo xargs -0 sha256sum';
 
-    return new Set((await sh(sandbox, `cd work && ${files} && sudo find . -type f -exec sha256sum {} +`)).split('\n'));
+    return new Set((await sh(sandbox, `cd work && ${files} && ${sums}`)).split('\n'));
   };
 
   const [had, has] = [await lines(parent), await lines(child)];
@@ -181,55 +185,66 @@ async function difference(parent: Sandbox, child: Sandbox) {
   return { missing: [...had.difference(has)], added: [...has.difference(had)] };
 }
 
-const SAME = { missing: [], added: [] };
-
-test('a copy has every file in the home folder as it is now, and runs nothing', { skip: !BOAT_API_KEY }, async () => {
-  const installationId = crypto.randomUUID();
-  const creation = newCreation();
-  const { sandboxId: from } = await run(provisionWorkspace(env, 'boat', creation, installationId));
-  made.push(from);
-  assert.equal(await run(waitForWorkspace(env, { provider: 'boat', sandboxId: from })), 'running');
-  const parent = openSandbox(env, { id: creation.workspaceId, provider: 'boat', sandboxId: from });
-  await sh(
-    parent,
-    `mkdir -p work/moved && cd work && git init -q repo && cd repo && git config user.name A && git config user.email a@example.test
-    echo one > file && git add . && git commit -qm one && echo kept > ../moved/kept && echo x > ../gone && sync`,
-  );
-  // Boat saves it by itself now and then. What comes after this is in no save, or in one.
-  await delay(20_000);
-  await sh(
-    parent,
-    `cd work/repo && echo two > file && git commit -qam two && echo loose > untracked && mv ../moved ../renamed && rm ../gone
+test(
+  'a copy has every file of its parent as it is now, and none of its containers',
+  { skip: !BOAT_API_KEY },
+  async () => {
+    const installationId = crypto.randomUUID();
+    installations.push(installationId);
+    const creation = newCreation();
+    const { sandboxId: from } = await run(provisionWorkspace(env, 'boat', creation, installationId));
+    made.push(from);
+    assert.equal(await run(waitForWorkspace(env, { provider: 'boat', sandboxId: from })), 'running');
+    const parent = openSandbox(env, { id: creation.workspaceId, provider: 'boat', sandboxId: from });
+    await sh(
+      parent,
+      `mkdir -p work/repo && cd work/repo && git init -q && git config user.name A && git config user.email a@example.test
+    echo one > file && git add . && git commit -qm one && echo loose > untracked && echo made-up > ~/.npmrc
     mkdir node_modules && cd node_modules && for i in $(seq 200); do mkdir $i; for j in $(seq 50); do echo $i $j > $i/$j; done; done
-    head -c 90000000 /dev/urandom > large; sudo touch root && sudo chmod 600 root; (sleep 300 >/dev/null 2>&1 &)`,
-  );
+    head -c 90000000 /dev/urandom > large; sudo touch root && sudo chmod 600 root; (sleep 300 >/dev/null 2>&1 &)
+    echo tool | sudo tee /usr/local/share/tool; mkdir -p ~/.cloud-swe; echo made-up > ~/.cloud-swe/env.json; echo x > /var/lib/cswe/commands/x`,
+    );
+    const writes = "sh -c 'while :; do hostname >> /data/who; sleep 0.2; done'";
+    await sh(
+      parent,
+      `docker volume create kept; docker network create plain; docker run -d --name plain -v kept:/data busybox:1.36 ${writes}
+    docker run -d --rm --name passing -v kept:/data busybox:1.36 ${writes}
+    docker run -d --name always --restart always -v kept:/data busybox:1.36 ${writes}; docker create --name idle busybox:1.36 true`,
+      90,
+    );
 
-  const { workspaceId: to, sessionId: chat } = newCreation();
-  copies.push(to);
-  const since = performance.now();
-  const copied = await run(
-    copyWorkspace(env, { provider: 'boat', sandboxId: from }, { to, chat, installationId }, signal(120)),
-  );
-  console.log(`copied in ${Math.round(performance.now() - since)} ms`);
-  const child = openSandbox(env, { id: to, provider: 'boat', sandboxId: copied });
-  await checkHostKey(parent);
-  await checkHostKey(child);
-  assert.deepEqual(await difference(parent, child), SAME);
-  assert.equal(
-    await sh(child, 'cd work/repo && git log --format=%s && git status --short | sort'),
-    'two\none\n?? node_modules/\n?? untracked',
-  );
-  assert.equal(await sh(child, 'pgrep -x sleep || true; ls /var/tmp | grep cswe-copy || true'), '');
-  assert.equal(await sh(parent, 'ls /var/tmp | grep cswe-copy || true'), '');
+    const { workspaceId: to, sessionId: chat } = newCreation();
+    copies.push(to);
+    await sh(parent, 'echo last > work/last');
+    const since = performance.now();
+    const copied = await run(
+      copyWorkspace(env, { provider: 'boat', sandboxId: from }, { to, chat, installationId }, signal(200)),
+    );
+    console.log(`copied in ${Math.round(performance.now() - since)} ms`);
+    const path = `/saved-snapshots?namePrefix=cloud-swe-copy-${installationId}`;
+    assert.deepEqual(Object(await ask(env, 'GET', path, signal())).snapshots, []);
+    const child = openSandbox(env, { id: to, provider: 'boat', sandboxId: copied });
+    await checkHostKey(parent);
+    await checkHostKey(child);
+    assert.deepEqual(await difference(parent, child), { missing: [], added: [] });
+    assert.equal(
+      await sh(
+        child,
+        'cd work/repo && git log --format=%s && git status --short | sort && cat ~/.npmrc /usr/local/share/tool',
+      ),
+      'one\n?? node_modules/\n?? untracked\nmade-up\ntool',
+    );
+    assert.equal(
+      await sh(child, 'pgrep -x sleep || true; ls /var/lib/cswe/commands ~/.cloud-swe; ls /run | grep cswe-no || true'),
+      '/home/user/.cloud-swe:\n\n/var/lib/cswe/commands:',
+    );
+    // Each container wrote its own ID into the volume, all the time.
+    const who = 'docker run --rm -v kept:/data busybox:1.36 sort -u /data/who';
+    assert.equal(await sh(child, 'docker ps -aq; docker volume ls -q'), 'kept');
+    assert.equal((await sh(child, who)).split('\n').length, 3);
+    assert.equal(await sh(parent, 'docker ps -q | wc -l'), '3');
 
-  // Asked again after a crash, it is the same one, and as its parent is by then.
-  await sh(parent, 'echo later > work/later');
-  const again = await run(
-    copyWorkspace(env, { provider: 'boat', sandboxId: from }, { to, chat, installationId }, signal(120)),
-  );
-  assert.equal(again, copied);
-  assert.deepEqual(await difference(parent, child), SAME);
-
-  await run(deleteCopy(env, { provider: 'boat', id: to }));
-  assert.equal(await run(inspectWorkspace(env, { provider: 'boat', sandboxId: copied })), 'deleted');
-});
+    await run(deleteCopy(env, { provider: 'boat', id: to }));
+    assert.equal(await run(inspectWorkspace(env, { provider: 'boat', sandboxId: copied })), 'deleted');
+  },
+);

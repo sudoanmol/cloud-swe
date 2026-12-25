@@ -5,7 +5,7 @@ import type { Env } from '../env.ts';
 import { singleFlight, untilAborted } from '../lib/concurrency.ts';
 import { failure, logEvent, logFault, renderMessage, type Result, success } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
-import { isShortage, madeNothing, type Shortage, shortageOf, WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
+import { isOwnTrouble, isShortage, type Shortage, shortageOf, WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
 import {
   copyWorkspace,
   deleteCopy,
@@ -37,14 +37,15 @@ import {
   type WorkspaceProvider,
 } from './store.ts';
 
-/** Why a sandbox can't run: the provider has no room, it is gone for good, the provider won't start it, or nobody
- * answered. */
-export type Refusal = Shortage | 'expired' | 'refused' | 'unavailable';
+/** Why a sandbox can't run: the provider has no room, it is gone for good, the provider won't start it,
+ * nobody answered, or it has its start and can't be used yet. */
+export type Refusal = Shortage | 'expired' | 'refused' | 'unavailable' | 'not_ready';
 
 const RESUME_REFUSED = {
   expired: 'The session workspace was deleted or its saved disk expired',
   refused: 'The session workspace is stopped, and the sandbox service refused to resume it',
   unavailable: 'The session workspace is stopped and could not be resumed; try again',
+  not_ready: 'The session workspace was resumed but is not ready yet; try again',
 } as const;
 
 function resumeRefused(refused: Refusal): string {
@@ -57,6 +58,7 @@ function resumeRefused(refused: Refusal): string {
 /** Why one that could not be made can't run. */
 function refusalOf(code: ApiErrorCode): Refusal {
   if (code === 'sandbox_refused') return 'refused';
+  if (code === 'sandbox_not_ready') return 'not_ready';
 
   return shortageOf(code) ?? 'unavailable';
 }
@@ -65,17 +67,18 @@ type NewPlace = Pick<SessionCreation, 'sessionId' | 'workspaceId'>;
 type CopyOptions = { prepare: (sandbox: Sandbox) => Promise<void>; signal: AbortSignal };
 
 /** Whether waiting in line for room may still wake a sandbox that was refused, or make one. */
-const notWoken = (refused: Refusal | undefined) =>
-  refused === 'unavailable' || isShortage(refused) ? refused : undefined;
+function notWoken(refused: Refusal | undefined) {
+  if (refused === 'not_ready') return 'uncertain';
+
+  return refused === 'unavailable' || isShortage(refused) ? refused : undefined;
+}
 
 function notMade(made: Result<WorkspaceEntry>) {
   if (made.ok) return undefined;
 
-  if (made.code === 'sandbox_creation_unconfirmed') return 'uncertain';
+  if (made.code === 'sandbox_creation_unconfirmed' || made.code === 'sandbox_not_ready') return 'uncertain';
 
-  return made.code === 'sandbox_unreachable' || made.code === 'sandbox_not_ready'
-    ? 'unavailable'
-    : shortageOf(made.code);
+  return made.code === 'sandbox_unreachable' ? 'unavailable' : shortageOf(made.code);
 }
 
 /** What a failed call to the provider means for a sandbox that was to run. */
@@ -497,7 +500,7 @@ export class Workspaces {
       return 'unavailable';
     }
 
-    const answer = await waitForWorkspace(this.env, entry);
+    const answer = await this.rooms[entry.provider].aside(entry.id, () => waitForWorkspace(this.env, entry));
     const after = stateOr(answer);
 
     this.checked.set(entry.id, { state: after, at: Date.now() });
@@ -510,7 +513,7 @@ export class Workspaces {
 
     if (after === 'running') return undefined;
 
-    return answer instanceof WorkspaceError ? refusedBy(answer) : 'unavailable';
+    return answer instanceof WorkspaceError && !isOwnTrouble(answer) ? refusedBy(answer) : 'not_ready';
   }
 
   /** A new, empty sandbox for a session whose sandbox was deleted. Retried messages share one replacement. */
@@ -536,7 +539,7 @@ export class Workspaces {
   /**
    * Makes a sandbox for a new chat with every file of another chat's, which must be awake. `prepare` sets it up before it
    * counts as made. It doesn't wait for room: the chat that asks holds some itself, and several that wait for each other
-   * would never get any. The caller writes the row, or gives it back with `discard`. After any refusal there is certainly
+   * would never get any. The caller writes the row, or gives it back with `discard`. After any refusal this made certainly
    * no copy; `unknown` says that there may be one. A stop throws at once, and what was made by then is given back later.
    */
   async copy(from: Place, to: NewPlace, options: CopyOptions): Promise<WorkspaceEntry | Refusal | 'unknown'> {
@@ -568,14 +571,20 @@ export class Workspaces {
 
     if (!entry || isGone(entry)) return 'expired';
     const { provider } = entry;
+    const place = { id: workspaceId, sessionId, provider };
     const blocked = this.blocked({ id: workspaceId, provider }, true);
 
-    if (blocked) return blocked;
+    if (blocked) {
+      // A try before a restart may have made one, in which nothing runs. If it can't be deleted now, the sweep does it.
+      await this.discard(place);
+
+      return blocked;
+    }
+
     const request = { to: workspaceId, chat: sessionId, installationId: installationId(this.db) };
+    const without = async (why: Refusal) => ((await this.discard(place)) ? why : 'unknown');
     const since = Date.now();
     const lastActiveAt = new Date().toISOString();
-    const place = { id: workspaceId, sessionId, provider };
-    const givenBack = async () => ((await this.discard(place)) ? 'unavailable' : 'unknown');
 
     const made = await tracedWake(
       from.sessionId,
@@ -587,9 +596,10 @@ export class Workspaces {
     this.rooms[provider].heard(workspaceId, made instanceof WorkspaceError ? made : undefined);
 
     if (made instanceof WorkspaceError) {
-      if (isShortage(made.reason)) return made.reason;
+      const why = await without(isShortage(made.reason) ? made.reason : 'unavailable');
 
-      return madeNothing(made) ? 'unavailable' : givenBack();
+      // One may still appear.
+      return made.reason === 'uncertain' ? 'unknown' : why;
     }
 
     const copy = { ...place, sandboxId: made, state: 'running', lastActiveAt } as const;
@@ -600,7 +610,7 @@ export class Workspaces {
       if (!signal.aborted)
         logFault('A copied sandbox could not be set up', error, { chat: sessionId, sandbox: workspaceId });
 
-      return givenBack();
+      return without('unavailable');
     }
 
     logEvent('Sandbox made', {

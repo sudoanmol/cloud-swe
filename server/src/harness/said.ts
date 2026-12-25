@@ -44,8 +44,8 @@ const REPORT_CHARS = 20_000;
 const SUBAGENT = `You are a subagent: you work for the agent that made you, not for the user, who can read along but isn't waiting for you. When you end your turn, your last message goes to that agent as your report, and it sees nothing else of your conversation: say what you did, what you found and what is left. If you can't go on without an answer, ask it with \`thread_send\`.`;
 const SHARED = `It and other subagents may be at work there too: change only what your task needs, leave changes and processes that aren't yours alone, and use another port if one is taken. Before you end your turn, stop what you started in the background, unless your task is to leave it running. Leave pushing and pull requests to that agent, unless your task says otherwise.`;
 const OWN = `You have a sandbox of your own, in which nothing runs yet. The base repository is in it on a branch of your own, at that agent's last commit: what it had not committed isn't there.`;
-// Boat's fork is of its last save, and only the home folder is brought up to date.
-const FORK = `What that agent installed outside its home folder in the last minutes, with \`apt\` for one, may be missing: install it again if you need it. Its \`/tmp\` isn't there either.`;
+// What Boat doesn't save.
+const SAVED = `That agent's \`/tmp\` and \`~/.cache\` aren't there, and services that it enabled with \`systemctl\` do run.`;
 const HAND_OVER = `Commit what the other agent should get, in small commits: it takes your commits from here. You can't push.`;
 
 /** Where a subagent in its parent's sandbox works. */
@@ -84,7 +84,7 @@ export function taskFrom(
   }: { text: string; hasOwnSandbox: boolean; hasWorktree?: boolean; copiedAt?: WorkspaceProvider },
 ): Delivered {
   const { ref, name } = sessionOf(db, sender);
-  const own = `${copiedAt === 'boat' ? `${OWN} ${FORK}` : OWN} ${HAND_OVER}`;
+  const own = `${copiedAt === 'boat' ? `${OWN} ${SAVED}` : OWN} ${HAND_OVER}`;
 
   return {
     from: { kind: 'task', ...ref },

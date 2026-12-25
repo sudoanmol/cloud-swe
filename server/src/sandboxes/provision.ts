@@ -5,7 +5,7 @@ import type { Env } from '../env.ts';
 import { singleFlight } from '../lib/concurrency.ts';
 import { failure, logEvent, logFault, type Result, success } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
-import { madeNothing, shortageOf, WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
+import { isOwnTrouble, madeNothing, shortageOf, WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
 import {
   createWorkspace,
   deleteWorkspace,
@@ -267,16 +267,20 @@ export class Provisioner {
 
   /** Waits for a new sandbox that still starts, and wakes one that an earlier try made and nobody has used since. */
   private async untilItRuns(made: Pick<WorkspaceEntry, 'provider' | 'sandboxId' | 'id' | 'sessionId'>) {
-    let state = await waitForWorkspace(this.env, made);
+    const room = this.rooms[made.provider];
+    const wait = () => room.aside(made.id, () => waitForWorkspace(this.env, made));
+    let state = await wait();
 
     if (state === 'stopped') {
-      const blocked = this.rooms[made.provider].blocked(made.id);
+      const blocked = room.blocked(made.id);
 
       if (blocked) return failure(WORKSPACE_API_ERROR[blocked]);
       const { active } = sandboxTtls(this.env, made.provider);
       const failed = await resumeWorkspace(this.env, made, active);
-      this.rooms[made.provider].heard(made.id, failed ?? undefined);
-      state = failed ?? (await waitForWorkspace(this.env, made));
+      room.heard(made.id, failed ?? undefined);
+
+      if (failed) return failure(WORKSPACE_API_ERROR[failed.reason]);
+      state = await wait();
     }
 
     if (state === 'running') return undefined;
@@ -284,7 +288,10 @@ export class Provisioner {
     // Nobody has worked in it, so the next try makes another one. If this fails, the sweep deletes it.
     if (state instanceof WorkspaceError && state.reason === 'has_logins') await deleteWorkspace(this.env, made);
 
-    return failure(state instanceof WorkspaceError ? WORKSPACE_API_ERROR[state.reason] : 'sandbox_not_ready');
+    // It has its start, so whatever else is wrong is wrong with this sandbox, and no sign of what others would get.
+    return failure(
+      state instanceof WorkspaceError && !isOwnTrouble(state) ? WORKSPACE_API_ERROR[state.reason] : 'sandbox_not_ready',
+    );
   }
 
   /** Keeps the hold of a sandbox that may have been made. */

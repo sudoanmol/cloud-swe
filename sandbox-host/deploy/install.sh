@@ -16,9 +16,12 @@ fail() {
 }
 
 . /etc/os-release
+if [[ -e /etc/cswe/host.env ]]; then . /etc/cswe/host.env; fi
+if [[ -n $device && ${LOOP_DISK:-} != yes ]] && lsblk -nrso TYPE "$device" | grep -q '^loop'; then
+  fail "$device is a file on another disk (a loop device), and a server that runs out of memory can freeze on one. Use a disk or a partition of its own. Only for a test: LOOP_DISK=yes in /etc/cswe/host.env."
+fi
 [[ $ID$VERSION_ID == ubuntu24.04 && $(uname -m) == x86_64 ]] || fail 'This needs Ubuntu 24.04 on x86-64.'
 [[ -e /dev/kvm ]] || fail 'This needs /dev/kvm: turn on virtualization, or use a machine that has it.'
-if [[ -e /etc/cswe/host.env ]]; then . /etc/cswe/host.env; fi
 # shellcheck disable=SC2086
 "$release/bin/cswe-host" ${OPTIONS:-} -check-kernel || fail 'Get it with: apt-get update && apt-get full-upgrade && reboot'
 
@@ -126,6 +129,16 @@ fi
 
 ln -sfn "$release" /opt/cswe/current
 install -m 644 "$release"/deploy/cswe-{firewall,dns,host,vm@,reboot}.service "$release/deploy/cswe-reboot.timer" /etc/systemd/system/
+# All sandboxes together leave 4 GB to the server's own programs, whatever its size: at most 3 GB for the proxy (1.4 was
+# the most measured) and 0.7 for the system. With the proxy at its most and an app server beside it, it is too little, and
+# they swap as well. host/room.go starts to make room before this.
+install -m 644 /dev/stdin /etc/systemd/system/cswe.slice <<CONF
+[Unit]
+Description=All sandboxes together
+
+[Slice]
+MemoryMax=$(($(awk '/^MemTotal/ { print $2 }' /proc/meminfo) - (4 << 20)))K
+CONF
 systemctl daemon-reload
 systemctl enable --quiet cswe-firewall cswe-dns cswe-host
 systemctl enable --quiet --now cswe-reboot.timer

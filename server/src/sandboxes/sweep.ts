@@ -2,7 +2,7 @@ import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { logEvent } from '../lib/errors.ts';
 import { WorkspaceError } from './errors.ts';
-import { configuredProviders, deleteWorkspace, listSandboxes } from './index.ts';
+import { configuredProviders, deleteWorkspace, listSandboxes, tidyCopies } from './index.ts';
 import { deleteAfterMs } from './settings.ts';
 import {
   changeWorkspace,
@@ -62,5 +62,8 @@ export async function sweepSandboxes(db: StateDb, env: Env): Promise<void> {
     logEvent('Sandbox deleted', { ...about, reason: due > Date.now() ? 'chat_deleted' : 'unused' });
   }
 
-  for (const provider of configuredProviders(env)) await sweepOrphans(db, env, provider);
+  for (const provider of configuredProviders(env)) {
+    await sweepOrphans(db, env, provider);
+    await tidyCopies(env, provider, installationId(db));
+  }
 }

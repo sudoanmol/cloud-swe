@@ -139,6 +139,8 @@ export interface Provider {
   copy(env: ProviderKeys, request: CopyRequest, signal: AbortSignal): Promise<string>;
   /** Deletes what a copy made for this workspace, if it made one, however far it came. */
   deleteCopy(env: ProviderKeys, workspaceId: string, signal: AbortSignal): Promise<void>;
+  /** Deletes what copies of this installation left behind that is no sandbox. Missing where nothing can be left. */
+  tidy?(env: ProviderKeys, installationId: string, signal: AbortSignal): Promise<void>;
 }
 
 export const fileLimit = (maxBytes = MAX_FILE_BYTES) => Math.min(maxBytes, MAX_TRANSFER_BYTES);

@@ -49,6 +49,10 @@ export const isShortage = (reason: unknown): reason is Shortage => SHORTAGES.som
 export const madeNothing = ({ reason }: WorkspaceError) =>
   reason === 'refused' || reason === 'configuration' || isShortage(reason);
 
+/** Whether a sandbox that has its start may still come up, though the wait for it ended with this. */
+export const isOwnTrouble = ({ reason }: WorkspaceError) =>
+  reason === 'unavailable' || reason === 'invalid_response' || isShortage(reason);
+
 export const WORKSPACE_API_ERROR = {
   configuration: 'sandbox_not_configured',
   unavailable: 'sandbox_unreachable',

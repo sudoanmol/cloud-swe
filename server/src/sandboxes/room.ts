@@ -14,7 +14,7 @@ export type Blocked = Shortage | 'unavailable';
 
 /**
  * Why an ask got no sandbox though asking again may get one. `uncertain` is of its sandbox alone: the provider may still
- * be making it for an earlier try.
+ * be making it for an earlier try, or it has its start and can't be used yet.
  */
 export type TurnedAway = Blocked | 'uncertain';
 
@@ -40,7 +40,7 @@ type Ask = Place & {
   starts: number;
   /** Since when nobody has answered it, or its sandbox is uncertain. */
   silentSince?: number;
-  /** Its sandbox is uncertain, so it asks by itself and holds nobody up. */
+  /** Its sandbox is uncertain, or has its start and is waited for. So it asks by itself and holds nobody up. */
   isApart: boolean;
 };
 
@@ -141,6 +141,21 @@ export class RoomLine {
 
       this.turnedAway(failed.reason, failed.retryAfterMs);
       if (!wasOutage && this.isOutage()) this.settings.outage();
+    }
+  }
+
+  /** Waits for a sandbox that has its start. Until that is over, its chat holds nobody up. */
+  async aside<T>(workspaceId: string, wait: () => Promise<T>): Promise<T> {
+    const put = (isApart: boolean) => {
+      for (const ask of this.asks) if (ask.workspaceId === workspaceId) ask.isApart = isApart;
+    };
+
+    put(true);
+
+    try {
+      return await wait();
+    } finally {
+      put(false);
     }
   }
 
