@@ -45,8 +45,8 @@ if [[ -x $release/bin/cswe-host ]]; then
   id $tunnels >/dev/null 2>&1 || useradd --system --home-dir $keys --no-create-home --shell /usr/sbin/nologin $tunnels
   install -d -m 700 $keys $keys/ca
 
-  # The authority that signs for hosts with a secret header, and the key that opens the tunnels. Sandboxes know both, so
-  # new ones would shut this server out of those that exist.
+  # The authority that signs for hosts with a secret header, and the key that opens the tunnels. Sandboxes trust the
+  # authority: with a new one, those that exist would refuse these hosts.
   if [[ ! -e $keys/ca/key.pem ]]; then
     (umask 077 && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
       -subj '/CN=Cloud SWE sandboxes' -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
