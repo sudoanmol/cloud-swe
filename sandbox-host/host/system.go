@@ -230,17 +230,24 @@ func diskSpace(path string) (space, error) {
 	return space{int64(s.Bavail) * int64(s.Bsize), int64(s.Blocks) * int64(s.Bsize)}, err
 }
 
-// availableMemory is what the kernel could give to a new program, in bytes.
+// availableMemory is what a new program could have, in bytes, without swap. The kernel's own number isn't enough: while the
+// sandboxes, at their limit, wait for memory, that number stays high. What lies in swap from before is no reason to wait.
 func availableMemory() (int64, error) {
 	content, err := os.ReadFile("/proc/meminfo")
 	if err != nil {
 		return 0, err
 	}
+	var total, available int64
 	for line := range strings.Lines(string(content)) {
-		var kb int64
-		if n, _ := fmt.Sscanf(line, "MemAvailable: %d kB", &kb); n == 1 {
-			return kb * 1024, nil
-		}
+		_, _ = fmt.Sscanf(line, "MemTotal: %d kB", &total)
+		_, _ = fmt.Sscanf(line, "MemAvailable: %d kB", &available)
 	}
-	return 0, errors.New("no MemAvailable")
+	if available == 0 {
+		return 0, errors.New("no MemAvailable")
+	}
+	available <<= 10
+	if waitedForMemory() >= 15 {
+		available = max(0, min(available, total<<10-uses(memoryStat(cgroups))))
+	}
+	return available, nil
 }

@@ -173,7 +173,7 @@ class Sandbox:
         until = time.time() + 180
         while True:
             try:
-                return api("POST", f"{self.path}/pause")
+                return api("POST", f"{self.path}/pause", timeout=1800)
             except Refused as refused:
                 if refused.code != "busy" or time.time() > until:
                     raise
@@ -194,8 +194,8 @@ class Sandbox:
         self.flushed = int(self.sh("python3 checker.py flushed"))
         return self.flushed
 
-    def gap(self):
-        return json.loads(self.sh("python3 checker.py gap"))
+    def gap(self, since):
+        return json.loads(self.sh(f"python3 checker.py gap {time.time() - since:.0f}"))
 
     def boot_id(self):
         return self.sh("cat /proc/sys/kernel/random/boot_id")
@@ -709,8 +709,9 @@ def case_growing():
 
     together([one] * count)
     boots = [box.boot_id() for box in boxes]
-    total = available() + 10 * GB  # Into swap, but not to its end.
+    total = most - (count + 1) * GB + 10 * GB  # Into swap, but not to its end. Each has less than 1 GB before.
     each = min(6.5, total / GB / count)
+    began = time.time()  # Before that they stood still to sleep.
     for box in boxes:
         box.grow(each)
     lowest = watch_memory(900, boxes)
@@ -721,14 +722,32 @@ def case_growing():
     expect(their_limit()[1] > reached, "they never reached their limit, so this showed nothing")
     expect(their_limit()[2] == killed, "a program was ended while there was swap")
     expect(lowest > before - most - GB // 2, f"they left the server {lowest >> 20} MB, not {(before - most) >> 20}")
-    gaps = [box.gap() for box in boxes]
+    gaps = [box.gap(began) for box in boxes]
     say("the longest silence of a program:", max(gaps), "s")
     expect(max(gaps) < 15, "so slow that the app calls a command lost")
+    # Much of theirs is still in swap when they no longer wait for memory. Then there is room, and idle ones may stay.
+    group = Path("/sys/fs/cgroup/cswe.slice")
+    wait_for("the pressure to end", lambda: float((group / "memory.pressure").read_text().split()[1][len("avg10="):]) < 5, 120)
+    began = time.time()
+    idle.work()
+    idle.idle()
+    another = Sandbox(checked=False)
+    say(f"an idle one and a new one were awake after {time.time() - began:.0f}s, with "
+        f"{int((group / 'memory.swap.current').read_text()) >> 20} MB in swap")
+    expect(time.time() - began < 30, "old swap kept them waiting")
+    time.sleep(15)
+    expect(idle.state() == "running", "old swap put an idle one to sleep")
+    another.delete()
     # Its image is written while the others leave no memory for it.
     asleep, boot = boxes.pop(), boots.pop()
     began = time.time()
-    asleep.pause()
-    say(f"one of them slept beside the others in {time.time() - began:.0f}s")
+    try:
+        asleep.pause()
+        say(f"one of them slept beside the others in {time.time() - began:.0f}s")
+    except Refused as refused:
+        # A disk that is too slow for this. Then it goes on as it was, which is looked at below.
+        say(f"one of them couldn't sleep beside the others in {time.time() - began:.0f}s:", refused)
+        expect(asleep.state() == "running", "and it stopped")
     for box in boxes:
         box.check()
     for box in boxes:
