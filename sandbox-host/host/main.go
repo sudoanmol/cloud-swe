@@ -1,4 +1,5 @@
-// cswe-host runs one virtual machine per sandbox on this server, and answers the app server's calls about them.
+// cswe-host runs one virtual machine per sandbox on this server, and answers the app server's calls about them. With
+// -tunnels it runs beside the app server instead, and reaches sandboxes that are on somebody else's machines.
 package main
 
 import (
@@ -45,6 +46,7 @@ func main() {
 	flag.Int64Var(&c.countMB, "count-mb", 3072, "memory to count for a sandbox that starts")
 	flag.BoolVar(&c.anyKernel, "any-kernel", false, "run sandboxes on any kernel, for tests")
 	onlyCheck := flag.Bool("check-kernel", false, "only say whether sandboxes may run on this kernel")
+	socket := flag.String("tunnels", "", "Unix socket to answer on as the end of the tunnels to other machines, with their keys in -data")
 	flag.Parse()
 
 	if *onlyCheck {
@@ -54,7 +56,11 @@ func main() {
 		}
 		return
 	}
-	if err := run(c, *listen, *tokenFile); err != nil {
+	work := func() error { return run(c, *listen, *tokenFile) }
+	if *socket != "" {
+		work = func() error { return runTunnels(c.data, *socket) }
+	}
+	if err := work(); err != nil {
 		slog.Error("stopped", "error", err)
 		os.Exit(1)
 	}

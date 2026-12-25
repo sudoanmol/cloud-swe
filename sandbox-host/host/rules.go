@@ -58,7 +58,7 @@ type load struct {
 	large int
 }
 
-// What one sandbox may have open, and all of them together. An open request holds up to 0.9 MB: 256 KB of its answer and as
+// What one VM may have open, and all of them together. An open request holds up to 0.9 MB: 256 KB of its answer and as
 // much of its body, 512 KB on the way out, and its headers. A large one holds 4 MB, and a connection 0.1 MB, with its
 // own to the host. So all of it is about 3 GB, and the service may take 4 (../deploy/cswe-host.service).
 var (
@@ -73,10 +73,12 @@ type ruleBook struct {
 	conns map[string]map[net.Conn]string
 	loads map[string]*load
 	all   load
+	// What one sandbox may have open, and all of them together.
+	most, mostAll load
 }
 
 func newRuleBook(saved map[string]rules) *ruleBook {
-	return &ruleBook{rules: saved, conns: map[string]map[net.Conn]string{}, loads: map[string]*load{}}
+	return &ruleBook{rules: saved, conns: map[string]map[net.Conn]string{}, loads: map[string]*load{}, most: most, mostAll: mostAll}
 }
 
 func (b *ruleBook) find(sandbox, host string) map[string]string {
@@ -114,7 +116,7 @@ func (b *ruleBook) has(sandbox string) load {
 func (b *ruleBook) arrive(sandbox string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.has(sandbox).conns >= most.conns || b.all.conns >= mostAll.conns {
+	if b.has(sandbox).conns >= b.most.conns || b.all.conns >= b.mostAll.conns {
 		return false
 	}
 	b.add(sandbox, 1, load{conns: 1})
@@ -151,11 +153,11 @@ func (b *ruleBook) ask(sandbox string) (given load, ok bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	has := b.has(sandbox)
-	if has.requests >= most.requests || b.all.requests >= mostAll.requests {
+	if has.requests >= b.most.requests || b.all.requests >= b.mostAll.requests {
 		return given, false
 	}
 	given.requests = 1
-	if has.large < most.large && b.all.large < mostAll.large {
+	if has.large < b.most.large && b.all.large < b.mostAll.large {
 		given.large = 1
 	}
 	b.add(sandbox, 1, given)

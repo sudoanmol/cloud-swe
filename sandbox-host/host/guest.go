@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// The protocol of the helper inside the VM is described in ../guest/src/serve/mod.rs: one call per connection, one line of
+// The protocol of the helper inside a sandbox is described in ../guest/src/serve/mod.rs: one call per connection, one line of
 // JSON each way, and raw bytes after it for files and ports.
 const guestPort = 1024
 
@@ -70,10 +70,13 @@ type guestConn struct {
 
 func (c *guestConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
 
-// callGuest makes one call. The call ends, and its connection closes, when ctx does. A call is never sent twice: the
-// first one may have run.
-func (p place) callGuest(ctx context.Context, call guestCall, body io.Reader) (*guestConn, error) {
-	conn, err := p.dialGuest(ctx, guestPort)
+// A guest is the helper in one sandbox. It opens a new connection to it.
+type guest func(ctx context.Context) (*guestConn, error)
+
+// call makes one call. The call ends, and its connection closes, when ctx does. A call is never sent twice: the first
+// one may have run.
+func (g guest) call(ctx context.Context, call guestCall, body io.Reader) (*guestConn, error) {
+	conn, err := g(ctx)
 	if err != nil {
 		return nil, errors.Join(errUnreachable, err)
 	}
@@ -113,10 +116,10 @@ func (p place) callGuest(ctx context.Context, call guestCall, body io.Reader) (*
 }
 
 // ask is a call whose answer is one line.
-func (p place) ask(ctx context.Context, timeout time.Duration, call guestCall, body io.Reader) (guestAnswer, error) {
+func (g guest) ask(ctx context.Context, timeout time.Duration, call guestCall, body io.Reader) (guestAnswer, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	conn, err := p.callGuest(ctx, call, body)
+	conn, err := g.call(ctx, call, body)
 	if err != nil {
 		return guestAnswer{}, err
 	}
@@ -151,6 +154,18 @@ func (c *guestConn) readAnswer(limit int) (guestAnswer, error) {
 		return guestAnswer{}, errors.New("the helper's answer can't be read")
 	}
 	return answer, nil
+}
+
+func (p place) guest() guest {
+	return func(ctx context.Context) (*guestConn, error) { return p.dialGuest(ctx, guestPort) }
+}
+
+func (p place) callGuest(ctx context.Context, call guestCall, body io.Reader) (*guestConn, error) {
+	return p.guest().call(ctx, call, body)
+}
+
+func (p place) ask(ctx context.Context, timeout time.Duration, call guestCall, body io.Reader) (guestAnswer, error) {
+	return p.guest().ask(ctx, timeout, call, body)
 }
 
 // dialGuest connects to a port of the VM's vsock, through the socket Cloud Hypervisor keeps for it.

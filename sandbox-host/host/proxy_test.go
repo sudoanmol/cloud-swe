@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -56,12 +55,24 @@ type bench struct {
 	proxy      *proxy
 	address    string
 	ours, real *authority
-	log        *bytes.Buffer
+	log        *logged
 	// How many connections the upstream has.
 	far atomic.Int64
 }
 
 func newBench(t *testing.T, upstream http.Handler) *bench {
+	b := idleBench(t, upstream)
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	must(t, err)
+	t.Cleanup(func() { listener.Close() })
+	b.address = listener.Addr().String()
+	trusted := b.real.pool()
+	go func() { _ = b.proxy.serve(listener, trusted) }()
+	return b
+}
+
+// idleBench is one whose proxy takes nothing yet.
+func idleBench(t *testing.T, upstream http.Handler) *bench {
 	b := &bench{ours: newAuthority(t), real: newAuthority(t), log: logInto(t)}
 
 	server := httptest.NewUnstartedServer(upstream)
@@ -100,6 +111,7 @@ func newBench(t *testing.T, upstream http.Handler) *bench {
 			"old.test":      {"Authorization": "Bearer " + planted},
 		}}),
 		authority: b.ours,
+		window:    256 << 10,
 		sandbox: func(from netip.Addr) (string, error) {
 			if from == netip.MustParseAddr("127.0.0.2") {
 				return second, nil
@@ -117,12 +129,6 @@ func newBench(t *testing.T, upstream http.Handler) *bench {
 		}
 		return b.proxy.dial(ctx, network, address)
 	}
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	must(t, err)
-	t.Cleanup(func() { listener.Close() })
-	b.address = listener.Addr().String()
-	trusted := b.real.pool()
-	go func() { _ = b.proxy.serve(listener, trusted) }()
 	return b
 }
 

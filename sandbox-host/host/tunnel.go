@@ -1,0 +1,397 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"math/rand/v2"
+	"net"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+// A tunnel is an SSH connection to one sandbox on somebody else's machine. This server opens it, and everything between
+// the two goes through it: the calls to the helper, and back here the sandbox's connections to hosts that have a rule.
+//
+// The far end is the sandbox, where the agent is root, so nothing it says is trusted. Which sandbox a connection comes
+// from is the tunnel it came through. What a channel says about itself isn't even read.
+type tunnel struct {
+	id, address string
+	ctx         context.Context
+	end         context.CancelFunc
+	// Closed when hostKey is set. Until then the connection is made, but nothing is done over it.
+	pinned chan struct{}
+
+	// Held while the sandbox is told something. Before mu, when both are needed.
+	telling sync.Mutex
+
+	mu      sync.Mutex
+	hostKey ssh.PublicKey
+	// The hosts that have a rule, and the port in the sandbox where connections to them go in.
+	hosts []string
+	port  uint32
+	// Nil while the tunnel is down. Closed is what up is while it isn't.
+	client *ssh.Client
+	up     chan struct{}
+}
+
+const (
+	// The helper's socket, which is there only while the sandbox sends connections to hosts with a rule in here.
+	helperSocket = "/run/cswe/exec"
+	// Tells the sandbox about the tunnel, and ends when helperSocket is there (../guest/src/up.rs).
+	upCommand = "sudo /usr/local/bin/cswe-exec up"
+
+	// Above the ports that Linux gives to programs, and the few that people pick.
+	firstPort, ports = 61_100, 4_000
+
+	setupTime = 20 * time.Second
+	// How long a tunnel may be down before it is given up.
+	patience = 3 * time.Minute
+)
+
+var (
+	errNoAnswer = errors.New("no answer")
+	errLogin    = errors.New("no login")
+	errHostKey  = errors.New("another host key")
+	errSetup    = errors.New("not set up")
+	errLost     = errors.New("connection lost")
+)
+
+// pin says which host key the sandbox has, and returns false when the tunnel is for another one.
+func (t *tunnel) pin(key ssh.PublicKey) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.hostKey != nil {
+		return sameKey(t.hostKey, key)
+	}
+	t.hostKey = key
+	close(t.pinned)
+	return true
+}
+
+func sameKey(a, b ssh.PublicKey) bool { return bytes.Equal(a.Marshal(), b.Marshal()) }
+
+// keep holds the tunnel up until it ends, or was down for too long.
+func (s *tunnels) keep(t *tunnel) {
+	defer s.forget(t)
+	limit, pause := 350*time.Millisecond, 50*time.Millisecond
+	var said error
+	for began, lastUp := time.Now(), time.Now(); ; {
+		wasUp, err := s.connect(t, limit)
+		if t.ctx.Err() != nil {
+			return
+		}
+		if wasUp {
+			lastUp = time.Now()
+		}
+		// Once for each reason. Many tries fail for the same one.
+		if wasUp || err != said {
+			slog.Warn("tunnel", "sandbox", t.id, "state", "down", "reason", err)
+			said = err
+		}
+		if time.Since(lastUp) > patience {
+			slog.Warn("tunnel", "sandbox", t.id, "state", "given up", "reason", err)
+			return
+		}
+		// A sandbox that is just starting drops what comes too early, and TCP would send that again only after a second.
+		if wasUp || errors.Is(err, errSetup) || time.Since(began) > setupTime {
+			limit, pause = 5*time.Second, time.Second
+		}
+		select {
+		case <-t.ctx.Done():
+			return
+		case <-time.After(pause):
+		}
+	}
+}
+
+// connect makes the connection and holds it until it breaks. Its errors are our own words, because they are logged.
+func (s *tunnels) connect(t *tunnel, limit time.Duration) (wasUp bool, err error) {
+	dialing, cancel := context.WithTimeout(t.ctx, limit)
+	defer cancel()
+	conn, err := s.proxy.connect(dialing, "tcp4", t.address)
+	if err != nil {
+		return false, errNoAnswer
+	}
+	defer conn.Close()
+	defer context.AfterFunc(t.ctx, func() { conn.Close() })()
+
+	var seen ssh.PublicKey
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	transport, offered, requests, err := ssh.NewClientConn(conn, t.address, &ssh.ClientConfig{
+		User:              "user",
+		Auth:              []ssh.AuthMethod{ssh.PublicKeys(s.key)},
+		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
+		// Also asked when the two change their session's keys.
+		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			if t.hostKey != nil && !sameKey(t.hostKey, key) || seen != nil && !sameKey(seen, key) {
+				return errHostKey
+			}
+			seen = key
+			return nil
+		},
+	})
+	if errors.Is(err, errHostKey) {
+		return false, errHostKey
+	}
+	if err != nil {
+		return false, errLogin
+	}
+	_ = conn.SetDeadline(time.Time{})
+	broken := make(chan struct{})
+	go func() {
+		_ = transport.Wait()
+		close(broken)
+	}()
+	select {
+	case <-t.pinned:
+	case <-broken:
+		return false, errLost
+	}
+	t.mu.Lock()
+	right := sameKey(t.hostKey, seen)
+	t.mu.Unlock()
+	if !right {
+		return false, errHostKey
+	}
+
+	// The library gets none of the channels that the sandbox opens.
+	none := make(chan ssh.NewChannel)
+	client := ssh.NewClient(transport, none, requests)
+	go func() {
+		s.receive(t.id, offered)
+		close(none)
+	}()
+	if err := t.begin(client); err != nil {
+		return false, err
+	}
+	slog.Info("tunnel", "sandbox", t.id, "state", "up")
+	defer func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.client, t.up = nil, make(chan struct{})
+	}()
+	for {
+		select {
+		case <-broken:
+			return true, errLost
+		case <-time.After(5 * time.Second):
+		}
+		answered := make(chan struct{})
+		go func() {
+			if _, _, err := client.SendRequest("keepalive@openssh.com", true, nil); err == nil {
+				close(answered)
+			}
+		}()
+		select {
+		case <-answered:
+		case <-broken:
+		case <-time.After(10 * time.Second):
+			return true, errLost
+		}
+	}
+}
+
+// begin asks for the one way back, and has the sandbox use it.
+func (t *tunnel) begin(client *ssh.Client) error {
+	t.telling.Lock()
+	defer t.telling.Unlock()
+	defer time.AfterFunc(setupTime, func() { client.Close() }).Stop()
+	// Another one each time: the sandbox may still hold the last one's.
+	port := firstPort + rand.Uint32N(ports)
+	listening := make(chan bool, 1)
+	go func() {
+		ok, _, err := client.SendRequest("tcpip-forward", true, ssh.Marshal(struct {
+			Address string
+			Port    uint32
+		}{"127.0.0.1", port}))
+		listening <- ok && err == nil
+	}()
+	t.mu.Lock()
+	t.port = port
+	t.mu.Unlock()
+	if err := t.tell(client); err != nil {
+		return err
+	}
+	if !<-listening {
+		return errSetup
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.client = client
+	close(t.up)
+	return nil
+}
+
+// tell gives the sandbox the port and the hosts, and returns once it goes by them. The caller holds telling.
+func (t *tunnel) tell(client *ssh.Client) error {
+	defer time.AfterFunc(setupTime, func() { client.Close() }).Stop()
+	t.mu.Lock()
+	line, err := json.Marshal(map[string]any{"port": t.port, "hosts": append([]string{}, t.hosts...)})
+	t.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	session, err := client.NewSession()
+	if err != nil {
+		return errLost
+	}
+	defer session.Close()
+	session.Stdin = bytes.NewReader(append(line, '\n'))
+	if session.Run(upCommand) != nil {
+		return errSetup
+	}
+	return nil
+}
+
+// setHosts makes these the hosts whose connections come here. While the tunnel is down, they are told when it is back.
+func (t *tunnel) setHosts(hosts []string) error {
+	t.telling.Lock()
+	defer t.telling.Unlock()
+	t.mu.Lock()
+	client, same := t.client, slices.Equal(t.hosts, hosts)
+	t.hosts = hosts
+	t.mu.Unlock()
+	if client == nil || same {
+		return nil
+	}
+	if err := t.tell(client); err != nil {
+		// The next connection starts with telling them.
+		client.Close()
+		return errors.Join(errUnreachable, err)
+	}
+	return nil
+}
+
+// wait returns the connection as soon as there is one.
+func (t *tunnel) wait(ctx context.Context) (*ssh.Client, error) {
+	for {
+		t.mu.Lock()
+		client, up := t.client, t.up
+		t.mu.Unlock()
+		if client != nil {
+			return client, nil
+		}
+		select {
+		case <-up:
+		case <-ctx.Done():
+			return nil, errUnreachable
+		case <-t.ctx.Done():
+			return nil, errPaused
+		}
+	}
+}
+
+// receive takes the channels that the sandbox opens until the connection ends. There is one kind: a connection to a
+// host with a rule, from the port that begin asked for. Nothing else is accepted, such as a shell, an agent of keys or a
+// connection to this server.
+func (s *tunnels) receive(id string, offered <-chan ssh.NewChannel) {
+	var open atomic.Int64
+	for one := range offered {
+		if one.ChannelType() != "forwarded-tcpip" {
+			_ = one.Reject(ssh.Prohibited, "")
+			continue
+		}
+		// Counted until the sandbox has closed its end too, because until then it can fill the channel's buffer.
+		if open.Load() >= int64(s.proxy.book.most.conns) {
+			_ = one.Reject(ssh.ResourceShortage, "")
+			continue
+		}
+		channel, requests, err := one.Accept()
+		if err != nil {
+			continue
+		}
+		open.Add(1)
+		go func() {
+			ssh.DiscardRequests(requests)
+			open.Add(-1)
+		}()
+		go func() {
+			// For a host without a rule nobody answers. The sandbox connects to those itself.
+			if untouched := s.proxy.take(id, piped(channel)); untouched != nil {
+				untouched.Close()
+			}
+		}()
+	}
+}
+
+// piped gives a channel what a connection has: deadlines, and a Close that ends every call at once.
+func piped(channel ssh.Channel) net.Conn {
+	ours, theirs := net.Pipe()
+	go func() {
+		_, _ = io.Copy(theirs, channel)
+		theirs.Close()
+	}()
+	go func() {
+		_, _ = io.Copy(channel, theirs)
+		theirs.Close()
+		channel.Close()
+	}()
+	return ours
+}
+
+// dialHelper connects to the helper's socket. When nobody is there, because the agent ended the helper, it is started
+// again first.
+func (t *tunnel) dialHelper(ctx context.Context) (*guestConn, error) {
+	soon, cancel := context.WithTimeout(ctx, setupTime)
+	defer cancel()
+	client, err := t.wait(soon)
+	if err != nil {
+		return nil, err
+	}
+	channel, err := openSocket(soon, client)
+	var refused *ssh.OpenChannelError
+	if errors.As(err, &refused) {
+		t.telling.Lock()
+		err = t.tell(client)
+		t.telling.Unlock()
+		if err == nil {
+			channel, err = openSocket(soon, client)
+		}
+	}
+	if err != nil {
+		return nil, errLost
+	}
+	conn := piped(channel)
+	return &guestConn{Conn: conn, reader: bufio.NewReader(conn)}, nil
+}
+
+func openSocket(ctx context.Context, client *ssh.Client) (ssh.Channel, error) {
+	type opened struct {
+		channel ssh.Channel
+		err     error
+	}
+	done := make(chan opened, 1)
+	go func() {
+		// The message of `direct-streamlocal`: the path, and two fields that mean nothing.
+		channel, requests, err := client.OpenChannel("direct-streamlocal@openssh.com", ssh.Marshal(struct {
+			Path, Nothing string
+			Zero          uint32
+		}{Path: helperSocket}))
+		if err == nil {
+			go ssh.DiscardRequests(requests)
+		}
+		done <- opened{channel, err}
+	}()
+	select {
+	case o := <-done:
+		return o.channel, o.err
+	case <-ctx.Done():
+		go func() {
+			if late := <-done; late.err == nil {
+				late.channel.Close()
+			}
+		}()
+		return nil, ctx.Err()
+	}
+}

@@ -16,8 +16,8 @@ func TestWhatIsSaidOfASandboxsMemoryIsShort(t *testing.T) {
 	if lines := strings.Count(log.String(), "\n"); lines < 50 || lines > 150 {
 		t.Errorf("1000 kills left %d lines", lines)
 	}
-	if log.Len() > 100<<10 {
-		t.Errorf("they left %d bytes", log.Len())
+	if len(log.String()) > 100<<10 {
+		t.Errorf("they left %d bytes", len(log.String()))
 	}
 
 	one := `{"name":"` + strings.Repeat("a", 1<<20) + `","bytes":"1"},`

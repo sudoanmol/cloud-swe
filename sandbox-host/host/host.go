@@ -129,9 +129,11 @@ func (h *host) startProxy() error {
 	x := &proxy{
 		book:      h.book,
 		authority: authority,
-		sandbox:   func(from netip.Addr) (string, error) { return h.store.atSlot(slotOf(from)) },
-		target:    originalTarget,
-		allowed:   public,
+		// A VM is near, so little is under way.
+		window:  256 << 10,
+		sandbox: func(from netip.Addr) (string, error) { return h.store.atSlot(slotOf(from)) },
+		target:  originalTarget,
+		allowed: public,
 	}
 	x.connect = x.dial
 	go func() { h.logged("proxy", "", x.serve(listener, nil)) }()
@@ -675,4 +677,10 @@ func (h *host) use(id string) (place, func(), error) {
 		b.calls--
 		b.mu.Unlock()
 	}), nil
+}
+
+// guest is the helper in such a sandbox.
+func (h *host) guest(id string) (guest, func(), error) {
+	p, done, err := h.use(id)
+	return p.guest(), done, err
 }
