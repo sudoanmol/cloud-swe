@@ -48,6 +48,8 @@ type machine struct {
 	// What it does instead of what it is told, and whether its helper refuses to write.
 	odd     func(ssh.Channel)
 	refuses bool
+	// Whether it leaves every call to its helper without an answer.
+	silent bool
 	// What a command printed, instead of "out".
 	prints string
 }
@@ -95,10 +97,14 @@ func (m *machine) serve(conn net.Conn) {
 	}()
 	for one := range offered {
 		m.ask(one.ChannelType())
+		toHelper := one.ChannelType() != "session"
 		m.mu.Lock()
-		gone := one.ChannelType() != "session" && !m.helper
+		gone, silent := !m.helper, m.silent
 		m.mu.Unlock()
-		if gone {
+		if toHelper && silent {
+			continue
+		}
+		if toHelper && gone {
 			_ = one.Reject(ssh.ConnectionFailed, planted)
 			continue
 		}
@@ -689,7 +695,9 @@ func TestATunnelWithTooManyChannelsIsCut(t *testing.T) {
 	b := newTunnelBench(t, repeatsKey)
 	b.tunnels.unread.uses = 3 * 20
 	m := b.mustOpen("one", keyed("first"))
-	// Never closed by the sandbox, and by this side when its caller has gone.
+	m.mu.Lock()
+	m.silent = true
+	m.mu.Unlock()
 	for range 25 {
 		ctx, stop := context.WithTimeout(context.Background(), 20*time.Millisecond)
 		b.tunnels.routes.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "POST", "/v1/sandboxes/one/directory", strings.NewReader(`{"path":"/a"}`)))
