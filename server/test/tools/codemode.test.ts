@@ -219,6 +219,18 @@ test('what a script stores is there for later ones, but not from a failed one, n
   assert.deepEqual(await chat.returned(read), [null, null]);
 });
 
+test('scripts that run at once store no more together than one may', async () => {
+  await using chat = scripting();
+  const store = (name: string) =>
+    chat.run(`for (const n of [1, 2, 3]) store('${name}' + n, 'x'.repeat(200_000)); return 'done'`);
+  const ended = await Promise.all([store('a'), store('b')]);
+  const [full, ...others] = ended.filter(({ isError }) => isError);
+  assert.ok(full && others.length === 0);
+  assert.match(textOf(full), /done/);
+  assert.match(said(full), /was not kept: [^]* more than 1 MB/);
+  assert.deepEqual(await chat.returned(`return ['a1', 'a2', 'a3', 'b1', 'b2', 'b3'].filter(load).length`), 3);
+});
+
 test('a report a script asked for and did not wait for comes as a message instead', async () => {
   const child = fakeSession();
   const operationId = OperationId.parse(crypto.randomUUID());

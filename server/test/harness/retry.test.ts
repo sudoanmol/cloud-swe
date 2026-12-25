@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { call } from '../support/rig.ts';
+import { createModels } from '@earendil-works/pi-ai/models';
+import { fauxProvider } from '@earendil-works/pi-ai/providers/faux';
+import { createAssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream';
+
+import { MODEL } from '../support/fakes.ts';
+import { call, waitFor } from '../support/rig.ts';
 import { refuses, runnerRig, says } from '../support/runner-rig.ts';
 
 const times = <T>(count: number, value: T) => Array.from({ length: count }, () => value);
@@ -100,4 +105,34 @@ test('a billing error fails the run at once', async () => {
   await rig.idle();
   const ended = rig.input(operationId);
   assert.deepEqual([ended?.status, ended?.error?.code, rig.asked()], ['failed', 'billing', 1]);
+});
+
+test("a stop keeps what the model had written, and none of its provider's own words", async () => {
+  const written = says('Half an');
+  const models = createModels();
+  const { provider } = fauxProvider({ provider: MODEL.provider, models: [{ id: MODEL.id }] });
+  models.setProvider({
+    ...provider,
+    streamSimple: (_model, _context, options) => {
+      const stream = createAssistantMessageEventStream();
+      stream.push({ type: 'start', partial: written });
+      options?.signal?.addEventListener('abort', () => {
+        // As pi-ai does it: in the message that it has already shown.
+        const error = Object.assign(written, {
+          stopReason: 'aborted',
+          errorMessage: 'private-provider-detail',
+        } as const);
+        stream.push({ type: 'error', reason: 'aborted', error });
+      });
+
+      return stream;
+    },
+  });
+  await using rig = await runnerRig([], { models });
+  const { runId } = rig.send();
+  await waitFor(() => rig.isWriting(), Boolean);
+  await rig.stop(runId);
+  const kept = rig.transcript.newest(rig.conversationId, 'assistant');
+  assert.match(JSON.stringify(kept), /Half an/);
+  assert.doesNotMatch(JSON.stringify(kept), /private-provider-detail/);
 });

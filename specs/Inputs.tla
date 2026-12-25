@@ -50,8 +50,9 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-24. The runner reads what to do from the database before
-  each step, and ends a run whose cancellation is saved before anything else, also after a restart.
+  Last confirmed against the code on 2026-12-25. The runner reads what to do from the database before
+  each step, and ends a run whose cancellation is saved before anything else, also after a restart. A
+  run that fails with its summary ends in the same write as the summary.
   What another chat sends is taken in like A, and a cancel of a run stops its subagents in the same write: both are in
   Delegation.tla.
   Asking for the last request again, to keep its prompt cache while a command runs, changes no input,

@@ -16,19 +16,14 @@ import { decode, encode, type StateDb } from '../db/state.ts';
 import type { Place } from '../sandboxes/room.ts';
 import { noUsage } from './store.ts';
 
-/** Where a repository keeps the last commit that a subagent's parent took of its branch, or first the one it began at. */
-export const TAKEN = 'refs/cloud-swe/taken/';
-
 /**
- * The Git worktree a subagent works in, made for it from its parent's clone. The paths are from the home folder. With a
- * snapshot, the first commit of its branch is what its parent had not committed. `isGone` is set when a call found the
- * folder missing, until the agent has read so.
+ * The Git worktree a subagent works in, made for it from its parent's clone. The paths are from the home folder.
+ * `isGone` is set when a call found the folder missing, until the agent has read so.
  */
 const Worktree = z.object({
   path: z.string(),
   clone: z.string(),
   branch: z.string(),
-  hasSnapshot: z.boolean(),
   isGone: z.boolean().optional(),
 });
 
@@ -57,21 +52,13 @@ export const StoredSession = z.object({
 export type StoredSession = z.infer<typeof StoredSession>;
 
 // `cloning` names the git_clone call that registered it, until that call ends: when it runs again it then knows the
-// registration is its own. `start` is for a subagent with a sandbox of its own: the branch its clone is on, the commit of
-// its parent's it begins at, and whether its parent had changes that weren't committed: `hasSnapshot` when that commit is
-// those changes, `isPartial` when they are missing.
+// registration is its own. `start` is for a subagent with a sandbox of its own: the branch its clone is on, and the commit
+// of its parent's it begins at.
 export const StoredRepo = z.object({
   url: z.string(),
   path: z.string(),
   cloning: z.string().optional(),
-  start: z
-    .object({
-      branch: z.string(),
-      commit: z.string().optional(),
-      isPartial: z.boolean(),
-      hasSnapshot: z.boolean().optional(),
-    })
-    .optional(),
+  start: z.object({ branch: z.string(), commit: z.string().optional() }).optional(),
 });
 
 export type StoredRepo = z.infer<typeof StoredRepo>;

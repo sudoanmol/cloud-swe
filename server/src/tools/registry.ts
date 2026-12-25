@@ -33,9 +33,9 @@ export function toolsOf(host: ToolHost, guidance: Guidance): Tool[] {
     ...repoTools(host),
     skillTool(guidance),
     todoTool(host.transcript),
-    environmentTool(host.store),
-    // The person isn't watching a subagent, which asks its parent instead.
-    ...(isSubagent(host.store) ? [] : [questionTool(host), secretRequestTool(host)]),
+    // The person isn't watching a subagent, which asks its parent instead. So it does for a variable, which every chat
+    // with the environment would get.
+    ...(isSubagent(host.store) ? [] : [environmentTool(host.store), questionTool(host), secretRequestTool(host)]),
     ...orchestrationTools(host),
     ...(isSubagent(host.store) ? [] : [pullTool(host)]),
   ];

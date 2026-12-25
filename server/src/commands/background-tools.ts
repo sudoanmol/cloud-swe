@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Diagnostic } from '../harness/entries.ts';
 import { SessionStore } from '../harness/session-store.ts';
 import { sharing } from '../harness/threads.ts';
-import { startOf, type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
+import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import { defineTool } from '../harness/tools.ts';
 import { text } from '../lib/tool-result.ts';
 import { backgroundCommandView, describe, isOpenRow, listBackground, readBackground } from './background-store.ts';
@@ -17,9 +17,9 @@ import {
   stopWaitMs,
 } from './background.ts';
 import { outputSlice, type SliceLimit } from './output-slice.ts';
-import { commandParameters, MAX_WAIT_SECONDS, shellInput } from './shell-input.ts';
+import { commandParameters, MAX_WAIT_SECONDS, shellPlan } from './shell-input.ts';
 import { UNRESOLVED } from './state.ts';
-import { commandPrefix } from './supervisor.ts';
+import { commandPrefix, type ShellProgress } from './supervisor.ts';
 import { heard, readBy } from './wakes.ts';
 
 // The model gets the first 51,200 bytes and 2,000 lines of a tool's answer, whole lines only. One bash_output read stays under
@@ -33,6 +33,9 @@ const stop = (ms: number) =>
 
 const line = (command: ReturnType<typeof backgroundCommandView>) =>
   `${command.id} — ${describe(command)} — started ${command.startedAt} — ${command.command}`;
+
+/** Where all of its output is, also once the server has forgotten the command. */
+const logOf = ({ identity }: Pick<ShellProgress, 'identity'>) => `${commandPrefix(identity)}.log`;
 
 const idParameter = z.string().describe('The background command ID bash_background returned');
 
@@ -60,10 +63,8 @@ export function backgroundTools(host: ToolHost) {
     // The command's ID derives from this call, so a replay finds it and never starts it again.
     replay: 'safe',
     async execute(args, call) {
-      const sandbox = await toolWorkspace(host, call.signal);
-      const input = async () => shellInput(args, (await startOf(host, sandbox)).from);
       const diagnostics: Diagnostic[] = [];
-      const started = await startBackground(host, sandbox, input, call, {
+      const started = await startBackground(host, () => shellPlan(host, args, call), call, {
         wakes: args.wake,
         warn: (warning) => diagnostics.push(warning),
       });
@@ -82,6 +83,7 @@ export function backgroundTools(host: ToolHost) {
 
       return {
         output: `Background command ${command.id}: ${describe(command)}.${output ? `\nOutput so far:\n${output}` : ''}\nRead it with bash_output and stop it with bash_stop.${args.wake && isOpenRow(started) ? '\nYou are woken when it ends.' : ''}`,
+        details: { log: logOf(started.record) },
         diagnostics,
       };
     },
@@ -124,14 +126,17 @@ export function backgroundTools(host: ToolHost) {
       const slice = outputSlice(read.window, read.outputBytes, args.offset, READ);
       const command = backgroundCommandView(read.row);
 
+      const log = logOf(read.row.record);
+
       const skipped =
         slice.skippedBytes > 0
-          ? ` The ${slice.skippedBytes} bytes before it are no longer kept here; the full log is ${commandPrefix(read.row.record.identity)}.log.`
+          ? ` The ${slice.skippedBytes} bytes before it are no longer kept here; the full log is ${log}.`
           : '';
 
-      return text(
-        `${command.id}: ${describe(command)}. Output bytes ${slice.offset}–${slice.end} of ${slice.outputBytes}.${skipped}\n${slice.text}\nNext offset: ${slice.end}`,
-      );
+      return {
+        output: `${command.id}: ${describe(command)}. Output bytes ${slice.offset}–${slice.end} of ${slice.outputBytes}.${skipped}\n${slice.text}\nNext offset: ${slice.end}`,
+        details: { log },
+      };
     },
   });
 

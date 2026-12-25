@@ -88,14 +88,14 @@ async function awaitReport(host: ToolHost, child: string, signal: AbortSignal): 
 const delegateTool = (host: ToolHost) =>
   defineTool({
     name: 'delegate_task',
-    description: `Give a task to a subagent: an agent like you, with a session of its own, with your tools. It finds your files as they are now, committed or not, wherever it works. Use one for a piece of work that stands on its own and takes many steps, such as a search through much code, a review or a change, or for several at once. Do small things yourself: a subagent costs a whole conversation, and knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report.
+    description: `Give a task to a subagent: an agent like you, with a session of its own, with your tools. Use one for a piece of work that stands on its own and takes many steps, such as a search through much code, a review or a change, or for several at once. Do small things yourself: a subagent costs a whole conversation, and knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report.
 
 \`isolation\` says where it works:
-- \`shared\`: on your own files, in your sandbox. For one that changes nothing, as in a search or a review: say so in the task.
+- \`shared\`: on your own files as they are, in your sandbox. For one that changes nothing, as in a search or a review: say so in the task.
 - \`sandbox\`: in a sandbox of its own, a copy of yours in which nothing runs yet. For one that changes files. Take its commits with \`pull_subagent_commits\`: it can't push. If no sandbox can be started now, it works in a worktree, and you are told so.
-- \`worktree\`: in your sandbox, in a Git worktree with a full copy of your base repository's checkout. For a small, quick change, because a sandbox takes some seconds to start, or for work that needs something that runs in yours, such as a dev server or a database. Its report names the branch and how to take the work from it. Pushing stays with you, unless the task says otherwise.
+- \`worktree\`: in your sandbox, in a Git worktree of your base repository, with a copy of the files Git ignores. For a small, quick change, because a sandbox takes some seconds to start, or for work that needs something that runs in yours, such as a dev server or a database. Its report names the branch and how to take the work from it. Pushing stays with you, unless the task says otherwise.
 
-One that changes files needs a base repository with a commit, from which you take its work. Without one, use \`shared\`.
+One that changes files begins at the last commit in your base repository, so commit first what it needs. Without a base repository or a commit, use \`shared\`.
 
 It works beside you and its report comes to you as a message, also after you ended your turn, so don't wait or ask for it. With \`wait\` this call returns the report instead. Read its state with \`task_status\`.`,
     parameters: z.object({
@@ -124,9 +124,8 @@ It works beside you and its report comes to you as a message, also after you end
       });
 
       if (!made.ok) return text(renderMessage(made.code, made.params), true);
-      const { id, isPartial, instead } = made.value;
-      const missing = isPartial ? "\n\nIt didn't get your uncommitted changes." : '';
-      const more = instead ? `\n\n${instead}` : missing;
+      const { id, instead, leftOut } = made.value;
+      const more = [instead, leftOut].flatMap((said) => (said ? [`\n\n${said}`] : [])).join('');
 
       if (!wait) return text(`Subagent ${id} ("${title}") is working on it. Its report will come to you.${more}`);
 

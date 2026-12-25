@@ -75,7 +75,7 @@ function githubHeaders(token: string, api: boolean): HostHeaders {
   return Object.fromEntries(['github.com', ...(api ? GITHUB_API_HOSTS : [])].map((host) => [host, headers]));
 }
 
-const envFilePath = async (sandbox: Sandbox) => platformPath(await sandbox.root(), 'env.json');
+export const envFilePath = async (sandbox: Sandbox) => platformPath(await sandbox.root(), 'env.json');
 
 async function writeEnvFile(sandbox: Sandbox, path: string, content: string, first: boolean) {
   // The content goes through the files API, which E2B doesn't log; the command's text holds only paths. Until a sync

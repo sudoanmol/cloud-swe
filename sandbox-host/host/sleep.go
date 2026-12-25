@@ -24,6 +24,8 @@ const (
 	forRoom reason = "room"
 	// The app server said so, or this server shuts down.
 	asked reason = "asked"
+	// It doesn't. Calls are kept out while a restart finds out what is left of its VM.
+	recovery reason = "recovery"
 )
 
 const (
@@ -38,14 +40,14 @@ func (r record) maySleep(because reason, now time.Time) bool {
 }
 
 // quiet keeps calls out of the sandbox until the function it returns has run. It says false when one is under way.
-func (b *box) quiet() (func(), bool) {
+func (b *box) quiet(because reason) (func(), bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.calls > 0 {
 		return nil, false
 	}
 	settled := make(chan struct{})
-	b.settled = settled
+	b.settled, b.because = settled, because
 	return func() {
 		b.mu.Lock()
 		b.settled = nil
@@ -57,7 +59,7 @@ func (b *box) quiet() (func(), bool) {
 // sleep saves the memory of a running sandbox and ends its VM. When it fails, the sandbox is awake as before. The caller
 // holds the box.
 func (h *host) sleep(b *box, id string, because reason) error {
-	end, ok := b.quiet()
+	end, ok := b.quiet(because)
 	if !ok {
 		return errBusy
 	}
@@ -149,8 +151,12 @@ func (p place) save(ctx context.Context, number int) error {
 	return errors.Join(p.flushImage(number), p.flush(p.disk()), p.flush(p.dir))
 }
 
-// thaw lets a VM go on that was to sleep. One that can't is ended: then its programs are gone and its files are not.
+// thaw lets a VM go on that was to sleep. One that can't is ended: then its programs are gone and its files are not. One
+// that is being deleted stays frozen, for the delete to end.
 func (h *host) thaw(p place, r record) error {
+	if now, err := h.store.get(r.id); err == nil && now.state == deleting {
+		return errDeleted
+	}
 	// Its process answers one call at a time, so this waits behind a save that was given up.
 	ctx, cancel := context.WithTimeout(context.Background(), saveWithin)
 	defer cancel()
@@ -158,11 +164,19 @@ func (h *host) thaw(p place, r record) error {
 	if err == nil {
 		return p.tidy(r.usedImage)
 	}
+	return errors.Join(err, h.giveUp(p, r))
+}
+
+// giveUp ends a VM that can't go on. Its sandbox has stopped then, also when the VM doesn't end in time: settleAgain ends
+// it later, and until then its image stays.
+func (h *host) giveUp(p place, r record) error {
 	h.book.drop(r.id, false)
-	if stop := p.stopUnit(context.Background()); stop != nil {
-		return errors.Join(err, stop)
+	stop := p.stopUnit(context.Background())
+	err := errors.Join(stop, h.store.setState(r.id, stopped))
+	if stop == nil {
+		err = errors.Join(err, p.tidy())
 	}
-	return errors.Join(err, h.store.setState(r.id, stopped), p.tidy())
+	return err
 }
 
 // goOn makes sure that a VM which has memory runs, whoever froze it, and gives it the time.
@@ -267,9 +281,7 @@ func (h *host) pause(ctx context.Context, id string) error {
 // sleepNow puts a sandbox to sleep unless somebody else holds it: nobody waits for a box while others wait for them.
 func (h *host) sleepNow(id string, because reason) error {
 	b := h.box(id)
-	select {
-	case b.changing <- struct{}{}:
-	default:
+	if !b.tryAcquire() {
 		return errBusy
 	}
 	defer b.release()

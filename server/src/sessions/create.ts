@@ -167,11 +167,13 @@ class NoSandbox extends Error {
   override readonly name = 'NoSandbox';
 }
 
+const noMore = (env: Env) => new NoSandbox(`no more than ${env.MAX_SANDBOXES} sandboxes may run at once`);
+
 const isCloned = ({ cloning }: StoredRepo) => cloning === undefined;
 
 /**
- * Copies the parent's sandbox for a subagent, with every file as it is and the base repository, whose clone is at `path`,
- * on a branch of its own. Throws `NoSandbox`, or another error when nobody knows whether there is one now.
+ * Copies the parent's sandbox for a subagent, with the base repository, whose clone is at `path`, on a branch of its
+ * own. Throws `NoSandbox`, or another error when nobody knows whether there is one now.
  */
 async function copyFor(
   { workspaces }: Services,
@@ -239,7 +241,7 @@ function groundRepos(above: SessionStore, { request, sessionId }: SessionCreatio
   const { base, copy } = ground;
   const { baseUrl, repos } = above.repos();
   const branch = subagentBranch(title, sessionId);
-  const start = { branch, commit: base?.commit, isPartial: base?.isPartial ?? false, hasSnapshot: base?.hasSnapshot };
+  const start = { branch, commit: base?.commit };
 
   if (!copy) return initialRepos(request.repo, start);
 
@@ -280,7 +282,7 @@ function writeSubagent({ db, env }: Services, above: SessionStore, task: NewTask
     from: parent,
     to: id,
     mode: 'followUp',
-    said: taskFrom(db, parent, { ...task, isCopy: copy !== undefined }),
+    said: taskFrom(db, parent, task),
     call,
   });
 
@@ -307,13 +309,15 @@ async function ownGround(
   if (copiesAt) return copyFor(services, above, task, clone.path);
 
   // Before the parent's sandbox is woken for it. The admission looks again.
-  if (await workspaces.admit(() => atCapacity(db, env, env.WORKSPACE_BACKEND)))
-    throw new NoSandbox(`no more than ${env.MAX_SANDBOXES} sandboxes may run at once`);
+  if (await workspaces.admit(() => atCapacity(db, env, env.WORKSPACE_BACKEND))) throw noMore(env);
 
   return { base: await packBase() };
 }
 
-/** Writes a subagent whose place is ready, and starts it. Gives the place back when there can be no subagent. */
+/**
+ * Writes a subagent whose place is ready, and starts it. Gives the place back when there can be no subagent. Throws
+ * `NoSandbox` when another chat took the last sandbox meanwhile.
+ */
 async function begin(
   services: Services,
   above: SessionStore,
@@ -321,7 +325,7 @@ async function begin(
   ground: Ground,
   { dropWorktree }: Pick<Prepare, 'dropWorktree'>,
 ): Promise<Result<Delegated>> {
-  const { db, workspaces, sessions } = services;
+  const { db, env, workspaces, sessions } = services;
   const { copy, worktree } = ground;
   let admitted: Result<Admitted> | undefined;
 
@@ -333,7 +337,10 @@ async function begin(
     if (worktree && !admitted?.ok) await dropWorktree(worktree);
   }
 
-  return admitted.ok ? launch(db, sessions, admitted.value.creation) : admitted;
+  if (admitted.ok) return launch(sessions, admitted.value.creation);
+  if (admitted.code === 'sandbox_limit_reached') throw noMore(env);
+
+  return admitted;
 }
 
 /** What a parent is told of a subagent that works in a worktree because there was no sandbox for it. */
@@ -360,7 +367,7 @@ export async function createSubagent(
   if (made?.deleted) return failure('session_not_found');
 
   if (made) {
-    const again = await launch(db, sessions, made.creation);
+    const again = await launch(sessions, made.creation);
     const isInstead = task.hasOwnSandbox && worktreeOf(db, made.creation.sessionId) !== null;
 
     return again.ok && isInstead ? success({ ...again.value, instead: insteadOf() }) : again;
@@ -397,15 +404,9 @@ export async function createSubagent(
 }
 
 /** Sees to it that a subagent has its sandbox and its task. */
-async function launch(
-  db: StateDb,
-  sessions: Services['sessions'],
-  creation: SessionCreation,
-): Promise<Result<Delegated>> {
-  const { repos } = new SessionStore(db, creation.sessionId).repos();
-  const isPartial = repos.some(({ start }) => start?.isPartial);
+async function launch(sessions: Services['sessions'], creation: SessionCreation): Promise<Result<Delegated>> {
   const started = await sessions.initialize(creation);
   sessions.arrived(creation.sessionId);
 
-  return started.ok ? success({ id: creation.sessionId, isPartial }) : started;
+  return started.ok ? success({ id: creation.sessionId }) : started;
 }
