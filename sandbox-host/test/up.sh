@@ -77,6 +77,14 @@ printf '{"port":61101,"hosts":["key.test"]}\n' >&3
 exec 3>&-
 wait $!
 check 'lines arrive in the order of the tunnels' 'tunnel 61102' "$(in_slice "$agents" "${key[@]}")"
+# One whose tunnel breaks before that ends at once.
+cswe-exec up <late >said &
+exec 3>late
+until grep -qx ready said; do sleep 0.01; done
+SECONDS=0
+exec 3>&-
+up 61102 '"key.test"'
+check 'a broken tunnel holds up no other' yes "$( ((SECONDS < 3)) && echo yes)"
 
 up 61102 ''
 check 'a host that lost its key' '' "$(in_slice "$agents" "${key[@]}")"
