@@ -1,6 +1,7 @@
 // Runs the test suite in Docker Compose; each flag swaps one double for the real service (--e2b: billed E2B sandboxes,
 // --vm: sandboxes on a server of our own (sandbox-host/), --github: real GitHub on the scratch repository, --anthropic,
 // --google, --openai: that provider's billed real models), and flags compose. Given test files, runs only those.
+// `--shard=1/2` runs that part of the test files, as CI's runners each do.
 // Refuses to start while another checkout's run is up.
 
 import { spawnSync } from 'node:child_process';
@@ -22,11 +23,14 @@ const FLAGS = {
 
 const args = process.argv.slice(2);
 const files = args.filter((arg) => arg.endsWith('.test.ts'));
-const flags = new Set(args.filter((arg) => !files.includes(arg)));
+const shard = args.find((arg) => /^--shard=\d+\/\d+$/.test(arg));
+const flags = new Set(args.filter((arg) => arg !== shard && !files.includes(arg)));
+
+if (shard && files.length > 0) throw new Error('--shard splits the whole suite, so it takes no test files');
 
 if ([...flags].some((flag) => !Object.hasOwn(FLAGS, flag))) {
   throw new Error(
-    'Usage: bun run test [--e2b] [--vm] [--github] [--anthropic] [--google] [--openai] [server/test/<folder>/<name>.test.ts …]',
+    'Usage: bun run test [--e2b] [--vm] [--github] [--anthropic] [--google] [--openai] [--shard=1/2 | server/test/<folder>/<name>.test.ts …]',
   );
 }
 
@@ -92,7 +96,9 @@ try {
   // Without files, the image's own command runs every suite.
   const paths = files.map((file) => file.replace(/^server\//, './'));
   const inServer = files.length > 0 ? ['--workdir', '/app/server'] : [];
-  const only = files.length > 0 ? ['bun', 'test', '--parallel', '--timeout', '120000', ...paths] : [];
+  let only = files.length > 0 ? ['bun', 'test', '--parallel', '--timeout', '120000', ...paths] : [];
+  // `test:inside`, with each of its two runs cut down to this part.
+  if (shard) only = ['sh', '-c', `bun test ${shard} && bun run --cwd server test ${shard}`];
 
   const result =
     built.status === 0

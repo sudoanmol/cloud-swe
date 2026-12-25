@@ -116,6 +116,11 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      # One half's failure says nothing about the other's.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The default Docker builder can't export a cache; the runtime action hands compose.ci.yaml the cache's URL and token.
@@ -127,6 +132,6 @@ jobs:
         with:
           bun-version-file: .bun-version
       # Every TypeScript test, inside Docker. Typecheck runs in checks, beside them.
-      - run: bun scripts/test.mjs
+      - run: bun scripts/test.mjs --shard=${{ matrix.shard }}/2
         env:
-          COMPOSE_FILE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'compose.yaml:compose.ci.yaml:compose.ci-cache-write.yaml' || 'compose.yaml:compose.ci.yaml' }}
+          COMPOSE_FILE: ${{ matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'compose.yaml:compose.ci.yaml:compose.ci-cache-write.yaml' || 'compose.yaml:compose.ci.yaml' }}
