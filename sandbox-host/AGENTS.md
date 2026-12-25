@@ -39,6 +39,8 @@ The app server's client is `server/src/sandboxes/vm.ts`. [`specs/SandboxHost.tla
 
 After a change to sleep, wake or memory, run the crashes and the memory cases, not only the unit tests.
 
+`cswe-exec` comes from the image, and a sandbox keeps the one it was made with. So before you change what `cswe-host` and `cswe-exec` say to each other, first build a way to bring the new one into sandboxes that exist. Otherwise the next deploy cuts off every chat's sandbox.
+
 ## Lessons
 
 - Never mount the data with `discard`. A SATA SSD erased about 100 small pieces a second, and deleting one memory image that shares data with another left tens of thousands: every write waited for 10 to 67 seconds. The installer has the disk erased once a week instead, which stops writes for 4 seconds. In parts it is worse: Linux 6.8 erases a free stretch in full for each part that touches it.
