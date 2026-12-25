@@ -237,8 +237,20 @@ export class Provisioner {
     const since = Date.now();
     const sandboxId = await provisionWorkspace(this.env, provider, creation, installationId(this.db));
 
+    const adopt = (made: Pick<WorkspaceEntry, 'sandboxId' | 'state'>) => {
+      const lastActiveAt = new Date().toISOString();
+      const workspace = WorkspaceEntry.parse({ ...made, id: workspaceId, sessionId, provider, lastActiveAt });
+      adoptWorkspace(this.db, workspace);
+
+      return workspace;
+    };
+
     if (sandboxId instanceof WorkspaceError) {
       const { reason } = sandboxId;
+
+      // Our own server made it for an earlier try and deleted it since. The next message replaces it, like any other.
+      if (reason === 'expired')
+        return success({ workspace: adopt({ sandboxId: workspaceId, state: 'deleted' }), existed: true });
 
       // One that may have been made keeps holding a slot until the retry window closes.
       if (madeNothing(sandboxId)) return this.noneMade(workspaceId, reason);
@@ -259,16 +271,7 @@ export class Provisioner {
       return failed;
     }
 
-    const workspace = WorkspaceEntry.parse({
-      id: workspaceId,
-      sessionId,
-      provider,
-      sandboxId,
-      state: 'running',
-      lastActiveAt: new Date().toISOString(),
-    });
-
-    adoptWorkspace(this.db, workspace);
+    const workspace = adopt({ sandboxId, state: 'running' });
     logEvent('Sandbox made', { ...idsOf(creation), provider, ms: Date.now() - since });
 
     return success({ workspace, existed: false });

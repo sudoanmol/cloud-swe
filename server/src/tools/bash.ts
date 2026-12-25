@@ -1,16 +1,14 @@
 import { z } from 'zod';
 
-import { readCommand } from '../commands/records.ts';
+import { logOf } from '../commands/records.ts';
 import { type CommandEnd, runCommand } from '../commands/run.ts';
-import { commandParameters, MAX_WAIT_SECONDS, shellInput } from '../commands/shell-input.ts';
-import { commandPrefix, ShellInput, type ShellProgress } from '../commands/supervisor.ts';
-import { decode } from '../db/state.ts';
+import { commandParameters, MAX_WAIT_SECONDS, shellPlan } from '../commands/shell-input.ts';
+import type { ShellProgress } from '../commands/supervisor.ts';
 import type { Diagnostic } from '../harness/entries.ts';
 import { keepLines, OUTPUT_LIMITS, truncated } from '../harness/output.ts';
-import { startOf, type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
+import type { ToolHost } from '../harness/tool-host.ts';
 import { defineTool } from '../harness/tools.ts';
 import { toolDescriptions } from '../prompts/index.ts';
-import type { Sandbox } from '../sandboxes/index.ts';
 
 // How long a call waits for its command, unless it says otherwise.
 const WAIT_SECONDS = 120;
@@ -25,12 +23,13 @@ const bashParameters = commandParameters.extend({
 });
 
 /** The end of a command's output, and what the model is told of the rest, which is in a file in the sandbox. */
-function shown(sandbox: Sandbox, { identity, output, outputBytes, outputNewlines }: ShellProgress) {
+function shown(host: ToolHost, progress: ShellProgress) {
+  const { output, outputBytes, outputNewlines } = progress;
   const { text } = keepLines(output, 'tail');
   const lines = outputNewlines + (output !== '' && !output.endsWith('\n') ? 1 : 0);
 
   if (outputBytes <= OUTPUT_LIMITS.bytes && lines <= OUTPUT_LIMITS.lines) return { text, diagnostics: [] };
-  const path = `${commandPrefix(sandbox, identity)}.log`;
+  const path = logOf(host, progress);
 
   return {
     text,
@@ -42,11 +41,11 @@ function shown(sandbox: Sandbox, { identity, output, outputBytes, outputNewlines
   };
 }
 
-const detailsOf = (sandbox: Sandbox, { identity, kind, outputBytes }: ShellProgress) => ({
-  operationId: identity.operationId,
-  status: kind,
-  outputBytes,
-  log: `${commandPrefix(sandbox, identity)}.log`,
+const detailsOf = (host: ToolHost, progress: ShellProgress) => ({
+  operationId: progress.identity.operationId,
+  status: progress.kind,
+  outputBytes: progress.outputBytes,
+  log: logOf(host, progress),
 });
 
 const error = (message: string, code?: string): Diagnostic => ({ severity: 'error', ...(code && { code }), message });
@@ -81,28 +80,25 @@ export const bashTool = (host: ToolHost) =>
     // The call that runs again finds the job it started; it never sends the command a second time.
     replay: 'safe',
     async execute(args, call) {
-      const sandbox = await toolWorkspace(host, call.signal);
-      const saved = readCommand(host.store, call.ref);
-      const input = saved ? decode(ShellInput, saved.intent) : shellInput(args, (await startOf(host, sandbox)).from);
       const warnings: Diagnostic[] = [];
 
-      const end = await runCommand(host, sandbox, input, call, {
+      const end = await runCommand(host, () => shellPlan(host, args, call), call, {
         // A script gets the end: what it leaves behind is stopped with it.
         ...(!call.inScript && { waitMs: args.wait * 1000 }),
         warn: (diagnostic) => warnings.push(diagnostic),
         onProgress: (seen) =>
-          call.progress({ output: keepLines(seen.output, 'tail').text, details: detailsOf(sandbox, seen) }),
+          call.progress({ output: keepLines(seen.output, 'tail').text, details: detailsOf(host, seen) }),
       });
 
       const { progress, handedOver } = end;
 
-      const { text, path, diagnostics } = progress ? shown(sandbox, progress) : { text: '', diagnostics: [] };
+      const { text, path, diagnostics } = progress ? shown(host, progress) : { text: '', diagnostics: [] };
       const wrong = problem(end, args.timeout);
 
       return {
         output: text,
         isError: wrong !== undefined,
-        ...(progress && { details: detailsOf(sandbox, progress) }),
+        ...(progress && { details: detailsOf(host, progress) }),
         ...(progress?.kind === 'exited' && {
           structuredOutput: {
             output: text,

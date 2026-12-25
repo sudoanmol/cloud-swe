@@ -15,12 +15,7 @@ import { cutText } from './lib/text.ts';
 
 type TraceEnv = Pick<
   Env,
-  | 'OTEL_EXPORTER_OTLP_ENDPOINT'
-  | 'OTEL_SERVICE_NAME'
-  | 'OTEL_HARNESS_TAG'
-  | 'OTEL_CAPTURE_CONTENT'
-  | 'EVAL_TASK_ID'
-  | 'EVAL_VARIANT'
+  'OTEL_EXPORTER_OTLP_ENDPOINT' | 'OTEL_SERVICE_NAME' | 'OTEL_CAPTURE_CONTENT' | 'EVAL_TASK_ID' | 'EVAL_VARIANT'
 >;
 
 type Attributes = Parameters<Span['setAttributes']>[0];
@@ -160,7 +155,6 @@ function startSpan(sessionId: string, name: string, attributes: Attributes, pare
         'langfuse.session.id': sessionId,
         'langfuse.trace.name': 'agent.run',
         'langfuse.trace.tags': run?.tags ?? tagsOf(env),
-        'langfuse.trace.metadata.harness': env.OTEL_HARNESS_TAG,
         ...(env.EVAL_TASK_ID && { 'langfuse.trace.metadata.eval_task_id': env.EVAL_TASK_ID }),
         ...(env.EVAL_VARIANT && {
           'cloud_swe.variant': env.EVAL_VARIANT,
@@ -174,7 +168,6 @@ function startSpan(sessionId: string, name: string, attributes: Attributes, pare
 }
 
 const tagsOf = (env: TraceEnv, model?: RunModel) => [
-  env.OTEL_HARNESS_TAG,
   ...(model ? [model.provider, model.id] : []),
   ...(env.EVAL_TASK_ID ? [env.EVAL_TASK_ID] : []),
 ];

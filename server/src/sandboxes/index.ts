@@ -132,7 +132,6 @@ export async function waitForWorkspace(env: ProviderKeys, made: Made): Promise<W
 /** A session's sandbox, by its workspace ID, and what the server can do in it. */
 export type Sandbox = SandboxApi & {
   id: string;
-  /** The folder for the records of commands (`commandPrefix`). */
   records: string;
   /** The absolute directory every command starts in, asked for once per sandbox. */
   root(): Promise<string>;
@@ -149,6 +148,9 @@ async function findRoot(api: SandboxApi): Promise<string> {
   return path.replace(/(.)\/$/, '$1');
 }
 
+/** The folder for the records of commands in a sandbox. */
+export const recordsAt = (provider: WorkspaceProvider | undefined) => (provider === 'boat' ? BOAT_RECORDS : '/tmp');
+
 /** Reaches the sandbox a stored entry names, at the provider it was made at. */
 export function openSandbox(
   env: ProviderKeys,
@@ -159,7 +161,7 @@ export function openSandbox(
   return {
     ...api,
     id,
-    records: provider === 'boat' ? BOAT_RECORDS : '/tmp',
+    records: recordsAt(provider),
     root() {
       const known = roots.get(id);
 

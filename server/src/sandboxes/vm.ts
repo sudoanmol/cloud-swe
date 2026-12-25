@@ -45,11 +45,9 @@ const isGone = ({ status }: Response) => status === 404 || status === 410;
  * One call. After a reboot the server has no key for its disk and refuses everything with 423: then it gets the key, and
  * the call goes again, which is safe even for a command because nothing was done.
  */
-async function call(env: ProviderKeys, method: Method, path: string, signal: AbortSignal, body?: Json | Uint8Array) {
+async function sendUnlocked(...[env, method, path, signal, body]: Parameters<typeof send>) {
   const response = await send(env, method, path, signal, body);
 
-  // "Gone" makes a chat give its sandbox up, so only the server's own word counts.
-  if (isGone(response) && !(await errorName(response))) throw new WorkspaceError('unavailable', response.status);
   if (response.status !== 423) return response;
   const key = env.SANDBOX_HOST_DISK_KEY ?? (env.MASTER_KEY && sandboxDiskKey(env.MASTER_KEY));
 
@@ -59,6 +57,15 @@ async function call(env: ProviderKeys, method: Method, path: string, signal: Abo
   if (!unlocked.ok) throw new WorkspaceError(unlocked.status === 403 ? 'configuration' : 'unavailable');
 
   return send(env, method, path, signal, body);
+}
+
+async function call(...request: Parameters<typeof send>) {
+  const response = await sendUnlocked(...request);
+
+  // "Gone" makes a chat give its sandbox up, so only the server's own word counts.
+  if (isGone(response) && !(await errorName(response))) throw new WorkspaceError('unavailable', response.status);
+
+  return response;
 }
 
 /**
@@ -116,7 +123,7 @@ export const vm: Provider = {
   async create(env, { workspaceId, sessionId }, installationId, signal) {
     // An ID is never used twice: one whose sandbox was deleted meanwhile gets no other.
     if ((await state(env, 'PUT', workspaceId, signal, '', { installationId, chat: sessionId })) === 'deleted')
-      throw new WorkspaceError('refused');
+      throw new WorkspaceError('expired');
 
     return workspaceId;
   },

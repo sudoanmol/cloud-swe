@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -28,13 +29,15 @@ type step string
 const (
 	enough   step = "enough"
 	clearing step = "clear"
+	waiting  step = "wait"
 	sleepOne step = "sleep"
 	full     step = "full"
 )
 
 // nextStep decides what to do about memory. Below clearBelow caches are cleared, once; below sleepBelow an idle sandbox
-// goes to sleep, one at a time. A sandbox that works is never touched.
-func nextStep(available, clearBelow, sleepBelow int64, canClear, haveIdle bool) step {
+// goes to sleep, one at a time. One that is falling asleep already gives its memory back in a moment. A sandbox that works
+// is never touched.
+func nextStep(available, clearBelow, sleepBelow int64, canClear, falling, haveIdle bool) step {
 	switch {
 	case available >= max(clearBelow, sleepBelow):
 		return enough
@@ -42,6 +45,8 @@ func nextStep(available, clearBelow, sleepBelow int64, canClear, haveIdle bool) 
 		return clearing
 	case available >= sleepBelow:
 		return enough
+	case falling:
+		return waiting
 	case haveIdle:
 		return sleepOne
 	}
@@ -68,7 +73,7 @@ func (h *host) needed(held int64) (int64, error) {
 	var recent []start
 	for _, r := range records {
 		// One that is being deleted may still be starting.
-		if r.state != stopped && (r.state == starting || time.Since(r.startedAt) < settling) {
+		if r.state == creating || r.state == starting || r.state != stopped && time.Since(r.startedAt) < settling {
 			recent = append(recent, start{r.held, h.config.place(r.slot).uses()})
 		}
 	}
@@ -132,11 +137,12 @@ func (h *host) makeRoom(over func() bool, canClear bool, levels func() (clearBel
 		if err != nil {
 			return false, err
 		}
-		idle, err := h.idle(tried)
+		records, err := h.store.all()
 		if err != nil {
 			return false, err
 		}
-		next := nextStep(available, clearBelow, sleepBelow, canClear, len(idle) > 0)
+		idle, falling := h.idle(records, tried), h.falling(records)
+		next := nextStep(available, clearBelow, sleepBelow, canClear, falling != nil, len(idle) > 0)
 		if next != enough {
 			slog.Info("memory is short", "step", next, "availableMB", available>>20, "neededMB", max(clearBelow, sleepBelow)>>20)
 		}
@@ -148,6 +154,15 @@ func (h *host) makeRoom(over func() bool, canClear bool, levels func() (clearBel
 		case clearing:
 			canClear = false
 			h.clearCaches(max(clearBelow, sleepBelow))
+		case waiting:
+			// Until its VM is gone, or until nobody waits for this any more. A sleep never waits for `deciding`.
+			for ended := false; !ended && !over(); {
+				select {
+				case <-falling:
+					ended = true
+				case <-time.After(100 * time.Millisecond):
+				}
+			}
 		case sleepOne:
 			tried[idle[0].id] = true
 			if err := h.sleepNow(idle[0].id, forRoom); err != nil {
@@ -158,13 +173,26 @@ func (h *host) makeRoom(over func() bool, canClear bool, levels func() (clearBel
 	return false, nil
 }
 
+// falling is closed when a sleep that is under way now has ended, whoever began it. It is nil without one.
+func (h *host) falling(records []record) <-chan struct{} {
+	for _, r := range records {
+		b := h.box(r.id)
+		b.mu.Lock()
+		settled, because := b.settled, b.because
+		b.mu.Unlock()
+		if settled != nil && because != recovery {
+			return settled
+		}
+	}
+	return nil
+}
+
 // idle returns the sandboxes that may sleep to make room, longest idle first.
-func (h *host) idle(but map[string]bool) ([]record, error) {
-	records, err := h.store.all()
+func (h *host) idle(records []record, but map[string]bool) []record {
 	now := time.Now()
-	records = slices.DeleteFunc(records, func(r record) bool { return but[r.id] || !r.maySleep(forRoom, now) })
+	records = slices.DeleteFunc(slices.Clone(records), func(r record) bool { return but[r.id] || !r.maySleep(forRoom, now) })
 	slices.SortFunc(records, func(a, b record) int { return a.activeAt.Compare(b.activeAt) })
-	return records, err
+	return records
 }
 
 // clearCaches has sandboxes give back the memory that only holds files: idle ones first, and then those that work.
@@ -209,9 +237,13 @@ func (h *host) clearCache(r record) {
 	slog.Info("caches cleared", "sandbox", r.id, "beforeMB", freed.Before>>20, "afterMB", freed.After>>20, "biggest", freed.biggest(), "swapMB", freed.Swap>>20)
 }
 
-func (p place) cgroup(file string) string {
-	return "/sys/fs/cgroup/cswe.slice/" + p.unit() + "/" + file
-}
+// Where systemd keeps the units of all VMs, each in a folder of its own. A test has another one.
+var cgroups = "/sys/fs/cgroup/cswe.slice"
+
+func (p place) cgroup(file string) string { return filepath.Join(cgroups, p.unit(), file) }
+
+// hasVM is whether anything is left of its VM's process. unitEnded proves it, but costs more.
+func (p place) hasVM() bool { return exists(p.cgroup("")) }
 
 // memoryStat reads what the VM's process has, by the kernel's names.
 func (p place) memoryStat() map[string]int64 {

@@ -226,9 +226,11 @@ func (bySize) RoundTrip(r *http.Request) (*http.Response, error) {
 	return connOf(r).small.RoundTrip(r)
 }
 
+// silent is for Go's HTTP code. Its lines hold what somebody else sent, and name no sandbox.
+var silent = log.New(io.Discard, "", 0)
+
 // server answers for hosts that have a rule.
 func (x *proxy) server(roots *x509.CertPool) *http.Server {
-	silent := log.New(io.Discard, "", 0)
 	forward := &httputil.ReverseProxy{
 		ErrorLog:      silent,
 		FlushInterval: -1,

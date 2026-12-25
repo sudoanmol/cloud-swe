@@ -64,12 +64,16 @@ export type CommandsHost = Pick<ToolHost, 'store' | 'transcript'>;
 /** Whether the call that started a command has its result, so nothing waits for the command any more. */
 const isOrphan = ({ transcript }: CommandsHost, { call }: OpenCommandOperation) => !transcript.unanswered(call);
 
-const commandBlocker = (host: CommandsHost) =>
-  openCommands(host.store).find(
-    (op) => op.record.kind === 'uncertain' || op.record.stoppedBy !== null || isOrphan(host, op),
-  );
+const isUnresolved = (host: CommandsHost, op: OpenCommandOperation) =>
+  op.record.kind === 'uncertain' || op.record.stoppedBy !== null || isOrphan(host, op);
+
+const commandBlocker = (host: CommandsHost) => openCommands(host.store).find((op) => isUnresolved(host, op));
 
 export const hasUnresolvedCommands = (host: CommandsHost): boolean => commandBlocker(host) !== undefined;
+
+/** Whether a tool call still waits for a command, which nobody stopped or gave up. */
+export const hasAwaitedCommand = (host: CommandsHost): boolean =>
+  openCommands(host.store).some((op) => !isUnresolved(host, op));
 
 /** Stops the commands nothing waits for. A replacement is never started. */
 export async function reconcileCommands(host: ToolHost): Promise<void> {

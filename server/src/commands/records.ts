@@ -7,8 +7,9 @@ import type { CallRef } from '../harness/entries.ts';
 import type { SessionStore } from '../harness/session-store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { logEvent } from '../lib/errors.ts';
-import type { Sandbox } from '../sandboxes/index.ts';
+import { recordsAt, type Sandbox } from '../sandboxes/index.ts';
 import { FileError } from '../sandboxes/provider.ts';
+import { readWorkspace } from '../sandboxes/store.ts';
 import {
   type CommandEvent,
   CommandRecord,
@@ -135,6 +136,10 @@ export function lastReport({ store }: Pick<ToolHost, 'store'>, { call }: Command
   return row?.ended ? decode(ShellProgress, row.ended) : undefined;
 }
 
+/** Where all of a command's output is, also once the server has forgotten the command or can't reach its sandbox. */
+export const logOf = ({ store }: Pick<ToolHost, 'store'>, { identity }: Pick<ShellProgress, 'identity'>) =>
+  `${commandPrefix({ records: recordsAt(readWorkspace(store.db, identity.workspaceId)?.provider) }, identity)}.log`;
+
 export async function writeCancelMarker(sandbox: Sandbox, identity: CommandRecord['identity']) {
   try {
     await sandbox.write(commandPrefix(sandbox, identity) + '.cancel', 'cancel', AbortSignal.timeout(5000));
@@ -168,10 +173,10 @@ export async function readProgress(sandbox: Sandbox, identity: CommandRecord['id
  * Whether the sandbox is gone, which ends its commands for good. A paused one keeps them, and an unreachable one says
  * nothing.
  */
-async function sandboxDeleted({ store, workspaces }: ToolHost, sandbox: Sandbox): Promise<boolean> {
+export async function sandboxDeleted({ store, workspaces }: ToolHost, workspaceId: string): Promise<boolean> {
   const place = store.place();
 
-  return !place || (await workspaces.state(place.sessionId, sandbox.id, true)) === 'deleted';
+  return !place || (await workspaces.state(place.sessionId, workspaceId, true)) === 'deleted';
 }
 
 /**
@@ -220,7 +225,7 @@ export async function look(
   try {
     progress = await readProgress(sandbox, identity);
   } catch (error) {
-    if (!(await sandboxDeleted(host, sandbox))) throw error;
+    if (!(await sandboxDeleted(host, sandbox.id))) throw error;
 
     return { progress: null, verdict: { kind: 'sandbox_deleted' } };
   }
@@ -233,7 +238,7 @@ export async function look(
   if (moved) return { progress: moved, verdict: { kind: 'reported', progress: moved, at: Date.now() } };
 
   // A deleted sandbox answers a read like a missing file, so ask before calling the command silent.
-  if (await sandboxDeleted(host, sandbox)) return { progress: null, verdict: { kind: 'sandbox_deleted' } };
+  if (await sandboxDeleted(host, sandbox.id)) return { progress: null, verdict: { kind: 'sandbox_deleted' } };
 
   // Before giving up, stop a supervisor that is merely slow or has not started yet.
   await writeCancelMarker(sandbox, identity);

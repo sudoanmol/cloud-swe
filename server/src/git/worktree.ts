@@ -1,11 +1,8 @@
 import { posix } from 'node:path';
 
-import { readCommand } from '../commands/records.ts';
 import { runCommand } from '../commands/run.ts';
-import { ShellInput } from '../commands/supervisor.ts';
-import { decode } from '../db/state.ts';
 import { learnRepo } from '../guidance/repo-files.ts';
-import { TAKEN, type Worktree } from '../harness/session-store.ts';
+import type { Worktree } from '../harness/session-store.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import type { ToolCallContext } from '../harness/tools.ts';
 import { quote } from '../lib/text.ts';
@@ -15,41 +12,38 @@ const COPY_TIMEOUT_SECONDS = 1800;
 // What a copy leaves free on the disk.
 const SPARE_KB = 512 * 1024;
 const MADE = 'made';
-/** The name of the commit with what a subagent's parent had not committed, and the rest of its message. */
-export const SNAPSHOT = 'The uncommitted work of the agent that made this branch.';
-const SNAPSHOT_MESSAGE = `${SNAPSHOT} Never push this commit.`;
 
 type Paths = { clone: string; path: string; branch: string };
 
-/** For a script in a copy of a checkout: no hook of the clone's runs, whatever Git calls them for. */
-export const WITHOUT_HOOKS = 'git() { command git -c core.hooksPath=/dev/null "$@"; }';
+/**
+ * For a script in a copy of a checkout. A variable such as `GIT_WORK_TREE`, which an environment may set, would lead Git
+ * to the original. No hook of the clone's runs, whatever Git calls them for, and submodules stay as they are.
+ */
+export const IN_COPY = `unset $(git rev-parse --local-env-vars)
+git() { command git -c core.hooksPath=/dev/null -c submodule.recurse=false "$@"; }`;
 
 /**
- * Has a subagent's branch, which is checked out, begin with a commit of what its parent had not committed: changed,
- * staged, deleted and untracked files. So the subagent's own work stays apart from it. The files stay as they are. Sets
- * `work` to 1 when there was any. The script must end at the first error.
+ * Brings a copy of a checkout, which is on the subagent's `branch`, to that branch's last commit: what is changed, staged,
+ * deleted or untracked is gone. Files that Git ignores stay as they are, unchanged ones keep their times, and another
+ * repository inside is left alone. The script must end at the first error.
  */
-export const snapshot = (branch: string) => [
+export const atLastCommit = (branch: string) => [
+  // Nobody but the subagent is ever on it, so this can't reach the checkout of its parent.
+  `[ "$(git branch --show-current)" = ${quote(branch)} ]`,
+  // Finds what is unchanged, so that it isn't written again.
   'git reset -q',
-  'git add -A',
-  'tree=$(git write-tree)',
-  'work=0',
-  'if [ "$tree" != "$(git rev-parse \'HEAD^{tree}\')" ]; then',
-  '  work=1',
-  `  commit=$(git commit-tree "$tree" -p HEAD -m ${quote(SNAPSHOT_MESSAGE)})`,
-  // First, so that a script that runs again after a crash knows of the commit.
-  `  git update-ref ${quote(TAKEN + branch)} "$commit"`,
-  '  git reset -q "$commit"',
-  'fi',
+  'git reset -q --hard',
+  // A folder may be read-only, as Go's modules are, or belong to a container's user.
+  "git clean -qfd 2>/dev/null || sudo -n git -c safe.directory='*' -c core.hooksPath=/dev/null clean -qfd",
 ];
 
 const removal = ({ clone, path, branch }: Paths) =>
-  `rm -rf ${quote(path)}; cd ${quote(clone)}; git worktree prune; git update-ref -d ${quote(TAKEN + branch)}; git branch -qD ${quote(branch)}`;
+  `rm -rf ${quote(path)}; cd ${quote(clone)}; git worktree prune; git branch -qD ${quote(branch)}`;
 
 /**
- * Makes a worktree with every file of the clone as it is: changed, untracked and ignored ones too, with their times, so
- * that builds stay fresh. Git compares only in the copy, so the clone's files, index and stash are never touched. What
- * wasn't committed becomes the branch's first commit. Says `made`, and whether there was such work.
+ * Makes a worktree at the clone's last commit, with the files that Git ignores too, such as installed packages. They are
+ * copied with their times, so that builds stay fresh. Git compares only in the copy, so the clone's files, index and
+ * stash are never touched. Says `made`.
  */
 export const worktreeScript = (paths: Paths) => {
   const [clone, path, branch] = [quote(paths.clone), quote(paths.path), quote(paths.branch)];
@@ -58,7 +52,7 @@ export const worktreeScript = (paths: Paths) => {
   return [
     'set -euo pipefail',
     'exec 2>&1',
-    WITHOUT_HOOKS,
+    IN_COPY,
     `cd -- ${clone}`,
     "git rev-parse -q --verify HEAD >/dev/null || { echo 'Your clone has no commit yet, which a worktree needs'; exit 1; }",
     `[ ! -e ${path} ] || { echo 'There is a folder of that name already'; exit 1; }`,
@@ -82,14 +76,14 @@ export const worktreeScript = (paths: Paths) => {
     "find . -name pyvenv.cfg -type f -printf '%h\\0' | while IFS= read -r -d '' env; do",
     `  { grep -rlIZF --exclude=.git -- ${clone} "$env" || true; } | xargs -0r sed -i -E ${quote(moved)}`,
     'done',
-    ...snapshot(paths.branch),
+    ...atLastCommit(paths.branch),
     'trap - EXIT',
-    `echo "${MADE} $work"`,
+    `echo ${MADE}`,
   ].join('\n');
 };
 
 /** The base repository's clone and a worktree of it for this call, by their paths from the home folder. */
-function planned({ store }: ToolHost, title: string, operationId: string): Omit<Worktree, 'hasSnapshot'> {
+function planned({ store }: ToolHost, title: string, operationId: string): Worktree {
   const { baseUrl, repos } = store.repos();
   const clone = repos.find(({ url }) => url === baseUrl)?.path;
 
@@ -108,28 +102,27 @@ export async function makeWorktree(
   host: ToolHost,
   { title, operationId, asking }: { title: string; operationId: string; asking: ToolCallContext },
 ): Promise<Worktree> {
-  const plan = planned(host, title, operationId);
-  const sandbox = await toolWorkspace(host, asking.signal);
-  const home = await sandbox.root();
-  const saved = readCommand(host.store, asking.ref);
+  const worktree = planned(host, title, operationId);
 
-  const input = saved
-    ? decode(ShellInput, saved.intent)
-    : { command: worktreeScript(absolute(home, plan)), cwd: home, timeoutSeconds: COPY_TIMEOUT_SECONDS };
+  const plan = async () => {
+    const sandbox = await toolWorkspace(host, asking.signal);
+    const cwd = await sandbox.root();
+    const command = worktreeScript(absolute(cwd, worktree));
 
-  const { progress, failure } = await runCommand(host, sandbox, input, asking, {
-    warn: () => {},
-    onProgress: () => {},
-  });
+    return { sandbox, input: { command, cwd, timeoutSeconds: COPY_TIMEOUT_SECONDS } };
+  };
+
+  const { progress, failure } = await runCommand(host, plan, asking, { warn: () => {}, onProgress: () => {} });
   const output = progress?.output.trim() ?? '';
-  const [state, work] = output.split('\n').at(-1)?.split(' ') ?? [];
 
-  if (failure !== undefined || state !== MADE)
+  if (failure !== undefined || output.split('\n').at(-1) !== MADE)
     throw new Error(`The worktree could not be made. ${failure ?? output.slice(-1000)}`.trim());
 
-  await learnRepo(host.store, sandbox, plan.path).catch(() => undefined);
+  await toolWorkspace(host, asking.signal)
+    .then((sandbox) => learnRepo(host.store, sandbox, worktree.path))
+    .catch(() => undefined);
 
-  return { ...plan, hasSnapshot: work === '1' };
+  return worktree;
 }
 
 const absolute = (home: string, { clone, path, branch }: Paths) => ({
