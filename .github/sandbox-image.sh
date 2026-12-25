@@ -14,12 +14,12 @@ data=/srv/cswe
 
 # install.sh formats the disk and builds the image in one go, leaving no moment in between to put an image there. So
 # restore formats the disk itself, and install.sh then finds it ready. These are install.sh's own commands, and this stops
-# when they no longer are.
+# when one of them changes there. It doesn't notice a new command beside them.
 format=(cryptsetup luksFormat --batch-mode --type luks2 --key-file -)
 open=(cryptsetup open --type luks2 --key-file - --allow-discards)
 mkfs=(mkfs.xfs -q -m reflink=1 /dev/mapper/cswe)
 mount=(mount -o 'noatime,uquota' /dev/mapper/cswe)
-for command in "${format[*]}" "${open[*]}" "${mkfs[*]}" "${mount[*]}"; do
+for command in "${format[*]} \"\$device\"" "${open[*]} \"\$device\" cswe" "${mkfs[*]}" "${mount[*]} \"\$data\""; do
   grep -qF -- "$command" sandbox-host/deploy/install.sh || {
     echo "install.sh no longer runs \`$command\`: make $0 format the disk the same way." >&2
     exit 1
