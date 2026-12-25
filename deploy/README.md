@@ -43,6 +43,18 @@ systemctl daemon-reload && systemctl restart cloud-swe
 
 `WORKSPACE_BACKEND` in the settings says where new sandboxes go. Chats keep the sandbox they have, so it can be changed back and forth.
 
+## Sandboxes at Boat
+
+Put a key from [boat.dev](https://boat.dev) into the settings as `BOAT_API_KEY`, and deploy. The key needs to create, run commands, set up SSH, change network rules, save snapshots and delete; leave billing and new keys out. On a new account, only the $500 plan can close a sandbox to everybody but this server, and the server asks for that every time.
+
+The deploy then needs Go and [rustup](https://rustup.rs) on your machine, and does this too:
+
+- It runs `cloud-swe-tunnels`, a service that holds the tunnels to the sandboxes and adds the secret headers. A deploy restarts it only when it has changed. Its log is part of `deploy/logs.sh`.
+- It makes that service's keys once, in `/var/lib/cloud-swe-tunnels`. They are in no backup. On a new machine there are new ones, and a sandbox made before then can't use its network secrets: start a new chat.
+- It saves the snapshot that sandboxes start from, `BOAT_SNAPSHOT`, whenever something in it has changed. That takes a start and about a minute. To have it made again, for a newer image of Boat's, delete `/opt/cloud-swe/boat-snapshot` and deploy.
+
+Two servers on one account need a `BOAT_SNAPSHOT` each.
+
 ## Your own skills
 
 `deploy/skills.sh my-server` copies the skills in `~/.agents/skills` to the server, where every chat can use them. Run it again after a change: it also removes what you removed. `--exclude <name>` leaves one out. A skill is a folder with a `SKILL.md`; anything else there is skipped.

@@ -45,7 +45,7 @@ Open a folder's rules yourself: not every tool loads them for you.
 Never cross these.
 
 - **No platform credentials in a sandbox:** no Git or model credential enters its files, env vars, commands or template. Normal secrets from the session's chosen environment may. Sessions run on API keys, so no Claude credential enters a sandbox.
-- **Network-secret values never enter a sandbox:** the sandbox holds only placeholders, and E2B or our own sandbox server sets the real header outside it, from rules the server sends. A value never goes into a command, a file or a log.
+- **Network-secret values never enter a sandbox:** the sandbox holds only placeholders, and E2B or a proxy of ours sets the real header outside it, from rules the server sends. A value never goes into a command, a file or a log.
 - **No blind re-execution:** an unknown command outcome is not success. A replayed shell tool may reattach to its saved job by ID, which is why the `bash` wrapper is `replay: 'safe'`; it must never run the command again. Never rerun a command because a request failed.
 - **One authority per engine session:** never let two runtimes drive the same conversation. Two servers must never share a data folder, so never point a local one at the data of one that is deployed.
 - **Keys stay put:** no API returns a stored key, keys are encrypted in the database, and no platform credential or network secret reaches a log, a result or a transcript. Normal secrets are visible to the agent, so they may.
