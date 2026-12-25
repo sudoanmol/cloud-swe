@@ -130,7 +130,7 @@ test('a command and a browser go on after a sleep', { skip: !live, timeout: 300_
   const ticking = newCommand(own);
 
   await own.dispatch(
-    supervisorCommand(ticking, {
+    supervisorCommand(own, ticking, {
       command: 'for i in $(seq 20); do echo $i >> ticks; sleep 0.5; done; printf "$(id -un)"',
       timeoutSeconds: 60,
       cwd: '/home/user',
@@ -195,7 +195,7 @@ test('a copy has every file as it is and nothing of what runs', { skip: !live, t
   );
   const ticking = newCommand(parent);
   await parent.dispatch(
-    supervisorCommand(ticking, { command: counting, timeoutSeconds: 200, cwd: '/home/user' }),
+    supervisorCommand(parent, ticking, { command: counting, timeoutSeconds: 200, cwd: '/home/user' }),
     signal(),
   );
   await waitFor(

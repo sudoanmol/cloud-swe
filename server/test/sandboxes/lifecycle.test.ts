@@ -20,6 +20,7 @@ const KEEPALIVE = {
 const { active: ACTIVE_TTL, idle: IDLE_TTL } = sandboxTtls(
   {
     KEEPALIVE_INTERVAL_SECONDS: Number(KEEPALIVE.KEEPALIVE_INTERVAL_SECONDS),
+    BOAT_IDLE_MINUTES: 15,
   },
   'docker',
 );

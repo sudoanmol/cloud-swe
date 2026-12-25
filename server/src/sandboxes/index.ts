@@ -3,6 +3,7 @@ import { posix } from 'node:path';
 import { type Duration, Effect } from 'effect';
 
 import { logCallFailed } from '../lib/errors.ts';
+import { boat, BOAT_RECORDS } from './boat.ts';
 import { docker } from './docker.ts';
 import { e2b } from './e2b.ts';
 import { WorkspaceError } from './errors.ts';
@@ -10,13 +11,14 @@ import type { CopyRequest, ListedSandbox, Provider, ProviderKeys, SandboxApi, Wo
 import type { SessionCreation, WorkspaceEntry, WorkspaceProvider } from './store.ts';
 import { vm } from './vm.ts';
 
-const PROVIDERS = { docker, e2b, vm } satisfies Record<WorkspaceProvider, Provider>;
+const PROVIDERS = { boat, docker, e2b, vm } satisfies Record<WorkspaceProvider, Provider>;
 
 /** The providers the server has what it needs to ask for a sandbox. New ones are made at `WORKSPACE_BACKEND`. */
 export const configuredProviders = (env: ProviderKeys): WorkspaceProvider[] => [
   ...(env.DOCKER_SANDBOX_URL && env.DOCKER_SANDBOX_TOKEN ? (['docker'] as const) : []),
   ...(env.E2B_API_KEY ? (['e2b'] as const) : []),
   ...(env.SANDBOX_HOST_URL && env.SANDBOX_HOST_TOKEN ? (['vm'] as const) : []),
+  ...(env.BOAT_API_KEY ? (['boat'] as const) : []),
 ];
 
 /** A sandbox where it was made, which need not be where new ones are. The rest is for the log. */
@@ -108,10 +110,15 @@ export const deleteWorkspace = (env: ProviderKeys, made: Made) =>
   call(made, '30 seconds', (provider, signal) => provider.delete(env, made.sandboxId, signal));
 
 /**
- * Inspects until the state leaves `starting`; after 30 inspections it gives up and reports the last state it saw. An
+ * Waits until the sandbox can be used, and returns the state it has then. Boat can take minutes to find a machine. At the
+ * others this inspects until the state leaves `starting`; after 30 inspections it gives up and reports the last state it saw. An
  * inspection without an answer says nothing about the sandbox, so only the fifth in a row counts.
  */
 export async function waitForWorkspace(env: ProviderKeys, made: Made): Promise<WorkspaceState | WorkspaceError> {
+  const { started } = PROVIDERS[made.provider];
+
+  if (started) return call(made, '10 minutes', (_, signal) => started(env, made.sandboxId, made.sessionId, signal));
+
   for (let looks = 1, unanswered = 0; ; looks++) {
     const state = await inspectWorkspace(env, made);
     const failed = state instanceof WorkspaceError && state.reason === 'unavailable';
@@ -125,6 +132,8 @@ export async function waitForWorkspace(env: ProviderKeys, made: Made): Promise<W
 /** A session's sandbox, by its workspace ID, and what the server can do in it. */
 export type Sandbox = SandboxApi & {
   id: string;
+  /** The folder for the records of commands (`commandPrefix`). */
+  records: string;
   /** The absolute directory every command starts in, asked for once per sandbox. */
   root(): Promise<string>;
 };
@@ -150,6 +159,7 @@ export function openSandbox(
   return {
     ...api,
     id,
+    records: provider === 'boat' ? BOAT_RECORDS : '/tmp',
     root() {
       const known = roots.get(id);
 

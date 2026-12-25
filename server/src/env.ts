@@ -41,8 +41,9 @@ const Env = z.object({
   GITHUB_APP_CLIENT_ID: required,
   GITHUB_APP_CLIENT_SECRET: required,
   GITHUB_APP_PRIVATE_KEY: z.string().refine(isPrivateKey),
-  // `docker` is the test double inside `bun run test`, `e2b` is E2B, and `vm` is a server of our own (sandbox-host/).
-  WORKSPACE_BACKEND: z.enum(['docker', 'e2b', 'vm']).default('e2b'),
+  // `docker` is the test double inside `bun run test`, `e2b` is E2B, `vm` is a server of our own (sandbox-host/), and
+  // `boat` is Boat (sandboxes/boat.ts).
+  WORKSPACE_BACKEND: z.enum(['docker', 'e2b', 'vm', 'boat']).default('e2b'),
   // Comma-separated E2B template names sessions may request.
   WORKSPACE_TEMPLATES: z
     .string()
@@ -62,6 +63,13 @@ const Env = z.object({
   SANDBOX_HOST_TOKEN: optional,
   // The key of its data disk, only for tests. Otherwise it is made from MASTER_KEY.
   SANDBOX_HOST_DISK_KEY: optional,
+  // Boat's key, the saved snapshot that its sandboxes start from (scripts/boat-snapshot.ts), and how long one stays awake
+  // after its last use.
+  BOAT_API_KEY: optional,
+  BOAT_SNAPSHOT: z.string().default('cloud-swe'),
+  BOAT_IDLE_MINUTES: positive(15),
+  // Where the service answers that holds the tunnels to sandboxes at Boat (deploy/cloud-swe-tunnels.service).
+  TUNNELS_SOCKET: z.string().default('/run/cloud-swe-tunnels/api.sock'),
   // Enables the web_search and web_fetch tools; never enters a sandbox.
   FIRECRAWL_API_KEY: optional,
   // Running sandboxes allowed at once.

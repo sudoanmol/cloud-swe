@@ -2,6 +2,7 @@ import { OperationId, WorkspaceId } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { quote } from '../lib/text.ts';
+import type { Sandbox } from '../sandboxes/index.ts';
 
 // Internal reconciliation record, not a public shell-execution endpoint.
 export const CommandIdentity = z.strictObject({ workspaceId: WorkspaceId, operationId: OperationId });
@@ -39,22 +40,24 @@ export const ShellProgress = z.discriminatedUnion('kind', [
 
 export type ShellProgress = z.infer<typeof ShellProgress>;
 
-/** A file or directory of the server's own in the sandbox's /tmp. */
-export const tempPath = (workspaceId: string, name: string) => '/tmp/cloud-swe-' + workspaceId + '-' + name;
-
-export function commandPrefix(identity: CommandIdentity): string {
-  return tempPath(identity.workspaceId, identity.operationId);
-}
+/** Where a sandbox keeps what it knows of a command: each of its files is this and an ending. */
+export const commandPrefix = ({ records }: Pick<Sandbox, 'records'>, { workspaceId, operationId }: CommandIdentity) =>
+  `${records}/cloud-swe-${workspaceId}-${operationId}`;
 
 /**
  * Runs a command under `cswe-exec supervise` (sandbox-host/guest/src/supervise.rs), one process for each command. It
  * claims the ID first, so a command that is sent twice runs once. `envPath` is the session's env file
  * (environments/sync.ts); its values join the command's environment.
  */
-export function supervisorCommand(identity: CommandIdentity, input: ShellInput, envPath?: string): string {
+export function supervisorCommand(
+  sandbox: Pick<Sandbox, 'records'>,
+  identity: CommandIdentity,
+  input: ShellInput,
+  envPath?: string,
+): string {
   // Half an emoji can't be sent.
   const command = input.command.toWellFormed();
-  const intent = { identity, ...input, command, prefix: commandPrefix(identity), envPath };
+  const intent = { identity, ...input, command, prefix: commandPrefix(sandbox, identity), envPath };
 
   return 'cswe-exec supervise ' + quote(JSON.stringify(intent));
 }

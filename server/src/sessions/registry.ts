@@ -96,7 +96,7 @@ export class Sessions implements Threads {
 
     const chats = db.sql
       .query<{ id: string }, []>(
-        `SELECT DISTINCT session_id AS id FROM workspaces WHERE record ->> 'provider' = 'vm'
+        `SELECT DISTINCT session_id AS id FROM workspaces WHERE record ->> 'provider' IN ('vm', 'boat')
            AND record ->> 'state' IN ('running', 'stopped') AND session_id IN (SELECT id FROM sessions)`,
       )
       .all();

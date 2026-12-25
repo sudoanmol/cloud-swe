@@ -137,7 +137,7 @@ export function lastReport({ store }: Pick<ToolHost, 'store'>, { call }: Command
 
 export async function writeCancelMarker(sandbox: Sandbox, identity: CommandRecord['identity']) {
   try {
-    await sandbox.write(commandPrefix(identity) + '.cancel', 'cancel', AbortSignal.timeout(5000));
+    await sandbox.write(commandPrefix(sandbox, identity) + '.cancel', 'cancel', AbortSignal.timeout(5000));
   } catch (error) {
     // A missing sandbox runs nothing, so there is nothing left to stop.
     if (!(error instanceof FileError && error.code === 'not_found')) throw error;
@@ -149,7 +149,7 @@ export async function readProgress(sandbox: Sandbox, identity: CommandRecord['id
   let text: string;
 
   try {
-    text = await sandbox.readText(commandPrefix(identity) + '.json', AbortSignal.timeout(5000));
+    text = await sandbox.readText(commandPrefix(sandbox, identity) + '.json', AbortSignal.timeout(5000));
   } catch (error) {
     if (error instanceof FileError && error.code === 'not_found') return null;
     throw error;

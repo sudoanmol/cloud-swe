@@ -126,7 +126,7 @@ export function backgroundTools(host: ToolHost) {
 
       const skipped =
         slice.skippedBytes > 0
-          ? ` The ${slice.skippedBytes} bytes before it are no longer kept here; the full log is ${commandPrefix(read.row.record.identity)}.log.`
+          ? ` The ${slice.skippedBytes} bytes before it are no longer kept here; the full log is ${commandPrefix(sandbox, read.row.record.identity)}.log.`
           : '';
 
       return text(

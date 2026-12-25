@@ -1,0 +1,425 @@
+// The client of Boat (boat.dev), which runs each sandbox in a VM of its own, and of the tunnels to them
+// (sandbox-host/host/tunnels.go). Boat's API makes, wakes and stops a sandbox. All that happens inside one goes through
+// its tunnel, and so do the requests that get a secret header.
+
+import type { IncomingMessage } from 'node:http';
+import https from 'node:https';
+import { json } from 'node:stream/consumers';
+import { setTimeout } from 'node:timers/promises';
+
+import { z } from 'zod';
+
+import { singleFlight } from '../lib/concurrency.ts';
+import { logEvent } from '../lib/errors.ts';
+import { isRefusal, WorkspaceError } from './errors.ts';
+import { checked, errorName, guestApi, type Method, query } from './guest.ts';
+import type { HostHeaders, ListedSandbox, Provider, ProviderKeys, SandboxApi, WorkspaceState } from './provider.ts';
+import { boatIdleSeconds } from './settings.ts';
+
+/** Where commands are recorded: Boat gives a sandbox a new machine when it wakes, with its files but without /tmp. */
+export const BOAT_RECORDS = '/var/lib/cswe/commands';
+
+const API = 'https://boat.dev/api/v1';
+const LOOK_MS = 250;
+
+// How a sandbox is found again. The installation is this server's own ID, as at every provider.
+const WORKSPACE_LABEL = 'cloud-swe-workspace';
+const INSTALLATION_LABEL = 'cloud-swe-installation';
+
+/**
+ * What every start of a sandbox says. `noEnv` keeps the logins of the account's owner out. With `failFast` Boat answers at
+ * once when it has no machine, instead of making the request wait in a line that this server knows nothing of.
+ */
+const START = { noEnv: true, failFast: true };
+const BoatId = z.string().regex(/^bx_[a-z0-9]{8}$/);
+
+const Box = z.object({
+  id: BoatId,
+  state: z.string(),
+  holdsCreatorLogins: z.boolean().optional(),
+  sshEndpoint: z.string().nullish(),
+  dataExpiredAt: z.string().nullish(),
+  createdAt: z.string().nullish(),
+  labels: z.record(z.string(), z.string()).default({}),
+});
+
+type Box = z.infer<typeof Box>;
+
+const One = z.object({ sandbox: Box });
+const Page = z.object({ sandboxes: z.array(Box), pageInfo: z.object({ nextCursor: z.string().nullable() }) });
+const Login = z.object({
+  hostKey: z.string().min(1),
+  sshEndpoint: z.string().nullish(),
+  machineIp: z.string().nullish(),
+});
+const Address = z.object({ address: z.ipv4() });
+const Identity = z.object({ sshKey: z.string().min(1) });
+const Refused = z.object({ code: z.string() });
+
+/** Boat's own word for why it didn't do something. */
+class BoatError extends WorkspaceError {
+  readonly code: string | undefined;
+
+  constructor(reason: WorkspaceError['reason'], status: number, code: string | undefined) {
+    super(reason, status);
+    this.code = code;
+  }
+}
+
+/** Boat did nothing, and asking again later may work: it is out of machines, or a limit is reached for now. */
+const TRY_LATER = [
+  'no_ready_machine',
+  'service_unavailable',
+  'rate_limited',
+  'limit_reached',
+  // It is still being put to sleep.
+  'sandbox_stopping',
+  // For two minutes after a create that came to nothing, Boat takes a repeated one for the same. If it did make a
+  // sandbox, the next try finds it by its label.
+  'idempotency_in_progress',
+  'idempotency_key_reused',
+];
+
+function reasonFor(status: number, code: string | undefined): WorkspaceError['reason'] {
+  if (code === undefined) return 'unavailable';
+  if (code === 'not_found' || code === 'snapshot_data_expired') return 'expired';
+  if (TRY_LATER.includes(code)) return 'no_room';
+  if (status === 401 || code === 'snapshot_not_found') return 'configuration';
+
+  return isRefusal(status) ? 'refused' : 'unavailable';
+}
+
+function keyOf({ BOAT_API_KEY }: ProviderKeys) {
+  if (!BOAT_API_KEY) throw new WorkspaceError('configuration');
+
+  return BOAT_API_KEY;
+}
+
+/** One call to Boat's API. `repeatKey` makes a repeated create find the sandbox that the first one made. */
+async function ask(
+  env: ProviderKeys,
+  method: Method | 'PATCH',
+  path: string,
+  signal: AbortSignal,
+  body?: object,
+  repeatKey?: string,
+): Promise<unknown> {
+  const response = await fetch(API + path, {
+    method,
+    headers: {
+      Authorization: `Bearer ${keyOf(env)}`,
+      'Content-Type': 'application/json',
+      ...(repeatKey && { 'Idempotency-Key': repeatKey }),
+    },
+    body: body && JSON.stringify(body),
+    signal,
+  });
+
+  const answer: unknown = await response.json().catch(() => undefined);
+
+  if (response.ok) return answer;
+  const { code } = Refused.safeParse(answer).data ?? {};
+
+  throw new BoatError(reasonFor(response.status, code), response.status, code);
+}
+
+const pathOf = (sandboxId: string) => {
+  if (!BoatId.safeParse(sandboxId).success) throw new WorkspaceError('invalid_response');
+
+  return `/sandboxes/${sandboxId}`;
+};
+
+const look = async (env: ProviderKeys, sandboxId: string, signal: AbortSignal) =>
+  One.parse(await ask(env, 'GET', pathOf(sandboxId), signal)).sandbox;
+
+/** `running` is said of a sandbox that Boat calls ready, before anything of ours has reached it. */
+function stateOf({ state, dataExpiredAt }: Box): WorkspaceState {
+  if (dataExpiredAt) return 'deleted';
+
+  switch (state) {
+    case 'ready':
+    case 'idle':
+    case 'running':
+      return 'running';
+    case 'init':
+    case 'provisioning':
+    case 'provisioned':
+    case 'cloning':
+      return 'starting';
+    // One that failed starts again from its last save.
+    case 'archiving':
+    case 'archived':
+    case 'error':
+      return 'stopped';
+    case 'cancelled':
+      return 'deleted';
+    default:
+      throw new WorkspaceError('invalid_response');
+  }
+}
+
+async function inspect(env: ProviderKeys, sandboxId: string, signal: AbortSignal): Promise<WorkspaceState> {
+  try {
+    return stateOf(await look(env, sandboxId, signal));
+  } catch (error) {
+    if (error instanceof WorkspaceError && error.reason === 'expired') return 'deleted';
+    throw error;
+  }
+}
+
+/** One call to the service that holds the tunnels, on this machine. */
+async function tunnels(env: ProviderKeys, method: Method, path: string, signal: AbortSignal, body?: object) {
+  if (!env.TUNNELS_SOCKET) throw new WorkspaceError('configuration');
+
+  return fetch(`http://tunnels/v1${path}`, {
+    unix: env.TUNNELS_SOCKET,
+    method,
+    body: body instanceof Uint8Array || body === undefined ? body : JSON.stringify(body),
+    signal,
+    // Bun would cut a connection that is quiet for 5 minutes, as one that waits for a command's end is.
+    timeout: false,
+  });
+}
+
+async function closeTunnel(env: ProviderKeys, sandboxId: string, signal: AbortSignal) {
+  const response = await tunnels(env, 'DELETE', `/sandboxes/${sandboxId}`, signal);
+
+  if (!response.ok) throw new WorkspaceError('unavailable');
+}
+
+/**
+ * The headers of each sandbox, for the next time its tunnel is opened: the service that holds the tunnels forgets them
+ * when it restarts. After a restart of this server none are known, and the next command brings them all
+ * (`hasHeaders`).
+ */
+const headersOf = new Map<string, HostHeaders>();
+
+/** The address that Boat sees this server at, the only one it lets in. Asked for again when a tunnel can't be opened. */
+let ownAddress: string | undefined;
+
+/** Asked for over IPv4, as the sandboxes are reached: a server that has IPv6 too would else be told that address. */
+async function askAddress(env: ProviderKeys, signal: AbortSignal) {
+  const headers = { Authorization: `Bearer ${keyOf(env)}` };
+  const { promise, resolve, reject } = Promise.withResolvers<IncomingMessage>();
+  https.get(`${API}/caller-address`, { family: 4, headers, signal }, resolve).on('error', reject);
+  const response = await promise;
+
+  if (response.statusCode !== 200) throw new WorkspaceError('unavailable', response.statusCode);
+  ownAddress = Address.parse(await json(response)).address;
+
+  return ownAddress;
+}
+
+/** Lets this server in, at the address it has now. */
+const letIn = async (env: ProviderKeys, sandboxId: string, signal: AbortSignal) => {
+  const inboundAllow = [await askAddress(env, signal)];
+  await ask(env, 'PUT', `${pathOf(sandboxId)}/network`, signal, { inbound: 'boat-only', inboundAllow });
+};
+
+/** The address of a sandbox and the key it proves itself with, from Boat and never from the sandbox. */
+async function login(env: ProviderKeys, sandboxId: string, signal: AbortSignal) {
+  const { sshKey } = Identity.parse(await (await tunnels(env, 'GET', '/identity', signal)).json());
+
+  const { hostKey, sshEndpoint, machineIp } = Login.parse(
+    await ask(env, 'POST', `${pathOf(sandboxId)}/sshkey`, signal, { key: sshKey }),
+  );
+
+  const address = sshEndpoint ?? (machineIp && `${machineIp.includes(':') ? `[${machineIp}]` : machineIp}:22`);
+
+  if (!address) throw new WorkspaceError('invalid_response');
+
+  return { address, hostKey };
+}
+
+/** Opens the tunnel of a sandbox that is ready. The agent's programs use it from then on. */
+async function openTunnel(env: ProviderKeys, sandboxId: string, chat: string | undefined, signal: AbortSignal) {
+  const attempt = async () => {
+    const place = await login(env, sandboxId, signal);
+
+    const response = await tunnels(env, 'PUT', `/sandboxes/${sandboxId}`, signal, {
+      ...place,
+      chat,
+      headers: headersOf.get(sandboxId) ?? {},
+    });
+
+    if (!response.ok) throw new WorkspaceError('unavailable', response.status);
+  };
+
+  try {
+    await attempt();
+  } catch (error) {
+    // This server's address may have changed.
+    if (signal.aborted) throw error;
+    await letIn(env, sandboxId, signal);
+    await attempt();
+  }
+}
+
+const starting = singleFlight<WorkspaceState>();
+
+/**
+ * Waits for a sandbox that Boat starts, and opens its tunnel. The connection is made as soon as there is a machine, and
+ * nothing is done over it until Boat calls the sandbox ready.
+ */
+async function untilOpen(env: ProviderKeys, sandboxId: string, chat: string | undefined, signal: AbortSignal) {
+  for (let early = false, unanswered = 0; ; await setTimeout(LOOK_MS, undefined, { signal })) {
+    let box: Box;
+
+    try {
+      box = await look(env, sandboxId, signal);
+      unanswered = 0;
+    } catch (error) {
+      if (error instanceof WorkspaceError && error.reason === 'expired') return 'deleted';
+      if (signal.aborted || ++unanswered === 5) throw error;
+      continue;
+    }
+
+    const state = stateOf(box);
+
+    if (state === 'starting') {
+      if (early || !box.sshEndpoint || box.state === 'provisioning') continue;
+      early = true;
+      // Only to save time, so what becomes of it doesn't matter.
+      void tunnels(env, 'PUT', `/sandboxes/${sandboxId}/early`, signal, { chat, address: box.sshEndpoint }).catch(
+        () => undefined,
+      );
+      continue;
+    }
+
+    if (state !== 'running') return state;
+
+    // Boat puts the logins of whoever owns the account into a sandbox unless it is told not to. The agent must never get
+    // one of those, so a sandbox that isn't certainly without them is not used, whatever the reason.
+    if (box.holdsCreatorLogins !== false) {
+      logEvent('Sandbox with logins deleted', { chat, sandbox: sandboxId, provider: 'boat' }, 'error');
+      await remove(env, sandboxId, signal);
+      throw new WorkspaceError('refused');
+    }
+
+    await openTunnel(env, sandboxId, chat, signal);
+
+    return state;
+  }
+}
+
+const started = (env: ProviderKeys, sandboxId: string, chat: string | undefined, signal: AbortSignal) =>
+  starting.run(sandboxId, () => untilOpen(env, sandboxId, chat, signal));
+
+function open(env: ProviderKeys, sandboxId: string): SandboxApi {
+  const send = (method: Method, route: string, signal: AbortSignal, body?: object) =>
+    tunnels(env, method, `/sandboxes/${sandboxId}${route}`, signal, body);
+
+  const request = checked('boat', sandboxId, async (method, route, signal, body) => {
+    const response = await send(method, route, signal, body);
+
+    // Without a tunnel nothing was done: the service that holds them has restarted, or gave this one up.
+    if (response.status !== 409 || (await errorName(response.clone())) !== 'paused') return response;
+
+    if ((await started(env, sandboxId, undefined, signal)) !== 'running') return response;
+
+    return send(method, route, signal, body);
+  });
+
+  return {
+    ...guestApi(request),
+    async setHeaders(headers) {
+      headersOf.set(sandboxId, headers);
+      const response = await send('PUT', '/headers', AbortSignal.timeout(10_000), { headers });
+
+      // One that sleeps has no tunnel, and gets them with its next one.
+      if (!response.ok && (await errorName(response)) !== 'paused') throw new WorkspaceError('unavailable');
+    },
+    hasHeaders: () => headersOf.has(sandboxId),
+  };
+}
+
+async function remove(env: ProviderKeys, sandboxId: string, signal: AbortSignal) {
+  headersOf.delete(sandboxId);
+
+  await ask(env, 'DELETE', pathOf(sandboxId), signal).catch((error) => {
+    if (!(error instanceof WorkspaceError && error.reason === 'expired')) throw error;
+  });
+
+  await closeTunnel(env, sandboxId, signal);
+}
+
+/** Every sandbox with this label, all pages. */
+async function labelled(env: ProviderKeys, label: string, value: string, signal: AbortSignal) {
+  const boxes: Box[] = [];
+
+  for (let cursor: string | null | undefined; cursor !== null;) {
+    const page = await ask(
+      env,
+      'GET',
+      `/sandboxes?${query({ label: `${label}=${value}`, limit: '200', ...(cursor && { cursor }) })}`,
+      signal,
+    );
+
+    const { sandboxes, pageInfo } = Page.parse(page);
+    boxes.push(...sandboxes);
+    cursor = pageInfo.nextCursor;
+  }
+
+  // Never one that Boat lists although it hasn't the label.
+  return boxes.filter((box) => box.labels[label] === value && stateOf(box) !== 'deleted');
+}
+
+export const boat: Provider = {
+  // Boat keeps the key of a create for a day only. After that, or when a setting has changed since, the label finds it.
+  async recover(env, { workspaceId }, signal) {
+    const boxes = await labelled(env, WORKSPACE_LABEL, workspaceId, signal);
+
+    if (boxes.length > 1) throw new WorkspaceError('uncertain');
+
+    return boxes[0]?.id ?? null;
+  },
+  async create(env, { workspaceId }, installationId, signal) {
+    if (!env.BOAT_SNAPSHOT || !env.BOAT_IDLE_MINUTES) throw new WorkspaceError('configuration');
+    const inboundAllow = [ownAddress ?? (await askAddress(env, signal))];
+
+    const wanted = {
+      from: env.BOAT_SNAPSHOT,
+      name: `cloud-swe-${workspaceId}`,
+      type: 'default',
+      ttlSeconds: boatIdleSeconds({ BOAT_IDLE_MINUTES: env.BOAT_IDLE_MINUTES }),
+      labels: { [WORKSPACE_LABEL]: workspaceId, [INSTALLATION_LABEL]: installationId },
+      network: { inbound: 'boat-only', inboundAllow },
+      ...START,
+      // Boat would keep the output and processes of what runs in it.
+      monitoring: false,
+    };
+
+    return One.parse(await ask(env, 'POST', '/sandboxes', signal, wanted, workspaceId)).sandbox.id;
+  },
+  async list(env, installationId, signal) {
+    return (await labelled(env, INSTALLATION_LABEL, installationId, signal)).map(
+      ({ id, labels, createdAt }): ListedSandbox => ({
+        sandboxId: id,
+        installationId: labels[INSTALLATION_LABEL],
+        startedAt: Date.parse(createdAt ?? ''),
+      }),
+    );
+  },
+  inspect,
+  async renew(env, sandboxId, ttlSeconds, signal) {
+    await ask(env, 'PATCH', pathOf(sandboxId), signal, { ttlSeconds });
+  },
+  async resume(env, sandboxId, ttlSeconds, signal) {
+    const state = stateOf(await look(env, sandboxId, signal));
+
+    if (state === 'deleted') throw new WorkspaceError('expired');
+    if (state !== 'stopped') return boat.renew(env, sandboxId, ttlSeconds, signal);
+    // It may get the same address again, where the old tunnel would seem to work.
+    await closeTunnel(env, sandboxId, signal);
+    // Without `keepFiles` Boat removes what looks like a login of the agent's own, such as one in ~/.npmrc.
+    const wanted = { ...START, keepFiles: true, ttlSeconds };
+    await ask(env, 'POST', `${pathOf(sandboxId)}/resume`, signal, wanted);
+  },
+  async sleep(env, sandboxId, signal) {
+    await ask(env, 'POST', `${pathOf(sandboxId)}/stop`, signal, {});
+    await closeTunnel(env, sandboxId, signal);
+  },
+  delete: remove,
+  open,
+  started,
+};

@@ -103,7 +103,7 @@ export async function runCommand(
     ended = heard.promise;
 
     try {
-      const command = supervisorCommand(operation.record.identity, input, saved.envPath);
+      const command = supervisorCommand(sandbox, operation.record.identity, input, saved.envPath);
       const listener = { ended: heard.resolve, signal: connection.signal };
       await sandbox.dispatch(command, AbortSignal.timeout(5000), listener);
     } catch {

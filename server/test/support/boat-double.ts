@@ -1,0 +1,259 @@
+import { EventEmitter } from 'node:events';
+import https from 'node:https';
+import { mock } from 'node:test';
+
+import { z } from 'zod';
+
+import type { Intercept } from './lifecycle-rig.ts';
+import { sandboxFetch } from './sandbox-reader.ts';
+import { inside } from './vm-double.ts';
+
+type Box = {
+  id: string;
+  /** The Docker double's sandbox that does what is asked of this one. */
+  workspaceId: string;
+  state: 'provisioning' | 'provisioned' | 'ready' | 'archived' | 'cancelled';
+  labels: Record<string, string>;
+  /** Left out of the answer when undefined. */
+  holdsCreatorLogins: boolean | undefined;
+  /** The only addresses that can log in. */
+  inboundAllow: string[];
+  sshKey?: string;
+};
+
+const Headers = z.record(z.string(), z.record(z.string(), z.string()));
+
+const Create = z.looseObject({
+  labels: z.record(z.string(), z.string()),
+  network: z.looseObject({ inboundAllow: z.array(z.string()) }),
+});
+
+const Login = z.object({ key: z.string() });
+const Network = z.looseObject({ inboundAllow: z.array(z.string()) });
+
+const Opened = z.looseObject({ address: z.string(), hostKey: z.string(), headers: Headers });
+const HeadersOnly = z.object({ headers: Headers });
+
+/**
+ * A double of Boat's API and of the service that holds the tunnels (sandbox-host/host/tunnels.go), for the calls this
+ * server makes to them. What runs in one of its sandboxes runs in the Docker double.
+ */
+export function boatDouble() {
+  const boxes = new Map<string, Box>();
+  const tunnels = new Map<string, z.infer<typeof Opened>>();
+  const made = new Map<string, { body: string; id: string }>();
+  const refuse = (status: number, code: string) => Response.json({ code, error: code }, { status });
+
+  const shown = ({ id, state, labels, holdsCreatorLogins }: Box) => ({
+    id,
+    state,
+    labels,
+    holdsCreatorLogins,
+    sshEndpoint: state === 'provisioning' ? null : `203.0.113.7:${22_000 + [...boxes.keys()].indexOf(id)}`,
+    createdAt: new Date().toISOString(),
+  });
+
+  /** Starts one, or says why not. */
+  const start = (box: Box) => {
+    if (double.refuses) return refuse(503, double.refuses);
+    box.state = double.boots ? 'provisioning' : 'ready';
+    box.holdsCreatorLogins = double.logins;
+    tunnels.delete(box.id);
+
+    return Response.json({ sandbox: shown(box) }, { status: 202 });
+  };
+
+  const double = {
+    settings: { WORKSPACE_BACKEND: 'boat', BOAT_API_KEY: 'boat-test-key', TUNNELS_SOCKET: '/run/tunnels.test' },
+    boxes,
+    /** The open tunnels, by sandbox. */
+    tunnels,
+    /** Where this server's requests come from, as Boat sees them. */
+    address: '192.0.2.1',
+    /** What Boat says of the logins of the account's owner, in a sandbox that starts. */
+    logins: false as boolean | undefined,
+    /** The code that every start is refused with. */
+    refuses: '',
+    /** Whether the answer to the next create gets lost, after it made a sandbox. */
+    loses: false,
+    /** Whether a start takes until `boot`. */
+    boots: false,
+    /** How many sandboxes a page of the list holds. */
+    pageSize: 200,
+    /** The starts that were asked for: the call, its key and its body. */
+    starts: [] as { call: string; once: string | null; body: unknown }[],
+    /** The commands that reached a sandbox. */
+    commands: [] as string[],
+    /** The sandbox of a chat, by its workspace ID. */
+    of: (workspaceId: string) => [...boxes.values()].find((box) => box.workspaceId === workspaceId),
+    sleep(workspaceId: string) {
+      const box = double.of(workspaceId);
+
+      if (box) box.state = 'archived';
+    },
+    boot(state: 'provisioned' | 'ready' = 'ready') {
+      for (const box of boxes.values()) if (box.state.startsWith('provision')) box.state = state;
+    },
+    intercept: (async (request): Promise<Response | undefined> => {
+      if (request.host === 'tunnels') return tunnel(request);
+      if (request.host !== 'boat.dev') return undefined;
+      if (request.authorization !== 'Bearer boat-test-key') return refuse(401, 'unauthorized');
+      const { method, body } = request;
+      const [, , , , id = '', action = ''] = request.path.split('/');
+
+      if (!id && method === 'GET') {
+        const search = new URLSearchParams(request.search);
+        const [name = '', value] = (search.get('label') ?? '').split('=');
+        const found = [...boxes.values()].filter(({ labels }) => labels[name] === value);
+        const from = Number(search.get('cursor') ?? 0);
+        const end = from + double.pageSize;
+
+        return Response.json({
+          sandboxes: found.slice(from, end).map(shown),
+          pageInfo: { hasMore: end < found.length, nextCursor: end < found.length ? String(end) : null },
+        });
+      }
+
+      if (!id) {
+        const once = request.idempotencyKey;
+        const wanted = Create.parse(JSON.parse(body));
+        const earlier = made.get(once ?? '');
+        double.starts.push({ call: 'create', once, body: wanted });
+
+        if (earlier) {
+          const box = boxes.get(earlier.id);
+
+          return earlier.body === body && box
+            ? Response.json({ sandbox: shown(box) }, { status: 202 })
+            : refuse(409, 'idempotency_key_reused');
+        }
+
+        const workspaceId = wanted.labels['cloud-swe-workspace'] ?? '';
+
+        const box: Box = {
+          id: `bx_${workspaceId.slice(0, 8)}`,
+          workspaceId,
+          state: 'archived',
+          labels: wanted.labels,
+          holdsCreatorLogins: undefined,
+          inboundAllow: wanted.network.inboundAllow,
+        };
+
+        const answer = start(box);
+
+        if (!answer.ok) return answer;
+        await sandboxFetch(workspaceId, '', { method: 'PUT', body: '{}' });
+        boxes.set(box.id, box);
+        if (once) made.set(once, { body, id: box.id });
+
+        if (!double.loses) return answer;
+        double.loses = false;
+
+        return new Response('from a proxy', { status: 502 });
+      }
+
+      const box = boxes.get(id);
+
+      if (!box) return refuse(404, 'not_found');
+
+      switch (`${method} ${action}`) {
+        case 'GET ':
+        case 'PATCH ':
+          return Response.json({ sandbox: shown(box) });
+        case 'DELETE ':
+          boxes.delete(id);
+          await sandboxFetch(box.workspaceId, '', { method: 'DELETE' });
+
+          return Response.json({});
+        case 'POST resume':
+          double.starts.push({ call: 'resume', once: null, body: JSON.parse(body) });
+
+          return start(box);
+        case 'POST stop':
+          box.state = 'archived';
+
+          return Response.json({ sandbox: shown(box) }, { status: 202 });
+        case 'PUT network':
+          box.inboundAllow = Network.parse(JSON.parse(body)).inboundAllow;
+
+          return Response.json({});
+        case 'POST sshkey':
+          if (!box.inboundAllow.includes(double.address)) return refuse(403, 'inbound_not_allowed');
+          box.sshKey = Login.parse(JSON.parse(body)).key;
+
+          return Response.json({ hostKey: `ssh-ed25519 of-${id}`, sshEndpoint: shown(box).sshEndpoint });
+        default:
+          return refuse(404, 'no_such_route');
+      }
+    }) satisfies Intercept,
+    async [Symbol.asyncDispose]() {
+      asked.mock.restore();
+      await Promise.all(
+        [...boxes.values()].map(({ workspaceId }) => sandboxFetch(workspaceId, '', { method: 'DELETE' })),
+      );
+    },
+  };
+
+  // The one call that doesn't go through `fetch`, since it must go over IPv4.
+  const asked = mock.method(
+    https,
+    'get',
+    (url: string, { family }: https.RequestOptions, answer: (response: object) => void) => {
+      const address = family === 4 && url === 'https://boat.dev/api/v1/caller-address' ? double.address : '2001:db8::1';
+      answer(Object.assign(new Blob([JSON.stringify({ address })]).stream(), { statusCode: 200 }));
+
+      return new EventEmitter();
+    },
+  );
+
+  const no = (status: number, error: string) => Response.json({ error }, { status });
+
+  async function tunnel(request: Parameters<Intercept>[0]): Promise<Response> {
+    const { method, body } = request;
+    const [, , what, id = '', route = ''] = request.path.split('/');
+
+    if (what === 'identity') return Response.json({ sshKey: 'ssh-ed25519 of-the-tunnels', certificate: '' });
+    const box = boxes.get(id);
+
+    if (method === 'DELETE') {
+      tunnels.delete(id);
+
+      return Response.json({});
+    }
+
+    if (method === 'PUT' && route === 'early') return Response.json({});
+
+    if (method === 'PUT' && !route) {
+      const wanted = Opened.parse(JSON.parse(body));
+      const reached = box?.state === 'ready' && box.sshKey && wanted.hostKey === `ssh-ed25519 of-${id}`;
+
+      if (!reached || !box.inboundAllow.includes(double.address)) return no(502, 'unreachable');
+      tunnels.set(id, wanted);
+
+      return Response.json({});
+    }
+
+    const open = tunnels.get(id);
+
+    if (!open || !box) return no(409, 'paused');
+
+    // The machine is gone, and the service gives the tunnel up.
+    if (box.state !== 'ready') {
+      tunnels.delete(id);
+
+      return no(409, 'paused');
+    }
+
+    if (route === 'headers') {
+      open.headers = HeadersOnly.parse(JSON.parse(body)).headers;
+
+      return Response.json({});
+    }
+
+    if (route === 'commands') double.commands.push(body);
+
+    return inside(box.workspaceId, route, request);
+  }
+
+  return double;
+}

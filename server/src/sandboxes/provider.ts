@@ -28,7 +28,7 @@ export type ProviderKeys = Pick<
   | 'SANDBOX_HOST_TOKEN'
   | 'SANDBOX_HOST_DISK_KEY'
 > &
-  Partial<Pick<Env, 'MASTER_KEY'>>;
+  Partial<Pick<Env, 'MASTER_KEY' | 'BOAT_API_KEY' | 'BOAT_SNAPSHOT' | 'BOAT_IDLE_MINUTES' | 'TUNNELS_SOCKET'>>;
 export type WorkspaceState = Session['workspace']['state'];
 
 /** A sandbox as its provider lists it. `installationId` is the installation that created it, if it carries one. */
@@ -79,6 +79,8 @@ export interface SandboxApi {
    * values are secrets: never log them.
    */
   setHeaders(headers: HostHeaders): Promise<void>;
+  /** Whether the headers set last are in force, or will be when the sandbox wakes. Missing where the provider keeps them. */
+  hasHeaders?(): boolean;
 }
 
 /** A copy to make: the ID of the sandbox it is made from, and its own. */
@@ -106,6 +108,16 @@ export interface Provider {
   /** Irreversible. An already-gone sandbox is a success. */
   delete(env: ProviderKeys, sandboxId: string, signal: AbortSignal): Promise<void>;
   open(env: ProviderKeys, sandboxId: string): SandboxApi;
+  /**
+   * Waits until a sandbox that starts can be used, and returns the state it has then. Where it is missing, `inspect` is
+   * asked every two seconds.
+   */
+  started?: (
+    env: ProviderKeys,
+    sandboxId: string,
+    chat: string | undefined,
+    signal: AbortSignal,
+  ) => Promise<WorkspaceState>;
   /**
    * Makes a sandbox with every file of another one, which must be awake, and with nothing of what runs there. After a
    * failure for which `madeNothing` doesn't hold there may be one, for the caller to delete. Missing where the service

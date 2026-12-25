@@ -10,6 +10,7 @@ import { keepLines, OUTPUT_LIMITS, truncated } from '../harness/output.ts';
 import { startOf, type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import { defineTool } from '../harness/tools.ts';
 import { toolDescriptions } from '../prompts/index.ts';
+import type { Sandbox } from '../sandboxes/index.ts';
 
 // How long a call waits for its command, unless it says otherwise.
 const WAIT_SECONDS = 120;
@@ -24,12 +25,12 @@ const bashParameters = commandParameters.extend({
 });
 
 /** The end of a command's output, and what the model is told of the rest, which is in a file in the sandbox. */
-function shown({ identity, output, outputBytes, outputNewlines }: ShellProgress) {
+function shown(sandbox: Sandbox, { identity, output, outputBytes, outputNewlines }: ShellProgress) {
   const { text } = keepLines(output, 'tail');
   const lines = outputNewlines + (output !== '' && !output.endsWith('\n') ? 1 : 0);
 
   if (outputBytes <= OUTPUT_LIMITS.bytes && lines <= OUTPUT_LIMITS.lines) return { text, diagnostics: [] };
-  const path = `${commandPrefix(identity)}.log`;
+  const path = `${commandPrefix(sandbox, identity)}.log`;
 
   return {
     text,
@@ -41,11 +42,11 @@ function shown({ identity, output, outputBytes, outputNewlines }: ShellProgress)
   };
 }
 
-const detailsOf = ({ identity, kind, outputBytes }: ShellProgress) => ({
+const detailsOf = (sandbox: Sandbox, { identity, kind, outputBytes }: ShellProgress) => ({
   operationId: identity.operationId,
   status: kind,
   outputBytes,
-  log: `${commandPrefix(identity)}.log`,
+  log: `${commandPrefix(sandbox, identity)}.log`,
 });
 
 const error = (message: string, code?: string): Diagnostic => ({ severity: 'error', ...(code && { code }), message });
@@ -89,18 +90,19 @@ export const bashTool = (host: ToolHost) =>
         // A script gets the end: what it leaves behind is stopped with it.
         ...(!call.inScript && { waitMs: args.wait * 1000 }),
         warn: (diagnostic) => warnings.push(diagnostic),
-        onProgress: (seen) => call.progress({ output: keepLines(seen.output, 'tail').text, details: detailsOf(seen) }),
+        onProgress: (seen) =>
+          call.progress({ output: keepLines(seen.output, 'tail').text, details: detailsOf(sandbox, seen) }),
       });
 
       const { progress, handedOver } = end;
 
-      const { text, path, diagnostics } = progress ? shown(progress) : { text: '', diagnostics: [] };
+      const { text, path, diagnostics } = progress ? shown(sandbox, progress) : { text: '', diagnostics: [] };
       const wrong = problem(end, args.timeout);
 
       return {
         output: text,
         isError: wrong !== undefined,
-        ...(progress && { details: detailsOf(progress) }),
+        ...(progress && { details: detailsOf(sandbox, progress) }),
         ...(progress?.kind === 'exited' && {
           structuredOutput: {
             output: text,
