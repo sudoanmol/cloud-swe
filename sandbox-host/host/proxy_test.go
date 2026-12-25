@@ -57,6 +57,8 @@ type bench struct {
 	address    string
 	ours, real *authority
 	log        *bytes.Buffer
+	// How many connections the upstream has.
+	far atomic.Int64
 }
 
 func newBench(t *testing.T, upstream http.Handler) *bench {
@@ -65,6 +67,14 @@ func newBench(t *testing.T, upstream http.Handler) *bench {
 	server := httptest.NewUnstartedServer(upstream)
 	server.EnableHTTP2 = true
 	server.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, 0)
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateNew:
+			b.far.Add(1)
+		case http.StateClosed:
+			b.far.Add(-1)
+		}
+	}
 	stranger := newAuthority(t)
 	server.TLS = &tls.Config{GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
 		if h.ServerName == "stranger.test" {
@@ -72,6 +82,12 @@ func newBench(t *testing.T, upstream http.Handler) *bench {
 		}
 		return b.real.leaf(h.ServerName)
 	}}
+	server.TLS.GetConfigForClient = func(h *tls.ClientHelloInfo) (*tls.Config, error) {
+		if h.ServerName == "old.test" {
+			return &tls.Config{GetCertificate: server.TLS.GetCertificate, NextProtos: []string{"http/1.1"}}, nil
+		}
+		return nil, nil
+	}
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	far := server.Listener.Addr().String()
@@ -81,11 +97,17 @@ func newBench(t *testing.T, upstream http.Handler) *bench {
 			"api.test":      {"Authorization": "Bearer " + planted},
 			"stranger.test": {"Authorization": "Bearer " + planted},
 			"inside.test":   {"Authorization": "Bearer " + planted},
+			"old.test":      {"Authorization": "Bearer " + planted},
 		}}),
 		authority: b.ours,
-		sandbox:   func(netip.Addr) (string, error) { return first, nil },
-		target:    func(*net.TCPConn) (netip.AddrPort, error) { return netip.MustParseAddrPort(far), nil },
-		allowed:   func(to netip.Addr) bool { return to == netip.MustParseAddr("127.0.0.1") },
+		sandbox: func(from netip.Addr) (string, error) {
+			if from == netip.MustParseAddr("127.0.0.2") {
+				return second, nil
+			}
+			return first, nil
+		},
+		target:  func(*net.TCPConn) (netip.AddrPort, error) { return netip.MustParseAddrPort(far), nil },
+		allowed: func(to netip.Addr) bool { return to == netip.MustParseAddr("127.0.0.1") },
 	}
 	b.proxy.connect = func(ctx context.Context, network, address string) (net.Conn, error) {
 		if address == "inside.test:443" {
@@ -523,6 +545,142 @@ func TestRuleChangesReachOpenConnections(t *testing.T) {
 	expect("a removed rule", end, "cut")
 	expect("a first rule", untouched, "cut")
 	close(next)
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// stuckBench has an upstream that doesn't read what is sent to /stuck, and many such uploads from the first sandbox. The
+// second one is ruled as well.
+func stuckBench(t *testing.T) *bench {
+	const uploads = 20 // More than may have a large answer.
+	end := make(chan struct{})
+	b := newBench(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/stuck" {
+			<-end
+			return
+		}
+		_, _ = io.Copy(w, r.Body)
+	}))
+	t.Cleanup(func() { close(end) })
+	b.proxy.book.replace(second, rules{"api.test": {"Authorization": "Bearer " + planted}})
+
+	var sent atomic.Int64
+	client := b.client(b.ours, false)
+	client.Timeout = 0
+	for range uploads {
+		go func() {
+			response, err := client.Post("https://api.test/stuck", "", readerFunc(func(p []byte) (int, error) {
+				sent.Add(int64(len(p)))
+				return len(p), nil
+			}))
+			if err == nil {
+				response.Body.Close()
+			}
+		}()
+	}
+	late := time.Now().Add(20 * time.Second)
+	for before, still := int64(0), 0; still < 5; {
+		if time.Now().After(late) {
+			t.Fatal("the uploads go on")
+		}
+		time.Sleep(100 * time.Millisecond)
+		if now := sent.Load(); now != before || b.open(first).requests < uploads {
+			before, still = now, 0
+		} else {
+			still++
+		}
+	}
+	return b
+}
+
+func (b *bench) open(sandbox string) load {
+	b.proxy.book.mu.Lock()
+	defer b.proxy.book.mu.Unlock()
+	return b.proxy.book.has(sandbox)
+}
+
+func TestStuckUploadsHoldUpNoOtherConnection(t *testing.T) {
+	b := stuckBench(t)
+	for _, from := range []string{"127.0.0.1", "127.0.0.2"} {
+		for _, http2 := range []bool{false, true} {
+			client := b.client(b.ours, http2)
+			client.Timeout = 5 * time.Second
+			client.Transport.(*http.Transport).DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+				dialer := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(from)}}
+				return dialer.DialContext(ctx, "tcp4", b.address)
+			}
+			response, err := client.Post("https://api.test/", "", strings.NewReader("hello"))
+			if err != nil {
+				t.Errorf("from %s, HTTP/2 %v: %v", from, http2, err)
+				continue
+			}
+			if body, _ := io.ReadAll(response.Body); string(body) != "hello" {
+				t.Errorf("from %s, HTTP/2 %v: %d %q", from, http2, response.StatusCode, body)
+			}
+			response.Body.Close()
+		}
+	}
+}
+
+func TestStuckUploadsEndWithTheirConnection(t *testing.T) {
+	for what, end := range map[string]func(*ruleBook){
+		"a sandbox that sleeps": func(book *ruleBook) { book.drop(first, false) },
+		"a removed key":         func(book *ruleBook) { book.replace(first, rules{}) },
+	} {
+		t.Run(what, func(t *testing.T) {
+			b := stuckBench(t)
+			end(b.proxy.book)
+			for late := time.Now().Add(5 * time.Second); b.open(first) != (load{}) || b.far.Load() != 0; {
+				if time.Now().After(late) {
+					t.Fatalf("%+v is left, and %d connections to the host", b.open(first), b.far.Load())
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
+	}
+}
+
+// A host without HTTP/2 needs a connection for each request at once. Few may stay, because nothing counts them.
+func TestFewUnusedConnectionsStay(t *testing.T) {
+	const requests = 40
+	var here sync.WaitGroup
+	here.Add(requests)
+	b := newBench(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 1 {
+			t.Errorf("the upstream speaks %s", r.Proto)
+		}
+		if r.URL.Path == "/together" {
+			here.Done()
+			here.Wait()
+		}
+	}))
+	client := b.client(b.ours, true)
+	get := func(path string) {
+		response, err := client.Get("https://old.test" + path)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		response.Body.Close()
+	}
+	get("/") // So that all others take the same connection.
+	var all sync.WaitGroup
+	for range requests {
+		all.Go(func() { get("/together") })
+	}
+	all.Wait()
+	// One for small answers and one for large ones.
+	for late := time.Now().Add(5 * time.Second); b.far.Load() > 2; {
+		if time.Now().After(late) {
+			t.Fatalf("%d connections to the host stay", b.far.Load())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if conns := b.open(first).conns; conns != 1 {
+		t.Errorf("the sandbox has %d connections", conns)
+	}
 }
 
 func TestRefusesBadRules(t *testing.T) {

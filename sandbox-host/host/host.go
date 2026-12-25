@@ -544,16 +544,13 @@ func (h *host) restart(b *box, r record) error {
 	if err == nil {
 		return nil
 	}
-	// When the whole server ends, systemd ends the VM after us, and asking it to would never return.
-	p, gone := h.config.place(r.slot), false
-	if !h.closing.Load() {
-		stop := p.stopUnit(context.Background())
-		err, gone = errors.Join(err, stop), stop == nil
-	}
+	p := h.config.place(r.slot)
+	stop := p.stopUnit(context.Background())
+	err = errors.Join(err, stop)
 	if unknown := h.store.setState(r.id, stopped); unknown != nil && !errors.Is(unknown, errDeleted) {
 		h.lost(r.id, errors.Join(err, unknown))
 	}
-	if gone {
+	if stop == nil {
 		// The image it started from is used, and a VM that may still be there reads it.
 		err = errors.Join(err, p.tidy())
 	}
