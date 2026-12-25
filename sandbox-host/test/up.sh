@@ -37,7 +37,10 @@ echo "up took $((($(date +%s%N) - began) / 1000000)) ms"
 check 'the agent reaches a host with a key' 'tunnel 61101' "$(in_slice "$agents" "${key[@]}")"
 check 'a service of the system does not' '' "$(in_slice system.slice "${key[@]}")"
 check 'the agent reaches others as before' 200 "$(systemd-run --quiet --pipe --wait --collect --slice="$agents" curl -s -o /dev/null -w '%{http_code}' https://github.com/)"
-check 'others by IPv6, if there is any' 200 "$(systemd-run --quiet --pipe --wait --collect --slice="$agents" curl -s -o /dev/null -w '%{http_code}' --resolve 'github.com:443:[2001:db8::1]' https://github.com/)"
+# Without a route, the kernel refuses the connection before the firewall sees it.
+if ip -6 route get 2001:db8::1 >/dev/null 2>&1; then
+  check 'others by an IPv6 address where nobody is' 200 "$(systemd-run --quiet --pipe --wait --collect --slice="$agents" curl -s -o /dev/null -w '%{http_code}' --resolve 'github.com:443:[2001:db8::1]' https://github.com/)"
+fi
 if command -v docker >/dev/null; then
   image=curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69
   check 'so does a container' 'tunnel 61101' \
