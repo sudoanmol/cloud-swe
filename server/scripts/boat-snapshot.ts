@@ -8,7 +8,17 @@ import { setTimeout } from 'node:timers/promises';
 
 import { z } from 'zod';
 
-import { ask, erase, labelled, One, pathOf, readIdentity, START, untilReady } from '../src/sandboxes/boat.ts';
+import {
+  ask,
+  erase,
+  labelled,
+  One,
+  pathOf,
+  readIdentity,
+  START,
+  untilReady,
+  WORKSPACE_LABEL,
+} from '../src/sandboxes/boat.ts';
 import { WorkspaceError } from '../src/sandboxes/errors.ts';
 
 const env = z
@@ -79,7 +89,10 @@ async function make() {
   }
 }
 
-for (const left of await labelled(env, LABEL, env.BOAT_SNAPSHOT, limit)) await erase(env, left.id, limit);
+for (const { id, labels } of await labelled(env, LABEL, env.BOAT_SNAPSHOT, limit)) {
+  // Never a chat's, should Boat give the label to what is made from the snapshot.
+  if (!labels[WORKSPACE_LABEL]) await erase(env, id, limit);
+}
 
 const id = await make();
 

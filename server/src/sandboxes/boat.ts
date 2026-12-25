@@ -31,7 +31,7 @@ const CALL_MS = 20_000;
 const TUNNEL_MS = 90_000;
 
 // How a sandbox is found again. The installation is this server's own ID, as at every provider.
-const WORKSPACE_LABEL = 'cloud-swe-workspace';
+export const WORKSPACE_LABEL = 'cloud-swe-workspace';
 const INSTALLATION_LABEL = 'cloud-swe-installation';
 
 function within(signal: AbortSignal, ms: number) {
@@ -283,7 +283,7 @@ async function openTunnel(env: ProviderKeys, sandboxId: string, chat: string | u
 
 /**
  * Waits for a sandbox that Boat starts. `reachable` is called with its address once it has a machine, before it is ready.
- * One that may hold logins of the account is stopped, and this throws `refused`.
+ * One that may hold logins of the account is stopped, and this throws `has_logins`.
  */
 export async function untilReady(
   env: BoatKey,
@@ -318,9 +318,9 @@ export async function untilReady(
     // one of those, so a sandbox that isn't certainly without them is not used, whatever the reason. It may hold a
     // chat's work, so only a caller that knows better deletes it.
     if (box.holdsCreatorLogins !== false) {
-      logEvent('Sandbox with logins stopped', { sandbox: sandboxId, provider: 'boat' }, 'error');
+      logEvent('Sandbox has logins', { sandbox: sandboxId, provider: 'boat' }, 'error');
       await ask(env, 'POST', `${pathOf(sandboxId)}/stop`, within(signal, CALL_MS), {});
-      throw new WorkspaceError('refused');
+      throw new WorkspaceError('has_logins');
     }
 
     return state;

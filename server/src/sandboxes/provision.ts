@@ -285,8 +285,8 @@ export class Provisioner {
 
     if (state === 'running') return undefined;
 
-    // The provider won't have it used. Nobody has worked in it, so the next try makes another one.
-    if (state instanceof WorkspaceError && state.reason === 'refused') await deleteWorkspace(this.env, made);
+    // Nobody has worked in it, so the next try makes another one. If this fails, the sweep deletes it.
+    if (state instanceof WorkspaceError && state.reason === 'has_logins') await deleteWorkspace(this.env, made);
 
     return failure(state instanceof WorkspaceError ? WORKSPACE_API_ERROR[state.reason] : 'sandbox_not_ready');
   }
