@@ -14,8 +14,11 @@ fail() {
 }
 
 [[ -b $device ]] || fail "$device is not a disk."
-# Without -a, wipefs only lists what it finds.
-[[ -z $(wipefs "$device") && $(lsblk -nro NAME "$device" | wc -l) == 1 ]] || fail "$device isn't empty, so it stays as it is. If only an earlier try of this is on it, clear it with: wipefs --all $device"
+# Without -a, wipefs only lists what it finds. Each on a line of its own, because in [[ ]] one that fails could pass for an
+# empty disk.
+found=$(wipefs "$device")
+parts=$(lsblk -nro NAME "$device" | wc -l)
+[[ -z $found && $parts == 1 ]] || fail "$device isn't empty, so it stays as it is. If only an earlier try of this is on it, clear it with: wipefs --all $device"
 key=$(cat)
 [[ ${#key} -ge 32 ]] || fail 'The key for the disk is missing on standard input.'
 # printf is part of the shell, so no other process sees the key.
