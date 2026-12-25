@@ -5,15 +5,7 @@ import type { Env } from '../env.ts';
 import { singleFlight, untilAborted } from '../lib/concurrency.ts';
 import { failure, logEvent, logFault, renderMessage, type Result, success } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
-import {
-  isOwnTrouble,
-  isShortage,
-  madeNothing,
-  type Shortage,
-  shortageOf,
-  WORKSPACE_API_ERROR,
-  WorkspaceError,
-} from './errors.ts';
+import { isOwnTrouble, isShortage, type Shortage, shortageOf, WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
 import {
   canCopy,
   copyWorkspace,
@@ -631,7 +623,7 @@ export class Workspaces {
   /**
    * Makes a sandbox for a new chat with every file of another chat's, which must be awake. `prepare` sets it up before it
    * counts as made. It doesn't wait for room: the chat that asks holds some itself, and several that wait for each other
-   * would never get any. The caller writes the row, or gives it back with `discard`. After any refusal there is certainly
+   * would never get any. The caller writes the row, or gives it back with `discard`. After any refusal this made certainly
    * no copy; `unknown` says that there may be one. A stop throws at once, and what was made by then is given back later.
    */
   async copy(from: Place, to: NewPlace, options: CopyOptions): Promise<WorkspaceEntry | Refusal | 'unknown'> {
@@ -663,14 +655,20 @@ export class Workspaces {
 
     if (!entry || isGone(entry)) return 'expired';
     const { provider } = entry;
+    const place = { id: workspaceId, sessionId, provider };
     const blocked = this.blocked({ id: workspaceId, provider }, true);
 
-    if (blocked) return blocked;
+    if (blocked) {
+      // A try before a restart may have made one, in which nothing runs. If it can't be deleted now, the sweep does it.
+      await this.discard(place);
+
+      return blocked;
+    }
+
     const request = { to: workspaceId, chat: sessionId, installationId: installationId(this.db) };
+    const without = async (why: Refusal) => ((await this.discard(place)) ? why : 'unknown');
     const since = Date.now();
     const lastActiveAt = new Date().toISOString();
-    const place = { id: workspaceId, sessionId, provider };
-    const givenBack = async () => ((await this.discard(place)) ? 'unavailable' : 'unknown');
 
     const made = await tracedWake(
       from.sessionId,
@@ -682,9 +680,10 @@ export class Workspaces {
     this.rooms[provider].heard(workspaceId, made instanceof WorkspaceError ? made : undefined);
 
     if (made instanceof WorkspaceError) {
-      if (isShortage(made.reason)) return made.reason;
+      const why = await without(isShortage(made.reason) ? made.reason : 'unavailable');
 
-      return madeNothing(made) ? 'unavailable' : givenBack();
+      // One may still appear.
+      return made.reason === 'uncertain' ? 'unknown' : why;
     }
 
     const copy = { ...place, sandboxId: made, state: 'running', lastActiveAt } as const;
@@ -695,7 +694,7 @@ export class Workspaces {
       if (!signal.aborted)
         logFault('A copied sandbox could not be set up', error, { chat: sessionId, sandbox: workspaceId });
 
-      return givenBack();
+      return without('unavailable');
     }
 
     logEvent('Sandbox made', {

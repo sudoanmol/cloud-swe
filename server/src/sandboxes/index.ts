@@ -90,18 +90,29 @@ export const canCopy = (provider: WorkspaceProvider) => PROVIDERS[provider].copy
 /** Whether the provider has starts left for what no person asked for. */
 export const hasSpareStart = (provider: WorkspaceProvider) => PROVIDERS[provider].hasSpareStart?.() ?? true;
 
-/** Copies a sandbox, which must be awake, at the provider it was made at, and returns the ID of the copy. */
+/**
+ * Copies a sandbox, which must be awake, at the provider it was made at, and returns the ID of the copy. Boat makes one
+ * after the other, each in up to a minute.
+ */
 export const copyWorkspace = (
   env: ProviderKeys,
   from: Made,
   request: Omit<CopyRequest, 'from'>,
   stopped: AbortSignal,
 ) =>
-  call({ provider: from.provider, id: request.to, sessionId: request.chat }, '2 minutes', (provider, signal) => {
-    if (!provider.copy) throw new WorkspaceError('refused');
+  call(
+    { provider: from.provider, id: request.to, sessionId: request.chat },
+    from.provider === 'boat' ? '10 minutes' : '2 minutes',
+    (provider, signal) => {
+      if (!provider.copy) throw new WorkspaceError('refused');
 
-    return provider.copy(env, { ...request, from: from.sandboxId }, AbortSignal.any([signal, stopped]));
-  });
+      return provider.copy(env, { ...request, from: from.sandboxId }, AbortSignal.any([signal, stopped]));
+    },
+  );
+
+/** Deletes what copies that were cut off left at a provider, besides the sandboxes, which `listSandboxes` has. */
+export const tidyCopies = (env: ProviderKeys, at: WorkspaceProvider, installationId: string) =>
+  call({ provider: at }, '30 seconds', async (provider, signal) => provider.tidy?.(env, installationId, signal));
 
 /** Deletes the copy that was made for a workspace, if there is one. */
 export const deleteCopy = (env: ProviderKeys, copy: Omit<Made, 'sandboxId'> & Pick<WorkspaceEntry, 'id'>) =>

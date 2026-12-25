@@ -15,6 +15,7 @@ import {
   One,
   pathOf,
   readIdentity,
+  save,
   START,
   untilReady,
   WORKSPACE_LABEL,
@@ -32,12 +33,7 @@ const env = z
 
 // Boat says that a save can take minutes. Ours took less than one.
 const SAVE_MS = 10 * 60_000;
-
 const Ran = z.object({ exitCode: z.number().nullable(), stdout: z.string(), stderr: z.string() });
-const Saved = z.object({
-  snapshot: z.object({ status: z.enum(['saving', 'ready', 'failed']), sourceSandboxId: z.string() }),
-});
-
 const program = process.argv[2];
 
 if (!program) throw new Error('Usage: bun scripts/boat-snapshot.ts <cswe-exec>');
@@ -113,18 +109,8 @@ try {
   const { exitCode, stdout, stderr } = Ran.parse(ran);
 
   if (exitCode !== 0) throw new Error(`boat.sh ended with ${exitCode}:\n${stdout}${stderr}`);
-  await ask(env, 'POST', '/saved-snapshots', limit, { sandboxId: id, name: env.BOAT_SNAPSHOT });
-  let status = 'saving';
-
   // After a save that failed, the name may stand for the last good one again, and never for this one.
-  for (const end = Date.now() + SAVE_MS; status === 'saving' && Date.now() < end;) {
-    await setTimeout(2000, undefined, { signal: limit });
-    const { snapshot } = Saved.parse(await ask(env, 'GET', `/saved-snapshots/${env.BOAT_SNAPSHOT}`, limit));
-    // Until the save begins, the name may still be the last one's.
-    if (snapshot.sourceSandboxId === id) status = snapshot.status;
-  }
-
-  if (status !== 'ready') throw new Error(`Boat could not save ${env.BOAT_SNAPSHOT}`);
+  await save(env, id, env.BOAT_SNAPSHOT, AbortSignal.any([limit, AbortSignal.timeout(SAVE_MS)]));
   console.log(`Saved ${env.BOAT_SNAPSHOT}.`);
 } finally {
   await erase(env, id, AbortSignal.timeout(30_000));

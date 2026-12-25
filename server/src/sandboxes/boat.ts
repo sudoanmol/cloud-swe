@@ -11,7 +11,7 @@ import { z } from 'zod';
 
 import { oneAtATime, untilAborted } from '../lib/concurrency.ts';
 import { logEvent } from '../lib/errors.ts';
-import { bringHome } from './boat-copy.ts';
+import { containersOf, removeContainers, removeTraces } from './boat-copy.ts';
 import { madeNothing, WorkspaceError } from './errors.ts';
 import { checked, errorName, guestApi, type Method, query } from './guest.ts';
 import type {
@@ -37,6 +37,8 @@ const SILENT_MS = 15_000;
 // tries for a minute by itself.
 const START_MS = 10 * 60_000;
 const CALL_MS = 20_000;
+/** How long a save may still go on that is only waited for to delete it. Seen: up to 45 seconds. */
+const DROP_MS = 2 * 60_000;
 // A look that hangs must leave time for the next, before a sandbox that starts counts as silent.
 const ANSWER_MS = 5000;
 const TUNNEL_MS = 90_000;
@@ -65,14 +67,14 @@ const Box = z.object({
   createdAt: z.string().nullish(),
   /** When its files were last saved. */
   snapshotCompletedAt: z.string().nullish(),
-  /** When all its files were back after it was last started. They come one by one, also while it already works. */
-  hydratedAt: z.string().nullish(),
   labels: z.record(z.string(), z.string()).default({}),
 });
 
 type Box = z.infer<typeof Box>;
 
 export const One = z.object({ sandbox: Box });
+const SavedAs = z.object({ status: z.enum(['saving', 'ready', 'failed']), sourceSandboxId: z.string() });
+const Names = z.object({ snapshots: z.array(z.object({ name: z.string() })) });
 const Page = z.object({ sandboxes: z.array(Box), pageInfo: z.object({ nextCursor: z.string().nullable() }) });
 const Login = z.object({
   hostKey: z.string().min(1),
@@ -189,17 +191,17 @@ export const pathOf = (sandboxId: string) => {
 const look = async (env: BoatKey, sandboxId: string, signal: AbortSignal) =>
   One.parse(await ask(env, 'GET', pathOf(sandboxId), within(signal, ANSWER_MS))).sandbox;
 
-/** Looks again and again. One look without an answer says nothing of the sandbox, only `SILENT_MS` without any do. */
-function watch(env: BoatKey, sandboxId: string, signal: AbortSignal) {
+/** Looks again and again. One look without an answer says nothing, only `SILENT_MS` without any do. */
+function watch<T>(lookAgain: () => Promise<T>, signal: AbortSignal) {
   let answered = Date.now();
 
-  return async (): Promise<Box> => {
+  return async (): Promise<T> => {
     for (;;) {
       try {
-        const box = await look(env, sandboxId, signal);
+        const seen = await lookAgain();
         answered = Date.now();
 
-        return box;
+        return seen;
       } catch (error) {
         const isGone = error instanceof WorkspaceError && error.reason === 'expired';
         if (isGone || signal.aborted || Date.now() - answered > SILENT_MS) throw error;
@@ -349,7 +351,7 @@ export async function untilReady(
   signal: AbortSignal,
   reachable?: (address: string) => void,
 ) {
-  const next = watch(env, sandboxId, signal);
+  const next = watch(() => look(env, sandboxId, signal), signal);
 
   for (let early = false; ; await setTimeout(LOOK_MS, undefined, { signal })) {
     let box: Box;
@@ -531,70 +533,145 @@ async function wantedOf(env: ProviderKeys, workspaceId: string, installationId: 
 const make = async (env: ProviderKeys, path: string, once: string, wanted: object, signal: AbortSignal) =>
   One.parse(await ask(env, 'POST', path, signal, wanted, { 'Idempotency-Key': once })).sandbox;
 
-/** How often a fork is asked for whose answer got lost, and how long to wait before each next time. */
-const FORK_TRIES = 3;
-const FORK_RETRY_MS = 3000;
+/** A name of our own for a save that a copy is made from. The installation in it is this server's own. */
+const copyNames = (installationId: string) => `cloud-swe-copy-${installationId}-`;
 
-/** Only the answer to a start says how many are left, so of several forks each waits for the answer to the one before. */
-const forks = oneAtATime();
+/** The names that a copy under way still needs. */
+const namesInUse = new Set<string>();
+const savePath = (name: string) => `/saved-snapshots/${name}`;
 
 /**
- * Asks for a fork, and again when it may have been made without an answer: with the same key, Boat gives the one that it
- * made. Only the first answer can say that there is none. Giving up doesn't end this, or nobody would know what to delete.
+ * Saves a sandbox, awake or not, under a name that new ones can start from. Resolves when that is done. What was written
+ * before the call is in it.
  */
-async function askFork(env: ProviderKeys, from: string, to: string, wanted: object) {
-  for (let tries = 1; ; tries += 1) {
+export async function save(env: BoatKey, sandboxId: string, name: string, signal: AbortSignal) {
+  await ask(env, 'POST', '/saved-snapshots', within(signal, CALL_MS), { sandboxId, name });
+
+  const next = watch(async () => {
+    const answer = await ask(env, 'GET', savePath(name), within(signal, ANSWER_MS));
+
+    return z.object({ snapshot: SavedAs }).parse(answer).snapshot;
+  }, signal);
+
+  for (;;) {
+    await setTimeout(LOOK_MS, undefined, { signal });
+    const { status, sourceSandboxId } = await next();
+
+    // Until the save begins, the name may still stand for an earlier one.
+    if (sourceSandboxId !== sandboxId || status === 'saving') continue;
+    if (status === 'failed') throw new WorkspaceError('unavailable');
+
+    return;
+  }
+}
+
+/** Deletes a save. Boat refuses that until the save is done, also of one that nobody waits for any more. */
+async function dropSave(env: BoatKey, name: string) {
+  const signal = AbortSignal.timeout(DROP_MS);
+
+  for (;;) {
     try {
-      return await make(env, `${pathOf(from)}/fork`, to, wanted, AbortSignal.timeout(CALL_MS));
+      return await ask(env, 'DELETE', savePath(name), within(signal, CALL_MS), undefined, {
+        'X-Ascii-Confirm-Delete': name,
+      });
     } catch (error) {
-      if (tries === 1 && error instanceof WorkspaceError && madeNothing(error)) throw error;
-      if (tries === FORK_TRIES) throw new WorkspaceError('unavailable');
-      await setTimeout(FORK_RETRY_MS);
+      if (!(error instanceof BoatError) || error.code !== 'save_in_progress') throw error;
+      await setTimeout(LOOK_MS, undefined, { signal });
+    }
+  }
+}
+
+/** How long a sandbox is asked for whose answer got lost, and how long to wait before each next time. */
+const COPY_ANSWER_MS = 60_000;
+const COPY_RETRY_MS = 3000;
+
+/**
+ * Asks for a sandbox with the files of a save, and again when it may have been made without an answer: with the same key,
+ * Boat gives the one that it made. Only the first answer can say that there is none. Giving up doesn't end this, or nobody
+ * would know what to delete.
+ */
+async function startFrom(env: ProviderKeys, name: string, wanted: object) {
+  const since = Date.now();
+
+  for (let isFirst = true; ; isFirst = false) {
+    try {
+      return await make(env, '/sandboxes', name, { from: name, ...wanted }, AbortSignal.timeout(CALL_MS));
+    } catch (error) {
+      if (isFirst && error instanceof WorkspaceError && madeNothing(error)) throw error;
+      // Boat may still be at work on it.
+      if (Date.now() - since > COPY_ANSWER_MS) throw new WorkspaceError('uncertain');
+      await setTimeout(COPY_RETRY_MS);
     }
   }
 }
 
 /**
- * Makes a sandbox with the files of another one, which must be awake: Boat's fork, and then what has changed in the home
- * folder since the save that the fork is made from.
+ * Copies are made one at a time: the plan pays for a few names only, and just the answer to a start says how many starts
+ * are left.
  */
-async function copy(env: ProviderKeys, { from, to, chat, installationId }: CopyRequest, signal: AbortSignal) {
-  // Asked before the fork, whose save is this one or a newer one.
-  const parent = await look(env, from, signal);
-  // Without `keepFiles` Boat removes what looks like a login of the agent's own, such as one in ~/.npmrc.
-  const wanted = { ...(await wantedOf(env, to, installationId, signal)), keepFiles: true };
+const copying = oneAtATime();
 
-  const fork = await forks('ask', async () => {
-    if (Date.now() < scarceUntil) throw new WorkspaceError('no_starts');
-    signal.throwIfAborted();
+/**
+ * Saves a sandbox under a name of its own, starts another one from that, and deletes the name again. Also returns the
+ * containers that the sandbox had right before the save, and when that was.
+ */
+const saveAndStart = (env: ProviderKeys, { from, installationId }: CopyRequest, wanted: object, signal: AbortSignal) =>
+  copying('copy', async () => {
+    const checkStarts = () => {
+      if (Date.now() < scarceUntil) throw new WorkspaceError('no_starts');
+      signal.throwIfAborted();
+    };
 
-    return askFork(env, from, to, wanted);
+    checkStarts();
+    const name = copyNames(installationId) + crypto.randomUUID().slice(0, 8);
+    namesInUse.add(name);
+
+    try {
+      const looked = Date.now();
+      const containers = await containersOf(open(env, from));
+      await save(env, from, name, signal);
+      checkStarts();
+
+      return { id: (await startFrom(env, name, wanted)).id, containers, looked };
+    } finally {
+      // What was started from it doesn't need it any more. One that stays is deleted by the next sweep.
+      void dropSave(env, name)
+        .catch(() => undefined)
+        .finally(() => namesInUse.delete(name));
+    }
   });
 
+/** Makes a sandbox with the files of another one, which must be awake. */
+async function copy(env: ProviderKeys, request: CopyRequest, signal: AbortSignal) {
+  const { from, to, chat, installationId } = request;
+  // One that an earlier try made is of an older save, and nobody has worked in it.
+  await deleteCopy(env, to, signal);
+  // Without `keepFiles` Boat removes what looks like a login of the agent's own, such as one in ~/.npmrc.
+  const wanted = { ...(await wantedOf(env, to, installationId, signal)), keepFiles: true };
+  const { id, containers, looked } = await saveAndStart(env, request, wanted, signal);
+
   // Whoever waited has given up, and may have looked for it too early.
-  if (signal.aborted) await erase(env, fork.id, AbortSignal.timeout(CALL_MS));
+  if (signal.aborted) await erase(env, id, AbortSignal.timeout(CALL_MS));
   signal.throwIfAborted();
 
-  // After a restart it may be the fork of an earlier try, from before that save.
-  const saved = Math.min(
-    Date.parse(parent.snapshotCompletedAt ?? parent.createdAt ?? ''),
-    Date.parse(fork.createdAt ?? ''),
-  );
-
-  if (!Number.isFinite(saved)) throw new WorkspaceError('invalid_response');
-
   try {
-    if ((await started(env, fork.id, chat, signal)) !== 'running') throw new WorkspaceError('unavailable');
-    // Asked only now: its parent may have been woken a moment ago.
-    const { hydratedAt } = await look(env, from, signal);
-    const restored = hydratedAt ? Date.parse(hydratedAt) : 0;
-    await bringHome(open(env, from), open(env, fork.id, chat), { id: to, saved, restored }, signal);
+    if ((await started(env, id, chat, signal)) !== 'running') throw new WorkspaceError('unavailable');
+    const child = open(env, id, chat);
+    await removeTraces(child, BOAT_RECORDS);
+    // The save may hold one that was made only while it went on. A parent that has just been woken gets all of its own
+    // back then.
+    const later = await containersOf(open(env, from), Date.now() - looked);
+    await removeContainers(child, new Set([...containers, ...later]));
 
-    return fork.id;
+    return id;
   } catch (error) {
-    // Whatever refused something after the fork, the fork is there.
+    // Whatever refused something after the start, the sandbox is there.
     throw error instanceof WorkspaceError && madeNothing(error) ? new WorkspaceError('unavailable') : error;
   }
+}
+
+async function deleteCopy(env: ProviderKeys, workspaceId: string, signal: AbortSignal) {
+  for (const { id } of await labelled(env, WORKSPACE_LABEL, workspaceId, signal)) await remove(env, id, signal);
 }
 
 export const boat: Provider = {
@@ -641,7 +718,7 @@ export const boat: Provider = {
     await ask(env, 'PATCH', pathOf(sandboxId), signal, { ttlSeconds });
   },
   async resume(env, sandboxId, ttlSeconds, signal) {
-    const next = watch(env, sandboxId, signal);
+    const next = watch(() => look(env, sandboxId, signal), signal);
     let box = await next();
     const state = stateOf(box);
 
@@ -680,8 +757,18 @@ export const boat: Provider = {
   },
   delete: remove,
   copy,
-  async deleteCopy(env, workspaceId, signal) {
-    for (const { id } of await labelled(env, WORKSPACE_LABEL, workspaceId, signal)) await remove(env, id, signal);
+  deleteCopy,
+  async tidy(env, installationId, signal) {
+    const prefix = copyNames(installationId);
+    const { snapshots } = Names.parse(
+      await ask(env, 'GET', `/saved-snapshots?${query({ namePrefix: prefix })}`, signal),
+    );
+
+    const left = snapshots.filter(({ name }) => name.startsWith(prefix) && !namesInUse.has(name));
+    const tries = await Promise.allSettled(left.map(({ name }) => dropSave(env, name)));
+    const failed = tries.find((one) => one.status === 'rejected');
+
+    if (failed) throw failed.reason;
   },
   hasSpareStart: () => Date.now() >= scarceUntil,
   open,

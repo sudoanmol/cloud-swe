@@ -3,6 +3,9 @@
 # it, `docker build` steps included. They go under /dev, so no image layer keeps them, and a variable the image or the
 # user set is left alone.
 
+# A copy of a sandbox starts none of its parent's containers (server/src/sandboxes/boat-copy.ts).
+[ ! -e /run/cswe-no-containers ] || exit 1
+
 args=("$@")
 bundle=
 
