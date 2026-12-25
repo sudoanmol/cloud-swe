@@ -7,9 +7,7 @@ import { WorkspaceId } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { sandboxDiskKey } from '../db/vault.ts';
-import { untilAborted } from '../lib/concurrency.ts';
 import { logCallFailed, logFault } from '../lib/errors.ts';
-import { quote } from '../lib/text.ts';
 import { madeNothing, WorkspaceError } from './errors.ts';
 import {
   checkFileSize,
@@ -236,6 +234,9 @@ export const vm: Provider = {
     if ((await state(env, 'POST', sandboxId, signal, '/resume', { workingSeconds: ttlSeconds })) === 'deleted')
       throw new WorkspaceError('expired');
   },
+  async sleep(env, sandboxId, signal) {
+    await state(env, 'POST', sandboxId, signal, '/pause');
+  },
   async delete(env, sandboxId, signal) {
     const response = await call(env, 'DELETE', `/sandboxes/${sandboxId}`, signal);
 
@@ -246,32 +247,10 @@ export const vm: Provider = {
 };
 
 /**
- * Leaves a repository at its last commit, whatever Git was in the middle of. Files that Git ignores stay: installed
- * packages are what makes a copy worth having.
+ * Makes a sandbox with every file of another one, which must be awake, and with nothing of what runs there. One that
+ * can't be made whole is deleted, which uses up its ID; after a refusal the same ID can be asked for again.
  */
-const resetRepository = [
-  // The agent may have deleted it.
-  '[ -d "$repository" ] || exit 0',
-  'cd -- "$repository" && git_dir=$(git rev-parse --absolute-git-dir) || exit 1',
-  // In a linked worktree the branches are in the folder of the main one.
-  'find "$git_dir" "$(git rev-parse --path-format=absolute --git-common-dir)" -name "*.lock" -type f -delete',
-  '[ ! -d "$git_dir/rebase-merge" ] || git rebase --abort || git rebase --quit || exit 1',
-  '[ ! -d "$git_dir/rebase-apply" ] || git rebase --abort || git am --abort || exit 1',
-  'git cherry-pick --quit; git revert --quit',
-  '[ ! -e "$git_dir/BISECT_START" ] || { git reset -q --hard && git bisect reset; } || exit 1',
-  'git reset -q --hard && git clean -fdq',
-].join('\n');
-
-/**
- * Makes a sandbox with the files of another one, which must be awake, and with nothing of what runs there. Uncommitted
- * work in the repositories, given by path, stays behind. One that can't be made whole is deleted, which uses up its ID;
- * after a refusal the same ID can be asked for again.
- */
-async function copySandbox(
-  env: ProviderKeys,
-  { from, to, installationId, chat, repositories }: CopyRequest,
-  signal: AbortSignal,
-) {
+async function copySandbox(env: ProviderKeys, { from, to, installationId, chat }: CopyRequest, signal: AbortSignal) {
   const discard = () =>
     vm
       .delete(env, to, AbortSignal.timeout(30_000))
@@ -294,13 +273,6 @@ async function copySandbox(
     }
 
     if (copied !== 'running') throw new WorkspaceError('unavailable');
-
-    for (const repository of repositories) {
-      const reset = open(env, to).exec(`repository=${quote(repository)}\n${resetRepository}`, 60_000);
-      const { exitCode } = await untilAborted(reset, signal);
-
-      if (exitCode !== 0) throw new WorkspaceError('unavailable');
-    }
   } catch (error) {
     await discard();
     throw error;

@@ -15,9 +15,30 @@ const COPY_TIMEOUT_SECONDS = 1800;
 // What a copy leaves free on the disk.
 const SPARE_KB = 512 * 1024;
 const MADE = 'made';
-const SNAPSHOT = 'The uncommitted work of the agent that made this worktree. Never push this commit.';
+const SNAPSHOT = 'The uncommitted work of the agent that made this branch. Never push this commit.';
 
 type Paths = { clone: string; path: string; branch: string };
+
+/** For a script in a copy of a checkout: no hook of the clone's runs, whatever Git calls them for. */
+export const WITHOUT_HOOKS = 'git() { command git -c core.hooksPath=/dev/null "$@"; }';
+
+/**
+ * Has a subagent's branch, which is checked out, begin with a commit of what its parent had not committed: changed,
+ * staged, deleted and untracked files. So the subagent's own work stays apart from it. The files stay as they are. Sets
+ * `work` to 1 when there was any. The script must end at the first error.
+ */
+export const snapshot = (branch: string) => [
+  'git reset -q',
+  'git add -A',
+  'tree=$(git write-tree)',
+  'work=0',
+  'if [ "$tree" != "$(git rev-parse \'HEAD^{tree}\')" ]; then',
+  '  work=1',
+  `  commit=$(git commit-tree "$tree" -p HEAD -m ${quote(SNAPSHOT)})`,
+  '  git reset -q "$commit"',
+  `  git update-ref ${quote(TAKEN + branch)} "$commit"`,
+  'fi',
+];
 
 const removal = ({ clone, path, branch }: Paths) =>
   `rm -rf ${quote(path)}; cd ${quote(clone)}; git worktree prune; git update-ref -d ${quote(TAKEN + branch)}; git branch -qD ${quote(branch)}`;
@@ -34,8 +55,7 @@ export const worktreeScript = (paths: Paths) => {
   return [
     'set -euo pipefail',
     'exec 2>&1',
-    // No hook of the clone's runs, whatever Git calls them for.
-    'git() { command git -c core.hooksPath=/dev/null "$@"; }',
+    WITHOUT_HOOKS,
     `cd -- ${clone}`,
     "git rev-parse -q --verify HEAD >/dev/null || { echo 'Your clone has no commit yet, which a worktree needs'; exit 1; }",
     `[ ! -e ${path} ] || { echo 'There is a folder of that name already'; exit 1; }`,
@@ -59,16 +79,7 @@ export const worktreeScript = (paths: Paths) => {
     "find . -name pyvenv.cfg -type f -printf '%h\\0' | while IFS= read -r -d '' env; do",
     `  { grep -rlIZF --exclude=.git -- ${clone} "$env" || true; } | xargs -0r sed -i -E ${quote(moved)}`,
     'done',
-    'git reset -q',
-    'git add -A',
-    'tree=$(git write-tree)',
-    'work=0',
-    'if [ "$tree" != "$(git rev-parse \'HEAD^{tree}\')" ]; then',
-    '  work=1',
-    `  commit=$(git commit-tree "$tree" -p HEAD -m ${quote(SNAPSHOT)})`,
-    '  git reset -q "$commit"',
-    `  git update-ref ${quote(TAKEN + paths.branch)} "$commit"`,
-    'fi',
+    ...snapshot(paths.branch),
     'trap - EXIT',
     `echo "${MADE} $work"`,
   ].join('\n');

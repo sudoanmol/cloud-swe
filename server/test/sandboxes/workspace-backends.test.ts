@@ -280,7 +280,7 @@ test('a copy that was refused can be asked for again, and the first failure is t
     installationId: installation,
     chat: SessionId.parse(id),
   };
-  const copy = async () => vm.copy?.(ownEnv, { ...request, repositories: [] }, AbortSignal.timeout(5000));
+  const copy = async () => vm.copy?.(ownEnv, request, AbortSignal.timeout(5000));
   const asked = `POST ${request.from}/copies`;
 
   answers = { [asked]: () => refuses(503, 'no_memory') };

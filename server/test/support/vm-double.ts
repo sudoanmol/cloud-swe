@@ -168,6 +168,12 @@ export function vmDouble() {
 
       if (box.state !== 'running') return refuse(409, 'not_running');
 
+      if (route === 'pause') {
+        box.state = 'stopped';
+
+        return state();
+      }
+
       if (route === 'copies') {
         const copy = Json.parse(JSON.parse(body));
         const to = String(copy.id);

@@ -8,6 +8,7 @@ import {
 } from '@cloud-swe/protocol';
 
 import { configuredModel, fitsModel, nearestEffort } from '../account/models.ts';
+import { readCommand } from '../commands/records.ts';
 import { type StateDb, sameRequest } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { hasEnvironment } from '../environments/environments.ts';
@@ -16,9 +17,16 @@ import { type Base, saveBundle, startInCopy } from '../git/handover.ts';
 import { subagentBranch } from '../git/repos.ts';
 import { Inputs } from '../harness/inputs.ts';
 import { taskFrom } from '../harness/said.ts';
-import { SessionStore, type StoredRepos, SUBAGENT, WORKER, type Worktree } from '../harness/session-store.ts';
+import {
+  SessionStore,
+  type StoredRepo,
+  type StoredRepos,
+  SUBAGENT,
+  WORKER,
+  type Worktree,
+} from '../harness/session-store.ts';
 import { Transcript } from '../harness/store.ts';
-import { adopt, allowSubagent, type Delegated, type NewTask, send, silenced } from '../harness/threads.ts';
+import { adopt, allowSubagent, type Delegated, type NewTask, send, silenced, worktreeOf } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
 import { deterministicUuid } from '../lib/ids.ts';
@@ -136,8 +144,8 @@ export function setUpSession(
 }
 
 /**
- * What a new subagent finds: the worktree it works in, or the commit it starts from, and its sandbox when that is a copy
- * of its parent's.
+ * What a new subagent finds: the worktree it works in, or what its base repository begins with, and its sandbox when that
+ * is a copy of its parent's.
  */
 type Ground = { worktree?: Worktree; base?: Base; copy?: WorkspaceEntry };
 
@@ -154,33 +162,50 @@ const idsOf = (parent: string, operationId: string) => ({
   workspaceId: WorkspaceId.parse(deterministicUuid(`copy:${parent}:${operationId}`)),
 });
 
+/** There certainly is no sandbox for a subagent, and why, in words for its parent. */
+class NoSandbox extends Error {
+  override readonly name = 'NoSandbox';
+}
+
+const isCloned = ({ cloning }: StoredRepo) => cloning === undefined;
+
 /**
- * Copies the parent's sandbox for a subagent, on a branch of its own. Undefined where no copy can be made: Git can't clean
- * the repositories, say, or a stop of the server deleted the one an earlier try of the call made, whose ID is spent.
+ * Copies the parent's sandbox for a subagent, with every file as it is and the base repository, whose clone is at `path`,
+ * on a branch of its own. Throws `NoSandbox`, or another error when nobody knows whether there is one now.
  */
 async function copyFor(
-  workspaces: Services['workspaces'],
+  { workspaces }: Services,
   above: SessionStore,
   { operationId, title, asking: { signal } }: NewTask,
-  base: Base,
-): Promise<Result<WorkspaceEntry> | undefined> {
+  path: string,
+): Promise<Required<Pick<Ground, 'base' | 'copy'>>> {
   const from = { sessionId: above.id, workspaceId: above.requireSession().workspace.id };
-
-  if (!workspaces.copiesAt(from.workspaceId)) return undefined;
   const ids = idsOf(above.id, operationId);
+  const others = above.repos().repos.flatMap((repo) => (isCloned(repo) && repo.path !== path ? [repo.path] : []));
+  const branch = subagentBranch(title, ids.sessionId);
+  let base: Base | undefined;
+  let why = 'a copy of yours could not be made';
+
+  // It must be awake to be copied.
+  await workspaces.binding(from.sessionId, from.workspaceId, signal);
 
   const copy = await workspaces.copy(from, ids, {
-    repositories: above.repos().repos.map(({ path }) => path),
-    prepare: (sandbox) => startInCopy(sandbox, base, subagentBranch(title, ids.sessionId)),
+    prepare: async (sandbox) => {
+      base = await startInCopy(sandbox, { path, others, branch }).catch((error: unknown) => {
+        if (error instanceof Error) why = error.message;
+        throw error;
+      });
+    },
     signal,
   });
 
-  if (typeof copy !== 'string') return success(copy);
-  // A new sandbox wouldn't have any either.
-  if (copy === 'no_room') return failure('sandbox_no_room');
+  if (typeof copy !== 'string' && base) return { base, copy };
   signal.throwIfAborted();
 
-  return undefined;
+  if (copy === 'unknown')
+    throw new Error("Nobody knows whether the subagent's sandbox was made, so it was not started. Try again later");
+
+  throw new NoSandbox(copy === 'no_room' ? 'the sandbox server has no memory for one now' : why);
 }
 
 /** Throws when the agent may not make this subagent now. */
@@ -214,13 +239,11 @@ function groundRepos(above: SessionStore, { request, sessionId }: SessionCreatio
   const { base, copy } = ground;
   const { baseUrl, repos } = above.repos();
   const branch = subagentBranch(title, sessionId);
-  const start = { branch, commit: base?.commit, isPartial: base?.isPartial ?? false };
+  const start = { branch, commit: base?.commit, isPartial: base?.isPartial ?? false, hasSnapshot: base?.hasSnapshot };
 
   if (!copy) return initialRepos(request.repo, start);
 
-  const found = repos
-    .filter(({ cloning }) => cloning === undefined)
-    .map(({ url, path }) => ({ url, path, ...(url === baseUrl && { start }) }));
+  const found = repos.filter(isCloned).map(({ url, path }) => ({ url, path, ...(url === baseUrl && { start }) }));
 
   return { baseUrl, repos: found };
 }
@@ -252,45 +275,48 @@ function writeSubagent({ db, env }: Services, above: SessionStore, task: NewTask
 
   if (base?.bundle) saveBundle(db, id, base.bundle);
   adopt(db, id, parent, hasOwnSandbox ? WORKER : SUBAGENT);
-  send(db, { operationId, from: parent, to: id, mode: 'followUp', said: taskFrom(db, parent, task), call });
+  send(db, {
+    operationId,
+    from: parent,
+    to: id,
+    mode: 'followUp',
+    said: taskFrom(db, parent, { ...task, isCopy: copy !== undefined }),
+    call,
+  });
 
   return created;
 }
 
-/**
- * Makes a subagent of `parent` with its task, or finds the one its operation ID already made. It is a session like any
- * other, and works in its parent's sandbox. With one of its own it falls under the same cap as a person's chat: a copy
- * of its parent's where its provider makes copies, and else a new one with a clone. `packBase` gives the commits it
- * starts from then.
- */
-export async function createSubagent(
+/** What a subagent with a sandbox of its own finds there. Throws `NoSandbox` when there certainly can be none now. */
+async function ownGround(
   services: Services,
-  parent: string,
+  above: SessionStore,
   task: NewTask,
-  { packBase, makeWorktree, dropWorktree }: Prepare,
+  { packBase }: Pick<Prepare, 'packBase'>,
+): Promise<Ground> {
+  const { db, env, workspaces } = services;
+  const { baseUrl, repos } = above.repos();
+  const clone = repos.find((repo) => repo.url === baseUrl && isCloned(repo));
+  const copiesAt = clone && workspaces.copiesAt(above.requireSession().workspace.id);
+
+  if (copiesAt) return copyFor(services, above, task, clone.path);
+
+  // Before the parent's sandbox is woken for it. The admission looks again.
+  if (await workspaces.admit(() => atCapacity(db, env, env.WORKSPACE_BACKEND)))
+    throw new NoSandbox(`no more than ${env.MAX_SANDBOXES} sandboxes may run at once`);
+
+  return { base: await packBase() };
+}
+
+/** Writes a subagent whose place is ready, and starts it. Gives the place back when there can be no subagent. */
+async function begin(
+  services: Services,
+  above: SessionStore,
+  task: NewTask,
+  ground: Ground,
+  { dropWorktree }: Pick<Prepare, 'dropWorktree'>,
 ): Promise<Result<Delegated>> {
-  const { db, env, workspaces, sessions } = services;
-  const above = new SessionStore(db, parent);
-  const made = readCreation(db, task.operationId);
-
-  // The call runs again. What the subagent was made with may have changed since.
-  if (made) return made.deleted ? failure('session_not_found') : launch(db, sessions, made.creation);
-  allow(above, task);
-  const ground: Ground = task.hasWorktree ? { worktree: await makeWorktree() } : {};
-
-  if (task.hasOwnSandbox) {
-    const provider = workspaces.copiesAt(above.requireSession().workspace.id) ?? env.WORKSPACE_BACKEND;
-
-    // Before the parent's sandbox is woken for it. The admission below looks again.
-    if (await workspaces.admit(() => atCapacity(db, env, provider)))
-      return failure('sandbox_limit_reached', { limit: env.MAX_SANDBOXES });
-    ground.base = await packBase();
-    const copied = ground.base && (await copyFor(workspaces, above, task, ground.base));
-
-    if (copied && !copied.ok) return copied;
-    ground.copy = copied?.value;
-  }
-
+  const { db, workspaces, sessions } = services;
   const { copy, worktree } = ground;
   let admitted: Result<Admitted> | undefined;
 
@@ -303,6 +329,66 @@ export async function createSubagent(
   }
 
   return admitted.ok ? launch(db, sessions, admitted.value.creation) : admitted;
+}
+
+/** What a parent is told of a subagent that works in a worktree because there was no sandbox for it. */
+const insteadOf = (why?: string) =>
+  `It works in a worktree in your sandbox, because no sandbox of its own could be started${why ? `: ${why}` : ''}.`;
+
+/**
+ * Makes a subagent of `parent` with its task, or finds the one its operation ID already made. It is a session like any
+ * other, and works in its parent's sandbox or in one of its own: a copy of its parent's where its provider makes copies,
+ * and else a new one with a clone, under the same cap as a person's chat. When there certainly is no sandbox for it, it
+ * works in a worktree in its parent's.
+ */
+export async function createSubagent(
+  services: Services,
+  parent: string,
+  task: NewTask,
+  prepare: Prepare,
+): Promise<Result<Delegated>> {
+  const { db, sessions } = services;
+  const above = new SessionStore(db, parent);
+  const made = readCreation(db, task.operationId);
+
+  // The call runs again. What the subagent was made with may have changed since.
+  if (made?.deleted) return failure('session_not_found');
+
+  if (made) {
+    const again = await launch(db, sessions, made.creation);
+    const isInstead = task.hasOwnSandbox && worktreeOf(db, made.creation.sessionId) !== null;
+
+    return again.ok && isInstead ? success({ ...again.value, instead: insteadOf() }) : again;
+  }
+
+  allow(above, task);
+  let why: string | undefined;
+
+  // A command of the call is the copy of its worktree: before a restart it had found that there is no sandbox.
+  if (task.hasOwnSandbox && !readCommand(above, task.asking.ref)) {
+    try {
+      return await begin(services, above, task, await ownGround(services, above, task, prepare), prepare);
+    } catch (error) {
+      if (!(error instanceof NoSandbox)) throw error;
+      why = error.message;
+    }
+  }
+
+  if (!task.hasOwnSandbox && !task.hasWorktree) return begin(services, above, task, {}, prepare);
+  const beside = { ...task, hasOwnSandbox: false, hasWorktree: true };
+
+  try {
+    allow(above, beside);
+    const begun = await begin(services, above, beside, { worktree: await prepare.makeWorktree() }, prepare);
+
+    return begun.ok && task.hasOwnSandbox ? success({ ...begun.value, instead: insteadOf(why) }) : begun;
+  } catch (error) {
+    if (!why || !(error instanceof Error) || task.asking.signal.aborted) throw error;
+
+    throw new Error(`No sandbox could be started for it: ${why}. Nor can it work in yours. ${error.message}`, {
+      cause: error,
+    });
+  }
 }
 
 /** Sees to it that a subagent has its sandbox and its task. */

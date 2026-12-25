@@ -91,7 +91,6 @@ async function answer(request: IncomingMessage, response: ServerResponse) {
     return;
   }
 
-  // `stop` is for test control; the server only renews, resumes and deletes.
   const ttl = action ? DockerTtl.partial().parse(await requestJson(request)).ttlSeconds : undefined;
 
   if (request.method === 'POST' && action === 'stop') boxes.stop(id.data);

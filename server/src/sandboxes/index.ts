@@ -101,6 +101,9 @@ export const renewWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number
 export const resumeWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number) =>
   call(made, '30 seconds', (provider, signal) => provider.resume(env, made.sandboxId, ttlSeconds, signal));
 
+export const sleepWorkspace = (env: ProviderKeys, made: Made) =>
+  call(made, '3 minutes', (provider, signal) => provider.sleep(env, made.sandboxId, signal));
+
 export const deleteWorkspace = (env: ProviderKeys, made: Made) =>
   call(made, '30 seconds', (provider, signal) => provider.delete(env, made.sandboxId, signal));
 

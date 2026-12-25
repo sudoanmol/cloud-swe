@@ -5,7 +5,7 @@ import type { Env } from '../env.ts';
 import { singleFlight, untilAborted } from '../lib/concurrency.ts';
 import { logEvent, logFault, renderMessage, type Result, success } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
-import { WorkspaceError } from './errors.ts';
+import { madeNothing, WorkspaceError } from './errors.ts';
 import {
   canCopy,
   copyWorkspace,
@@ -15,6 +15,7 @@ import {
   renewWorkspace,
   resumeWorkspace,
   type Sandbox,
+  sleepWorkspace,
   waitForWorkspace,
 } from './index.ts';
 import type { WorkspaceState as State } from './provider.ts';
@@ -509,31 +510,34 @@ export class Workspaces {
   }
 
   /**
-   * Makes a sandbox for a new chat from another chat's, which must be awake, with the repositories at their last commit.
-   * `prepare` sets it up before it counts as made. It doesn't wait for room: the chat that asks holds some itself, and
-   * several that wait for each other would never get any. The caller writes the row, or gives it back with `discard`.
+   * Makes a sandbox for a new chat with every file of another chat's, which must be awake. `prepare` sets it up before it
+   * counts as made. It doesn't wait for room: the chat that asks holds some itself, and several that wait for each other
+   * would never get any. The caller writes the row, or gives it back with `discard`. After any refusal there is certainly
+   * no copy; `unknown` says that there may be one.
    */
   async copy(
     from: Place,
     { sessionId, workspaceId }: Pick<SessionCreation, 'sessionId' | 'workspaceId'>,
-    {
-      repositories,
-      prepare,
-      signal,
-    }: { repositories: string[]; prepare: (sandbox: Sandbox) => Promise<void>; signal: AbortSignal },
-  ): Promise<WorkspaceEntry | Refusal> {
+    { prepare, signal }: { prepare: (sandbox: Sandbox) => Promise<void>; signal: AbortSignal },
+  ): Promise<WorkspaceEntry | Refusal | 'unknown'> {
     const { entry } = this.owned(from.sessionId, from.workspaceId);
 
     if (!entry || isGone(entry)) return 'expired';
     if (!this.room.mayAsk(workspaceId)) return 'no_room';
     const { provider } = entry;
-    const request = {
-      to: workspaceId,
-      chat: sessionId,
-      installationId: installationId(this.db),
-      repositories,
-    };
+    const request = { to: workspaceId, chat: sessionId, installationId: installationId(this.db) };
     const since = Date.now();
+    const lastActiveAt = new Date().toISOString();
+    const copy = {
+      id: workspaceId,
+      sessionId,
+      provider,
+      sandboxId: workspaceId,
+      state: 'running',
+      lastActiveAt,
+    } as const;
+    // The provider remembers the ID of one it deleted, so a late copy doesn't come after this.
+    const givenBack = async () => ((await this.discard(copy)) ? 'unavailable' : 'unknown');
 
     const failed = await tracedWake(
       from.sessionId,
@@ -542,25 +546,16 @@ export class Workspaces {
       (error) => error?.reason,
     );
 
-    if (failed) return failed.reason === 'no_room' ? 'no_room' : 'unavailable';
-
-    const copy: WorkspaceEntry = {
-      id: workspaceId,
-      sessionId,
-      provider,
-      sandboxId: workspaceId,
-      state: 'running',
-      lastActiveAt: new Date().toISOString(),
-    };
+    if (failed?.reason === 'no_room') return 'no_room';
+    if (failed) return madeNothing(failed) ? 'unavailable' : givenBack();
 
     try {
       await untilAborted(prepare(openSandbox(this.env, copy)), signal);
     } catch (error) {
       if (!signal.aborted)
         logFault('A copied sandbox could not be set up', error, { chat: sessionId, sandbox: workspaceId });
-      await this.discard(copy);
 
-      return 'unavailable';
+      return givenBack();
     }
 
     logEvent('Sandbox made', {
@@ -574,21 +569,30 @@ export class Workspaces {
     return copy;
   }
 
-  /** Deletes a copy that got no row. The sweep deletes one this can't reach. */
-  async discard(copy: WorkspaceEntry): Promise<void> {
-    await deleteWorkspace(this.env, copy);
+  /** Deletes a copy that got no row, and returns whether it is gone. The sweep deletes one this can't reach. */
+  async discard(copy: WorkspaceEntry): Promise<boolean> {
+    return !((await deleteWorkspace(this.env, copy)) instanceof WorkspaceError);
+  }
+
+  /** Puts a running sandbox to sleep that nobody needs now. If that fails, its deadline does it later. */
+  async sleep(sessionId: string, workspaceId: string): Promise<void> {
+    const { entry } = this.owned(sessionId, workspaceId);
+
+    if (entry?.state !== 'running' || this.resuming.has(entry.id)) return;
+    if (!((await sleepWorkspace(this.env, entry)) instanceof WorkspaceError)) await this.inspect(entry);
   }
 
   /**
    * One keep-alive step. `active` pushes the auto-stop deadline out and counts as activity. `finished` shortens it
-   * to the idle TTL so the sandbox stops soon after the run and frees its slot.
+   * to the idle TTL so the sandbox stops soon after the run and frees its slot, and `spent` to the shorter one of a
+   * sandbox that probably nobody needs again.
    * Returns the live state when the sandbox turns out to be stopped or deleted; any other failure throws for retry.
    * E2B pauses a sandbox at its plan's limit even mid-run, keeping its processes, so an active run resumes it instead
    * of renewing it. One seen stopped gave its slot up, so it comes back as any resume does, within the cap; a full cap
    * is a failure, and the next tick tries again. A first sandbox without a row reads `starting`: it has its own deadline
    * once it is made, and a tick never tries again to make one.
    */
-  async keepAlive(sessionId: string, workspaceId: string, mode: 'active' | 'finished'): Promise<State> {
+  async keepAlive(sessionId: string, workspaceId: string, mode: 'active' | 'finished' | 'spent'): Promise<State> {
     const { entry } = this.owned(sessionId, workspaceId);
 
     if (!entry || this.provisioner.isMaking(workspaceId)) return 'starting';
@@ -607,7 +611,11 @@ export class Workspaces {
 
     const failed = active
       ? await this.resumeAtProvider(entry)
-      : await renewWorkspace(this.env, entry, sandboxTtls(this.env, entry.provider).idle);
+      : await renewWorkspace(
+          this.env,
+          entry,
+          sandboxTtls(this.env, entry.provider)[mode === 'spent' ? 'spent' : 'idle'],
+        );
 
     if (failed) {
       const live = await this.inspect(entry);
