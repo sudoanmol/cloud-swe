@@ -72,7 +72,7 @@ jobs:
           truncate -s 60G "$RUNNER_TEMP/disk"
           disk=$(sudo losetup --find --show "$RUNNER_TEMP/disk")
           sudo install -d -m 700 /etc/cswe
-          echo 'OPTIONS="-memory-mb 2048 -count-mb 2048 -cpus 2 -any-kernel"' | sudo tee /etc/cswe/host.env
+          printf '%s\n' 'OPTIONS="-memory-mb 2048 -count-mb 2048 -cpus 2 -any-kernel"' 'LOOP_DISK=yes' | sudo tee /etc/cswe/host.env
           # The installer goes to another machine over SSH. Here that machine is this one.
           mkdir "$RUNNER_TEMP/bin"
           printf '#!/bin/sh\n[ "$1" = -n ] && shift\nshift\nexec bash -c "$*"\n' >"$RUNNER_TEMP/bin/ssh"
