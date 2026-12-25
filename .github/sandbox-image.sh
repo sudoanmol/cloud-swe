@@ -8,6 +8,9 @@
 # The archive holds the image and the certificate authority built into it, with its private key. The repo's caches can be
 # read by anyone who opens a pull request, which is safe: that authority is made on a throwaway runner, and only the VMs of
 # such runs trust it. Never pack a server that holds anybody's sandboxes.
+#
+# A saved image is never replaced. To throw a bad one away, take its key from the job's log:
+#   gh cache delete <key> --ref refs/pull/<number>/merge   (or --ref refs/heads/main)
 set -euo pipefail
 
 data=/srv/cswe
