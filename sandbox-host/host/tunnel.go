@@ -60,8 +60,6 @@ const (
 	firstPort, ports = 61_100, 4_000
 
 	setupTime = 20 * time.Second
-	// How long a tunnel may be down before it is given up.
-	patience = 3 * time.Minute
 )
 
 var (
@@ -106,7 +104,7 @@ func (s *tunnels) keep(t *tunnel) {
 			slog.Warn("tunnel", "sandbox", t.id, "state", "down", "reason", err)
 			said = err
 		}
-		if time.Since(lastUp) > patience || err == errStuck {
+		if time.Since(lastUp) > s.patience || err == errStuck {
 			slog.Warn("tunnel", "sandbox", t.id, "state", "given up", "reason", err)
 			return
 		}
@@ -211,7 +209,7 @@ func (s *tunnels) connect(t *tunnel, limit time.Duration) (wasUp bool, err error
 		select {
 		case <-broken:
 			return true, errLost
-		case <-time.After(5 * time.Second):
+		case <-time.After(s.asks):
 		}
 		answered := make(chan struct{})
 		go func() {
@@ -222,7 +220,7 @@ func (s *tunnels) connect(t *tunnel, limit time.Duration) (wasUp bool, err error
 		select {
 		case <-answered:
 		case <-broken:
-		case <-time.After(10 * time.Second):
+		case <-time.After(s.silence):
 			return true, errLost
 		}
 	}
@@ -260,6 +258,9 @@ func (t *tunnel) begin(client *line) error {
 }
 
 // tell gives the sandbox the port and the hosts, and returns once it goes by them. The caller holds telling.
+//
+// They are sent only when the sandbox's program is next in line to pass them on. So one that is slow, and still runs when
+// the next tunnel is there, never has the last one's to pass on after it.
 func (t *tunnel) tell(client *line) error {
 	defer time.AfterFunc(setupTime, func() { client.Close() }).Stop()
 	t.mu.Lock()
@@ -285,13 +286,24 @@ func (t *tunnel) tell(client *line) error {
 		}
 		well <- bytes.Equal(status, make([]byte, 4))
 	}()
-	if ok, err := channel.SendRequest("exec", true, ssh.Marshal(struct{ Command string }{upCommand})); !ok || err != nil {
+	if _, err := channel.SendRequest("exec", false, ssh.Marshal(struct{ Command string }{upCommand})); err != nil {
 		return errSetup
+	}
+	// The files that its shell reads first may print something too.
+	said := client.in.reader(channel)
+	for lines := bufio.NewScanner(said); ; {
+		if !lines.Scan() {
+			return errSetup
+		}
+		if lines.Text() == "ready" {
+			break
+		}
 	}
 	if _, err := channel.Write(append(line, '\n')); err != nil {
 		return errSetup
 	}
 	_ = channel.CloseWrite()
+	go func() { _, _ = io.Copy(io.Discard, said) }()
 	if !<-well {
 		return errSetup
 	}

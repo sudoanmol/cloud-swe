@@ -19,10 +19,10 @@ import (
 )
 
 // What one sandbox may have open through its tunnel, and all of them together. An open request takes what it takes for a VM
-// (rules.go), with 1 MB of its body, which makes 0.9 GB in all. What waits in the SSH library (unread.go) takes 0.7 GB.
+// (rules.go), with 1 MB of its body, which makes 1 GB in all. What waits in the SSH library (unread.go) takes 0.7 GB.
 var (
-	tunnelMost    = load{conns: 100, requests: 100, large: 8}
-	tunnelMostAll = load{conns: 400, requests: 400, large: 32}
+	tunnelMost    = load{conns: 300, requests: 100, large: 8}
+	tunnelMostAll = load{conns: 1200, requests: 400, large: 32}
 )
 
 const mostUnread = 512 << 20
@@ -36,6 +36,9 @@ type tunnels struct {
 	// The authority's certificate, for the image that sandboxes start from.
 	certificate string
 	routes      *http.ServeMux
+	// How often a tunnel that is up is asked whether it is alive, how long it has to answer, and how long one may be down
+	// before it is given up.
+	asks, silence, patience time.Duration
 
 	mu  sync.Mutex
 	all map[string]*tunnel
@@ -96,7 +99,7 @@ func newTunnels(x *proxy, key ssh.Signer, certificate string) *tunnels {
 	x.book.most, x.book.mostAll = tunnelMost, tunnelMostAll
 	// A sandbox is some way off. At 25 ms, 256 KB gave a sixth of the speed.
 	x.window = 1 << 20
-	s := &tunnels{proxy: x, unread: &unread{most: mostUnread, by: map[*incoming]int64{}}, key: key, certificate: certificate, routes: http.NewServeMux(), all: map[string]*tunnel{}}
+	s := &tunnels{proxy: x, unread: &unread{most: mostUnread, by: map[*incoming]int64{}}, key: key, certificate: certificate, routes: http.NewServeMux(), all: map[string]*tunnel{}, asks: 5 * time.Second, silence: 10 * time.Second, patience: 3 * time.Minute}
 	handle(s.routes, "GET /v1/identity", s.identity)
 	s.handle("PUT /v1/sandboxes/{id}/early", s.early)
 	s.handle("PUT /v1/sandboxes/{id}", s.open)
