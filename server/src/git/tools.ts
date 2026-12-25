@@ -65,7 +65,7 @@ export function repoTools(host: ToolHost): Tool[] {
       }
 
       /** Ends this call's claim on the repository; a clone known not to have happened takes its registration back. */
-      const settle = (cloned: boolean) => settleRepo(host.store, url, callKey(call.ref), cloned);
+      const settle = (cloned: boolean) => settleRepo(host.store, target, callKey(call.ref), cloned);
 
       // A replay reattaches to the command it saved, with that command's own script and directory: it prepares nothing
       // again, so an outage now can't take back a clone that already ran, and a co-author who has since changed can't

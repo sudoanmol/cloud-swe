@@ -37,24 +37,31 @@ test('a failed clone takes back only the registration its own call made, also wh
 
   registerRepo(store, url, 'one', '1');
   registerRepo(store, url, 'one', '2');
-  settleRepo(store, url, '2', false);
+  settleRepo(store, { url, path: 'one' }, '2', false);
   assert.deepEqual(urls(), [url], 'another call registered it');
 
   registerRepo(store, url, 'one', '1');
-  settleRepo(store, url, '1', false);
+  settleRepo(store, { url, path: 'one' }, '1', false);
   assert.deepEqual(urls(), [], 'the replay still knows the registration is its own');
 
   registerRepo(store, url, 'one', '3');
-  settleRepo(store, url, '3', true);
-  settleRepo(store, url, '3', false);
+  settleRepo(store, { url, path: 'one' }, '3', true);
+  settleRepo(store, { url, path: 'one' }, '3', false);
   assert.deepEqual(store.repos(), baseRepo(url, 'one'), 'a finished clone stays');
 
   const other = 'https://github.com/octo/two';
   registerRepo(store, other, 'two', '4');
   registerRepo(store, other, 'two', '5');
-  settleRepo(store, other, '5', true);
-  settleRepo(store, other, '4', false);
+  settleRepo(store, { url: other, path: 'two' }, '5', true);
+  settleRepo(store, { url: other, path: 'two' }, '4', false);
   assert.deepEqual(urls(), [url, other], 'also when another call finished it first');
+
+  const last = 'https://github.com/octo/three';
+  registerRepo(store, last, 'three', '6');
+  registerRepo(store, last, 'three', '7');
+  settleRepo(store, { url: last, path: 'three' }, '6', false);
+  settleRepo(store, { url: last, path: 'three' }, '7', true);
+  assert.deepEqual(urls(), [url, other, last], 'and when the call that registered it failed before');
 });
 
 test('when the base repository fails to clone, the next one becomes the base', () => {
@@ -65,8 +72,8 @@ test('when the base repository fails to clone, the next one becomes the base', (
   // Two clones asked for at once, the first of which fails.
   registerRepo(store, one, 'one', '1');
   registerRepo(store, two, 'two', '2');
-  settleRepo(store, one, '1', false);
-  settleRepo(store, two, '2', true);
+  settleRepo(store, { url: one, path: 'one' }, '1', false);
+  settleRepo(store, { url: two, path: 'two' }, '2', true);
   assert.deepEqual(store.repos(), baseRepo(two, 'two'));
 });
 
