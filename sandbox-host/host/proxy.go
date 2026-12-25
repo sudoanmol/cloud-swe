@@ -30,10 +30,13 @@ const proxyPort = 8443
 const maxHeaders = 64 << 10
 
 // A proxy joins a sandbox's HTTPS connections to where they were going, unread. Only for a host that has a rule does it
-// answer itself, set the rule's headers and send the request on.
+// answer itself, set the rule's headers and send the request on. Those of a VM come from the firewall (serve), those of
+// a sandbox elsewhere through its tunnel (tunnel.go).
 type proxy struct {
 	book      *ruleBook
 	authority *authority
+	// How much of a request's body it holds, for each connection. Go's own limit is 1 MB.
+	window int
 	// The sandbox that has an address, or an error for an address that nobody has.
 	sandbox func(netip.Addr) (string, error)
 	// Where a connection was going before the firewall turned it here.
@@ -48,11 +51,17 @@ type proxy struct {
 
 var errRefused = errors.New("the address isn't on the public internet")
 
-// serve handles connections until the listener closes.
-func (x *proxy) serve(listener net.Listener, roots *x509.CertPool) error {
+// start makes the proxy ready for take.
+func (x *proxy) start(roots *x509.CertPool) *http.Server {
 	x.ruled = make(chan net.Conn)
 	web := x.server(roots)
-	go func() { _ = web.ServeTLS(queue{x.ruled, listener.Addr()}, "", "") }()
+	go func() { _ = web.ServeTLS(queue(x.ruled), "", "") }()
+	return web
+}
+
+// serve handles the connections of VMs until the listener closes.
+func (x *proxy) serve(listener net.Listener, roots *x509.CertPool) error {
+	web := x.start(roots)
 	for {
 		conn, err := listener.Accept()
 		if errors.Is(err, net.ErrClosed) {
@@ -68,27 +77,38 @@ func (x *proxy) serve(listener net.Listener, roots *x509.CertPool) error {
 }
 
 // A queue hands connections that came some other way to a server.
-type queue struct {
-	conns   chan net.Conn
-	address net.Addr
-}
+type queue chan net.Conn
 
-func (q queue) Accept() (net.Conn, error) { return <-q.conns, nil }
-func (q queue) Close() error              { return nil }
-func (q queue) Addr() net.Addr            { return q.address }
+func (q queue) Accept() (net.Conn, error) { return <-q, nil }
+func (queue) Close() error                { return nil }
+func (queue) Addr() net.Addr              { return &net.TCPAddr{} }
+
+// take handles a connection of this sandbox when its host has a rule. Otherwise it gives the connection back, as if
+// nothing was read. It returns nil when there is nothing left to do. What it does for the connection ends with ctx.
+func (x *proxy) take(ctx context.Context, id string, conn net.Conn) *sandboxConn {
+	if !x.book.arrive(id) {
+		conn.Close()
+		return nil
+	}
+	host, whole := peek(conn)
+	open, end := context.WithCancel(ctx)
+	s := &sandboxConn{Conn: whole, book: x.book, id: id, host: host, open: open, end: end}
+	if x.book.open(id, host, s) {
+		x.ruled <- s
+		return nil
+	}
+	return s
+}
 
 func (x *proxy) route(conn *net.TCPConn) {
 	from := conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr().Unmap()
 	id, err := x.sandbox(from)
-	if err != nil || !x.book.arrive(id) {
+	if err != nil {
 		conn.Close()
 		return
 	}
-	host, whole := peek(conn)
-	open, end := context.WithCancel(context.Background())
-	s := &sandboxConn{Conn: whole, tcp: conn, book: x.book, id: id, host: host, open: open, end: end}
-	if x.book.open(id, host, s) {
-		x.ruled <- s
+	s := x.take(context.Background(), id, conn)
+	if s == nil {
 		return
 	}
 	defer s.Close()
@@ -122,7 +142,6 @@ func (x *proxy) route(conn *net.TCPConn) {
 // A sandboxConn is a connection from a sandbox, known to the rule book until it closes.
 type sandboxConn struct {
 	net.Conn
-	tcp      *net.TCPConn
 	book     *ruleBook
 	id, host string
 	// Done when it closes. Its connections to the host end with it, and so do its requests: one that waits until the host
@@ -257,10 +276,9 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 		// Also for the TLS handshake.
 		ReadHeaderTimeout: 10 * time.Second,
 		MaxHeaderBytes:    maxHeaders,
-		// A sandbox is near, so little is under way. Go's own limits are 1 MB, for each connection.
 		HTTP2: &http.HTTP2Config{
 			MaxConcurrentStreams: 100, MaxReadFrameSize: 16 << 10,
-			MaxReceiveBufferPerConnection: 256 << 10, MaxReceiveBufferPerStream: 256 << 10,
+			MaxReceiveBufferPerConnection: x.window, MaxReceiveBufferPerStream: x.window,
 		},
 		TLSConfig: &tls.Config{
 			MinVersion: tls.VersionTLS12,
@@ -283,7 +301,7 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 			defer x.book.answered(conn.id, given)
 			// Read for every request. A host that has lost its rule meanwhile isn't ours to answer for.
 			headers := x.book.find(conn.id, conn.host)
-			if headers == nil || unanswered[r.Method] || hostName(strings.TrimSuffix(r.Host, ":443")) != conn.host {
+			if headers == nil || unanswered[strings.ToUpper(r.Method)] || hostName(strings.TrimSuffix(r.Host, ":443")) != conn.host {
 				http.Error(w, "misdirected request", http.StatusMisdirectedRequest)
 				return
 			}
@@ -294,7 +312,8 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 	}
 }
 
-// Methods for tunnels and for tests of the way there, which no program in a sandbox needs.
+// Methods for tunnels and for tests of the way there, which no program in a sandbox needs. A server may take them in small
+// letters too.
 var unanswered = map[string]bool{http.MethodConnect: true, http.MethodTrace: true, "TRACK": true}
 
 type (

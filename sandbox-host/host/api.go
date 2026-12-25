@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -23,6 +24,8 @@ const (
 	maxBodyBytes = 1 << 20
 	// The longest a short command may run.
 	maxExec = 10 * time.Minute
+	// The longest output of one, in characters.
+	maxStdout = 4 << 20
 )
 
 type server struct {
@@ -49,12 +52,9 @@ func newServer(c config, token string) *server {
 	s.opened("PUT /v1/sandboxes/{id}/headers", s.setHeaders)
 	s.opened("POST /v1/sandboxes/{id}/copies", s.copy)
 
-	s.opened("GET /v1/sandboxes/{id}/file", s.readFile)
-	s.opened("PUT /v1/sandboxes/{id}/file", s.writeFile)
-	s.opened("GET /v1/sandboxes/{id}/info", s.info)
-	s.opened("POST /v1/sandboxes/{id}/directory", s.makeDirectory)
-	s.opened("POST /v1/sandboxes/{id}/commands", s.startCommand)
-	s.opened("POST /v1/sandboxes/{id}/exec", s.exec)
+	for pattern, run := range guestRoutes {
+		s.opened(pattern, func(h *host, w http.ResponseWriter, r *http.Request) error { return run(h.guest, w, r) })
+	}
 	return s
 }
 
@@ -73,10 +73,25 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.routes.ServeHTTP(w, r)
 }
 
+// A finder is how a call reaches the helper in its sandbox. The sandbox stays as it is until done has run.
+type finder func(id string) (g guest, done func(), err error)
+
+// guestRoutes are the calls that the helper answers, whatever the sandbox runs on.
+var guestRoutes = map[string]func(find finder, w http.ResponseWriter, r *http.Request) error{
+	"GET /v1/sandboxes/{id}/file":       readFile,
+	"PUT /v1/sandboxes/{id}/file":       writeFile,
+	"GET /v1/sandboxes/{id}/info":       fileInfo,
+	"POST /v1/sandboxes/{id}/directory": makeDirectory,
+	"POST /v1/sandboxes/{id}/commands":  startCommand,
+	"POST /v1/sandboxes/{id}/exec":      runCommand,
+}
+
 type handler func(w http.ResponseWriter, r *http.Request) error
 
-func (s *server) handle(pattern string, run handler) {
-	s.routes.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+func (s *server) handle(pattern string, run handler) { handle(s.routes, pattern, run) }
+
+func handle(routes *http.ServeMux, pattern string, run handler) {
+	routes.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		if err := run(w, r); err != nil {
 			refuse(w, pattern, r.PathValue("id"), err)
 		}
@@ -359,17 +374,17 @@ func filePath(r *http.Request) (path string, limit int64, err error) {
 	return path, limit, nil
 }
 
-func (s *server) readFile(h *host, w http.ResponseWriter, r *http.Request) error {
+func readFile(find finder, w http.ResponseWriter, r *http.Request) error {
 	path, limit, err := filePath(r)
 	if err != nil {
 		return err
 	}
-	p, done, err := h.use(r.PathValue("id"))
+	g, done, err := find(r.PathValue("id"))
 	if err != nil {
 		return err
 	}
 	defer done()
-	file, err := p.callGuest(r.Context(), guestCall{Op: "read", Path: path, Max: limit}, nil)
+	file, err := g.call(r.Context(), guestCall{Op: "read", Path: path, Max: limit}, nil)
 	if err != nil {
 		return err
 	}
@@ -385,7 +400,7 @@ func (s *server) readFile(h *host, w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
-func (s *server) writeFile(h *host, w http.ResponseWriter, r *http.Request) error {
+func writeFile(find finder, w http.ResponseWriter, r *http.Request) error {
 	path, limit, err := filePath(r)
 	if err != nil {
 		return err
@@ -396,30 +411,30 @@ func (s *server) writeFile(h *host, w http.ResponseWriter, r *http.Request) erro
 	if r.ContentLength > limit {
 		return errTooLarge
 	}
-	p, done, err := h.use(r.PathValue("id"))
+	g, done, err := find(r.PathValue("id"))
 	if err != nil {
 		return err
 	}
 	defer done()
 	call := guestCall{Op: "write", Path: path, Length: &r.ContentLength}
-	if _, err := p.ask(r.Context(), 5*time.Minute, call, r.Body); err != nil {
+	if _, err := g.ask(r.Context(), 5*time.Minute, call, r.Body); err != nil {
 		return err
 	}
 	answer(w, http.StatusOK, object{})
 	return nil
 }
 
-func (s *server) info(h *host, w http.ResponseWriter, r *http.Request) error {
+func fileInfo(find finder, w http.ResponseWriter, r *http.Request) error {
 	path, _, err := filePath(r)
 	if err != nil {
 		return err
 	}
-	p, done, err := h.use(r.PathValue("id"))
+	g, done, err := find(r.PathValue("id"))
 	if err != nil {
 		return err
 	}
 	defer done()
-	file, err := p.ask(r.Context(), 30*time.Second, guestCall{Op: "info", Path: path}, nil)
+	file, err := g.ask(r.Context(), 30*time.Second, guestCall{Op: "info", Path: path}, nil)
 	if err != nil {
 		return err
 	}
@@ -429,7 +444,7 @@ func (s *server) info(h *host, w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (s *server) makeDirectory(h *host, w http.ResponseWriter, r *http.Request) error {
+func makeDirectory(find finder, w http.ResponseWriter, r *http.Request) error {
 	request, err := body[struct {
 		Path string `json:"path"`
 	}](w, r)
@@ -439,12 +454,12 @@ func (s *server) makeDirectory(h *host, w http.ResponseWriter, r *http.Request) 
 	if request.Path == "" {
 		return errInvalid
 	}
-	p, done, err := h.use(r.PathValue("id"))
+	g, done, err := find(r.PathValue("id"))
 	if err != nil {
 		return err
 	}
 	defer done()
-	if _, err := p.ask(r.Context(), 30*time.Second, guestCall{Op: "mkdir", Path: request.Path}, nil); err != nil {
+	if _, err := g.ask(r.Context(), 30*time.Second, guestCall{Op: "mkdir", Path: request.Path}, nil); err != nil {
 		return err
 	}
 	answer(w, http.StatusOK, object{})
@@ -453,7 +468,7 @@ func (s *server) makeDirectory(h *host, w http.ResponseWriter, r *http.Request) 
 
 // startCommand answers with one line as soon as the command has started, and with another when it ends. The second only
 // says when to look: nothing here knows how it ended. Closing the connection leaves the command running.
-func (s *server) startCommand(h *host, w http.ResponseWriter, r *http.Request) error {
+func startCommand(find finder, w http.ResponseWriter, r *http.Request) error {
 	request, err := body[struct {
 		Command string `json:"command"`
 	}](w, r)
@@ -463,12 +478,12 @@ func (s *server) startCommand(h *host, w http.ResponseWriter, r *http.Request) e
 	if request.Command == "" {
 		return errInvalid
 	}
-	p, done, err := h.use(r.PathValue("id"))
+	g, done, err := find(r.PathValue("id"))
 	if err != nil {
 		return err
 	}
 	defer done()
-	running, err := p.callGuest(r.Context(), guestCall{Op: "start", Command: request.Command}, nil)
+	running, err := g.call(r.Context(), guestCall{Op: "start", Command: request.Command}, nil)
 	if err != nil {
 		return err
 	}
@@ -487,7 +502,7 @@ func (s *server) startCommand(h *host, w http.ResponseWriter, r *http.Request) e
 	return nil
 }
 
-func (s *server) exec(h *host, w http.ResponseWriter, r *http.Request) error {
+func runCommand(find finder, w http.ResponseWriter, r *http.Request) error {
 	request, err := body[struct {
 		Command   string `json:"command"`
 		TimeoutMs int64  `json:"timeoutMs"`
@@ -499,15 +514,19 @@ func (s *server) exec(h *host, w http.ResponseWriter, r *http.Request) error {
 	if request.Command == "" || timeout <= 0 || timeout > maxExec {
 		return errInvalid
 	}
-	p, done, err := h.use(r.PathValue("id"))
+	g, done, err := find(r.PathValue("id"))
 	if err != nil {
 		return err
 	}
 	defer done()
 	call := guestCall{Op: "exec", Command: request.Command, TimeoutMs: request.TimeoutMs}
-	ran, err := p.ask(r.Context(), timeout+10*time.Second, call, nil)
+	ran, err := g.ask(r.Context(), timeout+10*time.Second, call, nil)
 	if err != nil {
 		return err
+	}
+	// The helper cuts what is longer (../guest/src/serve/commands.rs).
+	if utf8.RuneCountInString(ran.Stdout) > maxStdout {
+		return errTooLarge
 	}
 	answer(w, http.StatusOK, object{"exitCode": ran.ExitCode, "stdout": ran.Stdout})
 	return nil

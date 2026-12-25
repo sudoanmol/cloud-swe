@@ -42,10 +42,12 @@ pub mod freeze;
 mod port;
 mod system;
 
+use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::mem::size_of;
 use std::net::Shutdown;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::{PermissionsExt, chown};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Arc;
 use std::thread;
@@ -139,7 +141,7 @@ impl From<io::Error> for Failure {
 pub fn run(unix_path: Option<&str>) -> io::Result<()> {
     let account = Arc::new(Account::load("user")?);
     let listener = match unix_path {
-        Some(path) => UnixListener::bind(path)?.into(),
+        Some(path) => listen_unix(path, &account)?,
         None => listen_vsock()?,
     };
 
@@ -158,6 +160,14 @@ pub fn run(unix_path: Option<&str>) -> io::Result<()> {
             thread::sleep(Duration::from_millis(50));
         }
     }
+}
+
+/// For the account, whose commands these are.
+fn listen_unix(path: &str, account: &Account) -> io::Result<OwnedFd> {
+    let listener = UnixListener::bind(path)?;
+    chown(path, None, Some(account.gid))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o660))?;
+    Ok(listener.into())
 }
 
 fn listen_vsock() -> io::Result<OwnedFd> {
