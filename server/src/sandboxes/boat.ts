@@ -9,10 +9,10 @@ import { setTimeout } from 'node:timers/promises';
 
 import { z } from 'zod';
 
-import { untilAborted } from '../lib/concurrency.ts';
+import { oneAtATime, untilAborted } from '../lib/concurrency.ts';
 import { logEvent } from '../lib/errors.ts';
 import { bringHome } from './boat-copy.ts';
-import { isRefusal, WorkspaceError } from './errors.ts';
+import { isRefusal, madeNothing, WorkspaceError } from './errors.ts';
 import { checked, errorName, guestApi, type Method, query } from './guest.ts';
 import type {
   CopyRequest,
@@ -91,6 +91,8 @@ class BoatError extends WorkspaceError {
 
 /** Boat did nothing, and asking again later may work. */
 const NO_MACHINE = ['no_ready_machine', 'service_unavailable'];
+/** There was a request with this key already, which may have made a sandbox. */
+const KEY_KNOWN = ['idempotency_in_progress', 'idempotency_key_reused'];
 const NO_STARTS = [
   'rate_limited',
   'IP_RATE_LIMIT_EXCEEDED',
@@ -98,8 +100,7 @@ const NO_STARTS = [
   'member_limit_reached',
   // For two minutes after a create that came to nothing, Boat takes a repeated one for the same. If it did make a
   // sandbox, the next try finds it by its label. That is no sign of an outage.
-  'idempotency_in_progress',
-  'idempotency_key_reused',
+  ...KEY_KNOWN,
 ];
 
 function reasonFor(status: number, code: string | undefined): WorkspaceError['reason'] {
@@ -505,6 +506,30 @@ async function wantedOf(env: ProviderKeys, workspaceId: string, installationId: 
 const make = async (env: ProviderKeys, path: string, workspaceId: string, wanted: object, signal: AbortSignal) =>
   One.parse(await ask(env, 'POST', path, signal, wanted, { 'Idempotency-Key': workspaceId })).sandbox;
 
+/** How often a fork is asked for whose answer got lost, and how long to wait before each next time. */
+const FORK_TRIES = 3;
+const FORK_RETRY_MS = 3000;
+
+/** Only the answer to a start says how many are left, so of several forks each waits for the answer to the one before. */
+const forks = oneAtATime();
+
+/**
+ * Asks for a fork, and again when it may have been made without an answer: with the same key, Boat gives the one that it
+ * made. Only the first answer can say that there is none. Giving up doesn't end this, or nobody would know what to delete.
+ */
+async function askFork(env: ProviderKeys, from: string, to: string, wanted: object) {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await make(env, `${pathOf(from)}/fork`, to, wanted, AbortSignal.timeout(CALL_MS));
+    } catch (error) {
+      const isKeyKnown = error instanceof BoatError && KEY_KNOWN.includes(error.code ?? '');
+      if (tries === 1 && !isKeyKnown && error instanceof WorkspaceError && madeNothing(error)) throw error;
+      if (tries === FORK_TRIES) throw new WorkspaceError('unavailable');
+      await setTimeout(FORK_RETRY_MS);
+    }
+  }
+}
+
 /**
  * Makes a sandbox with the files of another one, which must be awake: Boat's fork, and then what has changed in the home
  * folder since the save that the fork is made from.
@@ -514,8 +539,18 @@ async function copy(env: ProviderKeys, { from, to, chat, installationId }: CopyR
   const parent = await look(env, from, signal);
   // Without `keepFiles` Boat removes what looks like a login of the agent's own, such as one in ~/.npmrc.
   const wanted = { ...(await wantedOf(env, to, installationId, signal)), keepFiles: true };
-  // Whoever gives up waits for this answer, a second or two. After it, `deleteCopy` certainly finds what was made.
-  const fork = await make(env, `${pathOf(from)}/fork`, to, wanted, AbortSignal.timeout(CALL_MS));
+
+  const fork = await forks('ask', async () => {
+    if (Date.now() < scarceUntil) throw new WorkspaceError('no_starts');
+    signal.throwIfAborted();
+
+    return askFork(env, from, to, wanted);
+  });
+
+  // Whoever waited has given up, and may have looked for it too early.
+  if (signal.aborted) await erase(env, fork.id, AbortSignal.timeout(CALL_MS));
+  signal.throwIfAborted();
+
   // After a restart it may be the fork of an earlier try, from before that save.
   const saved = Math.min(
     Date.parse(parent.snapshotCompletedAt ?? parent.createdAt ?? ''),
@@ -530,8 +565,8 @@ async function copy(env: ProviderKeys, { from, to, chat, installationId }: CopyR
 
     return fork.id;
   } catch (error) {
-    // That would say that nothing was made.
-    throw error instanceof WorkspaceError && error.reason === 'refused' ? new WorkspaceError('unavailable') : error;
+    // Whatever refused something after the fork, the fork is there.
+    throw error instanceof WorkspaceError && madeNothing(error) ? new WorkspaceError('unavailable') : error;
   }
 }
 

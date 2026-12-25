@@ -676,7 +676,7 @@ async function working({ rig, double }: Awaited<ReturnType<typeof atBoat>>) {
     echo two > file && git commit -qam two && echo loose > untracked && cd ../files
     echo new > edited && touch -d 2020-01-01 edited; rm gone emptied/x; mv moved renamed
     rm -r folder && echo now > folder; rm file && mkdir file && echo in > file/in; chmod 700 mode; ln -sfn renamed link
-    echo a > -dash; echo b > "$(printf 'new\\nline\\t* ')"; echo c > "$(printf 'not\\377utf8')"; mkdir none; mkfifo pipe`,
+    echo a > -dash; echo b > "$(printf 'new\\nline\\t* ')"; echo c > "$(printf 'not\\377utf8')"; echo d > 'back\\nslash'; mkdir none; mkfifo pipe`,
   );
   rig.store(id).saveRepos({ baseUrl: HELLO, repos: [{ url: HELLO, path: 'hello' }] });
 
@@ -722,6 +722,39 @@ test('a subagent at Boat gets a fork with every file as its parent has it now, n
   assert.equal(double.of(sandbox)?.ttlSeconds, 900);
 });
 
+test("a fork whose answer gets lost is asked for again with the same key, and is the subagent's", async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, sandbox } = await working(server);
+  double.loses = true;
+  await rig.run(id, 'Go', delegate);
+  assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
+  assert.doesNotMatch(rig.lastOutput(), /worktree/);
+  const [, ...forks] = double.starts;
+  assert.equal(forks.length, 2);
+  assert.equal(new Set(forks.map(({ once }) => once)).size, 1);
+  assert.equal(double.boxes.size, 2);
+  assert.ok(double.of(sandbox));
+});
+
+test('of two subagents that ask at once, only one gets the last start that is not kept', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id } = await working(server);
+  double.left = '"starts-hour";r=10;t=1';
+  const task = { task: 'Work', isolation: 'sandbox', wait: true };
+  await rig.run(
+    id,
+    'Go',
+    ['One', 'Two'].map((title) => call('delegate_task', { title, ...task })),
+  );
+  assert.equal(double.starts.filter(({ call: how }) => how === 'fork').length, 1);
+  assert.equal(double.boxes.size, 2);
+  assert.equal((await rig.list()).sessions.length, 3);
+  // The next test may have starts again.
+  await Bun.sleep(1000);
+});
+
 for (const [cause, told, arrange] of [
   [
     'Boat has no machine',
@@ -729,7 +762,11 @@ for (const [cause, told, arrange] of [
     (double) => void (double.refuses = 'no_ready_machine'),
   ],
   ['the fork may hold logins', /a copy of yours could not be made/, (double) => void (double.logins = undefined)],
-  ['the answer is lost', /a copy of yours could not be made/, (double) => void (double.loses = true)],
+  [
+    'a call after the fork is refused',
+    /a copy of yours could not be made/,
+    (double) => void (double.refusesLogins = 'rate_limited'),
+  ],
   ['the fork never starts', /a copy of yours could not be made/, (double) => void (double.fails = true)],
 ] satisfies [string, RegExp, (double: ReturnType<typeof boatDouble>) => void][])
   test(`a subagent works in its parent's sandbox at Boat, and no fork is left, when ${cause}`, async () => {

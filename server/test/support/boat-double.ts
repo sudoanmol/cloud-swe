@@ -88,6 +88,8 @@ export function boatDouble() {
     logins: false as boolean | undefined,
     /** The code that every start is refused with. */
     refuses: '',
+    /** The code that every login is refused with, once a sandbox is there. */
+    refusesLogins: '',
     /** The seconds it then says to wait. */
     retryAfter: 0.05,
     /** What it says of the starts that are left, after a start. */
@@ -213,6 +215,7 @@ export function boatDouble() {
 
           return Response.json({});
         case 'POST sshkey':
+          if (double.refusesLogins) return refuse(429, double.refusesLogins, double.retryAfter);
           if (!box.inboundAllow.includes(double.address)) return refuse(403, 'inbound_not_allowed');
           box.sshKey = Login.parse(JSON.parse(body)).key;
 

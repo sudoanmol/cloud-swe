@@ -63,6 +63,9 @@ function refusalOf(code: ApiErrorCode): Refusal {
   return shortageOf(code) ?? 'unavailable';
 }
 
+type NewPlace = Pick<SessionCreation, 'sessionId' | 'workspaceId'>;
+type CopyOptions = { prepare: (sandbox: Sandbox) => Promise<void>; signal: AbortSignal };
+
 /** An unanswered look says nothing about the sandbox. */
 const stateOr = (answer: State | WorkspaceError): State => (answer instanceof WorkspaceError ? 'unreachable' : answer);
 
@@ -83,6 +86,7 @@ export class Workspaces {
   // Being put to sleep by this server. Our own server calls such a sandbox running until it sleeps, and refuses its calls.
   private readonly sleeping = new Map<string, Promise<void>>();
   private readonly replacing = singleFlight<WorkspaceEntry | Refusal>();
+  private readonly copying = singleFlight<WorkspaceEntry | Refusal | 'unknown'>();
   // Provider resumes of each sandbox: how many are in flight, and a count that moves when one starts or ends.
   private readonly flights = new Map<string, { open: number; moves: number }>();
   // A line for each provider: one that is out of order must not hold up the chats at another.
@@ -167,9 +171,9 @@ export class Workspaces {
     for (const creation of unfinishedCreations(this.db)) void this.provisioner.make(creation);
   }
 
-  /** Once no chat's first sandbox is being made. */
-  idle(): Promise<void> {
-    return this.provisioner.idle();
+  /** Once no chat's first sandbox is being made, and no copy of one. */
+  async idle(): Promise<void> {
+    await Promise.all([this.provisioner.idle(), this.copying.settled()]);
   }
 
   /**
@@ -594,12 +598,32 @@ export class Workspaces {
    * Makes a sandbox for a new chat with every file of another chat's, which must be awake. `prepare` sets it up before it
    * counts as made. It doesn't wait for room: the chat that asks holds some itself, and several that wait for each other
    * would never get any. The caller writes the row, or gives it back with `discard`. After any refusal there is certainly
-   * no copy; `unknown` says that there may be one.
+   * no copy; `unknown` says that there may be one. A stop throws at once, and what was made by then is given back later.
    */
-  async copy(
+  async copy(from: Place, to: NewPlace, options: CopyOptions): Promise<WorkspaceEntry | Refusal | 'unknown'> {
+    const { signal } = options;
+    const made = this.copying.run(to.workspaceId, () => this.makeCopy(from, to, options));
+
+    try {
+      return await untilAborted(made, signal);
+    } catch (error) {
+      if (!signal.aborted) throw error;
+
+      const givenBack = async () => {
+        const copy = await made.catch(() => 'unknown' as const);
+
+        return typeof copy === 'string' || (await this.discard(copy)) ? 'unavailable' : 'unknown';
+      };
+
+      void this.copying.run(`${to.workspaceId} given back`, givenBack);
+      throw signal.reason;
+    }
+  }
+
+  private async makeCopy(
     from: Place,
-    { sessionId, workspaceId }: Pick<SessionCreation, 'sessionId' | 'workspaceId'>,
-    { prepare, signal }: { prepare: (sandbox: Sandbox) => Promise<void>; signal: AbortSignal },
+    { sessionId, workspaceId }: NewPlace,
+    { prepare, signal }: CopyOptions,
   ): Promise<WorkspaceEntry | Refusal | 'unknown'> {
     const { entry } = this.owned(from.sessionId, from.workspaceId);
 
